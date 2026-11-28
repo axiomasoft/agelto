@@ -21,28 +21,33 @@ use Illuminate\Support\Facades\DB;
 /** Explicit active linkage, never ORDER BY latest call. Historical physical rows remain immutable. */
 final class AnalysisRequestRepository
 {
+    private const string WORK_LINK = "((r.run_role='default' AND w.stage='screening' AND w.document_version_id=r.document_version_id)
+        OR w.analysis_run_id=r.id OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=r.id))";
+
+    private const string CURRENT_RUN = "(r.run_role='candidate' OR (v.current_analysis_run_id=r.id AND v.analysis_generation=r.expected_analysis_generation))";
+
     public function __construct(private readonly ProcessPayloadCodec $codec) {}
 
     public function linkLocked(ExecutionLease $lease, ProcessUuid $run, AuthorizedProviderOperation $operation, ProcessUuid $linkId): void
     {
         CallerTransaction::require('Analysis request linking');
-        $inserted = DB::affectingStatement("INSERT INTO prc_analysis_llm_requests(id,analysis_run_id,work_id,attempt_id,logical_request_id,physical_call_id,expected_input_hash,recipe_hash)
+        $inserted = DB::affectingStatement('INSERT INTO prc_analysis_llm_requests(id,analysis_run_id,work_id,attempt_id,logical_request_id,physical_call_id,expected_input_hash,recipe_hash)
             SELECT ?,r.id,w.id,a.id,c.logical_request_id,c.physical_call_id,w.input_hash,r.recipe_hash
             FROM prc_analysis_runs r JOIN prc_document_versions v ON v.id=r.document_version_id
             JOIN prc_documents d ON d.id=v.document_id JOIN prc_process_work w ON
-                (w.document_version_id=r.document_version_id OR w.analysis_run_id=r.id OR
-                    w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=r.id))
+                '.self::WORK_LINK."
             JOIN prc_process_attempts a ON a.work_id=w.id JOIN llm_provider_calls c ON c.owner_attempt_id=a.id
             JOIN llm_provider_requests q ON q.logical_request_id=c.logical_request_id
             WHERE r.id=? AND w.id=? AND a.id=? AND a.generation=? AND c.physical_call_id=? AND c.owner_work_generation=a.generation
               AND w.input_hash=decode(?,'hex') AND q.recipe_hash=r.recipe_hash
               AND d.current_version_id=v.id AND d.head_generation=r.expected_document_head_generation
-              AND v.current_analysis_run_id=r.id AND v.analysis_generation=r.expected_analysis_generation
-            ON CONFLICT(physical_call_id) DO NOTHING", [
+              AND ".self::CURRENT_RUN.'
+            ON CONFLICT(physical_call_id) DO UPDATE SET recovery_active=prc_analysis_llm_requests.recovery_active
+            WHERE prc_analysis_llm_requests.analysis_run_id=excluded.analysis_run_id AND prc_analysis_llm_requests.work_id=excluded.work_id
+                AND prc_analysis_llm_requests.attempt_id=excluded.attempt_id AND prc_analysis_llm_requests.recovery_active', [
             $linkId->value, $run->value, $lease->workId->value->value, $lease->attemptId->value, $lease->generation, $operation->physicalCallId, $lease->inputHash->hex,
         ]);
-        $mapping = $this->active($lease->workId);
-        if (($inserted !== 1 && $mapping?->physicalCallId !== $operation->physicalCallId) || $mapping === null) {
+        if ($inserted !== 1) {
             throw new \LogicException('Exact analysis/work/attempt/request linkage mismatch.');
         }
     }
@@ -81,9 +86,12 @@ final class AnalysisRequestRepository
         return LedgerRow::one('SELECT 1 AS current FROM prc_analysis_llm_requests m
             JOIN prc_analysis_runs r ON r.id=m.analysis_run_id JOIN prc_document_versions v ON v.id=r.document_version_id
             JOIN prc_documents d ON d.id=v.document_id
+            JOIN prc_process_work w ON w.id=m.work_id AND w.input_hash=m.expected_input_hash AND '.self::WORK_LINK.'
+            JOIN prc_process_attempts a ON a.id=m.attempt_id AND a.work_id=w.id
+            JOIN llm_provider_calls c ON c.physical_call_id=m.physical_call_id AND c.owner_attempt_id=a.id AND c.owner_work_generation=a.generation
             WHERE m.physical_call_id=? AND m.recovery_active AND m.recipe_hash=r.recipe_hash
               AND d.current_version_id=v.id AND d.head_generation=r.expected_document_head_generation
-              AND v.current_analysis_run_id=r.id AND v.analysis_generation=r.expected_analysis_generation', [$physical]) !== null;
+              AND '.self::CURRENT_RUN, [$physical]) !== null;
     }
 
     /** Caller has committed the associated chunk/progress or explicit next workflow step. */

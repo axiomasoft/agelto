@@ -27,15 +27,20 @@ final readonly class AnalysisResultProjectionRepository
 
     public function extraction(AnalysisRunSnapshot $run, ContentHash $digest): int
     {
-        return $this->store($run, AnalysisStep::Extraction, CanonicalJson::encode([
-            'schema_version' => 3, 'analysis_run_id' => $run->id->value, 'publication_digest' => $digest->hex,
-        ]), 'estimate');
+        return $this->activateExtractionLocked($run, $digest, ProcessUuid::derived('auto-publish:'.$run->id->value));
     }
 
-    private function store(AnalysisRunSnapshot $run, AnalysisStep $step, string $result, string $documentType): int
+    public function activateExtractionLocked(AnalysisRunSnapshot $run, ContentHash $digest, ProcessUuid $activationCommandId): int
+    {
+        return $this->store($run, AnalysisStep::Extraction, CanonicalJson::encode([
+            'schema_version' => 3, 'analysis_run_id' => $run->id->value, 'publication_digest' => $digest->hex,
+        ]), 'estimate', ProcessUuid::derived('activated-analysis:'.$activationCommandId->value));
+    }
+
+    private function store(AnalysisRunSnapshot $run, AnalysisStep $step, string $result, string $documentType, ?ProcessUuid $activation = null): int
     {
         CallerTransaction::require('Accepted analysis result projection');
-        $uuid = ProcessUuid::derived('accepted-analysis:'.$run->id->value.':'.$step->value)->value;
+        $uuid = ($activation ?? ProcessUuid::derived('accepted-analysis:'.$run->id->value.':'.$step->value))->value;
         $old = LedgerRow::one('SELECT id,result::text AS result FROM prc_ai_analyses WHERE uuid=?', [$uuid]);
         if ($old !== null) {
             if (CanonicalJson::encode(json_decode($old->string('result'), flags: JSON_THROW_ON_ERROR)) !== $result) {

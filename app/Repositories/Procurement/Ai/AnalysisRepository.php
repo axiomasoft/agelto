@@ -16,6 +16,8 @@ use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
@@ -183,9 +185,32 @@ final class AnalysisRepository
     public function storeRunLocked(AnalysisRunSnapshot $run): void
     {
         CallerTransaction::require('Analysis run creation');
+        if ($run->runRole !== AnalysisRunRole::Default) {
+            throw new \InvalidArgumentException('Default analysis run required.');
+        }
+        $this->insertRunLocked($run, $run->expectedAnalysisGeneration - 1);
+        DB::update('UPDATE prc_document_versions SET analysis_generation=?,current_analysis_run_id=? WHERE id=?', [
+            $run->expectedAnalysisGeneration, $run->id->value, $run->documentVersionId,
+        ]);
+    }
+
+    public function startCandidateLocked(int $documentId, AnalysisRunSnapshot $run): void
+    {
+        CallerTransaction::require('Candidate analysis planning');
+        $document = LedgerRow::one('SELECT current_version_id FROM prc_documents WHERE id=? FOR UPDATE', [$documentId]);
+        $version = LedgerRow::one('SELECT document_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$run->documentVersionId]);
+        if ($document?->nullableInt('current_version_id') !== $run->documentVersionId || $version?->int('document_id') !== $documentId
+            || $run->runRole !== AnalysisRunRole::Candidate || $run->generation !== 1 || $run->inputMode !== AnalysisInputMode::WindowedStructured) {
+            throw new \InvalidArgumentException('Invalid candidate source or mode.');
+        }
+        $this->insertRunLocked($run, $run->expectedAnalysisGeneration);
+    }
+
+    private function insertRunLocked(AnalysisRunSnapshot $run, int $currentGeneration): void
+    {
         $inserted = DB::affectingStatement("INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,
-            generation,expected_document_head_generation,expected_analysis_generation,requested_reason,supersedes_run_id,publication_status,declared_coverage,declared_coverage_schema_version)
-            SELECT ?,v.id,r.id,decode(?,'hex'),?::jsonb,?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',?::jsonb,?::smallint
+            generation,expected_document_head_generation,expected_analysis_generation,requested_reason,supersedes_run_id,publication_status,declared_coverage,declared_coverage_schema_version,run_role,input_mode,basis_run_id)
+            SELECT ?,v.id,r.id,decode(?,'hex'),?::jsonb,?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',?::jsonb,?::smallint,?,?,?
             FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
             JOIN prc_document_representations r ON r.document_version_id=v.id
             WHERE v.id=? AND r.id=? AND r.content_hash=decode(?,'hex') AND r.preparation_recipe_hash=decode(?,'hex')
@@ -193,15 +218,13 @@ final class AnalysisRepository
             $run->id->value, $run->representationHash->hex, $run->recipe->json, AnalysisRecipe::CODEC_VERSION, $run->recipe->hash->hex,
             $run->generation, $run->expectedDocumentHeadGeneration, $run->expectedAnalysisGeneration, $run->requestedReason, $run->supersedesRunId?->value,
             $run->source === null ? null : CanonicalJson::encode(['source' => $run->source->fields(), 'estimates' => null]), $run->source === null ? null : 2,
+            $run->runRole->value, $run->inputMode->value, $run->basisRunId?->value,
             $run->documentVersionId, $run->representationId, $run->representationHash->hex, $run->recipe->preparationHash->hex,
-            $run->expectedDocumentHeadGeneration, $run->expectedAnalysisGeneration - 1,
+            $run->expectedDocumentHeadGeneration, $currentGeneration,
         ]);
         if ($inserted !== 1) {
             throw new \InvalidArgumentException('Analysis representation/input/head drift.');
         }
-        DB::update('UPDATE prc_document_versions SET analysis_generation=?,current_analysis_run_id=? WHERE id=?', [
-            $run->expectedAnalysisGeneration, $run->id->value, $run->documentVersionId,
-        ]);
     }
 
     public function getRun(ProcessUuid $id): AnalysisRunSnapshot
@@ -218,7 +241,9 @@ final class AnalysisRepository
             $recipe, $row->int('generation'), $row->int('expected_document_head_generation'), $row->int('expected_analysis_generation'),
             $row->string('requested_reason'), $supersedes === null ? null : new ProcessUuid($supersedes),
             $row->nullableInt('declared_coverage_schema_version') !== 2 ? null : PageSourceManifest::restore(
-                CanonicalJson::encode(PayloadReader::json($row->string('declared_coverage'))->object('source')->object)));
+                CanonicalJson::encode(PayloadReader::json($row->string('declared_coverage'))->object('source')->object)),
+            AnalysisRunRole::from($row->string('run_role')), AnalysisInputMode::from($row->string('input_mode')),
+            ($basis = $row->nullableString('basis_run_id')) === null ? null : new ProcessUuid($basis));
     }
 
     public function storeWindowLocked(AnalysisWindowSnapshot $window): void

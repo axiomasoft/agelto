@@ -72,7 +72,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Execution/AnalysisRunSnapshot.php",
-            "sha256": "bd8e062c61bf1f4d06dbe0805b5a8b87a618b71a3edbcbd3c76973e19d091060"
+            "sha256": "d8b248dda8f8f60dbc22a48ab8601f6af3faeb72e165018ae6d6ed03ab0c694a"
         },
         {
             "path": "app/Dto/Procurement/Ai/Planning/AnalysisWindowPlan.php",
@@ -227,7 +227,7 @@
         },
         {
             "path": "app/Repositories/Procurement/Ai/PublicationRepository.php",
-            "sha256": "b2eb3af9521f8e1ce20be454ad653b270246beed912f60d10ed1a5ca882dd86e"
+            "sha256": "56cc69aa84e930eece7a5b711a2d3c1e146a8a903f0b8177547ee82b9a78ef9d"
         },
         {
             "path": "app/Services/Llm/Execution/ReceiptStore.php",

@@ -102,10 +102,15 @@ final readonly class AnalysisPlanRepository
                 'required' => $plan->required->fields(), 'windows' => array_map(static fn ($w): string => $w->id->value, $plan->windows)];
         }
         ksort($declarations);
-        $json = CanonicalJson::encode(['estimates' => array_values($declarations)]);
+        $json = CanonicalJson::encode(['estimates' => array_values($declarations), ...($run->source === null ? [] : ['source' => $run->source->fields()])]);
         $row = LedgerRow::one('SELECT declared_coverage,declared_coverage_schema_version FROM prc_analysis_runs WHERE id=?', [$run->id->value]);
         if ($row !== null && $row->nullableString('declared_coverage') !== null) {
-            if ($row->int('declared_coverage_schema_version') !== 1 || CanonicalJson::encode(json_decode($row->string('declared_coverage'), flags: JSON_THROW_ON_ERROR)) !== $json) {
+            if ($run->source !== null && $row->int('declared_coverage_schema_version') === 2
+                && DB::update("UPDATE prc_analysis_runs SET declared_coverage=?::jsonb WHERE id=? AND declared_coverage->'estimates'='null'::jsonb
+                    AND NOT EXISTS (SELECT 1 FROM prc_analysis_llm_requests WHERE analysis_run_id=?)", [$json, $run->id->value, $run->id->value]) === 1) {
+                return;
+            }
+            if ($row->int('declared_coverage_schema_version') !== ($run->source === null ? 1 : 2) || CanonicalJson::encode(json_decode($row->string('declared_coverage'), flags: JSON_THROW_ON_ERROR)) !== $json) {
                 throw new \InvalidArgumentException('Declared source coverage is immutable.');
             }
 

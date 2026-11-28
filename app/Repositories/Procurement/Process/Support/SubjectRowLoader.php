@@ -23,6 +23,8 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
@@ -282,7 +284,7 @@ final readonly class SubjectRowLoader
                     (SELECT r.expected_document_head_generation FROM prc_analysis_runs r WHERE r.id=current_analysis_run_id) AS expected_document_head_generation,
                     (SELECT encode(r.recipe_hash,'hex') FROM prc_analysis_runs r WHERE r.id=current_analysis_run_id) AS current_recipe_hex,
                     (SELECT encode(r.representation_hash,'hex') FROM prc_analysis_runs r WHERE r.id=current_analysis_run_id) AS current_representation_hex",
-                SubjectKind::AnalysisRun => "encode(recipe_hash,'hex') AS recipe_hex,expected_document_head_generation,expected_analysis_generation",
+                SubjectKind::AnalysisRun => "encode(recipe_hash,'hex') AS recipe_hex,run_role,input_mode,expected_document_head_generation,expected_analysis_generation",
                 default => 'NULL::bigint AS analysis_generation',
             };
             $row = LedgerRow::one(
@@ -306,6 +308,8 @@ final readonly class SubjectRowLoader
                 $kind === SubjectKind::AnalysisRun ? $row->int('expected_analysis_generation') : null,
                 ($hash = $row->nullableString('current_recipe_hex')) === null ? null : new ContentHash($hash),
                 ($hash = $row->nullableString('current_representation_hex')) === null ? null : new ContentHash($hash),
+                $kind === SubjectKind::AnalysisRun ? AnalysisRunRole::from($row->string('run_role')) : AnalysisRunRole::Default,
+                $kind === SubjectKind::AnalysisRun ? AnalysisInputMode::from($row->string('input_mode')) : null,
             );
         }
 

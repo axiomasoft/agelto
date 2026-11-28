@@ -9,7 +9,9 @@ use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Models\Procurement\Estimate\Estimate;
 use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class EstimatesTable
 {
@@ -17,6 +19,10 @@ class EstimatesTable
     {
         return $table
             ->columns([
+                TextColumn::make('is_primary')->label('Вариант')->badge()
+                    ->state(fn (Estimate $record): string => $record->is_primary ? 'Основная' : 'Кандидат'),
+                TextColumn::make('model')->label('Модель / агент')
+                    ->state(fn (Estimate $record): mixed => data_get($record->analysisRun?->recipe_json, 'llm.model') ?? $record->analysis?->model)->placeholder('—'),
                 TextColumn::make('title')
                     ->label('Смета')
                     ->wrapHeader()
@@ -60,7 +66,15 @@ class EstimatesTable
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                //
+                SelectFilter::make('primary')->label('Варианты разборов')
+                    ->options(['primary' => 'Только основные', 'all' => 'Все варианты разборов'])->default('primary')
+                    ->selectablePlaceholder(false)
+                    ->query(static function (Builder $query, array $data): void {
+                        if (($data['value'] ?? 'primary') === 'primary') {
+                            /** @var Builder<Estimate> $query */
+                            $query->primary();
+                        }
+                    }),
             ])
             // Read-only: только просмотр.
             ->recordActions([

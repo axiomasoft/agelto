@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
  * Подготовленные представления версии живут в `prc_document_representations`
  * ({@see DocumentRepresentation}) — отдельной колонки под подготовленный путь у версии нет.
  *
+ * @property string|null $published_analysis_run_id
  * @property int $document_id
  * @property string $content_hash
  * @property int $size_bytes

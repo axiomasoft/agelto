@@ -16,6 +16,7 @@ use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\StatusRefreshInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 
@@ -95,8 +96,8 @@ final readonly class SubjectLockResolver
             return $document === null || $version === null
                 || $document->currentDocumentVersionId !== $version->subject->id
                 || $document->headGeneration !== $run->expectedDocumentHeadGeneration
-                || $version->analysisGeneration !== $run->expectedAnalysisGeneration
-                || $version->currentAnalysisRunId != $input->analysisRunId
+                || ($run->runRole === AnalysisRunRole::Default && ($version->analysisGeneration !== $run->expectedAnalysisGeneration
+                    || $version->currentAnalysisRunId != $input->analysisRunId))
                 || $run->recipeHash != $input->recipeHash
                 || ($input instanceof PublicationInput && $input->resultGeneration !== $run->headGeneration);
         }

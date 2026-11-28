@@ -100,7 +100,8 @@ test('периметр ядра собран правилом вычитания
     // 145 = 166 - 21 App\Services\Llm\Dto\* moved to App\Dto\Llm\*.
     // 144 = 145 - JointProviderSendRejected moved to App\Exceptions\Procurement\Ai\*.
     // 151 = 144 + AuthHeaderScheme, ProviderWireCodec, ProviderCodecs, OpenAiStrictSchemaCompiler, OpenAiChatCompletionsClient, OpenAiReceiptPolicy, GeminiWireCodec.
-    expect($classes)->toHaveCount(151)
+    // Two candidate/primary commands and the normalized estimate writer.
+    expect($classes)->toHaveCount(154)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\DiagnosticSourceMethod')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Llm\Providers\CatalogOnlyProvider')

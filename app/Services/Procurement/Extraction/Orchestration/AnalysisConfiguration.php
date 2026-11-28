@@ -67,7 +67,7 @@ final readonly class AnalysisConfiguration
     public function provision(AnalysisProviderConnections $registry): void
     {
         foreach ($this->connections as $name => $connection) {
-            $registry->register($connection, $name === $this->selected);
+            $registry->register($connection, $name === $this->selected, $name);
         }
     }
 

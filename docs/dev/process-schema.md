@@ -204,6 +204,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_11_25_100002_add_attributes_observed_at_to_org_organizations.php` | alter | PLAN2:P5.3 | Record when organization attributes were observed so archive imports preserve newer data. |
 | `2026_11_26_100000_tune_process_tables_autovacuum_and_fillfactor.php` | alter | PLAN1:P2.1 | Tune fillfactor and autovacuum for hot process queue tables with reversible reloptions. |
 | `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | PARSING:W1 | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
+| `2026_11_29_100000_add_candidate_runs_and_promotions.php` | alter | Candidate runs | Add immutable run roles and input modes, append-only primary selection history and versioned estimate provenance. |
 
 ### Legacy lifecycle
 
@@ -1330,6 +1331,9 @@ Create: P3.8; activation boundary: P3.13; owner: `Repositories/Procurement/Ai`; 
 | declared_coverage | jsonb | yes | declared_coverage jsonb NULL |
 | declared_coverage_schema_version | smallint | yes | declared_coverage_schema_version smallint NULL |
 | publication_digest | bytea | yes | publication_digest bytea NULL |
+| run_role | text | no | run_role text NOT NULL DEFAULT 'default' |
+| input_mode | text | no | input_mode text NOT NULL DEFAULT 'windowed_structured' |
+| basis_run_id | uuid | yes | basis_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION @Candidate runs |
 
 Constraints:
 - `CONSTRAINT prc_analysis_runs_coverage_pair CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))`
@@ -1355,9 +1359,14 @@ Constraints:
 - `CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))`
 - `CONSTRAINT prc_analysis_runs_supersedes_run_id_fkey FOREIGN KEY (supersedes_run_id) REFERENCES prc_analysis_runs(id)`
 - `CONSTRAINT prc_analysis_runs_version_identity_unique UNIQUE (id, document_version_id)`
+- `CONSTRAINT prc_analysis_runs_role_check CHECK ((run_role = ANY (ARRAY['default'::text, 'candidate'::text])))`
+- `CONSTRAINT prc_analysis_runs_input_mode_check CHECK ((input_mode = ANY (ARRAY['windowed_structured'::text, 'attached_document_dialogue'::text])))`
+- `CONSTRAINT prc_analysis_runs_basis_run_id_fkey FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)`
 
 Indexes:
 - `CREATE INDEX prc_analysis_runs_document_version_idx ON public.prc_analysis_runs USING btree (document_version_id)`
+- `CREATE INDEX prc_analysis_runs_basis_idx ON public.prc_analysis_runs USING btree (basis_run_id) WHERE (basis_run_id IS NOT NULL)`
+- `CREATE INDEX prc_analysis_runs_version_role_idx ON public.prc_analysis_runs USING btree (document_version_id, run_role, publication_status)`
 
 #### prc_analysis_windows
 
@@ -3216,6 +3225,42 @@ Indexes:
 - `prc_analysis_llm_requests_run_call_idx`: `CREATE INDEX prc_analysis_llm_requests_run_call_idx ON public.prc_analysis_llm_requests USING btree (analysis_run_id, physical_call_id)`
 - `prc_analysis_llm_work_idx`: `CREATE INDEX prc_analysis_llm_work_idx ON public.prc_analysis_llm_requests USING btree (work_id, attempt_id)`
 
+#### prc_analysis_promotions
+
+Owner: Procurement; retention: journal.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| selection_revision | bigint / int8 | NO | bigint NOT NULL |
+| command_id | uuid / uuid | NO | uuid NOT NULL |
+| from_run_id | uuid / uuid | YES | uuid |
+| to_run_id | uuid / uuid | NO | uuid NOT NULL |
+| to_publication_digest | bytea / bytea | NO | bytea NOT NULL |
+| actor_id | bigint / int8 | YES | bigint |
+| reason | text / text | NO | text NOT NULL |
+| occurred_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_analysis_promotions_actor_id_fkey`: `FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL`
+- `prc_analysis_promotions_command_id_key`: `UNIQUE (command_id)`
+- `prc_analysis_promotions_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
+- `prc_analysis_promotions_from_run_id_fkey`: `FOREIGN KEY (from_run_id) REFERENCES prc_analysis_runs(id)`
+- `prc_analysis_promotions_pkey`: `PRIMARY KEY (id)`
+- `prc_analysis_promotions_reason_check`: `CHECK ((length(reason) > 0))`
+- `prc_analysis_promotions_revision_unique`: `UNIQUE (document_version_id, selection_revision)`
+- `prc_analysis_promotions_selection_revision_check`: `CHECK ((selection_revision >= 1))`
+- `prc_analysis_promotions_to_publication_digest_check`: `CHECK ((octet_length(to_publication_digest) = 32))`
+- `prc_analysis_promotions_to_run_id_document_version_id_fkey`: `FOREIGN KEY (to_run_id, document_version_id) REFERENCES prc_analysis_runs(id, document_version_id)`
+- `prc_analysis_promotions_to_run_id_fkey`: `FOREIGN KEY (to_run_id) REFERENCES prc_analysis_runs(id)`
+
+Indexes:
+- `prc_analysis_promotions_command_id_key`: `CREATE UNIQUE INDEX prc_analysis_promotions_command_id_key ON public.prc_analysis_promotions USING btree (command_id)`
+- `prc_analysis_promotions_pkey`: `CREATE UNIQUE INDEX prc_analysis_promotions_pkey ON public.prc_analysis_promotions USING btree (id)`
+- `prc_analysis_promotions_revision_unique`: `CREATE UNIQUE INDEX prc_analysis_promotions_revision_unique ON public.prc_analysis_promotions USING btree (document_version_id, selection_revision)`
+- `prc_analysis_promotions_version_rev_idx`: `CREATE INDEX prc_analysis_promotions_version_rev_idx ON public.prc_analysis_promotions USING btree (document_version_id, selection_revision DESC)`
+
 #### prc_analysis_runs
 
 Owner: P3.8 canonical analysis / Repositories/Procurement/Ai; retention: business.
@@ -3241,8 +3286,12 @@ Owner: P3.8 canonical analysis / Repositories/Procurement/Ai; retention: busines
 | declared_coverage | jsonb / jsonb | YES | jsonb |
 | declared_coverage_schema_version | smallint / int2 | YES | smallint |
 | publication_digest | bytea / bytea | YES | bytea |
+| run_role | text / text | NO | text DEFAULT 'default'::text NOT NULL |
+| input_mode | text / text | NO | text DEFAULT 'windowed_structured'::text NOT NULL |
+| basis_run_id | uuid / uuid | YES | uuid |
 
 Constraints:
+- `prc_analysis_runs_basis_run_id_fkey`: `FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)`
 - `prc_analysis_runs_coverage_pair`: `CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))`
 - `prc_analysis_runs_coverage_schema`: `CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version = ANY (ARRAY[1, 2]))))`
 - `prc_analysis_runs_coverage_source`: `CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))))))`
@@ -3251,6 +3300,7 @@ Constraints:
 - `prc_analysis_runs_expected_document_head_generation_check`: `CHECK ((expected_document_head_generation >= 1))`
 - `prc_analysis_runs_generation_check`: `CHECK ((generation >= 1))`
 - `prc_analysis_runs_id_recipe_unique`: `UNIQUE (id, recipe_hash)`
+- `prc_analysis_runs_input_mode_check`: `CHECK ((input_mode = ANY (ARRAY['windowed_structured'::text, 'attached_document_dialogue'::text])))`
 - `prc_analysis_runs_pkey`: `PRIMARY KEY (id)`
 - `prc_analysis_runs_publication_check`: `CHECK ((publication_status = ANY (ARRAY['unpublished'::text, 'published'::text])))`
 - `prc_analysis_runs_publication_digest_check`: `CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32)))`
@@ -3260,6 +3310,7 @@ Constraints:
 - `prc_analysis_runs_representation_hash_check`: `CHECK ((octet_length(representation_hash) = 32))`
 - `prc_analysis_runs_representation_id_fkey`: `FOREIGN KEY (representation_id) REFERENCES prc_document_representations(id)`
 - `prc_analysis_runs_representation_identity_fk`: `FOREIGN KEY (representation_id, document_version_id, representation_hash) REFERENCES prc_document_representations(id, document_version_id, content_hash)`
+- `prc_analysis_runs_role_check`: `CHECK ((run_role = ANY (ARRAY['default'::text, 'candidate'::text])))`
 - `prc_analysis_runs_screening_disposition_check`: `CHECK ((screening_disposition = ANY (ARRAY['extract'::text, 'retain'::text, 'review'::text, 'ignore'::text])))`
 - `prc_analysis_runs_screening_disposition_pair`: `CHECK (((screening_result IS NULL) = (screening_disposition IS NULL)))`
 - `prc_analysis_runs_screening_schema_check`: `CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version = 1)))`
@@ -3268,10 +3319,12 @@ Constraints:
 - `prc_analysis_runs_version_identity_unique`: `UNIQUE (id, document_version_id)`
 
 Indexes:
+- `prc_analysis_runs_basis_idx`: `CREATE INDEX prc_analysis_runs_basis_idx ON public.prc_analysis_runs USING btree (basis_run_id) WHERE (basis_run_id IS NOT NULL)`
 - `prc_analysis_runs_document_version_idx`: `CREATE INDEX prc_analysis_runs_document_version_idx ON public.prc_analysis_runs USING btree (document_version_id)`
 - `prc_analysis_runs_id_recipe_unique`: `CREATE UNIQUE INDEX prc_analysis_runs_id_recipe_unique ON public.prc_analysis_runs USING btree (id, recipe_hash)`
 - `prc_analysis_runs_pkey`: `CREATE UNIQUE INDEX prc_analysis_runs_pkey ON public.prc_analysis_runs USING btree (id)`
 - `prc_analysis_runs_version_identity_unique`: `CREATE UNIQUE INDEX prc_analysis_runs_version_identity_unique ON public.prc_analysis_runs USING btree (id, document_version_id)`
+- `prc_analysis_runs_version_role_idx`: `CREATE INDEX prc_analysis_runs_version_role_idx ON public.prc_analysis_runs USING btree (document_version_id, run_role, publication_status)`
 
 #### prc_analysis_windows
 
@@ -3852,7 +3905,7 @@ Constraints:
 - `prc_estimate_items_estimate_id_row_index_unique`: `UNIQUE (estimate_id, row_index)`
 - `prc_estimate_items_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_items_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_items_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimate_items_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 - `prc_estimate_items_section_id_foreign`: `FOREIGN KEY (section_id) REFERENCES prc_estimate_sections(id) ON DELETE SET NULL`
 - `prc_estimate_items_work_type_id_foreign`: `FOREIGN KEY (work_type_id) REFERENCES prc_estimate_work_types(id) ON DELETE SET NULL`
 
@@ -3892,7 +3945,7 @@ Constraints:
 - `prc_estimate_resources_item_id_foreign`: `FOREIGN KEY (item_id) REFERENCES prc_estimate_items(id) ON DELETE CASCADE`
 - `prc_estimate_resources_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_resources_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_resources_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimate_resources_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 
 Indexes:
 - `prc_estimate_resources_item_id_index`: `CREATE INDEX prc_estimate_resources_item_id_index ON public.prc_estimate_resources USING btree (item_id)`
@@ -3919,7 +3972,7 @@ Constraints:
 - `prc_estimate_sections_parent_id_foreign`: `FOREIGN KEY (parent_id) REFERENCES prc_estimate_sections(id) ON DELETE SET NULL`
 - `prc_estimate_sections_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_sections_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_sections_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimate_sections_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 
 Indexes:
 - `prc_estimate_sections_estimate_id_index`: `CREATE INDEX prc_estimate_sections_estimate_id_index ON public.prc_estimate_sections USING btree (estimate_id)`
@@ -3953,7 +4006,7 @@ Constraints:
 - `prc_estimate_totals_parent_id_foreign`: `FOREIGN KEY (parent_id) REFERENCES prc_estimate_totals(id) ON DELETE SET NULL`
 - `prc_estimate_totals_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_totals_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_totals_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimate_totals_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 - `prc_estimate_totals_source_node_unique`: `UNIQUE (estimate_id, source_node_id)`
 
 Indexes:
@@ -4050,7 +4103,7 @@ Constraints:
 - `prc_estimates_platform_id_foreign`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_estimates_procurement_id_foreign`: `FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id) ON DELETE RESTRICT`
 - `prc_estimates_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimates_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimates_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 - `prc_estimates_uuid_unique`: `UNIQUE (uuid)`
 - `prc_estimates_verified_by_foreign`: `FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL`
 

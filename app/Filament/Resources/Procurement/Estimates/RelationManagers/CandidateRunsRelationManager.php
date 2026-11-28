@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Filament\Resources\Procurement\Estimates\RelationManagers;
+
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Filament\Concerns\AuthorizesReadOnlyRelation;
+use App\Filament\Resources\Procurement\Estimates\EstimateResource;
+use App\Filament\Resources\Procurement\Estimates\Related\EstimateRunResource;
+use App\Filament\Resources\Procurement\Estimates\SelectPrimaryAction;
+use App\Models\Procurement\Ai\AnalysisRun;
+use App\Models\Procurement\Estimate\Estimate;
+use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
+use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
+use App\Services\Llm\ReportMoney;
+use Filament\Actions\Action;
+use Filament\Resources\RelationManagers\RelationManager;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Livewire\Attributes\Locked;
+
+class CandidateRunsRelationManager extends RelationManager
+{
+    use AuthorizesReadOnlyRelation;
+
+    protected static ?string $azguardResource = EstimateRunResource::class;
+
+    protected static string $relationship = 'candidateRuns';
+
+    protected static ?string $title = 'Все разборы этого документа';
+
+    #[Locked]
+    public string $selectionToken;
+
+    #[Locked]
+    public int $selectionRevision;
+
+    public function mount(): void
+    {
+        parent::mount();
+        $this->selectionToken = ProcessUuid::random()->value;
+        $this->selectionRevision = app(AnalysisPromotionRepository::class)->selectionRevision($this->estimate()->document_version_id);
+    }
+
+    private function estimate(): Estimate
+    {
+        $record = $this->getOwnerRecord();
+        assert($record instanceof Estimate);
+
+        return $record;
+    }
+
+    public function table(Table $table): Table
+    {
+        return $table->modifyQueryUsing(function (Builder $query): Builder {
+            /** @var Builder<AnalysisRun> $query */
+            return app(AnalysisRunReadRepository::class)->estimateSummary($query);
+        })->columns([
+            TextColumn::make('is_primary')->label('Роль')->badge()->state(fn (AnalysisRun $record): string => $record->is_primary ? 'Основная' : 'Кандидат'),
+            TextColumn::make('model_label')->label('Источник / модель / effort'),
+            TextColumn::make('input_mode')->label('Режим')->formatStateUsing(fn (string $state): string => $state === 'windowed_structured' ? 'Оконный' : 'Диалог с файлом'),
+            TextColumn::make('execution_state')->label('Статус')->badge()->state(fn (AnalysisRun $record): string => match ($record->execution_state->value) {
+                'succeeded' => 'Готова', 'failed_item' => 'Ошибка', 'cancelled' => 'Отменён', 'superseded' => 'Устарел',
+                'blocked' => 'Заблокирован', 'deferred' => 'Отложен', 'running' => 'Выполняется', default => 'В очереди',
+            }),
+            TextColumn::make('estimate_count')->label('Смет'),
+            TextColumn::make('extracted')->label('Строк'),
+            TextColumn::make('total')->label('Итог')->placeholder('—'),
+            TextColumn::make('notes')->label('Замечания')->placeholder('—')->wrap(),
+            TextColumn::make('total_tokens')->label('Токены')->placeholder('—')->toggleable(),
+            TextColumn::make('cost_micros')->label('Стоимость')->placeholder('—')
+                ->formatStateUsing(fn (int $state, AnalysisRun $record): ?string => $record->cost_currency === null ? null : ReportMoney::format($state, $record->cost_currency)),
+        ])->defaultSort('started_at', 'desc')->recordActions([
+            Action::make('compare')->label('Сравнить с основной')
+                ->authorize(fn (): bool => EstimateResource::canView($this->estimate()))
+                ->visible(fn (AnalysisRun $record): bool => ! $record->is_primary
+                    && $record->publication_status === 'published' && $this->estimate()->documentVersion?->published_analysis_run_id !== null)
+                ->url(fn (AnalysisRun $record): string => EstimateResource::getUrl('compare', ['record' => $this->estimate(), 'right_run_id' => $record->id])),
+            SelectPrimaryAction::make(fn (): Estimate => $this->estimate(), fn (): int => $this->selectionRevision, fn (): string => $this->selectionToken),
+        ]);
+    }
+}
