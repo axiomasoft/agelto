@@ -18,7 +18,6 @@ return new class extends Migration
             $table->string('inn')->nullable()->index();
             $table->string('kpp')->nullable();
             $table->string('ogrn')->nullable();
-            $table->string('eruz_number')->nullable()->index();
             $table->string('full_name');
             $table->string('short_name')->nullable();
             $table->text('address_raw')->nullable();
@@ -26,13 +25,14 @@ return new class extends Migration
             $table->string('phone')->nullable();
             $table->string('email')->nullable();
             $table->jsonb('attributes')->nullable();
+            $table->timestampTz('attributes_observed_at', precision: 6)->nullable();
             $table->timestamps();
         });
 
         // Postgres 17: NULLS NOT DISTINCT — двух записей с одинаковым inn+null-kpp быть не должно,
         // Schema Builder такой индекс не умеет строить.
         DB::statement(
-            "CREATE UNIQUE INDEX org_organizations_inn_kpp_unique ON {$this->table()} (inn, kpp) NULLS NOT DISTINCT",
+            "CREATE UNIQUE INDEX org_organizations_inn_kpp_unique ON {$this->table()} (inn, kpp) NULLS NOT DISTINCT WHERE inn IS NOT NULL",
         );
     }
 

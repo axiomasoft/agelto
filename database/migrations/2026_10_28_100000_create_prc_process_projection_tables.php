@@ -35,7 +35,7 @@ return new class extends Migration
             <<<'SQL'
             CREATE TABLE prc_process_projection_states (
               projector_key text PRIMARY KEY,
-              mode text NOT NULL CHECK (mode IN ('active','maintenance')),
+              mode prc_process_projection_states_mode NOT NULL,
               active_generation bigint NOT NULL CHECK (active_generation > 0),
               catalog_hash bytea NOT NULL CHECK (octet_length(catalog_hash)=32),
               history_complete boolean NOT NULL DEFAULT true,

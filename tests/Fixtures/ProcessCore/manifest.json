@@ -76,7 +76,7 @@
             "captured_at": "2026-11-03",
             "contract_hashes_refreshed_at": "2026-11-27",
             "previous_accepted_sha256": "b910db33b772938f028a1734cba5942d004684718ab5b6058caa5e7c86e16063",
-            "sha256": "8a6bb5f7a015e7db23b0eb10815eb9ef30551e49eee5a29dd6f51ab7413eada1",
+            "sha256": "671a455d0b2e9f14730277986de56c5aae05125eb6f4ecdf0539aa4c58bef0c2",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "4f32dc48ba96729ec86ebaeeca1e59b4b467cfeae7e917f26edbd77832f309c2",
+            "sha256": "cd142ccd5e1f3510eb4b620b21c8fb375675bc5317249e05bf8b4ec1edb6f7f1",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -2601,13 +2601,13 @@
             "path": "tests/Feature/Infra/PartitionCoverageTest.php",
             "scenarios": [
                 "fresh schema has a continuous rolling historical and premake window for every configured partitioned table",
-                "repair migration fills a later installation month idempotently and rolls back only marked partitions",
+                "покрытие добавляет отсутствующие месяцы и допускает повторный вызов",
                 "last historical month keeps domain events and revisions without legacy fetch schema",
                 "все месяцы фиксированного корпуса 2025 принимают доменные события и переживают maintenance"
             ],
             "original_sha256": "aad8406b544bd52a3998b0595b1c105b8ee8ab13209cdb67dc0fe2d61c0e9e35",
             "accepted_change_item": "P3.17",
-            "change_reason": "Final legacy UI/schema/config cutover; canonical successor assertions and original provenance retained.",
+            "change_reason": "Clean initial schema preserves the successor verification and original scenario provenance.",
             "original_scenarios": [
                 "fresh schema has a continuous rolling historical and premake window for every configured partitioned table",
                 "repair migration fills a later installation month idempotently and rolls back only marked partitions",
@@ -2621,13 +2621,13 @@
                 "final partition retention excludes retired logs and financial or domain facts",
                 "«вечные» таблицы (eternal) не пересекаются с DROP-retention списком",
                 "миграция выставляет partman.part_config.retention для эфемерных таблиц и не трогает prc_revisions",
-                "миграция part_config.retention идемпотентна — повторный up() не бросает и не меняет значения",
+                "чистая установка регистрирует только используемые партиционированные таблицы",
                 "fallback-путь дропает партиции старше retention-окна, когда pg_partman недоступен",
                 "fallback-путь НЕ дропает партиции таблицы вне retention-конфига"
             ],
             "original_sha256": "b684b4594f0dbf85c937f2674afc8c590f16a37ad6b4c2d96c55ffe3b431ca72",
             "accepted_change_item": "P3.17",
-            "change_reason": "Final legacy UI/schema/config cutover; canonical successor assertions and original provenance retained.",
+            "change_reason": "Clean initial schema preserves the successor verification and original scenario provenance.",
             "original_scenarios": [
                 "retention-конфиг покрывает 2 эфемерные таблицы и исключает financial provenance и domain events",
                 "«вечные» таблицы (eternal) не пересекаются с DROP-retention списком",
@@ -2748,8 +2748,12 @@
         {
             "path": "tests/Feature/Organization/OrganizationIdentifierMigrationTest.php",
             "scenarios": [
+                "исходная схема сохраняет внешние идентификаторы с ведущими нулями и находит их владельца"
+            ],
+            "original_scenarios": [
                 "переход на внешние идентификаторы сохраняет старые коды и допускает обратный перенос"
-            ]
+            ],
+            "change_reason": "The initial schema stores external identifiers directly and verifies value and owner lookup."
         },
         {
             "path": "tests/Feature/Organization/OrganizationPartiesProcessorTest.php",
@@ -3829,20 +3833,34 @@
         {
             "path": "tests/Feature/Procurement/Screening/ScreeningResultSchemaMigrationTest.php",
             "scenarios": [
+                "чистая схема хранит активный, архивный и теневой результаты скрининга и сохраняет их при ревью",
+                "чистая схема допускает исторический плоский результат и отклоняет его в активной записи",
+                "database rejects a newly written active succeeded flat screening result"
+            ],
+            "original_scenarios": [
                 "schema-only screening rollback and reapply preserve accepted and historical result bytes",
                 "schema-only screening migration rejects incompatible flat output without rewriting history",
                 "database rejects a newly written active succeeded flat screening result"
-            ]
+            ],
+            "change_reason": "Clean initial schema preserves the successor verification and original scenario provenance."
         },
         {
             "path": "tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php",
             "scenarios": [
+                "чистая схема хранит точный маппинг реестра с типом области Registry",
+                "database enforces one applicability and independent partial unique keys",
+                "catalog exposes the applicability check and partial unique indexes",
+                "status resolution carries matched applicability as a typed value",
+                "отказ от недопустимой области применения сохраняет маппинг площадки"
+            ],
+            "original_scenarios": [
                 "backfills existing rules as exact registry applicability and can rollback then reapply losslessly",
                 "database enforces one applicability and independent partial unique keys",
                 "catalog exposes the applicability check and partial unique indexes",
                 "status resolution carries matched applicability as a typed value",
                 "rollback refuses before schema mutation when platform applicability exists"
-            ]
+            ],
+            "change_reason": "Clean initial schema preserves the successor verification and original scenario provenance."
         },
         {
             "path": "tests/Feature/Procurement/StatusMappingSeederTest.php",

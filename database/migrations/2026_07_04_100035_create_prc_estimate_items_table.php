@@ -38,19 +38,12 @@ return new class extends Migration
             $table->text('name');
             $table->text('unit')->nullable()->comment('цитата документа; база+множитель — соседние колонки');
             $table->text('unit_base')->nullable();
-            $table->decimal('unit_multiplier', total: 18, places: 6)->nullable();
-            $table->decimal('quantity', total: 18, places: 6)->nullable();
 
             // унаследованные unit_price/total_price переименованы в *_curr (текущий
             // уровень), *_base — новые (базисный уровень).
-            $table->decimal('unit_price_base', total: 18, places: 2)->nullable();
-            $table->decimal('unit_price_curr', total: 18, places: 2)->nullable();
-            $table->decimal('total_price_base', total: 18, places: 2)->nullable();
-            $table->decimal('total_price_curr', total: 18, places: 2)->nullable();
 
             // индекс пересчёта — скаляр на позиции, каталог <Indexes> не хранится.
             $table->text('index_code')->nullable();
-            $table->decimal('index_value', total: 18, places: 6)->nullable();
 
             // Номер позиции по любой сметной форме; допускает дробное значение.
             $table->text('source_position_number')->nullable();
@@ -67,7 +60,20 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['estimate_id', 'row_index']);
+            $table->jsonb('analysis_provenance')->nullable();
+            $table->smallInteger('analysis_provenance_schema_version')->nullable();
         });
+
+        DB::statement("ALTER TABLE {$this->table()}
+                ADD COLUMN unit_multiplier numeric NULL,
+                ADD COLUMN quantity numeric NULL,
+                ADD COLUMN unit_price_base numeric NULL,
+                ADD COLUMN unit_price_curr numeric NULL,
+                ADD COLUMN total_price_base numeric NULL,
+                ADD COLUMN total_price_curr numeric NULL,
+                ADD COLUMN index_value numeric NULL,
+                ADD CONSTRAINT prc_estimate_items_provenance_pair CHECK ((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)),
+                ADD CONSTRAINT prc_estimate_items_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2))");
 
         DB::statement(sprintf(
             'create index %1$s_quality_index on %1$s (estimate_id) where quality is not null',

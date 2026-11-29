@@ -5,8 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-test('миграция создаёт семнадцать индексов по каталогу и удаляет при откате только свои индексы', function (): void {
-    $migration = require database_path('migrations/2026_11_25_100000_add_audit_performance_indexes.php');
+test('чистая установка создаёт индексы диагностики по каталогу', function (): void {
     $inventory = json_decode(file_get_contents(base_path('tests/Support/ProcessCore/schema-inventory.json')), true, flags: JSON_THROW_ON_ERROR);
     $tables = $inventory['provenance']['audit_performance_indexes']['tables'];
     $expected = [];
@@ -19,20 +18,12 @@ test('миграция создаёт семнадцать индексов по
         ->whereIn('tablename', $tables)->orderBy('indexname')->pluck('indexdef', 'indexname')->all();
 
     expect($installed())->toBe($expected);
-
-    $migration->down();
-    $afterRollback = $installed();
-    expect(array_diff_assoc($expected, $afterRollback))->toHaveCount(17)
-        ->and(array_diff_assoc($afterRollback, $expected))->toBe([]);
-
-    $migration->up();
-    expect($installed())->toBe($expected);
 });
 
 test('откат миграций Proxyma удаляет таблицы и функцию переноса, сохраняя родительские таблицы', function (): void {
     // В отдельной схеме воспроизводим состояние до миграции cutover fences.
     DB::statement('CREATE SCHEMA audit_proxyma_rollback');
-    DB::statement('SET LOCAL search_path TO audit_proxyma_rollback');
+    DB::statement('SET LOCAL search_path TO audit_proxyma_rollback, public');
     $parents = ['prc_source_targets', 'prc_network_route_profiles', 'prc_crawlers', 'prc_process_attempts', 'prc_proxies'];
     foreach ($parents as $table) {
         DB::statement("CREATE TABLE {$table} (LIKE public.{$table} INCLUDING INDEXES)");

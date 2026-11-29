@@ -256,6 +256,24 @@
       "runtime": "resources/estimates/ai/prompts/extraction-totals/0-extraction-totals.md",
       "sha256": "b49b41af35f40cf84ba05012c92079a7d008b31970e9ed1ef8b83631913ef7d5",
       "source": "resources/estimates/ai/prompts/extraction-totals/0-extraction-totals.md"
+    },
+    {
+      "provenance": "versioned AgentHub wire contract",
+      "runtime": "resources/ai/schemas/agelto_attached_estimate_result.v1.schema.json",
+      "sha256": "18b1d97465d8c477edd9340aa03a69a659bd2a9dbf9103448ed75e572ef0effc",
+      "source": "resources/ai/schemas/agelto_attached_estimate_result.v1.schema.json"
+    },
+    {
+      "provenance": "versioned AgentHub wire contract",
+      "runtime": "resources/ai/schemas/agenthub_catalog.v1.schema.json",
+      "sha256": "0cb0915825d305f7ad2f4d2636f02df79d410e900285b317383d5d0fb9a949a7",
+      "source": "resources/ai/schemas/agenthub_catalog.v1.schema.json"
+    },
+    {
+      "provenance": "verbatim AgentHub config/schemas/agenthub_job_request.v1.schema.json",
+      "runtime": "tests/Fixtures/Llm/agenthub_job_request.v1.schema.json",
+      "sha256": "41b97ab9b3eedea89bb3e19b2764985b5e7aae3c45a1d5101dd68c5b3e8a67f5",
+      "source": "tests/Fixtures/Llm/agenthub_job_request.v1.schema.json"
     }
   ],
   "format": "process-core-runtime-inputs/v1",

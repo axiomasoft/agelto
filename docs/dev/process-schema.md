@@ -21,14 +21,10 @@ execution#s04 и implementation-blueprint#bp-ddl-core/#bp-ddl-network; domain ca
 platform-transport#s06, documents-ai#s01/#s04–s10 и observability#s08. Это inventory для будущих
 owning baseline edits, не команда исполнять приведённый DDL раньше cutover.
 
-Baseline provenance — сохранённый P4.3 install catalog 20261024T090626.584392Z-1727817. Hashes всех
-142 migration/model/partition-config inputs сверены с P1.1 worktree до capture. Исходные candidate,
-raw catalog/schema SHA-256 и source hashes сохранены в inventory. Этот provenance не является
-P1.1 clean-install pass. Каждый core-test-install по-прежнему полностью пересоздаёт только
-agelto_test дважды, включая partman schema, и сравнивает schema/seed/extension/partman catalogs.
-Новый read-only guard дополнительно сопоставляет каждый реальный root table, колонку, тип,
-nullability, FK/CHECK/UNIQUE/index с inventory после каждого reset. Миграции и DB не запускаются
-документом или guard.
+В inventory записан каталог чистой установки, исходный запуск и SHA-256 схемы и входных
+файлов. `core-test-install` дважды пересоздаёт `agelto_test` вместе со схемой partman.
+Проверка сравнивает реальные корневые таблицы, колонки, типы, nullable, FK, CHECK, UNIQUE,
+индексы и метки PostgreSQL ENUM. Она также сверяет схемы и начальные строки двух установок.
 
 D27: WorkState содержит ровно ready/admitted/running/deferred/blocked/succeeded/failed_item/cancelled/
 superseded. Partial — outcome, а recovered/stale/duplicate_delivery — события. CASCADE разрешён
@@ -111,7 +107,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | download | document_id → prc_documents.id / bigint | P1.6 | prc_documents | head_generation/current_version_id/access_descriptor_version; revalidate остаётся download intent |
 | prepare | document_version_id → prc_document_versions.id / bigint | P3.1 | prc_documents, prc_document_versions | document head, immutable version, pinned preparation recipe |
 | screening | document_version_id → prc_document_versions.id / bigint | P3.1 | prc_documents, prc_document_versions | document head, immutable version/representation, recipe |
-| extraction | analysis_window_id → prc_analysis_windows.id / uuid | P3.8 | prc_documents, prc_document_versions, prc_analysis_runs, prc_analysis_windows | document/version/run/window links, heads, recipe, analysis generation |
+| extraction | analysis_window_id → prc_analysis_windows.id / uuid | P3.8 | prc_documents, prc_document_versions, prc_analysis_runs, prc_analysis_windows | document/version/run/window links, heads, recipe, analysis generation; attached document dialogue owns work by analysis_run_id and locks document, version and run |
 | publication | analysis_run_id → prc_analysis_runs.id / uuid | P3.8 | prc_documents, prc_document_versions, prc_analysis_runs | document head + version analysis_generation/current_analysis_run_id |
 
 ### Migration ownership and disposition
@@ -121,6 +117,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `0001_01_01_000000_create_users_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `0001_01_01_000001_create_cache_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `0001_01_01_000002_create_jobs_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
+| `2026_07_04_099999_create_domain_enum_types.php` | create | baseline | Native PostgreSQL ENUM types for the closed sets in the initial domain schema. |
 | `2026_07_04_100000_create_prc_platforms_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_04_100001_create_prc_registries_table.php` | adapt | P2.14 | Canonical platform-scoped primary identity and single EIS extension writer baseline cutover. |
 | `2026_07_04_100002_create_prc_status_mappings_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
@@ -161,29 +158,16 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_07_04_100044_create_prc_ignored_items_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_04_100047_setup_pg_partman.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_07_09_000001_create_pulse_tables.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_09_100050_set_pg_partman_retention.php` | keep_infrastructure | baseline | Сохранить infrastructure; full DB reset удаляет partman metadata вне public. |
 | `2026_07_09_100052_create_prc_ai_corrections_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_27_100053_create_prc_ai_fixtures_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_27_100055_create_prc_document_representations_table.php` | rewrite-baseline | P3.5 | Complete canonical tuple/disk requirements, version bytea hash, immutable metadata and no legacy NULL tuple or partial uniqueness. |
 | `2026_07_27_100057_create_prc_estimate_work_types_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_28_100058_create_prc_ai_prompt_suggestions_table.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_08_05_100068_enable_db_observability_extensions.php` | keep_infrastructure | baseline | Сохранить infrastructure; full DB reset удаляет partman metadata вне public. |
-| `2026_08_05_100074_precreate_historical_partitions.php` | keep_infrastructure | baseline | Сохранить infrastructure; full DB reset удаляет partman metadata вне public. |
-| `2026_08_05_100076_prune_orphaned_partman_part_config_entries.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_08_07_100078_create_prc_okpd2_nodes_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_08_08_100085_create_prc_platform_checks_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_08_09_099999_create_prc_settings_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_08_09_100089_add_unprocessable_reason_to_prc_documents_table.php` | fold_into_create | P3.1 | Свернуть только в owning CREATE при coherent consumer cutover; P1.1 не меняет DDL. |
-| `2026_08_09_100090_add_archive_entry_path_to_prc_document_versions_table.php` | fold_into_create | P3.1 | Свернуть только в owning CREATE при coherent consumer cutover; P1.1 не меняет DDL. |
-| `2026_08_09_100091_migrate_screening_results_to_v2.php` | remove_after_clean_proof | P3.13 | P3.13 clean baseline keeps screening schema/indexes and removes legacy result backfill/restore writers; accepted provenance stays immutable. |
-| `2026_08_09_100092_add_applicability_to_prc_status_mappings_table.php` | fold_into_create | P2.14 | Свернуть только в owning CREATE при coherent consumer cutover; P1.1 не меняет DDL. |
-| `2026_08_12_100092_add_screening_summary_search_index.php` | fold_index_into_create | P3.13 | Свернуть только в owning CREATE при coherent consumer cutover; P1.1 не меняет DDL. |
-| `2026_09_10_100093_repair_partition_coverage.php` | remove_after_clean_proof | P1.1–P1.4 | Кандидат на удаление только owning пунктом после доказанного clean install без repair; P1.1 не удаляет. |
-| `2026_09_12_100095_preserve_2025_procurement_events.php` | remove_after_clean_proof | P1.1–P1.4 | Кандидат на удаление только owning пунктом после доказанного clean install без repair; P1.1 не удаляет. |
-| `2026_10_08_100101_verify_partition_bounds.php` | keep_infrastructure | baseline | Сохранить infrastructure; full DB reset удаляет partman metadata вне public. |
-| `2026_10_08_100103_store_source_time_precision.php` | fold_into_create | P2.14 | Свернуть только в owning CREATE при coherent consumer cutover; P1.1 не меняет DDL. |
 | `2026_10_08_100104_catalog_raw_artifacts.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_10_18_170000_add_eis_identity_to_org_organizations.php` | fold_into_create | Organization | Свернуть только в owning CREATE при coherent consumer cutover; P1.1 не меняет DDL. |
 | `2026_10_23_100000_create_org_organization_identifiers_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_10_25_100000_create_prc_process_ledger_tables.php` | adapt_baseline | P3.8 | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
 | `2026_10_25_100000_create_prc_process_network_tables.php` | adapt_baseline | P2.18 | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
@@ -195,15 +179,11 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_11_02_100000_create_prc_analysis_tables.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_11_02_100001_create_llm_request_ledger.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_11_02_100002_create_llm_assets.php` | create | P3.12 | Canonical files/cache identity and fenced physical creation ownership; no paid runtime activation. |
-| `2026_11_07_100000_add_llm_send_eligibility_indexes.php` | create | P3.17 | Forward send-eligibility indexes for period reservation state and unknown logical request state. |
 | `2026_11_11_100000_create_prc_proxyma_adapter_links.php` | create | Proxyma:P9.2 | P10.3 Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. PLAN2:P2.4 adds rollback for the owned schema objects. |
 | `2026_11_11_100001_create_prc_proxyma_transfer_records.php` | create | Proxyma:P10.1 | P10.3 Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. PLAN2:P2.4 adds rollback for the owned schema objects. |
 | `2026_11_11_100002_add_prc_proxyma_cutover_fences.php` | alter | Proxyma:P10.2 | P10.3 Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. |
-| `2026_11_25_100000_add_audit_performance_indexes.php` | alter | PLAN2:P2.4 | Add indexes for retention, diagnostics and operator queries with reversible DDL. |
-| `2026_11_25_100001_add_document_repair_ownership.php` | alter | PLAN2:P3.1 | Persist the actual canonical repair attempt and fence recovery from newer repairs. |
-| `2026_11_25_100002_add_attributes_observed_at_to_org_organizations.php` | alter | PLAN2:P5.3 | Record when organization attributes were observed so archive imports preserve newer data. |
-| `2026_11_26_100000_tune_process_tables_autovacuum_and_fillfactor.php` | alter | PLAN1:P2.1 | Tune fillfactor and autovacuum for hot process queue tables with reversible reloptions. |
 | `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | PARSING:W1 | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
+| `2026_11_30_100000_create_llm_execution_targets_and_async.php` | create and alter | AgentHub bridge | Cache catalog targets, track asynchronous calls and commit immutable attached document results. |
 
 ### Legacy lifecycle
 
@@ -229,10 +209,10 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| scope_kind | text | no | scope_kind text NOT NULL CHECK (scope_kind IN ('system','acquisition','documents','platform','provider','cohort','stage')) |
+| scope_kind | prc_control_scopes_scope_kind | no | scope_kind prc_control_scopes_scope_kind NOT NULL |
 | scope_key | text | no | scope_key text NOT NULL |
 | parent_id | uuid | yes | parent_id uuid NULL REFERENCES prc_control_scopes(id) → prc_control_scopes(id) ON DELETE NO ACTION @P1.6 |
-| desired_mode | text | no | desired_mode text NOT NULL DEFAULT 'enabled' CHECK (desired_mode IN ('enabled','paused')) |
+| desired_mode | prc_control_scopes_desired_mode | no | desired_mode prc_control_scopes_desired_mode NOT NULL DEFAULT 'enabled' |
 | control_version | bigint | no | control_version bigint NOT NULL DEFAULT 1 CHECK (control_version >= 1) |
 | changed_by | bigint | yes | changed_by bigint NULL REFERENCES users(id) → users(id) ON DELETE NO ACTION @P1.6 |
 | change_reason | text | yes | change_reason text NULL |
@@ -241,12 +221,10 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 Constraints:
 - `CONSTRAINT prc_control_scopes_changed_by_fkey FOREIGN KEY (changed_by) REFERENCES users(id)`
 - `CONSTRAINT prc_control_scopes_control_version_check CHECK ((control_version >= 1))`
-- `CONSTRAINT prc_control_scopes_desired_mode_check CHECK ((desired_mode = ANY (ARRAY['enabled'::text, 'paused'::text])))`
 - `CONSTRAINT prc_control_scopes_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES prc_control_scopes(id)`
 - `CONSTRAINT prc_control_scopes_pkey PRIMARY KEY (id)`
 - `CONSTRAINT prc_control_scopes_root_check CHECK (((scope_kind = 'system'::text) = (parent_id IS NULL)))`
 - `CONSTRAINT prc_control_scopes_scope_key_unique UNIQUE (scope_key)`
-- `CONSTRAINT prc_control_scopes_scope_kind_check CHECK ((scope_kind = ANY (ARRAY['system'::text, 'acquisition'::text, 'documents'::text, 'platform'::text, 'provider'::text, 'cohort'::text, 'stage'::text])))`
 
 Indexes:
 - `CREATE UNIQUE INDEX prc_control_scopes_pkey ON public.prc_control_scopes USING btree (id)`
@@ -282,7 +260,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| kind | text | no | kind text NOT NULL CHECK (kind IN ('profile','schedule','manual','recovery','eval')) |
+| kind | prc_process_runs_kind | no | kind prc_process_runs_kind NOT NULL |
 | trigger_key | text | yes | trigger_key text NULL |
 | profile_id | bigint | yes | profile_id bigint NULL REFERENCES prc_crawlers(id) → prc_crawlers(id) ON DELETE NO ACTION @P1.6 |
 | configuration_snapshot | jsonb | no | configuration_snapshot jsonb NOT NULL |
@@ -294,7 +272,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | finished_at | timestamptz | yes | finished_at timestamptz NULL |
 | discovery_closed_at | timestamptz | yes | discovery_closed_at timestamptz NULL |
 | cancel_requested_at | timestamptz | yes | cancel_requested_at timestamptz NULL |
-| discovery_outcome | text | no | discovery_outcome text NOT NULL DEFAULT 'collecting' CHECK (discovery_outcome IN ('collecting','complete','incomplete')) |
+| discovery_outcome | prc_process_runs_discovery_outcome | no | discovery_outcome prc_process_runs_discovery_outcome NOT NULL DEFAULT 'collecting' |
 | discovery_reason_code | text | yes | discovery_reason_code text NULL |
 | transition_seq | bigint | no | transition_seq bigint NOT NULL DEFAULT 0 CHECK (transition_seq >= 0) |
 | projection_version | bigint | no | projection_version bigint NOT NULL DEFAULT 0 CHECK (projection_version >= 0) |
@@ -319,7 +297,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | scope_key | text | no | scope_key text NOT NULL |
 | health_epoch | bigint | yes | health_epoch bigint NULL |
 | kind | text | no | kind text NOT NULL |
-| state | text | no | state text NOT NULL CHECK (state IN ('open','acknowledged','resolved')) |
+| state | prc_process_incidents_state | no | state prc_process_incidents_state NOT NULL |
 | first_seen_at | timestamptz | no | first_seen_at timestamptz NOT NULL |
 | last_seen_at | timestamptz | no | last_seen_at timestamptz NOT NULL |
 | occurrences | bigint | no | occurrences bigint NOT NULL DEFAULT 1 CHECK (occurrences >= 1) |
@@ -343,9 +321,9 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| stage | text | no | stage text NOT NULL CHECK (stage IN ('listing','detail','status_refresh','download','prepare','screening','extraction','publication')) |
+| stage | prc_process_stage | no | stage prc_process_stage NOT NULL |
 | handler_version | text | no | handler_version text NOT NULL |
-| state | text | no | state text NOT NULL DEFAULT 'healthy' CHECK (state IN ('healthy','held')) |
+| state | prc_handler_hold_state | no | state prc_handler_hold_state NOT NULL DEFAULT 'healthy' |
 | version | bigint | no | version bigint NOT NULL DEFAULT 1 CHECK (version >= 1) |
 | fault_signature | bytea | yes | fault_signature bytea NULL CHECK (fault_signature IS NULL OR octet_length(fault_signature)=32) |
 | incident_id | uuid | yes | incident_id uuid NULL REFERENCES prc_process_incidents(id) → prc_process_incidents(id) ON DELETE NO ACTION @P1.6 |
@@ -365,7 +343,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | process_run_id | uuid | no | process_run_id uuid NOT NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION @P1.6 |
-| listing_kind | text | no | listing_kind text NOT NULL CHECK (listing_kind IN ('fresh','archive','delta')) |
+| listing_kind | prc_acquisition_kind | no | listing_kind prc_acquisition_kind NOT NULL |
 | filter_payload | jsonb | no | filter_payload jsonb NOT NULL |
 | filter_schema_version | smallint | no | filter_schema_version smallint NOT NULL CHECK (filter_schema_version > 0) |
 | filter_hash | bytea | no | filter_hash bytea NOT NULL CHECK (octet_length(filter_hash)=32) |
@@ -414,14 +392,14 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | intent_key | bytea | no | intent_key bytea NOT NULL CHECK (octet_length(intent_key)=32) |
-| stage | text | no | stage text NOT NULL CHECK (stage IN ('listing','detail','status_refresh','download','prepare','screening','extraction','publication')) |
+| stage | prc_process_stage | no | stage prc_process_stage NOT NULL |
 | subject_kind | text | no | subject_kind text NOT NULL |
 | subject_id | text | no | subject_id text NOT NULL |
 | semantic_policy_hash | bytea | no | semantic_policy_hash bytea NOT NULL CHECK (octet_length(semantic_policy_hash)=32) |
 | access_policy_hash | bytea | no | access_policy_hash bytea NOT NULL CHECK (octet_length(access_policy_hash)=32) |
 | cycle_seq | bigint | no | cycle_seq bigint NOT NULL DEFAULT 1 CHECK (cycle_seq >= 1) |
 | expected_head_generation | bigint | no | expected_head_generation bigint NOT NULL CHECK (expected_head_generation >= 1) |
-| state | text | no | state text NOT NULL CHECK (state IN ('pending','active','terminal')) |
+| state | prc_operation_intents_state | no | state prc_operation_intents_state NOT NULL |
 | pending_reason | text | yes | pending_reason text NULL CHECK (pending_reason IS NULL OR (state='pending' AND pending_reason='handler_not_activated')) |
 | requested_at | timestamptz | no | requested_at timestamptz NOT NULL |
 | next_due_at | timestamptz | yes | next_due_at timestamptz NULL |
@@ -440,7 +418,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| stage | text | no | stage text NOT NULL CHECK (stage IN ('listing','detail','status_refresh','download','prepare','screening','extraction','publication')) |
+| stage | prc_process_stage | no | stage prc_process_stage NOT NULL |
 | work_key | bytea | no | work_key bytea NOT NULL CHECK (octet_length(work_key)=32) |
 | work_identity | jsonb | no | work_identity jsonb NOT NULL |
 | work_identity_schema_version | smallint | no | work_identity_schema_version smallint NOT NULL |
@@ -449,7 +427,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | input_hash | bytea | no | input_hash bytea NOT NULL CHECK (octet_length(input_hash)=32) |
 | input_payload | jsonb | no | input_payload jsonb NOT NULL |
 | input_schema_version | smallint | no | input_schema_version smallint NOT NULL |
-| state | text | no | state text NOT NULL CHECK (state IN ('ready','admitted','running','deferred','blocked','succeeded','failed_item','cancelled','superseded')) |
+| state | prc_process_work_state | no | state prc_process_work_state NOT NULL |
 | reason_code | text | yes | reason_code text NULL |
 | due_at | timestamptz | yes | due_at timestamptz NULL |
 | provider_recovery_due_at | timestamptz | yes | provider_recovery_due_at timestamptz NULL |
@@ -490,7 +468,7 @@ Constraints:
 - `CONSTRAINT prc_process_work_due_state_check CHECK (due_at IS NULL OR state = 'deferred')`
 - `CONSTRAINT prc_process_work_provider_recovery_due_check CHECK ((state = 'blocked' AND reason_code = 'provider_result_unknown') = (provider_recovery_due_at IS NOT NULL))`
 - `CONSTRAINT prc_process_work_reason_check CHECK (state NOT IN ('deferred','blocked','failed_item','cancelled','superseded') OR reason_code IS NOT NULL)`
-- `CONSTRAINT prc_process_work_owner_check CHECK ( (stage = 'listing' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND crawl_block_id IS NOT NULL) OR (stage IN ('detail','status_refresh') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND procurement_id IS NOT NULL) OR (stage = 'download' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_id IS NOT NULL) )`
+- `CONSTRAINT prc_process_work_owner_check CHECK ((((stage = 'listing'::prc_process_stage) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::prc_process_stage, 'status_refresh'::prc_process_stage])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::prc_process_stage, 'screening'::prc_process_stage])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::prc_process_stage) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::prc_process_stage) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::prc_process_stage) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))`
 - `CHECK (work_identity_schema_version > 0)`
 - `CHECK (input_schema_version > 0)`
 - `CHECK (checkpoint_schema_version > 0)`
@@ -529,7 +507,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | finished_at | timestamptz | yes | finished_at timestamptz NULL |
 | last_heartbeat_at | timestamptz | yes | last_heartbeat_at timestamptz NULL |
 | last_checkpoint_at | timestamptz | yes | last_checkpoint_at timestamptz NULL |
-| terminal_kind | text | yes | terminal_kind text NULL CHECK (terminal_kind IN ('succeeded','partial','deferred','blocked','failed_item','interrupted','cancelled','superseded','lost_ownership')) |
+| terminal_kind | prc_process_attempts_terminal_kind | yes | terminal_kind prc_process_attempts_terminal_kind NULL |
 | worker_host | text | no | worker_host text NOT NULL |
 | worker_pid | integer | no | worker_pid integer NOT NULL |
 | adapter_health_id | uuid | yes | adapter_health_id uuid NULL REFERENCES prc_adapter_health(id) → prc_adapter_health(id) ON DELETE NO ACTION @P2.18 |
@@ -557,7 +535,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | dispatch_generation | bigint | no | dispatch_generation bigint NOT NULL CHECK (dispatch_generation >= 1) |
 | required_lane_set_hash | bytea | no | required_lane_set_hash bytea NOT NULL CHECK (octet_length(required_lane_set_hash)=32) |
 | attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P1.6 |
-| state | text | no | state text NOT NULL CHECK (state IN ('admitted','running','released')) |
+| state | prc_admission_group_state | no | state prc_admission_group_state NOT NULL |
 | version | bigint | no | version bigint NOT NULL DEFAULT 1 CHECK (version >= 1) |
 | admitted_at | timestamptz | no | admitted_at timestamptz NOT NULL |
 | released_at | timestamptz | yes | released_at timestamptz NULL |
@@ -577,8 +555,8 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | admission_group_id | uuid | no | admission_group_id uuid NOT NULL REFERENCES prc_admission_groups(id) ON DELETE CASCADE → prc_admission_groups(id) ON DELETE CASCADE @P1.6 |
 | lane_id | uuid | no | lane_id uuid NOT NULL REFERENCES prc_process_lanes(id) → prc_process_lanes(id) ON DELETE NO ACTION @P1.6 |
 | work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P1.6 |
-| stage | text | no | stage text NOT NULL CHECK (stage IN ('listing','detail','status_refresh','download','prepare','screening','extraction','publication')) |
-| state | text | no | state text NOT NULL CHECK (state IN ('admitted','running')) |
+| stage | prc_process_stage | no | stage prc_process_stage NOT NULL |
+| state | prc_reservation_state | no | state prc_reservation_state NOT NULL |
 
 Constraints:
 - `PRIMARY KEY (admission_group_id, lane_id)`
@@ -594,8 +572,8 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | --- | --- | --- | --- |
 | run_id | uuid | no | run_id uuid NOT NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION @P1.6 |
 | work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P1.6 |
-| relation | text | no | relation text NOT NULL CHECK (relation IN ('created','discovered','observes')) |
-| accounting_role | text | no | accounting_role text NOT NULL CHECK (accounting_role IN ('required','observes')) |
+| relation | prc_process_run_work_relation | no | relation prc_process_run_work_relation NOT NULL |
+| accounting_role | prc_process_run_work_accounting_role | no | accounting_role prc_process_run_work_accounting_role NOT NULL |
 
 Constraints:
 - `PRIMARY KEY (run_id, work_id)`
@@ -610,7 +588,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | event_id | uuid | no | event_id uuid PRIMARY KEY |
-| entity_kind | text | no | entity_kind text NOT NULL CHECK (entity_kind IN ('work','run','control','incident')) |
+| entity_kind | prc_process_transitions_entity_kind | no | entity_kind prc_process_transitions_entity_kind NOT NULL |
 | work_id | uuid | yes | work_id uuid NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P1.6 |
 | run_id | uuid | yes | run_id uuid NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION @P1.6 |
 | control_id | uuid | yes | control_id uuid NULL REFERENCES prc_control_scopes(id) → prc_control_scopes(id) ON DELETE NO ACTION @P1.6 |
@@ -619,7 +597,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | previous_state | text | yes | previous_state text NULL |
 | new_state | text | no | new_state text NOT NULL |
 | reason_code | text | yes | reason_code text NULL |
-| actor_kind | text | no | actor_kind text NOT NULL CHECK (actor_kind IN ('system','operator','worker','reconciler')) |
+| actor_kind | prc_process_transitions_actor_kind | no | actor_kind prc_process_transitions_actor_kind NOT NULL |
 | actor_id | bigint | yes | actor_id bigint NULL |
 | generation | bigint | yes | generation bigint NULL |
 | details | jsonb | yes | details jsonb NULL |
@@ -652,7 +630,7 @@ Create: P1.6; activation boundary: P1.10; owner: `Repositories/Procurement/Proce
 | --- | --- | --- | --- |
 | message_id | uuid | no | message_id uuid PRIMARY KEY |
 | dedup_key | text | no | dedup_key text NOT NULL |
-| kind | text | no | kind text NOT NULL CHECK (kind IN ('work_wake','feeder_wake','projection')) |
+| kind | prc_process_outbox_kind | no | kind prc_process_outbox_kind NOT NULL |
 | payload | jsonb | no | payload jsonb NOT NULL |
 | payload_schema_version | smallint | no | payload_schema_version smallint NOT NULL |
 | available_at | timestamptz | no | available_at timestamptz NOT NULL |
@@ -677,7 +655,7 @@ Create: P1.6; activation boundary: P1.10; owner: `Repositories/Procurement/Proce
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | instance_id | uuid | no | instance_id uuid PRIMARY KEY |
-| daemon | text | no | daemon text NOT NULL CHECK(daemon IN ('relay','reconcile','feed','project')) |
+| daemon | prc_process_daemon_heartbeats_daemon | no | daemon prc_process_daemon_heartbeats_daemon NOT NULL |
 | host | text | no | host text NOT NULL |
 | pid | integer | no | pid integer NOT NULL |
 | started_at | timestamptz | no | started_at timestamptz NOT NULL |
@@ -696,14 +674,14 @@ Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | operation_key | uuid | no | operation_key uuid NOT NULL UNIQUE |
-| kind | text | no | kind text NOT NULL CHECK(kind IN ('legacy_bridge','diagnostic','probe')) |
+| kind | prc_outbound_operations_kind | no | kind prc_outbound_operations_kind NOT NULL |
 | platform_id | bigint | yes | platform_id bigint NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION @P2.1 |
 | provider_key | text | yes | provider_key text NULL CHECK(provider_key ~ '^[a-z][a-z0-9_.:-]{0,95}$') |
 | adapter_health_id | uuid | yes | adapter_health_id uuid NULL REFERENCES prc_adapter_health(id) → prc_adapter_health(id) ON DELETE NO ACTION @P2.6 |
 | adapter_health_epoch | bigint | yes | adapter_health_epoch bigint NULL CHECK(adapter_health_epoch >= 1) |
 | parent_attempt_id | uuid | yes | parent_attempt_id uuid NULL REFERENCES prc_process_attempts(id) CHECK(parent_attempt_id IS NULL OR kind='probe') → prc_process_attempts(id) ON DELETE NO ACTION @P2.18 |
 | caller_code | text | no | caller_code text NOT NULL |
-| state | text | no | state text NOT NULL CHECK(state IN ('open','closed','expired')) |
+| state | prc_outbound_operations_state | no | state prc_outbound_operations_state NOT NULL |
 | owner_token | uuid | no | owner_token uuid NOT NULL |
 | generation | bigint | no | generation bigint NOT NULL CHECK(generation>=1) |
 | lease_until | timestamptz | no | lease_until timestamptz NOT NULL |
@@ -722,13 +700,11 @@ Constraints:
 - `CONSTRAINT prc_outbound_operations_check3 CHECK (((kind = 'probe'::text) = (probe_token IS NOT NULL)))`
 - `CONSTRAINT prc_outbound_operations_check4 CHECK (((state = 'open'::text) = (finished_at IS NULL)))`
 - `CONSTRAINT prc_outbound_operations_generation_check CHECK ((generation >= 1))`
-- `CONSTRAINT prc_outbound_operations_kind_check CHECK ((kind = ANY (ARRAY['legacy_bridge'::text, 'diagnostic'::text, 'probe'::text])))`
 - `CONSTRAINT prc_outbound_operations_operation_key_key UNIQUE (operation_key)`
 - `CONSTRAINT prc_outbound_operations_pkey PRIMARY KEY (id)`
 - `CONSTRAINT prc_outbound_operations_platform_id_fkey FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `CONSTRAINT prc_outbound_operations_policy_hash_check CHECK ((octet_length(policy_hash) = 32))`
 - `CONSTRAINT prc_outbound_operations_provider_key_check CHECK (((provider_key IS NULL) OR (provider_key ~ '^[a-z][a-z0-9_.:-]{0,95}$'::text)))`
-- `CONSTRAINT prc_outbound_operations_state_check CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text, 'expired'::text])))`
 
 Indexes:
 - `CREATE INDEX prc_outbound_operations_adapter_live ON public.prc_outbound_operations USING btree (adapter_health_id, adapter_health_epoch, lease_until) WHERE ((state = 'open'::text) AND (adapter_health_id IS NOT NULL))`
@@ -787,14 +763,14 @@ Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | origin_budget_id | uuid | no | origin_budget_id uuid NOT NULL REFERENCES prc_network_budgets(id) → prc_network_budgets(id) ON DELETE NO ACTION @P2.1 |
 | route_id | uuid | no | route_id uuid NOT NULL REFERENCES prc_network_routes(id) → prc_network_routes(id) ON DELETE NO ACTION @P2.1 |
 | target_id | uuid | no | target_id uuid NOT NULL REFERENCES prc_source_targets(id) → prc_source_targets(id) ON DELETE NO ACTION @P2.1 |
-| traffic_class | text | no | traffic_class text NOT NULL CHECK(traffic_class IN ('fresh_listing','status_refresh','detail','archive_listing','download','reference_sync','diagnostic')) |
-| purpose | text | no | purpose text NOT NULL CHECK(purpose IN ('ordinary','probe','diagnostic')) |
+| traffic_class | prc_network_demands_traffic_class | no | traffic_class prc_network_demands_traffic_class NOT NULL |
+| purpose | prc_network_demands_purpose | no | purpose prc_network_demands_purpose NOT NULL |
 | ticket_seq | bigint | yes | ticket_seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE |
 | registered_at | timestamptz | no | registered_at timestamptz NOT NULL |
 | renewed_at | timestamptz | no | renewed_at timestamptz NOT NULL |
 | expires_at | timestamptz | no | expires_at timestamptz NOT NULL |
 | operation_deadline | timestamptz | no | operation_deadline timestamptz NOT NULL |
-| state | text | no | state text NOT NULL CHECK(state IN ('queued','granted','cancelled','expired')) |
+| state | prc_network_demands_state | no | state prc_network_demands_state NOT NULL |
 
 Constraints:
 - `CONSTRAINT prc_network_demands_attempt_id_work_id_fkey FOREIGN KEY (attempt_id, work_id) REFERENCES prc_process_attempts(id, work_id)`
@@ -804,12 +780,9 @@ Constraints:
 - `CONSTRAINT prc_network_demands_origin_budget_id_fkey FOREIGN KEY (origin_budget_id) REFERENCES prc_network_budgets(id)`
 - `CONSTRAINT prc_network_demands_physical_request_id_key UNIQUE (physical_request_id)`
 - `CONSTRAINT prc_network_demands_pkey PRIMARY KEY (id)`
-- `CONSTRAINT prc_network_demands_purpose_check CHECK ((purpose = ANY (ARRAY['ordinary'::text, 'probe'::text, 'diagnostic'::text])))`
 - `CONSTRAINT prc_network_demands_route_id_fkey FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-- `CONSTRAINT prc_network_demands_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'granted'::text, 'cancelled'::text, 'expired'::text])))`
 - `CONSTRAINT prc_network_demands_target_id_fkey FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
 - `CONSTRAINT prc_network_demands_ticket_seq_key UNIQUE (ticket_seq)`
-- `CONSTRAINT prc_network_demands_traffic_class_check CHECK ((traffic_class = ANY (ARRAY['fresh_listing'::text, 'status_refresh'::text, 'detail'::text, 'archive_listing'::text, 'download'::text, 'reference_sync'::text, 'diagnostic'::text, 'provider'::text])))`
 - `CONSTRAINT prc_network_demands_work_id_fkey FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
 Indexes:
@@ -832,7 +805,7 @@ Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | slot_at | timestamptz | no | slot_at timestamptz NOT NULL |
 | expires_at | timestamptz | no | expires_at timestamptz NOT NULL |
 | authorized_at | timestamptz | yes | authorized_at timestamptz NULL |
-| state | text | no | state text NOT NULL CHECK(state IN ('reserved','sent','released','expired')) |
+| state | prc_network_permits_state | no | state prc_network_permits_state NOT NULL |
 | policy_versions | jsonb | no | policy_versions jsonb NOT NULL |
 | policy_schema_version | smallint | no | policy_schema_version smallint NOT NULL CHECK(policy_schema_version>=1) |
 | health_epochs | jsonb | no | health_epochs jsonb NOT NULL |
@@ -950,7 +923,7 @@ Create: P1.15; activation boundary: P1.15; owner: `Repositories/Procurement/Proc
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | projector_key | text | no | projector_key text PRIMARY KEY |
-| mode | text | no | mode text NOT NULL CHECK(mode IN ('active','maintenance')) |
+| mode | prc_process_projection_states_mode | no | mode prc_process_projection_states_mode NOT NULL |
 | active_generation | bigint | no | active_generation bigint NOT NULL CHECK(active_generation>0) |
 | catalog_hash | bytea | no | catalog_hash bytea NOT NULL CHECK(octet_length(catalog_hash)=32) |
 | history_complete | boolean | no | history_complete boolean NOT NULL DEFAULT true |
@@ -1008,7 +981,7 @@ Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | route_key | text | no | route_key text NOT NULL UNIQUE |
-| kind | text | no | kind text NOT NULL CHECK(kind IN ('direct','proxy')) |
+| kind | prc_network_routes_kind | no | kind prc_network_routes_kind NOT NULL |
 | egress_id | text | no | egress_id text NOT NULL |
 | independence_group | text | yes | independence_group text NULL |
 | enabled | boolean | no | enabled boolean NOT NULL |
@@ -1074,7 +1047,7 @@ Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | route_id | uuid | no | route_id uuid NOT NULL UNIQUE REFERENCES prc_network_routes(id) → prc_network_routes(id) ON DELETE NO ACTION @P2.1 |
-| state | text | no | state text NOT NULL CHECK(state IN ('unknown','closed','open','half_open')) |
+| state | prc_circuit_state | no | state prc_circuit_state NOT NULL |
 | health_epoch | bigint | no | health_epoch bigint NOT NULL CHECK(health_epoch>=1) |
 | state_version | bigint | no | state_version bigint NOT NULL CHECK(state_version>=1) |
 | reason_code | text | yes | reason_code text NULL |
@@ -1100,7 +1073,7 @@ Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | id | uuid | no | id uuid PRIMARY KEY |
 | route_id | uuid | no | route_id uuid NOT NULL REFERENCES prc_network_routes(id) → prc_network_routes(id) ON DELETE NO ACTION @P2.1 |
 | target_id | uuid | no | target_id uuid NOT NULL REFERENCES prc_source_targets(id) → prc_source_targets(id) ON DELETE NO ACTION @P2.1 |
-| state | text | no | state text NOT NULL CHECK(state IN ('unknown','closed','open','half_open')) |
+| state | prc_circuit_state | no | state prc_circuit_state NOT NULL |
 | health_epoch | bigint | no | health_epoch bigint NOT NULL CHECK(health_epoch>=1) |
 | state_version | bigint | no | state_version bigint NOT NULL CHECK(state_version>=1) |
 | reason_code | text | yes | reason_code text NULL |
@@ -1126,8 +1099,8 @@ Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | target_id | uuid | no | target_id uuid NOT NULL UNIQUE REFERENCES prc_source_targets(id) → prc_source_targets(id) ON DELETE NO ACTION @P2.1 |
-| state | text | no | state text NOT NULL CHECK(state IN ('unknown','closed','open','half_open')) |
-| availability | text | no | availability text NOT NULL CHECK(availability IN ('unknown','available','suspect','unavailable')) |
+| state | prc_circuit_state | no | state prc_circuit_state NOT NULL |
+| availability | prc_target_health_availability | no | availability prc_target_health_availability NOT NULL |
 | health_epoch | bigint | no | health_epoch bigint NOT NULL CHECK(health_epoch>=1) |
 | state_version | bigint | no | state_version bigint NOT NULL CHECK(state_version>=1) |
 | reason_code | text | yes | reason_code text NULL |
@@ -1154,7 +1127,7 @@ Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | capability | text | no | capability text NOT NULL |
 | adapter_version | text | no | adapter_version text NOT NULL |
 | contract_version | text | no | contract_version text NOT NULL |
-| state | text | no | state text NOT NULL CHECK(state IN ('healthy','suspect','held','validating')) |
+| state | prc_adapter_health_state | no | state prc_adapter_health_state NOT NULL |
 | health_epoch | bigint | no | health_epoch bigint NOT NULL CHECK(health_epoch>=1) |
 | state_version | bigint | no | state_version bigint NOT NULL CHECK(state_version>=1) |
 | reason_code | text | yes | reason_code text NULL |
@@ -1181,7 +1154,7 @@ Create: P2.16; activation boundary: P2.18; owner: `Repositories/Procurement/Craw
 | procurement_id | bigint | no | procurement_id bigint NOT NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION @P2.14 |
 | input_revision | bigint | no | input_revision bigint NOT NULL CHECK(input_revision>=1) |
 | part_key | text | no | part_key text NOT NULL |
-| completeness | text | no | completeness text NOT NULL |
+| completeness | prc_detail_completeness | no | completeness prc_detail_completeness NOT NULL |
 | result_ref | jsonb | no | result_ref jsonb NOT NULL |
 | result_ref_schema_version | smallint | no | result_ref_schema_version smallint NOT NULL |
 | source_version | text | yes | source_version text NULL |
@@ -1266,14 +1239,14 @@ Create: P3.1; activation boundary: P3.5; owner: `Repositories/Procurement/Docume
 | owner_token | uuid | no | owner_token uuid NOT NULL |
 | generation | bigint | no | generation bigint NOT NULL CHECK(generation>=1) |
 | byte_upper_bound | bigint | no | byte_upper_bound bigint NOT NULL CHECK(byte_upper_bound>=0) |
-| phase | text | no | phase text NOT NULL |
-| status | text | no | status text NOT NULL |
+| phase | prc_storage_reservations_phase | no | phase prc_storage_reservations_phase NOT NULL |
+| status | prc_storage_reservations_status | no | status prc_storage_reservations_status NOT NULL |
 | cleanup_verified_at | timestamptz | yes | cleanup_verified_at timestamptz NULL |
+| repair_attempt_id | uuid | yes | repair_attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P3.1 |
+| repair_claimed_at | timestamptz | yes | repair_claimed_at timestamptz NULL |
 | disk | text | no | disk text NOT NULL |
 | object_key | text | no | object_key text NOT NULL |
 | created_at | timestamptz | no | created_at timestamptz NOT NULL |
-| repair_attempt_id | uuid | yes | repair_attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P3.1 |
-| repair_claimed_at | timestamptz | yes | repair_claimed_at timestamptz NULL |
 
 Constraints:
 - `CONSTRAINT prc_storage_reservations_owner_check CHECK ((work_id IS NULL)=(attempt_id IS NULL) AND NOT(work_id IS NOT NULL AND operation_id IS NOT NULL))`
@@ -1323,10 +1296,13 @@ Create: P3.8; activation boundary: P3.13; owner: `Repositories/Procurement/Ai`; 
 | expected_analysis_generation | bigint | no | expected_analysis_generation bigint NOT NULL CHECK(expected_analysis_generation>=1) |
 | requested_reason | text | no | requested_reason text NOT NULL |
 | supersedes_run_id | uuid | yes | supersedes_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION @P3.8 |
-| publication_status | text | no | publication_status text NOT NULL |
+| publication_status | prc_analysis_runs_publication_status | no | publication_status prc_analysis_runs_publication_status NOT NULL |
+| run_role | prc_analysis_runs_run_role | no | run_role prc_analysis_runs_run_role NOT NULL DEFAULT 'default' |
+| input_mode | prc_analysis_runs_input_mode | no | input_mode prc_analysis_runs_input_mode NOT NULL DEFAULT 'windowed_structured' |
+| basis_run_id | uuid | yes | basis_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION @Candidate runs |
 | screening_result | jsonb | yes | screening_result jsonb NULL |
 | screening_result_schema_version | smallint | yes | screening_result_schema_version smallint NULL |
-| screening_disposition | text | yes | screening_disposition text NULL |
+| screening_disposition | prc_analysis_runs_screening_disposition | yes | screening_disposition prc_analysis_runs_screening_disposition NULL |
 | declared_coverage | jsonb | yes | declared_coverage jsonb NULL |
 | declared_coverage_schema_version | smallint | yes | declared_coverage_schema_version smallint NULL |
 | publication_digest | bytea | yes | publication_digest bytea NULL |
@@ -1341,7 +1317,6 @@ Constraints:
 - `CONSTRAINT prc_analysis_runs_generation_check CHECK ((generation >= 1))`
 - `CONSTRAINT prc_analysis_runs_id_recipe_unique UNIQUE (id, recipe_hash)`
 - `CONSTRAINT prc_analysis_runs_pkey PRIMARY KEY (id)`
-- `CONSTRAINT prc_analysis_runs_publication_check CHECK ((publication_status = ANY (ARRAY['unpublished'::text, 'published'::text])))`
 - `CONSTRAINT prc_analysis_runs_publication_digest_check CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32)))`
 - `CONSTRAINT prc_analysis_runs_publication_pair CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL)))`
 - `CONSTRAINT prc_analysis_runs_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32))`
@@ -1349,15 +1324,17 @@ Constraints:
 - `CONSTRAINT prc_analysis_runs_representation_hash_check CHECK ((octet_length(representation_hash) = 32))`
 - `CONSTRAINT prc_analysis_runs_representation_id_fkey FOREIGN KEY (representation_id) REFERENCES prc_document_representations(id)`
 - `CONSTRAINT prc_analysis_runs_representation_identity_fk FOREIGN KEY (representation_id, document_version_id, representation_hash) REFERENCES prc_document_representations(id, document_version_id, content_hash)`
-- `CONSTRAINT prc_analysis_runs_screening_disposition_check CHECK ((screening_disposition = ANY (ARRAY['extract'::text, 'retain'::text, 'review'::text, 'ignore'::text])))`
 - `CONSTRAINT prc_analysis_runs_screening_disposition_pair CHECK (((screening_result IS NULL) = (screening_disposition IS NULL)))`
 - `CONSTRAINT prc_analysis_runs_screening_schema_check CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version = 1)))`
 - `CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))`
 - `CONSTRAINT prc_analysis_runs_supersedes_run_id_fkey FOREIGN KEY (supersedes_run_id) REFERENCES prc_analysis_runs(id)`
 - `CONSTRAINT prc_analysis_runs_version_identity_unique UNIQUE (id, document_version_id)`
+- `CONSTRAINT prc_analysis_runs_basis_run_id_fkey FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)`
 
 Indexes:
 - `CREATE INDEX prc_analysis_runs_document_version_idx ON public.prc_analysis_runs USING btree (document_version_id)`
+- `CREATE INDEX prc_analysis_runs_basis_idx ON public.prc_analysis_runs USING btree (basis_run_id) WHERE (basis_run_id IS NOT NULL)`
+- `CREATE INDEX prc_analysis_runs_version_role_idx ON public.prc_analysis_runs USING btree (document_version_id, run_role, publication_status)`
 
 #### prc_analysis_windows
 
@@ -1423,14 +1400,14 @@ Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/Request
 | logical_key | bytea | no | logical_key bytea NOT NULL |
 | recipe_hash | bytea | no | recipe_hash bytea NOT NULL |
 | input_hash | bytea | no | input_hash bytea NOT NULL |
-| purpose | text | no | purpose text NOT NULL |
+| purpose | llm_provider_requests_purpose | no | purpose llm_provider_requests_purpose NOT NULL |
 | semantic_reask_ordinal | bigint | no | semantic_reask_ordinal bigint NOT NULL |
 | replay_intent_id | uuid | no | replay_intent_id uuid NOT NULL |
 | replay_of | uuid | yes | replay_of uuid → llm_provider_requests(logical_request_id) ON DELETE NO ACTION @P3.9 |
 | command_id | uuid | yes | command_id uuid |
 | replay_actor | text | yes | replay_actor text |
 | replay_reason | text | yes | replay_reason text |
-| state | text | no | state text NOT NULL |
+| state | llm_provider_requests_state | no | state llm_provider_requests_state NOT NULL |
 | request_epoch | bigint | no | request_epoch bigint NOT NULL |
 | idempotency_key | text | yes | idempotency_key text |
 | consumer_correlation_id | text | no | consumer_correlation_id text NOT NULL |
@@ -1450,13 +1427,11 @@ Constraints:
 - `CONSTRAINT llm_provider_requests_logical_key_key UNIQUE (logical_key)`
 - `CONSTRAINT llm_provider_requests_max_physical_attempts_check CHECK (((max_physical_attempts >= 1) AND (max_physical_attempts <= 10)))`
 - `CONSTRAINT llm_provider_requests_pkey PRIMARY KEY (logical_request_id)`
-- `CONSTRAINT llm_provider_requests_purpose_check CHECK ((purpose = ANY (ARRAY['generate'::text, 'cache_create'::text, 'cache_refresh'::text, 'cache_storage'::text, 'file_upload'::text, 'lookup'::text])))`
 - `CONSTRAINT llm_provider_requests_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32))`
 - `CONSTRAINT llm_provider_requests_replay_of_fkey FOREIGN KEY (replay_of) REFERENCES llm_provider_requests(logical_request_id)`
 - `CONSTRAINT llm_provider_requests_request_epoch_check CHECK ((request_epoch >= 1))`
 - `CONSTRAINT llm_provider_requests_reservation_amount_check CHECK ((reservation_amount >= (0)::numeric))`
 - `CONSTRAINT llm_provider_requests_semantic_reask_ordinal_check CHECK (((semantic_reask_ordinal >= 0) AND (semantic_reask_ordinal <= 1)))`
-- `CONSTRAINT llm_provider_requests_state_check CHECK ((state = ANY (ARRAY['prepared'::text, 'sending'::text, 'completed'::text, 'failed_known'::text, 'unknown'::text, 'abandoned_unknown'::text])))`
 
 Indexes:
 - `CREATE UNIQUE INDEX llm_provider_requests_command_id_key ON public.llm_provider_requests USING btree (command_id)`
@@ -1503,7 +1478,7 @@ Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/Request
 | operation_id | uuid | no | operation_id uuid NOT NULL → llm_provider_calls(physical_call_id) ON DELETE NO ACTION @P3.9 |
 | period_id | uuid | no | period_id uuid NOT NULL → llm_budget_periods(id) ON DELETE NO ACTION @P3.9 |
 | upper_bound | numeric(24,8) | no | upper_bound numeric(24,8) NOT NULL |
-| state | text | no | state text NOT NULL |
+| state | llm_budget_reservations_state | no | state llm_budget_reservations_state NOT NULL |
 | settled_amount | numeric(24,8) | yes | settled_amount numeric(24,8) |
 | pricing_snapshot | jsonb | no | pricing_snapshot jsonb NOT NULL |
 | pricing_snapshot_schema_version | smallint | no | pricing_snapshot_schema_version smallint NOT NULL |
@@ -1517,7 +1492,6 @@ Constraints:
 - `CONSTRAINT llm_budget_reservations_period_id_fkey FOREIGN KEY (period_id) REFERENCES llm_budget_periods(id)`
 - `CONSTRAINT llm_budget_reservations_pkey PRIMARY KEY (id)`
 - `CONSTRAINT llm_budget_reservations_pricing_snapshot_schema_version_check CHECK ((pricing_snapshot_schema_version = 1))`
-- `CONSTRAINT llm_budget_reservations_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'settled'::text])))`
 - `CONSTRAINT llm_budget_reservations_upper_bound_check CHECK ((upper_bound >= (0)::numeric))`
 
 Indexes:
@@ -1550,20 +1524,20 @@ Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/Request
 | wire_fingerprint | bytea | yes | wire_fingerprint bytea CHECK(octet_length(wire_fingerprint)=32) |
 | http_status | smallint | yes | http_status smallint |
 | finish_reason | text | yes | finish_reason text |
-| usage_status | text | no | usage_status text NOT NULL |
+| usage_status | llm_provider_calls_usage_status | no | usage_status llm_provider_calls_usage_status NOT NULL |
 | usage | jsonb | yes | usage jsonb |
 | usage_schema_version | smallint | yes | usage_schema_version smallint |
 | cost_estimate | numeric(24,8) | no | cost_estimate numeric(24,8) NOT NULL |
 | cost_actual | numeric(24,8) | yes | cost_actual numeric(24,8) |
 | receipt_id | uuid | yes | receipt_id uuid |
-| receipt_state | text | no | receipt_state text NOT NULL |
+| receipt_state | llm_provider_calls_receipt_state | no | receipt_state llm_provider_calls_receipt_state NOT NULL |
 | receipt_upload_key | text | no | receipt_upload_key text NOT NULL |
 | receipt_disk | text | yes | receipt_disk text |
 | receipt_key | text | yes | receipt_key text |
 | receipt_hash | bytea | yes | receipt_hash bytea |
 | receipt_schema_version | smallint | yes | receipt_schema_version smallint |
 | reservation_id | uuid | no | reservation_id uuid NOT NULL → llm_budget_reservations(id) ON DELETE NO ACTION @P3.9 |
-| outcome | text | yes | outcome text |
+| outcome | llm_provider_calls_outcome | yes | outcome llm_provider_calls_outcome |
 | charge_evidence | text | yes | charge_evidence text |
 
 Constraints:
@@ -1580,7 +1554,6 @@ Constraints:
 - `CONSTRAINT llm_provider_calls_logical_request_id_fkey FOREIGN KEY (logical_request_id) REFERENCES llm_provider_requests(logical_request_id)`
 - `CONSTRAINT llm_provider_calls_logical_request_id_ordinal_key UNIQUE (logical_request_id, ordinal)`
 - `CONSTRAINT llm_provider_calls_ordinal_check CHECK ((ordinal >= 1))`
-- `CONSTRAINT llm_provider_calls_outcome_check CHECK ((outcome = ANY (ARRAY['not_sent'::text, 'success'::text, 'known_nonbillable_cache_miss'::text, 'known_retryable_nonbillable'::text, 'billed_error'::text, 'unknown'::text])))`
 - `CONSTRAINT llm_provider_calls_owner_work_generation_check CHECK ((owner_work_generation >= 1))`
 - `CONSTRAINT llm_provider_calls_physical_call_id_logical_request_id_key UNIQUE (physical_call_id, logical_request_id)`
 - `CONSTRAINT llm_provider_calls_pkey PRIMARY KEY (physical_call_id)`
@@ -1588,13 +1561,11 @@ Constraints:
 - `CONSTRAINT llm_provider_calls_receipt_hash_check CHECK ((octet_length(receipt_hash) = 32))`
 - `CONSTRAINT llm_provider_calls_receipt_id_key UNIQUE (receipt_id)`
 - `CONSTRAINT llm_provider_calls_receipt_schema_version_check CHECK ((receipt_schema_version = 1))`
-- `CONSTRAINT llm_provider_calls_receipt_state_check CHECK ((receipt_state = ANY (ARRAY['pending'::text, 'verified'::text, 'not_sent'::text, 'unknown'::text])))`
 - `CONSTRAINT llm_provider_calls_receipt_upload_key_key UNIQUE (receipt_upload_key)`
 - `CONSTRAINT llm_provider_calls_request_epoch_check CHECK ((request_epoch >= 1))`
 - `CONSTRAINT llm_provider_calls_reservation_fk FOREIGN KEY (reservation_id, physical_call_id) REFERENCES llm_budget_reservations(id, operation_id) DEFERRABLE INITIALLY DEFERRED`
 - `CONSTRAINT llm_provider_calls_reservation_id_key UNIQUE (reservation_id)`
 - `CONSTRAINT llm_provider_calls_usage_schema_version_check CHECK ((usage_schema_version > 0))`
-- `CONSTRAINT llm_provider_calls_usage_status_check CHECK ((usage_status = ANY (ARRAY['known'::text, 'unknown'::text])))`
 - `CONSTRAINT llm_provider_calls_wire_fingerprint_check CHECK ((octet_length(wire_fingerprint) = 32))`
 
 Indexes:
@@ -1656,7 +1627,7 @@ Create: P3.12; activation boundary: P3.13; owner: `Services/Llm/Cache`; retentio
 | content_hash | bytea | no | content_hash bytea NOT NULL CHECK(octet_length(content_hash)=32) |
 | mime | text | no | mime text NOT NULL |
 | provider_uri | text | yes | provider_uri text NULL |
-| state | text | no | state text NOT NULL |
+| state | llm_file_assets_state | no | state llm_file_assets_state NOT NULL |
 | expires_at | timestamptz | yes | expires_at timestamptz NULL |
 | creation_token | uuid | yes | creation_token uuid NULL REFERENCES llm_provider_calls(physical_call_id) → llm_provider_calls(physical_call_id) ON DELETE NO ACTION @P3.12 |
 | creation_lease_until | timestamptz | yes | creation_lease_until timestamptz NULL |
@@ -1683,7 +1654,7 @@ Create: P3.12; activation boundary: P3.13; owner: `Services/Llm/Cache`; retentio
 | content_ordering_hash | bytea | no | content_ordering_hash bytea NOT NULL CHECK(octet_length(content_ordering_hash)=32) |
 | provider_name | text | yes | provider_name text NULL |
 | expires_at | timestamptz | yes | expires_at timestamptz NULL |
-| creation_state | text | no | creation_state text NOT NULL |
+| creation_state | llm_context_caches_creation_state | no | creation_state llm_context_caches_creation_state NOT NULL |
 | creation_token | uuid | yes | creation_token uuid NULL REFERENCES llm_provider_calls(physical_call_id) → llm_provider_calls(physical_call_id) ON DELETE NO ACTION @P3.12 |
 | creation_lease_until | timestamptz | yes | creation_lease_until timestamptz NULL |
 | cost | numeric(24,8) | no | cost numeric(24,8) NOT NULL CHECK(cost>=0) |
@@ -1743,7 +1714,7 @@ Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/Request
 | account_id | text | no | account_id text NOT NULL |
 | currency | text | no | currency text NOT NULL |
 | physical_call_id | uuid | yes | physical_call_id uuid |
-| action | text | no | action text NOT NULL |
+| action | llm_financial_actions_action | no | action llm_financial_actions_action NOT NULL |
 | actor | text | no | actor text NOT NULL |
 | reason | text | no | reason text NOT NULL |
 | details | jsonb | no | details jsonb NOT NULL |
@@ -1752,7 +1723,6 @@ Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/Request
 
 Constraints:
 - `CONSTRAINT llm_financial_actions_account_id_currency_fkey FOREIGN KEY (account_id, currency) REFERENCES llm_budget_accounts(account_id, currency)`
-- `CONSTRAINT llm_financial_actions_action_check CHECK ((action = ANY (ARRAY['policy_change'::text, 'conservative_settlement'::text, 'abandon_unknown'::text, 'receipt_reconciliation'::text])))`
 - `CONSTRAINT llm_financial_actions_actor_check CHECK ((length(actor) > 0))`
 - `CONSTRAINT llm_financial_actions_details_schema_version_check CHECK ((details_schema_version = 1))`
 - `CONSTRAINT llm_financial_actions_physical_call_id_fkey FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id)`
@@ -1875,7 +1845,7 @@ Profile/version/listing kind select typed capabilities through registered Platfo
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
-| listing_kind | text | no | listing_kind text NOT NULL CHECK(listing_kind IN ('fresh','archive','delta')) |
+| listing_kind | prc_acquisition_kind | no | listing_kind prc_acquisition_kind NOT NULL |
 | profile_version | bigint | no | profile_version bigint NOT NULL DEFAULT 1 |
 
 Remove at this cutover: mode, source_method, fallback_method, execution_lane, stop_policy, options.
@@ -2270,6 +2240,41 @@ Indexes:
 - `jobs_pkey`: `CREATE UNIQUE INDEX jobs_pkey ON public.jobs USING btree (id)`
 - `jobs_queue_index`: `CREATE INDEX jobs_queue_index ON public.jobs USING btree (queue)`
 
+#### llm_async_operations
+
+Owner: Llm async operations; retention: financial.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
+| connection_id | text / text | NO | text NOT NULL |
+| idempotency_key | text / text | NO | text NOT NULL |
+| request_sha256 | bytea / bytea | NO | bytea NOT NULL |
+| remote_file_id | uuid / uuid | YES | uuid |
+| remote_job_id | uuid / uuid | YES | uuid |
+| remote_status | USER-DEFINED / llm_async_status | NO | public.llm_async_status DEFAULT 'submitting'::public.llm_async_status NOT NULL |
+| poll_attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| next_poll_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| deadline_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| last_http_status | smallint / int2 | YES | smallint |
+| last_error_code | text / text | YES | text |
+| terminal_receipt_body | text / text | YES | text |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_async_operations_idempotency_key_key`: `UNIQUE (idempotency_key)`
+- `llm_async_operations_physical_call_id_fkey`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE RESTRICT`
+- `llm_async_operations_pkey`: `PRIMARY KEY (physical_call_id)`
+- `llm_async_operations_poll_attempts_check`: `CHECK ((poll_attempts >= 0))`
+- `llm_async_operations_request_sha256_check`: `CHECK ((octet_length(request_sha256) = 32))`
+- `llm_async_operations_terminal_receipt_body_check`: `CHECK ((octet_length(terminal_receipt_body) <= 1048576))`
+
+Indexes:
+- `llm_async_operations_idempotency_key_key`: `CREATE UNIQUE INDEX llm_async_operations_idempotency_key_key ON public.llm_async_operations USING btree (idempotency_key)`
+- `llm_async_operations_pkey`: `CREATE UNIQUE INDEX llm_async_operations_pkey ON public.llm_async_operations USING btree (physical_call_id)`
+- `llm_async_operations_poll_idx`: `CREATE INDEX llm_async_operations_poll_idx ON public.llm_async_operations USING btree (remote_status, next_poll_at) WHERE (remote_status = ANY (ARRAY['submitting'::llm_async_status, 'queued'::llm_async_status, 'ingesting'::llm_async_status, 'running'::llm_async_status, 'validating'::llm_async_status, 'repairing'::llm_async_status]))`
+
 #### llm_budget_accounts
 
 Owner: P3.9; retention: financial.
@@ -2335,13 +2340,13 @@ Owner: P3.9; retention: financial.
 | operation_id | uuid / uuid | NO | uuid NOT NULL |
 | period_id | uuid / uuid | NO | uuid NOT NULL |
 | upper_bound | numeric / numeric | NO | numeric(24,8) NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / llm_budget_reservations_state | NO | public.llm_budget_reservations_state NOT NULL |
 | settled_amount | numeric / numeric | YES | numeric(24,8) |
 | pricing_snapshot | jsonb / jsonb | NO | jsonb NOT NULL |
 | pricing_snapshot_schema_version | smallint / int2 | NO | smallint NOT NULL |
 
 Constraints:
-- `llm_budget_reservations_check`: `CHECK (((state = 'settled'::text) = (settled_amount IS NOT NULL)))`
+- `llm_budget_reservations_check`: `CHECK (((state = 'settled'::llm_budget_reservations_state) = (settled_amount IS NOT NULL)))`
 - `llm_budget_reservations_check1`: `CHECK (((settled_amount >= (0)::numeric) AND (settled_amount <= upper_bound)))`
 - `llm_budget_reservations_id_operation_id_key`: `UNIQUE (id, operation_id)`
 - `llm_budget_reservations_operation_id_fkey`: `FOREIGN KEY (operation_id) REFERENCES llm_provider_calls(physical_call_id)`
@@ -2349,7 +2354,6 @@ Constraints:
 - `llm_budget_reservations_period_id_fkey`: `FOREIGN KEY (period_id) REFERENCES llm_budget_periods(id)`
 - `llm_budget_reservations_pkey`: `PRIMARY KEY (id)`
 - `llm_budget_reservations_pricing_snapshot_schema_version_check`: `CHECK ((pricing_snapshot_schema_version = 1))`
-- `llm_budget_reservations_state_check`: `CHECK ((state = ANY (ARRAY['reserved'::text, 'settled'::text])))`
 - `llm_budget_reservations_upper_bound_check`: `CHECK ((upper_bound >= (0)::numeric))`
 
 Indexes:
@@ -2375,17 +2379,16 @@ Owner: Services/Llm/Cache; retention: financial.
 | content_ordering_hash | bytea / bytea | NO | bytea NOT NULL |
 | provider_name | text / text | YES | text |
 | expires_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| creation_state | text / text | NO | text NOT NULL |
+| creation_state | USER-DEFINED / llm_context_caches_creation_state | NO | public.llm_context_caches_creation_state NOT NULL |
 | creation_token | uuid / uuid | YES | uuid |
 | creation_lease_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | cost | numeric / numeric | NO | numeric(24,8) NOT NULL |
 
 Constraints:
 - `llm_context_caches_check`: `CHECK (((creation_token IS NULL) = (creation_lease_until IS NULL)))`
-- `llm_context_caches_check1`: `CHECK (((creation_state <> 'active'::text) OR ((provider_name IS NOT NULL) AND (expires_at IS NOT NULL))))`
+- `llm_context_caches_check1`: `CHECK (((creation_state <> 'active'::llm_context_caches_creation_state) OR ((provider_name IS NOT NULL) AND (expires_at IS NOT NULL))))`
 - `llm_context_caches_content_ordering_hash_check`: `CHECK ((octet_length(content_ordering_hash) = 32))`
 - `llm_context_caches_cost_check`: `CHECK ((cost >= (0)::numeric))`
-- `llm_context_caches_creation_state_check`: `CHECK ((creation_state = ANY (ARRAY['creating'::text, 'active'::text, 'expired'::text])))`
 - `llm_context_caches_creation_token_fkey`: `FOREIGN KEY (creation_token) REFERENCES llm_provider_calls(physical_call_id)`
 - `llm_context_caches_pkey`: `PRIMARY KEY (id)`
 - `llm_context_caches_provider_id_account_id_api_surface_model_key`: `UNIQUE (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)`
@@ -2397,6 +2400,47 @@ Constraints:
 Indexes:
 - `llm_context_caches_pkey`: `CREATE UNIQUE INDEX llm_context_caches_pkey ON public.llm_context_caches USING btree (id)`
 - `llm_context_caches_provider_id_account_id_api_surface_model_key`: `CREATE UNIQUE INDEX llm_context_caches_provider_id_account_id_api_surface_model_key ON public.llm_context_caches USING btree (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)`
+
+#### llm_execution_targets
+
+Owner: AgentHub catalog projection; retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| connection_id | text / text | NO | text NOT NULL |
+| remote_account_id | uuid / uuid | NO | uuid NOT NULL |
+| remote_kind | USER-DEFINED / llm_remote_kind | NO | public.llm_remote_kind NOT NULL |
+| remote_provider | USER-DEFINED / llm_remote_provider | NO | public.llm_remote_provider NOT NULL |
+| account_label | text / text | NO | text NOT NULL |
+| model_id | text / text | NO | text NOT NULL |
+| display_name | text / text | NO | text NOT NULL |
+| allowed_efforts | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
+| default_effort | text / text | YES | text |
+| capabilities | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| pricing | jsonb / jsonb | YES | jsonb |
+| quota_group | text / text | NO | text NOT NULL |
+| billing_mode | USER-DEFINED / llm_billing_mode | NO | public.llm_billing_mode NOT NULL |
+| availability | USER-DEFINED / llm_target_availability | NO | public.llm_target_availability NOT NULL |
+| cooldown_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| catalog_revision | bigint / int8 | NO | bigint NOT NULL |
+| synced_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| is_available_for_new_runs | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| locally_enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_execution_targets_catalog_revision_check`: `CHECK ((catalog_revision >= 1))`
+- `llm_execution_targets_connection_id_check`: `CHECK ((length(connection_id) > 0))`
+- `llm_execution_targets_connection_id_remote_account_id_model_key`: `UNIQUE (connection_id, remote_account_id, model_id)`
+- `llm_execution_targets_model_id_check`: `CHECK ((length(model_id) > 0))`
+- `llm_execution_targets_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `llm_execution_targets_connection_id_remote_account_id_model_key`: `CREATE UNIQUE INDEX llm_execution_targets_connection_id_remote_account_id_model_key ON public.llm_execution_targets USING btree (connection_id, remote_account_id, model_id)`
+- `llm_execution_targets_pkey`: `CREATE UNIQUE INDEX llm_execution_targets_pkey ON public.llm_execution_targets USING btree (id)`
+- `llm_execution_targets_selectable_idx`: `CREATE INDEX llm_execution_targets_selectable_idx ON public.llm_execution_targets USING btree (connection_id, is_available_for_new_runs, locally_enabled, remote_provider)`
 
 #### llm_file_assets
 
@@ -2411,20 +2455,19 @@ Owner: Services/Llm/Cache; retention: financial.
 | content_hash | bytea / bytea | NO | bytea NOT NULL |
 | mime | text / text | NO | text NOT NULL |
 | provider_uri | text / text | YES | text |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / llm_file_assets_state | NO | public.llm_file_assets_state NOT NULL |
 | expires_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | creation_token | uuid / uuid | YES | uuid |
 | creation_lease_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 
 Constraints:
 - `llm_file_assets_check`: `CHECK (((creation_token IS NULL) = (creation_lease_until IS NULL)))`
-- `llm_file_assets_check1`: `CHECK (((state <> ALL (ARRAY['PROCESSING'::text, 'ACTIVE'::text])) OR ((provider_uri IS NOT NULL) AND (expires_at IS NOT NULL))))`
+- `llm_file_assets_check1`: `CHECK (((state <> ALL (ARRAY['PROCESSING'::llm_file_assets_state, 'ACTIVE'::llm_file_assets_state])) OR ((provider_uri IS NOT NULL) AND (expires_at IS NOT NULL))))`
 - `llm_file_assets_content_hash_check`: `CHECK ((octet_length(content_hash) = 32))`
 - `llm_file_assets_creation_token_fkey`: `FOREIGN KEY (creation_token) REFERENCES llm_provider_calls(physical_call_id)`
 - `llm_file_assets_pkey`: `PRIMARY KEY (id)`
 - `llm_file_assets_provider_id_account_id_api_surface_content__key`: `UNIQUE (provider_id, account_id, api_surface, content_hash, mime)`
 - `llm_file_assets_provider_id_fkey`: `FOREIGN KEY (provider_id) REFERENCES llm_providers(id)`
-- `llm_file_assets_state_check`: `CHECK ((state = ANY (ARRAY['creating'::text, 'PROCESSING'::text, 'ACTIVE'::text, 'FAILED'::text, 'expired'::text])))`
 
 Indexes:
 - `llm_file_assets_pkey`: `CREATE UNIQUE INDEX llm_file_assets_pkey ON public.llm_file_assets USING btree (id)`
@@ -2440,7 +2483,7 @@ Owner: P3.9; retention: financial.
 | account_id | text / text | NO | text NOT NULL |
 | currency | text / text | NO | text NOT NULL |
 | physical_call_id | uuid / uuid | YES | uuid |
-| action | text / text | NO | text NOT NULL |
+| action | USER-DEFINED / llm_financial_actions_action | NO | public.llm_financial_actions_action NOT NULL |
 | actor | text / text | NO | text NOT NULL |
 | reason | text / text | NO | text NOT NULL |
 | details | jsonb / jsonb | NO | jsonb NOT NULL |
@@ -2449,7 +2492,6 @@ Owner: P3.9; retention: financial.
 
 Constraints:
 - `llm_financial_actions_account_id_currency_fkey`: `FOREIGN KEY (account_id, currency) REFERENCES llm_budget_accounts(account_id, currency)`
-- `llm_financial_actions_action_check`: `CHECK ((action = ANY (ARRAY['policy_change'::text, 'conservative_settlement'::text, 'abandon_unknown'::text, 'receipt_reconciliation'::text])))`
 - `llm_financial_actions_actor_check`: `CHECK ((length(actor) > 0))`
 - `llm_financial_actions_details_schema_version_check`: `CHECK ((details_schema_version = 1))`
 - `llm_financial_actions_physical_call_id_fkey`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id)`
@@ -2466,7 +2508,6 @@ Owner: Llm; retention: business.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | bigint / int8 | NO | bigint NOT NULL |
-| document_type | text / text | NO | text NOT NULL |
 | key | text / text | NO | text NOT NULL |
 | step | text / text | NO | text NOT NULL |
 | content | text / text | NO | text NOT NULL |
@@ -2476,9 +2517,9 @@ Owner: Llm; retention: business.
 | is_protected | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| document_type | USER-DEFINED / prc_ai_document_scope | NO | public.prc_ai_document_scope NOT NULL |
 
 Constraints:
-- `llm_prompts_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text, 'any'::text])))`
 - `llm_prompts_document_type_key_version_unique`: `UNIQUE (document_type, key, version)`
 - `llm_prompts_pkey`: `PRIMARY KEY (id)`
 
@@ -2510,29 +2551,29 @@ Owner: P3.9; retention: financial.
 | wire_fingerprint | bytea / bytea | YES | bytea |
 | http_status | smallint / int2 | YES | smallint |
 | finish_reason | text / text | YES | text |
-| usage_status | text / text | NO | text NOT NULL |
+| usage_status | USER-DEFINED / llm_provider_calls_usage_status | NO | public.llm_provider_calls_usage_status NOT NULL |
 | usage | jsonb / jsonb | YES | jsonb |
 | usage_schema_version | smallint / int2 | YES | smallint |
 | cost_estimate | numeric / numeric | NO | numeric(24,8) NOT NULL |
 | cost_actual | numeric / numeric | YES | numeric(24,8) |
 | receipt_id | uuid / uuid | YES | uuid |
-| receipt_state | text / text | NO | text NOT NULL |
+| receipt_state | USER-DEFINED / llm_provider_calls_receipt_state | NO | public.llm_provider_calls_receipt_state NOT NULL |
 | receipt_upload_key | text / text | NO | text NOT NULL |
 | receipt_disk | text / text | YES | text |
 | receipt_key | text / text | YES | text |
 | receipt_hash | bytea / bytea | YES | bytea |
 | receipt_schema_version | smallint / int2 | YES | smallint |
 | reservation_id | uuid / uuid | NO | uuid NOT NULL |
-| outcome | text / text | YES | text |
+| outcome | USER-DEFINED / llm_provider_calls_outcome | YES | public.llm_provider_calls_outcome |
 | charge_evidence | text / text | YES | text |
 
 Constraints:
 - `llm_provider_calls_check`: `CHECK (((usage IS NULL) = (usage_schema_version IS NULL)))`
 - `llm_provider_calls_check1`: `CHECK (((receipt_key IS NULL) = (receipt_hash IS NULL)))`
 - `llm_provider_calls_check2`: `CHECK (((receipt_key IS NULL) = (receipt_schema_version IS NULL)))`
-- `llm_provider_calls_check3`: `CHECK (((receipt_state = 'verified'::text) = (receipt_key IS NOT NULL)))`
-- `llm_provider_calls_check4`: `CHECK (((receipt_state <> ALL (ARRAY['verified'::text, 'unknown'::text])) OR (send_claimed_at IS NOT NULL)))`
-- `llm_provider_calls_check5`: `CHECK (((receipt_state <> 'not_sent'::text) OR ((send_claimed_at IS NULL) AND (cost_actual = (0)::numeric))))`
+- `llm_provider_calls_check3`: `CHECK (((receipt_state = 'verified'::llm_provider_calls_receipt_state) = (receipt_key IS NOT NULL)))`
+- `llm_provider_calls_check4`: `CHECK (((receipt_state <> ALL (ARRAY['verified'::llm_provider_calls_receipt_state, 'unknown'::llm_provider_calls_receipt_state])) OR (send_claimed_at IS NOT NULL)))`
+- `llm_provider_calls_check5`: `CHECK (((receipt_state <> 'not_sent'::llm_provider_calls_receipt_state) OR ((send_claimed_at IS NULL) AND (cost_actual = (0)::numeric))))`
 - `llm_provider_calls_check6`: `CHECK (((receipt_key IS NULL) OR (receipt_key = receipt_upload_key)))`
 - `llm_provider_calls_cost_actual_check`: `CHECK ((cost_actual >= (0)::numeric))`
 - `llm_provider_calls_cost_estimate_check`: `CHECK ((cost_estimate >= (0)::numeric))`
@@ -2540,7 +2581,6 @@ Constraints:
 - `llm_provider_calls_logical_request_id_fkey`: `FOREIGN KEY (logical_request_id) REFERENCES llm_provider_requests(logical_request_id)`
 - `llm_provider_calls_logical_request_id_ordinal_key`: `UNIQUE (logical_request_id, ordinal)`
 - `llm_provider_calls_ordinal_check`: `CHECK ((ordinal >= 1))`
-- `llm_provider_calls_outcome_check`: `CHECK ((outcome = ANY (ARRAY['not_sent'::text, 'success'::text, 'known_nonbillable_cache_miss'::text, 'known_retryable_nonbillable'::text, 'billed_error'::text, 'unknown'::text])))`
 - `llm_provider_calls_owner_work_generation_check`: `CHECK ((owner_work_generation >= 1))`
 - `llm_provider_calls_physical_call_id_logical_request_id_key`: `UNIQUE (physical_call_id, logical_request_id)`
 - `llm_provider_calls_pkey`: `PRIMARY KEY (physical_call_id)`
@@ -2548,13 +2588,11 @@ Constraints:
 - `llm_provider_calls_receipt_hash_check`: `CHECK ((octet_length(receipt_hash) = 32))`
 - `llm_provider_calls_receipt_id_key`: `UNIQUE (receipt_id)`
 - `llm_provider_calls_receipt_schema_version_check`: `CHECK ((receipt_schema_version = 1))`
-- `llm_provider_calls_receipt_state_check`: `CHECK ((receipt_state = ANY (ARRAY['pending'::text, 'verified'::text, 'not_sent'::text, 'unknown'::text])))`
 - `llm_provider_calls_receipt_upload_key_key`: `UNIQUE (receipt_upload_key)`
 - `llm_provider_calls_request_epoch_check`: `CHECK ((request_epoch >= 1))`
 - `llm_provider_calls_reservation_fk`: `FOREIGN KEY (reservation_id, physical_call_id) REFERENCES llm_budget_reservations(id, operation_id) DEFERRABLE INITIALLY DEFERRED`
 - `llm_provider_calls_reservation_id_key`: `UNIQUE (reservation_id)`
 - `llm_provider_calls_usage_schema_version_check`: `CHECK ((usage_schema_version > 0))`
-- `llm_provider_calls_usage_status_check`: `CHECK ((usage_status = ANY (ARRAY['known'::text, 'unknown'::text])))`
 - `llm_provider_calls_wire_fingerprint_check`: `CHECK ((octet_length(wire_fingerprint) = 32))`
 
 Indexes:
@@ -2577,14 +2615,14 @@ Owner: P3.9; retention: financial.
 | logical_key | bytea / bytea | NO | bytea NOT NULL |
 | recipe_hash | bytea / bytea | NO | bytea NOT NULL |
 | input_hash | bytea / bytea | NO | bytea NOT NULL |
-| purpose | text / text | NO | text NOT NULL |
+| purpose | USER-DEFINED / llm_provider_requests_purpose | NO | public.llm_provider_requests_purpose NOT NULL |
 | semantic_reask_ordinal | bigint / int8 | NO | bigint NOT NULL |
 | replay_intent_id | uuid / uuid | NO | uuid NOT NULL |
 | replay_of | uuid / uuid | YES | uuid |
 | command_id | uuid / uuid | YES | uuid |
 | replay_actor | text / text | YES | text |
 | replay_reason | text / text | YES | text |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / llm_provider_requests_state | NO | public.llm_provider_requests_state NOT NULL |
 | request_epoch | bigint / int8 | NO | bigint NOT NULL |
 | idempotency_key | text / text | YES | text |
 | consumer_correlation_id | text / text | NO | text NOT NULL |
@@ -2604,19 +2642,17 @@ Constraints:
 - `llm_provider_requests_logical_key_key`: `UNIQUE (logical_key)`
 - `llm_provider_requests_max_physical_attempts_check`: `CHECK (((max_physical_attempts >= 1) AND (max_physical_attempts <= 10)))`
 - `llm_provider_requests_pkey`: `PRIMARY KEY (logical_request_id)`
-- `llm_provider_requests_purpose_check`: `CHECK ((purpose = ANY (ARRAY['generate'::text, 'cache_create'::text, 'cache_refresh'::text, 'cache_storage'::text, 'file_upload'::text, 'lookup'::text])))`
 - `llm_provider_requests_recipe_hash_check`: `CHECK ((octet_length(recipe_hash) = 32))`
 - `llm_provider_requests_replay_of_fkey`: `FOREIGN KEY (replay_of) REFERENCES llm_provider_requests(logical_request_id)`
 - `llm_provider_requests_request_epoch_check`: `CHECK ((request_epoch >= 1))`
 - `llm_provider_requests_reservation_amount_check`: `CHECK ((reservation_amount >= (0)::numeric))`
 - `llm_provider_requests_semantic_reask_ordinal_check`: `CHECK (((semantic_reask_ordinal >= 0) AND (semantic_reask_ordinal <= 1)))`
-- `llm_provider_requests_state_check`: `CHECK ((state = ANY (ARRAY['prepared'::text, 'sending'::text, 'completed'::text, 'failed_known'::text, 'unknown'::text, 'abandoned_unknown'::text])))`
 
 Indexes:
 - `llm_provider_requests_command_id_key`: `CREATE UNIQUE INDEX llm_provider_requests_command_id_key ON public.llm_provider_requests USING btree (command_id)`
 - `llm_provider_requests_logical_key_key`: `CREATE UNIQUE INDEX llm_provider_requests_logical_key_key ON public.llm_provider_requests USING btree (logical_key)`
 - `llm_provider_requests_pkey`: `CREATE UNIQUE INDEX llm_provider_requests_pkey ON public.llm_provider_requests USING btree (logical_request_id)`
-- `llm_provider_requests_unknown_state_idx`: `CREATE INDEX llm_provider_requests_unknown_state_idx ON public.llm_provider_requests USING btree (logical_request_id) WHERE (state = ANY (ARRAY['unknown'::text, 'abandoned_unknown'::text]))`
+- `llm_provider_requests_unknown_state_idx`: `CREATE INDEX llm_provider_requests_unknown_state_idx ON public.llm_provider_requests USING btree (logical_request_id) WHERE (state = ANY (ARRAY['unknown'::llm_provider_requests_state, 'abandoned_unknown'::llm_provider_requests_state]))`
 
 #### llm_providers
 
@@ -2648,7 +2684,6 @@ Owner: Llm; retention: business.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | bigint / int8 | NO | bigint NOT NULL |
-| document_type | text / text | NO | text NOT NULL |
 | purpose | text / text | NO | text NOT NULL |
 | provider_id | bigint / int8 | NO | bigint NOT NULL |
 | model | text / text | NO | text NOT NULL |
@@ -2658,9 +2693,9 @@ Owner: Llm; retention: business.
 | shadow | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| document_type | USER-DEFINED / prc_ai_document_scope | NO | public.prc_ai_document_scope NOT NULL |
 
 Constraints:
-- `llm_routes_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text, 'any'::text])))`
 - `llm_routes_document_type_purpose_priority_shadow_unique`: `UNIQUE (document_type, purpose, priority, shadow)`
 - `llm_routes_pkey`: `PRIMARY KEY (id)`
 - `llm_routes_provider_id_foreign`: `FOREIGN KEY (provider_id) REFERENCES llm_providers(id)`
@@ -2727,9 +2762,9 @@ Owner: Organization; retention: business.
 | phone | character varying / varchar | YES | character varying(255) |
 | email | character varying / varchar | YES | character varying(255) |
 | attributes | jsonb / jsonb | YES | jsonb |
+| attributes_observed_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
-| attributes_observed_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
 
 Constraints:
 - `org_organizations_pkey`: `PRIMARY KEY (id)`
@@ -2765,14 +2800,13 @@ Owner: AcquisitionScheduler; retention: authority.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | profile_id | bigint / int8 | NO | bigint NOT NULL |
-| acquisition_kind | text / text | NO | text NOT NULL |
+| acquisition_kind | USER-DEFINED / prc_acquisition_kind | NO | public.prc_acquisition_kind NOT NULL |
 | cron | text / text | NO | text NOT NULL |
 | timezone | text / text | NO | text NOT NULL |
 | profile_version | bigint / int8 | NO | bigint NOT NULL |
 | next_due_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 
 Constraints:
-- `prc_acquisition_schedules_acquisition_kind_check`: `CHECK ((acquisition_kind = ANY (ARRAY['fresh'::text, 'archive'::text, 'delta'::text])))`
 - `prc_acquisition_schedules_cron_check`: `CHECK (((length(cron) >= 1) AND (length(cron) <= 200)))`
 - `prc_acquisition_schedules_pkey`: `PRIMARY KEY (profile_id, acquisition_kind)`
 - `prc_acquisition_schedules_profile_id_fkey`: `FOREIGN KEY (profile_id) REFERENCES prc_crawlers(id)`
@@ -2794,7 +2828,7 @@ Owner: Repositories/Procurement/Network; retention: authority.
 | capability | text / text | NO | text NOT NULL |
 | adapter_version | text / text | NO | text NOT NULL |
 | contract_version | text / text | NO | text NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_adapter_health_state | NO | public.prc_adapter_health_state NOT NULL |
 | health_epoch | bigint / int8 | NO | bigint NOT NULL |
 | state_version | bigint / int8 | NO | bigint NOT NULL |
 | reason_code | text / text | YES | text |
@@ -2812,7 +2846,6 @@ Constraints:
 - `prc_adapter_health_platform_id_capability_adapter_version_c_key`: `UNIQUE (platform_id, capability, adapter_version, contract_version)`
 - `prc_adapter_health_platform_id_fkey`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_adapter_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `prc_adapter_health_state_check`: `CHECK ((state = ANY (ARRAY['healthy'::text, 'suspect'::text, 'held'::text, 'validating'::text])))`
 - `prc_adapter_health_state_version_check`: `CHECK ((state_version >= 1))`
 
 Indexes:
@@ -2830,7 +2863,7 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | dispatch_generation | bigint / int8 | NO | bigint NOT NULL |
 | required_lane_set_hash | bytea / bytea | NO | bytea NOT NULL |
 | attempt_id | uuid / uuid | YES | uuid |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_admission_group_state | NO | public.prc_admission_group_state NOT NULL |
 | version | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
 | admitted_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | released_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
@@ -2841,12 +2874,11 @@ Constraints:
 - `prc_admission_groups_dispatch_generation_check`: `CHECK ((dispatch_generation >= 1))`
 - `prc_admission_groups_pkey`: `PRIMARY KEY (id)`
 - `prc_admission_groups_required_lane_set_hash_check`: `CHECK ((octet_length(required_lane_set_hash) = 32))`
-- `prc_admission_groups_state_check`: `CHECK ((state = ANY (ARRAY['admitted'::text, 'running'::text, 'released'::text])))`
 - `prc_admission_groups_version_check`: `CHECK ((version >= 1))`
 - `prc_admission_groups_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
 Indexes:
-- `prc_admission_groups_active_work_unique`: `CREATE UNIQUE INDEX prc_admission_groups_active_work_unique ON public.prc_admission_groups USING btree (work_id) WHERE (state <> 'released'::text)`
+- `prc_admission_groups_active_work_unique`: `CREATE UNIQUE INDEX prc_admission_groups_active_work_unique ON public.prc_admission_groups USING btree (work_id) WHERE (state <> 'released'::prc_admission_group_state)`
 - `prc_admission_groups_pkey`: `CREATE UNIQUE INDEX prc_admission_groups_pkey ON public.prc_admission_groups USING btree (id)`
 
 #### prc_ai_analyses
@@ -2859,9 +2891,6 @@ Owner: Procurement; retention: business.
 | uuid | uuid / uuid | NO | uuid NOT NULL |
 | document_version_id | bigint / int8 | NO | bigint NOT NULL |
 | analysis_run_id | uuid / uuid | YES | uuid |
-| step | text / text | NO | text NOT NULL |
-| status | text / text | NO | text NOT NULL |
-| document_type | text / text | YES | text |
 | result | jsonb / jsonb | YES | jsonb |
 | provider | text / text | YES | text |
 | model | text / text | YES | text |
@@ -2881,25 +2910,26 @@ Owner: Procurement; retention: business.
 | is_shadow | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| document_type | USER-DEFINED / prc_ai_document_type | YES | public.prc_ai_document_type |
+| step | USER-DEFINED / prc_ai_analysis_step | NO | public.prc_ai_analysis_step NOT NULL |
+| status | USER-DEFINED / prc_ai_result_status | NO | public.prc_ai_result_status NOT NULL |
 
 Constraints:
 - `prc_ai_analyses_analysis_run_fk`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)`
-- `prc_ai_analyses_document_type_check`: `CHECK (((document_type IS NULL) OR (document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text]))))`
 - `prc_ai_analyses_document_version_id_foreign`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
 - `prc_ai_analyses_parent_analysis_id_foreign`: `FOREIGN KEY (parent_analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE SET NULL`
 - `prc_ai_analyses_pkey`: `PRIMARY KEY (id)`
-- `prc_ai_analyses_result_status_check`: `CHECK ((status = ANY (ARRAY['succeeded'::text, 'skipped'::text])))`
 - `prc_ai_analyses_reviewed_by_foreign`: `FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL`
-- `prc_ai_analyses_screening_result_schema_check`: `CHECK (((step <> 'screening'::text) OR (status <> 'succeeded'::text) OR (superseded_at IS NOT NULL) OR (is_shadow = true) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))`
+- `prc_ai_analyses_screening_result_schema_check`: `CHECK (((step <> 'screening'::prc_ai_analysis_step) OR (status <> 'succeeded'::prc_ai_result_status) OR (superseded_at IS NOT NULL) OR (is_shadow = true) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))`
 - `prc_ai_analyses_uuid_unique`: `UNIQUE (uuid)`
 
 Indexes:
-- `prc_ai_analyses_active_screening_cardinality_index`: `CREATE INDEX prc_ai_analyses_active_screening_cardinality_index ON public.prc_ai_analyses USING btree ((((result -> 'screening'::text) ->> 'estimate_cardinality'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_disposition_index`: `CREATE INDEX prc_ai_analyses_active_screening_disposition_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'disposition'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_reason_index`: `CREATE INDEX prc_ai_analyses_active_screening_reason_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'reason'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_summary_search_index`: `CREATE INDEX prc_ai_analyses_active_screening_summary_search_index ON public.prc_ai_analyses USING gin (to_tsvector('russian'::regconfig, COALESCE((result #>> '{screening,summary}'::text[]), ''::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_tags_gin_index`: `CREATE INDEX prc_ai_analyses_active_screening_tags_gin_index ON public.prc_ai_analyses USING gin (((result #> '{screening,tags}'::text[]))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_type_index`: `CREATE INDEX prc_ai_analyses_active_screening_type_index ON public.prc_ai_analyses USING btree (document_type) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_cardinality_index`: `CREATE INDEX prc_ai_analyses_active_screening_cardinality_index ON public.prc_ai_analyses USING btree ((((result -> 'screening'::text) ->> 'estimate_cardinality'::text))) WHERE ((step = 'screening'::prc_ai_analysis_step) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_disposition_index`: `CREATE INDEX prc_ai_analyses_active_screening_disposition_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'disposition'::text))) WHERE ((step = 'screening'::prc_ai_analysis_step) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_reason_index`: `CREATE INDEX prc_ai_analyses_active_screening_reason_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'reason'::text))) WHERE ((step = 'screening'::prc_ai_analysis_step) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_summary_search_index`: `CREATE INDEX prc_ai_analyses_active_screening_summary_search_index ON public.prc_ai_analyses USING gin (to_tsvector('russian'::regconfig, COALESCE((result #>> '{screening,summary}'::text[]), ''::text))) WHERE ((step = 'screening'::prc_ai_analysis_step) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_tags_gin_index`: `CREATE INDEX prc_ai_analyses_active_screening_tags_gin_index ON public.prc_ai_analyses USING gin (((result #> '{screening,tags}'::text[]))) WHERE ((step = 'screening'::prc_ai_analysis_step) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_type_index`: `CREATE INDEX prc_ai_analyses_active_screening_type_index ON public.prc_ai_analyses USING btree (document_type) WHERE ((step = 'screening'::prc_ai_analysis_step) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
 - `prc_ai_analyses_active_version_step_unique`: `CREATE UNIQUE INDEX prc_ai_analyses_active_version_step_unique ON public.prc_ai_analyses USING btree (document_version_id, step) WHERE ((superseded_at IS NULL) AND (is_shadow = false))`
 - `prc_ai_analyses_analysis_run_id_index`: `CREATE INDEX prc_ai_analyses_analysis_run_id_index ON public.prc_ai_analyses USING btree (analysis_run_id)`
 - `prc_ai_analyses_document_version_id_index`: `CREATE INDEX prc_ai_analyses_document_version_id_index ON public.prc_ai_analyses USING btree (document_version_id)`
@@ -2920,7 +2950,6 @@ Owner: Procurement; retention: business.
 | uuid | uuid / uuid | NO | uuid NOT NULL |
 | analysis_id | bigint / int8 | NO | bigint NOT NULL |
 | estimate_id | bigint / int8 | YES | bigint |
-| document_type | text / text | NO | text NOT NULL |
 | field_path | text / text | YES | text |
 | reason | text / text | NO | text NOT NULL |
 | content | text / text | NO | text NOT NULL |
@@ -2930,11 +2959,11 @@ Owner: Procurement; retention: business.
 | applied_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| document_type | USER-DEFINED / prc_ai_document_type | NO | public.prc_ai_document_type NOT NULL |
 
 Constraints:
 - `prc_ai_corrections_analysis_id_foreign`: `FOREIGN KEY (analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE CASCADE`
 - `prc_ai_corrections_created_by_foreign`: `FOREIGN KEY (created_by) REFERENCES users(id)`
-- `prc_ai_corrections_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
 - `prc_ai_corrections_estimate_id_foreign`: `FOREIGN KEY (estimate_id) REFERENCES prc_estimates(id) ON DELETE SET NULL`
 - `prc_ai_corrections_pkey`: `PRIMARY KEY (id)`
 - `prc_ai_corrections_uuid_unique`: `UNIQUE (uuid)`
@@ -2956,8 +2985,6 @@ Owner: Procurement; retention: business.
 | document_version_id | bigint / int8 | NO | bigint NOT NULL |
 | fixture_id | bigint / int8 | YES | bigint |
 | analysis_id | bigint / int8 | YES | bigint |
-| document_type | text / text | NO | text NOT NULL |
-| task | text / text | NO | text NOT NULL |
 | gold | jsonb / jsonb | YES | jsonb |
 | gold_ref | text / text | YES | text |
 | source | text / text | NO | text NOT NULL |
@@ -2966,14 +2993,14 @@ Owner: Procurement; retention: business.
 | version | integer / int4 | NO | integer DEFAULT 1 NOT NULL |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| document_type | USER-DEFINED / prc_ai_document_type | NO | public.prc_ai_document_type NOT NULL |
+| task | USER-DEFINED / prc_ai_analysis_step | NO | public.prc_ai_analysis_step NOT NULL |
 
 Constraints:
 - `prc_ai_dataset_examples_analysis_id_foreign`: `FOREIGN KEY (analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE SET NULL`
-- `prc_ai_dataset_examples_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
 - `prc_ai_dataset_examples_document_version_id_foreign`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
 - `prc_ai_dataset_examples_fixture_id_foreign`: `FOREIGN KEY (fixture_id) REFERENCES prc_ai_fixtures(id) ON DELETE SET NULL`
 - `prc_ai_dataset_examples_pkey`: `PRIMARY KEY (id)`
-- `prc_ai_dataset_examples_task_check`: `CHECK ((task = ANY (ARRAY['screening'::text, 'extraction'::text])))`
 - `prc_ai_dataset_examples_verified_by_foreign`: `FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL`
 
 Indexes:
@@ -3015,8 +3042,6 @@ Owner: Procurement; retention: business.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | bigint / int8 | NO | bigint NOT NULL |
-| document_type | text / text | NO | text NOT NULL |
-| task | text / text | NO | text NOT NULL |
 | dataset_version | text / text | NO | text NOT NULL |
 | provider | text / text | NO | text NOT NULL |
 | model | text / text | NO | text NOT NULL |
@@ -3027,11 +3052,11 @@ Owner: Procurement; retention: business.
 | finished_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| document_type | USER-DEFINED / prc_ai_document_scope | NO | public.prc_ai_document_scope NOT NULL |
+| task | USER-DEFINED / prc_ai_analysis_step | NO | public.prc_ai_analysis_step NOT NULL |
 
 Constraints:
-- `prc_ai_eval_runs_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text, 'any'::text])))`
 - `prc_ai_eval_runs_pkey`: `PRIMARY KEY (id)`
-- `prc_ai_eval_runs_task_check`: `CHECK ((task = ANY (ARRAY['screening'::text, 'extraction'::text])))`
 
 Indexes:
 - `prc_ai_eval_runs_pkey`: `CREATE UNIQUE INDEX prc_ai_eval_runs_pkey ON public.prc_ai_eval_runs USING btree (id)`
@@ -3054,8 +3079,6 @@ Owner: Procurement; retention: business.
 | source_path | text / text | NO | text NOT NULL |
 | generator | text / text | YES | text |
 | cluster_id | text / text | YES | text |
-| document_type | text / text | NO | text NOT NULL |
-| owner_document_type | text / text | NO | text NOT NULL |
 | title | text / text | NO | text NOT NULL |
 | quirks | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
 | type_profile | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
@@ -3066,13 +3089,13 @@ Owner: Procurement; retention: business.
 | notes | text / text | YES | text |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| document_type | USER-DEFINED / prc_ai_document_type | NO | public.prc_ai_document_type NOT NULL |
+| owner_document_type | USER-DEFINED / prc_ai_document_type | NO | public.prc_ai_document_type NOT NULL |
 
 Constraints:
 - `prc_ai_fixtures_code_unique`: `UNIQUE (code)`
 - `prc_ai_fixtures_document_id_foreign`: `FOREIGN KEY (document_id) REFERENCES prc_documents(id) ON DELETE SET NULL`
 - `prc_ai_fixtures_document_id_unique`: `UNIQUE (document_id)`
-- `prc_ai_fixtures_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
-- `prc_ai_fixtures_owner_document_type_check`: `CHECK ((owner_document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text])))`
 - `prc_ai_fixtures_pkey`: `PRIMARY KEY (id)`
 - `prc_ai_fixtures_sha256_unique`: `UNIQUE (sha256)`
 - `prc_ai_fixtures_verified_by_foreign`: `FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL`
@@ -3104,8 +3127,6 @@ Owner: Procurement; retention: business.
 | base_version | integer / int4 | YES | integer |
 | proposed_content | text / text | YES | text |
 | hint | text / text | YES | text |
-| document_type | text / text | NO | text NOT NULL |
-| analysis_step | text / text | YES | text |
 | rationale | text / text | NO | text NOT NULL |
 | evidence | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
 | decided_by | bigint / int8 | YES | bigint |
@@ -3116,13 +3137,13 @@ Owner: Procurement; retention: business.
 | reverted_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| document_type | USER-DEFINED / prc_ai_document_scope | NO | public.prc_ai_document_scope NOT NULL |
+| analysis_step | USER-DEFINED / prc_ai_analysis_step | YES | public.prc_ai_analysis_step |
 
 Constraints:
 - `prc_ai_prompt_suggestions_analysis_id_foreign`: `FOREIGN KEY (analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE SET NULL`
-- `prc_ai_prompt_suggestions_analysis_step_check`: `CHECK (((analysis_step IS NULL) OR (analysis_step = ANY (ARRAY['screening'::text, 'extraction'::text]))))`
 - `prc_ai_prompt_suggestions_call_fk`: `FOREIGN KEY (llm_call_id) REFERENCES llm_provider_calls(physical_call_id)`
 - `prc_ai_prompt_suggestions_decided_by_foreign`: `FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL`
-- `prc_ai_prompt_suggestions_document_type_check`: `CHECK ((document_type = ANY (ARRAY['estimate'::text, 'tech_spec'::text, 'contract_draft'::text, 'protocol'::text, 'unknown'::text, 'any'::text])))`
 - `prc_ai_prompt_suggestions_eval_run_id_foreign`: `FOREIGN KEY (eval_run_id) REFERENCES prc_ai_eval_runs(id) ON DELETE SET NULL`
 - `prc_ai_prompt_suggestions_fixture_id_foreign`: `FOREIGN KEY (fixture_id) REFERENCES prc_ai_fixtures(id) ON DELETE SET NULL`
 - `prc_ai_prompt_suggestions_pkey`: `PRIMARY KEY (id)`
@@ -3180,6 +3201,39 @@ Indexes:
 - `prc_analysis_chunks_pkey`: `CREATE UNIQUE INDEX prc_analysis_chunks_pkey ON public.prc_analysis_chunks USING btree (id)`
 - `prc_analysis_chunks_run_id_window_key_recipe_hash_subrange__key`: `CREATE UNIQUE INDEX prc_analysis_chunks_run_id_window_key_recipe_hash_subrange__key ON public.prc_analysis_chunks USING btree (run_id, window_key, recipe_hash, subrange_key, output_ordinal)`
 
+#### prc_analysis_document_results
+
+Owner: Procurement extraction; retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| analysis_run_id | uuid / uuid | NO | uuid NOT NULL |
+| recipe_hash | bytea / bytea | NO | bytea NOT NULL |
+| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
+| remote_job_id | uuid / uuid | NO | uuid NOT NULL |
+| source_blob_sha256 | bytea / bytea | NO | bytea NOT NULL |
+| output_hash | bytea / bytea | NO | bytea NOT NULL |
+| canonical_payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| canonical_payload_schema_version | smallint / int2 | NO | smallint NOT NULL |
+| validation_summary | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| coverage_verified | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| completed_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_analysis_document_result_canonical_payload_schema_ver_check`: `CHECK ((canonical_payload_schema_version = 1))`
+- `prc_analysis_document_results_analysis_run_id_fkey`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id) ON DELETE RESTRICT`
+- `prc_analysis_document_results_analysis_run_id_recipe_hash_fkey`: `FOREIGN KEY (analysis_run_id, recipe_hash) REFERENCES prc_analysis_runs(id, recipe_hash)`
+- `prc_analysis_document_results_output_hash_check`: `CHECK ((octet_length(output_hash) = 32))`
+- `prc_analysis_document_results_physical_call_id_fkey`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE RESTRICT`
+- `prc_analysis_document_results_physical_call_id_key`: `UNIQUE (physical_call_id)`
+- `prc_analysis_document_results_pkey`: `PRIMARY KEY (analysis_run_id)`
+- `prc_analysis_document_results_recipe_hash_check`: `CHECK ((octet_length(recipe_hash) = 32))`
+- `prc_analysis_document_results_source_blob_sha256_check`: `CHECK ((octet_length(source_blob_sha256) = 32))`
+
+Indexes:
+- `prc_analysis_document_results_physical_call_id_key`: `CREATE UNIQUE INDEX prc_analysis_document_results_physical_call_id_key ON public.prc_analysis_document_results USING btree (physical_call_id)`
+- `prc_analysis_document_results_pkey`: `CREATE UNIQUE INDEX prc_analysis_document_results_pkey ON public.prc_analysis_document_results USING btree (analysis_run_id)`
+
 #### prc_analysis_llm_requests
 
 Owner: P3.9; retention: financial.
@@ -3216,6 +3270,42 @@ Indexes:
 - `prc_analysis_llm_requests_run_call_idx`: `CREATE INDEX prc_analysis_llm_requests_run_call_idx ON public.prc_analysis_llm_requests USING btree (analysis_run_id, physical_call_id)`
 - `prc_analysis_llm_work_idx`: `CREATE INDEX prc_analysis_llm_work_idx ON public.prc_analysis_llm_requests USING btree (work_id, attempt_id)`
 
+#### prc_analysis_promotions
+
+Owner: Procurement; retention: journal.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| selection_revision | bigint / int8 | NO | bigint NOT NULL |
+| command_id | uuid / uuid | NO | uuid NOT NULL |
+| from_run_id | uuid / uuid | YES | uuid |
+| to_run_id | uuid / uuid | NO | uuid NOT NULL |
+| to_publication_digest | bytea / bytea | NO | bytea NOT NULL |
+| actor_id | bigint / int8 | YES | bigint |
+| reason | text / text | NO | text NOT NULL |
+| occurred_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_analysis_promotions_actor_id_fkey`: `FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL`
+- `prc_analysis_promotions_command_id_key`: `UNIQUE (command_id)`
+- `prc_analysis_promotions_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
+- `prc_analysis_promotions_from_run_id_fkey`: `FOREIGN KEY (from_run_id) REFERENCES prc_analysis_runs(id)`
+- `prc_analysis_promotions_pkey`: `PRIMARY KEY (id)`
+- `prc_analysis_promotions_reason_check`: `CHECK ((length(reason) > 0))`
+- `prc_analysis_promotions_revision_unique`: `UNIQUE (document_version_id, selection_revision)`
+- `prc_analysis_promotions_selection_revision_check`: `CHECK ((selection_revision >= 1))`
+- `prc_analysis_promotions_to_publication_digest_check`: `CHECK ((octet_length(to_publication_digest) = 32))`
+- `prc_analysis_promotions_to_run_id_document_version_id_fkey`: `FOREIGN KEY (to_run_id, document_version_id) REFERENCES prc_analysis_runs(id, document_version_id)`
+- `prc_analysis_promotions_to_run_id_fkey`: `FOREIGN KEY (to_run_id) REFERENCES prc_analysis_runs(id)`
+
+Indexes:
+- `prc_analysis_promotions_command_id_key`: `CREATE UNIQUE INDEX prc_analysis_promotions_command_id_key ON public.prc_analysis_promotions USING btree (command_id)`
+- `prc_analysis_promotions_pkey`: `CREATE UNIQUE INDEX prc_analysis_promotions_pkey ON public.prc_analysis_promotions USING btree (id)`
+- `prc_analysis_promotions_revision_unique`: `CREATE UNIQUE INDEX prc_analysis_promotions_revision_unique ON public.prc_analysis_promotions USING btree (document_version_id, selection_revision)`
+- `prc_analysis_promotions_version_rev_idx`: `CREATE INDEX prc_analysis_promotions_version_rev_idx ON public.prc_analysis_promotions USING btree (document_version_id, selection_revision DESC)`
+
 #### prc_analysis_runs
 
 Owner: P3.8 canonical analysis / Repositories/Procurement/Ai; retention: business.
@@ -3234,15 +3324,19 @@ Owner: P3.8 canonical analysis / Repositories/Procurement/Ai; retention: busines
 | expected_analysis_generation | bigint / int8 | NO | bigint NOT NULL |
 | requested_reason | text / text | NO | text NOT NULL |
 | supersedes_run_id | uuid / uuid | YES | uuid |
-| publication_status | text / text | NO | text NOT NULL |
+| publication_status | USER-DEFINED / prc_analysis_runs_publication_status | NO | public.prc_analysis_runs_publication_status NOT NULL |
+| run_role | USER-DEFINED / prc_analysis_runs_run_role | NO | public.prc_analysis_runs_run_role DEFAULT 'default'::public.prc_analysis_runs_run_role NOT NULL |
+| input_mode | USER-DEFINED / prc_analysis_runs_input_mode | NO | public.prc_analysis_runs_input_mode DEFAULT 'windowed_structured'::public.prc_analysis_runs_input_mode NOT NULL |
+| basis_run_id | uuid / uuid | YES | uuid |
 | screening_result | jsonb / jsonb | YES | jsonb |
 | screening_result_schema_version | smallint / int2 | YES | smallint |
-| screening_disposition | text / text | YES | text |
+| screening_disposition | USER-DEFINED / prc_analysis_runs_screening_disposition | YES | public.prc_analysis_runs_screening_disposition |
 | declared_coverage | jsonb / jsonb | YES | jsonb |
 | declared_coverage_schema_version | smallint / int2 | YES | smallint |
 | publication_digest | bytea / bytea | YES | bytea |
 
 Constraints:
+- `prc_analysis_runs_basis_run_id_fkey`: `FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)`
 - `prc_analysis_runs_coverage_pair`: `CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))`
 - `prc_analysis_runs_coverage_schema`: `CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version = ANY (ARRAY[1, 2]))))`
 - `prc_analysis_runs_coverage_source`: `CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))))))`
@@ -3252,15 +3346,13 @@ Constraints:
 - `prc_analysis_runs_generation_check`: `CHECK ((generation >= 1))`
 - `prc_analysis_runs_id_recipe_unique`: `UNIQUE (id, recipe_hash)`
 - `prc_analysis_runs_pkey`: `PRIMARY KEY (id)`
-- `prc_analysis_runs_publication_check`: `CHECK ((publication_status = ANY (ARRAY['unpublished'::text, 'published'::text])))`
 - `prc_analysis_runs_publication_digest_check`: `CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32)))`
-- `prc_analysis_runs_publication_pair`: `CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL)))`
+- `prc_analysis_runs_publication_pair`: `CHECK (((publication_status = 'published'::prc_analysis_runs_publication_status) = (publication_digest IS NOT NULL)))`
 - `prc_analysis_runs_recipe_hash_check`: `CHECK ((octet_length(recipe_hash) = 32))`
 - `prc_analysis_runs_recipe_schema_version_check`: `CHECK ((recipe_schema_version > 0))`
 - `prc_analysis_runs_representation_hash_check`: `CHECK ((octet_length(representation_hash) = 32))`
 - `prc_analysis_runs_representation_id_fkey`: `FOREIGN KEY (representation_id) REFERENCES prc_document_representations(id)`
 - `prc_analysis_runs_representation_identity_fk`: `FOREIGN KEY (representation_id, document_version_id, representation_hash) REFERENCES prc_document_representations(id, document_version_id, content_hash)`
-- `prc_analysis_runs_screening_disposition_check`: `CHECK ((screening_disposition = ANY (ARRAY['extract'::text, 'retain'::text, 'review'::text, 'ignore'::text])))`
 - `prc_analysis_runs_screening_disposition_pair`: `CHECK (((screening_result IS NULL) = (screening_disposition IS NULL)))`
 - `prc_analysis_runs_screening_schema_check`: `CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version = 1)))`
 - `prc_analysis_runs_screening_schema_pair`: `CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))`
@@ -3268,10 +3360,12 @@ Constraints:
 - `prc_analysis_runs_version_identity_unique`: `UNIQUE (id, document_version_id)`
 
 Indexes:
+- `prc_analysis_runs_basis_idx`: `CREATE INDEX prc_analysis_runs_basis_idx ON public.prc_analysis_runs USING btree (basis_run_id) WHERE (basis_run_id IS NOT NULL)`
 - `prc_analysis_runs_document_version_idx`: `CREATE INDEX prc_analysis_runs_document_version_idx ON public.prc_analysis_runs USING btree (document_version_id)`
 - `prc_analysis_runs_id_recipe_unique`: `CREATE UNIQUE INDEX prc_analysis_runs_id_recipe_unique ON public.prc_analysis_runs USING btree (id, recipe_hash)`
 - `prc_analysis_runs_pkey`: `CREATE UNIQUE INDEX prc_analysis_runs_pkey ON public.prc_analysis_runs USING btree (id)`
 - `prc_analysis_runs_version_identity_unique`: `CREATE UNIQUE INDEX prc_analysis_runs_version_identity_unique ON public.prc_analysis_runs USING btree (id, document_version_id)`
+- `prc_analysis_runs_version_role_idx`: `CREATE INDEX prc_analysis_runs_version_role_idx ON public.prc_analysis_runs USING btree (document_version_id, run_role, publication_status)`
 
 #### prc_analysis_windows
 
@@ -3433,10 +3527,10 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
-| scope_kind | text / text | NO | text NOT NULL |
+| scope_kind | USER-DEFINED / prc_control_scopes_scope_kind | NO | public.prc_control_scopes_scope_kind NOT NULL |
 | scope_key | text / text | NO | text NOT NULL |
 | parent_id | uuid / uuid | YES | uuid |
-| desired_mode | text / text | NO | text DEFAULT 'enabled'::text NOT NULL |
+| desired_mode | USER-DEFINED / prc_control_scopes_desired_mode | NO | public.prc_control_scopes_desired_mode DEFAULT 'enabled'::public.prc_control_scopes_desired_mode NOT NULL |
 | control_version | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
 | changed_by | bigint / int8 | YES | bigint |
 | change_reason | text / text | YES | text |
@@ -3445,12 +3539,10 @@ Owner: Repositories/Procurement/Process; retention: authority.
 Constraints:
 - `prc_control_scopes_changed_by_fkey`: `FOREIGN KEY (changed_by) REFERENCES users(id)`
 - `prc_control_scopes_control_version_check`: `CHECK ((control_version >= 1))`
-- `prc_control_scopes_desired_mode_check`: `CHECK ((desired_mode = ANY (ARRAY['enabled'::text, 'paused'::text])))`
 - `prc_control_scopes_parent_id_fkey`: `FOREIGN KEY (parent_id) REFERENCES prc_control_scopes(id)`
 - `prc_control_scopes_pkey`: `PRIMARY KEY (id)`
-- `prc_control_scopes_root_check`: `CHECK (((scope_kind = 'system'::text) = (parent_id IS NULL)))`
+- `prc_control_scopes_root_check`: `CHECK (((scope_kind = 'system'::prc_control_scopes_scope_kind) = (parent_id IS NULL)))`
 - `prc_control_scopes_scope_key_unique`: `UNIQUE (scope_key)`
-- `prc_control_scopes_scope_kind_check`: `CHECK ((scope_kind = ANY (ARRAY['system'::text, 'acquisition'::text, 'documents'::text, 'platform'::text, 'provider'::text, 'cohort'::text, 'stage'::text])))`
 
 Indexes:
 - `prc_control_scopes_pkey`: `CREATE UNIQUE INDEX prc_control_scopes_pkey ON public.prc_control_scopes USING btree (id)`
@@ -3502,7 +3594,7 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
 | process_run_id | uuid / uuid | NO | uuid NOT NULL |
-| listing_kind | text / text | NO | text NOT NULL |
+| listing_kind | USER-DEFINED / prc_acquisition_kind | NO | public.prc_acquisition_kind NOT NULL |
 | filter_payload | jsonb / jsonb | NO | jsonb NOT NULL |
 | filter_schema_version | smallint / int2 | NO | smallint NOT NULL |
 | filter_hash | bytea / bytea | NO | bytea NOT NULL |
@@ -3513,7 +3605,6 @@ Constraints:
 - `prc_crawl_runs_access_policy_hash_check`: `CHECK ((octet_length(access_policy_hash) = 32))`
 - `prc_crawl_runs_filter_hash_check`: `CHECK ((octet_length(filter_hash) = 32))`
 - `prc_crawl_runs_filter_schema_version_check`: `CHECK ((filter_schema_version > 0))`
-- `prc_crawl_runs_listing_kind_check`: `CHECK ((listing_kind = ANY (ARRAY['fresh'::text, 'archive'::text, 'delta'::text])))`
 - `prc_crawl_runs_pkey`: `PRIMARY KEY (id)`
 - `prc_crawl_runs_process_run_id_fkey`: `FOREIGN KEY (process_run_id) REFERENCES prc_process_runs(id)`
 - `prc_crawl_runs_process_run_id_unique`: `UNIQUE (process_run_id)`
@@ -3532,16 +3623,15 @@ Owner: Procurement; retention: business.
 | registry_id | bigint / int8 | NO | bigint NOT NULL |
 | name | text / text | NO | text NOT NULL |
 | profile_version | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
-| listing_kind | text / text | NO | text DEFAULT 'fresh'::text NOT NULL |
 | filter | jsonb / jsonb | YES | jsonb |
 | schedule | text / text | YES | text |
 | route_profile_id | uuid / uuid | YES | uuid |
 | is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| listing_kind | USER-DEFINED / prc_acquisition_kind | NO | public.prc_acquisition_kind DEFAULT 'fresh'::public.prc_acquisition_kind NOT NULL |
 
 Constraints:
-- `prc_crawlers_listing_kind_check`: `CHECK ((listing_kind = ANY (ARRAY['fresh'::text, 'archive'::text, 'delta'::text])))`
 - `prc_crawlers_pkey`: `PRIMARY KEY (id)`
 - `prc_crawlers_registry_id_foreign`: `FOREIGN KEY (registry_id) REFERENCES prc_registries(id)`
 - `prc_crawlers_route_profile_id_foreign`: `FOREIGN KEY (route_profile_id) REFERENCES prc_network_route_profiles(id)`
@@ -3560,14 +3650,13 @@ Owner: Repositories/Procurement/Crawler; retention: business.
 | procurement_id | bigint / int8 | NO | bigint NOT NULL |
 | input_revision | bigint / int8 | NO | bigint NOT NULL |
 | part_key | text / text | NO | text NOT NULL |
-| completeness | text / text | NO | text NOT NULL |
+| completeness | USER-DEFINED / prc_detail_completeness | NO | public.prc_detail_completeness NOT NULL |
 | result_ref | jsonb / jsonb | NO | jsonb NOT NULL |
 | result_ref_schema_version | smallint / int2 | NO | smallint NOT NULL |
 | source_version | text / text | YES | text |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 
 Constraints:
-- `prc_detail_snapshots_completeness_check`: `CHECK ((completeness = ANY (ARRAY['complete'::text, 'complete_empty'::text, 'partial'::text, 'unavailable'::text, 'not_applicable'::text])))`
 - `prc_detail_snapshots_input_revision_check`: `CHECK ((input_revision >= 1))`
 - `prc_detail_snapshots_part_key_check`: `CHECK (((char_length(part_key) >= 1) AND (char_length(part_key) <= 160)))`
 - `prc_detail_snapshots_pkey`: `PRIMARY KEY (id)`
@@ -3579,7 +3668,7 @@ Constraints:
 Indexes:
 - `prc_detail_snapshots_pkey`: `CREATE UNIQUE INDEX prc_detail_snapshots_pkey ON public.prc_detail_snapshots USING btree (id)`
 - `prc_detail_snapshots_procurement_id_input_revision_part_key_key`: `CREATE UNIQUE INDEX prc_detail_snapshots_procurement_id_input_revision_part_key_key ON public.prc_detail_snapshots USING btree (procurement_id, input_revision, part_key)`
-- `prc_detail_snapshots_published_idx`: `CREATE INDEX prc_detail_snapshots_published_idx ON public.prc_detail_snapshots USING btree (procurement_id, created_at DESC) WHERE ((completeness = 'complete'::text) AND (part_key ~~ '%:published'::text))`
+- `prc_detail_snapshots_published_idx`: `CREATE INDEX prc_detail_snapshots_published_idx ON public.prc_detail_snapshots USING btree (procurement_id, created_at DESC) WHERE ((completeness = 'complete'::prc_detail_completeness) AND (part_key ~~ '%:published'::text))`
 
 #### prc_document_blobs
 
@@ -3678,12 +3767,12 @@ Owner: Procurement; retention: business.
 | disk | text / text | NO | text NOT NULL |
 | downloaded_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone NOT NULL |
 | parent_version_id | bigint / int8 | YES | bigint |
-| created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
-| updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | archive_entry_path | text / text | YES | text |
-| analysis_generation | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
+| analysis_generation | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
 | current_analysis_run_id | uuid / uuid | YES | uuid |
 | published_analysis_run_id | uuid / uuid | YES | uuid |
+| created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 
 Constraints:
 - `prc_document_versions_analysis_generation_check`: `CHECK ((analysis_generation >= 1))`
@@ -3733,7 +3822,9 @@ Owner: Repositories/Procurement (subject authority; Process head fields from P1.
 | first_seen_revision_id | bigint / int8 | YES | bigint |
 | removed_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| current_version_id | bigint / int8 | YES | bigint |
 | last_error | text / text | YES | text |
+| unprocessable_reason | character varying / varchar | YES | character varying(64) |
 | last_error_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | next_retry_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | failed_permanently | boolean / bool | NO | boolean DEFAULT false NOT NULL |
@@ -3744,8 +3835,6 @@ Owner: Repositories/Procurement (subject authority; Process head fields from P1.
 | head_generation | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
 | acquisition_cycle_seq | bigint / int8 | NO | bigint DEFAULT '0'::bigint NOT NULL |
 | next_revalidation_due_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
-| unprocessable_reason | character varying / varchar | YES | character varying(64) |
-| current_version_id | bigint / int8 | YES | bigint |
 
 Constraints:
 - `prc_documents_acquisition_cycle_seq_check`: `CHECK ((acquisition_cycle_seq >= 0))`
@@ -3830,14 +3919,7 @@ Owner: Procurement; retention: business.
 | name | text / text | NO | text NOT NULL |
 | unit | text / text | YES | text |
 | unit_base | text / text | YES | text |
-| unit_multiplier | numeric / numeric | YES | numeric |
-| quantity | numeric / numeric | YES | numeric |
-| unit_price_base | numeric / numeric | YES | numeric |
-| unit_price_curr | numeric / numeric | YES | numeric |
-| total_price_base | numeric / numeric | YES | numeric |
-| total_price_curr | numeric / numeric | YES | numeric |
 | index_code | text / text | YES | text |
-| index_value | numeric / numeric | YES | numeric |
 | source_position_number | text / text | YES | text |
 | work_type_id | bigint / int8 | YES | bigint |
 | attributes | jsonb / jsonb | YES | jsonb |
@@ -3846,13 +3928,20 @@ Owner: Procurement; retention: business.
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | analysis_provenance | jsonb / jsonb | YES | jsonb |
 | analysis_provenance_schema_version | smallint / int2 | YES | smallint |
+| unit_multiplier | numeric / numeric | YES | numeric |
+| quantity | numeric / numeric | YES | numeric |
+| unit_price_base | numeric / numeric | YES | numeric |
+| unit_price_curr | numeric / numeric | YES | numeric |
+| total_price_base | numeric / numeric | YES | numeric |
+| total_price_curr | numeric / numeric | YES | numeric |
+| index_value | numeric / numeric | YES | numeric |
 
 Constraints:
 - `prc_estimate_items_estimate_id_foreign`: `FOREIGN KEY (estimate_id) REFERENCES prc_estimates(id) ON DELETE CASCADE`
 - `prc_estimate_items_estimate_id_row_index_unique`: `UNIQUE (estimate_id, row_index)`
 - `prc_estimate_items_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_items_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_items_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimate_items_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 - `prc_estimate_items_section_id_foreign`: `FOREIGN KEY (section_id) REFERENCES prc_estimate_sections(id) ON DELETE SET NULL`
 - `prc_estimate_items_work_type_id_foreign`: `FOREIGN KEY (work_type_id) REFERENCES prc_estimate_work_types(id) ON DELETE SET NULL`
 
@@ -3877,22 +3966,22 @@ Owner: Procurement; retention: business.
 | name | text / text | NO | text NOT NULL |
 | unit | text / text | YES | text |
 | unit_base | text / text | YES | text |
-| unit_multiplier | numeric / numeric | YES | numeric |
-| quantity | numeric / numeric | YES | numeric |
-| price_base | numeric / numeric | YES | numeric |
-| price_curr | numeric / numeric | YES | numeric |
 | index_code | text / text | YES | text |
-| index_value | numeric / numeric | YES | numeric |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | analysis_provenance | jsonb / jsonb | YES | jsonb |
 | analysis_provenance_schema_version | smallint / int2 | YES | smallint |
+| unit_multiplier | numeric / numeric | YES | numeric |
+| quantity | numeric / numeric | YES | numeric |
+| price_base | numeric / numeric | YES | numeric |
+| price_curr | numeric / numeric | YES | numeric |
+| index_value | numeric / numeric | YES | numeric |
 
 Constraints:
 - `prc_estimate_resources_item_id_foreign`: `FOREIGN KEY (item_id) REFERENCES prc_estimate_items(id) ON DELETE CASCADE`
 - `prc_estimate_resources_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_resources_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_resources_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimate_resources_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 
 Indexes:
 - `prc_estimate_resources_item_id_index`: `CREATE INDEX prc_estimate_resources_item_id_index ON public.prc_estimate_resources USING btree (item_id)`
@@ -3919,7 +4008,7 @@ Constraints:
 - `prc_estimate_sections_parent_id_foreign`: `FOREIGN KEY (parent_id) REFERENCES prc_estimate_sections(id) ON DELETE SET NULL`
 - `prc_estimate_sections_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_sections_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_sections_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimate_sections_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 
 Indexes:
 - `prc_estimate_sections_estimate_id_index`: `CREATE INDEX prc_estimate_sections_estimate_id_index ON public.prc_estimate_sections USING btree (estimate_id)`
@@ -3938,22 +4027,22 @@ Owner: Procurement; retention: business.
 | position | integer / int4 | NO | integer NOT NULL |
 | label | text / text | NO | text NOT NULL |
 | kind | text / text | YES | text |
-| amount | numeric / numeric | YES | numeric |
 | chapter_number | smallint / int2 | YES | smallint |
-| rate | numeric / numeric | YES | numeric |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | analysis_provenance | jsonb / jsonb | YES | jsonb |
 | analysis_provenance_schema_version | smallint / int2 | YES | smallint |
 | source_node_id | text / text | YES | text |
 | source_parent_node_id | text / text | YES | text |
+| amount | numeric / numeric | YES | numeric |
+| rate | numeric / numeric | YES | numeric |
 
 Constraints:
 - `prc_estimate_totals_estimate_id_foreign`: `FOREIGN KEY (estimate_id) REFERENCES prc_estimates(id) ON DELETE CASCADE`
 - `prc_estimate_totals_parent_id_foreign`: `FOREIGN KEY (parent_id) REFERENCES prc_estimate_totals(id) ON DELETE SET NULL`
 - `prc_estimate_totals_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_totals_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_totals_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimate_totals_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 - `prc_estimate_totals_source_node_unique`: `UNIQUE (estimate_id, source_node_id)`
 
 Indexes:
@@ -4006,14 +4095,11 @@ Owner: Procurement; retention: business.
 | platform_id | bigint / int8 | YES | bigint |
 | ordinal | smallint / int2 | NO | smallint DEFAULT '1'::smallint NOT NULL |
 | estimate_number | text / text | YES | text |
-| total_amount | numeric / numeric | YES | numeric |
 | currency | character / bpchar | YES | character(3) |
 | base_year | integer / int4 | YES | integer |
 | price_level | text / text | YES | text |
 | regulatory_base | text / text | YES | text |
 | calc_method | text / text | YES | text |
-| labor_hours_workers | numeric / numeric | YES | numeric |
-| labor_hours_machinists | numeric / numeric | YES | numeric |
 | document_number | text / text | YES | text |
 | document_date | date / date | YES | date |
 | period_start | date / date | YES | date |
@@ -4035,9 +4121,12 @@ Owner: Procurement; retention: business.
 | source_page_end | smallint / int2 | YES | smallint |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
-| analysis_run_id | uuid / uuid | YES | uuid |
 | analysis_provenance | jsonb / jsonb | YES | jsonb |
 | analysis_provenance_schema_version | smallint / int2 | YES | smallint |
+| analysis_run_id | uuid / uuid | YES | uuid |
+| total_amount | numeric / numeric | YES | numeric |
+| labor_hours_workers | numeric / numeric | YES | numeric |
+| labor_hours_machinists | numeric / numeric | YES | numeric |
 
 Constraints:
 - `prc_estimates_analysis_id_foreign`: `FOREIGN KEY (analysis_id) REFERENCES prc_ai_analyses(id)`
@@ -4050,7 +4139,7 @@ Constraints:
 - `prc_estimates_platform_id_foreign`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_estimates_procurement_id_foreign`: `FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id) ON DELETE RESTRICT`
 - `prc_estimates_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimates_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = 1)))`
+- `prc_estimates_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
 - `prc_estimates_uuid_unique`: `UNIQUE (uuid)`
 - `prc_estimates_verified_by_foreign`: `FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL`
 
@@ -4226,16 +4315,16 @@ Owner: Services/Procurement/Proxyma; retention: authority.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | text / text | NO | text NOT NULL |
-| authority | text / text | NO | text DEFAULT 'legacy'::text NOT NULL |
 | generation | bigint / int8 | NO | bigint NOT NULL |
-| cutover_id | uuid / uuid | YES | uuid |
 | paused | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 | legacy_frozen | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| cutover_id | uuid / uuid | YES | uuid |
+| authority | USER-DEFINED / prc_proxyma_network_authority | NO | public.prc_proxyma_network_authority DEFAULT 'legacy'::public.prc_proxyma_network_authority NOT NULL |
 
 Constraints:
 - `prc_network_authorities_cutover_id_foreign`: `FOREIGN KEY (cutover_id) REFERENCES prc_network_cutover_journals(id)`
 - `prc_network_authorities_pkey`: `PRIMARY KEY (id)`
-- `prc_network_authorities_valid`: `CHECK (((id = 'network'::text) AND (generation > 0) AND (authority = ANY (ARRAY['legacy'::text, 'proxyma'::text])) AND ((authority = 'legacy'::text) OR (cutover_id IS NOT NULL))))`
+- `prc_network_authorities_valid`: `CHECK (((id = 'network'::text) AND (generation > 0) AND ((authority = 'legacy'::prc_proxyma_network_authority) OR (cutover_id IS NOT NULL))))`
 
 Indexes:
 - `prc_network_authorities_pkey`: `CREATE UNIQUE INDEX prc_network_authorities_pkey ON public.prc_network_authorities USING btree (id)`
@@ -4277,14 +4366,14 @@ Owner: Services/Procurement/Proxyma; retention: journal.
 | id | uuid / uuid | NO | uuid NOT NULL |
 | source_revision | text / text | NO | text NOT NULL |
 | target_revision | text / text | NO | text NOT NULL |
-| phase | text / text | NO | text NOT NULL |
 | generation | bigint / int8 | NO | bigint NOT NULL |
 | first_authorized_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | checkpoint | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| phase | USER-DEFINED / prc_proxyma_cutover_phase | NO | public.prc_proxyma_cutover_phase NOT NULL |
 
 Constraints:
 - `prc_network_cutover_journals_pkey`: `PRIMARY KEY (id)`
-- `prc_network_cutover_journals_valid`: `CHECK (((generation > 0) AND (phase = ANY (ARRAY['prepared'::text, 'draining'::text, 'verified'::text, 'switched'::text, 'accepted'::text]))))`
+- `prc_network_cutover_journals_valid`: `CHECK ((generation > 0))`
 - `prc_pxm_journal_identity`: `UNIQUE (source_revision, target_revision, generation)`
 
 Indexes:
@@ -4307,14 +4396,14 @@ Owner: Repositories/Procurement/Network; retention: requests.
 | origin_budget_id | uuid / uuid | NO | uuid NOT NULL |
 | route_id | uuid / uuid | NO | uuid NOT NULL |
 | target_id | uuid / uuid | NO | uuid NOT NULL |
-| traffic_class | text / text | NO | text NOT NULL |
-| purpose | text / text | NO | text NOT NULL |
+| traffic_class | USER-DEFINED / prc_network_demands_traffic_class | NO | public.prc_network_demands_traffic_class NOT NULL |
+| purpose | USER-DEFINED / prc_network_demands_purpose | NO | public.prc_network_demands_purpose NOT NULL |
 | ticket_seq | bigint / int8 | NO | bigint NOT NULL |
 | registered_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | renewed_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | expires_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | operation_deadline | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_network_demands_state | NO | public.prc_network_demands_state NOT NULL |
 
 Constraints:
 - `prc_network_demands_attempt_id_work_id_fkey`: `FOREIGN KEY (attempt_id, work_id) REFERENCES prc_process_attempts(id, work_id)`
@@ -4324,19 +4413,16 @@ Constraints:
 - `prc_network_demands_origin_budget_id_fkey`: `FOREIGN KEY (origin_budget_id) REFERENCES prc_network_budgets(id)`
 - `prc_network_demands_physical_request_id_key`: `UNIQUE (physical_request_id)`
 - `prc_network_demands_pkey`: `PRIMARY KEY (id)`
-- `prc_network_demands_purpose_check`: `CHECK ((purpose = ANY (ARRAY['ordinary'::text, 'probe'::text, 'diagnostic'::text])))`
 - `prc_network_demands_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-- `prc_network_demands_state_check`: `CHECK ((state = ANY (ARRAY['queued'::text, 'granted'::text, 'cancelled'::text, 'expired'::text])))`
 - `prc_network_demands_target_id_fkey`: `FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
 - `prc_network_demands_ticket_seq_key`: `UNIQUE (ticket_seq)`
-- `prc_network_demands_traffic_class_check`: `CHECK ((traffic_class = ANY (ARRAY['fresh_listing'::text, 'status_refresh'::text, 'detail'::text, 'archive_listing'::text, 'download'::text, 'reference_sync'::text, 'diagnostic'::text, 'provider'::text])))`
 - `prc_network_demands_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
 Indexes:
-- `prc_network_demands_attempt_active`: `CREATE UNIQUE INDEX prc_network_demands_attempt_active ON public.prc_network_demands USING btree (attempt_id) WHERE ((state = 'queued'::text) AND (attempt_id IS NOT NULL))`
+- `prc_network_demands_attempt_active`: `CREATE UNIQUE INDEX prc_network_demands_attempt_active ON public.prc_network_demands USING btree (attempt_id) WHERE ((state = 'queued'::prc_network_demands_state) AND (attempt_id IS NOT NULL))`
 - `prc_network_demands_class`: `CREATE INDEX prc_network_demands_class ON public.prc_network_demands USING btree (origin_budget_id, traffic_class, id)`
-- `prc_network_demands_fifo`: `CREATE INDEX prc_network_demands_fifo ON public.prc_network_demands USING btree (origin_budget_id, ticket_seq) WHERE (state = 'queued'::text)`
-- `prc_network_demands_operation_active`: `CREATE UNIQUE INDEX prc_network_demands_operation_active ON public.prc_network_demands USING btree (operation_id) WHERE ((state = 'queued'::text) AND (operation_id IS NOT NULL))`
+- `prc_network_demands_fifo`: `CREATE INDEX prc_network_demands_fifo ON public.prc_network_demands USING btree (origin_budget_id, ticket_seq) WHERE (state = 'queued'::prc_network_demands_state)`
+- `prc_network_demands_operation_active`: `CREATE UNIQUE INDEX prc_network_demands_operation_active ON public.prc_network_demands USING btree (operation_id) WHERE ((state = 'queued'::prc_network_demands_state) AND (operation_id IS NOT NULL))`
 - `prc_network_demands_physical_request_id_key`: `CREATE UNIQUE INDEX prc_network_demands_physical_request_id_key ON public.prc_network_demands USING btree (physical_request_id)`
 - `prc_network_demands_pkey`: `CREATE UNIQUE INDEX prc_network_demands_pkey ON public.prc_network_demands USING btree (id)`
 - `prc_network_demands_ticket_seq_key`: `CREATE UNIQUE INDEX prc_network_demands_ticket_seq_key ON public.prc_network_demands USING btree (ticket_seq)`
@@ -4370,7 +4456,7 @@ Owner: Repositories/Procurement/Network; retention: requests.
 | slot_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | expires_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | authorized_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_network_permits_state | NO | public.prc_network_permits_state NOT NULL |
 | policy_versions | jsonb / jsonb | NO | jsonb NOT NULL |
 | policy_schema_version | smallint / int2 | NO | smallint NOT NULL |
 | health_epochs | jsonb / jsonb | NO | jsonb NOT NULL |
@@ -4379,17 +4465,16 @@ Owner: Repositories/Procurement/Network; retention: requests.
 
 Constraints:
 - `prc_network_permits_check`: `CHECK ((expires_at > slot_at))`
-- `prc_network_permits_check1`: `CHECK (((state <> 'reserved'::text) OR (authorized_at IS NULL)))`
-- `prc_network_permits_check2`: `CHECK (((state <> 'sent'::text) OR (authorized_at IS NOT NULL)))`
+- `prc_network_permits_check1`: `CHECK (((state <> 'reserved'::prc_network_permits_state) OR (authorized_at IS NULL)))`
+- `prc_network_permits_check2`: `CHECK (((state <> 'sent'::prc_network_permits_state) OR (authorized_at IS NOT NULL)))`
 - `prc_network_permits_demand_id_fkey`: `FOREIGN KEY (demand_id) REFERENCES prc_network_demands(id)`
 - `prc_network_permits_demand_id_key`: `UNIQUE (demand_id)`
 - `prc_network_permits_health_epochs_schema_version_check`: `CHECK ((health_epochs_schema_version >= 1))`
 - `prc_network_permits_pkey`: `PRIMARY KEY (id)`
 - `prc_network_permits_policy_schema_version_check`: `CHECK ((policy_schema_version >= 1))`
-- `prc_network_permits_state_check`: `CHECK ((state = ANY (ARRAY['reserved'::text, 'sent'::text, 'released'::text, 'expired'::text])))`
 
 Indexes:
-- `prc_network_permits_active`: `CREATE INDEX prc_network_permits_active ON public.prc_network_permits USING btree (expires_at) WHERE (state = ANY (ARRAY['reserved'::text, 'sent'::text]))`
+- `prc_network_permits_active`: `CREATE INDEX prc_network_permits_active ON public.prc_network_permits USING btree (expires_at) WHERE (state = ANY (ARRAY['reserved'::prc_network_permits_state, 'sent'::prc_network_permits_state]))`
 - `prc_network_permits_authorized`: `CREATE INDEX prc_network_permits_authorized ON public.prc_network_permits USING btree (authorized_at) WHERE (authorized_at IS NOT NULL)`
 - `prc_network_permits_demand_id_key`: `CREATE UNIQUE INDEX prc_network_permits_demand_id_key ON public.prc_network_permits USING btree (demand_id)`
 - `prc_network_permits_pkey`: `CREATE UNIQUE INDEX prc_network_permits_pkey ON public.prc_network_permits USING btree (id)`
@@ -4438,7 +4523,7 @@ Owner: Repositories/Procurement/Network; retention: authority.
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
 | route_key | text / text | NO | text NOT NULL |
-| kind | text / text | NO | text NOT NULL |
+| kind | USER-DEFINED / prc_network_routes_kind | NO | public.prc_network_routes_kind NOT NULL |
 | egress_id | text / text | NO | text NOT NULL |
 | independence_group | text / text | YES | text |
 | enabled | boolean / bool | NO | boolean NOT NULL |
@@ -4449,7 +4534,6 @@ Owner: Repositories/Procurement/Network; retention: authority.
 
 Constraints:
 - `prc_network_routes_credential_version_check`: `CHECK ((credential_version >= 1))`
-- `prc_network_routes_kind_check`: `CHECK ((kind = ANY (ARRAY['direct'::text, 'proxy'::text])))`
 - `prc_network_routes_pkey`: `PRIMARY KEY (id)`
 - `prc_network_routes_route_key_key`: `UNIQUE (route_key)`
 
@@ -4547,33 +4631,31 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
 | intent_key | bytea / bytea | NO | bytea NOT NULL |
-| stage | text / text | NO | text NOT NULL |
+| stage | USER-DEFINED / prc_process_stage | NO | public.prc_process_stage NOT NULL |
 | subject_kind | text / text | NO | text NOT NULL |
 | subject_id | text / text | NO | text NOT NULL |
 | semantic_policy_hash | bytea / bytea | NO | bytea NOT NULL |
 | access_policy_hash | bytea / bytea | NO | bytea NOT NULL |
 | cycle_seq | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
 | expected_head_generation | bigint / int8 | NO | bigint NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_operation_intents_state | NO | public.prc_operation_intents_state NOT NULL |
 | pending_reason | text / text | YES | text |
 | requested_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | next_due_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 
 Constraints:
 - `prc_operation_intents_access_policy_hash_check`: `CHECK ((octet_length(access_policy_hash) = 32))`
-- `prc_operation_intents_check`: `CHECK (((pending_reason IS NULL) OR ((state = 'pending'::text) AND (pending_reason = 'handler_not_activated'::text))))`
+- `prc_operation_intents_check`: `CHECK (((pending_reason IS NULL) OR ((state = 'pending'::prc_operation_intents_state) AND (pending_reason = 'handler_not_activated'::text))))`
 - `prc_operation_intents_cycle_seq_check`: `CHECK ((cycle_seq >= 1))`
 - `prc_operation_intents_expected_head_generation_check`: `CHECK ((expected_head_generation >= 1))`
 - `prc_operation_intents_intent_key_check`: `CHECK ((octet_length(intent_key) = 32))`
 - `prc_operation_intents_intent_key_unique`: `UNIQUE (intent_key)`
 - `prc_operation_intents_pkey`: `PRIMARY KEY (id)`
 - `prc_operation_intents_semantic_policy_hash_check`: `CHECK ((octet_length(semantic_policy_hash) = 32))`
-- `prc_operation_intents_stage_check`: `CHECK ((stage = ANY (ARRAY['listing'::text, 'detail'::text, 'status_refresh'::text, 'download'::text, 'prepare'::text, 'screening'::text, 'extraction'::text, 'publication'::text])))`
-- `prc_operation_intents_state_check`: `CHECK ((state = ANY (ARRAY['pending'::text, 'active'::text, 'terminal'::text])))`
 
 Indexes:
 - `prc_operation_intents_intent_key_unique`: `CREATE UNIQUE INDEX prc_operation_intents_intent_key_unique ON public.prc_operation_intents USING btree (intent_key)`
-- `prc_operation_intents_one_active_unique`: `CREATE UNIQUE INDEX prc_operation_intents_one_active_unique ON public.prc_operation_intents USING btree (stage, subject_kind, subject_id) WHERE (state = 'active'::text)`
+- `prc_operation_intents_one_active_unique`: `CREATE UNIQUE INDEX prc_operation_intents_one_active_unique ON public.prc_operation_intents USING btree (stage, subject_kind, subject_id) WHERE (state = 'active'::prc_operation_intents_state)`
 - `prc_operation_intents_pkey`: `CREATE UNIQUE INDEX prc_operation_intents_pkey ON public.prc_operation_intents USING btree (id)`
 - `prc_operation_intents_state_due_idx`: `CREATE INDEX prc_operation_intents_state_due_idx ON public.prc_operation_intents USING btree (state, next_due_at)`
 
@@ -4603,14 +4685,14 @@ Owner: Repositories/Procurement/Network; retention: requests.
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
 | operation_key | uuid / uuid | NO | uuid NOT NULL |
-| kind | text / text | NO | text NOT NULL |
+| kind | USER-DEFINED / prc_outbound_operations_kind | NO | public.prc_outbound_operations_kind NOT NULL |
 | platform_id | bigint / int8 | YES | bigint |
 | provider_key | text / text | YES | text |
 | adapter_health_id | uuid / uuid | YES | uuid |
 | adapter_health_epoch | bigint / int8 | YES | bigint |
 | parent_attempt_id | uuid / uuid | YES | uuid |
 | caller_code | text / text | NO | text NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_outbound_operations_state | NO | public.prc_outbound_operations_state NOT NULL |
 | owner_token | uuid / uuid | NO | uuid NOT NULL |
 | generation | bigint / int8 | NO | bigint NOT NULL |
 | lease_until | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
@@ -4625,25 +4707,23 @@ Constraints:
 - `prc_outbound_operations_adapter_health_id_fkey`: `FOREIGN KEY (adapter_health_id) REFERENCES prc_adapter_health(id)`
 - `prc_outbound_operations_check`: `CHECK (((platform_id IS NULL) OR (provider_key IS NULL)))`
 - `prc_outbound_operations_check1`: `CHECK (((adapter_health_id IS NULL) = (adapter_health_epoch IS NULL)))`
-- `prc_outbound_operations_check2`: `CHECK (((parent_attempt_id IS NULL) OR (kind = 'probe'::text)))`
+- `prc_outbound_operations_check2`: `CHECK (((parent_attempt_id IS NULL) OR (kind = 'probe'::prc_outbound_operations_kind)))`
 - `prc_outbound_operations_check3`: `CHECK ((lease_until <= deadline_at))`
-- `prc_outbound_operations_check4`: `CHECK (((kind = 'probe'::text) = (probe_token IS NOT NULL)))`
-- `prc_outbound_operations_check5`: `CHECK (((state = 'open'::text) = (finished_at IS NULL)))`
+- `prc_outbound_operations_check4`: `CHECK (((kind = 'probe'::prc_outbound_operations_kind) = (probe_token IS NOT NULL)))`
+- `prc_outbound_operations_check5`: `CHECK (((state = 'open'::prc_outbound_operations_state) = (finished_at IS NULL)))`
 - `prc_outbound_operations_generation_check`: `CHECK ((generation >= 1))`
-- `prc_outbound_operations_kind_check`: `CHECK ((kind = ANY (ARRAY['legacy_bridge'::text, 'diagnostic'::text, 'probe'::text])))`
 - `prc_outbound_operations_operation_key_key`: `UNIQUE (operation_key)`
 - `prc_outbound_operations_parent_attempt_id_fkey`: `FOREIGN KEY (parent_attempt_id) REFERENCES prc_process_attempts(id)`
 - `prc_outbound_operations_pkey`: `PRIMARY KEY (id)`
 - `prc_outbound_operations_platform_id_fkey`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_outbound_operations_policy_hash_check`: `CHECK ((octet_length(policy_hash) = 32))`
 - `prc_outbound_operations_provider_key_check`: `CHECK (((provider_key IS NULL) OR (provider_key ~ '^[a-z][a-z0-9_.:-]{0,95}$'::text)))`
-- `prc_outbound_operations_state_check`: `CHECK ((state = ANY (ARRAY['open'::text, 'closed'::text, 'expired'::text])))`
 
 Indexes:
-- `prc_outbound_operations_adapter_live`: `CREATE INDEX prc_outbound_operations_adapter_live ON public.prc_outbound_operations USING btree (adapter_health_id, adapter_health_epoch, lease_until) WHERE ((state = 'open'::text) AND (adapter_health_id IS NOT NULL))`
+- `prc_outbound_operations_adapter_live`: `CREATE INDEX prc_outbound_operations_adapter_live ON public.prc_outbound_operations USING btree (adapter_health_id, adapter_health_epoch, lease_until) WHERE ((state = 'open'::prc_outbound_operations_state) AND (adapter_health_id IS NOT NULL))`
 - `prc_outbound_operations_operation_key_key`: `CREATE UNIQUE INDEX prc_outbound_operations_operation_key_key ON public.prc_outbound_operations USING btree (operation_key)`
 - `prc_outbound_operations_pkey`: `CREATE UNIQUE INDEX prc_outbound_operations_pkey ON public.prc_outbound_operations USING btree (id)`
-- `prc_outbound_operations_reap`: `CREATE INDEX prc_outbound_operations_reap ON public.prc_outbound_operations USING btree (lease_until) WHERE (state = 'open'::text)`
+- `prc_outbound_operations_reap`: `CREATE INDEX prc_outbound_operations_reap ON public.prc_outbound_operations USING btree (lease_until) WHERE (state = 'open'::prc_outbound_operations_state)`
 
 #### prc_parsing_rule_events
 
@@ -4654,8 +4734,8 @@ Owner: Procurement; retention: journal.
 | id | bigint / int8 | NO | bigint NOT NULL |
 | rule_set_id | bigint / int8 | NO | bigint NOT NULL |
 | rule_version_id | bigint / int8 | YES | bigint |
-| event_type | character varying / varchar | NO | character varying(32) NOT NULL |
-| actor_type | character varying / varchar | NO | character varying(32) NOT NULL |
+| event_type | USER-DEFINED / prc_parsing_rule_events_event_type | NO | public.prc_parsing_rule_events_event_type NOT NULL |
+| actor_type | USER-DEFINED / prc_parsing_rule_events_actor_type | NO | public.prc_parsing_rule_events_actor_type NOT NULL |
 | actor_id | bigint / int8 | YES | bigint |
 | reason | text / text | NO | text NOT NULL |
 | metadata | jsonb / jsonb | YES | jsonb |
@@ -4663,8 +4743,6 @@ Owner: Procurement; retention: journal.
 
 Constraints:
 - `prc_parsing_rule_events_actor_id_fkey`: `FOREIGN KEY (actor_id) REFERENCES users(id)`
-- `prc_parsing_rule_events_actor_type_check`: `CHECK (((actor_type)::text = ANY ((ARRAY['user'::character varying, 'system'::character varying, 'cli'::character varying, 'seeder'::character varying, 'auto_heal'::character varying])::text[])))`
-- `prc_parsing_rule_events_event_type_check`: `CHECK (((event_type)::text = ANY ((ARRAY['created'::character varying, 'validated'::character varying, 'validation_failed'::character varying, 'activated'::character varying, 'rolled_back'::character varying, 'archived'::character varying, 'drift_detected'::character varying, 'candidate_proposed'::character varying, 'candidate_verified'::character varying])::text[])))`
 - `prc_parsing_rule_events_pkey`: `PRIMARY KEY (id)`
 - `prc_parsing_rule_events_rule_set_id_fkey`: `FOREIGN KEY (rule_set_id) REFERENCES prc_parsing_rule_sets(id)`
 - `prc_parsing_rule_events_rule_version_id_fkey`: `FOREIGN KEY (rule_version_id) REFERENCES prc_parsing_rule_versions(id)`
@@ -4683,12 +4761,12 @@ Owner: Procurement; retention: business.
 | id | bigint / int8 | NO | bigint NOT NULL |
 | uuid | uuid / uuid | NO | uuid NOT NULL |
 | platform_id | bigint / int8 | NO | bigint NOT NULL |
-| stage | character varying / varchar | NO | character varying(32) NOT NULL |
+| stage | USER-DEFINED / prc_parsing_rule_sets_stage | NO | public.prc_parsing_rule_sets_stage NOT NULL |
 | registry_code | character varying / varchar | YES | character varying(64) |
 | scope_key | character varying / varchar | NO | character varying(64) DEFAULT 'default'::character varying NOT NULL |
 | active_version_id | bigint / int8 | YES | bigint |
 | current_version_number | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
-| auto_heal_mode | character varying / varchar | NO | character varying(32) DEFAULT 'propose'::character varying NOT NULL |
+| auto_heal_mode | USER-DEFINED / prc_parsing_rule_sets_auto_heal_mode | NO | public.prc_parsing_rule_sets_auto_heal_mode DEFAULT 'propose'::public.prc_parsing_rule_sets_auto_heal_mode NOT NULL |
 | description | text / text | YES | text |
 | is_enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone NOT NULL |
@@ -4696,11 +4774,9 @@ Owner: Procurement; retention: business.
 
 Constraints:
 - `prc_parsing_rule_sets_active_version_fk`: `FOREIGN KEY (id, active_version_id) REFERENCES prc_parsing_rule_versions(rule_set_id, id)`
-- `prc_parsing_rule_sets_auto_heal_mode_check`: `CHECK (((auto_heal_mode)::text = ANY ((ARRAY['disabled'::character varying, 'propose'::character varying, 'auto_promote_fallback'::character varying])::text[])))`
 - `prc_parsing_rule_sets_current_version_number_check`: `CHECK ((current_version_number >= 0))`
 - `prc_parsing_rule_sets_pkey`: `PRIMARY KEY (id)`
 - `prc_parsing_rule_sets_platform_id_fkey`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
-- `prc_parsing_rule_sets_stage_check`: `CHECK (((stage)::text = ANY ((ARRAY['listing'::character varying, 'detail'::character varying, 'status_refresh'::character varying])::text[])))`
 - `prc_parsing_rule_sets_uuid_key`: `UNIQUE (uuid)`
 
 Indexes:
@@ -4721,10 +4797,10 @@ Owner: Procurement; retention: business.
 | version | integer / int4 | NO | integer NOT NULL |
 | schema_id | character varying / varchar | NO | character varying(128) NOT NULL |
 | schema_version | smallint / int2 | NO | smallint DEFAULT 1 NOT NULL |
-| status | character varying / varchar | NO | character varying(32) NOT NULL |
+| status | USER-DEFINED / prc_parsing_rule_versions_status | NO | public.prc_parsing_rule_versions_status NOT NULL |
 | rules_json | jsonb / jsonb | NO | jsonb NOT NULL |
 | rules_hash | bytea / bytea | NO | bytea NOT NULL |
-| source | character varying / varchar | NO | character varying(32) DEFAULT 'manual'::character varying NOT NULL |
+| source | USER-DEFINED / prc_parsing_rule_versions_source | NO | public.prc_parsing_rule_versions_source DEFAULT 'manual'::public.prc_parsing_rule_versions_source NOT NULL |
 | change_summary | text / text | NO | text NOT NULL |
 | validation_report | jsonb / jsonb | YES | jsonb |
 | parent_version_id | bigint / int8 | YES | bigint |
@@ -4737,7 +4813,7 @@ Owner: Procurement; retention: business.
 Constraints:
 - `prc_parsing_rule_versions_activated_by_fkey`: `FOREIGN KEY (activated_by) REFERENCES users(id)`
 - `prc_parsing_rule_versions_created_by_fkey`: `FOREIGN KEY (created_by) REFERENCES users(id)`
-- `prc_parsing_rule_versions_lifecycle_check`: `CHECK (((((status)::text = 'active'::text) AND (activated_at IS NOT NULL) AND (deactivated_at IS NULL)) OR (((status)::text = 'superseded'::text) AND (activated_at IS NOT NULL) AND (deactivated_at IS NOT NULL) AND (deactivated_at >= activated_at)) OR (((status)::text = ANY ((ARRAY['draft'::character varying, 'validated'::character varying, 'rejected'::character varying])::text[])) AND (activated_at IS NULL) AND (deactivated_at IS NULL))))`
+- `prc_parsing_rule_versions_lifecycle_check`: `CHECK ((((status = 'active'::prc_parsing_rule_versions_status) AND (activated_at IS NOT NULL) AND (deactivated_at IS NULL)) OR ((status = 'superseded'::prc_parsing_rule_versions_status) AND (activated_at IS NOT NULL) AND (deactivated_at IS NOT NULL) AND (deactivated_at >= activated_at)) OR ((status = ANY (ARRAY['draft'::prc_parsing_rule_versions_status, 'validated'::prc_parsing_rule_versions_status, 'rejected'::prc_parsing_rule_versions_status])) AND (activated_at IS NULL) AND (deactivated_at IS NULL))))`
 - `prc_parsing_rule_versions_parent_version_id_fkey`: `FOREIGN KEY (parent_version_id) REFERENCES prc_parsing_rule_versions(id)`
 - `prc_parsing_rule_versions_pkey`: `PRIMARY KEY (id)`
 - `prc_parsing_rule_versions_rule_set_id_fkey`: `FOREIGN KEY (rule_set_id) REFERENCES prc_parsing_rule_sets(id)`
@@ -4746,14 +4822,12 @@ Constraints:
 - `prc_parsing_rule_versions_rules_hash_check`: `CHECK ((octet_length(rules_hash) = 32))`
 - `prc_parsing_rule_versions_rules_json_check`: `CHECK ((jsonb_typeof(rules_json) = 'object'::text))`
 - `prc_parsing_rule_versions_schema_version_check`: `CHECK ((schema_version >= 1))`
-- `prc_parsing_rule_versions_source_check`: `CHECK (((source)::text = ANY ((ARRAY['seed'::character varying, 'manual'::character varying, 'import'::character varying, 'auto_heal'::character varying, 'rollback'::character varying])::text[])))`
-- `prc_parsing_rule_versions_status_check`: `CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'validated'::character varying, 'active'::character varying, 'superseded'::character varying, 'rejected'::character varying])::text[])))`
 - `prc_parsing_rule_versions_uuid_key`: `UNIQUE (uuid)`
 - `prc_parsing_rule_versions_version_check`: `CHECK ((version >= 1))`
 
 Indexes:
 - `prc_parsing_rule_versions_created_at_idx`: `CREATE INDEX prc_parsing_rule_versions_created_at_idx ON public.prc_parsing_rule_versions USING btree (rule_set_id, created_at DESC)`
-- `prc_parsing_rule_versions_one_active_idx`: `CREATE UNIQUE INDEX prc_parsing_rule_versions_one_active_idx ON public.prc_parsing_rule_versions USING btree (rule_set_id) WHERE ((status)::text = 'active'::text)`
+- `prc_parsing_rule_versions_one_active_idx`: `CREATE UNIQUE INDEX prc_parsing_rule_versions_one_active_idx ON public.prc_parsing_rule_versions USING btree (rule_set_id) WHERE (status = 'active'::prc_parsing_rule_versions_status)`
 - `prc_parsing_rule_versions_pkey`: `CREATE UNIQUE INDEX prc_parsing_rule_versions_pkey ON public.prc_parsing_rule_versions USING btree (id)`
 - `prc_parsing_rule_versions_rule_set_id_id_key`: `CREATE UNIQUE INDEX prc_parsing_rule_versions_rule_set_id_id_key ON public.prc_parsing_rule_versions USING btree (rule_set_id, id)`
 - `prc_parsing_rule_versions_rule_set_id_version_key`: `CREATE UNIQUE INDEX prc_parsing_rule_versions_rule_set_id_version_key ON public.prc_parsing_rule_versions USING btree (rule_set_id, version)`
@@ -4833,7 +4907,7 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | finished_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | last_heartbeat_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | last_checkpoint_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| terminal_kind | text / text | YES | text |
+| terminal_kind | USER-DEFINED / prc_process_attempts_terminal_kind | YES | public.prc_process_attempts_terminal_kind |
 | worker_host | text / text | NO | text NOT NULL |
 | worker_pid | integer / int4 | NO | integer NOT NULL |
 | adapter_health_id | uuid / uuid | YES | uuid |
@@ -4848,7 +4922,6 @@ Constraints:
 - `prc_process_attempts_generation_check`: `CHECK ((generation >= 1))`
 - `prc_process_attempts_owner_token_fingerprint_check`: `CHECK ((octet_length(owner_token_fingerprint) = 32))`
 - `prc_process_attempts_pkey`: `PRIMARY KEY (id)`
-- `prc_process_attempts_terminal_kind_check`: `CHECK ((terminal_kind = ANY (ARRAY['succeeded'::text, 'partial'::text, 'deferred'::text, 'blocked'::text, 'failed_item'::text, 'interrupted'::text, 'cancelled'::text, 'superseded'::text, 'lost_ownership'::text])))`
 - `prc_process_attempts_work_generation_unique`: `UNIQUE (work_id, generation)`
 - `prc_process_attempts_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
@@ -4868,7 +4941,7 @@ Owner: Repositories/Procurement/Process; retention: technical.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | instance_id | uuid / uuid | NO | uuid NOT NULL |
-| daemon | text / text | NO | text NOT NULL |
+| daemon | USER-DEFINED / prc_process_daemon_heartbeats_daemon | NO | public.prc_process_daemon_heartbeats_daemon NOT NULL |
 | host | text / text | NO | text NOT NULL |
 | pid | integer / int4 | NO | integer NOT NULL |
 | started_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
@@ -4876,7 +4949,6 @@ Owner: Repositories/Procurement/Process; retention: technical.
 | last_error_code | text / text | YES | text |
 
 Constraints:
-- `prc_process_daemon_heartbeats_daemon_check`: `CHECK ((daemon = ANY (ARRAY['relay'::text, 'reconcile'::text, 'feed'::text, 'project'::text])))`
 - `prc_process_daemon_heartbeats_pkey`: `PRIMARY KEY (instance_id)`
 
 Indexes:
@@ -4889,9 +4961,9 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
-| stage | text / text | NO | text NOT NULL |
+| stage | USER-DEFINED / prc_process_stage | NO | public.prc_process_stage NOT NULL |
 | handler_version | text / text | NO | text NOT NULL |
-| state | text / text | NO | text DEFAULT 'healthy'::text NOT NULL |
+| state | USER-DEFINED / prc_handler_hold_state | NO | public.prc_handler_hold_state DEFAULT 'healthy'::public.prc_handler_hold_state NOT NULL |
 | version | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
 | fault_signature | bytea / bytea | YES | bytea |
 | incident_id | uuid / uuid | YES | uuid |
@@ -4899,12 +4971,10 @@ Owner: Repositories/Procurement/Process; retention: authority.
 
 Constraints:
 - `prc_process_handler_holds_fault_signature_check`: `CHECK (((fault_signature IS NULL) OR (octet_length(fault_signature) = 32)))`
-- `prc_process_handler_holds_held_check`: `CHECK (((state <> 'held'::text) OR ((fault_signature IS NOT NULL) AND (incident_id IS NOT NULL) AND (held_at IS NOT NULL))))`
+- `prc_process_handler_holds_held_check`: `CHECK (((state <> 'held'::prc_handler_hold_state) OR ((fault_signature IS NOT NULL) AND (incident_id IS NOT NULL) AND (held_at IS NOT NULL))))`
 - `prc_process_handler_holds_incident_id_fkey`: `FOREIGN KEY (incident_id) REFERENCES prc_process_incidents(id)`
 - `prc_process_handler_holds_pkey`: `PRIMARY KEY (id)`
-- `prc_process_handler_holds_stage_check`: `CHECK ((stage = ANY (ARRAY['listing'::text, 'detail'::text, 'status_refresh'::text, 'download'::text, 'prepare'::text, 'screening'::text, 'extraction'::text, 'publication'::text])))`
 - `prc_process_handler_holds_stage_version_unique`: `UNIQUE (stage, handler_version)`
-- `prc_process_handler_holds_state_check`: `CHECK ((state = ANY (ARRAY['healthy'::text, 'held'::text])))`
 - `prc_process_handler_holds_version_check`: `CHECK ((version >= 1))`
 
 Indexes:
@@ -4922,7 +4992,7 @@ Owner: Repositories/Procurement/Process; retention: incidents.
 | scope_key | text / text | NO | text NOT NULL |
 | health_epoch | bigint / int8 | YES | bigint |
 | kind | text / text | NO | text NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_process_incidents_state | NO | public.prc_process_incidents_state NOT NULL |
 | first_seen_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | last_seen_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | occurrences | bigint / int8 | NO | bigint DEFAULT 1 NOT NULL |
@@ -4938,11 +5008,10 @@ Constraints:
 - `prc_process_incidents_fingerprint_check`: `CHECK ((octet_length(fingerprint) = 32))`
 - `prc_process_incidents_occurrences_check`: `CHECK ((occurrences >= 1))`
 - `prc_process_incidents_pkey`: `PRIMARY KEY (id)`
-- `prc_process_incidents_state_check`: `CHECK ((state = ANY (ARRAY['open'::text, 'acknowledged'::text, 'resolved'::text])))`
 - `prc_process_incidents_transition_seq_check`: `CHECK ((transition_seq >= 0))`
 
 Indexes:
-- `prc_process_incidents_active_fingerprint_unique`: `CREATE UNIQUE INDEX prc_process_incidents_active_fingerprint_unique ON public.prc_process_incidents USING btree (fingerprint) WHERE (state <> 'resolved'::text)`
+- `prc_process_incidents_active_fingerprint_unique`: `CREATE UNIQUE INDEX prc_process_incidents_active_fingerprint_unique ON public.prc_process_incidents USING btree (fingerprint) WHERE (state <> 'resolved'::prc_process_incidents_state)`
 - `prc_process_incidents_pkey`: `CREATE UNIQUE INDEX prc_process_incidents_pkey ON public.prc_process_incidents USING btree (id)`
 - `prc_process_incidents_state_seen_idx`: `CREATE INDEX prc_process_incidents_state_seen_idx ON public.prc_process_incidents USING btree (state, last_seen_at DESC)`
 
@@ -5008,7 +5077,7 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | --- | --- | --- | --- |
 | message_id | uuid / uuid | NO | uuid NOT NULL |
 | dedup_key | text / text | NO | text NOT NULL |
-| kind | text / text | NO | text NOT NULL |
+| kind | USER-DEFINED / prc_process_outbox_kind | NO | public.prc_process_outbox_kind NOT NULL |
 | payload | jsonb / jsonb | NO | jsonb NOT NULL |
 | payload_schema_version | smallint / int2 | NO | smallint NOT NULL |
 | available_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
@@ -5021,7 +5090,6 @@ Owner: Repositories/Procurement/Process; retention: authority.
 Constraints:
 - `prc_process_outbox_attempts_check`: `CHECK ((attempts >= 0))`
 - `prc_process_outbox_dedup_key_unique`: `UNIQUE (dedup_key)`
-- `prc_process_outbox_kind_check`: `CHECK ((kind = ANY (ARRAY['work_wake'::text, 'feeder_wake'::text, 'projection'::text])))`
 - `prc_process_outbox_payload_schema_version_check`: `CHECK ((payload_schema_version > 0))`
 - `prc_process_outbox_pkey`: `PRIMARY KEY (message_id)`
 
@@ -5057,7 +5125,7 @@ Owner: Repositories/Procurement/Process; retention: projection.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | projector_key | text / text | NO | text NOT NULL |
-| mode | text / text | NO | text NOT NULL |
+| mode | USER-DEFINED / prc_process_projection_states_mode | NO | public.prc_process_projection_states_mode NOT NULL |
 | active_generation | bigint / int8 | NO | bigint NOT NULL |
 | catalog_hash | bytea / bytea | NO | bytea NOT NULL |
 | history_complete | boolean / bool | NO | boolean DEFAULT true NOT NULL |
@@ -5070,9 +5138,8 @@ Constraints:
 - `prc_process_projection_states_active_generation_check`: `CHECK ((active_generation > 0))`
 - `prc_process_projection_states_catalog_hash_check`: `CHECK ((octet_length(catalog_hash) = 32))`
 - `prc_process_projection_states_history_check`: `CHECK ((history_complete = (history_pruned_at IS NULL)))`
-- `prc_process_projection_states_maintenance_started_check`: `CHECK (((mode = 'maintenance'::text) = (maintenance_started_at IS NOT NULL)))`
-- `prc_process_projection_states_maintenance_token_check`: `CHECK (((mode = 'maintenance'::text) = (maintenance_token IS NOT NULL)))`
-- `prc_process_projection_states_mode_check`: `CHECK ((mode = ANY (ARRAY['active'::text, 'maintenance'::text])))`
+- `prc_process_projection_states_maintenance_started_check`: `CHECK (((mode = 'maintenance'::prc_process_projection_states_mode) = (maintenance_started_at IS NOT NULL)))`
+- `prc_process_projection_states_maintenance_token_check`: `CHECK (((mode = 'maintenance'::prc_process_projection_states_mode) = (maintenance_token IS NOT NULL)))`
 - `prc_process_projection_states_pkey`: `PRIMARY KEY (projector_key)`
 
 Indexes:
@@ -5087,15 +5154,13 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | admission_group_id | uuid / uuid | NO | uuid NOT NULL |
 | lane_id | uuid / uuid | NO | uuid NOT NULL |
 | work_id | uuid / uuid | NO | uuid NOT NULL |
-| stage | text / text | NO | text NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| stage | USER-DEFINED / prc_process_stage | NO | public.prc_process_stage NOT NULL |
+| state | USER-DEFINED / prc_reservation_state | NO | public.prc_reservation_state NOT NULL |
 
 Constraints:
 - `prc_process_reservations_admission_group_id_fkey`: `FOREIGN KEY (admission_group_id) REFERENCES prc_admission_groups(id) ON DELETE CASCADE`
 - `prc_process_reservations_lane_id_fkey`: `FOREIGN KEY (lane_id) REFERENCES prc_process_lanes(id)`
 - `prc_process_reservations_pkey`: `PRIMARY KEY (admission_group_id, lane_id)`
-- `prc_process_reservations_stage_check`: `CHECK ((stage = ANY (ARRAY['listing'::text, 'detail'::text, 'status_refresh'::text, 'download'::text, 'prepare'::text, 'screening'::text, 'extraction'::text, 'publication'::text])))`
-- `prc_process_reservations_state_check`: `CHECK ((state = ANY (ARRAY['admitted'::text, 'running'::text])))`
 - `prc_process_reservations_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
 Indexes:
@@ -5110,13 +5175,11 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | --- | --- | --- | --- |
 | run_id | uuid / uuid | NO | uuid NOT NULL |
 | work_id | uuid / uuid | NO | uuid NOT NULL |
-| relation | text / text | NO | text NOT NULL |
-| accounting_role | text / text | NO | text NOT NULL |
+| relation | USER-DEFINED / prc_process_run_work_relation | NO | public.prc_process_run_work_relation NOT NULL |
+| accounting_role | USER-DEFINED / prc_process_run_work_accounting_role | NO | public.prc_process_run_work_accounting_role NOT NULL |
 
 Constraints:
-- `prc_process_run_work_accounting_role_check`: `CHECK ((accounting_role = ANY (ARRAY['required'::text, 'observes'::text])))`
 - `prc_process_run_work_pkey`: `PRIMARY KEY (run_id, work_id)`
-- `prc_process_run_work_relation_check`: `CHECK ((relation = ANY (ARRAY['created'::text, 'discovered'::text, 'observes'::text])))`
 - `prc_process_run_work_run_id_fkey`: `FOREIGN KEY (run_id) REFERENCES prc_process_runs(id)`
 - `prc_process_run_work_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
@@ -5131,7 +5194,7 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
-| kind | text / text | NO | text NOT NULL |
+| kind | USER-DEFINED / prc_process_runs_kind | NO | public.prc_process_runs_kind NOT NULL |
 | trigger_key | text / text | YES | text |
 | profile_id | bigint / int8 | YES | bigint |
 | configuration_snapshot | jsonb / jsonb | NO | jsonb NOT NULL |
@@ -5143,7 +5206,7 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | finished_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | discovery_closed_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | cancel_requested_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| discovery_outcome | text / text | NO | text DEFAULT 'collecting'::text NOT NULL |
+| discovery_outcome | USER-DEFINED / prc_process_runs_discovery_outcome | NO | public.prc_process_runs_discovery_outcome DEFAULT 'collecting'::public.prc_process_runs_discovery_outcome NOT NULL |
 | discovery_reason_code | text / text | YES | text |
 | transition_seq | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
 | projection_version | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
@@ -5151,10 +5214,8 @@ Owner: Repositories/Procurement/Process; retention: authority.
 Constraints:
 - `prc_process_runs_configuration_hash_check`: `CHECK ((octet_length(configuration_hash) = 32))`
 - `prc_process_runs_configuration_schema_version_check`: `CHECK ((configuration_schema_version > 0))`
-- `prc_process_runs_discovery_closed_check`: `CHECK (((discovery_outcome = 'collecting'::text) = (discovery_closed_at IS NULL)))`
-- `prc_process_runs_discovery_outcome_check`: `CHECK ((discovery_outcome = ANY (ARRAY['collecting'::text, 'complete'::text, 'incomplete'::text])))`
-- `prc_process_runs_discovery_reason_check`: `CHECK (((discovery_outcome = 'incomplete'::text) = (discovery_reason_code IS NOT NULL)))`
-- `prc_process_runs_kind_check`: `CHECK ((kind = ANY (ARRAY['profile'::text, 'schedule'::text, 'manual'::text, 'recovery'::text, 'eval'::text])))`
+- `prc_process_runs_discovery_closed_check`: `CHECK (((discovery_outcome = 'collecting'::prc_process_runs_discovery_outcome) = (discovery_closed_at IS NULL)))`
+- `prc_process_runs_discovery_reason_check`: `CHECK (((discovery_outcome = 'incomplete'::prc_process_runs_discovery_outcome) = (discovery_reason_code IS NOT NULL)))`
 - `prc_process_runs_pkey`: `PRIMARY KEY (id)`
 - `prc_process_runs_profile_id_fkey`: `FOREIGN KEY (profile_id) REFERENCES prc_crawlers(id)`
 - `prc_process_runs_projection_version_check`: `CHECK ((projection_version >= 0))`
@@ -5174,7 +5235,7 @@ Owner: Repositories/Procurement/Process; retention: journal.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | event_id | uuid / uuid | NO | uuid NOT NULL |
-| entity_kind | text / text | NO | text NOT NULL |
+| entity_kind | USER-DEFINED / prc_process_transitions_entity_kind | NO | public.prc_process_transitions_entity_kind NOT NULL |
 | work_id | uuid / uuid | YES | uuid |
 | run_id | uuid / uuid | YES | uuid |
 | control_id | uuid / uuid | YES | uuid |
@@ -5183,7 +5244,7 @@ Owner: Repositories/Procurement/Process; retention: journal.
 | previous_state | text / text | YES | text |
 | new_state | text / text | NO | text NOT NULL |
 | reason_code | text / text | YES | text |
-| actor_kind | text / text | NO | text NOT NULL |
+| actor_kind | USER-DEFINED / prc_process_transitions_actor_kind | NO | public.prc_process_transitions_actor_kind NOT NULL |
 | actor_id | bigint / int8 | YES | bigint |
 | generation | bigint / int8 | YES | bigint |
 | details | jsonb / jsonb | YES | jsonb |
@@ -5192,12 +5253,10 @@ Owner: Repositories/Procurement/Process; retention: journal.
 | schema_version | smallint / int2 | NO | smallint NOT NULL |
 
 Constraints:
-- `prc_process_transitions_actor_kind_check`: `CHECK ((actor_kind = ANY (ARRAY['system'::text, 'operator'::text, 'worker'::text, 'reconciler'::text])))`
 - `prc_process_transitions_control_id_fkey`: `FOREIGN KEY (control_id) REFERENCES prc_control_scopes(id)`
 - `prc_process_transitions_details_schema_check`: `CHECK (((details IS NULL) = (details_schema_version IS NULL)))`
 - `prc_process_transitions_details_schema_version_check`: `CHECK ((details_schema_version > 0))`
-- `prc_process_transitions_entity_check`: `CHECK (((num_nonnulls(work_id, run_id, control_id, incident_id) = 1) AND (((entity_kind = 'work'::text) AND (work_id IS NOT NULL)) OR ((entity_kind = 'run'::text) AND (run_id IS NOT NULL)) OR ((entity_kind = 'control'::text) AND (control_id IS NOT NULL)) OR ((entity_kind = 'incident'::text) AND (incident_id IS NOT NULL)))))`
-- `prc_process_transitions_entity_kind_check`: `CHECK ((entity_kind = ANY (ARRAY['work'::text, 'run'::text, 'control'::text, 'incident'::text])))`
+- `prc_process_transitions_entity_check`: `CHECK (((num_nonnulls(work_id, run_id, control_id, incident_id) = 1) AND (((entity_kind = 'work'::prc_process_transitions_entity_kind) AND (work_id IS NOT NULL)) OR ((entity_kind = 'run'::prc_process_transitions_entity_kind) AND (run_id IS NOT NULL)) OR ((entity_kind = 'control'::prc_process_transitions_entity_kind) AND (control_id IS NOT NULL)) OR ((entity_kind = 'incident'::prc_process_transitions_entity_kind) AND (incident_id IS NOT NULL)))))`
 - `prc_process_transitions_entity_seq_check`: `CHECK ((entity_seq >= 1))`
 - `prc_process_transitions_incident_id_fkey`: `FOREIGN KEY (incident_id) REFERENCES prc_process_incidents(id)`
 - `prc_process_transitions_pkey`: `PRIMARY KEY (event_id)`
@@ -5213,7 +5272,7 @@ Indexes:
 - `prc_process_transitions_run_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique ON public.prc_process_transitions USING btree (run_id, entity_seq) WHERE (run_id IS NOT NULL)`
 - `prc_process_transitions_run_time_idx`: `CREATE INDEX prc_process_transitions_run_time_idx ON public.prc_process_transitions USING btree (run_id, occurred_at, event_id)`
 - `prc_process_transitions_work_seq_unique`: `CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique ON public.prc_process_transitions USING btree (work_id, entity_seq) WHERE (work_id IS NOT NULL)`
-- `prc_process_transitions_work_state_time_idx`: `CREATE INDEX prc_process_transitions_work_state_time_idx ON public.prc_process_transitions USING btree (entity_kind, new_state, occurred_at) WHERE (entity_kind = 'work'::text)`
+- `prc_process_transitions_work_state_time_idx`: `CREATE INDEX prc_process_transitions_work_state_time_idx ON public.prc_process_transitions USING btree (entity_kind, new_state, occurred_at) WHERE (entity_kind = 'work'::prc_process_transitions_entity_kind)`
 - `prc_process_transitions_work_time_idx`: `CREATE INDEX prc_process_transitions_work_time_idx ON public.prc_process_transitions USING btree (work_id, occurred_at, event_id)`
 
 #### prc_process_work
@@ -5223,7 +5282,7 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
-| stage | text / text | NO | text NOT NULL |
+| stage | USER-DEFINED / prc_process_stage | NO | public.prc_process_stage NOT NULL |
 | work_key | bytea / bytea | NO | bytea NOT NULL |
 | work_identity | jsonb / jsonb | NO | jsonb NOT NULL |
 | work_identity_schema_version | smallint / int2 | NO | smallint NOT NULL |
@@ -5232,7 +5291,7 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | input_hash | bytea / bytea | NO | bytea NOT NULL |
 | input_payload | jsonb / jsonb | NO | jsonb NOT NULL |
 | input_schema_version | smallint / int2 | NO | smallint NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_process_work_state | NO | public.prc_process_work_state NOT NULL |
 | reason_code | text / text | YES | text |
 | due_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | provider_recovery_due_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
@@ -5265,18 +5324,18 @@ Owner: Repositories/Procurement/Process; retention: authority.
 | updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 
 Constraints:
-- `prc_process_work_admitted_claim_check`: `CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL)))`
+- `prc_process_work_admitted_claim_check`: `CHECK (((state = 'admitted'::prc_process_work_state) = (dispatch_claim_until IS NOT NULL)))`
 - `prc_process_work_analysis_run_fk`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)`
 - `prc_process_work_analysis_window_fk`: `FOREIGN KEY (analysis_window_id) REFERENCES prc_analysis_windows(id)`
 - `prc_process_work_checkpoint_schema_check`: `CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL)))`
 - `prc_process_work_checkpoint_schema_version_check`: `CHECK ((checkpoint_schema_version > 0))`
 - `prc_process_work_checkpoint_seq_check`: `CHECK ((checkpoint_seq >= 0))`
 - `prc_process_work_crawl_block_id_fkey`: `FOREIGN KEY (crawl_block_id) REFERENCES prc_crawl_blocks(id)`
-- `prc_process_work_deferred_due_check`: `CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL)))`
+- `prc_process_work_deferred_due_check`: `CHECK (((state <> 'deferred'::prc_process_work_state) OR (due_at IS NOT NULL)))`
 - `prc_process_work_dispatch_generation_check`: `CHECK ((dispatch_generation >= 0))`
 - `prc_process_work_document_id_fkey`: `FOREIGN KEY (document_id) REFERENCES prc_documents(id)`
 - `prc_process_work_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
-- `prc_process_work_due_state_check`: `CHECK (((due_at IS NULL) OR (state = 'deferred'::text)))`
+- `prc_process_work_due_state_check`: `CHECK (((due_at IS NULL) OR (state = 'deferred'::prc_process_work_state)))`
 - `prc_process_work_execution_attempts_check`: `CHECK ((execution_attempts >= 0))`
 - `prc_process_work_generation_check`: `CHECK ((generation >= 0))`
 - `prc_process_work_infrastructure_interruptions_check`: `CHECK ((infrastructure_interruptions >= 0))`
@@ -5286,16 +5345,14 @@ Constraints:
 - `prc_process_work_intent_id_fkey`: `FOREIGN KEY (intent_id) REFERENCES prc_operation_intents(id)`
 - `prc_process_work_item_failures_check`: `CHECK (((item_failures >= 0) AND (item_failures <= 3)))`
 - `prc_process_work_origin_run_id_fkey`: `FOREIGN KEY (origin_run_id) REFERENCES prc_process_runs(id)`
-- `prc_process_work_owner_check`: `CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_window_id IS NOT NULL)) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))`
+- `prc_process_work_owner_check`: `CHECK ((((stage = 'listing'::prc_process_stage) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::prc_process_stage, 'status_refresh'::prc_process_stage])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::prc_process_stage, 'screening'::prc_process_stage])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::prc_process_stage) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::prc_process_stage) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::prc_process_stage) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))`
 - `prc_process_work_pkey`: `PRIMARY KEY (id)`
 - `prc_process_work_platform_id_fkey`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_process_work_procurement_id_fkey`: `FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id)`
-- `prc_process_work_provider_recovery_due_check`: `CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL)))`
-- `prc_process_work_reason_check`: `CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL)))`
-- `prc_process_work_running_lease_check`: `CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL))))`
+- `prc_process_work_provider_recovery_due_check`: `CHECK ((((state = 'blocked'::prc_process_work_state) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL)))`
+- `prc_process_work_reason_check`: `CHECK (((state <> ALL (ARRAY['deferred'::prc_process_work_state, 'blocked'::prc_process_work_state, 'failed_item'::prc_process_work_state, 'cancelled'::prc_process_work_state, 'superseded'::prc_process_work_state])) OR (reason_code IS NOT NULL)))`
+- `prc_process_work_running_lease_check`: `CHECK ((((state = 'running'::prc_process_work_state) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::prc_process_work_state) AND (owner_token IS NULL) AND (lease_until IS NULL))))`
 - `prc_process_work_semantic_reasks_check`: `CHECK ((semantic_reasks >= 0))`
-- `prc_process_work_stage_check`: `CHECK ((stage = ANY (ARRAY['listing'::text, 'detail'::text, 'status_refresh'::text, 'download'::text, 'prepare'::text, 'screening'::text, 'extraction'::text, 'publication'::text])))`
-- `prc_process_work_state_check`: `CHECK ((state = ANY (ARRAY['ready'::text, 'admitted'::text, 'running'::text, 'deferred'::text, 'blocked'::text, 'succeeded'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])))`
 - `prc_process_work_transition_seq_check`: `CHECK ((transition_seq >= 0))`
 - `prc_process_work_transport_attempts_check`: `CHECK ((transport_attempts >= 0))`
 - `prc_process_work_work_identity_schema_version_check`: `CHECK ((work_identity_schema_version > 0))`
@@ -5305,17 +5362,17 @@ Constraints:
 Indexes:
 - `prc_process_work_analysis_run_idx`: `CREATE INDEX prc_process_work_analysis_run_idx ON public.prc_process_work USING btree (analysis_run_id) WHERE (analysis_run_id IS NOT NULL)`
 - `prc_process_work_analysis_window_idx`: `CREATE INDEX prc_process_work_analysis_window_idx ON public.prc_process_work USING btree (analysis_window_id) WHERE (analysis_window_id IS NOT NULL)`
-- `prc_process_work_claim_idx`: `CREATE INDEX prc_process_work_claim_idx ON public.prc_process_work USING btree (dispatch_claim_until, id) WHERE (state = 'admitted'::text)`
+- `prc_process_work_claim_idx`: `CREATE INDEX prc_process_work_claim_idx ON public.prc_process_work USING btree (dispatch_claim_until, id) WHERE (state = 'admitted'::prc_process_work_state)`
 - `prc_process_work_crawl_block_idx`: `CREATE INDEX prc_process_work_crawl_block_idx ON public.prc_process_work USING btree (crawl_block_id) WHERE (crawl_block_id IS NOT NULL)`
-- `prc_process_work_detail_latest_idx`: `CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::text) AND (procurement_id IS NOT NULL))`
+- `prc_process_work_detail_latest_idx`: `CREATE INDEX prc_process_work_detail_latest_idx ON public.prc_process_work USING btree (procurement_id, created_at DESC, id DESC) WHERE ((stage = 'detail'::prc_process_stage) AND (procurement_id IS NOT NULL))`
 - `prc_process_work_document_idx`: `CREATE INDEX prc_process_work_document_idx ON public.prc_process_work USING btree (document_id) WHERE (document_id IS NOT NULL)`
 - `prc_process_work_document_version_idx`: `CREATE INDEX prc_process_work_document_version_idx ON public.prc_process_work USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)`
-- `prc_process_work_due_idx`: `CREATE INDEX prc_process_work_due_idx ON public.prc_process_work USING btree (due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))`
-- `prc_process_work_fairness_idx`: `CREATE INDEX prc_process_work_fairness_idx ON public.prc_process_work USING btree (stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))`
-- `prc_process_work_lease_idx`: `CREATE INDEX prc_process_work_lease_idx ON public.prc_process_work USING btree (lease_until, id) WHERE (state = 'running'::text)`
+- `prc_process_work_due_idx`: `CREATE INDEX prc_process_work_due_idx ON public.prc_process_work USING btree (due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::prc_process_work_state, 'deferred'::prc_process_work_state]))`
+- `prc_process_work_fairness_idx`: `CREATE INDEX prc_process_work_fairness_idx ON public.prc_process_work USING btree (stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::prc_process_work_state, 'deferred'::prc_process_work_state]))`
+- `prc_process_work_lease_idx`: `CREATE INDEX prc_process_work_lease_idx ON public.prc_process_work USING btree (lease_until, id) WHERE (state = 'running'::prc_process_work_state)`
 - `prc_process_work_pkey`: `CREATE UNIQUE INDEX prc_process_work_pkey ON public.prc_process_work USING btree (id)`
 - `prc_process_work_procurement_idx`: `CREATE INDEX prc_process_work_procurement_idx ON public.prc_process_work USING btree (procurement_id) WHERE (procurement_id IS NOT NULL)`
-- `prc_process_work_provider_recovery_due_idx`: `CREATE INDEX prc_process_work_provider_recovery_due_idx ON public.prc_process_work USING btree (provider_recovery_due_at, id) WHERE ((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text))`
+- `prc_process_work_provider_recovery_due_idx`: `CREATE INDEX prc_process_work_provider_recovery_due_idx ON public.prc_process_work USING btree (provider_recovery_due_at, id) WHERE ((state = 'blocked'::prc_process_work_state) AND (reason_code = 'provider_result_unknown'::text))`
 - `prc_process_work_run_idx`: `CREATE INDEX prc_process_work_run_idx ON public.prc_process_work USING btree (origin_run_id, stage, state)`
 - `prc_process_work_updated_idx`: `CREATE INDEX prc_process_work_updated_idx ON public.prc_process_work USING btree (updated_at DESC)`
 - `prc_process_work_work_key_unique`: `CREATE UNIQUE INDEX prc_process_work_work_key_unique ON public.prc_process_work USING btree (work_key)`
@@ -5392,6 +5449,10 @@ Owner: Repositories/Procurement (subject authority; Process head fields from P1.
 | region_code | text / text | YES | text |
 | published_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone NOT NULL |
 | source_updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone NOT NULL |
+| source_updated_has_day_precision | boolean / bool | YES | boolean |
+| source_updated_before | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| source_observed_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
+| source_order_ambiguous | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 | bidding_starts_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | bidding_ends_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
 | summary_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
@@ -5411,10 +5472,6 @@ Owner: Repositories/Procurement (subject authority; Process head fields from P1.
 | detail_cycle_seq | bigint / int8 | NO | bigint DEFAULT '0'::bigint NOT NULL |
 | status_cycle_seq | bigint / int8 | NO | bigint DEFAULT '0'::bigint NOT NULL |
 | next_status_due_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
-| source_updated_has_day_precision | boolean / bool | YES | boolean |
-| source_updated_before | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| source_observed_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
-| source_order_ambiguous | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 
 Constraints:
 - `prc_procurements_customer_org_id_foreign`: `FOREIGN KEY (customer_org_id) REFERENCES org_organizations(id) ON DELETE SET NULL`
@@ -5508,19 +5565,18 @@ Owner: Services/Procurement/Proxyma; retention: authority.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | crawler_id | bigint / int8 | NO | bigint NOT NULL |
-| slot | text / text | NO | text NOT NULL |
 | tenant_key | text / text | NO | text NOT NULL |
 | binding_id | uuid / uuid | NO | uuid NOT NULL |
+| slot | USER-DEFINED / prc_proxyma_binding_slot | NO | public.prc_proxyma_binding_slot NOT NULL |
 
 Constraints:
 - `prc_proxyma_binding_links_crawler_id_foreign`: `FOREIGN KEY (crawler_id) REFERENCES prc_crawlers(id)`
-- `prc_proxyma_binding_links_pkey`: `PRIMARY KEY (crawler_id, slot)`
-- `prc_proxyma_binding_links_valid`: `CHECK ((slot = ANY (ARRAY['listing'::text, 'detail'::text, 'status_refresh'::text, 'download'::text, 'reference'::text, 'llm'::text])))`
 - `prc_pxm_binding_identity`: `UNIQUE (tenant_key, binding_id)`
+- `prc_pxm_binding_source`: `PRIMARY KEY (crawler_id, slot)`
 
 Indexes:
-- `prc_proxyma_binding_links_pkey`: `CREATE UNIQUE INDEX prc_proxyma_binding_links_pkey ON public.prc_proxyma_binding_links USING btree (crawler_id, slot)`
 - `prc_pxm_binding_identity`: `CREATE UNIQUE INDEX prc_pxm_binding_identity ON public.prc_proxyma_binding_links USING btree (tenant_key, binding_id)`
+- `prc_pxm_binding_source`: `CREATE UNIQUE INDEX prc_pxm_binding_source ON public.prc_proxyma_binding_links USING btree (crawler_id, slot)`
 
 #### prc_proxyma_endpoint_links
 
@@ -5548,21 +5604,21 @@ Owner: Services/Procurement/Proxyma; retention: authority.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | tenant_key | text / text | NO | text NOT NULL |
-| owner_type | text / text | NO | text NOT NULL |
 | owner_id | uuid / uuid | NO | uuid NOT NULL |
 | generation | bigint / int8 | NO | bigint NOT NULL |
 | operation_id | uuid / uuid | NO | uuid NOT NULL |
 | parent_attempt_id | uuid / uuid | YES | uuid |
+| owner_type | USER-DEFINED / prc_proxyma_owner_type | NO | public.prc_proxyma_owner_type NOT NULL |
 
 Constraints:
 - `prc_proxyma_owner_links_parent_attempt_id_foreign`: `FOREIGN KEY (parent_attempt_id) REFERENCES prc_process_attempts(id)`
-- `prc_proxyma_owner_links_pkey`: `PRIMARY KEY (tenant_key, owner_type, owner_id, generation)`
-- `prc_proxyma_owner_links_valid`: `CHECK (((generation > 0) AND (owner_type = ANY (ARRAY['process_attempt'::text, 'outbound_operation'::text]))))`
+- `prc_proxyma_owner_links_valid`: `CHECK ((generation > 0))`
 - `prc_pxm_owner_identity`: `UNIQUE (tenant_key, operation_id)`
+- `prc_pxm_owner_source`: `PRIMARY KEY (tenant_key, owner_type, owner_id, generation)`
 
 Indexes:
-- `prc_proxyma_owner_links_pkey`: `CREATE UNIQUE INDEX prc_proxyma_owner_links_pkey ON public.prc_proxyma_owner_links USING btree (tenant_key, owner_type, owner_id, generation)`
 - `prc_pxm_owner_identity`: `CREATE UNIQUE INDEX prc_pxm_owner_identity ON public.prc_proxyma_owner_links USING btree (tenant_key, operation_id)`
+- `prc_pxm_owner_source`: `CREATE UNIQUE INDEX prc_pxm_owner_source ON public.prc_proxyma_owner_links USING btree (tenant_key, owner_type, owner_id, generation)`
 
 #### prc_proxyma_profile_links
 
@@ -5595,11 +5651,11 @@ Owner: Services/Procurement/Proxyma/Migration; retention: authority.
 | source_table | text / text | NO | text NOT NULL |
 | source_key | text / text | NO | text NOT NULL |
 | payload | jsonb / jsonb | NO | jsonb NOT NULL |
-| mapped_state | text / text | YES | text |
 | authorized_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| mapped_state | USER-DEFINED / prc_proxyma_mapped_permit_state | YES | public.prc_proxyma_mapped_permit_state |
 
 Constraints:
-- `prc_proxyma_state_archive_check`: `CHECK (((mapped_state IS NULL) OR ((mapped_state = ANY (ARRAY['cancelled_before_send'::text, 'expired_before_send'::text])) AND (authorized_at IS NULL)) OR ((mapped_state = ANY (ARRAY['completed'::text, 'unknown_after_authorization'::text])) AND (authorized_at IS NOT NULL))))`
+- `prc_proxyma_state_archive_check`: `CHECK (((mapped_state IS NULL) OR ((mapped_state = ANY (ARRAY['cancelled_before_send'::prc_proxyma_mapped_permit_state, 'expired_before_send'::prc_proxyma_mapped_permit_state])) AND (authorized_at IS NULL)) OR ((mapped_state = ANY (ARRAY['completed'::prc_proxyma_mapped_permit_state, 'unknown_after_authorization'::prc_proxyma_mapped_permit_state])) AND (authorized_at IS NOT NULL))))`
 - `prc_proxyma_state_archive_pkey`: `PRIMARY KEY (source_table, source_key)`
 
 Indexes:
@@ -5779,7 +5835,7 @@ Owner: Repositories/Procurement/Network; retention: authority.
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
 | route_id | uuid / uuid | NO | uuid NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_circuit_state | NO | public.prc_circuit_state NOT NULL |
 | health_epoch | bigint / int8 | NO | bigint NOT NULL |
 | state_version | bigint / int8 | NO | bigint NOT NULL |
 | reason_code | text / text | YES | text |
@@ -5799,7 +5855,6 @@ Constraints:
 - `prc_route_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
 - `prc_route_health_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
 - `prc_route_health_route_id_key`: `UNIQUE (route_id)`
-- `prc_route_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
 - `prc_route_health_state_version_check`: `CHECK ((state_version >= 1))`
 
 Indexes:
@@ -5815,7 +5870,7 @@ Owner: Repositories/Procurement/Network; retention: authority.
 | id | uuid / uuid | NO | uuid NOT NULL |
 | route_id | uuid / uuid | NO | uuid NOT NULL |
 | target_id | uuid / uuid | NO | uuid NOT NULL |
-| state | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_circuit_state | NO | public.prc_circuit_state NOT NULL |
 | health_epoch | bigint / int8 | NO | bigint NOT NULL |
 | state_version | bigint / int8 | NO | bigint NOT NULL |
 | reason_code | text / text | YES | text |
@@ -5835,7 +5890,6 @@ Constraints:
 - `prc_route_target_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
 - `prc_route_target_health_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
 - `prc_route_target_health_route_id_target_id_key`: `UNIQUE (route_id, target_id)`
-- `prc_route_target_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
 - `prc_route_target_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `prc_route_target_health_target_id_fkey`: `FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
 
@@ -5904,11 +5958,11 @@ Owner: Procurement; retention: business.
 | --- | --- | --- | --- |
 | id | bigint / int8 | NO | bigint NOT NULL |
 | registry_id | bigint / int8 | YES | bigint |
+| platform_id | bigint / int8 | YES | bigint |
 | source_stage | character varying / varchar | NO | character varying(255) NOT NULL |
 | canonical_status | character varying / varchar | NO | character varying(255) NOT NULL |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
-| platform_id | bigint / int8 | YES | bigint |
 
 Constraints:
 - `prc_status_mappings_exactly_one_applicability_check`: `CHECK (((platform_id IS NOT NULL) <> (registry_id IS NOT NULL)))`
@@ -5989,20 +6043,20 @@ Owner: Repositories/Procurement/Document; retention: artifacts.
 | owner_token | uuid / uuid | NO | uuid NOT NULL |
 | generation | bigint / int8 | NO | bigint NOT NULL |
 | byte_upper_bound | bigint / int8 | NO | bigint NOT NULL |
-| phase | text / text | NO | text NOT NULL |
-| status | text / text | NO | text NOT NULL |
+| phase | USER-DEFINED / prc_storage_reservations_phase | NO | public.prc_storage_reservations_phase NOT NULL |
+| status | USER-DEFINED / prc_storage_reservations_status | NO | public.prc_storage_reservations_status NOT NULL |
 | cleanup_verified_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| repair_attempt_id | uuid / uuid | YES | uuid |
+| repair_claimed_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | disk | text / text | NO | text NOT NULL |
 | object_key | text / text | NO | text NOT NULL |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| repair_attempt_id | uuid / uuid | YES | uuid |
-| repair_claimed_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 
 Constraints:
 - `prc_storage_reservations_attempt_id_fkey`: `FOREIGN KEY (attempt_id) REFERENCES prc_process_attempts(id)`
 - `prc_storage_reservations_attempt_work_fk`: `FOREIGN KEY (attempt_id, work_id) REFERENCES prc_process_attempts(id, work_id)`
 - `prc_storage_reservations_byte_upper_bound_check`: `CHECK ((byte_upper_bound > 0))`
-- `prc_storage_reservations_cleanup_check`: `CHECK (((status = 'cleaned'::text) = (cleanup_verified_at IS NOT NULL)))`
+- `prc_storage_reservations_cleanup_check`: `CHECK (((status = 'cleaned'::prc_storage_reservations_status) = (cleanup_verified_at IS NOT NULL)))`
 - `prc_storage_reservations_disk_check`: `CHECK ((length(disk) > 0))`
 - `prc_storage_reservations_disk_object_key_key`: `UNIQUE (disk, object_key)`
 - `prc_storage_reservations_domain_id_fkey`: `FOREIGN KEY (domain_id) REFERENCES prc_storage_domains(id)`
@@ -6010,15 +6064,13 @@ Constraints:
 - `prc_storage_reservations_object_key_check`: `CHECK ((length(object_key) > 0))`
 - `prc_storage_reservations_operation_id_fkey`: `FOREIGN KEY (operation_id) REFERENCES prc_outbound_operations(id)`
 - `prc_storage_reservations_owner_check`: `CHECK ((((work_id IS NULL) = (attempt_id IS NULL)) AND (NOT ((work_id IS NOT NULL) AND (operation_id IS NOT NULL)))))`
-- `prc_storage_reservations_phase_check`: `CHECK ((phase = ANY (ARRAY['download'::text, 'prepare'::text])))`
 - `prc_storage_reservations_pkey`: `PRIMARY KEY (id)`
 - `prc_storage_reservations_repair_attempt_id_fkey`: `FOREIGN KEY (repair_attempt_id) REFERENCES prc_process_attempts(id)`
-- `prc_storage_reservations_status_check`: `CHECK ((status = ANY (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text, 'cleaned'::text, 'transferred'::text])))`
 - `prc_storage_reservations_upload_intent_id_key`: `UNIQUE (upload_intent_id)`
 - `prc_storage_reservations_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
 
 Indexes:
-- `prc_storage_reservations_active_idx`: `CREATE INDEX prc_storage_reservations_active_idx ON public.prc_storage_reservations USING btree (domain_id) WHERE (status = ANY (ARRAY['reserved'::text, 'writing'::text, 'staged'::text, 'cleaning'::text]))`
+- `prc_storage_reservations_active_idx`: `CREATE INDEX prc_storage_reservations_active_idx ON public.prc_storage_reservations USING btree (domain_id) WHERE (status = ANY (ARRAY['reserved'::prc_storage_reservations_status, 'writing'::prc_storage_reservations_status, 'staged'::prc_storage_reservations_status, 'cleaning'::prc_storage_reservations_status]))`
 - `prc_storage_reservations_disk_object_key_key`: `CREATE UNIQUE INDEX prc_storage_reservations_disk_object_key_key ON public.prc_storage_reservations USING btree (disk, object_key)`
 - `prc_storage_reservations_pkey`: `CREATE UNIQUE INDEX prc_storage_reservations_pkey ON public.prc_storage_reservations USING btree (id)`
 - `prc_storage_reservations_upload_intent_id_key`: `CREATE UNIQUE INDEX prc_storage_reservations_upload_intent_id_key ON public.prc_storage_reservations USING btree (upload_intent_id)`
@@ -6031,8 +6083,8 @@ Owner: Repositories/Procurement/Network; retention: authority.
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
 | target_id | uuid / uuid | NO | uuid NOT NULL |
-| state | text / text | NO | text NOT NULL |
-| availability | text / text | NO | text NOT NULL |
+| state | USER-DEFINED / prc_circuit_state | NO | public.prc_circuit_state NOT NULL |
+| availability | USER-DEFINED / prc_target_health_availability | NO | public.prc_target_health_availability NOT NULL |
 | health_epoch | bigint / int8 | NO | bigint NOT NULL |
 | state_version | bigint / int8 | NO | bigint NOT NULL |
 | reason_code | text / text | YES | text |
@@ -6045,11 +6097,9 @@ Owner: Repositories/Procurement/Network; retention: authority.
 | recent_openings | bigint / int8 | NO | bigint NOT NULL |
 
 Constraints:
-- `prc_target_health_availability_check`: `CHECK ((availability = ANY (ARRAY['unknown'::text, 'available'::text, 'suspect'::text, 'unavailable'::text])))`
 - `prc_target_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `prc_target_health_pkey`: `PRIMARY KEY (id)`
 - `prc_target_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `prc_target_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
 - `prc_target_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `prc_target_health_target_id_fkey`: `FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
 - `prc_target_health_target_id_key`: `UNIQUE (target_id)`

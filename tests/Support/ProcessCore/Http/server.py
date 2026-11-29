@@ -43,23 +43,33 @@ class Http(http.server.BaseHTTPRequestHandler):
             self.send_error(413)
             return
         request_body = self.rfile.read(length)
-        record({"kind": "http", "path": self.path, "method": self.command, "ordinal": ordinal,
-                "headers": dict(self.headers), "body_sha256": hashlib.sha256(request_body).hexdigest()})
+        response = None
         if (root / "responses.json").exists():
             definitions = json.loads((root / "responses.json").read_text())
             responses = definitions.get(route_key)
             if responses:
                 response = responses[min(ordinal - 1, len(responses) - 1)]
-                body = base64.b64decode(response["body_base64"], validate=True)
-                self.send_response(response["status"])
-                for name, value in response["headers"].items():
-                    self.send_header(name, value)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(body)
-                self.wfile.flush()
+        evidence = {"kind": "http", "path": self.path, "method": self.command, "ordinal": ordinal,
+                    "headers": dict(self.headers), "body_sha256": hashlib.sha256(request_body).hexdigest()}
+        if response and response.get("record_body"):
+            evidence["body_base64"] = base64.b64encode(request_body).decode()
+        record(evidence)
+        if response:
+            if response.get("drop"):
+                self.connection.shutdown(socket.SHUT_RDWR)
+                self.connection.close()
+                self.close_connection = True
                 return
+            body = base64.b64decode(response["body_base64"], validate=True)
+            self.send_response(response["status"])
+            for name, value in response["headers"].items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            self.wfile.flush()
+            return
         if request_path == "/unavailable-then-drop":
             if ordinal == 1:
                 body = b"temporary unavailable"

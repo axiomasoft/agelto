@@ -16,6 +16,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network as E;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Models\Procurement\Proxyma\TargetLink;
@@ -105,7 +106,20 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $notification = $source->provider_key === 'telegram' && $source->capability === 'notification'
             && $lease instanceof OutboundOperationHandle && DB::table('prc_outbound_operations')
                 ->where('id', $lease->id->value)->where('caller_code', 'notification.telegram')->exists();
-        if ($source->provider_key !== null && ! $notification
+        $path = (string) parse_url($plan->url->reveal(), PHP_URL_PATH);
+        $uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+        $hubReadCaller = match (true) {
+            $path === '/v1/catalog' => 'llm.agenthub.catalog',
+            preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}/(?:receipt|result))$~D", $path) === 1 => 'llm.agenthub.job',
+            default => null,
+        };
+        $hubService = $source->provider_key === 'agenthub' && $source->capability === 'provider'
+            && (($lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null && $hubReadCaller !== null
+                    && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', $hubReadCaller)->exists())
+                || ($lease instanceof ExecutionLease && $lease->stage === StageCode::Extraction
+                    && (($plan->method === 'GET' && preg_match('~^/v1/jobs/(?:by-idempotency/)?[a-f0-9-]{36}(?:/receipt|/result)?$~D', $path))
+                        || ($plan->method === 'POST' && ($path === '/v1/files' || preg_match('~^/v1/jobs/[a-f0-9-]{36}/cancel$~D', $path))))));
+        if ($source->provider_key !== null && ! $notification && ! $hubService
             && ! ($probe && in_array($plan->method, ['GET', 'HEAD'], true)
                 && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'network.probe')->exists())) {
             throw new AdmissionRejected('provider_owner_required');

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Models\Procurement\ProcurementEvent;
 use App\Models\Procurement\ProcurementRevision;
+use App\Services\PartitionCoverage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -14,13 +15,14 @@ test('fresh schema has a continuous rolling historical and premake window for ev
     $end = now('UTC')->startOfMonth()->addMonthsNoOverflow(config('partitioning.premake'));
 
     foreach (array_keys(config('partitioning.tables')) as $table) {
-        expect(array_diff(monthRange($table, $start, $end), partitionMonths($table)))->toBeEmpty();
+        $coverage = app(PartitionCoverage::class);
+        for ($month = $start->copy(); $month->lte($end); $month->addMonthNoOverflow()) {
+            expect($coverage->hasCoverageFor($table, $month))->toBeTrue();
+        }
     }
 });
 
-test('repair migration fills a later installation month idempotently and rolls back only marked partitions', function () {
-    $migration = include base_path('database/migrations/2026_09_10_100093_repair_partition_coverage.php');
-
+test('покрытие добавляет отсутствующие месяцы и допускает повторный вызов', function () {
     DB::statement(<<<'SQL'
         CREATE TABLE test_partition_coverage_probe (
             id bigint GENERATED ALWAYS AS IDENTITY,
@@ -28,19 +30,14 @@ test('repair migration fills a later installation month idempotently and rolls b
             PRIMARY KEY (id, created_at)
         ) PARTITION BY RANGE (created_at)
         SQL);
-    config()->set('partitioning.tables', ['test_partition_coverage_probe' => 'created_at']);
-    config()->set('partitioning.premake', 0);
-
-    Carbon::setTestNow('2026-10-01 00:00:00 UTC');
-    $migration->up();
-    $migration->up();
+    $start = Carbon::parse('2025-10-01 UTC');
+    $end = Carbon::parse('2026-11-01 UTC');
+    $coverage = app(PartitionCoverage::class);
+    $coverage->ensure('test_partition_coverage_probe', $start, $end);
+    $coverage->ensure('test_partition_coverage_probe', $start, $end);
 
     expect(partitionMonths('test_partition_coverage_probe'))
-        ->toEqual(monthRange('test_partition_coverage_probe', Carbon::parse('2025-10-01 UTC'), Carbon::parse('2026-10-01 UTC')));
-
-    $migration->down();
-
-    expect(DB::selectOne('SELECT to_regclass(?) IS NOT NULL AS exists', ['test_partition_coverage_probe_2026_10'])->exists)->toBeFalse();
+        ->toEqual(monthRange('test_partition_coverage_probe', $start, $end->copy()->subMonthNoOverflow()));
 });
 
 test('last historical month keeps domain events and revisions without legacy fetch schema', function () {

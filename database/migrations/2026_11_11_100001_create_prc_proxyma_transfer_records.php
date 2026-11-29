@@ -37,12 +37,12 @@ return new class extends Migration
             $table->text('source_table');
             $table->text('source_key');
             $table->jsonb('payload');
-            $table->text('mapped_state')->nullable();
             $table->timestampTz('authorized_at')->nullable();
             $table->primary(['source_table', 'source_key']);
         });
         $records = (new TransferRecord)->getTable();
         $archive = (new StateArchive)->getTable();
+        DB::statement("ALTER TABLE {$archive} ADD COLUMN mapped_state prc_proxyma_mapped_permit_state NULL");
         DB::statement("ALTER TABLE {$records} ADD CHECK (checksum ~ '^[0-9a-f]{64}$' AND jsonb_typeof(identity)='object' AND jsonb_typeof(imported)='object')");
         DB::statement("ALTER TABLE {$archive} ADD CHECK (mapped_state IS NULL OR
             (mapped_state IN ('cancelled_before_send','expired_before_send') AND authorized_at IS NULL) OR

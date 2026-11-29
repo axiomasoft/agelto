@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\DocumentTypeScope;
-use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Models\Llm\LlmRoute;
 use App\Models\Llm\Provider;
 use Illuminate\Database\Migrations\Migration;
@@ -22,7 +20,6 @@ return new class extends Migration
         Schema::create($this->table(), function (Blueprint $table): void {
             $table->id();
 
-            $table->text('document_type')->comment('ключ маршрутизации: значение AiDocumentType либо сентинел any (кросс-документный маршрут), целостность — check-constraint (D16/D17)');
             $table->text('purpose')->comment('совпадает с llm_provider_calls.purpose');
 
             $table->foreignId('provider_id')
@@ -38,14 +35,13 @@ return new class extends Migration
 
             $table->timestamps();
 
-            $table->unique(['document_type', 'purpose', 'priority', 'shadow']);
         });
 
-        DB::statement(
-            'ALTER TABLE llm_routes '
-            .'ADD CONSTRAINT llm_routes_document_type_check '
-            ."CHECK (document_type IN ({$this->documentTypeOrSentinelValues()}))",
-        );
+        DB::statement("ALTER TABLE {$this->table()}
+            ADD COLUMN document_type prc_ai_document_scope NOT NULL,
+            ADD CONSTRAINT llm_routes_document_type_purpose_priority_shadow_unique UNIQUE (document_type, purpose, priority, shadow)");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'ключ маршрутизации: значение AiDocumentType либо сентинел any (кросс-документный маршрут)'");
+
     }
 
     public function down(): void
@@ -56,12 +52,5 @@ return new class extends Migration
     private function table(): string
     {
         return (new LlmRoute)->getTable();
-    }
-
-    private function documentTypeOrSentinelValues(): string
-    {
-        return collect([...AiDocumentType::values(), DocumentTypeScope::Any->value])
-            ->map(static fn (string $value): string => "'{$value}'")
-            ->implode(', ');
     }
 };

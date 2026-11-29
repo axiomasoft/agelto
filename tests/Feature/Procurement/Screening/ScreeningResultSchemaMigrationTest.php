@@ -8,24 +8,22 @@ use App\Models\Procurement\Ai\Analysis;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
-const ScreeningResultSchemaMigration = 'database/migrations/2026_08_09_100091_migrate_screening_results_to_v2.php';
-
 function legacyUnknownScreeningResult(): array
 {
     return ['confidence' => 0.9, 'description' => 'Прочий документ без сметы', 'tags' => ['Москва'],
         'page_count_estimate' => null, 'ignore_reason' => null, 'branch_reason' => 'unknown', 'extraction_dispatched' => false];
 }
 
-test('schema-only screening rollback and reapply preserve accepted and historical result bytes', function (): void {
+test('чистая схема хранит активный, архивный и теневой результаты скрининга и сохраняет их при ревью', function (): void {
     $stored = StoredScreeningResult::fromLegacy('unknown', legacyUnknownScreeningResult());
     foreach ([[], ['superseded_at' => now()], ['is_shadow' => true]] as $state) {
         Analysis::factory()->create(['document_type' => 'unknown', 'result' => $stored->toArray(), ...$state]);
     }
-    $before = DB::table('prc_ai_analyses')->orderBy('id')->get()->toJson();
-    $migration = require base_path(ScreeningResultSchemaMigration);
-    $migration->down();
-    $migration->up();
-    expect(DB::table('prc_ai_analyses')->orderBy('id')->get()->toJson())->toBe($before)
+    $results = static fn (): array => DB::table('prc_ai_analyses')->orderBy('id')->pluck('result')->all();
+    $before = $results();
+    DB::table('prc_ai_analyses')->update(['review_status' => 'approved']);
+
+    expect($results())->toBe($before)
         ->and($stored->decision->reason)->toBe(ScreeningDecisionReason::UnknownType)
         ->and(DB::table('pg_constraint')->where('conname', 'prc_ai_analyses_screening_result_schema_check')->exists())->toBeTrue();
     $indexes = DB::table('pg_indexes')->where('tablename', 'prc_ai_analyses')->pluck('indexname')->all();
@@ -38,14 +36,13 @@ test('schema-only screening rollback and reapply preserve accepted and historica
     DB::statement('SET LOCAL enable_seqscan = on');
 });
 
-test('schema-only screening migration rejects incompatible flat output without rewriting history', function (): void {
-    $migration = require base_path(ScreeningResultSchemaMigration);
-    $migration->down();
+test('чистая схема допускает исторический плоский результат и отклоняет его в активной записи', function (): void {
     $raw = legacyUnknownScreeningResult();
     unset($raw['branch_reason']);
-    $analysis = Analysis::factory()->create(['document_type' => 'estimate', 'result' => $raw]);
+    $analysis = Analysis::factory()->create(['document_type' => 'estimate', 'result' => $raw, 'superseded_at' => now()]);
     expect(fn () => StoredScreeningResult::fromLegacy('estimate', $raw))->toThrow(InvalidArgumentException::class, 'no deterministic decision mapping');
-    expect(fn () => DB::transaction(fn () => $migration->up()))->toThrow(QueryException::class, 'prc_ai_analyses_screening_result_schema_check');
+    expect(fn () => DB::transaction(fn () => Analysis::factory()->create(['document_type' => 'estimate', 'result' => $raw])))
+        ->toThrow(QueryException::class, 'prc_ai_analyses_screening_result_schema_check');
     expect($analysis->fresh()->result->toArray())->toEqual($raw);
 });
 

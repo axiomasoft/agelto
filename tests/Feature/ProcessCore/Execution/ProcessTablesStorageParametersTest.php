@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
 
-test('горячие таблицы получают параметры хранения и откат сбрасывает их', function (): void {
+test('чистая установка задаёт параметры хранения горячих таблиц', function (): void {
     $expected = [
         'prc_process_work' => [
             'fillfactor' => '75',
@@ -50,17 +50,6 @@ test('горячие таблицы получают параметры хран
         return $result;
     };
 
-    foreach ($expected as $table => $parameters) {
-        expect($options($table))->toBe($parameters, $table);
-    }
-
-    $migration = require database_path('migrations/2026_11_26_100000_tune_process_tables_autovacuum_and_fillfactor.php');
-    $migration->down();
-    foreach (array_keys($expected) as $table) {
-        expect($options($table))->toBe([], $table);
-    }
-
-    $migration->up();
     foreach ($expected as $table => $parameters) {
         expect($options($table))->toBe($parameters, $table);
     }

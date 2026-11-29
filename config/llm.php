@@ -3,10 +3,28 @@
 declare(strict_types=1);
 
 return [
+    'max_concurrent_candidates_per_document' => (int) env('LLM_MAX_CONCURRENT_CANDIDATES_PER_DOCUMENT', 5),
+
     // Explicit operator-provisioned identities/pricing. Empty configuration creates no paid work.
     'analysis_profile' => env('LLM_ANALYSIS_PROFILE'),
     'profiles_json' => env('LLM_ANALYSIS_PROFILES_JSON', '{}'),
+    'agenthub' => [
+        'enabled' => (bool) env('AGENTHUB_ENABLED', false),
+        'connections' => [
+            'default' => [
+                'origin' => env('AGENTHUB_BASE_URL', ''),
+                'credential_key' => 'agenthub_default',
+                'budget_account' => env('AGENTHUB_BUDGET_ACCOUNT', 'agenthub-default'),
+                'request_timeout_seconds' => (int) env('AGENTHUB_REQUEST_TIMEOUT', 60),
+                'poll_interval_seconds' => (int) env('AGENTHUB_POLL_INTERVAL', 5),
+                'max_wait_seconds' => (int) env('AGENTHUB_MAX_WAIT_SECONDS', 540),
+                'max_upload_bytes' => (int) env('AGENTHUB_MAX_UPLOAD_BYTES', 52_428_800),
+            ],
+        ],
+    ],
+
     'credentials' => [
+        'agenthub_default' => env('AGENTHUB_CLIENT_TOKEN', ''),
         'primary' => env('GEMINI_API_KEY', ''),
         'gemini' => env('GEMINI_API_KEY', ''),
         'openai' => env('OPENAI_API_KEY', ''),

@@ -42,48 +42,50 @@ return new class extends Migration
         Schema::create((new BindingLink)->getTable(), function (Blueprint $table): void {
             $table->bigInteger('crawler_id');
             $table->foreign('crawler_id')->references('id')->on((new Crawler)->getTable());
-            $table->text('slot');
             $table->text('tenant_key');
             $table->uuid('binding_id');
-            $table->primary(['crawler_id', 'slot'], 'prc_pxm_binding_source');
             $table->unique(['tenant_key', 'binding_id'], 'prc_pxm_binding_identity');
         });
+        $table = (new BindingLink)->getTable();
+        DB::statement("ALTER TABLE {$table} ADD COLUMN slot prc_proxyma_binding_slot NOT NULL, ADD CONSTRAINT prc_pxm_binding_source PRIMARY KEY (crawler_id, slot)");
         Schema::create((new OwnerLink)->getTable(), function (Blueprint $table): void {
             $table->text('tenant_key');
-            $table->text('owner_type');
             $table->uuid('owner_id');
             $table->bigInteger('generation');
             $table->uuid('operation_id');
             $table->uuid('parent_attempt_id')->nullable();
             $table->foreign('parent_attempt_id')->references('id')->on((new WorkAttempt)->getTable());
-            $table->primary(['tenant_key', 'owner_type', 'owner_id', 'generation'], 'prc_pxm_owner_source');
             $table->unique(['tenant_key', 'operation_id'], 'prc_pxm_owner_identity');
         });
+        $table = (new OwnerLink)->getTable();
+        DB::statement("ALTER TABLE {$table} ADD COLUMN owner_type prc_proxyma_owner_type NOT NULL, ADD CONSTRAINT prc_pxm_owner_source PRIMARY KEY (tenant_key, owner_type, owner_id, generation)");
         Schema::create((new CutoverJournal)->getTable(), function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->text('source_revision');
             $table->text('target_revision');
-            $table->text('phase');
             $table->bigInteger('generation');
             $table->timestampTz('first_authorized_at')->nullable();
             $table->jsonb('checkpoint')->default('{}');
             $table->unique(['source_revision', 'target_revision', 'generation'], 'prc_pxm_journal_identity');
         });
+        $table = (new CutoverJournal)->getTable();
+        DB::statement("ALTER TABLE {$table} ADD COLUMN phase prc_proxyma_cutover_phase NOT NULL");
         Schema::create((new NetworkAuthority)->getTable(), function (Blueprint $table): void {
             $table->text('id')->primary();
-            $table->text('authority')->default('legacy');
             $table->bigInteger('generation');
+            $table->boolean('paused')->default(false);
+            $table->boolean('legacy_frozen')->default(false);
             $table->uuid('cutover_id')->nullable();
             $table->foreign('cutover_id')->references('id')->on((new CutoverJournal)->getTable());
         });
-        DB::table((new NetworkAuthority)->getTable())->insert(['id' => 'network', 'authority' => 'legacy', 'generation' => 1]);
+        $table = (new NetworkAuthority)->getTable();
+        DB::statement("ALTER TABLE {$table} ADD COLUMN authority prc_proxyma_network_authority NOT NULL DEFAULT 'legacy'");
         foreach ([
             (new TargetLink)->getTable() => 'source_revision > 0',
             (new ProfileLink)->getTable() => 'source_version > 0 AND profile_version > 0',
-            (new BindingLink)->getTable() => "slot IN ('listing','detail','status_refresh','download','reference','llm')",
-            (new OwnerLink)->getTable() => "generation > 0 AND owner_type IN ('process_attempt','outbound_operation')",
-            (new CutoverJournal)->getTable() => "generation > 0 AND phase IN ('prepared','draining','verified','switched','accepted')",
-            (new NetworkAuthority)->getTable() => "id = 'network' AND generation > 0 AND authority IN ('legacy','proxyma') AND (authority = 'legacy' OR cutover_id IS NOT NULL)",
+            (new OwnerLink)->getTable() => 'generation > 0',
+            (new CutoverJournal)->getTable() => 'generation > 0',
+            (new NetworkAuthority)->getTable() => "id = 'network' AND generation > 0 AND (authority = 'legacy' OR cutover_id IS NOT NULL)",
         ] as $table => $check) {
             DB::statement("ALTER TABLE {$table} ADD CONSTRAINT {$table}_valid CHECK ({$check})");
         }

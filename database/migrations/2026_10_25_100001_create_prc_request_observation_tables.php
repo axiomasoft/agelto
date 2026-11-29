@@ -18,6 +18,10 @@ return new class extends Migration
         foreach ($this->statements() as $statement) {
             DB::statement($statement);
         }
+
+        DB::statement('CREATE INDEX prc_observations_attempt_idx ON prc_observations (attempt_id)');
+        DB::statement('CREATE INDEX prc_observations_occurred_idx ON prc_observations (occurred_at)');
+        DB::statement('CREATE INDEX prc_request_attempts_started_idx ON prc_request_attempts (started_at)');
     }
 
     public function down(): void

@@ -56,7 +56,9 @@ return new class extends Migration
             $table->timestampTz('removed_at')->nullable();
 
             $table->integer('attempts')->default(0);
+            $table->bigInteger('current_version_id')->nullable();
             $table->text('last_error')->nullable();
+            $table->string('unprocessable_reason', 64)->nullable()->index();
             $table->timestampTz('last_error_at')->nullable();
             $table->timestampTz('next_retry_at')->nullable();
             $table->boolean('failed_permanently')->default(false);

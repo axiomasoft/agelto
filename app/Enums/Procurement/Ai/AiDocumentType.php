@@ -23,10 +23,6 @@ enum AiDocumentType: string implements DocumentScope
     case Unknown = 'unknown';
 
     /**
-     * Единственный носитель списка значений для check-constraint'ов оси типа документа
-     * — миграции складывают IN(...) отсюда,
-     * не восемью копиями литералов.
-     *
      * @return list<string>
      */
     public static function values(): array

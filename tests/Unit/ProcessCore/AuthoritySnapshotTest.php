@@ -91,6 +91,25 @@ test('enums сохраняют точные конечные work stage control 
     expect(array_column(WorkState::cases(), 'value'))->toBe(['ready', 'admitted', 'running', 'deferred', 'blocked', 'succeeded', 'failed_item', 'cancelled', 'superseded']);
     expect(array_column(StageCode::cases(), 'value'))->toBe(['listing', 'detail', 'status_refresh', 'download', 'prepare', 'screening', 'extraction', 'publication']);
     expect(array_column(ControlMode::cases(), 'value'))->toBe(['enabled', 'paused']);
-    expect(array_column(DeferralReason::cases(), 'value'))->toBe(['no_route', 'target_cooldown', 'rate_limit', 'capacity_wait', 'item_retry', 'storage_unavailable', 'converter_unavailable', 'provider_unavailable', 'provider_budget', 'waiting_reference', 'lease_recovery', 'slice_exhausted', 'handler_fault']);
+    expect(array_column(DeferralReason::cases(), 'value'))->toBe([
+        'no_route',
+        'target_cooldown',
+        'rate_limit',
+        'capacity_wait',
+        'status_refresh_budget',
+        'attempts_exhausted',
+        'dependency_unavailable',
+        'item_retry',
+        'storage_unavailable',
+        'converter_unavailable',
+        'provider_unavailable',
+        'provider_upload_unavailable',
+        'provider_budget',
+        'waiting_remote_job',
+        'waiting_reference',
+        'lease_recovery',
+        'slice_exhausted',
+        'handler_fault',
+    ]);
     expect(BlockedReason::HandlerFaultLimit->value)->toBe('handler_fault_limit');
 });

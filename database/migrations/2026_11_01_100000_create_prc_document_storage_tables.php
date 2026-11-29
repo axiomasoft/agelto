@@ -34,9 +34,11 @@ return new class extends Migration
             owner_token uuid NOT NULL,
             generation bigint NOT NULL CHECK(generation>=1),
             byte_upper_bound bigint NOT NULL CHECK(byte_upper_bound>0),
-            phase text NOT NULL CHECK(phase IN ('download','prepare')),
-            status text NOT NULL CHECK(status IN ('reserved','writing','staged','cleaning','cleaned','transferred')),
+            phase prc_storage_reservations_phase NOT NULL,
+            status prc_storage_reservations_status NOT NULL,
             cleanup_verified_at timestamptz NULL,
+            repair_attempt_id uuid NULL REFERENCES prc_process_attempts(id),
+            repair_claimed_at timestamptz NULL,
             disk text NOT NULL CHECK(length(disk)>0),
             object_key text NOT NULL CHECK(length(object_key)>0),
             created_at timestamptz NOT NULL,
@@ -60,8 +62,7 @@ return new class extends Migration
             UNIQUE(disk,object_key)
         )");
         DB::statement('ALTER TABLE prc_document_versions ADD CONSTRAINT prc_document_versions_blob_fk FOREIGN KEY(blob_id) REFERENCES prc_document_blobs(id)');
-        DB::statement('ALTER TABLE prc_documents ADD COLUMN current_version_id bigint NULL,
-            ADD CONSTRAINT prc_documents_current_version_fk FOREIGN KEY(current_version_id,id) REFERENCES prc_document_versions(id,document_id)');
+        DB::statement('ALTER TABLE prc_documents ADD CONSTRAINT prc_documents_current_version_fk FOREIGN KEY(current_version_id,id) REFERENCES prc_document_versions(id,document_id)');
         DB::statement('ALTER TABLE prc_document_representations ADD CONSTRAINT prc_document_representations_blob_fk FOREIGN KEY(blob_id) REFERENCES prc_document_blobs(id)');
         DB::statement('ALTER TABLE prc_document_versions ADD CONSTRAINT prc_document_versions_canonical_tuple_check CHECK (
             (revision_no IS NOT NULL AND revision_no>=1 AND blob_id IS NOT NULL AND first_seen_at IS NOT NULL AND disk IS NOT NULL AND length(disk)>0
@@ -110,7 +111,7 @@ return new class extends Migration
         DB::statement('DROP TRIGGER prc_representations_immutable ON prc_document_representations');
         DB::statement('DROP FUNCTION prc_document_blob_reference_guard()');
         DB::statement('DROP FUNCTION prc_document_immutable_guard()');
-        DB::statement('ALTER TABLE prc_documents DROP COLUMN current_version_id');
+        DB::statement('ALTER TABLE prc_documents DROP CONSTRAINT prc_documents_current_version_fk');
         DB::statement('ALTER TABLE prc_document_versions DROP CONSTRAINT prc_document_versions_blob_fk, DROP CONSTRAINT prc_document_versions_canonical_tuple_check');
         DB::statement('ALTER TABLE prc_document_representations DROP CONSTRAINT prc_document_representations_blob_fk, DROP CONSTRAINT prc_document_representations_canonical_tuple_check');
         DB::statement('DROP TABLE '.(new DocumentBlob)->getTable());

@@ -31,6 +31,7 @@ use App\Enums\Procurement\Process\Outcomes\CheckpointStatus;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Procurement\Process\AttemptCheckpointClosed;
+use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -61,16 +62,16 @@ final readonly class WorkStoreSqlHelper
             "SELECT checkpoint::text AS checkpoint,checkpoint_schema_version,checkpoint_seq FROM prc_process_work
              WHERE id=? AND generation=? AND owner_token=? AND state='running'",
             [$lease->workId->value->value, $lease->generation, $lease->token->value],
-        ) ?? throw new \LogicException('Provider operation owner revoked.');
+        ) ?? throw LeaseLost::forWork($lease->workId->value->value);
         $current = $this->lockedCheckpoint($row);
         $envelope = new WorkCheckpointEnvelope($current->stageProgress ?? $this->registry->initialProgress($lease->stage), $plan);
         $payload = $this->registry->payloadCodec()->encodeCheckpoint($envelope);
         if (DB::update(
             "UPDATE prc_process_work SET checkpoint=?::jsonb,checkpoint_schema_version=?,checkpoint_seq=checkpoint_seq+1
-             WHERE id=? AND generation=? AND owner_token=? AND state='running' AND checkpoint_seq=?",
+             WHERE id=? AND generation=? AND owner_token=? AND state='running' AND checkpoint_seq=? AND lease_until > clock_timestamp()",
             [$payload->json, $payload->schemaVersion, $lease->workId->value->value, $lease->generation, $lease->token->value, $row->int('checkpoint_seq')],
         ) !== 1) {
-            throw new \LogicException('Provider operation checkpoint CAS failed.');
+            throw LeaseLost::forWork($lease->workId->value->value);
         }
     }
 

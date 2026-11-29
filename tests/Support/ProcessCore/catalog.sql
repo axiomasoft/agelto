@@ -1,6 +1,10 @@
 SELECT json_build_object(
   'extensions', (SELECT coalesce(json_agg(x ORDER BY x.extname), '[]') FROM
     (SELECT extname, extversion, n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace) x),
+  'enums', (SELECT coalesce(json_object_agg(enum_name, labels ORDER BY enum_name), '{}') FROM (
+    SELECT t.typname AS enum_name, array_agg(e.enumlabel ORDER BY e.enumsortorder) AS labels
+    FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE n.nspname = 'public' GROUP BY t.typname) x),
   'columns', (SELECT coalesce(json_agg(x ORDER BY x.table_schema,x.table_name,x.ordinal_position), '[]') FROM
     (SELECT table_schema,table_name,column_name,ordinal_position,data_type,udt_name,is_nullable,column_default
      FROM information_schema.columns WHERE table_schema IN ('public','partman')) x),

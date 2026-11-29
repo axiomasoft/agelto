@@ -8,13 +8,13 @@ use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use Tests\Support\ProcessCore\ContractFixtures;
 
-test('состояния PHP совпадают с CHECK inventory и не включают события попытки', function () {
+test('состояния PHP совпадают с ENUM схемы и не включают события попытки', function () {
     $inventory = json_decode(file_get_contents(base_path('tests/Support/ProcessCore/schema-inventory.json')), true, flags: JSON_THROW_ON_ERROR);
-    preg_match_all("/'([^']+)'/", $inventory['carriers']['prc_process_work']['columns']['state']['definition'], $matches);
+    $stateType = $inventory['carriers']['prc_process_work']['columns']['state']['type'];
 
     expect(array_column(WorkState::cases(), 'value'))
         ->toBe($inventory['conventions']['work_states'])
-        ->toBe($matches[1]);
+        ->toBe($inventory['baseline']['enums'][$stateType]);
 
     foreach (['partial', 'recovered', 'stale', 'duplicate_delivery'] as $event) {
         expect(fn () => WorkState::from($event))->toThrow(ValueError::class);
@@ -35,8 +35,8 @@ test('полный enum стадий не активирует будущую с
         ->and($initial['active'])->toBe([]);
 
     foreach (['prc_process_work', 'prc_operation_intents', 'prc_process_reservations', 'prc_process_handler_holds'] as $table) {
-        preg_match_all("/'([^']+)'/", $inventory['carriers'][$table]['columns']['stage']['definition'], $matches);
-        expect($matches[1])->toBe(array_column($inventory['staging'], null, 'at')['P3.13']['supported']);
+        $stageType = $inventory['carriers'][$table]['columns']['stage']['type'];
+        expect($inventory['baseline']['enums'][$stageType])->toBe(array_column($inventory['staging'], null, 'at')['P3.13']['supported']);
     }
 
     // activates the complete AI stage set on its canonical carriers; completes the final legacy cutover.

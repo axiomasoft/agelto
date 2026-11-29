@@ -19,7 +19,7 @@ use Tests\Support\ProcessCore\ProxymaUpgradeFixtures as U;
 test('исходная закреплённая схема с данными обновляется только forward migrations без потери FK identity debt и истории', function (): void {
     U::baseline();
     expect(DB::getSchemaBuilder()->hasTable('prc_proxies'))->toBeTrue()
-        ->and(DB::table('migrations')->count())->toBe(78)
+        ->and(DB::table('migrations')->count())->toBe(65)
         ->and(DB::getSchemaBuilder()->hasTable('prc_proxyma_endpoint_links'))->toBeFalse();
     $f = U::populate();
     $snapshot = ['profile_version' => 1, 'route_profile_id' => $f['crawler']->route_profile_id, 'route_policy_version' => 2,

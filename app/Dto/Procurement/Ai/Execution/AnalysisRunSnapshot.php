@@ -8,6 +8,8 @@ use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\AnalysisRunRole;
 use App\Services\Llm\Schema\CanonicalJson;
 
 final readonly class AnalysisRunSnapshot
@@ -24,6 +26,9 @@ final readonly class AnalysisRunSnapshot
         public string $requestedReason,
         public ?ProcessUuid $supersedesRunId = null,
         public ?PageSourceManifest $source = null,
+        public AnalysisRunRole $runRole = AnalysisRunRole::Default,
+        public AnalysisInputMode $inputMode = AnalysisInputMode::WindowedStructured,
+        public ?ProcessUuid $basisRunId = null,
     ) {
         if (min($documentVersionId, $representationId, $generation, $expectedDocumentHeadGeneration, $expectedAnalysisGeneration) < 1 || $requestedReason === '') {
             throw new \InvalidArgumentException('Invalid analysis run identity.');

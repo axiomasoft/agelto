@@ -85,7 +85,7 @@ final readonly class RecoveryQueryRepository
     }
 
     /**
-     * Cancelled work с pinned provider plan. Due у cancelled запрещён схемой, поэтому очередь — по
+     * Terminal work с pinned provider plan. Due запрещён схемой, поэтому очередь — по
      * updated_at: reschedule переставляет в конец.
      *
      * @param  array{sort: string, id: string}|null  $cursor
@@ -94,7 +94,7 @@ final readonly class RecoveryQueryRepository
     public function cancelledProvider(int $limit, ?array &$cursor = null): array
     {
         return $this->selectWorkIds(
-            where: "state = 'cancelled' AND checkpoint->'provider_recovery_plan'->>'variant' = 'provider'",
+            where: "state IN ('cancelled', 'superseded') AND checkpoint->'provider_recovery_plan'->>'variant' = 'provider'",
             sortColumn: 'updated_at',
             bindings: [],
             limit: $limit,

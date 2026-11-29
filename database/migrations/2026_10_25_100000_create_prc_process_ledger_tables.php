@@ -51,10 +51,10 @@ return new class extends Migration
             <<<'SQL'
             CREATE TABLE prc_control_scopes (
               id uuid PRIMARY KEY,
-              scope_kind text NOT NULL CHECK (scope_kind IN ('system','acquisition','documents','platform','provider','cohort','stage')),
+              scope_kind prc_control_scopes_scope_kind NOT NULL,
               scope_key text NOT NULL,
               parent_id uuid NULL REFERENCES prc_control_scopes(id),
-              desired_mode text NOT NULL DEFAULT 'enabled' CHECK (desired_mode IN ('enabled','paused')),
+              desired_mode prc_control_scopes_desired_mode NOT NULL DEFAULT 'enabled',
               control_version bigint NOT NULL DEFAULT 1 CHECK (control_version >= 1),
               changed_by bigint NULL REFERENCES users(id),
               change_reason text NULL,
@@ -77,12 +77,12 @@ return new class extends Migration
               fairness_cursor_schema_version smallint NOT NULL DEFAULT 1,
               CONSTRAINT prc_process_lanes_lane_key_unique UNIQUE (lane_key),
               CHECK (fairness_cursor_schema_version > 0)
-            )
+            ) WITH (fillfactor = 60, autovacuum_vacuum_scale_factor = 0.0, autovacuum_vacuum_threshold = 100)
             SQL,
             <<<'SQL'
             CREATE TABLE prc_process_runs (
               id uuid PRIMARY KEY,
-              kind text NOT NULL CHECK (kind IN ('profile','schedule','manual','recovery','eval')),
+              kind prc_process_runs_kind NOT NULL,
               trigger_key text NULL,
               profile_id bigint NULL REFERENCES prc_crawlers(id),
               configuration_snapshot jsonb NOT NULL,
@@ -94,7 +94,7 @@ return new class extends Migration
               finished_at timestamptz NULL,
               discovery_closed_at timestamptz NULL,
               cancel_requested_at timestamptz NULL,
-              discovery_outcome text NOT NULL DEFAULT 'collecting' CHECK (discovery_outcome IN ('collecting','complete','incomplete')),
+              discovery_outcome prc_process_runs_discovery_outcome NOT NULL DEFAULT 'collecting',
               discovery_reason_code text NULL,
               transition_seq bigint NOT NULL DEFAULT 0 CHECK (transition_seq >= 0),
               projection_version bigint NOT NULL DEFAULT 0 CHECK (projection_version >= 0),
@@ -104,6 +104,7 @@ return new class extends Migration
               CHECK (configuration_schema_version > 0)
             )
             SQL,
+            'CREATE INDEX prc_process_runs_requested_idx ON prc_process_runs (requested_at DESC)',
             <<<'SQL'
             CREATE TABLE prc_process_incidents (
               id uuid PRIMARY KEY,
@@ -111,7 +112,7 @@ return new class extends Migration
               scope_key text NOT NULL,
               health_epoch bigint NULL,
               kind text NOT NULL,
-              state text NOT NULL CHECK (state IN ('open','acknowledged','resolved')),
+              state prc_process_incidents_state NOT NULL,
               first_seen_at timestamptz NOT NULL,
               last_seen_at timestamptz NOT NULL,
               occurrences bigint NOT NULL DEFAULT 1 CHECK (occurrences >= 1),
@@ -123,13 +124,14 @@ return new class extends Migration
               CHECK (evidence_schema_version > 0)
             )
             SQL,
+            'CREATE INDEX prc_process_incidents_state_seen_idx ON prc_process_incidents (state, last_seen_at DESC)',
             "CREATE UNIQUE INDEX prc_process_incidents_active_fingerprint_unique ON prc_process_incidents (fingerprint) WHERE state <> 'resolved'",
             <<<'SQL'
             CREATE TABLE prc_process_handler_holds (
               id uuid PRIMARY KEY,
-              stage text NOT NULL CHECK (stage IN ('listing','detail','status_refresh','download','prepare','screening','extraction','publication')),
+              stage prc_process_stage NOT NULL,
               handler_version text NOT NULL,
-              state text NOT NULL DEFAULT 'healthy' CHECK (state IN ('healthy','held')),
+              state prc_handler_hold_state NOT NULL DEFAULT 'healthy',
               version bigint NOT NULL DEFAULT 1 CHECK (version >= 1),
               fault_signature bytea NULL CHECK (fault_signature IS NULL OR octet_length(fault_signature)=32),
               incident_id uuid NULL REFERENCES prc_process_incidents(id),
@@ -143,7 +145,7 @@ return new class extends Migration
             CREATE TABLE prc_crawl_runs (
               id uuid PRIMARY KEY,
               process_run_id uuid NOT NULL REFERENCES prc_process_runs(id),
-              listing_kind text NOT NULL CHECK (listing_kind IN ('fresh','archive','delta')),
+              listing_kind prc_acquisition_kind NOT NULL,
               filter_payload jsonb NOT NULL,
               filter_schema_version smallint NOT NULL CHECK (filter_schema_version > 0),
               filter_hash bytea NOT NULL CHECK (octet_length(filter_hash)=32),
@@ -178,26 +180,27 @@ return new class extends Migration
             CREATE TABLE prc_operation_intents (
               id uuid PRIMARY KEY,
               intent_key bytea NOT NULL CHECK (octet_length(intent_key)=32),
-              stage text NOT NULL CHECK (stage IN ('listing','detail','status_refresh','download','prepare','screening','extraction','publication')),
+              stage prc_process_stage NOT NULL,
               subject_kind text NOT NULL,
               subject_id text NOT NULL,
               semantic_policy_hash bytea NOT NULL CHECK (octet_length(semantic_policy_hash)=32),
               access_policy_hash bytea NOT NULL CHECK (octet_length(access_policy_hash)=32),
               cycle_seq bigint NOT NULL DEFAULT 1 CHECK (cycle_seq >= 1),
               expected_head_generation bigint NOT NULL CHECK (expected_head_generation >= 1),
-              state text NOT NULL CHECK (state IN ('pending','active','terminal')),
+              state prc_operation_intents_state NOT NULL,
               pending_reason text NULL CHECK (pending_reason IS NULL OR (state='pending' AND pending_reason='handler_not_activated')),
               requested_at timestamptz NOT NULL,
               next_due_at timestamptz NULL,
               CONSTRAINT prc_operation_intents_intent_key_unique UNIQUE (intent_key)
             )
             SQL,
+            'CREATE INDEX prc_operation_intents_state_due_idx ON prc_operation_intents (state, next_due_at)',
             "CREATE UNIQUE INDEX prc_operation_intents_one_active_unique ON prc_operation_intents (stage, subject_kind, subject_id) WHERE state = 'active'",
             // Owner tuple: ровно один непустой concrete subject FK, соответствующий стадии.
             <<<'SQL'
             CREATE TABLE prc_process_work (
               id uuid PRIMARY KEY,
-              stage text NOT NULL CHECK (stage IN ('listing','detail','status_refresh','download','prepare','screening','extraction','publication')),
+              stage prc_process_stage NOT NULL,
               work_key bytea NOT NULL CHECK (octet_length(work_key)=32),
               work_identity jsonb NOT NULL,
               work_identity_schema_version smallint NOT NULL,
@@ -206,7 +209,7 @@ return new class extends Migration
               input_hash bytea NOT NULL CHECK (octet_length(input_hash)=32),
               input_payload jsonb NOT NULL,
               input_schema_version smallint NOT NULL,
-              state text NOT NULL CHECK (state IN ('ready','admitted','running','deferred','blocked','succeeded','failed_item','cancelled','superseded')),
+              state prc_process_work_state NOT NULL,
               reason_code text NULL,
               due_at timestamptz NULL,
               provider_recovery_due_at timestamptz NULL,
@@ -249,15 +252,17 @@ return new class extends Migration
                    (stage = 'listing' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND crawl_block_id IS NOT NULL)
                 OR (stage IN ('detail','status_refresh') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND procurement_id IS NOT NULL)
                 OR (stage IN ('prepare','screening') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_version_id IS NOT NULL)
-                OR (stage = 'extraction' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND analysis_window_id IS NOT NULL)
+                OR (stage = 'extraction' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND (analysis_window_id IS NOT NULL OR analysis_run_id IS NOT NULL))
                 OR (stage = 'publication' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND analysis_run_id IS NOT NULL)
                 OR (stage = 'download' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_id IS NOT NULL)
               ),
               CHECK (work_identity_schema_version > 0),
               CHECK (input_schema_version > 0),
               CHECK (checkpoint_schema_version > 0)
-            )
+            ) WITH (fillfactor = 75, autovacuum_vacuum_scale_factor = 0.01, autovacuum_vacuum_threshold = 500, autovacuum_analyze_scale_factor = 0.02, autovacuum_vacuum_cost_limit = 2000, autovacuum_vacuum_cost_delay = 2)
             SQL,
+            "CREATE INDEX prc_process_work_detail_latest_idx ON prc_process_work (procurement_id, created_at DESC, id DESC) WHERE stage = 'detail' AND procurement_id IS NOT NULL",
+            'CREATE INDEX prc_process_work_updated_idx ON prc_process_work (updated_at DESC)',
             'CREATE INDEX prc_process_work_crawl_block_idx ON prc_process_work (crawl_block_id) WHERE crawl_block_id IS NOT NULL',
             'CREATE INDEX prc_process_work_procurement_idx ON prc_process_work (procurement_id) WHERE procurement_id IS NOT NULL',
             'CREATE INDEX prc_process_work_document_idx ON prc_process_work (document_id) WHERE document_id IS NOT NULL',
@@ -284,7 +289,7 @@ return new class extends Migration
               finished_at timestamptz NULL,
               last_heartbeat_at timestamptz NULL,
               last_checkpoint_at timestamptz NULL,
-              terminal_kind text NULL CHECK (terminal_kind IN ('succeeded','partial','deferred','blocked','failed_item','interrupted','cancelled','superseded','lost_ownership')),
+              terminal_kind prc_process_attempts_terminal_kind NULL,
               worker_host text NOT NULL,
               worker_pid integer NOT NULL,
               CONSTRAINT prc_process_attempts_work_generation_unique UNIQUE (work_id, generation),
@@ -302,7 +307,7 @@ return new class extends Migration
               dispatch_generation bigint NOT NULL CHECK (dispatch_generation >= 1),
               required_lane_set_hash bytea NOT NULL CHECK (octet_length(required_lane_set_hash)=32),
               attempt_id uuid NULL REFERENCES prc_process_attempts(id),
-              state text NOT NULL CHECK (state IN ('admitted','running','released')),
+              state prc_admission_group_state NOT NULL,
               version bigint NOT NULL DEFAULT 1 CHECK (version >= 1),
               admitted_at timestamptz NOT NULL,
               released_at timestamptz NULL,
@@ -316,8 +321,8 @@ return new class extends Migration
               admission_group_id uuid NOT NULL REFERENCES prc_admission_groups(id) ON DELETE CASCADE,
               lane_id uuid NOT NULL REFERENCES prc_process_lanes(id),
               work_id uuid NOT NULL REFERENCES prc_process_work(id),
-              stage text NOT NULL CHECK (stage IN ('listing','detail','status_refresh','download','prepare','screening','extraction','publication')),
-              state text NOT NULL CHECK (state IN ('admitted','running')),
+              stage prc_process_stage NOT NULL,
+              state prc_reservation_state NOT NULL,
               PRIMARY KEY (admission_group_id, lane_id)
             )
             SQL,
@@ -326,15 +331,16 @@ return new class extends Migration
             CREATE TABLE prc_process_run_work (
               run_id uuid NOT NULL REFERENCES prc_process_runs(id),
               work_id uuid NOT NULL REFERENCES prc_process_work(id),
-              relation text NOT NULL CHECK (relation IN ('created','discovered','observes')),
-              accounting_role text NOT NULL CHECK (accounting_role IN ('required','observes')),
+              relation prc_process_run_work_relation NOT NULL,
+              accounting_role prc_process_run_work_accounting_role NOT NULL,
               PRIMARY KEY (run_id, work_id)
             )
             SQL,
+            'CREATE INDEX prc_process_run_work_work_idx ON prc_process_run_work (work_id)',
             <<<'SQL'
             CREATE TABLE prc_process_transitions (
               event_id uuid PRIMARY KEY,
-              entity_kind text NOT NULL CHECK (entity_kind IN ('work','run','control','incident')),
+              entity_kind prc_process_transitions_entity_kind NOT NULL,
               work_id uuid NULL REFERENCES prc_process_work(id),
               run_id uuid NULL REFERENCES prc_process_runs(id),
               control_id uuid NULL REFERENCES prc_control_scopes(id),
@@ -343,7 +349,7 @@ return new class extends Migration
               previous_state text NULL,
               new_state text NOT NULL,
               reason_code text NULL,
-              actor_kind text NOT NULL CHECK (actor_kind IN ('system','operator','worker','reconciler')),
+              actor_kind prc_process_transitions_actor_kind NOT NULL,
               actor_id bigint NULL,
               generation bigint NULL,
               details jsonb NULL,
@@ -360,6 +366,8 @@ return new class extends Migration
               CHECK (schema_version > 0)
             )
             SQL,
+            "CREATE INDEX prc_process_transitions_work_state_time_idx ON prc_process_transitions (entity_kind, new_state, occurred_at) WHERE entity_kind = 'work'",
+            'CREATE INDEX prc_process_transitions_occurred_idx ON prc_process_transitions (occurred_at, event_id)',
             'CREATE UNIQUE INDEX prc_process_transitions_work_seq_unique ON prc_process_transitions (work_id, entity_seq) WHERE work_id IS NOT NULL',
             'CREATE UNIQUE INDEX prc_process_transitions_run_seq_unique ON prc_process_transitions (run_id, entity_seq) WHERE run_id IS NOT NULL',
             'CREATE UNIQUE INDEX prc_process_transitions_control_seq_unique ON prc_process_transitions (control_id, entity_seq) WHERE control_id IS NOT NULL',
@@ -370,7 +378,7 @@ return new class extends Migration
             CREATE TABLE prc_process_outbox (
               message_id uuid PRIMARY KEY,
               dedup_key text NOT NULL,
-              kind text NOT NULL CHECK (kind IN ('work_wake','feeder_wake','projection')),
+              kind prc_process_outbox_kind NOT NULL,
               payload jsonb NOT NULL,
               payload_schema_version smallint NOT NULL,
               available_at timestamptz NOT NULL,
@@ -381,19 +389,20 @@ return new class extends Migration
               last_error_code text NULL,
               CONSTRAINT prc_process_outbox_dedup_key_unique UNIQUE (dedup_key),
               CHECK (payload_schema_version > 0)
-            )
+            ) WITH (fillfactor = 75, autovacuum_vacuum_scale_factor = 0.005, autovacuum_vacuum_threshold = 200, autovacuum_vacuum_cost_limit = 2000, autovacuum_vacuum_cost_delay = 2)
             SQL,
+            'CREATE INDEX prc_process_outbox_published_idx ON prc_process_outbox (published_at, message_id) WHERE published_at IS NOT NULL',
             'CREATE INDEX prc_process_outbox_pending_idx ON prc_process_outbox (kind, available_at, message_id) WHERE published_at IS NULL',
             <<<'SQL'
             CREATE TABLE prc_process_daemon_heartbeats (
               instance_id uuid PRIMARY KEY,
-              daemon text NOT NULL CHECK (daemon IN ('relay','reconcile','feed','project')),
+              daemon prc_process_daemon_heartbeats_daemon NOT NULL,
               host text NOT NULL,
               pid integer NOT NULL,
               started_at timestamptz NOT NULL,
               last_tick_at timestamptz NOT NULL,
               last_error_code text NULL
-            )
+            ) WITH (fillfactor = 50, autovacuum_vacuum_scale_factor = 0.0, autovacuum_vacuum_threshold = 50)
             SQL,
         ];
     }

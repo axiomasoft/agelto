@@ -16,6 +16,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /**
  * Immutable canonical recipe/run read model. Execution and spend are derived by AnalysisRunReadRepository.
  *
+ * @property bool $is_primary
+ * @property string $input_mode
+ * @property string $run_role
+ * @property array<string,mixed> $recipe_json
  * @property string $id
  * @property int $document_version_id
  * @property int $representation_id
@@ -44,7 +48,7 @@ final class AnalysisRun extends Model
 {
     protected function casts(): array
     {
-        return ['recipe_hash' => Sha256Cast::class, 'representation_hash' => Sha256Cast::class,
+        return ['is_primary' => 'boolean', 'recipe_json' => 'array', 'recipe_hash' => Sha256Cast::class, 'representation_hash' => Sha256Cast::class,
             'generation' => 'integer', 'expected_analysis_generation' => 'integer',
             'execution_state' => WorkState::class, 'started_at' => 'immutable_datetime', 'finished_at' => 'immutable_datetime',
             'prompt_tokens' => 'integer', 'completion_tokens' => 'integer', 'cached_tokens' => 'integer', 'total_tokens' => 'integer',

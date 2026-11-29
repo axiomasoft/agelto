@@ -17,6 +17,7 @@ final class BaseSeeder extends Seeder
         Artisan::call(command: 'guard:sync-roles');
 
         $this->call([
+            NetworkAuthoritySeeder::class,
             PlatformSeeder::class,
             AiRoutingSeeder::class,
             PromptSeeder::class,

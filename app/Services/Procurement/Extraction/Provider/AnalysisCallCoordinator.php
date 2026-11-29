@@ -5,22 +5,27 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
+use App\Dto\Llm\Requests\ProviderCall;
 use App\Dto\Llm\Requests\ProviderOperationIds;
+use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Llm\OperationDenied;
+use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
@@ -57,15 +62,19 @@ final readonly class AnalysisCallCoordinator
     {
         $snapshot = $this->authority->readAuthoritySnapshot($lease->workId);
         if (! $snapshot instanceof AuthoritySnapshot) {
-            throw new OperationDenied('consumer_authority_missing');
+            throw LeaseLost::forWork($lease->workId->value->value);
         }
 
         return $this->transactions->run(function () use ($lease, $operation, $snapshot): ?string {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
             if (! $prefix instanceof LockedPrefix || $prefix->work->string('state') !== 'running'
                 || $prefix->work->int('generation') !== $lease->generation || $prefix->work->nullableString('owner_token') !== $lease->token->value
-                || $prefix->work->bool('lease_expired') || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
-                || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
+                || $prefix->work->bool('lease_expired') || $snapshot->inputHash != $lease->inputHash
+                || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+                || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value) {
+                throw LeaseLost::forWork($lease->workId->value->value);
+            }
+            if ($this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
                 throw new OperationDenied('consumer_send_authority_revoked');
             }
             $call = $this->requests->lock($this->requests->get($operation->physicalCallId));
@@ -84,7 +93,8 @@ final readonly class AnalysisCallCoordinator
         });
     }
 
-    public function authorize(ExecutionLease $lease, ProcessUuid $runId, ProviderOperationPlan $plan, string $periodId, ?ProviderWireRequest $wire = null): AuthorizedProviderOperation
+    /** @param (\Closure(AuthorizedProviderOperation): void)|null $afterAuthorize */
+    public function authorize(ExecutionLease $lease, ProcessUuid $runId, ProviderOperationPlan $plan, string $periodId, ?ProviderWireRequest $wire = null, ?\Closure $afterAuthorize = null): AuthorizedProviderOperation
     {
         $snapshot = $this->authority->readAuthoritySnapshot($lease->workId);
         if (! $snapshot instanceof AuthoritySnapshot) {
@@ -94,7 +104,7 @@ final readonly class AnalysisCallCoordinator
         $ids = ProviderOperationIds::allocate();
         $linkId = new ProcessUuid((string) Str::uuid());
 
-        return $this->transactions->run(function () use ($lease, $runId, $plan, $periodId, $snapshot, $ids, $linkId, $wire): AuthorizedProviderOperation {
+        return $this->transactions->run(function () use ($lease, $runId, $plan, $periodId, $snapshot, $ids, $linkId, $wire, $afterAuthorize): AuthorizedProviderOperation {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
             if (! $prefix instanceof LockedPrefix || ! $prefix->controlsEnabled || ! $prefix->handlerHealthy || ! $prefix->intentActive
                 || $prefix->work->string('state') !== 'running' || $prefix->work->int('generation') !== $lease->generation
@@ -106,7 +116,12 @@ final readonly class AnalysisCallCoordinator
             }
             $run = $this->analyses->getRun($runId);
             try {
-                if ($run->source === null || ! $snapshot->input instanceof ScreeningInput) {
+                if ($snapshot->input instanceof DocumentExtractionInput) {
+                    if ($snapshot->input->analysisRunId != $runId || $run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue
+                        || $plan->identity->inputHash !== $lease->inputHash->hex || $plan->identity->semanticReaskOrdinal !== 0) {
+                        throw new \InvalidArgumentException('Document extraction binding drift.');
+                    }
+                } elseif ($run->source === null || ! $snapshot->input instanceof ScreeningInput) {
                     $this->plans->plans($run);
                 } elseif ($run->source->representationHash != $run->representationHash) {
                     throw new \InvalidArgumentException('Source hash drift.');
@@ -178,7 +193,44 @@ final readonly class AnalysisCallCoordinator
                     default => ProviderOperationPurpose::Cache,
                 }, null, $lease->inputHash, $run->recipe->hash, $operation->requestEpoch));
 
+            $afterAuthorize?->__invoke($operation);
+
             return $operation;
+        });
+    }
+
+    public function acceptAgentHubReceipt(ExecutionLease $lease, VerifiedReceipt $receipt): void
+    {
+        $this->withAgentHubSettlementAuthority($lease, $receipt->call,
+            fn () => $this->requests->acceptReceiptLocked($receipt));
+    }
+
+    public function markAgentHubUnknown(ExecutionLease $lease, ProviderCall $call): void
+    {
+        $this->withAgentHubSettlementAuthority($lease, $call,
+            fn () => $this->requests->interruptLocked($call));
+    }
+
+    /** @param \Closure(): void $settle */
+    private function withAgentHubSettlementAuthority(ExecutionLease $lease, ProviderCall $call, \Closure $settle): void
+    {
+        $snapshot = $this->authority->readAuthoritySnapshot($lease->workId);
+        if (! $snapshot instanceof AuthoritySnapshot) {
+            throw LeaseLost::forWork($lease->workId->value->value);
+        }
+        $this->transactions->run(function () use ($snapshot, $lease, $call, $settle): void {
+            $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
+            if (! $prefix instanceof LockedPrefix || $prefix->work->string('state') !== 'running' || $prefix->work->bool('lease_expired')
+                || $prefix->work->int('generation') !== $lease->generation || $prefix->work->nullableString('owner_token') !== $lease->token->value
+                || $snapshot->inputHash != $lease->inputHash || ! $this->authority->exactMembership($snapshot, $prefix, 'running')
+                || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value) {
+                throw LeaseLost::forWork($lease->workId->value->value);
+            }
+            $link = $this->mapping->active($lease->workId);
+            if ($link?->physicalCallId !== $call->authorization->physicalCallId || $link->expectedWorkInputHash != $lease->inputHash) {
+                throw new OperationDenied('provider_receipt_identity_drift');
+            }
+            $settle();
         });
     }
 }

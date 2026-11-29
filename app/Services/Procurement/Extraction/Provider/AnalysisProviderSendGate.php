@@ -6,7 +6,10 @@ namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
+use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
+use App\Dto\Procurement\Network\Http\TransferBudget;
+use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -21,6 +24,7 @@ use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\SliceExhausted;
 use App\Models\Procurement\Proxyma\CutoverJournal;
 use App\Models\Procurement\Proxyma\NetworkAuthority;
+use App\Repositories\Llm\Async\AsyncOperationRepository;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
@@ -33,8 +37,11 @@ use App\Services\Llm\Execution\SendClaimResult;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Services\Procurement\Proxyma\Caller\CallerGate;
+use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Caller\RuntimeCaller;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
+use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use App\Services\Procurement\Proxyma\Transport\ProviderNetwork;
 use App\Services\Procurement\Proxyma\Transport\RuntimePhysicalTransport;
 use App\Support\Time\Monotonic;
@@ -66,6 +73,37 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         private AnalysisRequestRepository $mapping, private ProcessTransaction $transactions,
         private OutboundPolicy $policy,
     ) {}
+
+    public function target(): ProcessUuid
+    {
+        return $this->target;
+    }
+
+    /** Hub storage and job metadata use the existing work authority without a new financial claim. */
+    public function exchangeAgentHubService(OutboundRequestPlan $plan, ProfileBindings $routes, HttpRequestPayload $payload): TransportOutcome
+    {
+        $run = $this->analyses->getRun($this->runId);
+        $path = parse_url($plan->url->reveal(), PHP_URL_PATH);
+        if ($run->recipe->llm->provider !== 'agenthub' || $plan->targetId != $this->target
+            || ! $this->urlPolicy->allows($plan->url)) {
+            throw new OperationDenied('consumer_operation_drift');
+        }
+        if ($path !== '/v1/files') {
+            $link = $this->mapping->active($this->context->lease()->workId);
+            $operation = $link === null ? null : app(AsyncOperationRepository::class)->get($link->physicalCallId);
+            $job = $operation?->nullableString('remote_job_id');
+            if ($link?->analysisRunId != $run->id || $operation === null
+                || $operation->string('connection_id') !== ($run->recipe->llm->options['connection_id'] ?? null)
+                || ! in_array($path, $job === null
+                    ? ['/v1/jobs/by-idempotency/'.$link->physicalCallId]
+                    : ['/v1/jobs/'.$job, '/v1/jobs/'.$job.'/receipt', '/v1/jobs/'.$job.'/result', '/v1/jobs/'.$job.'/cancel'], true)) {
+                throw new OperationDenied('consumer_operation_drift');
+            }
+        }
+
+        return app(CallerOutbound::class)->execute($plan, $this->context, new CallerGate($routes), $this->urlPolicy,
+            new TransferBudget($plan->profile->maxEntityBytes, $plan->profile->maxEntityBytes), $payload);
+    }
 
     public function claimSend(AuthorizedProviderOperation $operation, ProviderWireRequest $wireRequest): SendClaimResult
     {

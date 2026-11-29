@@ -67,7 +67,7 @@ final readonly class AnalysisConfiguration
     public function provision(AnalysisProviderConnections $registry): void
     {
         foreach ($this->connections as $name => $connection) {
-            $registry->register($connection, $name === $this->selected);
+            $registry->register($connection, $name === $this->selected, $name);
         }
     }
 
@@ -81,7 +81,7 @@ final readonly class AnalysisConfiguration
             optional: ['low_speed_seconds', 'request_timeout_seconds'],
         );
         $context = PinnedLlmContext::restore(CanonicalJson::encode($p->object('context')->object));
-        if (! $codecs->has($context->provider)) {
+        if ($context->provider === 'agenthub' || ! $codecs->has($context->provider)) {
             throw new \InvalidArgumentException('llm.profiles_json: provider has no activated owning transport.');
         }
         $price = $p->object('pricing');
@@ -151,7 +151,7 @@ final readonly class AnalysisConfiguration
             return null;
         }
         $provider = is_string($preset['provider'] ?? null) ? $preset['provider'] : '';
-        if (! $codecs->has($provider)) {
+        if ($provider === 'agenthub' || ! $codecs->has($provider)) {
             throw new \InvalidArgumentException('llm.profiles: provider has no activated owning transport.');
         }
         $origin = is_string($preset['origin'] ?? null) ? $preset['origin'] : '';

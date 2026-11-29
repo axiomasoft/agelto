@@ -6,6 +6,7 @@ namespace App\Services\Llm\Execution;
 
 use App\Exceptions\Llm\OperationDenied;
 use App\Services\Llm\Contracts\ProviderWireCodec;
+use App\Services\Llm\Providers\AgentHubWireCodec;
 use App\Services\Llm\Providers\GeminiWireCodec;
 use App\Services\Llm\Providers\OpenAiChatCompletionsClient;
 use Illuminate\Container\Attributes\Singleton;
@@ -21,6 +22,7 @@ final class ProviderCodecs
     {
         $registry = new self;
         $registry->register('gemini', new GeminiWireCodec);
+        $registry->register('agenthub', new AgentHubWireCodec);
         $registry->register('openai', new OpenAiChatCompletionsClient);
         $registry->register('openai_compatible', new OpenAiChatCompletionsClient);
 

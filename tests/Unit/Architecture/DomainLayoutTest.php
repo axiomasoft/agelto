@@ -143,3 +143,18 @@ test('подкаталоги выровненных слоёв принадле�
 
     expect($violations)->toBe([]);
 });
+
+test('компоненты AgentHub в Llm не зависят от слоёв закупок', function (): void {
+    $files = Finder::create()->files()->in(app_path())
+        ->path('~(?:^|/)Llm/(?:.*/)?(?:AgentHub/.*|[^/]*AgentHub[^/]*|ExecutionTarget(?:Repository)?|AsyncOperationRepository)\.php$~');
+    $classes = [];
+    $violations = [];
+    foreach ($files as $file) {
+        $classes[] = 'App\\'.str_replace('/', '\\', substr($file->getRelativePathname(), 0, -4));
+        if (preg_match('/App\\\\[A-Za-z0-9_\\\\]*Procurement(?:\\\\|;|\\b)/', $file->getContents()) === 1) {
+            $violations[] = $file->getRelativePathname();
+        }
+    }
+    expect($classes)->toContain('App\Services\Llm\AgentHub\AgentHubJobClient', 'App\Dto\Llm\AgentHub\ExecutionTargetSnapshot')
+        ->and($violations)->toBe([]);
+});

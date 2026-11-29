@@ -28,7 +28,7 @@ use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Llm\Schema\CanonicalJson;
-use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 
@@ -36,7 +36,7 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 final readonly class AnalysisFeeder implements ReconcileCategory
 {
     public function __construct(
-        private AnalysisProviderConnections $connections,
+        private AnalysisTargetSelector $selector,
         private AnalysisRecipeFactory $recipes,
         private AnalysisRepository $analyses,
         private IntentRepository $intents,
@@ -52,14 +52,14 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
     public function reconcile(): int
     {
-        try {
-            $connection = $this->connections->preferred();
-        } catch (OperationDenied) {
-            return 0; // Configuration is required before creating a recipe.
-        }
         $created = 0;
         foreach ($this->analyses->preparedBacklog() as $candidate) {
-            $run = $this->planRun(candidate: $candidate, context: $connection->context);
+            try {
+                $context = $this->selector->selectForDocument($candidate);
+            } catch (OperationDenied) {
+                continue;
+            }
+            $run = $this->planRun(candidate: $candidate, context: $context);
             $created += $this->activate(candidate: $candidate, run: $run);
         }
 

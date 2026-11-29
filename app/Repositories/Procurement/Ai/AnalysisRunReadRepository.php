@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 /** Current execution and financial facts are derived; this reader cannot advance a run. */
 final readonly class AnalysisRunReadRepository
 {
-    private const string WORK_LINK = "(w.stage='screening' AND w.document_version_id=prc_analysis_runs.document_version_id
+    private const string WORK_LINK = "(prc_analysis_runs.run_role='default' AND w.stage='screening' AND w.document_version_id=prc_analysis_runs.document_version_id
         AND w.input_revision=prc_analysis_runs.expected_analysis_generation
         AND w.input_payload->>'screening_recipe_hash'=encode(prc_analysis_runs.recipe_hash,'hex')
         AND w.input_payload->>'representation_hash'=encode(prc_analysis_runs.representation_hash,'hex'))
@@ -58,26 +58,65 @@ final readonly class AnalysisRunReadRepository
                 'usage.cost_micros', 'usage.cost_currency', 'usage.reserved_micros', 'usage.prompt_tokens', 'usage.cached_tokens', 'usage.completion_tokens', 'usage.total_tokens')
             ->selectRaw("CASE WHEN prc_analysis_runs.publication_status='published' OR prc_analysis_runs.screening_disposition IN ('ignore','retain','review') THEN 'succeeded'
                 WHEN NOT EXISTS (SELECT 1 FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
-                    WHERE v.id=prc_analysis_runs.document_version_id AND v.current_analysis_run_id=prc_analysis_runs.id AND d.current_version_id=v.id) THEN 'superseded'
+                    WHERE v.id=prc_analysis_runs.document_version_id AND (prc_analysis_runs.run_role='candidate' OR v.current_analysis_run_id=prc_analysis_runs.id) AND d.current_version_id=v.id AND d.head_generation=prc_analysis_runs.expected_document_head_generation) THEN 'superseded'
                 WHEN execution.failed THEN 'failed_item' WHEN execution.cancelled THEN 'cancelled' WHEN execution.superseded THEN 'superseded'
                 WHEN execution.blocked THEN 'blocked' WHEN execution.deferred THEN 'deferred' WHEN execution.running THEN 'running'
                 WHEN execution.active_count=0 AND execution.started_at IS NOT NULL THEN 'succeeded' ELSE 'ready' END AS execution_state")
+            ->selectRaw('EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.id=prc_analysis_runs.document_version_id AND v.published_analysis_run_id=prc_analysis_runs.id) AS is_primary')
             ->selectRaw('CASE WHEN execution.active_count=0 THEN execution.last_updated_at END AS finished_at');
+    }
+
+    /**
+     * @param  Builder<AnalysisRun>  $query
+     * @return Builder<AnalysisRun>
+     */
+    public function estimateSummary(Builder $query): Builder
+    {
+        $summary = DB::table('prc_estimates as e')->whereColumn('e.analysis_run_id', 'prc_analysis_runs.id')
+            ->leftJoinLateral(DB::table('prc_estimate_totals as t')->whereColumn('t.estimate_id', 'e.id')->whereNull('t.parent_id')
+                ->selectRaw('CASE WHEN count(*)=1 THEN min(t.amount) END AS amount'), 'root')
+            ->selectRaw("count(*) AS estimate_count, sum(rows_extracted) AS extracted,
+                CASE WHEN count(rows_expected)=count(*) THEN sum(rows_expected) END AS expected,
+                CASE WHEN count(coalesce(e.total_amount, root.amount))=count(*) AND count(DISTINCT currency)=1
+                    THEN sum(coalesce(e.total_amount, root.amount))::text || ' ' || min(currency) END AS total,
+                string_agg(DISTINCT validation_status, ', ') AS validation,
+                string_agg(nullif(validation_notes::text,'[]'), ', ') AS notes,
+                sum((SELECT count(*) FROM prc_estimate_sections s WHERE s.estimate_id=e.id)) AS sections,
+                sum((SELECT count(*) FROM prc_estimate_items i WHERE i.estimate_id=e.id AND i.quality IS NOT NULL)) AS marked");
+
+        return $this->decorate($query)->leftJoinLateral($summary, 'summary')
+            ->addSelect('summary.*')->selectRaw("concat_ws(' / ',recipe_json#>>'{llm,provider}',recipe_json#>>'{llm,model}',
+                coalesce(recipe_json#>>'{llm,thinking,effort}',recipe_json#>>'{llm,thinking,level}')) AS model_label");
+    }
+
+    /** @return Builder<AnalysisRun> */
+    private function active(): Builder
+    {
+        return $this->query()->where('execution.active_count', '>', 0)
+            ->whereExists(static fn (\Illuminate\Database\Query\Builder $query) => $query->selectRaw('1')->from('prc_document_versions as v')
+                ->join('prc_documents as d', 'd.current_version_id', '=', 'v.id')->whereColumn('v.id', 'prc_analysis_runs.document_version_id')
+                ->whereColumn('d.head_generation', 'prc_analysis_runs.expected_document_head_generation')
+                ->whereRaw("(prc_analysis_runs.run_role='candidate' OR v.current_analysis_run_id=prc_analysis_runs.id)"));
+    }
+
+    public function activeDefault(int $versionId): ?AnalysisRun
+    {
+        return $this->active()->where('document_version_id', $versionId)->where('run_role', 'default')->first();
+    }
+
+    /** @return Builder<AnalysisRun> */
+    public function activeCandidates(int $versionId): Builder
+    {
+        return $this->active()->where('document_version_id', $versionId)->where('run_role', 'candidate');
     }
 
     public function findActive(int $versionId): ?AnalysisRun
     {
-        return $this->query()->where('prc_analysis_runs.document_version_id', $versionId)->where('execution.active_count', '>', 0)
-            ->whereExists(static fn (\Illuminate\Database\Query\Builder $query) => $query->selectRaw('1')->from('prc_document_versions as v')
-                ->whereColumn('v.current_analysis_run_id', 'prc_analysis_runs.id'))
-            ->first();
+        return $this->activeDefault($versionId) ?? $this->activeCandidates($versionId)->first();
     }
 
     public function hasActiveForDocument(int $documentId): bool
     {
-        return $this->query()->where('execution.active_count', '>', 0)
-            ->whereExists(static fn (\Illuminate\Database\Query\Builder $query) => $query->selectRaw('1')->from('prc_document_versions as v')
-                ->join('prc_documents as d', 'd.current_version_id', '=', 'v.id')->where('d.id', $documentId)
-                ->whereColumn('v.current_analysis_run_id', 'prc_analysis_runs.id'))->exists();
+        return $this->active()->whereIn('document_version_id', DB::table('prc_document_versions')->select('id')->where('document_id', $documentId))->exists();
     }
 }

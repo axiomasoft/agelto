@@ -7,6 +7,7 @@ namespace App\Models\Procurement\Estimate;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateSourceKind;
 use App\Models\Procurement\Ai\Analysis;
+use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
@@ -30,6 +31,11 @@ use Illuminate\Support\Str;
 /**
  * Распарсенная смета (нормализованное хранилище результата AI-извлечения).
  *
+ * @property int $document_version_id
+ * @property int|null $analysis_id
+ * @property string|null $analysis_run_id
+ * @property-read bool $is_primary
+ * @property-read AnalysisRun|null $analysisRun
  * @property string $uuid
  * @property int $platform_id
  * @property int $ordinal
@@ -158,6 +164,37 @@ final class Estimate extends Model
                 default => EstimateSourceKind::WholeDocument,
             },
         );
+    }
+
+    /**
+     * @param  Builder<Estimate>  $query
+     * @return Builder<Estimate>
+     */
+    public function scopePrimary(Builder $query): Builder
+    {
+        return $query->whereHas('documentVersion', static fn (Builder $versions): Builder => $versions
+            ->whereRaw('(prc_document_versions.published_analysis_run_id=prc_estimates.analysis_run_id
+                OR (prc_document_versions.published_analysis_run_id IS NULL AND prc_estimates.analysis_run_id IS NULL AND prc_estimates.analysis_id IS NOT NULL))'));
+    }
+
+    /** @return Attribute<bool, never> */
+    protected function isPrimary(): Attribute
+    {
+        return Attribute::make(get: fn (): bool => $this->documentVersion !== null
+            && $this->documentVersion->published_analysis_run_id === $this->analysis_run_id
+            && ($this->analysis_run_id !== null || $this->analysis_id !== null));
+    }
+
+    /** @return BelongsTo<AnalysisRun, $this> */
+    public function analysisRun(): BelongsTo
+    {
+        return $this->belongsTo(AnalysisRun::class);
+    }
+
+    /** @return HasMany<AnalysisRun, $this> */
+    public function candidateRuns(): HasMany
+    {
+        return $this->hasMany(AnalysisRun::class, 'document_version_id', 'document_version_id');
     }
 
     /** @return BelongsTo<Analysis, $this> */

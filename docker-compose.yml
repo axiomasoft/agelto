@@ -387,6 +387,7 @@ networks:
 
 volumes:
   pgsql_data:
+    name: ${PG_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-agelto}_pgsql_data}
   redis_data:
   minio_data:
   app_bootstrap_cache:

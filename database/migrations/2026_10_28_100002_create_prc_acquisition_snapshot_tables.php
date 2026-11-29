@@ -15,14 +15,13 @@ return new class extends Migration
               procurement_id bigint NOT NULL REFERENCES prc_procurements(id),
               input_revision bigint NOT NULL CHECK(input_revision>=1),
               part_key text NOT NULL,
-              completeness text NOT NULL,
+              completeness prc_detail_completeness NOT NULL,
               result_ref jsonb NOT NULL,
               result_ref_schema_version smallint NOT NULL,
               source_version text NULL,
               created_at timestamptz NOT NULL,
               UNIQUE(procurement_id,input_revision,part_key),
               CHECK (result_ref_schema_version = 1),
-              CHECK (completeness IN ('complete','complete_empty','partial','unavailable','not_applicable')),
               CHECK (char_length(part_key) BETWEEN 1 AND 160),
               CHECK (jsonb_typeof(result_ref) = 'object')
             )
@@ -40,6 +39,9 @@ return new class extends Migration
               UNIQUE(intent_id)
             )
             SQL);
+
+        DB::statement('CREATE INDEX prc_status_refreshes_next_due_idx ON prc_status_refreshes (next_due_at)');
+        DB::statement("CREATE INDEX prc_detail_snapshots_published_idx ON prc_detail_snapshots (procurement_id, created_at DESC) WHERE completeness = 'complete' AND part_key LIKE '%:published'");
     }
 
     public function down(): void

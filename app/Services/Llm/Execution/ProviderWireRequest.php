@@ -10,6 +10,7 @@ use App\Dto\Llm\Cache\ProviderCapabilities;
 use App\Enums\Llm\AuthHeaderScheme;
 use App\Enums\Llm\OperationPurpose;
 use App\Services\Llm\Schema\CanonicalJson;
+use Illuminate\Support\Str;
 
 /** Pure immutable wire, without credentials or any authority to send it. */
 final readonly class ProviderWireRequest
@@ -90,7 +91,7 @@ final readonly class ProviderWireRequest
     }
 
     /** @return array<string, string> */
-    public function preparedHeaders(#[\SensitiveParameter] string $apiKey): array
+    public function preparedHeaders(#[\SensitiveParameter] string $apiKey, ?string $physicalCallId = null): array
     {
         if ($apiKey === '' || preg_match('/[\r\n\x00]/', $apiKey) === 1) {
             throw new \InvalidArgumentException('Invalid provider credential.');
@@ -102,7 +103,15 @@ final readonly class ProviderWireRequest
             AuthHeaderScheme::XApiKey => ['x-api-key' => $apiKey],
         };
 
-        return [...$this->headers, 'Content-Type' => $this->contentType, ...$authHeader];
+        $idempotency = [];
+        if ($this->operation->context->provider === 'agenthub' && $this->endpoint === $this->allowedOrigin.'/v1/jobs') {
+            if ($physicalCallId === null || ! Str::isUuid($physicalCallId)) {
+                throw new \InvalidArgumentException('AgentHub submit requires a physical call ID.');
+            }
+            $idempotency['Idempotency-Key'] = $physicalCallId;
+        }
+
+        return [...$this->headers, ...$idempotency, 'Content-Type' => $this->contentType, ...$authHeader];
     }
 
     /** @return array<string, string> */

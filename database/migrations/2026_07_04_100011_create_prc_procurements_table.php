@@ -51,6 +51,10 @@ return new class extends Migration
 
             $table->timestampTz('published_at')->index();
             $table->timestampTz('source_updated_at')->index();
+            $table->boolean('source_updated_has_day_precision')->nullable();
+            $table->timestampTz('source_updated_before')->nullable();
+            $table->timestampTz('source_observed_at', 6)->nullable();
+            $table->boolean('source_order_ambiguous')->default(false);
             $table->timestampTz('bidding_starts_at')->nullable();
             $table->timestampTz('bidding_ends_at')->nullable();
             $table->timestampTz('summary_at')->nullable();

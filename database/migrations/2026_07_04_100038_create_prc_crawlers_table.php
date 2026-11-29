@@ -28,7 +28,6 @@ return new class extends Migration
 
             $table->text('name');
             $table->unsignedBigInteger('profile_version')->default(1);
-            $table->text('listing_kind')->default('fresh');
 
             $table->jsonb('filter')->nullable()->comment('даты/цены/ОКПД2/этапы');
             $table->text('schedule')->nullable()->comment('cron-выражение');
@@ -39,7 +38,7 @@ return new class extends Migration
 
             $table->timestamps();
         });
-        DB::statement("ALTER TABLE prc_crawlers ADD CONSTRAINT prc_crawlers_listing_kind_check CHECK (listing_kind IN ('fresh','archive','delta'))");
+        DB::statement("ALTER TABLE {$this->table()} ADD COLUMN listing_kind prc_acquisition_kind NOT NULL DEFAULT 'fresh'");
     }
 
     public function down(): void

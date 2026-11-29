@@ -172,14 +172,17 @@ final readonly class WorkStoreRepository implements LeaseKeeper
     {
         CallerTransaction::require('Work supersede');
         $previous = $prefix->work->string('state');
+        $keepPlan = $this->lockedCheckpoint($prefix->work)?->providerRecoveryPlan instanceof ProviderRecoveryPlan;
         $row = LedgerRow::one(
             "UPDATE prc_process_work
              SET state = 'superseded', reason_code = 'input_invalidated', generation = generation + 1, owner_token = NULL,
                  lease_until = NULL, dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
-                 checkpoint = NULL, checkpoint_schema_version = NULL, transition_seq = transition_seq + 1, updated_at = clock_timestamp()
+                 checkpoint = CASE WHEN ?::boolean THEN checkpoint ELSE NULL END,
+                 checkpoint_schema_version = CASE WHEN ?::boolean THEN checkpoint_schema_version ELSE NULL END,
+                 transition_seq = transition_seq + 1, updated_at = clock_timestamp()
              WHERE id = ? AND generation = ? AND state IN ('ready', 'deferred', 'admitted', 'running', 'blocked')
              RETURNING generation, transition_seq",
-            [$snapshot->workId->value->value, $prefix->work->int('generation')],
+            [$keepPlan, $keepPlan, $snapshot->workId->value->value, $prefix->work->int('generation')],
         ) ?? throw new \LogicException('Supersede fence did not match the locked work.');
         if ($previous === WorkState::Running->value) {
             if (DB::update("UPDATE prc_process_attempts SET finished_at = clock_timestamp(), terminal_kind = 'superseded' WHERE work_id = ? AND generation = ? AND finished_at IS NULL", [$snapshot->workId->value->value, $prefix->work->int('generation')]) !== 1) {
@@ -237,10 +240,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         ?\DateTimeImmutable $nextDueAt = null,
     ): void {
         CallerTransaction::require('Operation intent insert');
-        $ownerSubject = SchemaSupportedStages::subject($stage);
-        if ($ownerSubject !== $subject->kind) {
-            throw new \InvalidArgumentException('Intent subject does not belong to the stage owner table.');
-        }
+        SchemaSupportedStages::ensureOwner($stage, $subject->kind);
         DB::insert(
             "INSERT INTO prc_operation_intents
                (id, intent_key, stage, subject_kind, subject_id, semantic_policy_hash, access_policy_hash,
@@ -260,7 +260,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         CallerTransaction::require('Work insert');
         $input = $work->input;
         $stage = $input->stage();
-        $ownerColumn = SchemaSupportedStages::ownerColumn($stage);
+        $ownerColumn = SchemaSupportedStages::ownerColumn($stage, $input);
         $payload = $this->codec->encodeInput($input);
         $identity = $work->identity ?? new WorkIdentity($input);
         if ($identity->input != $input || ($identity->manualRetryIntentId !== null && $identity->manualRetryIntentId != $work->intentId)) {

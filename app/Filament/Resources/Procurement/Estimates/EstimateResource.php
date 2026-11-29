@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Estimates;
 
+use App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage;
 use App\Filament\Resources\Procurement\Estimates\Pages\ListEstimates;
 use App\Filament\Resources\Procurement\Estimates\Pages\ViewEstimate;
+use App\Filament\Resources\Procurement\Estimates\RelationManagers\CandidateRunsRelationManager;
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\ItemsRelationManager;
 use App\Filament\Resources\Procurement\Estimates\Schemas\EstimateInfolist;
 use App\Filament\Resources\Procurement\Estimates\Tables\EstimatesTable;
@@ -68,7 +70,7 @@ class EstimateResource extends Resource
         // Eloquent builder calls mutate and return the same instance, so the scoped query is $query itself.
         $baseQuery
             ->publicPlatform()
-            ->with(['procurement.registry.platform', 'documentVersion.document', 'analysis'])
+            ->with(['procurement.registry.platform', 'documentVersion.document', 'analysis', 'analysisRun'])
             ->withCount([
                 'items as items_count',
                 'items as marked_items_count' => fn (Builder $query): Builder => $query->whereNotNull('quality'),
@@ -81,6 +83,7 @@ class EstimateResource extends Resource
     {
         return [
             ItemsRelationManager::class,
+            CandidateRunsRelationManager::class,
         ];
     }
 
@@ -88,6 +91,7 @@ class EstimateResource extends Resource
     {
         return [
             'index' => ListEstimates::route('/'),
+            'compare' => CompareEstimateRunsPage::route('/{record}/compare'),
             'view' => ViewEstimate::route('/{record}'),
         ];
     }

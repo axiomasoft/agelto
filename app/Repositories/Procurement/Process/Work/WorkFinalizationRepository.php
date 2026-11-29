@@ -362,9 +362,16 @@ final readonly class WorkFinalizationRepository
             $unknown = $outcome->reason === BlockedReason::ProviderResultUnknown;
             // Repository запрещает blocked_unknown без exact pinned linkage в checkpoint envelope.
             $plan = $current?->providerRecoveryPlan;
-            $pinned = $plan instanceof ProviderRecoveryPlan && $plan->mode === ProviderRecoveryMode::BlockedUnknown;
+            $pinned = $plan instanceof ProviderRecoveryPlan && in_array($plan->mode, [ProviderRecoveryMode::BlockedUnknown, ProviderRecoveryMode::ResumeAsyncOperation], true);
             if ($unknown && ! $pinned) {
                 return null;
+            }
+
+            if ($unknown && $plan->mode === ProviderRecoveryMode::ResumeAsyncOperation) {
+                $current = new WorkCheckpointEnvelope($current->stageProgress, new ProviderRecoveryPlan(
+                    ProviderRecoveryMode::BlockedUnknown, $plan->logicalRequestId, $plan->physicalCallId,
+                    $plan->purpose, null, $plan->expectedInputHash, $plan->recipeHash, $plan->requestEpoch,
+                ));
             }
 
             return new FinalizationDecision(

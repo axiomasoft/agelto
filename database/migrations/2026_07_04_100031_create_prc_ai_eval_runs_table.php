@@ -2,9 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Enums\Llm\DocumentTypeScope;
-use App\Enums\Procurement\Ai\AiDocumentType;
-use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Models\Procurement\Ai\EvalRun;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -18,8 +15,6 @@ return new class extends Migration
         Schema::create($this->table(), function (Blueprint $table): void {
             $table->id();
 
-            $table->text('document_type')->comment('тип разбираемого документа в этом прогоне, либо сентинел any для кросс-документного прогона скрининга — значения AiDocumentType, целостность check-constraint (D16/D17, §3.4 document-type-axis.md)');
-            $table->text('task')->comment('screening/extraction — какую задачу прогоняет этот EvalRun');
             $table->text('dataset_version');
             $table->text('provider');
             $table->text('model');
@@ -33,16 +28,12 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        DB::statement(
-            'ALTER TABLE prc_ai_eval_runs '
-            .'ADD CONSTRAINT prc_ai_eval_runs_document_type_check '
-            ."CHECK (document_type IN ({$this->documentTypeOrSentinelValues()}))",
-        );
-        DB::statement(
-            'ALTER TABLE prc_ai_eval_runs '
-            .'ADD CONSTRAINT prc_ai_eval_runs_task_check '
-            ."CHECK (task IN ({$this->taskValues()}))",
-        );
+        DB::statement("ALTER TABLE {$this->table()}
+            ADD COLUMN document_type prc_ai_document_scope NOT NULL,
+            ADD COLUMN task prc_ai_analysis_step NOT NULL");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'тип разбираемого документа в этом прогоне, либо сентинел any для кросс-документного прогона скрининга — значения AiDocumentType'");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.task IS 'screening/extraction — какую задачу прогоняет этот EvalRun'");
+
     }
 
     public function down(): void
@@ -53,19 +44,5 @@ return new class extends Migration
     private function table(): string
     {
         return (new EvalRun)->getTable();
-    }
-
-    private function documentTypeOrSentinelValues(): string
-    {
-        return collect([...AiDocumentType::values(), DocumentTypeScope::Any->value])
-            ->map(static fn (string $value): string => "'{$value}'")
-            ->implode(', ');
-    }
-
-    private function taskValues(): string
-    {
-        return collect(AnalysisStep::cases())
-            ->map(static fn (AnalysisStep $case): string => "'{$case->value}'")
-            ->implode(', ');
     }
 };

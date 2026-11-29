@@ -96,7 +96,7 @@ final readonly class ProviderNetwork
             Monotonic::nanoseconds() + ($timeouts->totalTimeoutMs + $timeouts->cleanupMarginMs) * 1_000_000);
         $request = new WireRequest($operation->operationId, new Uuid($plan->physicalRequestId->value), $target->id,
             $policy->effectiveRevision, $provider->method, new SafeUrl($provider->endpoint), $timeouts, $operation->deadlineAt,
-            new PreparedHeaders($provider->preparedHeaders($apiKey)),
+            new PreparedHeaders($provider->preparedHeaders($apiKey, $plan->physicalRequestId->value)),
             in_array($provider->method, ['GET', 'HEAD'], true) ? null : WireBody::fromString($provider->body),
             $provider->method === 'GET' ? IdempotencyClass::ReadOnly : IdempotencyClass::AmbiguousWrite,
             trafficClass: 'llm', responseProfile: new ResponseProfile('raw', $plan->profile->maxEntityBytes,

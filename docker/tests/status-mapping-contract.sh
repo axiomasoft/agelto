@@ -26,7 +26,7 @@ testing_app=("${compose[@]}" exec -T -e APP_ENV=testing -e DB_DATABASE="$test_da
     app/Models/Procurement/Platform/StatusMapping.php \
     app/Dto/Procurement/StatusResolution.php \
     database/factories/Procurement/Platform/StatusMappingFactory.php \
-    database/migrations/2026_08_09_100092_add_applicability_to_prc_status_mappings_table.php \
+    database/migrations/2026_07_04_100002_create_prc_status_mappings_table.php \
     tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php
 git -C "$root_dir" diff --check
 
