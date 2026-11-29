@@ -13,12 +13,12 @@ return new class extends Migration
             id bigserial PRIMARY KEY,
             uuid uuid UNIQUE NOT NULL,
             platform_id bigint NOT NULL REFERENCES prc_platforms(id) ON DELETE NO ACTION,
-            stage varchar(32) NOT NULL CHECK (stage IN ('listing', 'detail', 'status_refresh')),
+            stage prc_parsing_rule_sets_stage NOT NULL,
             registry_code varchar(64) NULL,
             scope_key varchar(64) NOT NULL DEFAULT 'default',
             active_version_id bigint NULL,
             current_version_number integer NOT NULL DEFAULT 0 CHECK (current_version_number >= 0),
-            auto_heal_mode varchar(32) NOT NULL DEFAULT 'propose' CHECK (auto_heal_mode IN ('disabled', 'propose', 'auto_promote_fallback')),
+            auto_heal_mode prc_parsing_rule_sets_auto_heal_mode NOT NULL DEFAULT 'propose',
             description text NULL,
             is_enabled boolean NOT NULL DEFAULT true,
             created_at timestamptz(6) NOT NULL,
@@ -35,10 +35,10 @@ return new class extends Migration
             version integer NOT NULL CHECK (version >= 1),
             schema_id varchar(128) NOT NULL,
             schema_version smallint NOT NULL DEFAULT 1 CHECK (schema_version >= 1),
-            status varchar(32) NOT NULL CHECK (status IN ('draft', 'validated', 'active', 'superseded', 'rejected')),
+            status prc_parsing_rule_versions_status NOT NULL,
             rules_json jsonb NOT NULL CHECK (jsonb_typeof(rules_json) = 'object'),
             rules_hash bytea NOT NULL CHECK (octet_length(rules_hash) = 32),
-            source varchar(32) NOT NULL DEFAULT 'manual' CHECK (source IN ('seed', 'manual', 'import', 'auto_heal', 'rollback')),
+            source prc_parsing_rule_versions_source NOT NULL DEFAULT 'manual',
             change_summary text NOT NULL,
             validation_report jsonb NULL,
             parent_version_id bigint NULL REFERENCES prc_parsing_rule_versions(id) ON DELETE NO ACTION,
@@ -62,17 +62,17 @@ return new class extends Migration
 
         DB::statement('ALTER TABLE prc_parsing_rule_sets ADD CONSTRAINT prc_parsing_rule_sets_active_version_fk FOREIGN KEY (id, active_version_id) REFERENCES prc_parsing_rule_versions (rule_set_id, id) ON DELETE NO ACTION');
 
-        DB::statement("CREATE TABLE prc_parsing_rule_events (
+        DB::statement('CREATE TABLE prc_parsing_rule_events (
             id bigserial PRIMARY KEY,
             rule_set_id bigint NOT NULL REFERENCES prc_parsing_rule_sets(id) ON DELETE NO ACTION,
             rule_version_id bigint NULL REFERENCES prc_parsing_rule_versions(id) ON DELETE NO ACTION,
-            event_type varchar(32) NOT NULL CHECK (event_type IN ('created', 'validated', 'validation_failed', 'activated', 'rolled_back', 'archived', 'drift_detected', 'candidate_proposed', 'candidate_verified')),
-            actor_type varchar(32) NOT NULL CHECK (actor_type IN ('user', 'system', 'cli', 'seeder', 'auto_heal')),
+            event_type prc_parsing_rule_events_event_type NOT NULL,
+            actor_type prc_parsing_rule_events_actor_type NOT NULL,
             actor_id bigint NULL REFERENCES users(id) ON DELETE NO ACTION,
             reason text NOT NULL,
             metadata jsonb NULL,
             occurred_at timestamptz(6) NOT NULL
-        )");
+        )');
 
         DB::statement('CREATE INDEX prc_parsing_rule_events_occurred_at_idx ON prc_parsing_rule_events (rule_set_id, occurred_at DESC)');
         DB::statement('CREATE INDEX prc_parsing_rule_events_type_occurred_at_idx ON prc_parsing_rule_events (rule_set_id, event_type, occurred_at DESC)');

@@ -264,10 +264,13 @@ final class SchemaInventory
             $require($value === $expected, 'target FK contract differs: '.$label);
         }
 
+        $enums = $inventory['baseline']['enums'] ?? [];
         $work = $carriers['prc_process_work'] ?? [];
-        $require(self::enumValues($work['columns']['state']['definition'] ?? '') === self::STATES, 'work state CHECK differs from nine canonical values');
+        $require(($work['columns']['state']['type'] ?? null) === 'prc_process_work_state'
+            && ($enums['prc_process_work_state'] ?? null) === self::STATES, 'work state ENUM differs from nine canonical values');
         foreach (['prc_process_work', 'prc_operation_intents', 'prc_process_reservations', 'prc_process_handler_holds'] as $name) {
-            $require(self::enumValues($carriers[$name]['columns']['stage']['definition'] ?? '') === ['listing', 'detail', 'status_refresh', 'download', 'prepare', 'screening', 'extraction', 'publication'], 'current stage CHECK differs from SchemaSupportedStages: '.$name);
+            $require(($carriers[$name]['columns']['stage']['type'] ?? null) === 'prc_process_stage'
+                && ($enums['prc_process_stage'] ?? null) === array_keys(self::OWNERS), 'current stage ENUM differs from SchemaSupportedStages: '.$name);
         }
         foreach (['provider_recovery_due_check', 'owner_check', 'checkpoint_schema_check', 'running_lease_check', 'admitted_claim_check', 'due_state_check'] as $rule) {
             $require(str_contains(implode(' ', $work['constraints'] ?? []), 'prc_process_work_'.$rule), 'missing work CHECK: '.$rule);
@@ -329,7 +332,7 @@ final class SchemaInventory
             $require(str_contains($document, $generated), 'docs/schema manifest mismatch: regenerate the complete inventory block');
         }
         if ($actual !== null) {
-            self::checkCatalog($baseline, $actual, $require);
+            self::checkCatalog($baseline, $enums, $actual, $require);
         }
 
         return $errors;
@@ -354,14 +357,6 @@ final class SchemaInventory
         foreach ($indexes[1] as $index) {
             $require(in_array($index, $actualIndexes, strict: true), 'installed carrier index missing: '.$name.'.'.$index);
         }
-    }
-
-    private static function enumValues(string $definition): array
-    {
-        preg_match('/\bIN\s*\(([^)]+)\)/', $definition, $match);
-        preg_match_all("/'([^']+)'/", $match[1] ?? '', $values);
-
-        return $values[1];
     }
 
     private static function checkReference(string $label, ?array $ref, array $baseline, array $carriers, callable $require): void
@@ -396,9 +391,10 @@ final class SchemaInventory
         return (string) preg_replace('/ CONSTRAINT "?\w+"? NOT NULL\b/', ' NOT NULL', $definition);
     }
 
-    private static function checkCatalog(array $baseline, array $actual, callable $require): void
+    private static function checkCatalog(array $baseline, array $enums, array $actual, callable $require): void
     {
         $catalog = $actual['catalog'];
+        $require(self::canonicalizeMaps($catalog['enums'] ?? []) === self::canonicalizeMaps($enums), 'real ENUM labels differ from inventory');
         $children = array_map(static fn (array $p): string => preg_replace('/^public\./', '', $p['child']), $catalog['partitions']);
         preg_match_all('/CREATE TABLE public\.(\w+) \(\n[\s\S]*?\n\)[^;]*;/', $actual['schema'], $matches, PREG_SET_ORDER);
         $definitions = [];

@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\User;
@@ -31,10 +30,6 @@ return new class extends Migration
 
             // Canonical run FK is attached after its baseline table exists.
             $table->uuid('analysis_run_id')->nullable()->index();
-
-            $table->text('step')->comment('screening/extraction');
-            $table->text('status')->comment('Accepted result metadata; execution authority is prc_process_work.');
-            $table->text('document_type')->nullable()->comment('вердикт скрининга; значения — AiDocumentType, целостность — check-constraint (D16/D17)');
 
             $table->jsonb('result')->nullable();
             $table->text('provider')->nullable();
@@ -71,6 +66,14 @@ return new class extends Migration
             $table->timestamps();
         });
 
+        DB::statement("ALTER TABLE {$this->table()}
+            ADD COLUMN document_type prc_ai_document_type NULL,
+            ADD COLUMN step prc_ai_analysis_step NOT NULL,
+            ADD COLUMN status prc_ai_result_status NOT NULL");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'вердикт скрининга; значения — AiDocumentType'");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.step IS 'screening/extraction'");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.status IS 'Accepted result metadata; execution authority is prc_process_work.'");
+
         // Partial unique: один АКТИВНЫЙ боевой анализ на версию+шаг — история перепрогонов
         // (superseded_at) и теневые прогоны (is_shadow) вне ограничения.
         DB::statement(
@@ -88,14 +91,7 @@ return new class extends Migration
             ."ON {$this->table()} (((result->>'needs_review')::boolean))",
         );
 
-        // Допустимые типы документа задаёт AiDocumentType::values(); колонка остаётся nullable.
-        DB::statement(
-            'ALTER TABLE prc_ai_analyses '
-            .'ADD CONSTRAINT prc_ai_analyses_document_type_check '
-            ."CHECK (document_type IS NULL OR document_type IN ({$this->documentTypeValues()}))",
-        );
         DB::unprepared(<<<'SQL'
-            ALTER TABLE prc_ai_analyses ADD CONSTRAINT prc_ai_analyses_result_status_check CHECK(status IN ('succeeded','skipped'));
             CREATE OR REPLACE FUNCTION prc_ai_accepted_result_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF TG_OP='DELETE' THEN
@@ -111,6 +107,45 @@ return new class extends Migration
             CREATE TRIGGER prc_ai_accepted_result_immutable BEFORE UPDATE OR DELETE ON prc_ai_analyses
                 FOR EACH ROW EXECUTE FUNCTION prc_ai_accepted_result_guard();
             SQL);
+
+        DB::statement(
+            "ALTER TABLE {$this->table()} ADD CONSTRAINT prc_ai_analyses_screening_result_schema_check "
+            ."CHECK (step <> 'screening' OR status <> 'succeeded' OR superseded_at IS NOT NULL OR is_shadow = true OR ("
+            ."result IS NOT NULL AND COALESCE(result->>'schema_version' = '2', false) "
+            ."AND COALESCE(jsonb_typeof(result->'screening') = 'object', false) "
+            ."AND COALESCE(jsonb_typeof(result->'decision') = 'object', false)))",
+        );
+
+        DB::statement(
+            "CREATE INDEX prc_ai_analyses_active_screening_type_index ON {$this->table()} (document_type) "
+            ."WHERE step = 'screening' AND superseded_at IS NULL AND is_shadow = false "
+            ."AND result->>'schema_version' = '2'",
+        );
+        DB::statement(
+            "CREATE INDEX prc_ai_analyses_active_screening_tags_gin_index ON {$this->table()} "
+            ."USING GIN ((result #> '{screening,tags}')) "
+            ."WHERE step = 'screening' AND superseded_at IS NULL AND is_shadow = false "
+            ."AND result->>'schema_version' = '2'",
+        );
+
+        foreach ([
+            'cardinality' => "result->'screening'->>'estimate_cardinality'",
+            'disposition' => "result->'decision'->>'disposition'",
+            'reason' => "result->'decision'->>'reason'",
+        ] as $name => $expression) {
+            DB::statement(
+                "CREATE INDEX prc_ai_analyses_active_screening_{$name}_index ON {$this->table()} (({$expression})) "
+                ."WHERE step = 'screening' AND superseded_at IS NULL AND is_shadow = false "
+                ."AND result->>'schema_version' = '2'",
+            );
+        }
+
+        DB::statement(
+            "CREATE INDEX prc_ai_analyses_active_screening_summary_search_index ON {$this->table()} "
+            ."USING GIN (to_tsvector('russian', coalesce(result #>> '{screening,summary}', ''))) "
+            ."WHERE step = 'screening' AND superseded_at IS NULL AND is_shadow = false "
+            ."AND result->>'schema_version' = '2'",
+        );
     }
 
     public function down(): void
@@ -123,12 +158,5 @@ return new class extends Migration
     private function table(): string
     {
         return (new Analysis)->getTable();
-    }
-
-    private function documentTypeValues(): string
-    {
-        return collect(AiDocumentType::values())
-            ->map(static fn (string $value): string => "'{$value}'")
-            ->implode(', ');
     }
 };

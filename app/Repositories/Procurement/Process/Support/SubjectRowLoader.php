@@ -203,7 +203,7 @@ final readonly class SubjectRowLoader
         $handlerIds = array_keys($expectedHandlers);
         $handlers = LedgerRow::all(
             'SELECT id, state FROM prc_process_handler_holds WHERE id IN ('.LedgerRow::placeholders(count($handlerIds)).')
-             ORDER BY stage COLLATE "C", handler_version COLLATE "C" FOR SHARE',
+             ORDER BY stage::text COLLATE "C", handler_version COLLATE "C" FOR SHARE',
             $handlerIds,
         );
         if (count($handlers) !== count($handlerIds)) {

@@ -30,7 +30,7 @@ return [
     | Список `eternal` ниже запрещает применять к ним удаление старых партиций.
     |
     | `months` — окно хранения партиции (мигрирует в `partman.part_config.retention`
-    | как `"<months> months"`, миграция `2026_07_09_100050_set_pg_partman_retention`).
+    | как `"<months> months"`, миграция `2026_07_04_100047_setup_pg_partman`).
     | `keep_table` — `false` = DROP партиции по истечении окна (`retention_keep_table`
     | в pg_partman); `true` зарезервировано для будущих таблиц, где нужен DETACH, а не DROP.
     |

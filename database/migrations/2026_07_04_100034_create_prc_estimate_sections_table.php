@@ -6,6 +6,7 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Section;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -33,7 +34,13 @@ return new class extends Migration
             // Номер раздела не хранится отдельно: контракт ответа его не передаёт.
 
             $table->timestamps();
+            $table->jsonb('analysis_provenance')->nullable();
+            $table->smallInteger('analysis_provenance_schema_version')->nullable();
         });
+
+        DB::statement("ALTER TABLE {$this->table()}
+                ADD CONSTRAINT prc_estimate_sections_provenance_pair CHECK ((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)),
+                ADD CONSTRAINT prc_estimate_sections_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2))");
     }
 
     public function down(): void

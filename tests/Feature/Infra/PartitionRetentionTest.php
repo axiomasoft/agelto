@@ -51,14 +51,11 @@ test('миграция выставляет partman.part_config.retention для
     expect($events->retention)->toBeNull();
 });
 
-test('миграция part_config.retention идемпотентна — повторный up() не бросает и не меняет значения', function () {
-    $migration = include base_path('database/migrations/2026_07_09_100050_set_pg_partman_retention.php');
+test('чистая установка регистрирует только используемые партиционированные таблицы', function () {
+    $parents = DB::table('partman.part_config')->pluck('parent_table')->all();
+    $configured = array_map(static fn (string $table): string => 'public.'.$table, array_keys(config('partitioning.tables')));
 
-    $migration->up();
-    $migration->up();
-
-    expect(DB::table('partman.part_config')->whereIn('parent_table', ['public.prc_fetches', 'public.prc_operation_logs'])->count())->toBe(0);
-
+    expect($parents)->toEqualCanonicalizing($configured);
 });
 
 test('fallback-путь дропает партиции старше retention-окна, когда pg_partman недоступен', function () {

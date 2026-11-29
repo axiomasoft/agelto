@@ -25072,6 +25072,62 @@
       ],
       "reason": "The retired response reader was replaced by the physical send capability; the replacement verifies refusal before socket I/O and cleanup of transport resources.",
       "contract": "Process Core outbound deadline, no-send and resource cleanup."
+    },
+    {
+      "source": {
+        "file": "tests/Feature/Infra/PartitionCoverageTest.php",
+        "name": "repair migration fills a later installation month idempotently and rolls back only marked partitions"
+      },
+      "replacements": [
+        {
+          "file": "tests/Feature/Infra/PartitionCoverageTest.php",
+          "name": "покрытие добавляет отсутствующие месяцы и допускает повторный вызов"
+        }
+      ],
+      "reason": "The partition repair migration is folded into initial setup. The live coverage service still fills gaps idempotently.",
+      "contract": "Clean initial schema and catalog; docs/dev/database.md"
+    },
+    {
+      "source": {
+        "file": "tests/Feature/Infra/PartitionRetentionTest.php",
+        "name": "миграция part_config.retention идемпотентна — повторный up() не бросает и не меняет значения"
+      },
+      "replacements": [
+        {
+          "file": "tests/Feature/Infra/PartitionRetentionTest.php",
+          "name": "чистая установка регистрирует только используемые партиционированные таблицы"
+        }
+      ],
+      "reason": "Clean install registers only the configured partition parents. Retention is set by their initial setup.",
+      "contract": "Clean initial schema and catalog; docs/dev/database.md"
+    },
+    {
+      "source": {
+        "file": "tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php",
+        "name": "backfills existing rules as exact registry applicability and can rollback then reapply losslessly"
+      },
+      "replacements": [
+        {
+          "file": "tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php",
+          "name": "чистая схема хранит точный маппинг реестра с типом области Registry"
+        }
+      ],
+      "reason": "Initial schema creates the final applicability fields and enforces the exact registry identity.",
+      "contract": "Clean initial schema and catalog; docs/dev/database.md"
+    },
+    {
+      "source": {
+        "file": "tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php",
+        "name": "rollback refuses before schema mutation when platform applicability exists"
+      },
+      "replacements": [
+        {
+          "file": "tests/Feature/Procurement/StatusMappingApplicabilityMigrationTest.php",
+          "name": "отказ от недопустимой области применения сохраняет маппинг площадки"
+        }
+      ],
+      "reason": "Initial applicability integrity check rejects removal of the sole owner and preserves the platform mapping.",
+      "contract": "Clean initial schema and catalog; docs/dev/database.md"
     }
   ]
 }

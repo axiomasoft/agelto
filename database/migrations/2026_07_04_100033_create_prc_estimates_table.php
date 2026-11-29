@@ -10,6 +10,7 @@ use App\Models\Procurement\Procurement;
 use App\Models\User;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -28,6 +29,7 @@ return new class extends Migration
             $table->uuid('uuid')->unique();
 
             $table->foreignId('analysis_id')
+                ->nullable()
                 ->index()
                 ->constrained(table: (new Analysis)->getTable())
                 ->onDelete('NO ACTION');
@@ -46,6 +48,7 @@ return new class extends Migration
 
             // Площадка денормализована с документа прогона: смета доступна и без связанной закупки.
             $table->foreignId('platform_id')
+                ->nullable()
                 ->index()
                 ->constrained(table: (new Platform)->getTable())
                 ->onDelete('NO ACTION');
@@ -55,7 +58,6 @@ return new class extends Migration
 
             // `title` — УДАЛЕНА: производное значение, синтезируется аксессором Estimate::title().
             $table->text('estimate_number')->nullable();
-            $table->decimal('total_amount', total: 18, places: 2)->nullable();
             $table->char('currency', length: 3)->nullable();
             $table->integer('base_year')->nullable();
             $table->text('price_level')->nullable();
@@ -67,8 +69,6 @@ return new class extends Migration
             $table->text('calc_method')->nullable();
 
             // Сводные трудозатраты; строчный уровень — prc_estimate_resources.resource_type='labor'.
-            $table->decimal('labor_hours_workers', total: 18, places: 6)->nullable();
-            $table->decimal('labor_hours_machinists', total: 18, places: 6)->nullable();
 
             // Реквизиты акта; договор подряда — ключи passport.contract_number/contract_date.
             $table->text('document_number')->nullable();
@@ -110,7 +110,19 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['analysis_id', 'ordinal']);
+            $table->jsonb('analysis_provenance')->nullable();
+            $table->smallInteger('analysis_provenance_schema_version')->nullable();
+            $table->uuid('analysis_run_id')->nullable();
         });
+
+        DB::statement("ALTER TABLE {$this->table()}
+                ADD COLUMN total_amount numeric NULL,
+                ADD COLUMN labor_hours_workers numeric NULL,
+                ADD COLUMN labor_hours_machinists numeric NULL,
+                ADD CONSTRAINT prc_estimates_analysis_owner_check CHECK ((analysis_id IS NULL) <> (analysis_run_id IS NULL)),
+                ADD CONSTRAINT prc_estimates_analysis_run_ordinal_unique UNIQUE (analysis_run_id, ordinal),
+                ADD CONSTRAINT prc_estimates_provenance_pair CHECK ((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)),
+                ADD CONSTRAINT prc_estimates_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2))");
     }
 
     public function down(): void

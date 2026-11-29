@@ -23,22 +23,23 @@ return new class extends Migration
             expected_analysis_generation bigint NOT NULL CHECK(expected_analysis_generation>=1),
             requested_reason text NOT NULL,
             supersedes_run_id uuid NULL REFERENCES prc_analysis_runs(id),
-            publication_status text NOT NULL,
+            publication_status prc_analysis_runs_publication_status NOT NULL,
+            run_role prc_analysis_runs_run_role NOT NULL DEFAULT \'default\',
+            input_mode prc_analysis_runs_input_mode NOT NULL DEFAULT \'windowed_structured\',
+            basis_run_id uuid NULL REFERENCES prc_analysis_runs(id),
             CONSTRAINT prc_analysis_runs_coverage_pair CHECK ((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)),
             CONSTRAINT prc_analysis_runs_coverage_schema CHECK (declared_coverage_schema_version IS NULL OR declared_coverage_schema_version IN (1,2)),
             CONSTRAINT prc_analysis_runs_coverage_source CHECK (declared_coverage_schema_version IS DISTINCT FROM 2 OR
                 (jsonb_typeof(declared_coverage->\'source\') IS NOT DISTINCT FROM \'object\' AND
                  (jsonb_typeof(declared_coverage->\'estimates\') IS NOT DISTINCT FROM \'null\' OR
                   jsonb_typeof(declared_coverage->\'estimates\') IS NOT DISTINCT FROM \'array\'))),
-            CONSTRAINT prc_analysis_runs_publication_check CHECK(publication_status IN (\'unpublished\',\'published\')),
             CONSTRAINT prc_analysis_runs_publication_pair CHECK((publication_status=\'published\')=(publication_digest IS NOT NULL)),
             screening_result jsonb NULL,
             screening_result_schema_version smallint NULL,
-            screening_disposition text NULL,
+            screening_disposition prc_analysis_runs_screening_disposition NULL,
             declared_coverage jsonb NULL,
             declared_coverage_schema_version smallint NULL,
             publication_digest bytea NULL CHECK(publication_digest IS NULL OR octet_length(publication_digest)=32),
-            CONSTRAINT prc_analysis_runs_screening_disposition_check CHECK(screening_disposition IN (\'extract\',\'retain\',\'review\',\'ignore\')),
             CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK ((screening_result IS NULL) = (screening_result_schema_version IS NULL)),
             CONSTRAINT prc_analysis_runs_screening_disposition_pair CHECK ((screening_result IS NULL) = (screening_disposition IS NULL)),
             CONSTRAINT prc_analysis_runs_screening_schema_check CHECK (screening_result_schema_version IS NULL OR screening_result_schema_version=1),
@@ -90,32 +91,11 @@ return new class extends Migration
             ADD CONSTRAINT prc_analysis_chunks_recipe_fk FOREIGN KEY(run_id,recipe_hash) REFERENCES prc_analysis_runs(id,recipe_hash)');
         DB::statement('ALTER TABLE prc_process_work ADD CONSTRAINT prc_process_work_analysis_window_fk FOREIGN KEY(analysis_window_id) REFERENCES prc_analysis_windows(id),
             ADD CONSTRAINT prc_process_work_analysis_run_fk FOREIGN KEY(analysis_run_id) REFERENCES prc_analysis_runs(id)');
-        DB::statement('ALTER TABLE prc_document_versions ADD COLUMN analysis_generation bigint NOT NULL DEFAULT 1 CHECK(analysis_generation>=1),
-            ADD COLUMN current_analysis_run_id uuid NULL REFERENCES prc_analysis_runs(id)');
+        DB::statement('ALTER TABLE prc_document_versions ADD CONSTRAINT prc_document_versions_current_analysis_run_id_fkey FOREIGN KEY (current_analysis_run_id) REFERENCES prc_analysis_runs(id)');
         DB::statement('ALTER TABLE prc_document_versions ADD CONSTRAINT prc_document_versions_current_analysis_identity_fk FOREIGN KEY(current_analysis_run_id,id) REFERENCES prc_analysis_runs(id,document_version_id)');
-        DB::statement('ALTER TABLE prc_document_versions ADD COLUMN published_analysis_run_id uuid NULL,
-            ADD CONSTRAINT prc_document_versions_published_analysis_identity_fk FOREIGN KEY(published_analysis_run_id,id) REFERENCES prc_analysis_runs(id,document_version_id)');
-        DB::statement('ALTER TABLE prc_estimates ALTER COLUMN analysis_id DROP NOT NULL,
-            ADD COLUMN analysis_run_id uuid NULL REFERENCES prc_analysis_runs(id),
-            ADD CONSTRAINT prc_estimates_analysis_owner_check CHECK ((analysis_id IS NULL) <> (analysis_run_id IS NULL)),
-            ADD CONSTRAINT prc_estimates_analysis_run_ordinal_unique UNIQUE(analysis_run_id,ordinal)');
-        DB::statement('ALTER TABLE prc_estimates ALTER COLUMN platform_id DROP NOT NULL');
-        foreach (['prc_estimates', 'prc_estimate_items', 'prc_estimate_resources', 'prc_estimate_sections', 'prc_estimate_totals'] as $table) {
-            DB::statement("ALTER TABLE {$table} ADD COLUMN analysis_provenance jsonb NULL, ADD COLUMN analysis_provenance_schema_version smallint NULL,
-                ADD CONSTRAINT {$table}_provenance_pair CHECK((analysis_provenance IS NULL)=(analysis_provenance_schema_version IS NULL)),
-                ADD CONSTRAINT {$table}_provenance_schema CHECK(analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version=1)");
-        }
-        // The canonical decimal-string contract must never be rounded by the read model.
-        foreach (['prc_estimates' => ['total_amount', 'labor_hours_workers', 'labor_hours_machinists'],
-            'prc_estimate_items' => ['unit_multiplier', 'quantity', 'unit_price_base', 'unit_price_curr', 'total_price_base', 'total_price_curr', 'index_value'],
-            'prc_estimate_resources' => ['unit_multiplier', 'quantity', 'price_base', 'price_curr', 'index_value'],
-            'prc_estimate_totals' => ['amount', 'rate']] as $table => $columns) {
-            foreach ($columns as $column) {
-                DB::statement("ALTER TABLE {$table} ALTER COLUMN {$column} TYPE numeric");
-            }
-        }
-        DB::statement('ALTER TABLE prc_estimate_totals ADD COLUMN source_node_id text NULL,
-            ADD COLUMN source_parent_node_id text NULL, ADD CONSTRAINT prc_estimate_totals_source_node_unique UNIQUE(estimate_id,source_node_id)');
+        DB::statement('ALTER TABLE prc_document_versions ADD CONSTRAINT prc_document_versions_published_analysis_identity_fk FOREIGN KEY(published_analysis_run_id,id) REFERENCES prc_analysis_runs(id,document_version_id)');
+        DB::statement('ALTER TABLE prc_estimates ADD CONSTRAINT prc_estimates_analysis_run_id_fkey
+            FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)');
         DB::unprepared(<<<'SQL'
             CREATE OR REPLACE FUNCTION prc_analysis_immutable_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
@@ -156,19 +136,54 @@ return new class extends Migration
             CREATE TRIGGER prc_analysis_windows_immutable BEFORE UPDATE OR DELETE ON prc_analysis_windows FOR EACH ROW EXECUTE FUNCTION prc_analysis_immutable_guard();
             CREATE TRIGGER prc_analysis_chunks_immutable BEFORE UPDATE OR DELETE ON prc_analysis_chunks FOR EACH ROW EXECUTE FUNCTION prc_analysis_immutable_guard();
             SQL);
+        DB::unprepared(<<<'SQL'
+            CREATE INDEX prc_analysis_runs_version_role_idx
+                ON prc_analysis_runs (document_version_id, run_role, publication_status);
+
+            CREATE INDEX prc_analysis_runs_basis_idx
+                ON prc_analysis_runs (basis_run_id)
+                WHERE basis_run_id IS NOT NULL;
+
+            CREATE TABLE prc_analysis_promotions (
+                id uuid PRIMARY KEY,
+                document_version_id bigint NOT NULL REFERENCES prc_document_versions(id),
+                selection_revision bigint NOT NULL CHECK (selection_revision >= 1),
+                command_id uuid NOT NULL UNIQUE,
+                from_run_id uuid NULL REFERENCES prc_analysis_runs(id),
+                to_run_id uuid NOT NULL REFERENCES prc_analysis_runs(id),
+                to_publication_digest bytea NOT NULL CHECK (octet_length(to_publication_digest) = 32),
+                actor_id bigint NULL REFERENCES users(id) ON DELETE SET NULL,
+                reason text NOT NULL CHECK (length(reason) > 0),
+                occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                CONSTRAINT prc_analysis_promotions_revision_unique UNIQUE (document_version_id, selection_revision),
+                FOREIGN KEY (to_run_id, document_version_id) REFERENCES prc_analysis_runs(id, document_version_id)
+            );
+
+            CREATE INDEX prc_analysis_promotions_version_rev_idx
+                ON prc_analysis_promotions (document_version_id, selection_revision DESC);
+
+            CREATE OR REPLACE FUNCTION prc_analysis_promotions_immutable_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'Primary selection audit history is append-only' USING ERRCODE = '23514';
+            END $$;
+
+            CREATE TRIGGER prc_analysis_promotions_immutable
+                BEFORE UPDATE OR DELETE ON prc_analysis_promotions
+                FOR EACH ROW EXECUTE FUNCTION prc_analysis_promotions_immutable_guard();
+            SQL);
+
+        DB::statement('CREATE INDEX prc_analysis_runs_document_version_idx ON prc_analysis_runs (document_version_id)');
     }
 
     public function down(): void
     {
         DB::statement('ALTER TABLE prc_ai_analyses DROP CONSTRAINT prc_ai_analyses_analysis_run_fk');
-        DB::statement('ALTER TABLE prc_document_versions DROP CONSTRAINT prc_document_versions_published_analysis_identity_fk, DROP COLUMN published_analysis_run_id');
-        DB::statement('ALTER TABLE prc_estimates DROP CONSTRAINT prc_estimates_analysis_owner_check, DROP CONSTRAINT prc_estimates_analysis_run_ordinal_unique, DROP COLUMN analysis_run_id');
-        foreach (['prc_estimates', 'prc_estimate_items', 'prc_estimate_resources', 'prc_estimate_sections', 'prc_estimate_totals'] as $table) {
-            DB::statement("ALTER TABLE {$table} DROP COLUMN analysis_provenance, DROP COLUMN analysis_provenance_schema_version");
-        }
-        DB::statement('ALTER TABLE prc_estimate_totals DROP COLUMN source_node_id, DROP COLUMN source_parent_node_id');
-        DB::statement('ALTER TABLE prc_document_versions DROP CONSTRAINT prc_document_versions_current_analysis_identity_fk, DROP COLUMN current_analysis_run_id, DROP COLUMN analysis_generation');
+        DB::statement('ALTER TABLE prc_document_versions DROP CONSTRAINT prc_document_versions_published_analysis_identity_fk');
+        DB::statement('ALTER TABLE prc_estimates DROP CONSTRAINT prc_estimates_analysis_run_id_fkey');
+        DB::statement('ALTER TABLE prc_document_versions DROP CONSTRAINT prc_document_versions_current_analysis_identity_fk, DROP CONSTRAINT prc_document_versions_current_analysis_run_id_fkey');
         DB::statement('ALTER TABLE prc_process_work DROP CONSTRAINT prc_process_work_analysis_window_fk, DROP CONSTRAINT prc_process_work_analysis_run_fk');
+        DB::statement('DROP TABLE prc_analysis_promotions');
+        DB::statement('DROP FUNCTION prc_analysis_promotions_immutable_guard()');
         DB::statement('DROP TABLE prc_analysis_chunks, prc_analysis_windows, prc_analysis_runs');
         DB::statement('ALTER TABLE prc_document_representations DROP CONSTRAINT prc_document_representations_analysis_unique');
         DB::statement('DROP FUNCTION prc_analysis_immutable_guard()');

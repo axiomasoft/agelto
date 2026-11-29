@@ -33,11 +33,11 @@ return new class extends Migration
                 logical_key bytea NOT NULL UNIQUE CHECK(octet_length(logical_key)=32),
                 recipe_hash bytea NOT NULL CHECK(octet_length(recipe_hash)=32),
                 input_hash bytea NOT NULL CHECK(octet_length(input_hash)=32),
-                purpose text NOT NULL CHECK(purpose IN ('generate','cache_create','cache_refresh','cache_storage','file_upload','lookup')),
+                purpose llm_provider_requests_purpose NOT NULL,
                 semantic_reask_ordinal bigint NOT NULL CHECK(semantic_reask_ordinal BETWEEN 0 AND 1),
                 replay_intent_id uuid NOT NULL, replay_of uuid NULL REFERENCES llm_provider_requests(logical_request_id),
                 command_id uuid NULL UNIQUE, replay_actor text NULL, replay_reason text NULL,
-                state text NOT NULL CHECK(state IN ('prepared','sending','completed','failed_known','unknown','abandoned_unknown')),
+                state llm_provider_requests_state NOT NULL,
                 request_epoch bigint NOT NULL CHECK(request_epoch>=1), idempotency_key text NULL,
                 consumer_correlation_id text NOT NULL, reservation_amount numeric(24,8) NOT NULL DEFAULT 0 CHECK(reservation_amount>=0),
                 context_json jsonb NOT NULL, context_schema_version smallint NOT NULL CHECK(context_schema_version=1),
@@ -55,14 +55,14 @@ return new class extends Migration
                 send_claimed_at timestamptz NULL, sent_at timestamptz NULL, response_at timestamptz NULL,
                 wire_fingerprint bytea NULL CHECK(octet_length(wire_fingerprint)=32),
                 http_status smallint NULL CHECK(http_status BETWEEN 100 AND 599), finish_reason text NULL,
-                usage_status text NOT NULL CHECK(usage_status IN ('known','unknown')),
+                usage_status llm_provider_calls_usage_status NOT NULL,
                 usage jsonb NULL, usage_schema_version smallint NULL CHECK(usage_schema_version>0),
                 cost_estimate numeric(24,8) NOT NULL CHECK(cost_estimate>=0), cost_actual numeric(24,8) NULL CHECK(cost_actual>=0),
-                receipt_id uuid NULL UNIQUE, receipt_state text NOT NULL CHECK(receipt_state IN ('pending','verified','not_sent','unknown')),
+                receipt_id uuid NULL UNIQUE, receipt_state llm_provider_calls_receipt_state NOT NULL,
                 receipt_upload_key text NOT NULL UNIQUE, receipt_disk text NULL,
                 receipt_key text NULL, receipt_hash bytea NULL CHECK(octet_length(receipt_hash)=32),
                 receipt_schema_version smallint NULL CHECK(receipt_schema_version=1), reservation_id uuid NOT NULL UNIQUE,
-                outcome text NULL CHECK(outcome IN ('not_sent','success','known_nonbillable_cache_miss','known_retryable_nonbillable','billed_error','unknown')),
+                outcome llm_provider_calls_outcome NULL,
                 charge_evidence text NULL,
                 CHECK((usage IS NULL)=(usage_schema_version IS NULL)),
                 CHECK((receipt_key IS NULL)=(receipt_hash IS NULL)), CHECK((receipt_key IS NULL)=(receipt_schema_version IS NULL)),
@@ -76,7 +76,7 @@ return new class extends Migration
             CREATE TABLE llm_budget_reservations (
                 id uuid PRIMARY KEY, operation_id uuid NOT NULL UNIQUE REFERENCES llm_provider_calls(physical_call_id),
                 period_id uuid NOT NULL REFERENCES llm_budget_periods(id), upper_bound numeric(24,8) NOT NULL CHECK(upper_bound>=0),
-                state text NOT NULL CHECK(state IN ('reserved','settled')), settled_amount numeric(24,8) NULL,
+                state llm_budget_reservations_state NOT NULL, settled_amount numeric(24,8) NULL,
                 pricing_snapshot jsonb NOT NULL, pricing_snapshot_schema_version smallint NOT NULL CHECK(pricing_snapshot_schema_version=1),
                 CHECK((state='settled')=(settled_amount IS NOT NULL)), CHECK(settled_amount BETWEEN 0 AND upper_bound),
                 UNIQUE(id,operation_id)
@@ -99,7 +99,7 @@ return new class extends Migration
             CREATE TABLE llm_financial_actions (
                 id uuid PRIMARY KEY, account_id text NOT NULL, currency text NOT NULL,
                 physical_call_id uuid NULL REFERENCES llm_provider_calls(physical_call_id),
-                action text NOT NULL CHECK(action IN ('policy_change','conservative_settlement','abandon_unknown','receipt_reconciliation')),
+                action llm_financial_actions_action NOT NULL,
                 actor text NOT NULL CHECK(length(actor)>0), reason text NOT NULL CHECK(length(reason)>0),
                 details jsonb NOT NULL, details_schema_version smallint NOT NULL CHECK(details_schema_version=1),
                 occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -141,6 +141,11 @@ return new class extends Migration
             CREATE TRIGGER llm_financial_action_immutable BEFORE UPDATE OR DELETE ON llm_financial_actions FOR EACH ROW EXECUTE FUNCTION llm_request_identity_guard();
             CREATE TRIGGER llm_reservation_immutable BEFORE UPDATE OR DELETE ON llm_budget_reservations FOR EACH ROW EXECUTE FUNCTION llm_request_identity_guard();
             SQL);
+
+        DB::statement('CREATE INDEX llm_provider_calls_send_time_idx ON llm_provider_calls (coalesce(sent_at, send_claimed_at))');
+        DB::statement('CREATE INDEX prc_analysis_llm_requests_run_call_idx ON prc_analysis_llm_requests (analysis_run_id, physical_call_id)');
+        DB::statement('CREATE INDEX llm_budget_reservations_period_state_idx ON llm_budget_reservations (period_id, state)');
+        DB::statement("CREATE INDEX llm_provider_requests_unknown_state_idx ON llm_provider_requests (logical_request_id) WHERE state IN ('unknown', 'abandoned_unknown')");
     }
 
     public function down(): void

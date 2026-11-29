@@ -12,7 +12,7 @@ return new class extends Migration
         DB::statement(<<<'SQL'
             CREATE TABLE prc_acquisition_schedules (
                 profile_id bigint NOT NULL REFERENCES prc_crawlers(id) ON DELETE NO ACTION,
-                acquisition_kind text NOT NULL CHECK (acquisition_kind IN ('fresh','archive','delta')),
+                acquisition_kind prc_acquisition_kind NOT NULL,
                 cron text NOT NULL CHECK (length(cron) BETWEEN 1 AND 200),
                 timezone text NOT NULL CHECK (length(timezone) BETWEEN 1 AND 100),
                 profile_version bigint NOT NULL CHECK (profile_version > 0),

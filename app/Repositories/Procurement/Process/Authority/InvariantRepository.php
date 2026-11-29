@@ -49,7 +49,7 @@ final readonly class InvariantRepository
         foreach (StageCode::cases() as $stage) {
             $keys = $this->policy->requiredLanes($stage);
             sort($keys, SORT_STRING);
-            $values[] = '(?::text, ?::text[], ?::text)';
+            $values[] = '(?::prc_process_stage, ?::text[], ?::text)';
             array_push($bindings, $stage->value, '{'.implode(',', $keys).'}', $this->policy->requiredLaneSetHash($stage)->hex);
         }
         $required = implode(', ', $values);
@@ -74,7 +74,7 @@ final readonly class InvariantRepository
                              JOIN prc_process_lanes l ON l.id = r.lane_id
                              WHERE r.admission_group_id = g.id ORDER BY l.lane_key COLLATE "C") AS member_keys,
                        EXISTS(SELECT 1 FROM prc_process_reservations r WHERE r.admission_group_id = g.id
-                              AND (r.work_id <> w.id OR r.stage <> w.stage OR r.state <> g.state)) AS bad_member,
+                              AND (r.work_id <> w.id OR r.stage <> w.stage OR r.state::text <> g.state::text)) AS bad_member,
                        a.work_id AS attempt_work, a.generation AS attempt_generation,
                        a.finished_at AS attempt_finished, a.terminal_kind AS attempt_terminal,
                        a.owner_token_fingerprint AS attempt_token,
@@ -94,7 +94,7 @@ final readonly class InvariantRepository
                         (f.group_hash <> f.lane_hash OR f.member_keys <> f.lane_keys OR f.bad_member)),
                     ('invariant_dispatch_generation', f.group_id IS NOT NULL AND f.group_dispatch <> f.dispatch_generation),
                     ('invariant_work_state', ((f.state IN ('admitted', 'running')) <> (f.group_id IS NOT NULL))
-                        OR (f.group_id IS NOT NULL AND f.group_state <> f.state)),
+                        OR (f.group_id IS NOT NULL AND f.group_state::text <> f.state::text)),
                     ('invariant_attempt_state', f.bad_attempt OR
                         (f.state <> 'running' AND (f.unfinished <> 0 OR f.attempt_id IS NOT NULL)) OR
                         (f.state = 'running' AND (f.unfinished <> 1 OR f.attempt_id IS NULL

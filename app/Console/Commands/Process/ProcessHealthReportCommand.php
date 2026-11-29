@@ -20,7 +20,7 @@ final class ProcessHealthReportCommand extends Command
     {
         $rows = LedgerRow::all("SELECT stage,state,reason_code,count(*) AS total
             FROM prc_process_work WHERE state NOT IN ('succeeded','failed_item','cancelled','superseded')
-            GROUP BY stage,state,reason_code ORDER BY stage,state,reason_code");
+            GROUP BY stage,state,reason_code ORDER BY stage::text,state::text,reason_code");
         if (! $this->option('sli') && ! $this->option('json')) {
             foreach ($rows as $row) {
                 $this->line($row->string('stage').' '.$row->string('state').' '.($row->nullableString('reason_code') ?? 'eligible').' '.$row->int('total'));
@@ -72,7 +72,7 @@ final class ProcessHealthReportCommand extends Command
         $bindings = [];
         foreach (StageCode::cases() as $stage) {
             foreach ($policy->requiredLanes($stage) as $laneKey) {
-                $stageLanes[] = '(?, ?)';
+                $stageLanes[] = '(?::prc_process_stage, ?)';
                 $bindings[] = $stage->value;
                 $bindings[] = $laneKey;
             }

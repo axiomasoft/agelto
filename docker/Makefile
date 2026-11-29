@@ -163,7 +163,7 @@ test-identity:
 	bash $(ROOT_DIR)/docker/scripts/test-database.sh --root $(ROOT_DIR) --env-file $(ENV_FILE) --project-name $(COMPOSE_PROJECT_NAME) --phase identity
 
 test-php: test-identity
-	$(DEV_TEST_APP) php artisan migrate:fresh --force --no-interaction
+	$(DEV_TEST_APP) php artisan migrate:fresh --drop-types --force --no-interaction
 	$(DEV_TEST_APP) php artisan test --compact --no-tia
 
 test\:edit: test-preflight

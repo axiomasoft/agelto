@@ -111,7 +111,7 @@ final readonly class AdmissionRepository
         return array_map(static fn (LedgerRow $row): array => ['stage' => StageCode::from($row->string('stage')), 'cohort' => $row->string('cohort_key')], LedgerRow::all(
             'SELECT w.stage, w.cohort_key FROM prc_process_work w
              WHERE w.stage IN ('.LedgerRow::placeholders(count($values)).') AND '.self::ELIGIBLE_WORK.'
-             GROUP BY w.stage, w.cohort_key ORDER BY w.cohort_key COLLATE "C", w.stage COLLATE "C"',
+             GROUP BY w.stage, w.cohort_key ORDER BY w.cohort_key COLLATE "C", w.stage::text COLLATE "C"',
             $values,
         ));
     }
@@ -270,7 +270,7 @@ final readonly class AdmissionRepository
         foreach ($this->policy->stagesOfParentLane($this->policy->parentLane($candidate->handler->stage)) as $stage) {
             $version = $this->registry->handlerVersion($stage);
             if ($version !== null) {
-                $versions[] = '(?::text, ?::text)';
+                $versions[] = '(?::prc_process_stage, ?::text)';
                 array_push($bindings, $stage->value, $version);
             }
         }

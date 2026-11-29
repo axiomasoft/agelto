@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Enums\Procurement\Ai\AiDocumentType;
-use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Document\DocumentVersion;
@@ -39,8 +37,6 @@ return new class extends Migration
                 ->constrained(table: (new Analysis)->getTable())
                 ->nullOnDelete();
 
-            $table->text('document_type')->comment('тип разобранного документа — эталон всегда про конкретный документ, значения AiDocumentType, целостность — check-constraint (D16/D17, §3.5 document-type-axis.md)');
-            $table->text('task')->comment('screening/extraction');
             $table->jsonb('gold')->nullable();
             $table->text('gold_ref')->nullable()->comment('object storage — для крупных эталонов');
             $table->text('source')->comment('llm/manual/corrected');
@@ -57,16 +53,12 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        DB::statement(
-            'ALTER TABLE prc_ai_dataset_examples '
-            .'ADD CONSTRAINT prc_ai_dataset_examples_document_type_check '
-            ."CHECK (document_type IN ({$this->documentTypeValues()}))",
-        );
-        DB::statement(
-            'ALTER TABLE prc_ai_dataset_examples '
-            .'ADD CONSTRAINT prc_ai_dataset_examples_task_check '
-            ."CHECK (task IN ({$this->taskValues()}))",
-        );
+        DB::statement("ALTER TABLE {$this->table()}
+            ADD COLUMN document_type prc_ai_document_type NOT NULL,
+            ADD COLUMN task prc_ai_analysis_step NOT NULL");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'тип разобранного документа — эталон всегда про конкретный документ, значения AiDocumentType'");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.task IS 'screening/extraction'");
+
     }
 
     public function down(): void
@@ -77,19 +69,5 @@ return new class extends Migration
     private function table(): string
     {
         return (new DatasetExample)->getTable();
-    }
-
-    private function documentTypeValues(): string
-    {
-        return collect(AiDocumentType::values())
-            ->map(static fn (string $value): string => "'{$value}'")
-            ->implode(', ');
-    }
-
-    private function taskValues(): string
-    {
-        return collect(AnalysisStep::cases())
-            ->map(static fn (AnalysisStep $case): string => "'{$case->value}'")
-            ->implode(', ');
     }
 };

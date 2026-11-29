@@ -247,7 +247,7 @@ final class ListingFinalizer implements StagePublicationRepository
             (id,intent_key,stage,subject_kind,subject_id,semantic_policy_hash,access_policy_hash,expected_head_generation,state,requested_at)
             VALUES (?,decode(?,'hex'),'detail','prc_procurements',?,decode(?,'hex'),decode(?,'hex'),?,
             CASE WHEN EXISTS(SELECT 1 FROM prc_operation_intents WHERE stage='detail' AND subject_kind='prc_procurements'
-                AND subject_id=? AND state='active') THEN 'pending' ELSE 'active' END,clock_timestamp())
+                AND subject_id=? AND state='active') THEN 'pending'::prc_operation_intents_state ELSE 'active' END,clock_timestamp())
             ON CONFLICT (intent_key) DO NOTHING", [$id->value, $key->hex, (string) $procurementId, $semantic->hex,
             $input->accessPolicyHash->hex, $head, (string) $procurementId]);
         $row = LedgerRow::one("SELECT id, expected_head_generation FROM prc_operation_intents WHERE intent_key=decode(?,'hex')", [$key->hex])

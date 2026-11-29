@@ -14,8 +14,8 @@ CREATE TABLE llm_execution_targets (
     id uuid PRIMARY KEY,
     connection_id text NOT NULL CHECK (length(connection_id) > 0),
     remote_account_id uuid NOT NULL,
-    remote_kind text NOT NULL CHECK (remote_kind IN ('cli', 'api')),
-    remote_provider text NOT NULL CHECK (remote_provider IN ('agy', 'grok', 'codex', 'claude', 'gemini', 'openai', 'openai_compatible')),
+    remote_kind llm_remote_kind NOT NULL,
+    remote_provider llm_remote_provider NOT NULL,
     account_label text NOT NULL,
     model_id text NOT NULL CHECK (length(model_id) > 0),
     display_name text NOT NULL,
@@ -24,8 +24,8 @@ CREATE TABLE llm_execution_targets (
     capabilities jsonb NOT NULL DEFAULT '{}'::jsonb,
     pricing jsonb NULL,
     quota_group text NOT NULL,
-    billing_mode text NOT NULL CHECK (billing_mode IN ('subscription_quota', 'metered_api')),
-    availability text NOT NULL CHECK (availability IN ('ready', 'cooldown', 'auth_expired', 'disabled', 'busy')),
+    billing_mode llm_billing_mode NOT NULL,
+    availability llm_target_availability NOT NULL,
     cooldown_until timestamptz NULL,
     catalog_revision bigint NOT NULL CHECK (catalog_revision >= 1),
     synced_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -47,8 +47,7 @@ CREATE TABLE llm_async_operations (
     request_sha256 bytea NOT NULL CHECK (octet_length(request_sha256) = 32),
     remote_file_id uuid NULL,
     remote_job_id uuid NULL,
-    remote_status text NOT NULL DEFAULT 'submitting'
-        CHECK (remote_status IN ('uploading', 'submitting', 'queued', 'ingesting', 'running', 'validating', 'repairing', 'completed', 'failed', 'validation_failed', 'cancelled', 'unknown_outcome')),
+    remote_status llm_async_status NOT NULL DEFAULT 'submitting',
     poll_attempts integer NOT NULL DEFAULT 0 CHECK (poll_attempts >= 0),
     next_poll_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     deadline_at timestamptz NOT NULL,
@@ -87,30 +86,12 @@ END $$;
 CREATE TRIGGER prc_analysis_document_results_immutable
     BEFORE UPDATE OR DELETE ON prc_analysis_document_results
     FOR EACH ROW EXECUTE FUNCTION prc_analysis_document_results_immutable_guard();
-ALTER TABLE prc_process_work DROP CONSTRAINT prc_process_work_owner_check,
-    ADD CONSTRAINT prc_process_work_owner_check CHECK (
-                   (stage = 'listing' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND crawl_block_id IS NOT NULL)
-                OR (stage IN ('detail','status_refresh') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND procurement_id IS NOT NULL)
-                OR (stage IN ('prepare','screening') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_version_id IS NOT NULL)
-                OR (stage = 'extraction' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND (analysis_window_id IS NOT NULL OR analysis_run_id IS NOT NULL))
-                OR (stage = 'publication' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND analysis_run_id IS NOT NULL)
-                OR (stage = 'download' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_id IS NOT NULL)
-              );
 SQL);
     }
 
     public function down(): void
     {
         DB::unprepared(<<<'SQL'
-ALTER TABLE prc_process_work DROP CONSTRAINT prc_process_work_owner_check,
-    ADD CONSTRAINT prc_process_work_owner_check CHECK (
-                   (stage = 'listing' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND crawl_block_id IS NOT NULL)
-                OR (stage IN ('detail','status_refresh') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND procurement_id IS NOT NULL)
-                OR (stage IN ('prepare','screening') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_version_id IS NOT NULL)
-                OR (stage = 'extraction' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND analysis_window_id IS NOT NULL)
-                OR (stage = 'publication' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND analysis_run_id IS NOT NULL)
-                OR (stage = 'download' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_id IS NOT NULL)
-              );
 DROP TABLE prc_analysis_document_results;
 DROP FUNCTION prc_analysis_document_results_immutable_guard();
 DROP TABLE llm_async_operations;

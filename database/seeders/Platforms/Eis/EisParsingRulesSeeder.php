@@ -30,10 +30,7 @@ final class EisParsingRulesSeeder extends Seeder
     public function run(): void
     {
         $platformCode = new PlatformCode('eis');
-        $platform = Platform::query()->where('code', $platformCode->value)->first();
-        if ($platform === null) {
-            return;
-        }
+        $platform = Platform::query()->where('code', $platformCode->value)->sole();
 
         $this->seedStageIfMissing(
             platformId: (int) $platform->id,

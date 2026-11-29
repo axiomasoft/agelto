@@ -55,29 +55,17 @@ authorized_institution/specialized_organization/platform_operator; winner/partic
 Адаптер ЕИС передаёт `platformCode=eis`: тип `organization_code` — `organizationCode` ссылки,
 тип `customer_code` — 20 символов кода заказчика из ИКЗ (смещение 2 в 36-значной строке).
 Разбор этих величин остаётся в `Services/Platforms/Eis/Card/PartiesParser`.
-Миграция от 23 октября переносит уже сохранённые значения из прежних колонок ЕИС
-(`eis_organization_code`, `eis_customer_code`, `eruz_number`) в эту таблицу
-и удаляет колонки; обратная миграция восстанавливает прежние значения. Предыдущая миграция
-сохранена, поскольку уже применялась локально.
+Исходная схема хранит эти значения в `org_organization_identifiers`.
 
 ## Фактический состав схемы
 
-После консолидации P8 (2026-08-08) дерево содержит **63 миграции**: 57 `create_*` с полной
-финальной формой таблиц и шесть отдельных инфраструктурных операций. Инфраструктурные файлы
-устанавливают/регистрируют pg_partman, задают retention и autovacuum, включают расширения
-наблюдаемости, создают исторические партиции и чистят осиротевшие регистрации partman:
+Проектные миграции создают итоговую схему в пустой PostgreSQL. Замкнутые наборы строковых
+значений определены собственными типами PostgreSQL ENUM. Ограничения CHECK проверяют диапазоны
+и согласованность полей. Полный каталог таблиц, колонок, ограничений и индексов приведён в
+[инвентаре схемы](process-schema.md).
 
-- `2026_07_04_100047_setup_pg_partman.php`;
-- `2026_07_09_100050_set_pg_partman_retention.php`;
-- `2026_07_09_100051_set_hot_partition_autovacuum.php`;
-- `2026_08_05_100068_enable_db_observability_extensions.php`;
-- `2026_08_05_100074_precreate_historical_partitions.php`;
-- `2026_09_10_100093_repair_partition_coverage.php`;
-- `2026_08_05_100076_prune_orphaned_partman_part_config_entries.php`.
-
-В `public` после `migrate:fresh --seed` — **70** обычных и партиционированных родительских
-таблиц (физические партиции не считаются). Пять родителей зарегистрированы в pg_partman:
-`prc_events`, `prc_revisions`, `llm_calls`, `prc_fetches`, `prc_operation_logs`.
+Исходная настройка pg_partman регистрирует `prc_events` и `prc_revisions` и создаёт месячное
+покрытие. Миграция расширений наблюдаемости включает `pg_stat_statements` и `pgstattuple`.
 
 По `D82` удалены три носителя без
 живых доменных писателей/читателей: `prc_daily_stats`, `prc_regions`, `prc_ignore_rules`.
@@ -207,11 +195,10 @@ config-окну. **Хранится вечно** (явное исключени�
 или отдельное длинное окно по согласованию владельца). Блобы (`request_ref`/`response_ref`) в MinIO
 — под ILM-правила (transition/expire), не под Postgres-retention.
 
-Новая additive migration `2026_09_10_100093_repair_partition_coverage.php` закрывает разрыв
-между историческим окном и текущим bootstrap: она идемпотентно добавляет отсутствующие месяцы за
-12 месяцев до текущего месяца и `partitioning.premake` месяцев вперёд. Откат удаляет только
-партиции, помеченные этой migration. `partitions:maintain` после pg_partman/fallback проверяет,
-что между существующими monthly partitions нет разрыва; retention-политику команда не меняет.
+Исходная настройка партиций даёт непрерывное покрытие минимум за 12 месяцев до текущего
+месяца и на `partitioning.premake` месяцев вперёд. Доменные события доступны с января 2025
+года, редакции закупок с августа 2025 года. `partitions:maintain` проверяет непрерывность
+месячных партиций после штатного обслуживания.
 
 `prc_fetches.artifact_ref` хранит exact reference к raw CSV или HTML object, если raw retention
 включён. Это content-addressed reference (request identity hash + content hash), а не mutable

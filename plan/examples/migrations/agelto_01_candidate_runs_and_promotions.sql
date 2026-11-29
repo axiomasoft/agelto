@@ -1,15 +1,8 @@
-<?php
+-- Эталон DDL для Фазы 1 (Agelto):
+-- 1) Неизменяемые признаки run_role, input_mode и basis_run_id на prc_analysis_runs.
+-- 2) Append-only журнал переключений основной сметы prc_analysis_promotions с selection_revision (защита от ABA-гонок).
+-- 3) Расширение analysis_provenance_schema_version IN (1, 2) на 5 таблицах смет.
 
-declare(strict_types=1);
-
-use Illuminate\Database\Migrations\Migration;
-use Illuminate\Support\Facades\DB;
-
-return new class extends Migration
-{
-    public function up(): void
-    {
-        DB::unprepared(<<<'SQL'
 ALTER TABLE prc_analysis_runs
     ADD COLUMN run_role text NOT NULL DEFAULT 'default',
     ADD COLUMN input_mode text NOT NULL DEFAULT 'windowed_structured',
@@ -28,6 +21,7 @@ CREATE INDEX prc_analysis_runs_basis_idx
     ON prc_analysis_runs (basis_run_id)
     WHERE basis_run_id IS NOT NULL;
 
+-- Append-only журнал выбора основной сметы (источник истины — prc_document_versions.published_analysis_run_id).
 CREATE TABLE prc_analysis_promotions (
     id uuid PRIMARY KEY,
     document_version_id bigint NOT NULL REFERENCES prc_document_versions(id),
@@ -39,7 +33,7 @@ CREATE TABLE prc_analysis_promotions (
     actor_id bigint NULL REFERENCES users(id) ON DELETE SET NULL,
     reason text NOT NULL CHECK (length(reason) > 0),
     occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CONSTRAINT prc_analysis_promotions_revision_unique UNIQUE (document_version_id, selection_revision),
+    UNIQUE (document_version_id, selection_revision),
     FOREIGN KEY (to_run_id, document_version_id) REFERENCES prc_analysis_runs(id, document_version_id)
 );
 
@@ -55,6 +49,7 @@ CREATE TRIGGER prc_analysis_promotions_immutable
     BEFORE UPDATE OR DELETE ON prc_analysis_promotions
     FOR EACH ROW EXECUTE FUNCTION prc_analysis_promotions_immutable_guard();
 
+-- Разрешаем provenance schema_version IN (1, 2) для подготовки к общему EstimateWriter (Фаза 3).
 ALTER TABLE prc_estimates DROP CONSTRAINT prc_estimates_provenance_schema,
     ADD CONSTRAINT prc_estimates_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2));
 ALTER TABLE prc_estimate_items DROP CONSTRAINT prc_estimate_items_provenance_schema,
@@ -65,17 +60,3 @@ ALTER TABLE prc_estimate_sections DROP CONSTRAINT prc_estimate_sections_provenan
     ADD CONSTRAINT prc_estimate_sections_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2));
 ALTER TABLE prc_estimate_totals DROP CONSTRAINT prc_estimate_totals_provenance_schema,
     ADD CONSTRAINT prc_estimate_totals_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2));
-SQL);
-    }
-
-    public function down(): void
-    {
-        foreach (['prc_estimates', 'prc_estimate_items', 'prc_estimate_resources', 'prc_estimate_sections', 'prc_estimate_totals'] as $table) {
-            DB::statement("ALTER TABLE {$table} DROP CONSTRAINT {$table}_provenance_schema,
-                ADD CONSTRAINT {$table}_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version = 1)");
-        }
-        DB::statement('DROP TABLE prc_analysis_promotions');
-        DB::statement('DROP FUNCTION prc_analysis_promotions_immutable_guard()');
-        DB::statement('ALTER TABLE prc_analysis_runs DROP COLUMN basis_run_id, DROP COLUMN input_mode, DROP COLUMN run_role');
-    }
-};

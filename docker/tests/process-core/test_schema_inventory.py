@@ -55,6 +55,7 @@ class SchemaInventoryTest(unittest.TestCase):
         # A controlled catalog fixture for negative guard cases, not a real PostgreSQL pass.
         return copy.deepcopy({"schema": "\n".join(t["definition"] for t in tables.values()),
                 "catalog": {"partitions": [],
+                            "enums": self.original["baseline"]["enums"],
                             "columns": [c for t in tables.values() for c in t["columns"]],
                             "constraints": [c for t in tables.values() for c in t["constraints"]],
                             "indexes": [c for t in tables.values() for c in t["indexes"]]}})
@@ -134,7 +135,7 @@ class SchemaInventoryTest(unittest.TestCase):
     def test_complete_inventory_and_full_document_pass(self):
         # Приложение загружает также таблицы пакета Proxyma.
         self.assertEqual(self.inventory["current_item"], "P3.17")
-        self.assertEqual(len(self.inventory["migrations"]), 88)
+        self.assertEqual(len(self.inventory["migrations"]), 70)
         self.assertEqual(len(self.inventory["baseline"]["tables"]), 169)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
         self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 1990)
@@ -214,9 +215,8 @@ class SchemaInventoryTest(unittest.TestCase):
         self.inventory["conventions"]["work_states"].append("partial")
         self.assertRejected("nine canonical values")
         self.inventory = copy.deepcopy(self.original)
-        column = self.inventory["carriers"]["prc_process_work"]["columns"]["state"]
-        column["definition"] = column["definition"].replace("'superseded'", "'superseded','partial'")
-        self.assertRejected("work state CHECK differs")
+        self.inventory["baseline"]["enums"]["prc_process_work_state"].append("partial")
+        self.assertRejected("work state ENUM differs")
         self.inventory = copy.deepcopy(self.original)
         self.inventory["carriers"]["prc_network_permit_scopes"]["columns"]["budget_id"]["references"]["on_delete"] = "CASCADE"
         self.assertRejected("unauthorized CASCADE")
@@ -254,9 +254,13 @@ class SchemaInventoryTest(unittest.TestCase):
         self.inventory["staging"][5]["active"].append("screening")
         self.assertRejected("real handler precedes owning cutover")
         self.inventory = copy.deepcopy(self.original)
-        stage = self.inventory["carriers"]["prc_process_handler_holds"]["columns"]["stage"]
-        stage["definition"] = stage["definition"].replace("'download'", "'download','extraction'")
-        self.assertRejected("current stage CHECK differs")
+        self.inventory["baseline"]["enums"]["prc_process_stage"].remove("download")
+        self.assertRejected("current stage ENUM differs")
+
+    def test_real_enum_labels_and_order_are_checked(self):
+        actual = self.baseline_actual()
+        actual["catalog"]["enums"]["llm_remote_provider"].reverse()
+        self.assertRejected("real ENUM labels differ from inventory", actual=actual)
 
     def test_missing_work_check_and_index_fail(self):
         work = self.inventory["carriers"]["prc_process_work"]

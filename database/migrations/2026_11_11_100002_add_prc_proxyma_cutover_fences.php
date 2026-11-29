@@ -17,9 +17,7 @@ use App\Models\Procurement\Proxyma\LegacyRouteTargetHealth as RouteTargetHealth;
 use App\Models\Procurement\Proxyma\LegacyTargetHealth as TargetHealth;
 use App\Models\Procurement\Proxyma\NetworkAuthority;
 use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
@@ -27,10 +25,6 @@ return new class extends Migration
     {
         $selector = (new NetworkAuthority)->getTable();
         $journal = (new CutoverJournal)->getTable();
-        Schema::table($selector, function (Blueprint $table): void {
-            $table->boolean('paused')->default(false);
-            $table->boolean('legacy_frozen')->default(false);
-        });
         // SQL trigger closes stale/bypassing writers too. It never infers not-sent from expiry.
         DB::unprepared("CREATE OR REPLACE FUNCTION prc_pxm_legacy_write_fence() RETURNS trigger LANGUAGE plpgsql AS \$\$
             DECLARE s record;

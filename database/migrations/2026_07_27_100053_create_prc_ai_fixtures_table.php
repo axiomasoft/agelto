@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\Document;
@@ -35,8 +34,6 @@ return new class extends Migration
             $table->text('source_path')->comment('относительный путь в корпусе-источнике — провенанс');
             $table->text('generator')->nullable();
             $table->text('cluster_id')->nullable()->index();
-            $table->text('document_type')->comment('фактический тип файла = ожидаемый вердикт скрининга; значения — AiDocumentType, целостность — check-constraint (D16/D17, §6.1 document-type-axis.md)');
-            $table->text('owner_document_type')->comment('тип, чей анализатор владеет корпусом и валидирует type_profile (§6.1 document-type-axis.md)');
             $table->text('title')->comment('человекочитаемое название эталона — для поиска и понимания, чисто читательское (D90, §6.3)');
             $table->jsonb('quirks')->default('[]');
             $table->jsonb('type_profile')->default('{}')->comment('поля профиля анализатора типа — class/form/expected_estimates/expected_rows/gold_source (§6.2 document-type-axis.md), без индексов (§6.4)');
@@ -63,16 +60,11 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        DB::statement(
-            'ALTER TABLE prc_ai_fixtures '
-            .'ADD CONSTRAINT prc_ai_fixtures_document_type_check '
-            ."CHECK (document_type IN ({$this->documentTypeValues()}))",
-        );
-        DB::statement(
-            'ALTER TABLE prc_ai_fixtures '
-            .'ADD CONSTRAINT prc_ai_fixtures_owner_document_type_check '
-            ."CHECK (owner_document_type IN ({$this->documentTypeValues()}))",
-        );
+        DB::statement("ALTER TABLE {$this->table()}
+            ADD COLUMN document_type prc_ai_document_type NOT NULL,
+            ADD COLUMN owner_document_type prc_ai_document_type NOT NULL");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'фактический тип файла = ожидаемый вердикт скрининга; значения — AiDocumentType'");
+        DB::statement("COMMENT ON COLUMN {$this->table()}.owner_document_type IS 'тип, чей анализатор владеет корпусом и валидирует type_profile (§6.1 document-type-axis.md)'");
 
         Schema::table((new DatasetExample)->getTable(), function (Blueprint $table): void {
             $table->foreign('fixture_id')
@@ -94,12 +86,5 @@ return new class extends Migration
     private function table(): string
     {
         return (new Fixture)->getTable();
-    }
-
-    private function documentTypeValues(): string
-    {
-        return collect(AiDocumentType::values())
-            ->map(static fn (string $value): string => "'{$value}'")
-            ->implode(', ');
     }
 };

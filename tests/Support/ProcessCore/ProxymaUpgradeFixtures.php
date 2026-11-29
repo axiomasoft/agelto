@@ -11,6 +11,7 @@ use App\Services\Procurement\Proxyma\Migration\CutoverJournal;
 use App\Services\Procurement\Proxyma\Migration\Inventory;
 use App\Services\Procurement\Proxyma\Migration\TransferCatalog;
 use App\Services\Procurement\Proxyma\Migration\TransferState;
+use Database\Seeders\NetworkAuthoritySeeder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Domain\Execution\Uuid;
@@ -36,6 +37,7 @@ final class ProxymaUpgradeFixtures
         // Метаданные pg_partman тоже принадлежат rollback fixture, а не dev/shared DB.
         DB::table('partman.part_config')->delete();
         DB::getSchemaBuilder()->dropAllTables();
+        DB::getSchemaBuilder()->dropAllTypes();
         DB::getSchemaBuilder()->create('migrations', function (Blueprint $table): void {
             $table->increments('id');
             $table->string('migration');
@@ -52,6 +54,7 @@ final class ProxymaUpgradeFixtures
         foreach (['2026_11_11_100000_create_prc_proxyma_adapter_links.php', '2026_11_11_100001_create_prc_proxyma_transfer_records.php'] as $file) {
             (require database_path('migrations/'.$file))->up();
         }
+        app(NetworkAuthoritySeeder::class)->run();
         self::package();
         (require database_path('migrations/2026_11_11_100002_add_prc_proxyma_cutover_fences.php'))->up();
     }

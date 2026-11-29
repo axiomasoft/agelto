@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use AzGuard\Testing\InteractsWithAzGuard;
+use Database\Seeders\NetworkAuthoritySeeder;
 use Illuminate\Database\Events\MigrationsStarted;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
@@ -16,6 +17,10 @@ use Tests\Support\TestFilesystemIsolation;
 abstract class TestCase extends BaseTestCase
 {
     use InteractsWithAzGuard;
+
+    protected bool $dropTypes = true;
+
+    protected string $seeder = NetworkAuthoritySeeder::class;
 
     /**
      * Падает сразу, если тесты подключились к dev-БД (RefreshDatabase выполняет

@@ -159,7 +159,7 @@ final readonly class PlatformMetricsReadRepository
         ), LedgerRow::all("SELECT stage, state, reason_code, count(*) AS n FROM prc_process_work
             WHERE (cohort_key=? OR platform_id=(SELECT id FROM prc_platforms WHERE code=?))
               AND state IN ('ready','admitted','running','deferred','blocked')
-            GROUP BY stage, state, reason_code ORDER BY stage, state, reason_code", ['platform:'.$platform->value, $platform->value]));
+            GROUP BY stage, state, reason_code ORDER BY stage::text, state::text, reason_code", ['platform:'.$platform->value, $platform->value]));
     }
 
     private function dueLag(PlatformCode $platform, StageCode $stage): MetricMeasurement
