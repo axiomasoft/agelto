@@ -331,7 +331,7 @@ final readonly class WorkMutationRepository
     ): void {
         $input = $snapshot->input;
         $stage = $snapshot->handler->stage;
-        $owner = $this->resolver->ownerSubject($stage, $prefix->subjects);
+        $owner = $this->resolver->ownerSubject($stage, $prefix->subjects, $input);
         $subject = $owner->subject;
         // Authority прежнего intent — колонка work, а при её отсутствии identity внутри immutable input.
         $oldIntentId = $prefix->work->nullableString('intent_id')

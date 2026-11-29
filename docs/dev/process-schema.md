@@ -111,7 +111,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | download | document_id → prc_documents.id / bigint | P1.6 | prc_documents | head_generation/current_version_id/access_descriptor_version; revalidate остаётся download intent |
 | prepare | document_version_id → prc_document_versions.id / bigint | P3.1 | prc_documents, prc_document_versions | document head, immutable version, pinned preparation recipe |
 | screening | document_version_id → prc_document_versions.id / bigint | P3.1 | prc_documents, prc_document_versions | document head, immutable version/representation, recipe |
-| extraction | analysis_window_id → prc_analysis_windows.id / uuid | P3.8 | prc_documents, prc_document_versions, prc_analysis_runs, prc_analysis_windows | document/version/run/window links, heads, recipe, analysis generation |
+| extraction | analysis_window_id → prc_analysis_windows.id / uuid | P3.8 | prc_documents, prc_document_versions, prc_analysis_runs, prc_analysis_windows | document/version/run/window links, heads, recipe, analysis generation; attached document dialogue owns work by analysis_run_id and locks document, version and run |
 | publication | analysis_run_id → prc_analysis_runs.id / uuid | P3.8 | prc_documents, prc_document_versions, prc_analysis_runs | document head + version analysis_generation/current_analysis_run_id |
 
 ### Migration ownership and disposition
@@ -205,6 +205,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_11_26_100000_tune_process_tables_autovacuum_and_fillfactor.php` | alter | PLAN1:P2.1 | Tune fillfactor and autovacuum for hot process queue tables with reversible reloptions. |
 | `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | PARSING:W1 | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
 | `2026_11_29_100000_add_candidate_runs_and_promotions.php` | alter | Candidate runs | Add immutable run roles and input modes, append-only primary selection history and versioned estimate provenance. |
+| `2026_11_30_100000_create_llm_execution_targets_and_async.php` | create and alter | AgentHub bridge | Cache catalog targets, track asynchronous calls and commit immutable attached document results. |
 
 ### Legacy lifecycle
 
@@ -491,7 +492,7 @@ Constraints:
 - `CONSTRAINT prc_process_work_due_state_check CHECK (due_at IS NULL OR state = 'deferred')`
 - `CONSTRAINT prc_process_work_provider_recovery_due_check CHECK ((state = 'blocked' AND reason_code = 'provider_result_unknown') = (provider_recovery_due_at IS NOT NULL))`
 - `CONSTRAINT prc_process_work_reason_check CHECK (state NOT IN ('deferred','blocked','failed_item','cancelled','superseded') OR reason_code IS NOT NULL)`
-- `CONSTRAINT prc_process_work_owner_check CHECK ( (stage = 'listing' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND crawl_block_id IS NOT NULL) OR (stage IN ('detail','status_refresh') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND procurement_id IS NOT NULL) OR (stage = 'download' AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_id IS NOT NULL) )`
+- `CONSTRAINT prc_process_work_owner_check CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))`
 - `CHECK (work_identity_schema_version > 0)`
 - `CHECK (input_schema_version > 0)`
 - `CHECK (checkpoint_schema_version > 0)`
@@ -2279,6 +2280,42 @@ Indexes:
 - `jobs_pkey`: `CREATE UNIQUE INDEX jobs_pkey ON public.jobs USING btree (id)`
 - `jobs_queue_index`: `CREATE INDEX jobs_queue_index ON public.jobs USING btree (queue)`
 
+#### llm_async_operations
+
+Owner: Llm async operations; retention: financial.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
+| connection_id | text / text | NO | text NOT NULL |
+| idempotency_key | text / text | NO | text NOT NULL |
+| request_sha256 | bytea / bytea | NO | bytea NOT NULL |
+| remote_file_id | uuid / uuid | YES | uuid |
+| remote_job_id | uuid / uuid | YES | uuid |
+| remote_status | text / text | NO | text DEFAULT 'submitting'::text NOT NULL |
+| poll_attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| next_poll_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| deadline_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
+| last_http_status | smallint / int2 | YES | smallint |
+| last_error_code | text / text | YES | text |
+| terminal_receipt_body | text / text | YES | text |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_async_operations_idempotency_key_key`: `UNIQUE (idempotency_key)`
+- `llm_async_operations_physical_call_id_fkey`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE RESTRICT`
+- `llm_async_operations_pkey`: `PRIMARY KEY (physical_call_id)`
+- `llm_async_operations_poll_attempts_check`: `CHECK ((poll_attempts >= 0))`
+- `llm_async_operations_remote_status_check`: `CHECK ((remote_status = ANY (ARRAY['uploading'::text, 'submitting'::text, 'queued'::text, 'ingesting'::text, 'running'::text, 'validating'::text, 'repairing'::text, 'completed'::text, 'failed'::text, 'validation_failed'::text, 'cancelled'::text, 'unknown_outcome'::text])))`
+- `llm_async_operations_request_sha256_check`: `CHECK ((octet_length(request_sha256) = 32))`
+- `llm_async_operations_terminal_receipt_body_check`: `CHECK ((octet_length(terminal_receipt_body) <= 1048576))`
+
+Indexes:
+- `llm_async_operations_idempotency_key_key`: `CREATE UNIQUE INDEX llm_async_operations_idempotency_key_key ON public.llm_async_operations USING btree (idempotency_key)`
+- `llm_async_operations_pkey`: `CREATE UNIQUE INDEX llm_async_operations_pkey ON public.llm_async_operations USING btree (physical_call_id)`
+- `llm_async_operations_poll_idx`: `CREATE INDEX llm_async_operations_poll_idx ON public.llm_async_operations USING btree (remote_status, next_poll_at) WHERE (remote_status = ANY (ARRAY['submitting'::text, 'queued'::text, 'ingesting'::text, 'running'::text, 'validating'::text, 'repairing'::text]))`
+
 #### llm_budget_accounts
 
 Owner: P3.9; retention: financial.
@@ -2406,6 +2443,51 @@ Constraints:
 Indexes:
 - `llm_context_caches_pkey`: `CREATE UNIQUE INDEX llm_context_caches_pkey ON public.llm_context_caches USING btree (id)`
 - `llm_context_caches_provider_id_account_id_api_surface_model_key`: `CREATE UNIQUE INDEX llm_context_caches_provider_id_account_id_api_surface_model_key ON public.llm_context_caches USING btree (provider_id, account_id, api_surface, model, system_hash, schema_tool_policy_hash, representation_hash, content_ordering_hash)`
+
+#### llm_execution_targets
+
+Owner: AgentHub catalog projection; retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| connection_id | text / text | NO | text NOT NULL |
+| remote_account_id | uuid / uuid | NO | uuid NOT NULL |
+| remote_kind | text / text | NO | text NOT NULL |
+| remote_provider | text / text | NO | text NOT NULL |
+| account_label | text / text | NO | text NOT NULL |
+| model_id | text / text | NO | text NOT NULL |
+| display_name | text / text | NO | text NOT NULL |
+| allowed_efforts | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
+| default_effort | text / text | YES | text |
+| capabilities | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| pricing | jsonb / jsonb | YES | jsonb |
+| quota_group | text / text | NO | text NOT NULL |
+| billing_mode | text / text | NO | text NOT NULL |
+| availability | text / text | NO | text NOT NULL |
+| cooldown_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| catalog_revision | bigint / int8 | NO | bigint NOT NULL |
+| synced_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| is_available_for_new_runs | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| locally_enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_execution_targets_availability_check`: `CHECK ((availability = ANY (ARRAY['ready'::text, 'cooldown'::text, 'auth_expired'::text, 'disabled'::text, 'busy'::text])))`
+- `llm_execution_targets_billing_mode_check`: `CHECK ((billing_mode = ANY (ARRAY['subscription_quota'::text, 'metered_api'::text])))`
+- `llm_execution_targets_catalog_revision_check`: `CHECK ((catalog_revision >= 1))`
+- `llm_execution_targets_connection_id_check`: `CHECK ((length(connection_id) > 0))`
+- `llm_execution_targets_connection_id_remote_account_id_model_key`: `UNIQUE (connection_id, remote_account_id, model_id)`
+- `llm_execution_targets_model_id_check`: `CHECK ((length(model_id) > 0))`
+- `llm_execution_targets_pkey`: `PRIMARY KEY (id)`
+- `llm_execution_targets_remote_kind_check`: `CHECK ((remote_kind = ANY (ARRAY['cli'::text, 'api'::text])))`
+- `llm_execution_targets_remote_provider_check`: `CHECK ((remote_provider = ANY (ARRAY['agy'::text, 'grok'::text, 'codex'::text, 'claude'::text, 'gemini'::text, 'openai'::text, 'openai_compatible'::text])))`
+
+Indexes:
+- `llm_execution_targets_connection_id_remote_account_id_model_key`: `CREATE UNIQUE INDEX llm_execution_targets_connection_id_remote_account_id_model_key ON public.llm_execution_targets USING btree (connection_id, remote_account_id, model_id)`
+- `llm_execution_targets_pkey`: `CREATE UNIQUE INDEX llm_execution_targets_pkey ON public.llm_execution_targets USING btree (id)`
+- `llm_execution_targets_selectable_idx`: `CREATE INDEX llm_execution_targets_selectable_idx ON public.llm_execution_targets USING btree (connection_id, is_available_for_new_runs, locally_enabled, remote_provider)`
 
 #### llm_file_assets
 
@@ -3188,6 +3270,39 @@ Constraints:
 Indexes:
 - `prc_analysis_chunks_pkey`: `CREATE UNIQUE INDEX prc_analysis_chunks_pkey ON public.prc_analysis_chunks USING btree (id)`
 - `prc_analysis_chunks_run_id_window_key_recipe_hash_subrange__key`: `CREATE UNIQUE INDEX prc_analysis_chunks_run_id_window_key_recipe_hash_subrange__key ON public.prc_analysis_chunks USING btree (run_id, window_key, recipe_hash, subrange_key, output_ordinal)`
+
+#### prc_analysis_document_results
+
+Owner: Procurement extraction; retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| analysis_run_id | uuid / uuid | NO | uuid NOT NULL |
+| recipe_hash | bytea / bytea | NO | bytea NOT NULL |
+| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
+| remote_job_id | uuid / uuid | NO | uuid NOT NULL |
+| source_blob_sha256 | bytea / bytea | NO | bytea NOT NULL |
+| output_hash | bytea / bytea | NO | bytea NOT NULL |
+| canonical_payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| canonical_payload_schema_version | smallint / int2 | NO | smallint NOT NULL |
+| validation_summary | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| coverage_verified | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| completed_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_analysis_document_result_canonical_payload_schema_ver_check`: `CHECK ((canonical_payload_schema_version = 1))`
+- `prc_analysis_document_results_analysis_run_id_fkey`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id) ON DELETE RESTRICT`
+- `prc_analysis_document_results_analysis_run_id_recipe_hash_fkey`: `FOREIGN KEY (analysis_run_id, recipe_hash) REFERENCES prc_analysis_runs(id, recipe_hash)`
+- `prc_analysis_document_results_output_hash_check`: `CHECK ((octet_length(output_hash) = 32))`
+- `prc_analysis_document_results_physical_call_id_fkey`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE RESTRICT`
+- `prc_analysis_document_results_physical_call_id_key`: `UNIQUE (physical_call_id)`
+- `prc_analysis_document_results_pkey`: `PRIMARY KEY (analysis_run_id)`
+- `prc_analysis_document_results_recipe_hash_check`: `CHECK ((octet_length(recipe_hash) = 32))`
+- `prc_analysis_document_results_source_blob_sha256_check`: `CHECK ((octet_length(source_blob_sha256) = 32))`
+
+Indexes:
+- `prc_analysis_document_results_physical_call_id_key`: `CREATE UNIQUE INDEX prc_analysis_document_results_physical_call_id_key ON public.prc_analysis_document_results USING btree (physical_call_id)`
+- `prc_analysis_document_results_pkey`: `CREATE UNIQUE INDEX prc_analysis_document_results_pkey ON public.prc_analysis_document_results USING btree (analysis_run_id)`
 
 #### prc_analysis_llm_requests
 
@@ -5339,7 +5454,7 @@ Constraints:
 - `prc_process_work_intent_id_fkey`: `FOREIGN KEY (intent_id) REFERENCES prc_operation_intents(id)`
 - `prc_process_work_item_failures_check`: `CHECK (((item_failures >= 0) AND (item_failures <= 3)))`
 - `prc_process_work_origin_run_id_fkey`: `FOREIGN KEY (origin_run_id) REFERENCES prc_process_runs(id)`
-- `prc_process_work_owner_check`: `CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_window_id IS NOT NULL)) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))`
+- `prc_process_work_owner_check`: `CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))`
 - `prc_process_work_pkey`: `PRIMARY KEY (id)`
 - `prc_process_work_platform_id_fkey`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_process_work_procurement_id_fkey`: `FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id)`

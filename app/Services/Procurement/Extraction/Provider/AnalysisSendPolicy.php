@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Procurement\Network\Outcome\TransportBlocked;
+use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
@@ -12,6 +14,7 @@ use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Llm\ProviderSendDenial;
+use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Llm\OperationDenied;
@@ -54,6 +57,7 @@ final readonly class AnalysisSendPolicy
             'provider_budget' => DeferralReason::ProviderBudget,
             'no_route' => DeferralReason::NoRoute,
             'provider_send_not_sent', 'provider_unavailable' => DeferralReason::ProviderUnavailable,
+            'provider_upload_unavailable' => DeferralReason::ProviderUploadUnavailable,
             default => null,
         };
         if ($reason !== null) {
@@ -67,8 +71,28 @@ final readonly class AnalysisSendPolicy
             'paused' => BlockedReason::Paused,
             'handler_hold' => BlockedReason::HandlerHold,
             'provider_result_unknown' => BlockedReason::ProviderResultUnknown,
-            'provider_error_review', 'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold' => BlockedReason::PolicyReview,
+            'ai_response_invalid' => BlockedReason::AiResponseInvalid,
+            'agenthub_upload_input_rejected' => BlockedReason::DocumentQuality,
+            'agenthub_upload_access_denied' => BlockedReason::InvalidRecipeConfiguration,
+            'agenthub_upload_attempts_exhausted', 'provider_error_review', BlockedReason::PolicyReview->value,
+            'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold' => BlockedReason::PolicyReview,
             default => BlockedReason::InvalidRecipeConfiguration,
+        });
+    }
+
+    public function networkOutcome(TransportDeferred|TransportBlocked $outcome): StageDeferred|StageBlocked
+    {
+        if ($outcome instanceof TransportDeferred) {
+            return new StageDeferred(DeferralReason::from($outcome->reason->value), $outcome->retryAt);
+        }
+
+        return new StageBlocked(match ($outcome->reason) {
+            NetworkBlockedReason::Paused => BlockedReason::Paused,
+            NetworkBlockedReason::AdapterHeld => BlockedReason::HandlerHold,
+            NetworkBlockedReason::OwnerLost => throw new LeaseLost('Provider send ownership revoked.'),
+            NetworkBlockedReason::PolicyReview, NetworkBlockedReason::UrlPolicyDenied => BlockedReason::PolicyReview,
+            NetworkBlockedReason::TargetRetired, NetworkBlockedReason::CredentialHold,
+            NetworkBlockedReason::ConfigurationHold => BlockedReason::InvalidRecipeConfiguration,
         });
     }
 }

@@ -72,6 +72,7 @@ function declaredAdminRouteExtensions(): array
         ['azguard-role-grants', 'filament.admin.resources.azguard-role-grants.index', 'AzGuard\Filament\Resources\RoleGrantResource\Pages\ListRoleGrants'],
         ['azguard-roles', 'filament.admin.resources.azguard-roles.index', 'AzGuard\Filament\Resources\RoleResource\Pages\ListRoles'],
         ['azguard-roles/{panel}/{role}', 'filament.admin.resources.azguard-roles.view', 'AzGuard\Filament\Resources\RoleResource\Pages\ViewRole'],
+        ['procurement/ai/execution-targets', 'filament.admin.resources.procurement.ai.execution-targets.index', 'App\Filament\Resources\Procurement\Ai\ExecutionTargets\Pages\ListExecutionTargets'],
         ['procurement/estimates/{record}/compare', 'filament.admin.resources.procurement.estimates.compare', 'App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage'],
         ['procurement/process/control-scopes', 'filament.admin.resources.procurement.process.control-scopes.index', 'App\Filament\Resources\Procurement\Process\ControlScopes\Pages\ListControlScopes'],
         ['procurement/process/incidents', 'filament.admin.resources.procurement.process.incidents.index', 'App\Filament\Resources\Procurement\Process\Incidents\Pages\ListIncidents'],
@@ -116,7 +117,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(70)
+        ->toHaveCount(71)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

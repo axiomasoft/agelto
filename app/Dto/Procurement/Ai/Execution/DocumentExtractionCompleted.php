@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Dto\Procurement\Ai\Execution;
+
+use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Core\StageCode;
+
+final readonly class DocumentExtractionCompleted implements ValidatedStageResult
+{
+    public function __construct(
+        public ProcessUuid $physicalCallId,
+        public ProcessUuid $remoteJobId,
+        public ContentHash $sourceHash,
+        public ContentHash $outputHash,
+        public string $canonicalJson,
+    ) {}
+
+    public function stage(): StageCode
+    {
+        return StageCode::Extraction;
+    }
+}

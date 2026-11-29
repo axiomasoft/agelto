@@ -7,12 +7,18 @@ namespace App\Dto\Procurement\Ai\Execution;
 use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
 use App\Services\Procurement\Analyzers\Estimate\Core\UnitNormalizer;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 
-/** Normalized records with source positions; database identities are assigned by EstimateWriter. */
+/**
+ * Normalized records with source positions; database identities are assigned by EstimateWriter.
+ *
+ * @phpstan-import-type AttachedEstimate from AttachedEstimateContract
+ */
 final readonly class CanonicalEstimateDocument
 {
     /**
@@ -94,6 +100,76 @@ final readonly class CanonicalEstimateDocument
         }
 
         return new self($header, $sectionRows, $subsectionRows, array_values($workTypeRows), $itemRows, $resources, $totalRows);
+    }
+
+    /**
+     * @param  AttachedEstimate  $estimate
+     * @param  array{source_blob_sha256:string,remote_job_id:string,output_hash:string}  $source
+     */
+    public static function fromAttached(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
+    {
+        $provenance = static fn (?string $location): array => [
+            'analysis_provenance' => CanonicalJson::encode([
+                'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
+                'recipe_hash' => $run->recipe->hash->hex, ...$source, 'source_location' => $location,
+            ]),
+            'analysis_provenance_schema_version' => 2,
+        ];
+        $sections = $subsections = $items = $resources = $totals = [];
+        $section = $subsection = null;
+        foreach ($estimate['rows'] as $row) {
+            $index = $row['row_index'];
+            if (! is_int($index)) {
+                throw new \InvalidArgumentException('Canonical attached row index must be an integer.');
+            }
+            $evidence = $provenance($row['source_location']);
+            if ($row['row_type'] === 'section_header') {
+                $sections[] = ['parent_id' => null, 'position' => $index, 'title' => $row['name'], ...$evidence];
+                $section = $index;
+                $subsection = null;
+
+                continue;
+            }
+            if ($row['row_type'] === 'subsection_header') {
+                $subsections[] = ['parent_position' => $section, 'position' => $index, 'title' => $row['name'], ...$evidence];
+                $subsection = $index;
+
+                continue;
+            }
+            $items[] = ['row_index' => $index, 'section_position' => $subsection ?? $section, 'work_type_name' => null, 'columns' => [
+                'name' => $row['name'], 'code' => $row['code'] ?? null, 'unit' => $row['unit'] ?? null,
+                ...UnitNormalizer::normalize($row['unit'] ?? null),
+                'quantity' => $row['quantity'] ?? null,
+                'unit_price_base' => $row['unit_price_base'] ?? null, 'unit_price_curr' => $row['unit_price_curr'] ?? null,
+                'total_price_base' => $row['total_price_base'] ?? null, 'total_price_curr' => $row['total_price_curr'] ?? null,
+                'source_position_number' => $row['source_position_number'] ?? null, ...$evidence,
+            ]];
+            foreach ($row['resources'] ?? [] as $resource) {
+                $resources[] = ['row_index' => $index, 'resource_type' => (ResourceType::tryFrom($resource['resource_type']) ?? ResourceType::Other)->value,
+                    'name' => $resource['name'], 'code' => $resource['code'] ?? null, 'unit' => $resource['unit'] ?? null,
+                    ...UnitNormalizer::normalize($resource['unit'] ?? null),
+                    'quantity' => $resource['quantity'] ?? null,
+                    'price_base' => $resource['price_base'] ?? null, 'price_curr' => $resource['price_curr'] ?? null, ...$evidence];
+            }
+        }
+        foreach ($estimate['totals'] as $position => $node) {
+            $totals[] = ['position' => $position, 'label' => $node['label'], 'amount' => $node['value'],
+                'source_node_id' => $node['node_id'], 'source_parent_node_id' => $node['parent_id'], ...$provenance($node['source_location'])];
+        }
+        $header = [
+            'uuid' => ProcessUuid::derived('published-estimate:'.$run->id->value.':'.$estimate['ordinal'])->value,
+            'analysis_id' => null, 'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
+            'procurement_id' => $procurement, 'platform_id' => $platform,
+            'ordinal' => $estimate['ordinal'], 'currency' => $estimate['currency'],
+            'estimate_number' => $estimate['estimate_number'] ?? null, 'total_amount' => $estimate['total_amount'] ?? null,
+            'source_sheet_name' => $estimate['source_sheet_name'] ?? null,
+            'source_page_start' => $estimate['source_page_start'] ?? null, 'source_page_end' => $estimate['source_page_end'] ?? null,
+            'rows_expected' => null, 'rows_extracted' => count($items), 'validation_status' => 'valid_unverified_coverage',
+            'validation_notes' => CanonicalJson::encode([AttachedEstimateContract::COVERAGE_NOTE]),
+            ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null),
+        ];
+
+        return new self($header, $sections, $subsections, [], $items, $resources, $totals);
     }
 
     /**

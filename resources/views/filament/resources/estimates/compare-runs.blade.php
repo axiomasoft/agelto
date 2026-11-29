@@ -11,7 +11,13 @@
                 @endforeach
                 <tr><th scope="row">Покрытие строк</th>
                     @foreach ([$left, $right] as $run)
-                        <td>{{ $run->expected === null ? 'Число позиций не установлено' : $run->extracted.' из '.$run->expected }}</td>
+                        <td>
+                            @if (str_contains((string) $run->validation, 'valid_unverified_coverage'))
+                                <x-filament::badge color="warning">Полнота покрытия не подтверждена</x-filament::badge>
+                            @else
+                                {{ $run->expected === null ? 'Число позиций не установлено' : $run->extracted.' из '.$run->expected }}
+                            @endif
+                        </td>
                     @endforeach
                 </tr>
                 <tr><th scope="row">Стоимость разбора</th>

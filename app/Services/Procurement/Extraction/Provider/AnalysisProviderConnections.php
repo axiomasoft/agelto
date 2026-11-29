@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Enums\Llm\OperationPurpose;
 use App\Exceptions\Llm\OperationDenied;
+use App\Services\Llm\AgentHub\AgentHubConnection;
 use Illuminate\Container\Attributes\Singleton;
 
 /** Explicit provisioned account/pricing bindings; missing configuration fails before authorization. */
@@ -54,6 +57,22 @@ final class AnalysisProviderConnections
 
     public function for(PinnedLlmContext $context): AnalysisProviderConnection
     {
+        if ($context->provider === 'agenthub') {
+            $id = $context->options['connection_id'] ?? null;
+            if (! is_string($id) || ($context->options['failover_policy'] ?? null) !== 'none') {
+                throw new OperationDenied('provider_configuration_hold');
+            }
+            $connection = AgentHubConnection::configured($id);
+            if ($connection->account !== $context->account || ($context->options['origin'] ?? $connection->origin) !== $connection->origin
+                || ($context->options['billing_mode'] ?? null) !== 'subscription_quota') {
+                throw new OperationDenied('provider_configuration_hold');
+            }
+            $pricing = new PricingSnapshot('USD', 'agenthub/1', OperationPurpose::Generate, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, 0,
+                'agenthub:subscription_quota:strict', '9999-12-31T00:00:00Z');
+
+            return new AnalysisProviderConnection($context, $connection->origin, $pricing, '', AgentHubNetwork::profile($connection), $connection->credential());
+        }
+
         return $this->connections[hash('sha256', $context->json)] ?? throw new OperationDenied('provider_configuration_hold');
     }
 

@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Process\Execution;
 use App\Dto\Procurement\Process\Authority\AnalysisSubjects;
 use App\Dto\Procurement\Process\Authority\LockedSubject;
 use App\Dto\Procurement\Process\Inputs\DetailInput;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ListingInput;
@@ -36,9 +37,9 @@ final readonly class SubjectLockResolver
     /**
      * @param  array<string, LockedSubject>  $locked
      */
-    public function ownerSubject(StageCode $stage, array $locked): LockedSubject
+    public function ownerSubject(StageCode $stage, array $locked, ?WorkInput $input = null): LockedSubject
     {
-        $ownerKind = SchemaSupportedStages::subject($stage);
+        $ownerKind = SchemaSupportedStages::subject($stage, $input);
         foreach ($locked as $subject) {
             if ($subject->subject->kind === $ownerKind) {
                 return $subject;
@@ -51,7 +52,7 @@ final readonly class SubjectLockResolver
     /** @return non-empty-list<SubjectKey> */
     public function subjects(WorkInput $input, ?int $documentId = null, ?AnalysisSubjects $analysis = null): array
     {
-        if ($input instanceof ExtractionWindowInput || $input instanceof PublicationInput) {
+        if ($input instanceof ExtractionWindowInput || $input instanceof DocumentExtractionInput || $input instanceof PublicationInput) {
             $analysis ??= throw new \InvalidArgumentException('Preloaded analysis ancestors required.');
 
             return [new SubjectKey(SubjectKind::Document, $analysis->documentId),
@@ -80,7 +81,7 @@ final readonly class SubjectLockResolver
      */
     public function inputInvalidated(WorkInput $input, int $inputRevision, array $locked): bool
     {
-        if ($input instanceof ExtractionWindowInput || $input instanceof PublicationInput) {
+        if ($input instanceof ExtractionWindowInput || $input instanceof DocumentExtractionInput || $input instanceof PublicationInput) {
             $run = $locked[(new SubjectKey(SubjectKind::AnalysisRun, $input->analysisRunId))->key()]
                 ?? throw new \LogicException('Analysis run must be locked.');
             $document = null;

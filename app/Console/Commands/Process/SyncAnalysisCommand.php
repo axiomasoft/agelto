@@ -14,8 +14,10 @@ use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
+use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
+use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use Illuminate\Console\Attributes\Signature;
@@ -23,12 +25,19 @@ use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 #[AsCommand(name: 'process:sync-analysis')]
-#[Signature('process:sync-analysis {--profile=} {--period-start=} {--period-end=} {--cap=} {--reason=} {--hard-exposure=}')]
+#[Signature('process:sync-analysis {--profile=} {--agenthub=} {--period-start=} {--period-end=} {--cap=} {--reason=} {--hard-exposure=}')]
 final class SyncAnalysisCommand extends Command
 {
     public function handle(AnalysisConfiguration $config, ProcessAuthoritySync $authority,
         FinancialReservationRepository $finance, SourceCatalogSync $catalog): int
     {
+        $hubId = $this->option('agenthub');
+        $hub = is_string($hubId) ? AgentHubConnection::configured($hubId) : null;
+        if ($hub !== null && $this->option('profile') !== null) {
+            $this->error('Choose a single analysis configuration.');
+
+            return self::FAILURE;
+        }
         $selected = $this->option('profile') ?? $config->selected;
         $connection = is_string($selected) ? ($config->connections[$selected] ?? null) : null;
         $options = [];
@@ -42,7 +51,7 @@ final class SyncAnalysisCommand extends Command
             $options[$key] = $value;
         }
         $hard = $this->option('hard-exposure');
-        if ($connection === null) {
+        if ($connection === null && $hub === null) {
             $this->error('An explicitly configured analysis profile is required.');
 
             return self::FAILURE;
@@ -57,30 +66,50 @@ final class SyncAnalysisCommand extends Command
             throw new \InvalidArgumentException('Invalid explicit financial period.');
         }
         $targets = [];
-        foreach ($config->connections as $profile) {
-            if ($profile->context->provider !== $connection->context->provider) {
-                continue;
+        if ($hub !== null) {
+            $provider = 'agenthub';
+            $account = $hub->account;
+            $currency = 'USD';
+            $origin = $hub->origin;
+            foreach (array_keys(config()->array('llm.agenthub.connections')) as $id) {
+                $configured = AgentHubConnection::configured((string) $id);
+                $targets[$configured->origin] = $this->target($provider, $configured->origin, AgentHubNetwork::profile($configured), '/v1/catalog', AgentHubNetwork::catalogProfile($configured));
             }
-            $origin = CanonicalOrigin::fromUrl($profile->origin);
-            $targets[$origin->value()] = new SourceTargetDefinition('provider:'.$profile->context->provider.':'.substr($origin->hash()->hex, 0, 16),
-                'provider', $origin, [$profile->profile,
-                    new RequestProfile('network.probe', 5, 10, 20, 2097152, 6291456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1)],
-                probeUrl: $origin->value().'/');
+        } else {
+            $provider = $connection->context->provider;
+            $account = $connection->context->account;
+            $currency = $connection->pricing->currency;
+            $origin = $connection->origin;
+            foreach ($config->connections as $profile) {
+                if ($profile->context->provider === $provider) {
+                    $target = $this->target($provider, $profile->origin, $profile->profile, '/');
+                    $targets[$target->origin->value()] = $target;
+                }
+            }
         }
         Provider::query()->updateOrCreate(
-            ['code' => $connection->context->provider],
-            ['driver' => $connection->context->provider, 'base_url' => $connection->origin, 'is_active' => true],
+            ['code' => $provider],
+            ['driver' => $provider, 'base_url' => $origin, 'is_active' => true],
         );
-        $finance->configureAccount($connection->context->account, $connection->pricing->currency, 1, $hard, 'process:sync-analysis', $options['reason']);
-        $period = $finance->openPeriod($connection->context->account, $connection->pricing->currency,
-            $options['period-start'], $options['period-end'], $cap);
+        $finance->configureAccount($account, $currency, 1, $hard, 'process:sync-analysis', $options['reason']);
+        $period = $finance->openPeriod($account, $currency, $options['period-start'], $options['period-end'], $cap);
         $authority->ensureBaseline();
         foreach ([StageCode::Screening, StageCode::Extraction, StageCode::Publication] as $stage) {
             $authority->registerHandler($stage, AnalysisRuntime::VERSION);
         }
-        $catalog->syncProvider(new ProviderTargetDefinitions(new ProviderKey($connection->context->provider), array_values($targets)));
+        $catalog->syncProvider(new ProviderTargetDefinitions(new ProviderKey($provider), array_values($targets)));
         $this->info('Analysis authorities synchronized; budget period '.$period.'. Route membership remains explicitly provisioned.');
 
         return self::SUCCESS;
+    }
+
+    private function target(string $provider, string $base, RequestProfile $profile, string $probePath, ?RequestProfile $catalog = null): SourceTargetDefinition
+    {
+        $origin = CanonicalOrigin::fromUrl($base);
+
+        return new SourceTargetDefinition('provider:'.$provider.':'.substr($origin->hash()->hex, 0, 16),
+            'provider', $origin, [$profile, ...($catalog === null ? [] : [$catalog]),
+                new RequestProfile('network.probe', 5, 10, 20, 2097152, 6291456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1)],
+            probeUrl: $origin->value().$probePath);
     }
 }

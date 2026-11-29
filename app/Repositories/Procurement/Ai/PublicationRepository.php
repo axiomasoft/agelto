@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
-use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
 use App\Dto\Procurement\Ai\Execution\PublicationProgress;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
@@ -62,8 +61,8 @@ final readonly class PublicationRepository implements StageResultRepository
 
             return false;
         }
-        foreach ($this->publisher->estimates($input) as $estimate) {
-            $this->writer->writeEstimate(CanonicalEstimateDocument::fromStitched($estimate, $run->nullableInt('procurement_id'), $run->nullableInt('platform_id')));
+        foreach ($this->publisher->materialization($input, $run->nullableInt('procurement_id'), $run->nullableInt('platform_id')) as $estimate) {
+            $this->writer->writeEstimate($estimate);
         }
         if (DB::update("UPDATE prc_analysis_runs SET publication_status='published',publication_digest=decode(?,'hex') WHERE id=? AND publication_status='unpublished' AND generation=?",
             [$result->digest->hex, $input->analysisRunId->value, $input->resultGeneration]) !== 1) {

@@ -200,7 +200,7 @@ final class AnalysisRepository
         $document = LedgerRow::one('SELECT current_version_id FROM prc_documents WHERE id=? FOR UPDATE', [$documentId]);
         $version = LedgerRow::one('SELECT document_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$run->documentVersionId]);
         if ($document?->nullableInt('current_version_id') !== $run->documentVersionId || $version?->int('document_id') !== $documentId
-            || $run->runRole !== AnalysisRunRole::Candidate || $run->generation !== 1 || $run->inputMode !== AnalysisInputMode::WindowedStructured) {
+            || $run->runRole !== AnalysisRunRole::Candidate || $run->generation !== 1 || ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue && $run->recipe->llm->provider !== 'agenthub')) {
             throw new \InvalidArgumentException('Invalid candidate source or mode.');
         }
         $this->insertRunLocked($run, $run->expectedAnalysisGeneration);

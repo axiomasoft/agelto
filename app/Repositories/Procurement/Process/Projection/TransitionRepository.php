@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Process\Projection;
 
 use App\Dto\Procurement\Process\Governance\TransitionData;
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +18,12 @@ use Illuminate\Support\Facades\DB;
 final readonly class TransitionRepository
 {
     public function __construct(private OutboxRepository $outbox) {}
+
+    public function countWorkDeferrals(WorkId $workId, DeferralReason $reason): int
+    {
+        return DB::table('prc_process_transitions')->where('work_id', $workId->value->value)
+            ->where('new_state', 'deferred')->where('reason_code', $reason->value)->count();
+    }
 
     public function recordWork(TransitionData $transition): void
     {

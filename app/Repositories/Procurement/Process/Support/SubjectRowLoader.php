@@ -14,6 +14,7 @@ use App\Dto\Procurement\Process\Authority\LockedSubject;
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Authority\SubjectAuthoritySnapshot;
 use App\Dto\Procurement\Process\Authority\SubjectLockSnapshot;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
@@ -145,7 +146,7 @@ final readonly class SubjectRowLoader
             }
         }
         $analysis = $this->analysisSubjects($input);
-        if (($input instanceof ExtractionWindowInput || $input instanceof PublicationInput) && $analysis === null) {
+        if (($input instanceof ExtractionWindowInput || $input instanceof DocumentExtractionInput || $input instanceof PublicationInput) && $analysis === null) {
             return AuthorityGap::SubjectMissing;
         }
         $subjects = [];
@@ -326,7 +327,7 @@ final readonly class SubjectRowLoader
             }
         }
 
-        if ($snapshot->input instanceof ExtractionWindowInput || $snapshot->input instanceof PublicationInput) {
+        if ($snapshot->input instanceof ExtractionWindowInput || $snapshot->input instanceof DocumentExtractionInput || $snapshot->input instanceof PublicationInput) {
             $current = $this->analysisSubjects($snapshot->input);
             if ($current === null) {
                 return PrefixFailure::SnapshotChanged;
@@ -354,7 +355,7 @@ final readonly class SubjectRowLoader
 
     public function analysisSubjects(WorkInput $input): ?AnalysisSubjects
     {
-        if (! $input instanceof ExtractionWindowInput && ! $input instanceof PublicationInput) {
+        if (! $input instanceof ExtractionWindowInput && ! $input instanceof DocumentExtractionInput && ! $input instanceof PublicationInput) {
             return null;
         }
         $window = $input instanceof ExtractionWindowInput;

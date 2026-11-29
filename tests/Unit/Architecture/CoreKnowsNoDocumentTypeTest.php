@@ -101,7 +101,8 @@ test('периметр ядра собран правилом вычитания
     // 144 = 145 - JointProviderSendRejected moved to App\Exceptions\Procurement\Ai\*.
     // 151 = 144 + AuthHeaderScheme, ProviderWireCodec, ProviderCodecs, OpenAiStrictSchemaCompiler, OpenAiChatCompletionsClient, OpenAiReceiptPolicy, GeminiWireCodec.
     // Two candidate/primary commands and the normalized estimate writer.
-    expect($classes)->toHaveCount(154)
+    // AgentHub adds catalog, async network and extraction carriers.
+    expect($classes)->toHaveCount(167)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\DiagnosticSourceMethod')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Llm\Providers\CatalogOnlyProvider')

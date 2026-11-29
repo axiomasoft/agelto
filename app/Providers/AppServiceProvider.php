@@ -18,13 +18,13 @@ use App\Pulse\Cards\LlmSpendCard;
 use App\Pulse\Cards\PipelineStagesCard;
 use App\Pulse\Cards\ProcessPlatformHealthCard;
 use App\Services\Health\ApplicationReadiness;
+use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
 use App\Services\Llm\Contracts\PromptScopeRegistry;
 use App\Services\Llm\Contracts\UsageSource;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ReceiptPolicies;
+use App\Services\Llm\Providers\AgentHubReceiptPolicy;
 use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
-use App\Services\Llm\Providers\GeminiWireCodec;
-use App\Services\Llm\Providers\OpenAiChatCompletionsClient;
 use App\Services\Llm\Providers\OpenAiReceiptPolicy;
 use App\Services\Llm\TrackingUsageSource;
 use App\Services\Platforms\Eis\Card\EisCardCatalog;
@@ -38,6 +38,7 @@ use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
+use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
 use App\Services\Procurement\Network\Contracts\LegacyOutbound;
@@ -89,22 +90,17 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(AgentHubCatalogTransport::class, AgentHubNetwork::class);
         $this->app->singleton(ReceiptPolicies::class, static function (): ReceiptPolicies {
             $policies = new ReceiptPolicies;
             $policies->register('gemini', new GeminiAssetReceiptPolicy);
             $policies->register('openai', new OpenAiReceiptPolicy);
+            $policies->register('agenthub', new AgentHubReceiptPolicy);
             $policies->register('openai_compatible', new OpenAiReceiptPolicy);
 
             return $policies;
         });
-        $this->app->singleton(ProviderCodecs::class, static function (): ProviderCodecs {
-            $codecs = new ProviderCodecs;
-            $codecs->register('gemini', new GeminiWireCodec);
-            $codecs->register('openai', new OpenAiChatCompletionsClient);
-            $codecs->register('openai_compatible', new OpenAiChatCompletionsClient);
-
-            return $codecs;
-        });
+        $this->app->singleton(ProviderCodecs::class, ProviderCodecs::default(...));
         $this->app->singleton(AnalysisProviderConnections::class, static function (): AnalysisProviderConnections {
             $connections = new AnalysisProviderConnections;
             app(AnalysisConfiguration::class)->provision($connections);

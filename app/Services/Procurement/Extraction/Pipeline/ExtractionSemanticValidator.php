@@ -109,7 +109,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
             }
         }
         $indexed = $coefficient !== null && $row->index_value !== null && $row->total_price_base !== null
-            ? $this->multiply(left: (new MoneyDecimal($row->total_price_base))->numeric(), right: (new MoneyDecimal($row->index_value))->numeric())
+            ? self::multiply(left: (new MoneyDecimal($row->total_price_base))->numeric(), right: (new MoneyDecimal($row->index_value))->numeric())
             : null;
 
         return $this->amountMatches(quantity: $quantity, price: $row->unit_price_base, total: $row->total_price_base, factors: $factors,
@@ -130,16 +130,16 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
         if ($price === null || $total === null) {
             return true;
         }
-        $actual = self::roundHalfUpCents((new MoneyDecimal($total))->numeric());
+        $actual = (new MoneyDecimal($total))->numeric();
         $priceNormalized = (new MoneyDecimal($price))->numeric();
-        $expected = $this->multiply(left: $quantity, right: $priceNormalized);
-        if ($this->withinTolerance(expected: $expected, actual: $actual, tolerance: $rounding)) {
+        $expected = self::multiply(left: $quantity, right: $priceNormalized);
+        if (self::withinTolerance(expected: $expected, actual: $actual, tolerance: $rounding)) {
             return true;
         }
         if ($coefficient === null) {
             return false;
         }
-        if ($indexed !== null && $this->withinTolerance(expected: $indexed, actual: $actual, tolerance: $coefficient)) {
+        if ($indexed !== null && self::withinTolerance(expected: $indexed, actual: $actual, tolerance: $coefficient)) {
             return true;
         }
         $combinedFactor = '1';
@@ -149,16 +149,16 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
         }
         if ($factors !== []) {
             $roundedFactor = self::roundHalfUp($combinedFactor, 7);
-            $expected421 = $this->multiply(
-                left: $this->multiply(left: $quantity, right: $roundedFactor),
+            $expected421 = self::multiply(
+                left: self::multiply(left: $quantity, right: $roundedFactor),
                 right: $priceNormalized,
             );
-            if ($this->withinTolerance(expected: $expected421, actual: $actual, tolerance: $coefficient)) {
+            if (self::withinTolerance(expected: $expected421, actual: $actual, tolerance: $coefficient)) {
                 return true;
             }
         }
 
-        return $factors !== [] && $this->withinTolerance(expected: $expected, actual: $actual, tolerance: $coefficient);
+        return $factors !== [] && self::withinTolerance(expected: $expected, actual: $actual, tolerance: $coefficient);
     }
 
     /**
@@ -189,7 +189,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
         foreach ($totals as $node) {
             if ($node->parent_id === null && $node->value !== null
                 && in_array(mb_strtolower(trim($node->label)), ['итого по позициям', 'сумма позиций'], true)
-                && ! $this->withinTolerance(expected: $sum, actual: self::roundHalfUpCents((new MoneyDecimal($node->value))->numeric()), tolerance: $tolerance)) {
+                && ! self::withinTolerance(expected: $sum, actual: (new MoneyDecimal($node->value))->numeric(), tolerance: $tolerance)) {
                 return false;
             }
         }
@@ -202,7 +202,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
      * @param  numeric-string  $right
      * @return numeric-string
      */
-    private function multiply(string $left, string $right): string
+    public static function multiply(string $left, string $right): string
     {
         return bcmul($left, $right, max(16, self::fractionLength($left) + self::fractionLength($right)));
     }
@@ -212,9 +212,9 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
      * @param  numeric-string  $actual
      * @param  numeric-string  $tolerance
      */
-    private function withinTolerance(string $expected, string $actual, string $tolerance): bool
+    public static function withinTolerance(string $expected, string $actual, string $tolerance): bool
     {
-        $difference = bcsub(self::roundHalfUpCents($expected), $actual, 2);
+        $difference = bcsub(self::roundHalfUpCents($expected), self::roundHalfUpCents($actual), 2);
 
         $absoluteDifference = bccomp($difference, '0', 2) < 0 ? bcsub('0', $difference, 2) : $difference;
 

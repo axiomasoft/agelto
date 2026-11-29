@@ -46,6 +46,7 @@
     "schema_inputs": {
       "app/Models/Concerns/HasErrorBlock.php": "021958b03e161490d62e7c66589e1f3554700822bbe9214e6168195544eaed6e",
       "app/Models/Concerns/HasLease.php": "6cbcf71ae44de83bb3e5cc64c0848ccda1a3d9599183a1f09b055893f00026c2",
+      "app/Models/Llm/ExecutionTarget.php": "44df40ed46077f97cb0ca987fab19a0488c7ad136dcb621699d7f28482baef4d",
       "app/Models/Llm/LlmCall.php": "71ad8b9aa1b35646b36863f9774f8affead5d38b8487113c9a2f4e53df2552d0",
       "app/Models/Llm/LlmRoute.php": "0d69987746185befe17055fa7d0404a58c527aa207575613577a0d92ccb8fd58",
       "app/Models/Llm/Prompt.php": "5eefb27f9ad5a874c86ff03978c54f7b7f91b3cbae1bd0314a15bf17bc32487d",
@@ -97,6 +98,15 @@
       "app/Models/Procurement/ProcurementParty.php": "61c67c9f332750e0847ffe040c5eae35961751990f4f816dcc3d2124a3972b8f",
       "app/Models/Procurement/ProcurementRevision.php": "d9cca69ec5b5bc8f5ce09cde53e8fccc98de3a419c73591165c62b3a31947ad9",
       "app/Models/Procurement/Protocol.php": "b5164816ff47cbaea37fd4363603525da6818f6d095476ccb7ca4aea836cbb1d",
+      "app/Models/Procurement/Proxyma/BindingLink.php": "1e4b72c19c8474b803fca24b5ba7de9e45a1da25fa368200f2b02c360d7d19ea",
+      "app/Models/Procurement/Proxyma/CutoverJournal.php": "f1ed474c92aa9ff6921f7f52b58a917345c95674ed8ccd017b64230aec0159e1",
+      "app/Models/Procurement/Proxyma/EndpointLink.php": "a52ba6a12373452c2623f0fa65526aaf94ec73c9d9e7a94c6157c6e29e2ea9d1",
+      "app/Models/Procurement/Proxyma/NetworkAuthority.php": "832da158fcdfbdecc2d6d252bb082374568a5ae40681e84454f3d18842ccbf1b",
+      "app/Models/Procurement/Proxyma/OwnerLink.php": "51d5b62fccea5d763b1299d9f385f787a229c0273f44d117d124809b3d0baefc",
+      "app/Models/Procurement/Proxyma/ProfileLink.php": "17959a7c6dc0ef018c7c46dfdfe9189230ed5c4224f5b81c7e27fb249f636772",
+      "app/Models/Procurement/Proxyma/StateArchive.php": "f61469240561255e88c7f6f4631fcdfec1dc9a03f0511818e337fb8190e9668f",
+      "app/Models/Procurement/Proxyma/TargetLink.php": "1793484ae2e5e92378a64f3c44541791d5797e007a6f8437cba5cadae2b2bff1",
+      "app/Models/Procurement/Proxyma/TransferRecord.php": "f98139927c321c79e99f1813c8e288c679342b67ea2ac601717a444dceb04f3f",
       "app/Models/Procurement/PurchaseItem.php": "3fcba6940e4d2ecb2b052ab0ac3167cf54df96a6957ffcb2ab5b8c7680488fd8",
       "app/Models/Reference/Kbk.php": "5e2e29c60430fe6f87e17dcd6ada3d66038dc24177e7cfa732b94e99bb6b71f7",
       "app/Models/Reference/Ktru.php": "bb7bb0ef3eb18e9843d06b3e31d674e4a71420a7a8a8885b2a1cec75ef946e25",
@@ -187,16 +197,8 @@
       "database/migrations/2026_10_18_170000_add_eis_identity_to_org_organizations.php": "02b38af5253ef463032eb85c19b5a122f56d2d2a69091b2ae517c0dce678c381",
       "database/migrations/2026_10_23_100000_create_org_organization_identifiers_table.php": "5a3321609cca1b6a2a98ce7f08f6316a4b60e4c65f49ba7da17315166bd941f3",
       "database/migrations/2026_11_11_100000_create_prc_proxyma_adapter_links.php": "60601f5b771d7365e949d755b24f75eda4b9a570682ff61e60b2fcce5dd62610",
-      "app/Models/Procurement/Proxyma/BindingLink.php": "1e4b72c19c8474b803fca24b5ba7de9e45a1da25fa368200f2b02c360d7d19ea",
-      "app/Models/Procurement/Proxyma/CutoverJournal.php": "f1ed474c92aa9ff6921f7f52b58a917345c95674ed8ccd017b64230aec0159e1",
-      "app/Models/Procurement/Proxyma/NetworkAuthority.php": "832da158fcdfbdecc2d6d252bb082374568a5ae40681e84454f3d18842ccbf1b",
-      "app/Models/Procurement/Proxyma/OwnerLink.php": "51d5b62fccea5d763b1299d9f385f787a229c0273f44d117d124809b3d0baefc",
-      "app/Models/Procurement/Proxyma/ProfileLink.php": "17959a7c6dc0ef018c7c46dfdfe9189230ed5c4224f5b81c7e27fb249f636772",
-      "app/Models/Procurement/Proxyma/TargetLink.php": "1793484ae2e5e92378a64f3c44541791d5797e007a6f8437cba5cadae2b2bff1",
-      "app/Models/Procurement/Proxyma/EndpointLink.php": "a52ba6a12373452c2623f0fa65526aaf94ec73c9d9e7a94c6157c6e29e2ea9d1",
-      "app/Models/Procurement/Proxyma/StateArchive.php": "f61469240561255e88c7f6f4631fcdfec1dc9a03f0511818e337fb8190e9668f",
-      "app/Models/Procurement/Proxyma/TransferRecord.php": "f98139927c321c79e99f1813c8e288c679342b67ea2ac601717a444dceb04f3f",
-      "database/migrations/2026_11_11_100001_create_prc_proxyma_transfer_records.php": "e298deffbd8fb5c134da7728612b219686ec6f679694235f30df7478bcfb1a2f"
+      "database/migrations/2026_11_11_100001_create_prc_proxyma_transfer_records.php": "e298deffbd8fb5c134da7728612b219686ec6f679694235f30df7478bcfb1a2f",
+      "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php": "1effbb967c29193c7546a47238b135c3c18fe9b67a60bb57032cfc2d6a33c14b"
     },
     "note": "P4.3 evidence, not a P1.1 pass. All migration/model/partition-config input hashes matched before capture.",
     "amendments": [
@@ -453,6 +455,18 @@
       "source_command": "core-test-reset",
       "source_run": "20261125T111127.307002Z-1882264",
       "catalog_sha256": "a11e683079747c596424b96db60c90639077bd304dd30ba1b478b920c5e17e13"
+    },
+    "agenthub_bridge": {
+      "migration": "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php",
+      "tables": [
+        "llm_async_operations",
+        "llm_execution_targets",
+        "prc_analysis_document_results"
+      ],
+      "changed_tables": [
+        "prc_process_work"
+      ],
+      "trigger": "prc_analysis_document_results_immutable"
     }
   },
   "migrations": [
@@ -1148,6 +1162,13 @@
       "action": "alter",
       "owner_item": "Candidate runs",
       "reason": "Add immutable run roles and input modes, append-only primary selection history and versioned estimate provenance."
+    },
+    {
+      "path": "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php",
+      "sha256": "1effbb967c29193c7546a47238b135c3c18fe9b67a60bb57032cfc2d6a33c14b",
+      "action": "create and alter",
+      "owner_item": "AgentHub bridge",
+      "reason": "Cache catalog targets, track asynchronous calls and commit immutable attached document results."
     }
   ],
   "baseline": {
@@ -2512,6 +2533,234 @@
         "owner": "Framework/vendor",
         "retention": "runtime"
       },
+      "llm_async_operations": {
+        "owner": "Llm async operations",
+        "retention": "financial",
+        "definition": "CREATE TABLE public.llm_async_operations (\n    physical_call_id uuid NOT NULL,\n    connection_id text NOT NULL,\n    idempotency_key text NOT NULL,\n    request_sha256 bytea NOT NULL,\n    remote_file_id uuid,\n    remote_job_id uuid,\n    remote_status text DEFAULT 'submitting'::text NOT NULL,\n    poll_attempts integer DEFAULT 0 NOT NULL,\n    next_poll_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    deadline_at timestamp with time zone NOT NULL,\n    last_http_status smallint,\n    last_error_code text,\n    terminal_receipt_body text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_async_operations_poll_attempts_check CHECK ((poll_attempts >= 0)),\n    CONSTRAINT llm_async_operations_remote_status_check CHECK ((remote_status = ANY (ARRAY['uploading'::text, 'submitting'::text, 'queued'::text, 'ingesting'::text, 'running'::text, 'validating'::text, 'repairing'::text, 'completed'::text, 'failed'::text, 'validation_failed'::text, 'cancelled'::text, 'unknown_outcome'::text]))),\n    CONSTRAINT llm_async_operations_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),\n    CONSTRAINT llm_async_operations_terminal_receipt_body_check CHECK ((octet_length(terminal_receipt_body) <= 1048576))\n);",
+        "columns": [
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "physical_call_id",
+            "ordinal_position": 1,
+            "data_type": "uuid",
+            "udt_name": "uuid",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "connection_id",
+            "ordinal_position": 2,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "idempotency_key",
+            "ordinal_position": 3,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "request_sha256",
+            "ordinal_position": 4,
+            "data_type": "bytea",
+            "udt_name": "bytea",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "remote_file_id",
+            "ordinal_position": 5,
+            "data_type": "uuid",
+            "udt_name": "uuid",
+            "is_nullable": "YES",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "remote_job_id",
+            "ordinal_position": 6,
+            "data_type": "uuid",
+            "udt_name": "uuid",
+            "is_nullable": "YES",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "remote_status",
+            "ordinal_position": 7,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": "'submitting'::text"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "poll_attempts",
+            "ordinal_position": 8,
+            "data_type": "integer",
+            "udt_name": "int4",
+            "is_nullable": "NO",
+            "column_default": "0"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "next_poll_at",
+            "ordinal_position": 9,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "NO",
+            "column_default": "clock_timestamp()"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "deadline_at",
+            "ordinal_position": 10,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "last_http_status",
+            "ordinal_position": 11,
+            "data_type": "smallint",
+            "udt_name": "int2",
+            "is_nullable": "YES",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "last_error_code",
+            "ordinal_position": 12,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "YES",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "terminal_receipt_body",
+            "ordinal_position": 13,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "YES",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "created_at",
+            "ordinal_position": 14,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "NO",
+            "column_default": "clock_timestamp()"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_async_operations",
+            "column_name": "updated_at",
+            "ordinal_position": 15,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "NO",
+            "column_default": "clock_timestamp()"
+          }
+        ],
+        "constraints": [
+          {
+            "schema": "public",
+            "table_name": "llm_async_operations",
+            "name": "llm_async_operations_idempotency_key_key",
+            "type": "u",
+            "definition": "UNIQUE (idempotency_key)"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_async_operations",
+            "name": "llm_async_operations_physical_call_id_fkey",
+            "type": "f",
+            "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE RESTRICT"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_async_operations",
+            "name": "llm_async_operations_pkey",
+            "type": "p",
+            "definition": "PRIMARY KEY (physical_call_id)"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_async_operations",
+            "name": "llm_async_operations_poll_attempts_check",
+            "type": "c",
+            "definition": "CHECK ((poll_attempts >= 0))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_async_operations",
+            "name": "llm_async_operations_remote_status_check",
+            "type": "c",
+            "definition": "CHECK ((remote_status = ANY (ARRAY['uploading'::text, 'submitting'::text, 'queued'::text, 'ingesting'::text, 'running'::text, 'validating'::text, 'repairing'::text, 'completed'::text, 'failed'::text, 'validation_failed'::text, 'cancelled'::text, 'unknown_outcome'::text])))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_async_operations",
+            "name": "llm_async_operations_request_sha256_check",
+            "type": "c",
+            "definition": "CHECK ((octet_length(request_sha256) = 32))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_async_operations",
+            "name": "llm_async_operations_terminal_receipt_body_check",
+            "type": "c",
+            "definition": "CHECK ((octet_length(terminal_receipt_body) <= 1048576))"
+          }
+        ],
+        "indexes": [
+          {
+            "schemaname": "public",
+            "tablename": "llm_async_operations",
+            "indexname": "llm_async_operations_idempotency_key_key",
+            "indexdef": "CREATE UNIQUE INDEX llm_async_operations_idempotency_key_key ON public.llm_async_operations USING btree (idempotency_key)"
+          },
+          {
+            "schemaname": "public",
+            "tablename": "llm_async_operations",
+            "indexname": "llm_async_operations_pkey",
+            "indexdef": "CREATE UNIQUE INDEX llm_async_operations_pkey ON public.llm_async_operations USING btree (physical_call_id)"
+          },
+          {
+            "schemaname": "public",
+            "tablename": "llm_async_operations",
+            "indexname": "llm_async_operations_poll_idx",
+            "indexdef": "CREATE INDEX llm_async_operations_poll_idx ON public.llm_async_operations USING btree (remote_status, next_poll_at) WHERE (remote_status = ANY (ARRAY['submitting'::text, 'queued'::text, 'ingesting'::text, 'running'::text, 'validating'::text, 'repairing'::text]))"
+          }
+        ]
+      },
       "llm_budget_accounts": {
         "columns": [
           {
@@ -3247,6 +3496,318 @@
         ],
         "owner": "Services/Llm/Cache",
         "retention": "financial"
+      },
+      "llm_execution_targets": {
+        "owner": "AgentHub catalog projection",
+        "retention": "runtime",
+        "definition": "CREATE TABLE public.llm_execution_targets (\n    id uuid NOT NULL,\n    connection_id text NOT NULL,\n    remote_account_id uuid NOT NULL,\n    remote_kind text NOT NULL,\n    remote_provider text NOT NULL,\n    account_label text NOT NULL,\n    model_id text NOT NULL,\n    display_name text NOT NULL,\n    allowed_efforts jsonb DEFAULT '[]'::jsonb NOT NULL,\n    default_effort text,\n    capabilities jsonb DEFAULT '{}'::jsonb NOT NULL,\n    pricing jsonb,\n    quota_group text NOT NULL,\n    billing_mode text NOT NULL,\n    availability text NOT NULL,\n    cooldown_until timestamp with time zone,\n    catalog_revision bigint NOT NULL,\n    synced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    is_available_for_new_runs boolean DEFAULT true NOT NULL,\n    locally_enabled boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_execution_targets_availability_check CHECK ((availability = ANY (ARRAY['ready'::text, 'cooldown'::text, 'auth_expired'::text, 'disabled'::text, 'busy'::text]))),\n    CONSTRAINT llm_execution_targets_billing_mode_check CHECK ((billing_mode = ANY (ARRAY['subscription_quota'::text, 'metered_api'::text]))),\n    CONSTRAINT llm_execution_targets_catalog_revision_check CHECK ((catalog_revision >= 1)),\n    CONSTRAINT llm_execution_targets_connection_id_check CHECK ((length(connection_id) > 0)),\n    CONSTRAINT llm_execution_targets_model_id_check CHECK ((length(model_id) > 0)),\n    CONSTRAINT llm_execution_targets_remote_kind_check CHECK ((remote_kind = ANY (ARRAY['cli'::text, 'api'::text]))),\n    CONSTRAINT llm_execution_targets_remote_provider_check CHECK ((remote_provider = ANY (ARRAY['agy'::text, 'grok'::text, 'codex'::text, 'claude'::text, 'gemini'::text, 'openai'::text, 'openai_compatible'::text])))\n);",
+        "columns": [
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "id",
+            "ordinal_position": 1,
+            "data_type": "uuid",
+            "udt_name": "uuid",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "connection_id",
+            "ordinal_position": 2,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "remote_account_id",
+            "ordinal_position": 3,
+            "data_type": "uuid",
+            "udt_name": "uuid",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "remote_kind",
+            "ordinal_position": 4,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "remote_provider",
+            "ordinal_position": 5,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "account_label",
+            "ordinal_position": 6,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "model_id",
+            "ordinal_position": 7,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "display_name",
+            "ordinal_position": 8,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "allowed_efforts",
+            "ordinal_position": 9,
+            "data_type": "jsonb",
+            "udt_name": "jsonb",
+            "is_nullable": "NO",
+            "column_default": "'[]'::jsonb"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "default_effort",
+            "ordinal_position": 10,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "YES",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "capabilities",
+            "ordinal_position": 11,
+            "data_type": "jsonb",
+            "udt_name": "jsonb",
+            "is_nullable": "NO",
+            "column_default": "'{}'::jsonb"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "pricing",
+            "ordinal_position": 12,
+            "data_type": "jsonb",
+            "udt_name": "jsonb",
+            "is_nullable": "YES",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "quota_group",
+            "ordinal_position": 13,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "billing_mode",
+            "ordinal_position": 14,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "availability",
+            "ordinal_position": 15,
+            "data_type": "text",
+            "udt_name": "text",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "cooldown_until",
+            "ordinal_position": 16,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "YES",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "catalog_revision",
+            "ordinal_position": 17,
+            "data_type": "bigint",
+            "udt_name": "int8",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "synced_at",
+            "ordinal_position": 18,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "NO",
+            "column_default": "clock_timestamp()"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "is_available_for_new_runs",
+            "ordinal_position": 19,
+            "data_type": "boolean",
+            "udt_name": "bool",
+            "is_nullable": "NO",
+            "column_default": "true"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "locally_enabled",
+            "ordinal_position": 20,
+            "data_type": "boolean",
+            "udt_name": "bool",
+            "is_nullable": "NO",
+            "column_default": "true"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "created_at",
+            "ordinal_position": 21,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "NO",
+            "column_default": "clock_timestamp()"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "llm_execution_targets",
+            "column_name": "updated_at",
+            "ordinal_position": 22,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "NO",
+            "column_default": "clock_timestamp()"
+          }
+        ],
+        "constraints": [
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_availability_check",
+            "type": "c",
+            "definition": "CHECK ((availability = ANY (ARRAY['ready'::text, 'cooldown'::text, 'auth_expired'::text, 'disabled'::text, 'busy'::text])))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_billing_mode_check",
+            "type": "c",
+            "definition": "CHECK ((billing_mode = ANY (ARRAY['subscription_quota'::text, 'metered_api'::text])))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_catalog_revision_check",
+            "type": "c",
+            "definition": "CHECK ((catalog_revision >= 1))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_connection_id_check",
+            "type": "c",
+            "definition": "CHECK ((length(connection_id) > 0))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_connection_id_remote_account_id_model_key",
+            "type": "u",
+            "definition": "UNIQUE (connection_id, remote_account_id, model_id)"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_model_id_check",
+            "type": "c",
+            "definition": "CHECK ((length(model_id) > 0))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_pkey",
+            "type": "p",
+            "definition": "PRIMARY KEY (id)"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_remote_kind_check",
+            "type": "c",
+            "definition": "CHECK ((remote_kind = ANY (ARRAY['cli'::text, 'api'::text])))"
+          },
+          {
+            "schema": "public",
+            "table_name": "llm_execution_targets",
+            "name": "llm_execution_targets_remote_provider_check",
+            "type": "c",
+            "definition": "CHECK ((remote_provider = ANY (ARRAY['agy'::text, 'grok'::text, 'codex'::text, 'claude'::text, 'gemini'::text, 'openai'::text, 'openai_compatible'::text])))"
+          }
+        ],
+        "indexes": [
+          {
+            "schemaname": "public",
+            "tablename": "llm_execution_targets",
+            "indexname": "llm_execution_targets_connection_id_remote_account_id_model_key",
+            "indexdef": "CREATE UNIQUE INDEX llm_execution_targets_connection_id_remote_account_id_model_key ON public.llm_execution_targets USING btree (connection_id, remote_account_id, model_id)"
+          },
+          {
+            "schemaname": "public",
+            "tablename": "llm_execution_targets",
+            "indexname": "llm_execution_targets_pkey",
+            "indexdef": "CREATE UNIQUE INDEX llm_execution_targets_pkey ON public.llm_execution_targets USING btree (id)"
+          },
+          {
+            "schemaname": "public",
+            "tablename": "llm_execution_targets",
+            "indexname": "llm_execution_targets_selectable_idx",
+            "indexdef": "CREATE INDEX llm_execution_targets_selectable_idx ON public.llm_execution_targets USING btree (connection_id, is_available_for_new_runs, locally_enabled, remote_provider)"
+          }
+        ]
       },
       "llm_file_assets": {
         "columns": [
@@ -8085,6 +8646,202 @@
         ],
         "owner": "P3.8 canonical analysis / Repositories/Procurement/Ai",
         "retention": "business"
+      },
+      "prc_analysis_document_results": {
+        "owner": "Procurement extraction",
+        "retention": "business",
+        "definition": "CREATE TABLE public.prc_analysis_document_results (\n    analysis_run_id uuid NOT NULL,\n    recipe_hash bytea NOT NULL,\n    physical_call_id uuid NOT NULL,\n    remote_job_id uuid NOT NULL,\n    source_blob_sha256 bytea NOT NULL,\n    output_hash bytea NOT NULL,\n    canonical_payload jsonb NOT NULL,\n    canonical_payload_schema_version smallint NOT NULL,\n    validation_summary jsonb DEFAULT '{}'::jsonb NOT NULL,\n    coverage_verified boolean DEFAULT false NOT NULL,\n    completed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_analysis_document_result_canonical_payload_schema_ver_check CHECK ((canonical_payload_schema_version = 1)),\n    CONSTRAINT prc_analysis_document_results_output_hash_check CHECK ((octet_length(output_hash) = 32)),\n    CONSTRAINT prc_analysis_document_results_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32)),\n    CONSTRAINT prc_analysis_document_results_source_blob_sha256_check CHECK ((octet_length(source_blob_sha256) = 32))\n);",
+        "columns": [
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "analysis_run_id",
+            "ordinal_position": 1,
+            "data_type": "uuid",
+            "udt_name": "uuid",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "recipe_hash",
+            "ordinal_position": 2,
+            "data_type": "bytea",
+            "udt_name": "bytea",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "physical_call_id",
+            "ordinal_position": 3,
+            "data_type": "uuid",
+            "udt_name": "uuid",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "remote_job_id",
+            "ordinal_position": 4,
+            "data_type": "uuid",
+            "udt_name": "uuid",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "source_blob_sha256",
+            "ordinal_position": 5,
+            "data_type": "bytea",
+            "udt_name": "bytea",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "output_hash",
+            "ordinal_position": 6,
+            "data_type": "bytea",
+            "udt_name": "bytea",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "canonical_payload",
+            "ordinal_position": 7,
+            "data_type": "jsonb",
+            "udt_name": "jsonb",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "canonical_payload_schema_version",
+            "ordinal_position": 8,
+            "data_type": "smallint",
+            "udt_name": "int2",
+            "is_nullable": "NO",
+            "column_default": null
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "validation_summary",
+            "ordinal_position": 9,
+            "data_type": "jsonb",
+            "udt_name": "jsonb",
+            "is_nullable": "NO",
+            "column_default": "'{}'::jsonb"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "coverage_verified",
+            "ordinal_position": 10,
+            "data_type": "boolean",
+            "udt_name": "bool",
+            "is_nullable": "NO",
+            "column_default": "false"
+          },
+          {
+            "table_schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "column_name": "completed_at",
+            "ordinal_position": 11,
+            "data_type": "timestamp with time zone",
+            "udt_name": "timestamptz",
+            "is_nullable": "NO",
+            "column_default": "clock_timestamp()"
+          }
+        ],
+        "constraints": [
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_result_canonical_payload_schema_ver_check",
+            "type": "c",
+            "definition": "CHECK ((canonical_payload_schema_version = 1))"
+          },
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_results_analysis_run_id_fkey",
+            "type": "f",
+            "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id) ON DELETE RESTRICT"
+          },
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_results_analysis_run_id_recipe_hash_fkey",
+            "type": "f",
+            "definition": "FOREIGN KEY (analysis_run_id, recipe_hash) REFERENCES prc_analysis_runs(id, recipe_hash)"
+          },
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_results_output_hash_check",
+            "type": "c",
+            "definition": "CHECK ((octet_length(output_hash) = 32))"
+          },
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_results_physical_call_id_fkey",
+            "type": "f",
+            "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE RESTRICT"
+          },
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_results_physical_call_id_key",
+            "type": "u",
+            "definition": "UNIQUE (physical_call_id)"
+          },
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_results_pkey",
+            "type": "p",
+            "definition": "PRIMARY KEY (analysis_run_id)"
+          },
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_results_recipe_hash_check",
+            "type": "c",
+            "definition": "CHECK ((octet_length(recipe_hash) = 32))"
+          },
+          {
+            "schema": "public",
+            "table_name": "prc_analysis_document_results",
+            "name": "prc_analysis_document_results_source_blob_sha256_check",
+            "type": "c",
+            "definition": "CHECK ((octet_length(source_blob_sha256) = 32))"
+          }
+        ],
+        "indexes": [
+          {
+            "schemaname": "public",
+            "tablename": "prc_analysis_document_results",
+            "indexname": "prc_analysis_document_results_physical_call_id_key",
+            "indexdef": "CREATE UNIQUE INDEX prc_analysis_document_results_physical_call_id_key ON public.prc_analysis_document_results USING btree (physical_call_id)"
+          },
+          {
+            "schemaname": "public",
+            "tablename": "prc_analysis_document_results",
+            "indexname": "prc_analysis_document_results_pkey",
+            "indexdef": "CREATE UNIQUE INDEX prc_analysis_document_results_pkey ON public.prc_analysis_document_results USING btree (analysis_run_id)"
+          }
+        ]
       },
       "prc_analysis_llm_requests": {
         "columns": [
@@ -21188,11 +21945,11 @@
             "type": "f"
           },
           {
-            "definition": "CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_window_id IS NOT NULL)) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))",
-            "name": "prc_process_work_owner_check",
             "schema": "public",
             "table_name": "prc_process_work",
-            "type": "c"
+            "name": "prc_process_work_owner_check",
+            "type": "c",
+            "definition": "CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))"
           },
           {
             "definition": "PRIMARY KEY (id)",
@@ -21293,7 +22050,7 @@
             "type": "u"
           }
         ],
-        "definition": "CREATE TABLE public.prc_process_work (\n    id uuid NOT NULL,\n    stage text NOT NULL,\n    work_key bytea NOT NULL,\n    work_identity jsonb NOT NULL,\n    work_identity_schema_version smallint NOT NULL,\n    intent_id uuid,\n    input_revision bigint NOT NULL,\n    input_hash bytea NOT NULL,\n    input_payload jsonb NOT NULL,\n    input_schema_version smallint NOT NULL,\n    state text NOT NULL,\n    reason_code text,\n    due_at timestamp with time zone,\n    provider_recovery_due_at timestamp with time zone,\n    priority smallint DEFAULT 100 NOT NULL,\n    platform_id bigint,\n    cohort_key text NOT NULL,\n    origin_run_id uuid,\n    crawl_block_id uuid,\n    procurement_id bigint,\n    document_id bigint,\n    document_version_id bigint,\n    analysis_window_id uuid,\n    analysis_run_id uuid,\n    generation bigint DEFAULT 0 NOT NULL,\n    owner_token uuid,\n    lease_until timestamp with time zone,\n    heartbeat_at timestamp with time zone,\n    dispatch_generation bigint DEFAULT 0 NOT NULL,\n    dispatch_claim_until timestamp with time zone,\n    checkpoint jsonb,\n    checkpoint_schema_version smallint,\n    checkpoint_seq bigint DEFAULT 0 NOT NULL,\n    execution_attempts bigint DEFAULT 0 NOT NULL,\n    transport_attempts bigint DEFAULT 0 NOT NULL,\n    semantic_reasks bigint DEFAULT 0 NOT NULL,\n    item_failures integer DEFAULT 0 NOT NULL,\n    infrastructure_interruptions bigint DEFAULT 0 NOT NULL,\n    transition_seq bigint DEFAULT 0 NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    CONSTRAINT prc_process_work_admitted_claim_check CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_check CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_version_check CHECK ((checkpoint_schema_version > 0)),\n    CONSTRAINT prc_process_work_checkpoint_seq_check CHECK ((checkpoint_seq >= 0)),\n    CONSTRAINT prc_process_work_deferred_due_check CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_dispatch_generation_check CHECK ((dispatch_generation >= 0)),\n    CONSTRAINT prc_process_work_due_state_check CHECK (((due_at IS NULL) OR (state = 'deferred'::text))),\n    CONSTRAINT prc_process_work_execution_attempts_check CHECK ((execution_attempts >= 0)),\n    CONSTRAINT prc_process_work_generation_check CHECK ((generation >= 0)),\n    CONSTRAINT prc_process_work_infrastructure_interruptions_check CHECK ((infrastructure_interruptions >= 0)),\n    CONSTRAINT prc_process_work_input_hash_check CHECK ((octet_length(input_hash) = 32)),\n    CONSTRAINT prc_process_work_input_revision_check CHECK ((input_revision >= 1)),\n    CONSTRAINT prc_process_work_input_schema_version_check CHECK ((input_schema_version > 0)),\n    CONSTRAINT prc_process_work_item_failures_check CHECK (((item_failures >= 0) AND (item_failures <= 3))),\n    CONSTRAINT prc_process_work_owner_check CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_window_id IS NOT NULL)) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL)))),\n    CONSTRAINT prc_process_work_provider_recovery_due_check CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_reason_check CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL))),\n    CONSTRAINT prc_process_work_running_lease_check CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL)))),\n    CONSTRAINT prc_process_work_semantic_reasks_check CHECK ((semantic_reasks >= 0)),\n    CONSTRAINT prc_process_work_stage_check CHECK ((stage = ANY (ARRAY['listing'::text, 'detail'::text, 'status_refresh'::text, 'download'::text, 'prepare'::text, 'screening'::text, 'extraction'::text, 'publication'::text]))),\n    CONSTRAINT prc_process_work_state_check CHECK ((state = ANY (ARRAY['ready'::text, 'admitted'::text, 'running'::text, 'deferred'::text, 'blocked'::text, 'succeeded'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text]))),\n    CONSTRAINT prc_process_work_transition_seq_check CHECK ((transition_seq >= 0)),\n    CONSTRAINT prc_process_work_transport_attempts_check CHECK ((transport_attempts >= 0)),\n    CONSTRAINT prc_process_work_work_identity_schema_version_check CHECK ((work_identity_schema_version > 0)),\n    CONSTRAINT prc_process_work_work_key_check CHECK ((octet_length(work_key) = 32))\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.01', autovacuum_vacuum_threshold='500', autovacuum_analyze_scale_factor='0.02', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2');",
+        "definition": "CREATE TABLE public.prc_process_work (\n    id uuid NOT NULL,\n    stage text NOT NULL,\n    work_key bytea NOT NULL,\n    work_identity jsonb NOT NULL,\n    work_identity_schema_version smallint NOT NULL,\n    intent_id uuid,\n    input_revision bigint NOT NULL,\n    input_hash bytea NOT NULL,\n    input_payload jsonb NOT NULL,\n    input_schema_version smallint NOT NULL,\n    state text NOT NULL,\n    reason_code text,\n    due_at timestamp with time zone,\n    provider_recovery_due_at timestamp with time zone,\n    priority smallint DEFAULT 100 NOT NULL,\n    platform_id bigint,\n    cohort_key text NOT NULL,\n    origin_run_id uuid,\n    crawl_block_id uuid,\n    procurement_id bigint,\n    document_id bigint,\n    document_version_id bigint,\n    analysis_window_id uuid,\n    analysis_run_id uuid,\n    generation bigint DEFAULT 0 NOT NULL,\n    owner_token uuid,\n    lease_until timestamp with time zone,\n    heartbeat_at timestamp with time zone,\n    dispatch_generation bigint DEFAULT 0 NOT NULL,\n    dispatch_claim_until timestamp with time zone,\n    checkpoint jsonb,\n    checkpoint_schema_version smallint,\n    checkpoint_seq bigint DEFAULT 0 NOT NULL,\n    execution_attempts bigint DEFAULT 0 NOT NULL,\n    transport_attempts bigint DEFAULT 0 NOT NULL,\n    semantic_reasks bigint DEFAULT 0 NOT NULL,\n    item_failures integer DEFAULT 0 NOT NULL,\n    infrastructure_interruptions bigint DEFAULT 0 NOT NULL,\n    transition_seq bigint DEFAULT 0 NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    CONSTRAINT prc_process_work_admitted_claim_check CHECK (((state = 'admitted'::text) = (dispatch_claim_until IS NOT NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_check CHECK (((checkpoint IS NULL) = (checkpoint_schema_version IS NULL))),\n    CONSTRAINT prc_process_work_checkpoint_schema_version_check CHECK ((checkpoint_schema_version > 0)),\n    CONSTRAINT prc_process_work_checkpoint_seq_check CHECK ((checkpoint_seq >= 0)),\n    CONSTRAINT prc_process_work_deferred_due_check CHECK (((state <> 'deferred'::text) OR (due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_dispatch_generation_check CHECK ((dispatch_generation >= 0)),\n    CONSTRAINT prc_process_work_due_state_check CHECK (((due_at IS NULL) OR (state = 'deferred'::text))),\n    CONSTRAINT prc_process_work_execution_attempts_check CHECK ((execution_attempts >= 0)),\n    CONSTRAINT prc_process_work_generation_check CHECK ((generation >= 0)),\n    CONSTRAINT prc_process_work_infrastructure_interruptions_check CHECK ((infrastructure_interruptions >= 0)),\n    CONSTRAINT prc_process_work_input_hash_check CHECK ((octet_length(input_hash) = 32)),\n    CONSTRAINT prc_process_work_input_revision_check CHECK ((input_revision >= 1)),\n    CONSTRAINT prc_process_work_input_schema_version_check CHECK ((input_schema_version > 0)),\n    CONSTRAINT prc_process_work_item_failures_check CHECK (((item_failures >= 0) AND (item_failures <= 3))),\n    CONSTRAINT prc_process_work_owner_check CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL)))),\n    CONSTRAINT prc_process_work_provider_recovery_due_check CHECK ((((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text)) = (provider_recovery_due_at IS NOT NULL))),\n    CONSTRAINT prc_process_work_reason_check CHECK (((state <> ALL (ARRAY['deferred'::text, 'blocked'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text])) OR (reason_code IS NOT NULL))),\n    CONSTRAINT prc_process_work_running_lease_check CHECK ((((state = 'running'::text) AND (owner_token IS NOT NULL) AND (lease_until IS NOT NULL)) OR ((state <> 'running'::text) AND (owner_token IS NULL) AND (lease_until IS NULL)))),\n    CONSTRAINT prc_process_work_semantic_reasks_check CHECK ((semantic_reasks >= 0)),\n    CONSTRAINT prc_process_work_stage_check CHECK ((stage = ANY (ARRAY['listing'::text, 'detail'::text, 'status_refresh'::text, 'download'::text, 'prepare'::text, 'screening'::text, 'extraction'::text, 'publication'::text]))),\n    CONSTRAINT prc_process_work_state_check CHECK ((state = ANY (ARRAY['ready'::text, 'admitted'::text, 'running'::text, 'deferred'::text, 'blocked'::text, 'succeeded'::text, 'failed_item'::text, 'cancelled'::text, 'superseded'::text]))),\n    CONSTRAINT prc_process_work_transition_seq_check CHECK ((transition_seq >= 0)),\n    CONSTRAINT prc_process_work_transport_attempts_check CHECK ((transport_attempts >= 0)),\n    CONSTRAINT prc_process_work_work_identity_schema_version_check CHECK ((work_identity_schema_version > 0)),\n    CONSTRAINT prc_process_work_work_key_check CHECK ((octet_length(work_key) = 32))\n)\nWITH (fillfactor='75', autovacuum_vacuum_scale_factor='0.01', autovacuum_vacuum_threshold='500', autovacuum_analyze_scale_factor='0.02', autovacuum_vacuum_cost_limit='2000', autovacuum_vacuum_cost_delay='2');",
         "indexes": [
           {
             "indexdef": "CREATE INDEX prc_process_work_analysis_run_idx ON public.prc_process_work USING btree (analysis_run_id) WHERE (analysis_run_id IS NOT NULL)",
@@ -34039,7 +34796,7 @@
         "prc_analysis_runs",
         "prc_analysis_windows"
       ],
-      "fence": "document/version/run/window links, heads, recipe, analysis generation"
+      "fence": "document/version/run/window links, heads, recipe, analysis generation; attached document dialogue owns work by analysis_run_id and locks document, version and run"
     },
     "publication": {
       "column": "analysis_run_id",
@@ -35023,7 +35780,7 @@
         "CONSTRAINT prc_process_work_due_state_check CHECK (due_at IS NULL OR state = 'deferred')",
         "CONSTRAINT prc_process_work_provider_recovery_due_check CHECK ((state = 'blocked' AND reason_code = 'provider_result_unknown') = (provider_recovery_due_at IS NOT NULL))",
         "CONSTRAINT prc_process_work_reason_check CHECK (state NOT IN ('deferred','blocked','failed_item','cancelled','superseded') OR reason_code IS NOT NULL)",
-        "CONSTRAINT prc_process_work_owner_check CHECK (\n       (stage = 'listing'        AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND crawl_block_id IS NOT NULL)\n    OR (stage IN ('detail','status_refresh') AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND procurement_id IS NOT NULL)\n    OR (stage = 'download'       AND num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1 AND document_id IS NOT NULL)\n    \n  )",
+        "CONSTRAINT prc_process_work_owner_check CHECK ((((stage = 'listing'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (crawl_block_id IS NOT NULL)) OR ((stage = ANY (ARRAY['detail'::text, 'status_refresh'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (procurement_id IS NOT NULL)) OR ((stage = ANY (ARRAY['prepare'::text, 'screening'::text])) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_version_id IS NOT NULL)) OR ((stage = 'extraction'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND ((analysis_window_id IS NOT NULL) OR (analysis_run_id IS NOT NULL))) OR ((stage = 'publication'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (analysis_run_id IS NOT NULL)) OR ((stage = 'download'::text) AND (num_nonnulls(crawl_block_id, procurement_id, document_id, document_version_id, analysis_window_id, analysis_run_id) = 1) AND (document_id IS NOT NULL))))",
         "CHECK (work_identity_schema_version > 0)",
         "CHECK (input_schema_version > 0)",
         "CHECK (checkpoint_schema_version > 0)",

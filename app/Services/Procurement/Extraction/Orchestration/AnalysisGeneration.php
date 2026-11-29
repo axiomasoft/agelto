@@ -38,6 +38,7 @@ use App\Services\Llm\Execution\StructuredCallExecutor;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\ProviderSchemaCompiler;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
+use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
@@ -55,6 +56,7 @@ final readonly class AnalysisGeneration
         private SourceCatalogRepository $targets,
         private AnalysisRepresentation $representation,
         private FinancialReservationRepository $finance,
+        private AgentHubAsyncGeneration $agentHub,
     ) {}
 
     /** @param StructuredTask<ExtractionOutput|PageExtractionOutput> $task */
@@ -121,7 +123,9 @@ final readonly class AnalysisGeneration
         array $fields,
     ): VerifiedReceipt {
         $lease = $context->lease();
-        $receipt = $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease);
+        $agentHub = $run->recipe->llm->provider === 'agenthub';
+        $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash)
+            : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease);
         if ($receipt !== null) {
             return $receipt;
         }
@@ -165,6 +169,9 @@ final readonly class AnalysisGeneration
             generation: $generation,
         );
         $wire = $this->executor->compileGeneration(plan: $plan, origin: $connection->origin);
+        if ($agentHub) {
+            $this->agentHub->submit($run, $context, $wire);
+        }
         $target = $this->targets->targetForCall(
             platformId: null,
             providerKey: $plan->context->provider,

@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
+use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -30,6 +34,11 @@ final class ExtractionStageCodec implements StagePayloadCodec
 
     public function encodeCheckpoint(StageCheckpoint $checkpoint): VersionedPayload
     {
+        if ($checkpoint instanceof AttachedDocumentUpload) {
+            return new VersionedPayload(CanonicalJson::encode([
+                'file_id' => $checkpoint->fileId->value, 'source_hash' => $checkpoint->sourceHash->hex,
+            ]), 2);
+        }
         if (! $checkpoint instanceof ExtractionProgress) {
             throw new \InvalidArgumentException('Unexpected extraction checkpoint.');
         }
@@ -40,6 +49,12 @@ final class ExtractionStageCodec implements StagePayloadCodec
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
     {
+        if ($payload->schemaVersion === 2 && $payload->json !== null) {
+            $r = PayloadReader::json($payload->json);
+            $r->keys(['file_id', 'source_hash']);
+
+            return new AttachedDocumentUpload(new ProcessUuid($r->string('file_id')), new ContentHash($r->string('source_hash')));
+        }
         if ($payload->schemaVersion !== 1 || $payload->json === null) {
             throw new \InvalidArgumentException('Unsupported extraction progress codec.');
         }
@@ -71,6 +86,12 @@ final class ExtractionStageCodec implements StagePayloadCodec
 
     public function encodeResult(ValidatedStageResult $result): VersionedPayload
     {
+        if ($result instanceof DocumentExtractionCompleted) {
+            return new VersionedPayload(CanonicalJson::encode([
+                'physical_call_id' => $result->physicalCallId->value, 'remote_job_id' => $result->remoteJobId->value,
+                'source_hash' => $result->sourceHash->hex, 'output_hash' => $result->outputHash->hex, 'canonical_json' => $result->canonicalJson,
+            ]), 2);
+        }
         if (! $result instanceof ExtractionCompleted) {
             throw new \InvalidArgumentException('Unexpected extraction result.');
         }
@@ -80,6 +101,13 @@ final class ExtractionStageCodec implements StagePayloadCodec
 
     public function decodeResult(VersionedPayload $payload): ValidatedStageResult
     {
+        if ($payload->schemaVersion === 2 && $payload->json !== null) {
+            $r = PayloadReader::json($payload->json);
+            $r->keys(['physical_call_id', 'remote_job_id', 'source_hash', 'output_hash', 'canonical_json']);
+
+            return new DocumentExtractionCompleted(new ProcessUuid($r->string('physical_call_id')), new ProcessUuid($r->string('remote_job_id')),
+                new ContentHash($r->string('source_hash')), new ContentHash($r->string('output_hash')), $r->string('canonical_json'));
+        }
         if ($payload->schemaVersion !== 1 || $payload->json === null) {
             throw new \InvalidArgumentException('Unsupported extraction result codec.');
         }

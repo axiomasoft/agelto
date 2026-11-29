@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Process\Infrastructure;
 use App\Dto\Procurement\Process\Authority\FairnessCursor;
 use App\Dto\Procurement\Process\Execution\WorkWake;
 use App\Dto\Procurement\Process\Inputs\DetailInput;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ListingInput;
@@ -69,6 +70,7 @@ final class ProcessPayloadCodec
             $input instanceof DownloadInput => ['stage' => StageCode::Download->value, 'document_id' => $input->documentId, 'acquisition_intent_id' => $input->acquisitionIntentId->value, 'expected_document_head_generation' => $input->expectedDocumentHeadGeneration, 'access_policy_hash' => $input->accessPolicyHash->hex],
             $input instanceof PrepareInput => ['stage' => StageCode::Prepare->value, 'document_version_id' => $input->documentVersionId, 'preparation_recipe_hash' => $input->preparationRecipeHash->hex],
             $input instanceof ScreeningInput => ['stage' => StageCode::Screening->value, 'document_version_id' => $input->documentVersionId, 'representation_hash' => $input->representationHash->hex, 'screening_recipe_hash' => $input->screeningRecipeHash->hex],
+            $input instanceof DocumentExtractionInput => ['stage' => StageCode::Extraction->value, 'analysis_run_id' => $input->analysisRunId->value, 'recipe_hash' => $input->recipeHash->hex],
             $input instanceof ExtractionWindowInput => ['stage' => StageCode::Extraction->value, 'analysis_run_id' => $input->analysisRunId->value, 'window_key' => $input->windowKey, 'recipe_hash' => $input->recipeHash->hex],
             $input instanceof PublicationInput => ['stage' => StageCode::Publication->value, 'analysis_run_id' => $input->analysisRunId->value, 'recipe_hash' => $input->recipeHash->hex, 'result_generation' => $input->resultGeneration],
             default => throw new \InvalidArgumentException('Unknown WorkInput variant.'),
@@ -86,7 +88,7 @@ final class ProcessPayloadCodec
             StageCode::Download => ['stage', 'document_id', 'acquisition_intent_id', 'expected_document_head_generation', 'access_policy_hash'],
             StageCode::Prepare => ['stage', 'document_version_id', 'preparation_recipe_hash'],
             StageCode::Screening => ['stage', 'document_version_id', 'representation_hash', 'screening_recipe_hash'],
-            StageCode::Extraction => ['stage', 'analysis_run_id', 'window_key', 'recipe_hash'],
+            StageCode::Extraction => ['stage', 'analysis_run_id', 'recipe_hash', ...(property_exists($reader->object, 'window_key') ? ['window_key'] : [])],
             StageCode::Publication => ['stage', 'analysis_run_id', 'recipe_hash', 'result_generation'],
         });
 
@@ -97,7 +99,9 @@ final class ProcessPayloadCodec
             StageCode::Download => new DownloadInput($reader->integer('document_id'), $this->uuid($reader, 'acquisition_intent_id'), $reader->integer('expected_document_head_generation'), $this->hash($reader, 'access_policy_hash')),
             StageCode::Prepare => new PrepareInput($reader->integer('document_version_id'), $this->hash($reader, 'preparation_recipe_hash')),
             StageCode::Screening => new ScreeningInput($reader->integer('document_version_id'), $this->hash($reader, 'representation_hash'), $this->hash($reader, 'screening_recipe_hash')),
-            StageCode::Extraction => new ExtractionWindowInput($this->uuid($reader, 'analysis_run_id'), $reader->string('window_key'), $this->hash($reader, 'recipe_hash')),
+            StageCode::Extraction => ! property_exists($reader->object, 'window_key')
+                ? new DocumentExtractionInput($this->uuid($reader, 'analysis_run_id'), $this->hash($reader, 'recipe_hash'))
+                : new ExtractionWindowInput($this->uuid($reader, 'analysis_run_id'), $reader->string('window_key'), $this->hash($reader, 'recipe_hash')),
             StageCode::Publication => new PublicationInput($this->uuid($reader, 'analysis_run_id'), $this->hash($reader, 'recipe_hash'), $reader->integer('result_generation')),
         };
     }

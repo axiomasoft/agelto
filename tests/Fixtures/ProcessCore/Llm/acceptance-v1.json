@@ -227,7 +227,7 @@
         },
         {
             "path": "app/Repositories/Procurement/Ai/PublicationRepository.php",
-            "sha256": "56cc69aa84e930eece7a5b711a2d3c1e146a8a903f0b8177547ee82b9a78ef9d"
+            "sha256": "3f007afd8d26ef21380baee9bf4b4402e1508fe312b988e6dd98898b7a200708"
         },
         {
             "path": "app/Services/Llm/Execution/ReceiptStore.php",
@@ -248,7 +248,7 @@
         },
         {
             "path": "app/Services/Llm/Schema/CanonicalJson.php",
-            "sha256": "174ac2622be87eb69702fa0417e69475269af50e053ccc3d8b5389f3e0046c4e"
+            "sha256": "2cc09375be689807c41b9c6fe3e1422de13d0ddffba171a1ebbf565bd36b995c"
         },
         {
             "path": "app/Services/Llm/Schema/CanonicalSchemaValidator.php",
@@ -294,26 +294,26 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisCallCoordinator.php",
-            "sha256": "528ffa2f4cd6717cfa9e943bdbf0b63dc5cb23c6c651b1075660e55a77e97092"
+            "sha256": "e1a510c0d62894cc25b0d4cfae53eda71cf6cae211ccf94045989baecd3fb34f"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "7a2ab0953dcf61c965ee59abfb792a64d6dc3ba69c5513cc8730b2c9cb23b492",
+            "sha256": "fca4ab2650b4a448b74bd6a84a1c54de76a94a212d5d4efe935c8e0e962e84c9",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
             "path": "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
-            "sha256": "f776f2797d94095fc8707419c5ea7f6dbeb3c8d63a042bbdd415bc532f5f07bb",
+            "sha256": "cb074758f76fd43d3bcb7db6480d8378ae10f0caee4d4ba31891a5f283f2e721",
             "original_sha256": "361f7df5c02a4b1fc1744cb79f9af69cd29f4ee75c29e479873b983a66f3a654",
             "before_proxyma_runtime_removal_sha256": "1233bacea91e216fd189cd31a3b37cb818acd962a17a109971d02b256de150af"
         },
         {
             "path": "app/Services/Procurement/Extraction/Pipeline/ChunkCommitter.php",
-            "sha256": "3c9811d101bc2566d44640446cb73f9694926dc62d11c56587c1953941c0a5da"
+            "sha256": "0f45d946b7c5acf40bf4ec1ca04a67d65398504fcc1d7fd0523a963b46a32bc8"
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/ExtractionHandler.php",
-            "sha256": "d2ca4fa3f5d138ea55034da38c52963e769ff751afc4e021d04c3b50b547e811",
+            "sha256": "927c2d9462279b69d6f5d16e14a3a2467afc9f38ef3576b9d6ef2687808ede20",
             "original_sha256": "be4478b13121bf76b3795f3a7da75c392eb0ec7e811e18003afe6f1d7f8136ee"
         },
         {

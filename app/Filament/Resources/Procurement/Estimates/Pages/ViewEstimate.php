@@ -7,9 +7,11 @@ namespace App\Filament\Resources\Procurement\Estimates\Pages;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Exceptions\Llm\OperationDenied;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Estimates\SelectPrimaryAction;
 use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Models\Llm\ExecutionTarget;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
@@ -19,7 +21,10 @@ use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 
@@ -49,17 +54,30 @@ class ViewEstimate extends ViewRecord
             Action::make('launchCandidate')->label('Прогнать другой моделью / агентом')
                 ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create) ?? false)
                 ->visible($estimate->analysis_run_id !== null)
-                ->schema([Select::make('profile')->label('Профиль')->required()->options(fn (): array => app(AnalysisProviderConnections::class)->profileOptions()),
-                    Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value)])
+                ->schema($this->candidateFields())
                 ->action(function (array $data) use ($estimate): void {
                     $actor = auth()->id();
-                    if (! is_string($data['command'] ?? null) || ! is_string($data['profile'] ?? null)) {
-                        throw ValidationException::withMessages(['profile' => 'Выберите профиль анализа.']);
+                    $agentHub = ($data['source'] ?? 'local') === 'agenthub';
+                    $field = $agentHub ? 'target' : 'profile';
+                    if (! is_string($data['command'] ?? null) || ! is_string($data[$field] ?? null)) {
+                        throw ValidationException::withMessages([$field => 'Выберите цель анализа.']);
+                    }
+                    $rawMode = $data['mode'] ?? null;
+                    $effort = $agentHub ? ($data['effort'] ?? null) : null;
+                    $mode = $agentHub
+                        ? (is_string($rawMode) ? AnalysisInputMode::tryFrom($rawMode) : null)
+                        : AnalysisInputMode::WindowedStructured;
+                    if ($mode === null) {
+                        throw ValidationException::withMessages(['mode' => 'Выберите режим анализа.']);
+                    }
+                    if ($effort !== null && ! is_string($effort)) {
+                        throw ValidationException::withMessages(['effort' => 'Выберите допустимое усилие.']);
                     }
                     try {
                         app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand($data['command'], $estimate->document_version_id,
-                            $estimate->analysis_run_id, AnalysisInputMode::WindowedStructured, $data['profile'], actorId: is_int($actor) ? $actor : null));
-                    } catch (\InvalidArgumentException $error) {
+                            $estimate->analysis_run_id, $mode, $data[$field], $effort,
+                            actorId: is_int($actor) ? $actor : null));
+                    } catch (\InvalidArgumentException|OperationDenied $error) {
                         Notification::make()->title($error->getMessage())->warning()->send();
 
                         return;
@@ -68,6 +86,60 @@ class ViewEstimate extends ViewRecord
                     $this->redirect(EstimateResource::getUrl('view', ['record' => $estimate]));
                 }),
             SelectPrimaryAction::make($estimate, $this->selectionRevision, $this->selectionToken, $estimate->analysis_run_id),
+        ];
+    }
+
+    /** @return list<Select|Hidden> */
+    private function candidateFields(): array
+    {
+        $hub = fn (Get $get): bool => $get('source') === 'agenthub';
+        $efforts = static function (Get $get): array {
+            $target = $get('target');
+
+            return is_string($target) && Str::isUuid($target)
+                ? (ExecutionTarget::query()->selectable()->find($target)->allowed_efforts ?? []) : [];
+        };
+
+        return [
+            Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),
+            Select::make('source')->label('Источник')->default('local')->required()->live()
+                ->options(fn (): array => ['local' => 'Локальный ENV-профиль',
+                    ...(config('llm.agenthub.enabled') === true ? ['agenthub' => 'AgentHub'] : [])]),
+            Select::make('profile')->label('Профиль')->visible(fn (Get $get): bool => ! $hub($get))
+                ->required(fn (Get $get): bool => ! $hub($get))
+                ->options(fn (): array => app(AnalysisProviderConnections::class)->profileOptions()),
+            Select::make('account')->label('Учётка')->visible($hub)->required($hub)->live()
+                ->options(fn (): array => ExecutionTarget::query()->selectable()->where('billing_mode', 'subscription_quota')
+                    ->select('connection_id', 'remote_account_id', 'account_label', 'remote_provider')->distinct()
+                    ->orderBy('account_label')->get()->mapWithKeys(fn (ExecutionTarget $target): array => [
+                        $target->connection_id.'|'.$target->remote_account_id => $target->account_label.' / '.$target->remote_provider.' ('.$target->connection_id.')',
+                    ])->all())
+                ->afterStateUpdated(function (Set $set): void {
+                    $set('target', null);
+                    $set('effort', null);
+                }),
+            Select::make('target')->label('Модель')->visible($hub)->required($hub)->live()
+                ->options(function (Get $get): array {
+                    $selection = $get('account');
+                    if (! is_string($selection)) {
+                        return [];
+                    }
+                    [$connection, $account] = array_pad(explode('|', $selection, 2), 2, '');
+                    if (! Str::isUuid($account)) {
+                        return [];
+                    }
+
+                    return ExecutionTarget::query()->selectable()->where('billing_mode', 'subscription_quota')
+                        ->where('connection_id', $connection)->where('remote_account_id', $account)->orderBy('display_name')->pluck('display_name', 'id')->all();
+                })
+                ->afterStateUpdated(fn (Set $set) => $set('effort', null)),
+            Select::make('effort')->label('Effort')->visible(fn (Get $get): bool => $hub($get) && $efforts($get) !== [])
+                ->placeholder('По умолчанию для модели')
+                ->options(fn (Get $get): array => array_combine($efforts($get), $efforts($get))),
+            Select::make('mode')->label('Режим')->visible($hub)->required($hub)
+                ->default(AnalysisInputMode::AttachedDocumentDialogue->value)
+                ->options([AnalysisInputMode::AttachedDocumentDialogue->value => 'Диалог с исходным документом',
+                    AnalysisInputMode::WindowedStructured->value => 'Оконный разбор']),
         ];
     }
 }

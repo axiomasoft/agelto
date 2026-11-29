@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Execution;
 
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
+use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 
@@ -14,7 +16,7 @@ use App\Enums\Procurement\Process\Core\SubjectKind;
  */
 final class SchemaSupportedStages
 {
-    /** @var array<string, array{column: string, subject: SubjectKind}> */
+    /** @var array<string, array{column: string, subject: SubjectKind, alternate_subject?: SubjectKind}> */
     private const array OWNERS = [
         'listing' => ['column' => 'crawl_block_id', 'subject' => SubjectKind::CrawlBlock],
         'detail' => ['column' => 'procurement_id', 'subject' => SubjectKind::Procurement],
@@ -22,7 +24,7 @@ final class SchemaSupportedStages
         'download' => ['column' => 'document_id', 'subject' => SubjectKind::Document],
         'prepare' => ['column' => 'document_version_id', 'subject' => SubjectKind::DocumentVersion],
         'screening' => ['column' => 'document_version_id', 'subject' => SubjectKind::DocumentVersion],
-        'extraction' => ['column' => 'analysis_window_id', 'subject' => SubjectKind::AnalysisWindow],
+        'extraction' => ['column' => 'analysis_window_id', 'subject' => SubjectKind::AnalysisWindow, 'alternate_subject' => SubjectKind::AnalysisRun],
         'publication' => ['column' => 'analysis_run_id', 'subject' => SubjectKind::AnalysisRun],
     ];
 
@@ -49,17 +51,25 @@ final class SchemaSupportedStages
         self::supports($stage) ?: throw new \InvalidArgumentException('Stage is not schema-supported: '.$stage->value);
     }
 
-    public static function ownerColumn(StageCode $stage): string
+    public static function ownerColumn(StageCode $stage, ?WorkInput $input = null): string
     {
-        return self::owner($stage)['column'];
+        return $input instanceof DocumentExtractionInput ? 'analysis_run_id' : self::owner($stage)['column'];
     }
 
-    public static function subject(StageCode $stage): SubjectKind
+    public static function subject(StageCode $stage, ?WorkInput $input = null): SubjectKind
     {
-        return self::owner($stage)['subject'];
+        return $input instanceof DocumentExtractionInput ? SubjectKind::AnalysisRun : self::owner($stage)['subject'];
     }
 
-    /** @return array{column: string, subject: SubjectKind} */
+    public static function ensureOwner(StageCode $stage, SubjectKind $kind): void
+    {
+        $owner = self::owner($stage);
+        if ($kind !== $owner['subject'] && $kind !== ($owner['alternate_subject'] ?? null)) {
+            throw new \InvalidArgumentException('Intent subject does not belong to the stage owner table.');
+        }
+    }
+
+    /** @return array{column: string, subject: SubjectKind, alternate_subject?: SubjectKind} */
     private static function owner(StageCode $stage): array
     {
         return self::OWNERS[$stage->value];

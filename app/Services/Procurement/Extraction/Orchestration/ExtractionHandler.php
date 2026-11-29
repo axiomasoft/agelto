@@ -11,6 +11,7 @@ use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
@@ -23,6 +24,7 @@ use App\Enums\Llm\StructuredDisposition;
 use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Llm\OperationDenied;
+use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Services\Llm\Execution\StructuredCallExecutor;
@@ -39,10 +41,14 @@ final readonly class ExtractionHandler implements StageHandler
 {
     public function __construct(private AnalysisRepository $analyses, private AnalysisGeneration $generation,
         private StructuredTaskValidator $validator, private ValidatedOutputStore $outputs,
-        private StructuredCallExecutor $executor, private AnalysisAssetRecovery $assetRecovery, private AnalysisSendPolicy $sendPolicy) {}
+        private StructuredCallExecutor $executor, private AnalysisAssetRecovery $assetRecovery, private AnalysisSendPolicy $sendPolicy,
+        private AttachedDocumentExtractionHandler $attached) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
+        if ($input instanceof DocumentExtractionInput) {
+            return $this->attached->execute($input, $execution);
+        }
         if (! $input instanceof ExtractionWindowInput) {
             throw new \InvalidArgumentException('Extraction window input required.');
         }
@@ -75,6 +81,8 @@ final readonly class ExtractionHandler implements StageHandler
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['next_declared_provider_operation']));
             }
             $receipt = $this->generation->receipt($window, $range, $ordinal, $task, $execution);
+        } catch (AgentHubPending $pending) {
+            return $pending->outcome;
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {

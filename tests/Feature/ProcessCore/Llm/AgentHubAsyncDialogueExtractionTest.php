@@ -1,0 +1,800 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Actions\Procurement\Process\CancelWork;
+use App\Dto\Llm\Schema\CanonicalSchema;
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
+use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
+use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
+use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
+use App\Dto\Procurement\Process\Execution\ExecutionLease;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
+use App\Dto\Procurement\Process\Inputs\PublicationInput;
+use App\Dto\Procurement\Process\Outcomes\StageBlocked;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
+use App\Dto\Procurement\Process\Outcomes\StageOutcome;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Estimate\ResourceType;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
+use App\Exceptions\Llm\OperationDenied;
+use App\Exceptions\Procurement\Process\LeaseLost;
+use App\Models\Llm\ExecutionTarget;
+use App\Models\Procurement\Estimate\Estimate;
+use App\Models\Procurement\Estimate\Resource;
+use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
+use App\Repositories\Llm\Request\FinancialReservationRepository;
+use App\Repositories\Llm\Request\RequestRepository;
+use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
+use App\Repositories\Procurement\Process\Projection\TransitionRepository;
+use App\Services\Llm\AgentHub\AgentHubCatalogSynchronizer;
+use App\Services\Llm\AgentHub\AgentHubConnection;
+use App\Services\Llm\AgentHub\AgentHubJobClient;
+use App\Services\Llm\Execution\ReceiptStore;
+use App\Services\Llm\Execution\RequestLedger;
+use App\Services\Llm\Providers\AgentHubWireCodec;
+use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
+use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
+use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateAction;
+use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
+use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
+use App\Services\Procurement\Extraction\Publication\PublicationHandler;
+use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
+use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
+use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Tests\Support\ProcessCore\AgentHubFixtures;
+use Tests\Support\ProcessCore\FinalizeFixtures;
+use Tests\Support\ProcessCore\Http\WireFixture;
+use Tests\Support\ProcessCore\PublicationRuntimeFixtures;
+
+pest()->group('analysis-execution', 'provider-and-worker-recovery', 'structured-extraction-contract');
+
+/** @return array{AnalysisRunSnapshot, WorkId, ExecutionTarget} */
+function launchAgentHubDialogue(WireFixture $wire, AnalysisRunSnapshot $basis): array
+{
+    AgentHubFixtures::install($wire);
+    $finance = app(FinancialReservationRepository::class);
+    $finance->configureAccount('agenthub-fixture', 'USD', 1, null, 'fixture', 'изолированный тест');
+    $finance->openPeriod('agenthub-fixture', 'USD', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '0');
+    AgentHubFixtures::json($wire, '/v1/catalog', AgentHubFixtures::catalog());
+    app(AgentHubCatalogSynchronizer::class)->sync();
+    $target = ExecutionTarget::query()->sole();
+    $id = new ProcessUuid(app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
+        ProcessUuid::random()->value, $basis->documentVersionId, $basis->id->value,
+        AnalysisInputMode::AttachedDocumentDialogue, $target->id, 'low',
+    )));
+    $run = app(AnalysisRepository::class)->getRun($id);
+    $work = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $id->value)->soleValue('id')));
+
+    return [$run, $work, $target];
+}
+
+/** @return array{AnalysisRunSnapshot, WorkId, ExecutionLease} */
+function agentHubDialogueWork(WireFixture $wire): array
+{
+    [, $lease, $input, $window] = PublicationRuntimeFixtures::ready();
+    app(WorkFinalizer::class)->finish($lease, app(PublicationHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease)));
+    [$run, $work] = launchAgentHubDialogue($wire, $window->run);
+
+    return [$run, $work, FinalizeFixtures::running($work)];
+}
+
+function agentHubDialogueUpload(WireFixture $wire, AnalysisRunSnapshot $run): string
+{
+    $original = DB::table('prc_document_versions')->where('id', $run->documentVersionId)->soleValue('filename');
+    $ext = preg_replace('/[^a-zA-Z0-9]+/', '', pathinfo($original, PATHINFO_EXTENSION));
+    $filename = $ext === '' ? 'document' : 'document.'.$ext;
+    AgentHubFixtures::json($wire, '/v1/files', ['id' => AgentHubFixtures::FILE, 'bytes' => strlen('fixture source'), 'filename' => $filename], 201, 'POST');
+
+    return $filename;
+}
+
+function agentHubDialogueExtract(AnalysisRunSnapshot $run, ExecutionLease $lease): StageOutcome
+{
+    return app(ExtractionHandler::class)->execute(new DocumentExtractionInput($run->id, $run->recipe->hash), app(ExecutionContextFactory::class)->open($lease));
+}
+
+/** @return array<string, mixed> */
+function agentHubDialogueReceipt(string $physical, string $requestHash, string $raw): array
+{
+    return [
+        'schema_version' => '1.0', 'job_id' => AgentHubFixtures::JOB, 'status' => 'COMPLETED', 'request_sha256' => $requestHash,
+        'idempotency_key' => $physical, 'result_sha256' => hash('sha256', $raw),
+        'actual_account_id' => AgentHubFixtures::ACCOUNT, 'provider' => 'agy', 'requested_model' => 'fixture-model',
+        'requested_effort' => 'low', 'cost_confirmed' => true, 'total_cost_usd' => '0.000000', 'billing_mode' => 'subscription_quota',
+        'attempts' => [['attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT, 'cost_usd' => '0.000000']],
+    ];
+}
+
+test('разбор вложения восстанавливает потерянный ответ постановки и использует локальную квитанцию после истечения результата', function (string $case): void {
+    $valid = $case === 'valid';
+    $wire = new WireFixture;
+    try {
+        [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready();
+        $open = app(ExecutionContextFactory::class)->open(...);
+        $finish = app(WorkFinalizer::class)->finish(...);
+        $publish = app(PublicationHandler::class)->execute(...);
+        $finish($initialLease, $publish($initialInput, $open($initialLease)));
+        $basis = $window->run;
+        $before = DB::table('prc_document_versions')->where('id', $basis->documentVersionId)->sole();
+        $review = DB::table('prc_ai_analyses')->where('analysis_run_id', $basis->id->value)->sole();
+        [$run, $work, $target] = launchAgentHubDialogue($wire, $basis);
+        $id = $run->id;
+        $extract = static fn (ExecutionLease $lease) => agentHubDialogueExtract($run, $lease);
+        $lease = FinalizeFixtures::running($work);
+        $reservationCount = DB::table('llm_budget_reservations')->count();
+        $filename = agentHubDialogueUpload($wire, $run);
+        if ($valid) {
+            $wire->respond('/v1/jobs', '', 202, method: 'POST', drop: true, recordBody: true);
+        } else {
+            $wire->respond('/v1/jobs', json_encode(['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR),
+                202, ['Content-Type' => 'application/json'], 'POST', recordBody: true);
+        }
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        $outcome = $extract($lease);
+        expect($outcome->reason->value)->toBe('waiting_remote_job');
+        $operation = DB::table('llm_async_operations')->sole();
+        $physical = $operation->physical_call_id;
+        $job = AgentHubFixtures::JOB;
+        $submit = collect($wire->receipts())->firstWhere('path', '/v1/jobs');
+        expect(array_change_key_case($submit['headers'])['idempotency-key'])->toBe($physical)
+            ->and(DB::table('llm_provider_calls')->where('physical_call_id', $physical)->soleValue('receipt_state'))->toBe('pending')
+            ->and($operation->remote_job_id)->toBe($valid ? null : $job)
+            ->and(DB::table('llm_budget_reservations')->count())->toBe($reservationCount + 1);
+
+        $body = json_decode(base64_decode($submit['body_base64'], true), flags: JSON_THROW_ON_ERROR);
+        expect($body->target->account_id)->toBe(AgentHubFixtures::ACCOUNT)
+            ->and($body->target->reasoning_effort)->toBe('low')->and($body->target->failover_policy)->toBe('none')
+            ->and($body->attachments[0]->file_id)->toBe(AgentHubFixtures::FILE)
+            ->and($body->allow_paid_fallback)->toBeFalse();
+        $bodyHash = CanonicalJson::hash(['dialogue' => $body, 'inline_files' => null, 'max_tokens' => null]);
+        $requestHash = CanonicalJson::hash(['attachments' => [[$filename, strlen('fixture source'), hash('sha256', 'fixture source')]],
+            'body_sha256' => $bodyHash, 'history' => null]);
+        $meta = ['job_id' => $job, 'status' => 'COMPLETED', 'request_sha256' => $requestHash];
+        $lookup = '/v1/jobs/by-idempotency/'.$physical;
+        AgentHubFixtures::json($wire, $lookup, $meta);
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$job, $meta);
+        $raw = $case !== 'json' ? json_encode(['estimates' => [[
+            'ordinal' => 1, 'currency' => 'RUB', 'total_amount' => $case === 'grand' ? '999.00' : '200.00', 'source_sheet_name' => 'Смета',
+            'rows' => [
+                ['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел', 'source_location' => 'Смета!A1'],
+                ['row_index' => 2, 'row_type' => 'item', 'name' => 'Монтаж', 'source_location' => 'Смета!A2', 'quantity' => '2',
+                    'unit' => '100 м2', 'unit_price_curr' => '100.00', 'total_price_curr' => $case === 'item' ? '999.00' : '200.00',
+                    'resources' => [['resource_type' => 'equipment', 'name' => 'Оборудование', 'unit' => '100 м2']]],
+            ],
+            'totals' => [['node_id' => 'total', 'parent_id' => null, 'label' => $case === 'subtotal' ? 'Итого по позициям' : 'Итого',
+                'value' => $case === 'subtotal' ? '999.00' : '200.00', 'source_location' => 'Смета!F3']],
+        ]]], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) : '{"estimates":[';
+        $output = $raw;
+        if ($case !== 'json') {
+            $parsed = CanonicalJson::encode(json_decode($raw, flags: JSON_THROW_ON_ERROR));
+            expect(hash('sha256', $parsed))->not->toBe(hash('sha256', $raw));
+            $output = json_decode($parsed, flags: JSON_THROW_ON_ERROR);
+        }
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/receipt', agentHubDialogueReceipt($physical, $requestHash, $raw));
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/result', ['job_id' => $job, 'status' => 'COMPLETED',
+            'raw_output' => $case === 'digest' ? $raw.' ' : $raw, 'output' => $output]);
+        $wire->respond('/v1/jobs/'.$job.'/result', 'gone', 410);
+
+        $recovery = app(RecoveryReconciler::class);
+        $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
+        if ($valid) {
+            app(ExecutionTargetRepository::class)->sync('default', 2, DB::scalar('SELECT clock_timestamp()::text'), []);
+            expect($target->fresh()->is_available_for_new_runs)->toBeFalse();
+            // A worker can disappear before persisting the delivery outcome.
+            FinalizeFixtures::expire($work);
+            expect($recovery->recoverExpiredRunning())->toBe(1);
+            $lease = FinalizeFixtures::running($work);
+            expect($lease->checkpoint->providerRecoveryPlan->mode)->toBe(ProviderRecoveryMode::ResumeAsyncOperation);
+        } else {
+            $finish($lease, $outcome);
+            $lease = FinalizeFixtures::rerun($work);
+        }
+        for ($i = 0; $i < 2; $i++) {
+            AgentHubFixtures::tickRemote($physical);
+            $finish($lease, $extract($lease));
+            $lease = FinalizeFixtures::rerun($work);
+        }
+        expect(DB::table('llm_async_operations')->where('physical_call_id', $physical)->soleValue('terminal_receipt_body'))->not->toBeNull();
+        DB::table('llm_async_operations')->where('physical_call_id', $physical)
+            ->update(['deadline_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+        AgentHubFixtures::tickRemote($physical);
+        $outcome = $extract($lease);
+        $call = DB::table('llm_provider_calls')->where('physical_call_id', $physical)->sole();
+        expect($call->receipt_state)->toBe('verified')
+            ->and(Storage::disk($call->receipt_disk)->exists($call->receipt_key))->toBeTrue()
+            ->and(DB::table('llm_budget_reservations')->count())->toBe($reservationCount + 1)
+            ->and(DB::table('llm_budget_reservations')->where('id', $call->reservation_id)->soleValue('settled_amount'))->toBe('0.00000000');
+
+        if (! $valid) {
+            expect($finish($lease, $outcome)->state?->value)->toBe('blocked')
+                ->and(DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('reason_code'))->toBe('ai_response_invalid')
+                ->and(DB::table('prc_analysis_document_results')->where('analysis_run_id', $id->value)->exists())->toBeFalse()
+                ->and(Estimate::query()->where('analysis_run_id', $id->value)->exists())->toBeFalse();
+
+            return;
+        }
+
+        AgentHubFixtures::tickRemote($physical);
+        $exchange = app(AgentHubNetwork::class)->forExecution(AgentHubConnection::configured('default'), $open($lease), $run);
+        expect(app(AgentHubJobClient::class)->getResult($exchange, $job)->status())->toBe(410);
+        FinalizeFixtures::expire($work);
+        expect($recovery->recoverExpiredRunning())->toBe(1);
+        $lease = FinalizeFixtures::running($work);
+        expect($finish($lease, $extract($lease))->state?->value)->toBe('succeeded');
+        $paths = array_column($wire->receipts(), 'path');
+        expect(array_count_values($paths)['/v1/jobs'])->toBe(1)
+            ->and(array_count_values($paths)[$lookup])->toBe(1)
+            ->and(array_count_values($paths)['/v1/jobs/'.$job.'/result'])->toBe(2);
+
+        $publication = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $id->value)->where('stage', 'publication')->soleValue('id')));
+        $lease = FinalizeFixtures::running($publication);
+        expect($finish($lease, $publish(new PublicationInput($id, $run->recipe->hash, 1), $open($lease)))->state?->value)->toBe('succeeded');
+        $document = DB::table('prc_analysis_document_results')->where('analysis_run_id', $id->value)
+            ->selectRaw("remote_job_id, coverage_verified, encode(output_hash, 'hex') AS output_sha256")->sole();
+        $estimate = Estimate::query()->where('analysis_run_id', $id->value)->sole();
+        expect($document->remote_job_id)->toBe($job)->and($document->coverage_verified)->toBeFalse()
+            ->and($document->output_sha256)->toBe(hash('sha256', $raw))
+            ->and($estimate->rows_expected)->toBeNull()->and($estimate->rows_extracted)->toBe(1)
+            ->and($estimate->validation_status)->toBe('valid_unverified_coverage')
+            ->and($estimate->getAttribute('analysis_provenance_schema_version'))->toBe(2);
+        $item = DB::table('prc_estimate_items')->where('estimate_id', $estimate->id)->sole();
+        $resource = Resource::query()->where('item_id', $item->id)->sole();
+        expect(json_decode($item->analysis_provenance, true, flags: JSON_THROW_ON_ERROR)['source_location'])->toBe('Смета!A2')
+            ->and([$item->unit_base, $item->unit_multiplier])->toBe(['м2', '100'])
+            ->and($resource->resource_type)->toBe(ResourceType::Other)
+            ->and([$resource->getAttribute('unit_base'), $resource->getAttribute('unit_multiplier')])->toBe(['м2', '100.000000']);
+        $after = DB::table('prc_document_versions')->where('id', $basis->documentVersionId)->sole();
+        expect([$after->published_analysis_run_id, $after->current_analysis_run_id, $after->analysis_generation])
+            ->toBe([$before->published_analysis_run_id, $before->current_analysis_run_id, $before->analysis_generation])
+            ->and(DB::table('prc_ai_analyses')->where('analysis_run_id', $basis->id->value)->sole())->toEqual($review)
+            ->and(app(AnalysisRunReadRepository::class)->query()->whereKey($id->value)->sole()->publication_status)->toBe('published');
+        app(SelectPrimaryEstimateAction::class)->selectPrimary(new SelectPrimaryCommand(ProcessUuid::random()->value,
+            $basis->documentVersionId, $id->value, 1));
+        expect(Estimate::query()->primary()->whereKey($estimate->id)->exists())->toBeTrue();
+    } finally {
+        $wire->stop();
+    }
+})->with([
+    'точные байты JSON с отступами при потере 202' => 'valid',
+    'повреждённый JSON' => 'json',
+    'неверный хеш исходного результата' => 'digest',
+    'неверная сумма позиции' => 'item',
+    'неверный итог по позициям' => 'subtotal',
+    'неверный общий итог' => 'grand',
+]);
+
+test('сверяет финансовую квитанцию принятого задания после закрытия работы', function (bool $cancelled): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], 202, 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        expect(agentHubDialogueExtract($run, $lease))->toBeInstanceOf(StageDeferred::class);
+        $operation = DB::table('llm_async_operations')->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")->sole();
+        $calls = DB::table('llm_provider_calls')->where('physical_call_id', $operation->physical_call_id);
+        $reservation = DB::table('llm_budget_reservations')->where('id', $calls->soleValue('reservation_id'));
+        $workRow = DB::table('prc_process_work')->where('id', $work->value->value);
+        $recovery = app(RecoveryReconciler::class);
+        $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
+        if ($cancelled) {
+            expect(app(CancelWork::class)->execute($work, 'остановка оператором')->status->value)->toBe('applied');
+        } else {
+            DB::table('prc_documents')->where('current_version_id', $run->documentVersionId)->increment('head_generation');
+            FinalizeFixtures::expire($work);
+            expect($recovery->recoverExpiredRunning())->toBe(1);
+        }
+        $state = $cancelled ? 'cancelled' : 'superseded';
+        $sequence = $workRow->soleValue('transition_seq');
+        expect($workRow->soleValue('state'))->toBe($state)
+            ->and($reservation->soleValue('state'))->toBe('reserved');
+        $receiptPath = '/v1/jobs/'.AgentHubFixtures::JOB.'/receipt';
+        AgentHubFixtures::json($wire, $receiptPath, agentHubDialogueReceipt($operation->physical_call_id, $operation->request_hash, '{}'));
+        DB::table('llm_async_operations')->update(['deadline_at' => DB::raw("clock_timestamp() - interval '10 minutes'")]);
+        AgentHubFixtures::tickRemote($operation->physical_call_id);
+
+        expect($recovery->recoverBlockedProvider())->toBe(1)
+            ->and($workRow->soleValue('state'))->toBe($state)
+            ->and($workRow->soleValue('transition_seq'))->toBe($sequence)
+            ->and($workRow->soleValue('checkpoint'))->toBeNull()
+            ->and($reservation->soleValue('state'))->toBe('settled')
+            ->and($reservation->soleValue('settled_amount'))->toBe('0.00000000')
+            ->and($calls->soleValue('receipt_state'))->toBe('verified')
+            ->and(DB::table('prc_analysis_document_results')->where('analysis_run_id', $run->id->value)->exists())->toBeFalse()
+            ->and(Estimate::query()->where('analysis_run_id', $run->id->value)->exists())->toBeFalse()
+            ->and($recovery->recoverBlockedProvider())->toBe(0)
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs', $receiptPath]);
+    } finally {
+        $wire->stop();
+    }
+})->with(['отмена после 202' => true, 'устаревание после 202' => false]);
+
+test('два ответа 404 после потери 202 сохраняют резерв закрытой работы', function (bool $cancelled): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        $wire->respond('/v1/jobs', '', 202, method: 'POST', drop: true);
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        expect(agentHubDialogueExtract($run, $lease))->toBeInstanceOf(StageDeferred::class);
+        $physical = DB::table('llm_async_operations')->soleValue('physical_call_id');
+        $calls = DB::table('llm_provider_calls')->where('physical_call_id', $physical);
+        $reservation = DB::table('llm_budget_reservations')->where('id', $calls->soleValue('reservation_id'));
+        $workRow = DB::table('prc_process_work')->where('id', $work->value->value);
+        $recovery = app(RecoveryReconciler::class);
+        $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
+        if ($cancelled) {
+            expect(app(CancelWork::class)->execute($work, 'остановка оператором')->status->value)->toBe('applied');
+        } else {
+            DB::table('prc_documents')->where('current_version_id', $run->documentVersionId)->increment('head_generation');
+            FinalizeFixtures::expire($work);
+            expect($recovery->recoverExpiredRunning())->toBe(1);
+        }
+        $state = $cancelled ? 'cancelled' : 'superseded';
+        $lookup = '/v1/jobs/by-idempotency/'.$physical;
+        AgentHubFixtures::json($wire, $lookup, ['detail' => 'not found'], 404);
+        AgentHubFixtures::json($wire, $lookup, ['detail' => 'not found'], 404);
+        AgentHubFixtures::tickRemote($physical);
+
+        expect($recovery->recoverBlockedProvider())->toBe(0)
+            ->and(DB::table('llm_async_operations')->soleValue('remote_job_id'))->toBeNull()
+            ->and(DB::table('llm_async_operations')->soleValue('last_error_code'))->toBe('registration_pending')
+            ->and($workRow->soleValue('state'))->toBe($state)
+            ->and($workRow->soleValue('checkpoint'))->not->toBeNull()
+            ->and($reservation->soleValue('state'))->toBe('reserved');
+
+        AgentHubFixtures::tickRemote($physical);
+        expect($recovery->recoverBlockedProvider())->toBe(0)
+            ->and($workRow->soleValue('state'))->toBe($state)
+            ->and($workRow->soleValue('checkpoint'))->not->toBeNull()
+            ->and($reservation->soleValue('state'))->toBe('reserved')
+            ->and($calls->soleValue('receipt_key'))->toBeNull()
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs', $lookup, $lookup]);
+    } finally {
+        $wire->stop();
+    }
+})->with(['отмена при потерянном 202' => true, 'устаревание при потерянном 202' => false]);
+
+test('регистрация первого запроса после двух ответов 404 восстанавливает исходный вызов', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        $wire->respond('/v1/jobs', '', 202, method: 'POST', drop: true);
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        $finish = app(WorkFinalizer::class)->finish(...);
+        $finish($lease, agentHubDialogueExtract($run, $lease));
+        $operation = DB::table('llm_async_operations')->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")->sole();
+        $physical = $operation->physical_call_id;
+        $calls = DB::table('llm_provider_calls')->where('physical_call_id', $physical);
+        $reservation = DB::table('llm_budget_reservations')->where('id', $calls->soleValue('reservation_id'));
+        $lookup = '/v1/jobs/by-idempotency/'.$physical;
+        AgentHubFixtures::json($wire, $lookup, ['detail' => 'not found'], 404);
+        AgentHubFixtures::json($wire, $lookup, ['detail' => 'not found'], 404);
+        for ($i = 0; $i < 3; $i++) {
+            if ($i === 1) {
+                // A remote POST can remain in flight beyond the client timeout and the old grace period.
+                DB::selectOne('SELECT pg_sleep_until(send_claimed_at + make_interval(secs => ?))
+                    FROM llm_provider_calls WHERE physical_call_id = ?', [AgentHubConnection::configured('default')->timeout + 30, $physical]);
+            }
+            if ($i === 2) {
+                AgentHubFixtures::json($wire, $lookup, ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED', 'request_sha256' => $operation->request_hash]);
+            }
+            $lease = FinalizeFixtures::rerun($work);
+            AgentHubFixtures::tickRemote($physical);
+            $outcome = agentHubDialogueExtract($run, $lease);
+            expect($outcome)->toBeInstanceOf(StageDeferred::class)
+                ->and($outcome->reason->value)->toBe('waiting_remote_job')
+                ->and($reservation->soleValue('state'))->toBe('reserved')
+                ->and($calls->soleValue('receipt_state'))->toBe('pending');
+            $finish($lease, $outcome);
+        }
+        expect(DB::table('llm_async_operations')->soleValue('remote_job_id'))->toBe(AgentHubFixtures::JOB)
+            ->and(DB::table('llm_async_operations')->soleValue('physical_call_id'))->toBe($physical)
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs', $lookup, $lookup, $lookup]);
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('по истечении срока ожидания задания ledger сохраняет резерв с неизвестным исходом', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], 202, 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        $finish = app(WorkFinalizer::class)->finish(...);
+        $finish($lease, agentHubDialogueExtract($run, $lease));
+        DB::table('llm_async_operations')->update(['deadline_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+        $physical = DB::table('llm_async_operations')->soleValue('physical_call_id');
+        $lease = FinalizeFixtures::rerun($work);
+        $outcome = agentHubDialogueExtract($run, $lease);
+        $call = app(RequestRepository::class)->get($physical);
+
+        expect($outcome)->toBeInstanceOf(StageBlocked::class)
+            ->and($outcome->reason->value)->toBe('provider_result_unknown')
+            ->and($finish($lease, $outcome)->state?->value)->toBe('blocked')
+            ->and($call->requestState)->toBe('unknown')
+            ->and($call->outcome)->toBe('unknown')
+            ->and(DB::table('llm_budget_reservations')->where('id', $call->authorization->reservationId)->soleValue('state'))->toBe('reserved');
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('явный отказ постановки сохраняет ответ, закрывает исходный резерв и блокирует работу', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        $body = '{"error":{"code":"unsupported_parameter","message":"Target cannot fulfill the requested model, effort or capabilities"}}';
+        $wire->respond('/v1/jobs', $body, 422, ['Content-Type' => 'application/json'], 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+
+        $outcome = agentHubDialogueExtract($run, $lease);
+        expect($outcome)->toBeInstanceOf(StageBlocked::class)
+            ->and($outcome->reason->value)->toBe('invalid_recipe_configuration')
+            ->and(app(WorkFinalizer::class)->finish($lease, $outcome)->state?->value)->toBe('blocked');
+
+        $operation = DB::table('llm_async_operations')->sole();
+        $call = app(RequestRepository::class)->get($operation->physical_call_id);
+        $receipt = app(ReceiptStore::class)->inspect($call);
+        $reservation = DB::table('llm_budget_reservations')->where('id', $call->authorization->reservationId);
+        $recovery = app(RecoveryReconciler::class);
+        $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
+        expect($operation->remote_job_id)->toBeNull()
+            ->and($call->requestState)->toBe('failed_known')
+            ->and($receipt)->not->toBeNull()
+            ->and($call->receiptHash)->toBe($receipt->hash)
+            ->and($receipt->status)->toBe(422)
+            ->and($receipt->body)->toBe($body)
+            ->and($reservation->soleValue('state'))->toBe('settled')
+            ->and($reservation->soleValue('settled_amount'))->toBe('0.00000000')
+            ->and(DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('provider_recovery_due_at'))->toBeNull()
+            ->and($recovery->recoverBlockedProvider())->toBe(0)
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs']);
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('поздний COMPLETED закрывает исходный резерв и возобновляет работу только с проверенным результатом', function (bool $lostAck, bool $invalidDigest): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        if ($lostAck) {
+            $wire->respond('/v1/jobs', '', 202, method: 'POST', drop: true);
+        } else {
+            AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'RUNNING'], 202, 'POST');
+        }
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        $finish = app(WorkFinalizer::class)->finish(...);
+        $finish($lease, agentHubDialogueExtract($run, $lease));
+        $operations = DB::table('llm_async_operations');
+        $operation = $operations->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")->sole();
+        $physical = $operation->physical_call_id;
+        $operations->update(['deadline_at' => DB::raw("clock_timestamp() - interval '10 minutes'")]);
+        $lease = FinalizeFixtures::rerun($work);
+        $outcome = agentHubDialogueExtract($run, $lease);
+        expect($outcome)->toBeInstanceOf(StageBlocked::class)
+            ->and($outcome->reason->value)->toBe('provider_result_unknown')
+            ->and($finish($lease, $outcome)->state?->value)->toBe('blocked');
+
+        $calls = app(RequestRepository::class);
+        $call = $calls->get($physical);
+        $reservation = DB::table('llm_budget_reservations')->where('id', $call->authorization->reservationId);
+        expect($call->receiptHash)->toBeNull()->and($reservation->soleValue('state'))->toBe('reserved');
+        $workRow = DB::table('prc_process_work')->where('id', $work->value->value);
+        $recovery = app(RecoveryReconciler::class);
+        $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
+        $paths = ['/v1/catalog', '/v1/files', '/v1/jobs'];
+        if ($lostAck) {
+            $lookup = '/v1/jobs/by-idempotency/'.$physical;
+            AgentHubFixtures::json($wire, $lookup, ['job_id' => AgentHubFixtures::JOB, 'status' => 'COMPLETED', 'request_sha256' => $operation->request_hash]);
+            $paths[] = $lookup;
+            $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+            AgentHubFixtures::tickRemote($physical);
+            expect($recovery->recoverBlockedProvider())->toBe(0)
+                ->and($reservation->soleValue('state'))->toBe('reserved');
+        }
+        $receiptPath = '/v1/jobs/'.AgentHubFixtures::JOB.'/receipt';
+        $raw = "{\n  \"estimates\": [{\"ordinal\":1,\"currency\":\"RUB\",\"rows\":[{\"row_index\":1,\"row_type\":\"item\",\"name\":\"Монтаж\",\"source_location\":\"A1\"}],\"totals\":[]}]\n}";
+        AgentHubFixtures::json($wire, $receiptPath, agentHubDialogueReceipt($physical, $operation->request_hash, $raw));
+        $resultPath = '/v1/jobs/'.AgentHubFixtures::JOB.'/result';
+        AgentHubFixtures::json($wire, $resultPath, ['job_id' => AgentHubFixtures::JOB, 'status' => 'COMPLETED',
+            'raw_output' => $invalidDigest ? $raw.' ' : $raw, 'output' => json_decode($raw, flags: JSON_THROW_ON_ERROR)]);
+        $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+        AgentHubFixtures::tickRemote($physical);
+        expect($recovery->recoverBlockedProvider())->toBe(0)
+            ->and($reservation->soleValue('state'))->toBe('reserved')
+            ->and($calls->get($physical)->receiptHash)->toBeNull()
+            ->and(array_column($wire->receipts(), 'path'))->toBe([...$paths, $receiptPath]);
+
+        $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+        AgentHubFixtures::tickRemote($physical);
+        expect($recovery->recoverBlockedProvider())->toBe(1);
+        $call = $calls->get($physical);
+        $receipt = app(ReceiptStore::class)->inspect($call);
+        expect($receipt)->not->toBeNull()
+            ->and($call->receiptHash)->toBe($receipt->hash)
+            ->and($reservation->soleValue('state'))->toBe('settled')
+            ->and($reservation->soleValue('settled_amount'))->toBe('0.00000000')
+            ->and($workRow->soleValue('state'))->toBe($invalidDigest ? 'blocked' : 'ready')
+            ->and($workRow->soleValue('reason_code'))->toBe($invalidDigest ? 'ai_response_invalid' : null)
+            ->and($workRow->soleValue('provider_recovery_due_at'))->toBeNull()
+            ->and($recovery->recoverBlockedProvider())->toBe(0)
+            ->and(array_column($wire->receipts(), 'path'))->toBe([...$paths, $receiptPath, $resultPath]);
+        if ($invalidDigest) {
+            expect(Estimate::query()->where('analysis_run_id', $run->id->value)->count())->toBe(0);
+
+            return;
+        }
+
+        $lease = FinalizeFixtures::running($work);
+        expect($lease->checkpoint->providerRecoveryPlan->mode)->toBe(ProviderRecoveryMode::ResumeFromReceipt)
+            ->and($finish($lease, agentHubDialogueExtract($run, $lease))->state?->value)->toBe('succeeded');
+        $publication = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $run->id->value)
+            ->where('stage', 'publication')->soleValue('id')));
+        $lease = FinalizeFixtures::running($publication);
+        $outcome = app(PublicationHandler::class)->execute(new PublicationInput($run->id, $run->recipe->hash, $run->generation),
+            app(ExecutionContextFactory::class)->open($lease));
+        expect($finish($lease, $outcome)->state?->value)->toBe('succeeded')
+            ->and(Estimate::query()->where('analysis_run_id', $run->id->value)->count())->toBe(1)
+            ->and(array_column($wire->receipts(), 'path'))->toBe([...$paths, $receiptPath, $resultPath]);
+    } finally {
+        $wire->stop();
+    }
+})->with([
+    'известный идентификатор задания' => [false, false],
+    'поиск по ключу идемпотентности после потери 202' => [true, false],
+    'поздний результат с неверным хешем' => [false, true],
+]);
+
+test('финансовое восстановление сохраняет сырой UNKNOWN_OUTCOME и удерживает резерв', function (bool $cancelled): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'RUNNING'], 202, 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        expect(agentHubDialogueExtract($run, $lease))->toBeInstanceOf(StageDeferred::class);
+        $operation = DB::table('llm_async_operations')->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")->sole();
+        $physical = $operation->physical_call_id;
+        $recovery = app(RecoveryReconciler::class);
+        $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
+        $workRow = DB::table('prc_process_work')->where('id', $work->value->value);
+        DB::table('llm_async_operations')->update(['deadline_at' => DB::raw("clock_timestamp() - interval '10 minutes'")]);
+        if ($cancelled) {
+            expect(app(CancelWork::class)->execute($work, 'остановка оператором')->status->value)->toBe('applied');
+        } else {
+            FinalizeFixtures::expire($work);
+            expect($recovery->recoverExpiredRunning())->toBe(1)
+                ->and((clone $workRow)->soleValue('reason_code'))->toBe('provider_result_unknown');
+            $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+        }
+
+        $receiptPath = '/v1/jobs/'.AgentHubFixtures::JOB.'/receipt';
+        $raw = json_encode([...agentHubDialogueReceipt($physical, $operation->request_hash, ''),
+            'status' => 'UNKNOWN_OUTCOME', 'cost_confirmed' => false, 'result_sha256' => null], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT);
+        $wire->respond($receiptPath, $raw, 200, ['Content-Type' => 'application/json']);
+        AgentHubFixtures::tickRemote($physical);
+
+        expect($recovery->recoverBlockedProvider())->toBe(0);
+        $call = app(RequestRepository::class)->get($physical);
+        $receipt = app(ReceiptStore::class)->inspect($call);
+        expect($receipt)->not->toBeNull()
+            ->and(CanonicalJson::decodeObject($receipt->body)['receipt'])->toBe($raw)
+            ->and($call->receiptHash)->toBe($receipt->hash)
+            ->and($call->outcome)->toBe('unknown')
+            ->and($call->requestState)->toBe('unknown')
+            ->and(DB::table('llm_async_operations')->soleValue('remote_status'))->toBe('unknown_outcome')
+            ->and(DB::table('llm_budget_reservations')->where('id', $call->authorization->reservationId)->soleValue('state'))->toBe('reserved')
+            ->and($workRow->soleValue('state'))->toBe($cancelled ? 'cancelled' : 'blocked')
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs', $receiptPath]);
+    } finally {
+        $wire->stop();
+    }
+})->with(['истёкшая аренда' => false, 'отмена работы' => true]);
+
+test('потеря lease после записи квитанции позволяет следующему владельцу провести settlement', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], 202, 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        app(WorkFinalizer::class)->finish($lease, agentHubDialogueExtract($run, $lease));
+        $operation = DB::table('llm_async_operations')->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")->sole();
+        $jobPath = '/v1/jobs/'.AgentHubFixtures::JOB;
+        AgentHubFixtures::json($wire, $jobPath, ['job_id' => AgentHubFixtures::JOB, 'status' => 'COMPLETED', 'request_sha256' => $operation->request_hash]);
+        $lease = FinalizeFixtures::rerun($work);
+        AgentHubFixtures::tickRemote($operation->physical_call_id);
+        expect(agentHubDialogueExtract($run, $lease))->toBeInstanceOf(StageDeferred::class)
+            ->and(DB::table('llm_async_operations')->soleValue('remote_status'))->toBe('completed');
+
+        $call = app(RequestRepository::class)->get($operation->physical_call_id);
+        $result = '{"estimates":[{"ordinal":1,"currency":"RUB","rows":[{"row_index":1,"row_type":"item","name":"Монтаж","source_location":"A1"}],"totals":[]}]}';
+        $receipt = app(ReceiptStore::class)->put($call, 200, CanonicalJson::encode([
+            'receipt' => CanonicalJson::encode(agentHubDialogueReceipt($operation->physical_call_id, $operation->request_hash, $result)),
+            'result' => $result, 'failover_policy' => 'none',
+        ]));
+        FinalizeFixtures::expire($work);
+        expect(fn () => app(AnalysisCallCoordinator::class)->acceptAgentHubReceipt($lease, $receipt))->toThrow(LeaseLost::class)
+            ->and(app(RequestRepository::class)->get($operation->physical_call_id)->receiptHash)->toBeNull();
+
+        $recovery = app(RecoveryReconciler::class);
+        $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
+        expect($recovery->recoverExpiredRunning())->toBe(1);
+        $lease = FinalizeFixtures::running($work);
+        expect(app(WorkFinalizer::class)->finish($lease, agentHubDialogueExtract($run, $lease))->state?->value)->toBe('succeeded')
+            ->and(app(RequestRepository::class)->get($operation->physical_call_id)->receiptHash)->toBe($receipt->hash)
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs', $jobPath]);
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('прямой capture ответа 202 оставляет квитанцию в ожидании', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, , $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        $ack = ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'];
+        AgentHubFixtures::json($wire, '/v1/jobs', $ack, 202, 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        expect(agentHubDialogueExtract($run, $lease))->toBeInstanceOf(StageDeferred::class);
+        $physical = DB::table('llm_async_operations')->soleValue('physical_call_id');
+        $call = app(RequestRepository::class)->get($physical);
+
+        expect(fn () => app(RequestLedger::class)->capture($call, 202, CanonicalJson::encode($ack)))
+            ->toThrow(OperationDenied::class, 'async_ack_is_not_terminal_receipt')
+            ->and(Storage::disk($call->receiptDisk)->exists($call->receiptUploadKey))->toBeFalse()
+            ->and(DB::table('llm_provider_calls')->where('physical_call_id', $physical)->soleValue('receipt_state'))->toBe('pending');
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('после остановки между загрузкой файла и авторизацией вызова используется сохранённый файл', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], 202, 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        $checks = 0;
+        DB::connection()->beforeExecuting(static function (string $sql) use (&$checks): void {
+            if (str_starts_with($sql, 'SELECT id FROM llm_budget_periods WHERE account_id=') && ++$checks === 2) {
+                throw new RuntimeException('Воркер остановлен перед авторизацией.');
+            }
+        });
+        expect(fn () => agentHubDialogueExtract($run, $lease))->toThrow(RuntimeException::class, 'Воркер остановлен перед авторизацией.')
+            ->and(DB::table('llm_async_operations')->count())->toBe(0)
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files']);
+
+        FinalizeFixtures::expire($work);
+        $recovery = app(RecoveryReconciler::class);
+        $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
+        expect($recovery->recoverExpiredRunning())->toBe(1);
+        $lease = FinalizeFixtures::running($work);
+        $upload = $lease->checkpoint?->stageProgress;
+        expect($upload)->toBeInstanceOf(AttachedDocumentUpload::class)
+            ->and($upload->fileId->value)->toBe(AgentHubFixtures::FILE)
+            ->and($upload->sourceHash->hex)->toBe(hash('sha256', 'fixture source'));
+
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+        expect(agentHubDialogueExtract($run, $lease))->toBeInstanceOf(StageDeferred::class)
+            ->and(DB::table('llm_async_operations')->soleValue('remote_file_id'))->toBe(AgentHubFixtures::FILE)
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs']);
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('загрузка вложения завершает постоянный отказ и ограничивает временные повторы', function (int $http, int $attempts, string $reason): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        $finish = app(WorkFinalizer::class)->finish(...);
+        for ($i = 1; $i <= $attempts; $i++) {
+            AgentHubFixtures::json($wire, '/v1/files', ['detail' => 'fixture rejection'], $http, 'POST');
+            AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+            $outcome = agentHubDialogueExtract($run, $lease);
+            if ($i < $attempts) {
+                expect($outcome)->toBeInstanceOf(StageDeferred::class)->and($outcome->reason->value)->toBe('provider_upload_unavailable');
+                $finish($lease, $outcome);
+                $lease = FinalizeFixtures::rerun($work);
+            } else {
+                expect($outcome)->toBeInstanceOf(StageBlocked::class)->and($outcome->reason->value)->toBe($reason)
+                    ->and($finish($lease, $outcome)->state?->value)->toBe('blocked');
+            }
+        }
+        expect(DB::table('llm_async_operations')->count())->toBe(0)
+            ->and(array_count_values(array_column($wire->receipts(), 'path'))['/v1/files'])->toBe($attempts);
+    } finally {
+        $wire->stop();
+    }
+})->with([
+    'нет прав на загрузку' => [403, 1, 'invalid_recipe_configuration'],
+    'вложение превышает лимит' => [413, 1, 'document_quality'],
+    'временный отказ' => [500, 3, 'policy_review'],
+]);
+
+test('ожидание маршрута не расходует попытки загрузки вложения', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        $profile = DB::table('pxm_route_profiles')->where('profile_key', config()->string('outbound.routing.provider_profile'))->soleValue('id');
+        DB::table('pxm_route_profile_members')->where('profile_id', $profile)->delete();
+
+        $finish = app(WorkFinalizer::class)->finish(...);
+        for ($i = 0; $i < 4; $i++) {
+            $started = new DateTimeImmutable;
+            $outcome = agentHubDialogueExtract($run, $lease);
+            expect($outcome)->toBeInstanceOf(StageDeferred::class)
+                ->and($outcome->reason)->toBe(DeferralReason::NoRoute)
+                ->and($outcome->retryAt->value >= $started)->toBeTrue()
+                ->and($finish($lease, $outcome)->state?->value)->toBe('deferred');
+            if ($i < 3) {
+                $lease = FinalizeFixtures::rerun($work);
+            }
+        }
+
+        expect(app(TransitionRepository::class)->countWorkDeferrals($work, DeferralReason::ProviderUploadUnavailable))->toBe(0)
+            ->and(DB::table('llm_async_operations')->count())->toBe(0)
+            ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog']);
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('проверка результата принимает точные байты и использует канонический объект как запасной формат', function (): void {
+    $codec = new AgentHubWireCodec;
+    $raw = "{\n  \"z\": 1, \"a\": 2\n}\n";
+    $hash = hash('sha256', $raw);
+    $envelope = ['job_id' => AgentHubFixtures::JOB, 'status' => 'COMPLETED'];
+    $object = ['z' => 1, 'a' => 2];
+    $canonical = CanonicalJson::encode($object);
+    $encode = static fn (array $fields): string => CanonicalJson::encode($envelope + $fields);
+
+    expect($codec->verifiedResult($raw, AgentHubFixtures::JOB, $hash))->toBe($raw)
+        ->and($codec->verifiedResult($encode(['raw_output' => $raw, 'output' => $object]), AgentHubFixtures::JOB, $hash))->toBe($raw)
+        ->and($codec->verifiedResult($encode(['output' => $raw]), AgentHubFixtures::JOB, $hash))->toBe($raw)
+        ->and($codec->verifiedResult($encode(['output' => $object]), AgentHubFixtures::JOB, hash('sha256', $canonical)))->toBe($canonical)
+        ->and($codec->verifiedResult($encode(['raw_output' => $raw.' ', 'output' => $raw]), AgentHubFixtures::JOB, $hash))->toBeNull();
+});
+
+test('дробное представление номера страницы отклоняется в контракте вложенной сметы', function (string $field): void {
+    $contract = new AttachedEstimateContract;
+    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+    $raw = '{"estimates":[{"ordinal":1,"currency":"RUB","'.$field.'":1.0,"rows":[{"row_index":1,"row_type":"item","name":"Монтаж","source_location":"A1"}],"totals":[]}]}';
+    expect(fn () => $contract->validate($raw, $schema))->toThrow(InvalidArgumentException::class, 'Некорректный диапазон страниц.');
+})->with(['source_page_start', 'source_page_end']);
+
+test('арифметика вложенной сметы использует допуск округления рецепта', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+    $raw = CanonicalJson::encode(['estimates' => [[
+        'ordinal' => 1, 'currency' => 'RUB', 'rows' => [
+            ['row_index' => 1, 'row_type' => 'item', 'name' => 'Монтаж', 'source_location' => 'A1',
+                'quantity' => '2', 'unit_price_base' => '100.00', 'total_price_base' => '200.01'],
+        ], 'totals' => [],
+    ]]]);
+
+    expect($contract->validate($raw, $schema, new ExtractionArithmeticPolicy('0.01', '0.00'))['estimates'])->toHaveCount(1)
+        ->and(fn () => $contract->validate($raw, $schema, new ExtractionArithmeticPolicy('0.00', '0.01')))
+        ->toThrow(InvalidArgumentException::class, 'Сумма позиции не соответствует количеству и цене.');
+});

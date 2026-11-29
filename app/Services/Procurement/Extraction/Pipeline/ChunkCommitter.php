@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Pipeline;
 
+use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
+use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -14,6 +17,7 @@ use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Repositories\Llm\Request\RequestRepository;
+use App\Repositories\Procurement\Ai\AnalysisDocumentResultRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
@@ -26,11 +30,14 @@ final readonly class ChunkCommitter implements StageResultRepository
 {
     public function __construct(private AnalysisRepository $analyses, private ChunkRepository $chunks,
         private AnalysisRequestRepository $requests, private CoverageValidator $coverage,
-        private RequestRepository $ledger, private AnalysisAssetRecovery $assetRecovery) {}
+        private RequestRepository $ledger, private AnalysisAssetRecovery $assetRecovery, private AnalysisDocumentResultRepository $documents) {}
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
     {
         CallerTransaction::require('Extraction chunk/progress publication');
+        if ($input instanceof DocumentExtractionInput && ($progress instanceof AttachedDocumentUpload || $progress == new ExtractionProgress)) {
+            return;
+        }
         if (! $input instanceof ExtractionWindowInput || ! $progress instanceof ExtractionProgress) {
             throw new \InvalidArgumentException('Extraction progress binding mismatch.');
         }
@@ -86,6 +93,9 @@ final readonly class ChunkCommitter implements StageResultRepository
     public function storeResult(WorkInput $input, ValidatedStageResult $result): array
     {
         CallerTransaction::require('Extraction completion');
+        if ($input instanceof DocumentExtractionInput && $result instanceof DocumentExtractionCompleted) {
+            return [$this->documents->storeLocked($input, $result)];
+        }
         if (! $input instanceof ExtractionWindowInput || ! $result instanceof ExtractionCompleted) {
             throw new \InvalidArgumentException('Extraction result binding mismatch.');
         }

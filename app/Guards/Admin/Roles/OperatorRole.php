@@ -10,6 +10,7 @@ use App\Guards\Admin\Permissions\ControlScopePermission;
 use App\Guards\Admin\Permissions\CrawlerPermission;
 use App\Guards\Admin\Permissions\DatasetExamplePermission;
 use App\Guards\Admin\Permissions\EstimatePermission;
+use App\Guards\Admin\Permissions\ExecutionTargetPermission;
 use App\Guards\Admin\Permissions\FixturePermission;
 use App\Guards\Admin\Permissions\IncidentPermission;
 use App\Guards\Admin\Permissions\OperationLogPermission;
@@ -64,6 +65,9 @@ final class OperatorRole extends BaseRole
             ...$this->crud(CrawlerPermission::class),
             ...$this->crud(ProxyPermission::class),
             ...$this->crud(ProviderPermission::class),
+            ExecutionTargetPermission::ViewAny,
+            ExecutionTargetPermission::View,
+            ExecutionTargetPermission::Update,
             ...$this->crud(AiRoutePermission::class),
             ...$this->crud(PromptPermission::class),
             ...$this->crud(DatasetExamplePermission::class),

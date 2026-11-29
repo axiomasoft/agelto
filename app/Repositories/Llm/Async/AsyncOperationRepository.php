@@ -1,0 +1,69 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Repositories\Llm\Async;
+
+use App\Dto\Llm\AgentHub\AsyncOperationAck;
+use App\Repositories\Llm\Request\ProviderRow;
+use Illuminate\Support\Facades\DB;
+
+final class AsyncOperationRepository
+{
+    public function create(string $physical, string $connection, string $hash, ?string $file, int $maxWait): void
+    {
+        DB::insert("INSERT INTO llm_async_operations(physical_call_id,connection_id,idempotency_key,request_sha256,remote_file_id,deadline_at)
+            VALUES (?,?,?,decode(?,'hex'),?,clock_timestamp()+make_interval(secs => ?)) ON CONFLICT (physical_call_id) DO NOTHING",
+            [$physical, $connection, $physical, $hash, $file, $maxWait]);
+        $row = $this->get($physical);
+        if ($row === null || $row->string('connection_id') !== $connection || $row->string('request_hash') !== $hash
+            || $row->nullableString('remote_file_id') !== $file) {
+            throw new \LogicException('Immutable AgentHub operation binding drift.');
+        }
+    }
+
+    public function get(string $physical): ?ProviderRow
+    {
+        return ProviderRow::one("SELECT *, encode(request_sha256,'hex') AS request_hash, deadline_at <= clock_timestamp() AS expired,
+            deadline_at + interval '5 minutes' <= clock_timestamp() AS evidence_expired,
+            next_poll_at > clock_timestamp() AS waiting FROM llm_async_operations WHERE physical_call_id=?", [$physical]);
+    }
+
+    public function canRecoverInWork(ProviderRow $operation): bool
+    {
+        if (in_array($operation->string('remote_status'), AsyncOperationAck::TERMINAL, true)) {
+            return ! $operation->bool('evidence_expired') || $operation->nullableString('terminal_receipt_body') !== null;
+        }
+
+        return ! $operation->bool('expired');
+    }
+
+    public function scheduleFinancialPoll(string $physical, int $delay): bool
+    {
+        return DB::update('UPDATE llm_async_operations SET next_poll_at=clock_timestamp()+make_interval(secs => ?),
+            poll_attempts=poll_attempts+1,updated_at=clock_timestamp()
+            WHERE physical_call_id=? AND next_poll_at <= clock_timestamp()', [$delay, $physical]) === 1;
+    }
+
+    public function recordRegistrationPending(string $physical): void
+    {
+        DB::update("UPDATE llm_async_operations SET last_http_status=404,last_error_code='registration_pending',updated_at=clock_timestamp()
+            WHERE physical_call_id=? AND remote_job_id IS NULL", [$physical]);
+    }
+
+    public function rememberTerminalReceipt(string $physical, string $bytes): void
+    {
+        DB::update('UPDATE llm_async_operations SET terminal_receipt_body=?,updated_at=clock_timestamp()
+            WHERE physical_call_id=? AND terminal_receipt_body IS NULL', [$bytes, $physical]);
+    }
+
+    public function observe(string $physical, ?AsyncOperationAck $ack, ?int $httpStatus, int $delay, ?string $error = null): void
+    {
+        DB::update("UPDATE llm_async_operations SET remote_job_id=coalesce(remote_job_id,?::uuid),remote_status=coalesce(?,remote_status),
+            poll_attempts=poll_attempts+1,next_poll_at=clock_timestamp()+make_interval(secs => ?),
+            last_http_status=?,last_error_code=?,updated_at=clock_timestamp()
+            WHERE physical_call_id=? AND (?::uuid IS NULL OR remote_job_id IS NULL OR remote_job_id=?::uuid)
+                AND (remote_status NOT IN ('completed','failed','validation_failed','cancelled','unknown_outcome') OR ?::text IS NULL OR remote_status=?)",
+            [$ack?->jobId, $ack?->status, $delay, $httpStatus, $error, $physical, $ack?->jobId, $ack?->jobId, $ack?->status, $ack?->status]);
+    }
+}

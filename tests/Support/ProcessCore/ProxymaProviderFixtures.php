@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support\ProcessCore;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Models\Procurement\Proxyma\ProfileLink;
 use App\Models\Procurement\Proxyma\TargetLink;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -47,7 +48,7 @@ use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 /** Только isolated fixture: реальные package schema, ledger, cURL и отдельные worker sessions. */
 final class ProxymaProviderFixtures
 {
-    public function __construct(public object $provider, ?int $proxyPort = null, ?\Closure $beforeActivate = null)
+    public function __construct(public object $provider, ?int $proxyPort = null, ?\Closure $beforeActivate = null, string $providerCode = 'fixture-provider')
     {
         self::guard();
         $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma');
@@ -70,7 +71,7 @@ final class ProxymaProviderFixtures
         }
         DB::table((new TargetLink)->getTable())->delete();
         ProxymaFixtures::resetAuthority();
-        self::configure();
+        self::configure($providerCode);
         $tenant = TenantKey::system();
         $commands = app(CatalogCommands::class);
         $route = Uuid::random();
@@ -88,7 +89,8 @@ final class ProxymaProviderFixtures
         }
         $commands->upsertRoute(new UpsertRouteCommand($route, $tenant, 'fixture-provider', $endpoint === null ? RouteKind::Direct : RouteKind::Proxy, $endpoint, true,
             EgressIdentity::explicit('nat:fixture-provider'), null, false, $actor()));
-        $commands->upsertProfile(new UpsertRouteProfileCommand($profile, $tenant, 'fixture-provider', [$route], 'uniform_random', $actor()));
+        $profileKey = $providerCode === 'fixture-provider' ? 'fixture-provider' : config()->string('outbound.routing.provider_profile');
+        $commands->upsertProfile(new UpsertRouteProfileCommand($profile, $tenant, $profileKey, [$route], 'uniform_random', $actor()));
         $commands->upsertTarget(new UpsertTargetCommand($target, $tenant, 'fixture-provider', $origin, 'default', $actor(), [
             new BudgetConstraint($origin->budgetScopeKey(), 100_000, 1, 2, true),
             new BudgetConstraint($origin->routeScopeKey($route), 100_000, 1, 2, true),
@@ -100,7 +102,14 @@ final class ProxymaProviderFixtures
         $source = DB::table('prc_source_targets')->where('id', $provider->target->value)->sole();
         DB::table((new TargetLink)->getTable())->insert(['source_target_id' => $source->id, 'tenant_key' => TenantKey::SYSTEM,
             'target_id' => $target->value, 'source_revision' => $source->policy_version]);
-        app(BindingCommands::class)->bindPolicy(new BindSubjectPolicyCommand(new SubjectRef($tenant, 'provider', 'fixture-provider'),
+        if ($providerCode !== 'fixture-provider') {
+            $sourceProfile = HistoricalNetworkFixtures::profile($profileKey);
+            $links = DB::table((new ProfileLink)->getTable());
+            $links->where('source_profile_id', $sourceProfile)->delete();
+            $links->insert(['source_profile_id' => $sourceProfile, 'tenant_key' => TenantKey::SYSTEM,
+                'profile_id' => $profile->value, 'source_version' => 1, 'profile_version' => 1]);
+        }
+        app(BindingCommands::class)->bindPolicy(new BindSubjectPolicyCommand(new SubjectRef($tenant, 'provider', $providerCode),
             $profile, 'fixture-provider', $actor(), panelKey: 'agelto.provider', slotKey: 'llm'));
         $notBefore = DB::table('prc_network_budgets')->whereNotNull('not_before')->max('not_before');
         if ($notBefore !== null) {
@@ -110,13 +119,13 @@ final class ProxymaProviderFixtures
         ProxymaFixtures::activate();
     }
 
-    public static function installTarget(string $target, string $origin): void
+    public static function installTarget(string $target, string $origin, string $providerCode = 'fixture-provider'): void
     {
         new self((object) ['target' => new ProcessUuid($target),
-            'wire' => (object) ['allowedOrigin' => $origin]]);
+            'wire' => (object) ['allowedOrigin' => $origin]], providerCode: $providerCode);
     }
 
-    public static function configure(): void
+    public static function configure(string $providerCode = 'fixture-provider'): void
     {
         self::guard();
         // Bootstrap definitions могли захватить Connection до worker DB::purge().
@@ -142,7 +151,7 @@ final class ProxymaProviderFixtures
                 }
             }
         });
-        $source = DB::table('prc_source_targets')->where('provider_key', 'fixture-provider')->sole();
+        $source = DB::table('prc_source_targets')->where('provider_key', $providerCode)->sole();
         $origin = CanonicalOrigin::fromUrl($source->canonical_origin);
         $dns = new DnsResolver(app(ConnectionScope::class), static fn (): array => ['127.0.0.1']);
         app()->instance(ProxyResolver::class, new ProxyResolver($dns, ['fixture.test' => ['127.0.0.1']]));
