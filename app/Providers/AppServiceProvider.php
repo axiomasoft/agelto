@@ -35,9 +35,11 @@ use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DocumentRuntime;
 use App\Services\Procurement\Document\DocumentStorageReconciler;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
+use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
@@ -91,6 +93,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(AgentHubCatalogTransport::class, AgentHubNetwork::class);
+        $this->app->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
         $this->app->singleton(ReceiptPolicies::class, static function (): ReceiptPolicies {
             $policies = new ReceiptPolicies;
             $policies->register('gemini', new GeminiAssetReceiptPolicy);

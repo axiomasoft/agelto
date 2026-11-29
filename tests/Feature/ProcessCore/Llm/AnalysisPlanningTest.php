@@ -14,9 +14,11 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
+use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
@@ -38,6 +40,10 @@ test('prepared backlog создаёт один pinned analysis без acquisitio
     $connections = app(AnalysisProviderConnections::class);
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     $connections->register(new AnalysisProviderConnection($candidate->recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
+    $selector = app(AnalysisTargetSelector::class);
+    $prepared = app(AnalysisRepository::class)->preparedBacklog()[0];
+    expect($selector)->toBeInstanceOf(DefaultEnvTargetSelector::class)
+        ->and($selector->selectForDocument($prepared))->toBe($connections->preferred()->context);
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
         ->and(app(AnalysisFeeder::class)->reconcile())->toBe(0)
         ->and(DB::table('prc_analysis_runs')->count())->toBe(1)

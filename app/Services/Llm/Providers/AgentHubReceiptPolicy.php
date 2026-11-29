@@ -53,7 +53,7 @@ final class AgentHubReceiptPolicy implements ReceiptPolicy
                 }
                 $id = $attempt['attempt_id'] ?? null;
                 if (! is_string($id) || isset($seen[$id]) || ($attempt['account_id'] ?? null) !== ($receipt['actual_account_id'] ?? null)
-                    || ! is_string($attempt['cost_usd'] ?? null)) {
+                    || ! is_string($attempt['cost_usd'] ?? null) || ($attempt['status'] ?? null) === 'UNKNOWN_OUTCOME') {
                     return $unknown;
                 }
                 $seen[$id] = true;
@@ -61,6 +61,7 @@ final class AgentHubReceiptPolicy implements ReceiptPolicy
             }
             if (bccomp($total, $cost, 8) !== 0
                 || ! in_array($mode = $receipt['billing_mode'] ?? null, ['subscription_quota', 'metered_api'], true)
+                || ($mode === 'metered_api' && $attempts === [] && ! in_array($status, ['FAILED', 'CANCELLED'], true))
                 || ($mode === 'subscription_quota' && bccomp($cost, '0', 8) !== 0)) {
                 return $unknown;
             }
@@ -84,9 +85,11 @@ final class AgentHubReceiptPolicy implements ReceiptPolicy
         if ($httpStatus < 400 || $httpStatus >= 500 || in_array($httpStatus, [408, 409, 425, 429], true)) {
             return false;
         }
-        $error = json_decode($body, true)['error']['code'] ?? null;
+        $payload = json_decode($body, true);
+        $error = is_array($payload) ? ($payload['error'] ?? null) : null;
+        $code = is_array($error) ? ($error['code'] ?? null) : null;
 
-        return is_string($error) && $error !== '';
+        return is_string($code) && $code !== '';
     }
 
     private function usage(mixed $value): ?ProviderUsage

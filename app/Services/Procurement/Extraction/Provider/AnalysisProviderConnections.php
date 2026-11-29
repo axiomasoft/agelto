@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Llm\AgentHub\AgentHubPricing;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Enums\Llm\OperationPurpose;
 use App\Exceptions\Llm\OperationDenied;
 use App\Services\Llm\AgentHub\AgentHubConnection;
+use App\Services\Llm\Schema\CanonicalJson;
 use Illuminate\Container\Attributes\Singleton;
 
 /** Explicit provisioned account/pricing bindings; missing configuration fails before authorization. */
@@ -63,12 +65,20 @@ final class AnalysisProviderConnections
                 throw new OperationDenied('provider_configuration_hold');
             }
             $connection = AgentHubConnection::configured($id);
-            if ($connection->account !== $context->account || ($context->options['origin'] ?? $connection->origin) !== $connection->origin
-                || ($context->options['billing_mode'] ?? null) !== 'subscription_quota') {
+            if ($connection->account !== $context->account || ($context->options['origin'] ?? $connection->origin) !== $connection->origin) {
                 throw new OperationDenied('provider_configuration_hold');
             }
-            $pricing = new PricingSnapshot('USD', 'agenthub/1', OperationPurpose::Generate, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, 0,
-                'agenthub:subscription_quota:strict', '9999-12-31T00:00:00Z');
+            try {
+                $pinnedPricing = $context->options['agenthub_pricing'] ?? null;
+                $pricing = match ($context->options['billing_mode'] ?? null) {
+                    'subscription_quota' => new PricingSnapshot('USD', 'agenthub/1', OperationPurpose::Generate, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, 0,
+                        'agenthub:subscription_quota:strict', '9999-12-31T00:00:00Z'),
+                    'metered_api' => AgentHubPricing::metered(CanonicalJson::decodeObject(is_string($pinnedPricing) ? $pinnedPricing : '')),
+                    default => throw new OperationDenied('provider_configuration_hold'),
+                };
+            } catch (\InvalidArgumentException|\JsonException) {
+                throw new OperationDenied('provider_configuration_hold');
+            }
 
             return new AnalysisProviderConnection($context, $connection->origin, $pricing, '', AgentHubNetwork::profile($connection), $connection->credential());
         }

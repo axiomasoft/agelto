@@ -16,6 +16,21 @@ use Tests\Support\ProcessCore\Http\WireFixture;
 
 pest()->group('analysis-execution', 'provider-and-worker-recovery');
 
+test('платная цель AgentHub принимает вложение только с поддержкой вложений и нормализации', function (array $capabilities): void {
+    $target = new ExecutionTarget;
+    $target->forceFill([
+        'remote_kind' => 'api', 'billing_mode' => 'metered_api',
+        'allowed_efforts' => [], 'capabilities' => $capabilities,
+    ]);
+
+    expect(fn () => ExecutionTargetSnapshot::select($target, null, true))
+        ->toThrow(InvalidArgumentException::class, 'Цель AgentHub не поддерживает этот режим, усилие или условия тарификации.');
+})->with([
+    'нет нормализации' => [['supports_attachments' => true]],
+    'нормализация отключена' => [['supports_attachments' => true, 'normalized_files' => false]],
+    'вложения отключены' => [['supports_attachments' => false, 'normalized_files' => true]],
+]);
+
 test('каталог скрывает недоступную учётку для новых запусков и хранит снимок старого запуска', function (string $availability): void {
     $wire = new WireFixture;
     try {

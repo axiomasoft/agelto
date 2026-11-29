@@ -41,7 +41,7 @@ final class AgentHubWireCodec implements ProviderWireCodec
             'target' => ['account_id' => $account, 'model' => $context->model,
                 'reasoning_effort' => $context->thinking['effort'] ?? null, 'failover_policy' => 'none'],
             'execution_mode' => 'async', 'max_repair_turns' => 0, 'allow_paid_fallback' => false,
-            ...(($context->options['billing_mode'] ?? null) === 'metered_api' ? ['max_cost_usd' => $plan->pricing->upperBound] : []),
+            ...(($context->options['billing_mode'] ?? null) === 'metered_api' ? ['max_cost_usd' => bcadd($plan->pricing->upperBound, '0', 6)] : []),
         ]);
 
         return new ProviderWireRequest($plan, 'POST', $origin.'/v1/jobs', $origin, $body, authScheme: AuthHeaderScheme::Bearer);

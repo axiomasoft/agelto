@@ -52,6 +52,7 @@ use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Opis\JsonSchema\CompliantValidator;
 use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -60,13 +61,22 @@ use Tests\Support\ProcessCore\PublicationRuntimeFixtures;
 pest()->group('analysis-execution', 'provider-and-worker-recovery', 'structured-extraction-contract');
 
 /** @return array{AnalysisRunSnapshot, WorkId, ExecutionTarget} */
-function launchAgentHubDialogue(WireFixture $wire, AnalysisRunSnapshot $basis): array
+function launchAgentHubDialogue(WireFixture $wire, AnalysisRunSnapshot $basis, bool $metered = false): array
 {
     AgentHubFixtures::install($wire);
     $finance = app(FinancialReservationRepository::class);
     $finance->configureAccount('agenthub-fixture', 'USD', 1, null, 'fixture', 'изолированный тест');
-    $finance->openPeriod('agenthub-fixture', 'USD', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '0');
-    AgentHubFixtures::json($wire, '/v1/catalog', AgentHubFixtures::catalog());
+    $finance->openPeriod('agenthub-fixture', 'USD', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', $metered ? '2.00' : '0');
+    $catalog = AgentHubFixtures::catalog();
+    if ($metered) {
+        $catalog['targets'][0] = array_replace($catalog['targets'][0], [
+            'kind' => 'api', 'provider' => 'gemini', 'billing_mode' => 'metered_api',
+            'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true, 'enforces_output_token_cap' => true],
+            'pricing' => ['currency' => 'USD', 'input_per_million_usd' => '1.00', 'output_per_million_usd' => '8.00',
+                'cached_input_per_million_usd' => '0.20', 'max_cost_usd' => '1.250000'],
+        ]);
+    }
+    AgentHubFixtures::json($wire, '/v1/catalog', $catalog);
     app(AgentHubCatalogSynchronizer::class)->sync();
     $target = ExecutionTarget::query()->sole();
     $id = new ProcessUuid(app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
@@ -117,7 +127,9 @@ function agentHubDialogueReceipt(string $physical, string $requestHash, string $
 }
 
 test('разбор вложения восстанавливает потерянный ответ постановки и использует локальную квитанцию после истечения результата', function (string $case): void {
-    $valid = $case === 'valid';
+    $metered = $case === 'metered';
+    $valid = $case === 'valid' || $metered;
+    $expectedSpent = $metered ? '0.55000000' : '0.00000000';
     $wire = new WireFixture;
     try {
         [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready();
@@ -128,7 +140,7 @@ test('разбор вложения восстанавливает потеря�
         $basis = $window->run;
         $before = DB::table('prc_document_versions')->where('id', $basis->documentVersionId)->sole();
         $review = DB::table('prc_ai_analyses')->where('analysis_run_id', $basis->id->value)->sole();
-        [$run, $work, $target] = launchAgentHubDialogue($wire, $basis);
+        [$run, $work, $target] = launchAgentHubDialogue($wire, $basis, $metered);
         $id = $run->id;
         $extract = static fn (ExecutionLease $lease) => agentHubDialogueExtract($run, $lease);
         $lease = FinalizeFixtures::running($work);
@@ -153,10 +165,19 @@ test('разбор вложения восстанавливает потеря�
             ->and(DB::table('llm_budget_reservations')->count())->toBe($reservationCount + 1);
 
         $body = json_decode(base64_decode($submit['body_base64'], true), flags: JSON_THROW_ON_ERROR);
+        $schema = json_decode(file_get_contents(base_path('tests/Fixtures/Llm/agenthub_job_request.v1.schema.json')), flags: JSON_THROW_ON_ERROR);
+        $validator = new CompliantValidator;
+        expect($validator->validate($body, $schema)->isValid())->toBeTrue();
         expect($body->target->account_id)->toBe(AgentHubFixtures::ACCOUNT)
             ->and($body->target->reasoning_effort)->toBe('low')->and($body->target->failover_policy)->toBe('none')
             ->and($body->attachments[0]->file_id)->toBe(AgentHubFixtures::FILE)
             ->and($body->allow_paid_fallback)->toBeFalse();
+        $period = DB::table('llm_budget_periods')->where('account_id', 'agenthub-fixture');
+        if ($metered) {
+            expect($body->max_cost_usd)->toBe('1.250000')
+                ->and($period->soleValue('reserved'))->toBe('1.25000000')
+                ->and($period->soleValue('spent'))->toBe('0.00000000');
+        }
         $bodyHash = CanonicalJson::hash(['dialogue' => $body, 'inline_files' => null, 'max_tokens' => null]);
         $requestHash = CanonicalJson::hash(['attachments' => [[$filename, strlen('fixture source'), hash('sha256', 'fixture source')]],
             'body_sha256' => $bodyHash, 'history' => null]);
@@ -181,7 +202,17 @@ test('разбор вложения восстанавливает потеря�
             expect(hash('sha256', $parsed))->not->toBe(hash('sha256', $raw));
             $output = json_decode($parsed, flags: JSON_THROW_ON_ERROR);
         }
-        AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/receipt', agentHubDialogueReceipt($physical, $requestHash, $raw));
+        $receipt = agentHubDialogueReceipt($physical, $requestHash, $raw);
+        if ($metered) {
+            $receipt['provider'] = 'gemini';
+            $receipt['billing_mode'] = 'metered_api';
+            $receipt['total_cost_usd'] = $expectedSpent;
+            $receipt['attempts'][0]['status'] = 'VALIDATION_FAILED';
+            $receipt['attempts'][0]['cost_usd'] = '0.340000';
+            $receipt['attempts'][] = ['attempt_id' => ProcessUuid::random()->value, 'account_id' => AgentHubFixtures::ACCOUNT,
+                'status' => 'SUCCEEDED', 'cost_usd' => '0.210000'];
+        }
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/receipt', $receipt);
         AgentHubFixtures::json($wire, '/v1/jobs/'.$job.'/result', ['job_id' => $job, 'status' => 'COMPLETED',
             'raw_output' => $case === 'digest' ? $raw.' ' : $raw, 'output' => $output]);
         $wire->respond('/v1/jobs/'.$job.'/result', 'gone', 410);
@@ -214,7 +245,9 @@ test('разбор вложения восстанавливает потеря�
         expect($call->receipt_state)->toBe('verified')
             ->and(Storage::disk($call->receipt_disk)->exists($call->receipt_key))->toBeTrue()
             ->and(DB::table('llm_budget_reservations')->count())->toBe($reservationCount + 1)
-            ->and(DB::table('llm_budget_reservations')->where('id', $call->reservation_id)->soleValue('settled_amount'))->toBe('0.00000000');
+            ->and(DB::table('llm_budget_reservations')->where('id', $call->reservation_id)->soleValue('settled_amount'))->toBe($expectedSpent)
+            ->and($period->soleValue('reserved'))->toBe('0.00000000')
+            ->and($period->soleValue('spent'))->toBe($expectedSpent);
 
         if (! $valid) {
             expect($finish($lease, $outcome)->state?->value)->toBe('blocked')
@@ -267,6 +300,7 @@ test('разбор вложения восстанавливает потеря�
     }
 })->with([
     'точные байты JSON с отступами при потере 202' => 'valid',
+    'API-цель резервирует лимит задания и списывает сумму всех попыток' => 'metered',
     'повреждённый JSON' => 'json',
     'неверный хеш исходного результата' => 'digest',
     'неверная сумма позиции' => 'item',

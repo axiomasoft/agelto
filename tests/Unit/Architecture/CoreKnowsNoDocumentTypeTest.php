@@ -102,7 +102,8 @@ test('периметр ядра собран правилом вычитания
     // 151 = 144 + AuthHeaderScheme, ProviderWireCodec, ProviderCodecs, OpenAiStrictSchemaCompiler, OpenAiChatCompletionsClient, OpenAiReceiptPolicy, GeminiWireCodec.
     // Two candidate/primary commands and the normalized estimate writer.
     // AgentHub adds catalog, async network and extraction carriers.
-    expect($classes)->toHaveCount(167)
+    // 169 = 167 + AnalysisTargetSelector and DefaultEnvTargetSelector for document-type-neutral target selection.
+    expect($classes)->toHaveCount(169)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\DiagnosticSourceMethod')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Llm\Providers\CatalogOnlyProvider')

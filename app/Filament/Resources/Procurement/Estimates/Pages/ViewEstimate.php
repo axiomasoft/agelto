@@ -109,7 +109,7 @@ class ViewEstimate extends ViewRecord
                 ->required(fn (Get $get): bool => ! $hub($get))
                 ->options(fn (): array => app(AnalysisProviderConnections::class)->profileOptions()),
             Select::make('account')->label('Учётка')->visible($hub)->required($hub)->live()
-                ->options(fn (): array => ExecutionTarget::query()->selectable()->where('billing_mode', 'subscription_quota')
+                ->options(fn (): array => ExecutionTarget::query()->selectable()
                     ->select('connection_id', 'remote_account_id', 'account_label', 'remote_provider')->distinct()
                     ->orderBy('account_label')->get()->mapWithKeys(fn (ExecutionTarget $target): array => [
                         $target->connection_id.'|'.$target->remote_account_id => $target->account_label.' / '.$target->remote_provider.' ('.$target->connection_id.')',
@@ -129,8 +129,15 @@ class ViewEstimate extends ViewRecord
                         return [];
                     }
 
-                    return ExecutionTarget::query()->selectable()->where('billing_mode', 'subscription_quota')
-                        ->where('connection_id', $connection)->where('remote_account_id', $account)->orderBy('display_name')->pluck('display_name', 'id')->all();
+                    return ExecutionTarget::query()->selectable()
+                        ->where('connection_id', $connection)->where('remote_account_id', $account)->orderBy('display_name')->get()->mapWithKeys(function (ExecutionTarget $target): array {
+                            $input = $target->pricing['input_per_million_usd'] ?? null;
+                            $output = $target->pricing['output_per_million_usd'] ?? null;
+                            $price = $target->billing_mode === 'metered_api' && is_string($input) && is_string($output)
+                                ? ' (≈ $'.$input.' вход / $'.$output.' выход за 1 млн токенов)' : '';
+
+                            return [$target->id => $target->display_name.$price];
+                        })->all();
                 })
                 ->afterStateUpdated(fn (Set $set) => $set('effort', null)),
             Select::make('effort')->label('Effort')->visible(fn (Get $get): bool => $hub($get) && $efforts($get) !== [])

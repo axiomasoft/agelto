@@ -268,6 +268,12 @@
       "runtime": "resources/ai/schemas/agenthub_catalog.v1.schema.json",
       "sha256": "0cb0915825d305f7ad2f4d2636f02df79d410e900285b317383d5d0fb9a949a7",
       "source": "resources/ai/schemas/agenthub_catalog.v1.schema.json"
+    },
+    {
+      "provenance": "verbatim AgentHub config/schemas/agenthub_job_request.v1.schema.json",
+      "runtime": "tests/Fixtures/Llm/agenthub_job_request.v1.schema.json",
+      "sha256": "41b97ab9b3eedea89bb3e19b2764985b5e7aae3c45a1d5101dd68c5b3e8a67f5",
+      "source": "tests/Fixtures/Llm/agenthub_job_request.v1.schema.json"
     }
   ],
   "format": "process-core-runtime-inputs/v1",

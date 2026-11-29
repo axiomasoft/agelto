@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $id
  * @property string $connection_id
  * @property string $remote_account_id
+ * @property string $remote_kind
  * @property string $remote_provider
  * @property string $account_label
  * @property string $model_id
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property list<string> $allowed_efforts
  * @property string|null $default_effort
  * @property array<string,mixed> $capabilities
+ * @property array<string,mixed>|null $pricing
  * @property string $billing_mode
  * @property int $catalog_revision
  * @property bool $is_available_for_new_runs
