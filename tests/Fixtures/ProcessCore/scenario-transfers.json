@@ -25128,6 +25128,20 @@
       ],
       "reason": "Initial applicability integrity check rejects removal of the sole owner and preserves the platform mapping.",
       "contract": "Clean initial schema and catalog; docs/dev/database.md"
+    },
+    {
+      "source": {
+        "file": "tests/Feature/Organization/OrganizationIdentifierMigrationTest.php",
+        "name": "переход на внешние идентификаторы сохраняет старые коды и допускает обратный перенос"
+      },
+      "replacements": [
+        {
+          "file": "tests/Feature/Organization/OrganizationIdentifierMigrationTest.php",
+          "name": "исходная схема сохраняет внешние идентификаторы с ведущими нулями и находит их владельца"
+        }
+      ],
+      "reason": "Clean installs store external identifiers directly. The replacement verifies that each identifier retains its exact text and resolves its owner.",
+      "contract": "Clean initial schema and organization identity; docs/dev/database.md"
     }
   ]
 }

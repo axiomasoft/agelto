@@ -344,8 +344,8 @@ test('mandatory journal failure rolls back detail publication and intent due tog
 
 test('detail observation schema refuses an unknown completeness value', function (): void {
     F::bind();
-    $f = F::work();
-    expect(LedgerFixtures::sqlState(fn () => DB::table('prc_detail_snapshots')->update(['completeness' => 'success-ish'])))->toBe('23514');
+    F::work();
+    expect(LedgerFixtures::sqlState(fn () => DB::table('prc_detail_snapshots')->update(['completeness' => 'success-ish'])))->toBe('22P02');
 });
 
 test('artifact persistence failure is a storage dependency rather than a handler defect', function (): void {

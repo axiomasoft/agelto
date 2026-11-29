@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "25fe8f49926d33699a6b6dabf7b7dab9c648496286ee53618705521107b22828",
+            "sha256": "cd142ccd5e1f3510eb4b620b21c8fb375675bc5317249e05bf8b4ec1edb6f7f1",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -2748,8 +2748,12 @@
         {
             "path": "tests/Feature/Organization/OrganizationIdentifierMigrationTest.php",
             "scenarios": [
+                "исходная схема сохраняет внешние идентификаторы с ведущими нулями и находит их владельца"
+            ],
+            "original_scenarios": [
                 "переход на внешние идентификаторы сохраняет старые коды и допускает обратный перенос"
-            ]
+            ],
+            "change_reason": "The initial schema stores external identifiers directly and verifies value and owner lookup."
         },
         {
             "path": "tests/Feature/Organization/OrganizationPartiesProcessorTest.php",

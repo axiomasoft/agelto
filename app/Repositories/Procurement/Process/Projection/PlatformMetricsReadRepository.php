@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Governance\WorkStateCount;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Projection\MetricMeasurement;
 use App\Dto\Procurement\Process\Projection\PlatformMetricsSnapshot;
+use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ControlMode;
@@ -115,9 +116,9 @@ final readonly class PlatformMetricsReadRepository
             FROM prc_crawl_blocks b JOIN prc_crawl_runs c ON c.id=b.crawl_run_id
             JOIN prc_registries r ON r.id=(b.partition_payload->>'registryId')::bigint
             JOIN prc_platforms p ON p.id=r.platform_id
-            WHERE p.code=? AND c.listing_kind IN ('fresh','reconciliation') AND jsonb_exists(b.partition_payload, 'streamKey')
+            WHERE p.code=? AND c.listing_kind IN (?, ?) AND jsonb_exists(b.partition_payload, 'streamKey')
             GROUP BY c.id, b.partition_payload->>'streamKey', b.partition_payload->>'windowStart', b.partition_payload->>'windowEnd'
-            ORDER BY stream, start, finish", [$platform->value]);
+            ORDER BY stream, start, finish", [$platform->value, AcquisitionKind::Fresh->value, AcquisitionKind::Delta->value]);
     }
 
     private function partitions(PlatformCode $platform): LedgerRow

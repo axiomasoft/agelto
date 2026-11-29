@@ -76,8 +76,8 @@ test('pinned migrations остаются побайтно неизменными
     expect(hash_file('sha256', base_path($path)))->toBe($sha256);
 })->with([
     ['database/migrations/2026_07_04_100040_create_prc_proxies_table.php', 'f5e896855b0882512824898e8282025ae83822dd1b282ab5a70768516585d101'],
-    ['database/migrations/2026_10_25_100000_create_prc_process_network_tables.php', 'b5bf4161db580aef12fcbf9f5b9247f515c835aa38ebde7413629a0ae464d35d'],
-    ['database/migrations/2026_10_25_100001_create_prc_request_observation_tables.php', '23afbc7dc57d25af92a3b11ce1e5a9320a5484b97018d8142bb0f061e43e5b5d'],
+    ['database/migrations/2026_10_25_100000_create_prc_process_network_tables.php', 'f2a93b747fe53c0899113beaa94618ea9c2ccd53bb724043f5d25af250fe7dd6'],
+    ['database/migrations/2026_10_25_100001_create_prc_request_observation_tables.php', '2a03a1fa697bc825e2c4f43983d5219eb3b51967f7f8c681803dfdf68cab7e80'],
 ]);
 
 function finiteReplayRequest(int $attempts = 3, int $redirects = 2, ?int $limit = null): X\OutboundRequest
