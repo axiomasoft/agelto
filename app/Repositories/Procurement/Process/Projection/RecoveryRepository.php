@@ -391,6 +391,9 @@ final readonly class RecoveryRepository
         if ($finding->expectedInputHash->hex !== $snapshot->inputHash->hex || ! $prefix->intentActive
             || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
             $this->works->supersedeLocked($snapshot, $prefix, $ids['event'], $ids['projection'], ActorKind::Reconciler);
+            if ($finding->mode !== ProviderRecoveryMode::ResumeAsyncOperation) {
+                $this->clearTerminalProviderCheckpoint($snapshot->workId, WorkState::Superseded->value, $pinnedSeq);
+            }
             $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($stage));
 
             return RecoveryOutcome::Recovered;
@@ -438,14 +441,22 @@ final readonly class RecoveryRepository
 
             return RecoveryOutcome::Skipped;
         }
-        DB::update(
+        $this->clearTerminalProviderCheckpoint($snapshot->workId, $work->string('state'), $pinnedSeq);
+
+        return RecoveryOutcome::Recovered;
+    }
+
+    private function clearTerminalProviderCheckpoint(WorkId $workId, string $state, int $pinnedSeq): void
+    {
+        $updated = DB::update(
             'UPDATE prc_process_work
              SET checkpoint = NULL, checkpoint_schema_version = NULL, checkpoint_seq = checkpoint_seq + 1, updated_at = clock_timestamp()
              WHERE id = ? AND state = ? AND checkpoint_seq = ?',
-            [$snapshot->workId->value->value, $work->string('state'), $pinnedSeq],
+            [$workId->value->value, $state, $pinnedSeq],
         );
-
-        return RecoveryOutcome::Recovered;
+        if ($updated !== 1) {
+            throw new \LogicException('Provider recovery fence did not match the locked terminal work.');
+        }
     }
 
     /** Settles financial evidence even if the verified receipt leaves the work blocked. */

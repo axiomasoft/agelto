@@ -6,6 +6,7 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\PromptCompositionPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
+use App\Filament\Resources\Procurement\Ai\ExecutionTargets\ExecutionTargetResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
 use App\Filament\Resources\Procurement\Ai\LlmRoutes\LlmRouteResource;
 use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
@@ -48,6 +49,7 @@ test('назначает всем обнаруженным ресурсам ос
         CrawlerResource::class => ['Сбор данных', 'Задания сбора', 10],
         FixtureResource::class => ['Качество анализа', 'Эталонные документы', 10],
         DatasetExampleResource::class => ['Качество анализа', 'Проверенные примеры', 20],
+        ExecutionTargetResource::class => ['Настройка AI', 'Цели AgentHub', null],
         ProviderResource::class => ['Настройка AI', 'AI-провайдеры', 10],
         LlmRouteResource::class => ['Настройка AI', 'Модели для задач', 20],
         PromptResource::class => ['Настройка AI', 'Инструкции для AI', 30],
