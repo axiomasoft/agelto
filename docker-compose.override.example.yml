@@ -29,7 +29,7 @@
 # services:
 #   glitchtip-postgres:
 #     image: postgres:19-alpine
-#     restart: unless-stopped
+#     restart: "no"
 #     volumes:
 #       - glitchtip_postgres_data:/var/lib/postgresql/data
 #     environment:
@@ -39,7 +39,7 @@
 #
 #   glitchtip-redis:
 #     image: redis:8.12-alpine
-#     restart: unless-stopped
+#     restart: "no"
 #     networks: [agelto_network]
 #
 #   glitchtip-migrate:
@@ -60,7 +60,7 @@
 #
 #   glitchtip-web:
 #     image: glitchtip/glitchtip:latest
-#     restart: unless-stopped
+#     restart: "no"
 #     ports: ["127.0.0.1:8000:8000"]
 #     environment: *glitchtip_env
 #     depends_on: [glitchtip-migrate]
@@ -68,7 +68,7 @@
 #
 #   glitchtip-worker:
 #     image: glitchtip/glitchtip:latest
-#     restart: unless-stopped
+#     restart: "no"
 #     command: ["./bin/run-celery-with-beat.sh"]
 #     environment: *glitchtip_env
 #     depends_on: [glitchtip-migrate]

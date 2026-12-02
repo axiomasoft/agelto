@@ -8,7 +8,7 @@ use Symfony\Component\Yaml\Yaml;
 
 pest()->group('delivery-and-daemon-lifecycle');
 
-test('dev и prod разрешают четыре core daemon services на образе app с собственными командами и healthchecks', function (string $file, string $image, array $volumes): void {
+test('dev и prod разрешают четыре core daemon services на образе app с собственными командами и healthchecks', function (string $file, string $image, string $restartPolicy, array $volumes): void {
     // Разрешаем YAML aliases/merge и image/project placeholders фиксированными fixture values.
     // Ни .env, ни Docker socket, ни запуск dev/prod services этому контрактному тесту не нужны.
     $source = file_get_contents(base_path($file));
@@ -60,7 +60,7 @@ test('dev и prod разрешают четыре core daemon services на об
             ->and($service['command'])->toBe(['php', 'artisan', 'process:daemon', $role])
             ->and($service['entrypoint'])->toBe(['/usr/local/bin/docker-php-serversideup-entrypoint'])
             ->and($service['working_dir'])->toBe('/var/www/html')
-            ->and($service['restart'])->toBe('unless-stopped')
+            ->and($service['restart'])->toBe($restartPolicy)
             ->and($service['stop_signal'])->toBe('SIGTERM')
             ->and($service['stop_grace_period'])->toBe('60s')
             ->and($service['healthcheck'])->toBe([
@@ -84,10 +84,10 @@ test('dev и prod разрешают четыре core daemon services на об
         ->toBe([3600, 256, 10, 30])
         ->and((int) rtrim($services['horizon']['stop_grace_period'], 's'))->toBeGreaterThanOrEqual(370);
 })->with([
-    'development' => ['docker-compose.yml', 'agelto_daemon_contract-app', [
+    'development' => ['docker-compose.yml', 'agelto_daemon_contract-app', 'no', [
         './:/var/www/html',
         'app_bootstrap_cache:/var/www/html/bootstrap/cache',
         'app_storage_framework:/var/www/html/storage/framework',
     ]],
-    'production' => ['docker-compose.prod.yml', 'agelto/app:daemon-contract', ['app_storage:/var/www/html/storage']],
+    'production' => ['docker-compose.prod.yml', 'agelto/app:daemon-contract', 'unless-stopped', ['app_storage:/var/www/html/storage']],
 ]);
