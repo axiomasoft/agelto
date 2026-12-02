@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Dto\Procurement\Parsing\Rules\ListingRuleSetDto;
+use App\Enums\Procurement\Parsing\DriftSeverity;
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleEventType;
 use App\Enums\Procurement\Process\Core\StageCode;
@@ -131,7 +132,7 @@ test('менеджер публикует правила, фиксирует д�
     $driftEvent = $manager->recordDriftDetected(
         ruleSetId: $published->rule_set_id,
         ruleVersionId: $published->id,
-        signal: new DriftSignal('missing_column', StageCode::Listing, 'external_id', 'Номер', null, 'critical'),
+        signal: new DriftSignal('missing_column', StageCode::Listing, 'external_id', 'Номер', null, DriftSeverity::Critical),
     );
     expect($driftEvent->event_type)->toBe(ParsingRuleEventType::DriftDetected);
 

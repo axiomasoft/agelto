@@ -209,14 +209,7 @@ final class ParsingRuleManager
             actorType: $actorType,
             actorId: $actorId,
             reason: sprintf('[%s] %s', $signal->signalCode, $signal->fieldOrSelector),
-            metadata: [
-                'signal_code' => $signal->signalCode,
-                'stage' => $signal->stage->value,
-                'field_or_selector' => $signal->fieldOrSelector,
-                'expected' => $signal->expected,
-                'actual' => $signal->actual,
-                'severity' => $signal->severity,
-            ],
+            metadata: $signal->toArray(),
         );
     }
 

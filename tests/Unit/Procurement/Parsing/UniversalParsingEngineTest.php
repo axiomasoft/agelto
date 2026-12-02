@@ -15,6 +15,7 @@ use App\Dto\Procurement\Parsing\Rules\EventJournalRule;
 use App\Dto\Procurement\Parsing\Rules\JsonDetailRule;
 use App\Dto\Procurement\Parsing\Rules\JsonListingRule;
 use App\Dto\Procurement\Parsing\Rules\ListingColumnsRule;
+use App\Enums\Procurement\Parsing\DriftSeverity;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Services\Procurement\Platform\Contracts\CardUrlRouter;
@@ -140,7 +141,7 @@ test('JSON-экстрактор и коллектор дрейфа работа�
         ->and($detail['documents'])->toBe([['title' => 'doc.pdf']]);
 
     $drift->clear();
-    $drift->record(new DriftSignal('selector_miss', StageCode::Detail, '.title', null, null, 'critical'));
+    $drift->record(new DriftSignal('selector_miss', StageCode::Detail, '.title', null, null, DriftSeverity::Critical));
     expect($drift->hasCritical())->toBeTrue()
         ->and($drift->signals())->toHaveCount(1);
 });

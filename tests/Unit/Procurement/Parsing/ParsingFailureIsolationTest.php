@@ -2,15 +2,19 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Dto\Procurement\Parsing\Primitives\ColumnMappingRule;
 use App\Dto\Procurement\Parsing\Primitives\EventClassificationRule;
 use App\Dto\Procurement\Parsing\Primitives\RegexPattern;
 use App\Dto\Procurement\Parsing\Primitives\SelectorChain;
 use App\Dto\Procurement\Parsing\Rules\EventJournalRule;
 use App\Dto\Procurement\Parsing\Rules\ListingColumnsRule;
+use App\Enums\Procurement\Parsing\DriftSeverity;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Services\Procurement\Parsing\Validation\SafeRegex;
 use App\Services\Procurement\Platform\Contracts\DomExtractor;
+use App\Services\Procurement\Platform\Contracts\DriftCollector;
 use App\Services\Procurement\Platform\Contracts\EventTableExtractor;
 use App\Services\Procurement\Platform\Contracts\TabularSummaryMapper;
 use Illuminate\Support\Facades\Log;
@@ -72,4 +76,24 @@ test('одна аномальная строка журнала остаётся
         null,
         ProcurementEventType::ProtocolPublished->value,
     ]);
+});
+
+test('дрейф вёрстки попадает в журнал один раз на разбор, critical — уровнем error', function (): void {
+    Log::spy();
+    $drift = app(DriftCollector::class);
+    $drift->clear();
+
+    $drift->record(new DriftSignal('documents_container_missing', StageCode::Detail, '.docs'));
+    $drift->record(new DriftSignal('documents_container_missing', StageCode::Detail, '.docs'));
+    $drift->record(new DriftSignal('event_journal_table_missing', StageCode::Detail, 'table#event', severity: DriftSeverity::Critical));
+
+    expect($drift->signals())->toHaveCount(2)->and($drift->hasCritical())->toBeTrue();
+    Log::shouldHaveReceived('warning')->withArgs(
+        static fn (string $message, array $context): bool => $message === 'parsing.drift_detected'
+            && $context['signal_code'] === 'documents_container_missing' && $context['severity'] === 'warning',
+    )->once();
+    Log::shouldHaveReceived('error')->withArgs(
+        static fn (string $message, array $context): bool => $message === 'parsing.drift_detected'
+            && $context['signal_code'] === 'event_journal_table_missing',
+    )->once();
 });
