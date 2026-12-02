@@ -254,3 +254,49 @@ test('DTO правил парсинга поддерживают round-trip се
     $detailDto = DetailRuleSetDto::fromArray($detailArray);
     expect(DetailRuleSetDto::fromArray($detailDto->toArray()))->toEqual($detailDto);
 });
+
+test('относительные маршруты карточки: ровно один {regNumber}, без "//" и фрагмента', function (string $template, ?string $code): void {
+    $result = app(ParsingRuleValidator::class)->validate(
+        StageCode::Detail,
+        validationTestDetailPayload(['routes' => ['journal_path' => $template]]),
+        definition: validationTestPlatformDefinition(),
+    );
+    $codes = array_column($result->issues, 'code');
+
+    if ($code === null) {
+        expect($result->valid)->toBeTrue()->and($codes)->toBe([]);
+
+        return;
+    }
+    expect($result->valid)->toBeFalse()->and($codes)->toContain($code);
+})->with([
+    'корректный путь' => ['/card/journal?regNumber={regNumber}', null],
+    'протокол-относительный адрес' => ['//attacker.tld/{regNumber}', 'routes.invalid_path_or_url'],
+    'путь без ведущего слеша' => ['card/{regNumber}', 'routes.invalid_path_or_url'],
+    'http вместо https' => ['http://example.test/{regNumber}', 'routes.invalid_path_or_url'],
+    'нет плейсхолдера' => ['/card/journal', 'url.missing_or_duplicate_placeholder'],
+    'плейсхолдер дважды' => ['/card/{regNumber}/{regNumber}', 'url.missing_or_duplicate_placeholder'],
+    'фрагмент' => ['/card/{regNumber}#journal', 'routes.fragment_forbidden'],
+]);
+
+test('семантика detail проверяет селекторы во всех секциях, а не только в envelope', function (): void {
+    $result = app(ParsingRuleValidator::class)->validate(StageCode::Detail, validationTestDetailPayload([
+        'parties' => ['customer_name_selectors' => ['div:contains("Заказчик")']],
+        'documents' => ['item_selectors' => ['li:contains("Документ")']],
+    ]));
+    $paths = array_column($result->issues, 'path');
+
+    expect($result->valid)->toBeFalse()
+        ->and($paths)->toContain('$.parties.customer_name_selectors[0]')
+        ->and($paths)->toContain('$.documents.item_selectors[0]');
+});
+
+test('лимиты listing: размер страницы, строка заголовка CSV', function (): void {
+    $result = app(ParsingRuleValidator::class)->validate(StageCode::Listing, validationTestListingPayload([
+        'transport' => ['default_page_size' => 1_001],
+        'csv_dialect' => ['header_row_index' => 101],
+    ]));
+
+    expect($result->valid)->toBeFalse()
+        ->and(array_column($result->issues, 'code'))->toContain('listing.page_size_limit_exceeded', 'csv.header_row_index_exceeded');
+});
