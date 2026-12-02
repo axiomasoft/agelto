@@ -75,7 +75,7 @@ test('загружает закрытую документацию без browse
     await expect(page.locator('body')).toBeVisible();
 
     for (const directUrl of [
-        '/documentation/business/',
+        '/documentation/managers/',
         '/documentation/operators/production/server-setup',
         '/documentation/operators/production/deployment',
     ]) {
