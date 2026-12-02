@@ -6,7 +6,7 @@ namespace App\Exceptions\Procurement\Health;
 
 use App\Exceptions\Procurement\OperationFailed;
 
-final class HealthBaselineUnavailableException extends OperationFailed
+final class HealthBaselineUnavailable extends OperationFailed
 {
     public function __construct(string $reason)
     {

@@ -7,8 +7,8 @@ namespace App\Services\Procurement\Parsing;
 use App\Dto\Procurement\Parsing\Extraction\ResolvedParsingRuleSet;
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabledException;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailableException;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
 use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Procurement\Parsing\ParsingRuleReadRepository;
 
@@ -60,7 +60,7 @@ final class ParsingRuleSetResolver
         }
 
         if ($pointer['is_enabled'] === false) {
-            throw new ParsingRuleSetDisabledException(sprintf(
+            throw new ParsingRuleSetDisabled(sprintf(
                 'Parsing rule set #%d (%s/%s) is disabled.',
                 $pointer['rule_set_id'],
                 $platformCode,
@@ -72,7 +72,7 @@ final class ParsingRuleSetResolver
         $rulesHashHex = $pointer['rules_hash_hex'];
 
         if ($versionId === null || $rulesHashHex === null) {
-            throw new ParsingRuleSetUnavailableException(sprintf(
+            throw new ParsingRuleSetUnavailable(sprintf(
                 'Parsing rule set #%d (%s/%s) has no active version.',
                 $pointer['rule_set_id'],
                 $platformCode,
@@ -93,7 +93,7 @@ final class ParsingRuleSetResolver
 
         $version = $this->readRepository->findVersionPayloadById($versionId);
         if ($version === null) {
-            throw new ParsingRuleSetUnavailableException(sprintf(
+            throw new ParsingRuleSetUnavailable(sprintf(
                 'Active parsing rule version #%d could not be loaded.',
                 $versionId,
             ));

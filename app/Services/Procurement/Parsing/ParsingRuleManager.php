@@ -14,7 +14,7 @@ use App\Enums\Procurement\Parsing\ParsingRuleEventType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSetException;
+use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Models\Procurement\Parsing\ParsingRuleEvent;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
@@ -71,7 +71,7 @@ final class ParsingRuleManager
         $resolvedDefinition = $this->resolveDefinition($definition, $platformId);
         $validation = $this->validator->validate($stage, $rules, $schemaVersion, $resolvedDefinition);
         if (! $validation->valid) {
-            throw new InvalidParsingRuleSetException($validation);
+            throw new InvalidParsingRuleSet($validation);
         }
 
         $dto = $this->validator->hydrateDto($stage, $rules);
@@ -122,7 +122,7 @@ final class ParsingRuleManager
         $resolvedDefinition = $this->resolveDefinition($definition, $platformId);
         $validation = $this->validator->validate($stage, $rules, $schemaVersion, $resolvedDefinition);
         if (! $validation->valid) {
-            throw new InvalidParsingRuleSetException($validation);
+            throw new InvalidParsingRuleSet($validation);
         }
 
         $dto = $this->validator->hydrateDto($stage, $rules);

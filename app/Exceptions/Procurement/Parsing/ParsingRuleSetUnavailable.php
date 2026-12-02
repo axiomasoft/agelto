@@ -9,4 +9,4 @@ use RuntimeException;
 /**
  * Активная версия набора правил парсинга отсутствует или недоступна.
  */
-final class ParsingRuleSetUnavailableException extends RuntimeException {}
+final class ParsingRuleSetUnavailable extends RuntimeException {}

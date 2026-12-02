@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Exceptions\Procurement\Health\HealthBaselineUnavailableException;
+use App\Exceptions\Procurement\Health\HealthBaselineUnavailable;
 use App\Services\Procurement\Health\HealthBaselineReader;
 
 test('ридер возвращает типизированный эталон и хеширует байты файла', function (): void {
@@ -31,7 +31,7 @@ test('ридер отклоняет эталон без обязательног
     file_put_contents($path, json_encode(['platform' => 'eis'], JSON_THROW_ON_ERROR));
 
     expect(fn () => app(HealthBaselineReader::class)->read())
-        ->toThrow(HealthBaselineUnavailableException::class, 'отсутствует обязательный ключ');
+        ->toThrow(HealthBaselineUnavailable::class, 'отсутствует обязательный ключ');
 
     unlink($path);
 });
@@ -45,7 +45,7 @@ test('ридер отклоняет нетипизированные значе�
     ], JSON_THROW_ON_ERROR));
 
     expect(fn () => app(HealthBaselineReader::class)->read())
-        ->toThrow(HealthBaselineUnavailableException::class, 'структура эталона не соответствует контракту');
+        ->toThrow(HealthBaselineUnavailable::class, 'структура эталона не соответствует контракту');
 
     unlink($path);
 });

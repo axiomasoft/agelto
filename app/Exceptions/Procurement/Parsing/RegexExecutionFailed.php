@@ -9,4 +9,4 @@ use RuntimeException;
 /**
  * Ошибка безопасного выполнения регулярного выражения (превышение лимитов PCRE или длины входа).
  */
-final class ParsingRegexExecutionException extends RuntimeException {}
+final class RegexExecutionFailed extends RuntimeException {}

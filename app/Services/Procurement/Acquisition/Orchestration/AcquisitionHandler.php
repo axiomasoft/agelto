@@ -27,8 +27,8 @@ use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabledException;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailableException;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -121,7 +121,7 @@ final readonly class AcquisitionHandler implements StageHandler
                 stage: $this->stage,
                 registryCode: $registryCode,
             );
-        } catch (ParsingRuleSetDisabledException|ParsingRuleSetUnavailableException) {
+        } catch (ParsingRuleSetDisabled|ParsingRuleSetUnavailable) {
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 

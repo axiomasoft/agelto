@@ -24,7 +24,7 @@ use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Enums\Procurement\ProtocolType;
-use App\Exceptions\Procurement\Parsing\ParsingRegexExecutionException;
+use App\Exceptions\Procurement\Parsing\RegexExecutionFailed;
 use App\Services\Procurement\Parsing\Validation\ParsingRuleValidator;
 use App\Services\Procurement\Parsing\Validation\SafeRegex;
 
@@ -179,10 +179,10 @@ test('SafeRegex отклоняет ReDoS-паттерны, x-флаг, PCRE-гл
     $oversizedSubject = str_repeat('a', 65_537);
 
     expect(fn () => SafeRegex::match($safe, $oversizedSubject))
-        ->toThrow(ParsingRegexExecutionException::class);
+        ->toThrow(RegexExecutionFailed::class);
 
     expect(fn () => SafeRegex::replace($safe, 'b', $oversizedSubject))
-        ->toThrow(ParsingRegexExecutionException::class);
+        ->toThrow(RegexExecutionFailed::class);
 });
 
 test('валидатор блокирует SSRF и origin bypass в URL-шаблонах правил', function (): void {

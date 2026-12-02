@@ -8,7 +8,7 @@ use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSetException;
+use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
@@ -80,7 +80,7 @@ class CreateParsingRuleSet extends CreateRecord
                 actorId: $actorId,
                 autoHealMode: $autoHealMode,
             );
-        } catch (InvalidParsingRuleSetException $e) {
+        } catch (InvalidParsingRuleSet $e) {
             throw ValidationException::withMessages([
                 'rules_json' => $e->getMessage(),
             ]);

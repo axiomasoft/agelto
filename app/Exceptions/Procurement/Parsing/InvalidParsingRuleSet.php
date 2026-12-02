@@ -11,7 +11,7 @@ use Throwable;
 /**
  * Набор правил парсинга не прошёл структурную или семантическую валидацию.
  */
-final class InvalidParsingRuleSetException extends InvalidArgumentException
+final class InvalidParsingRuleSet extends InvalidArgumentException
 {
     public function __construct(
         public readonly RuleValidationResult $result,

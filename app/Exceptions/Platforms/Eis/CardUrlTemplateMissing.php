@@ -12,7 +12,7 @@ use RuntimeException;
  * URL-шаблона. Молчаливо пропускать закупку нельзя (`02-crawling.md` §5.1):
  * без URL ни одна вкладка карточки не будет собрана.
  */
-final class CardUrlTemplateMissingException extends RuntimeException
+final class CardUrlTemplateMissing extends RuntimeException
 {
     public static function forUnknownProcedureType(string $registryCode, ?string $procedureType): self
     {

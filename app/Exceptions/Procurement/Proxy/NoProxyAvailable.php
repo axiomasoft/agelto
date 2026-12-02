@@ -11,7 +11,7 @@ use App\Exceptions\Procurement\OperationFailed;
  * Резолвер не нашёл ни одного кандидата для скоупа/цели (research/02 §10) — «тихого прямого
  * запроса не существует»: это ОТКАЗ, а не молчаливая деградация до прямого соединения (дыра 8).
  */
-final class NoProxyAvailableException extends OperationFailed
+final class NoProxyAvailable extends OperationFailed
 {
     public function __construct(ProxyScope $scope, string $target, string $reason)
     {

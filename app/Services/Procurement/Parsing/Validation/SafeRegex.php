@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Parsing\Validation;
 
 use App\Dto\Procurement\Parsing\Primitives\RegexPattern;
-use App\Exceptions\Procurement\Parsing\ParsingRegexExecutionException;
+use App\Exceptions\Procurement\Parsing\RegexExecutionFailed;
 use InvalidArgumentException;
 
 /**
@@ -73,7 +73,7 @@ final class SafeRegex
     public static function match(RegexPattern $pattern, string $subject, array &$matches = [], int $flags = 0): bool
     {
         if (strlen($subject) > self::MAX_SUBJECT_BYTES) {
-            throw new ParsingRegexExecutionException('Regex subject exceeds maximum allowed length of 65536 bytes.');
+            throw new RegexExecutionFailed('Regex subject exceeds maximum allowed length of 65536 bytes.');
         }
 
         $prevBacktrack = ini_set('pcre.backtrack_limit', self::PCRE_BACKTRACK_LIMIT);
@@ -86,7 +86,7 @@ final class SafeRegex
             $lastError = preg_last_error();
 
             if ($result === false || $lastError !== PREG_NO_ERROR) {
-                throw new ParsingRegexExecutionException(sprintf(
+                throw new RegexExecutionFailed(sprintf(
                     'Regex match failed with PCRE error code %d.',
                     $lastError,
                 ));
@@ -106,7 +106,7 @@ final class SafeRegex
     public static function replace(RegexPattern $pattern, string $replacement, string $subject): string
     {
         if (strlen($subject) > self::MAX_SUBJECT_BYTES) {
-            throw new ParsingRegexExecutionException('Regex subject exceeds maximum allowed length of 65536 bytes.');
+            throw new RegexExecutionFailed('Regex subject exceeds maximum allowed length of 65536 bytes.');
         }
 
         $prevBacktrack = ini_set('pcre.backtrack_limit', self::PCRE_BACKTRACK_LIMIT);
@@ -117,7 +117,7 @@ final class SafeRegex
             $lastError = preg_last_error();
 
             if ($result === null || $lastError !== PREG_NO_ERROR) {
-                throw new ParsingRegexExecutionException(sprintf(
+                throw new RegexExecutionFailed(sprintf(
                     'Regex replace failed with PCRE error code %d.',
                     $lastError,
                 ));

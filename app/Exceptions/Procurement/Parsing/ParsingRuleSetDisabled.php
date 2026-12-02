@@ -9,4 +9,4 @@ use RuntimeException;
 /**
  * Набор правил парсинга отключён (`is_enabled = false`) и не может быть использован.
  */
-final class ParsingRuleSetDisabledException extends RuntimeException {}
+final class ParsingRuleSetDisabled extends RuntimeException {}
