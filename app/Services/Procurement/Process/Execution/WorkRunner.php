@@ -135,8 +135,11 @@ final readonly class WorkRunner
                 return $this->finishFault($context, $failure);
             }
             ProcessLog::dependencyUnavailable('database', $failure);
-
-            return DeliveryOutcome::DependencyUnavailable;
+            if (! DatabaseFailureClassifier::isContention($failure)) {
+                return DeliveryOutcome::DependencyUnavailable;
+            }
+            // The database answered: release the work now instead of waiting for lease expiry.
+            $outcome = new StageDeferred(DeferralReason::DependencyUnavailable, $this->retryAt());
         } catch (\Throwable $fault) {
             return $this->finishFault($context, $fault);
         }

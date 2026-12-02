@@ -42,3 +42,11 @@ test('non-PDO failures and malformed states are not transient', function (): voi
     expect(DatabaseFailureClassifier::isTransient(new RuntimeException('server closed the connection unexpectedly')))->toBeFalse()
         ->and(DatabaseFailureClassifier::isTransient($malformed))->toBeFalse();
 });
+
+test('only serialization, deadlock and lock timeout count as contention', function (): void {
+    expect(DatabaseFailureClassifier::isContention(classifierSqlFailure('40P01', 'deadlock detected')))->toBeTrue()
+        ->and(DatabaseFailureClassifier::isContention(classifierSqlFailure('40001', 'could not serialize access')))->toBeTrue()
+        ->and(DatabaseFailureClassifier::isContention(classifierSqlFailure('55P03', 'lock timeout')))->toBeTrue()
+        ->and(DatabaseFailureClassifier::isContention(classifierSqlFailure('08006', 'connection failure')))->toBeFalse()
+        ->and(DatabaseFailureClassifier::isContention(new RuntimeException('deadlock detected')))->toBeFalse();
+});

@@ -15,7 +15,9 @@ use Illuminate\Database\LostConnectionDetector;
  */
 final class DatabaseFailureClassifier
 {
-    private const array TRANSIENT = ['57P01', '57P02', '57P03', '57014', '40001', '40P01', '55P03'];
+    private const array TRANSIENT = ['57P01', '57P02', '57P03', '57014'];
+
+    private const array CONTENTION = ['40001', '40P01', '55P03'];
 
     public static function isTransient(\Throwable $failure): bool
     {
@@ -27,11 +29,19 @@ final class DatabaseFailureClassifier
         if (! is_string($state) || strlen($state) !== 5) {
             return false;
         }
-        if (str_starts_with($state, '08') || str_starts_with($state, '53') || in_array($state, self::TRANSIENT, true)) {
+        if (str_starts_with($state, '08') || str_starts_with($state, '53') || in_array($state, self::TRANSIENT, true)
+            || in_array($state, self::CONTENTION, true)) {
             return true;
         }
 
         // Only the generic HY000 is matched by message: a specific SQLSTATE always wins.
         return $state === 'HY000' && (new LostConnectionDetector)->causedByLostConnection($failure);
+    }
+
+    /** Contention (serialization, deadlock, lock timeout): the database answered, only a lock was lost. */
+    public static function isContention(\Throwable $failure): bool
+    {
+        return $failure instanceof \PDOException
+            && in_array($failure->errorInfo[0] ?? $failure->getCode(), self::CONTENTION, true);
     }
 }
