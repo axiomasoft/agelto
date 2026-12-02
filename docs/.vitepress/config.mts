@@ -6,7 +6,7 @@ export default defineConfig({
     outDir: process.env.DOCUMENTATION_OUTPUT_DIR ?? '.vitepress/dist',
     rewrites: {
         'ideas/_index.md': 'ideas/index.md',
-        'business/_index.md': 'business/index.md',
+        'managers/_index.md': 'managers/index.md',
         'workflow/_index.md': 'workflow/index.md',
         'dev/_index.md': 'dev/index.md',
         'dev/runbooks/_index.md': 'dev/runbooks/index.md',
@@ -20,20 +20,21 @@ export default defineConfig({
         siteTitle: 'Agelto',
         nav: [
             { text: 'Главная', link: '/', activeMatch: '^/$' },
-            { text: 'Продукт', link: '/business/', activeMatch: '^/business/' },
+            { text: 'Для менеджеров', link: '/managers/', activeMatch: '^/managers/' },
             { text: 'Бизнес-процессы', link: '/workflow/', activeMatch: '^/workflow/' },
             { text: 'Эксплуатация', link: '/operators/', activeMatch: '^/operators/' },
             { text: 'Разработка', link: '/dev/', activeMatch: '^/dev/' },
         ],
         sidebar: {
-            '/business/': [
+            '/managers/': [
                 {
-                    text: 'Продукт',
+                    text: 'Для менеджеров',
                     items: [
-                        { text: 'Обзор', link: '/business/' },
-                        { text: 'Продукт и ценность', link: '/business/overview' },
-                        { text: 'Дорожная карта', link: '/business/roadmap' },
-                        { text: 'Риски', link: '/business/risk-register' },
+                        { text: 'С чего начать', link: '/managers/' },
+                        { text: 'Продукт и ценность', link: '/managers/overview' },
+                        { text: 'Как работает система', link: '/managers/how-it-works' },
+                        { text: 'Надёжность', link: '/managers/reliability' },
+                        { text: 'Дорожная карта', link: '/managers/roadmap' },
                     ],
                 },
             ],
