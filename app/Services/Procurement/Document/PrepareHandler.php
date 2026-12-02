@@ -27,6 +27,7 @@ use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Prepare\PreparationRecipeMismatch;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
@@ -55,7 +56,7 @@ final readonly class PrepareHandler implements StageHandler
         try {
             return $this->prepare($input, $execution);
         } catch (FilesystemException $failure) {
-            throw new DependencyUnavailable('storage', $failure);
+            throw new DependencyUnavailable(Dependency::Storage, $failure);
         }
     }
 

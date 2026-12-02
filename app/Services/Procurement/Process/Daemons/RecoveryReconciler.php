@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
@@ -166,7 +167,7 @@ final class RecoveryReconciler
                 return 0;
             } catch (DependencyUnavailable $unavailable) {
                 // Storage недоступен: dependency wait, новый provider send не разрешается — work остаётся running-expired.
-                ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
+                ProcessLog::dependencyUnavailable($unavailable->dependency->value, $unavailable);
                 $this->rememberExpiredRunning($workId);
 
                 return 0;
@@ -243,7 +244,7 @@ final class RecoveryReconciler
                     $finding = null;
                 } catch (DependencyUnavailable $unavailable) {
                     // Storage/lookup недоступен: unknown и reserve сохранены, только отложить следующий scan.
-                    ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
+                    ProcessLog::dependencyUnavailable($unavailable->dependency->value, $unavailable);
                     // Reschedule through the same full prefix and checkpoint/state guards below.
                     $finding = null;
                 }

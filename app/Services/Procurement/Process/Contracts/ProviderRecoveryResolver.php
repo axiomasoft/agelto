@@ -21,7 +21,7 @@ interface ProviderRecoveryResolver
 {
     /**
      * Unlocked pre-read: object/hash verification допустимы здесь, не под DB locks. null — у work нет
-     * нерешённой provider operation. Недоступное хранилище — DependencyUnavailable('storage'): это
+     * нерешённой provider operation. Недоступное хранилище — DependencyUnavailable(Dependency::Storage): это
      * ожидание зависимости, а не разрешение нового send.
      *
      * @param  ProviderRecoveryPlan|null  $pinned  plan, уже pinned в checkpoint envelope (blocked scan)

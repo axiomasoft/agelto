@@ -62,12 +62,13 @@ DTO, команды, задания и др.; см.
 
 ### Типизированные имена зависимостей в `DependencyUnavailable`
 
-Имя зависимости — строка. `WorkRunner` откладывает работу только для `storage`,
-`storage_capacity`, `converter` и `provider`; любое другое имя из обработчика считается дефектом
-кода и расходует бюджет ошибок. Так уже было с `raw_artifact_storage` при записи доказательства
-отказа входа (исправлено). Сейчас в коде ещё есть `agenthub`, `process_authority` и
-`outbound_spool_unavailable`, но они перехватываются до `WorkRunner`. Предложение: enum
-`Dependency` с явной реакцией для каждого значения, около 40 мест вызова.
+Сделано: имя зависимости — enum `Dependency`, реакция `WorkRunner` задана в
+`Dependency::deferral()`. `storage` / `raw_artifact_storage` / `outbound_spool_unavailable`
+откладывают работу как `storage_unavailable`, `storage_capacity` — как `capacity_wait`,
+`converter` — как `converter_unavailable`, `provider` / `agenthub` — как `provider_unavailable`,
+`database` и `process_authority` оставляют работу `running` для recovery. Неизвестное имя
+собрать нельзя. Слой acquisition по-прежнему переименовывает `raw_artifact_storage` в `storage`
+на границе, чтобы не менять наблюдаемое имя в логах.
 
 ### Дублирование Pint и PHPStan в CI
 

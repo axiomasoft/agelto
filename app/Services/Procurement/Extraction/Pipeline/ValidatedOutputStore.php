@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Pipeline;
 
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\OutputStorageRepository;
@@ -26,11 +27,11 @@ final readonly class ValidatedOutputStore
         [$output, $temporary] = $this->storage->reserve($execution->lease(), strlen($canonical));
         $stream = fopen('php://memory', 'w+b');
         if ($stream === false) {
-            throw new DependencyUnavailable('storage');
+            throw new DependencyUnavailable(Dependency::Storage);
         }
         try {
             if (fwrite($stream, $canonical) !== strlen($canonical) || ! rewind($stream)) {
-                throw new DependencyUnavailable('storage');
+                throw new DependencyUnavailable(Dependency::Storage);
             }
             $artifact = $this->blobs->put($output, $stream, $temporary, $execution);
             $this->blobs->verifyExisting($artifact, $execution);
@@ -38,7 +39,7 @@ final readonly class ValidatedOutputStore
 
             return new ArtifactRef($blob->disk, $blob->objectKey, $blob->hash);
         } catch (ArtifactUnavailable|FilesystemException $failure) {
-            throw new DependencyUnavailable('storage', previous: $failure);
+            throw new DependencyUnavailable(Dependency::Storage, previous: $failure);
         } finally {
             fclose($stream);
         }

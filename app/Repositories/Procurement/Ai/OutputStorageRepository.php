@@ -12,6 +12,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
@@ -65,10 +66,10 @@ final readonly class OutputStorageRepository
                 }
             }
         } catch (\OverflowException $failure) {
-            throw new DependencyUnavailable('storage_capacity', previous: $failure);
+            throw new DependencyUnavailable(Dependency::StorageCapacity, previous: $failure);
         }
 
-        throw new DependencyUnavailable('storage');
+        throw new DependencyUnavailable(Dependency::Storage);
     }
 
     /** Immutable bytes/accounting may precede chunk acceptance; the work reservation pins the orphan. */
@@ -95,7 +96,7 @@ final readonly class OutputStorageRepository
             }
         }
 
-        throw new DependencyUnavailable('storage');
+        throw new DependencyUnavailable(Dependency::Storage);
     }
 
     private function snapshot(ExecutionLease $lease): AuthoritySnapshot
@@ -124,7 +125,7 @@ final readonly class OutputStorageRepository
     {
         $row = LedgerRow::one('SELECT id FROM prc_storage_domains WHERE domain_key=?', [$key]);
         if ($row === null) {
-            throw new DependencyUnavailable('storage');
+            throw new DependencyUnavailable(Dependency::Storage);
         }
 
         return new ProcessUuid($row->string('id'));

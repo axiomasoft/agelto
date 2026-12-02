@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionArtifacts;
 use Illuminate\Support\Facades\Storage;
@@ -30,7 +31,7 @@ test('rejected input evidence storage failure is a storage dependency, not a han
         $this->fail('A failed evidence write must not return an artifact.');
     } catch (DependencyUnavailable $failure) {
         // WorkRunner defers only known dependencies; 'raw_artifact_storage' would spend the fault budget.
-        expect($failure->dependency)->toBe('storage')
+        expect($failure->dependency)->toBe(Dependency::Storage)
             ->and($failure->getPrevious())->toBeInstanceOf(DependencyUnavailable::class);
     }
 });

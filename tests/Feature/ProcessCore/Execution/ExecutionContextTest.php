@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\CheckpointStatus;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\SliceExhausted;
@@ -75,7 +76,7 @@ function contextKeeper(): LeaseKeeper
         public function heartbeat(ExecutionLease $lease): LeaseRenewal
         {
             if ($this->databaseDown) {
-                throw new DependencyUnavailable('database');
+                throw new DependencyUnavailable(Dependency::Database);
             }
             $this->heartbeats++;
 

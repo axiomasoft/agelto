@@ -23,6 +23,7 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Enums\Procurement\Process\Projection\EventCode;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
@@ -144,7 +145,7 @@ final readonly class WorkFinalizer
             }
         }
 
-        throw new DependencyUnavailable('process_authority');
+        throw new DependencyUnavailable(Dependency::ProcessAuthority);
     }
 
     /**

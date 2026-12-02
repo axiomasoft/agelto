@@ -27,6 +27,7 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
@@ -54,7 +55,7 @@ final readonly class DownloadHandler implements StageHandler
         try {
             return $this->download($input, $execution);
         } catch (FilesystemException $failure) {
-            throw new DependencyUnavailable('storage', $failure);
+            throw new DependencyUnavailable(Dependency::Storage, $failure);
         }
     }
 

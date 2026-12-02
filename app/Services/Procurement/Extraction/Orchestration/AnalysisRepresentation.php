@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -28,7 +29,7 @@ final class AnalysisRepresentation
         try {
             $stream = Storage::disk($r->string('disk'))->readStream($r->string('storage_path'));
             if (! is_resource($stream)) {
-                throw new DependencyUnavailable('storage');
+                throw new DependencyUnavailable(Dependency::Storage);
             }
             try {
                 $text = '';
@@ -36,7 +37,7 @@ final class AnalysisRepresentation
                     $context?->tick();
                     $chunk = fread($stream, 65536);
                     if ($chunk === false || ($chunk === '' && ! feof($stream))) {
-                        throw new DependencyUnavailable('storage');
+                        throw new DependencyUnavailable(Dependency::Storage);
                     }
                     $text .= $chunk;
                     if (strlen($text) > 8_000_000) {
@@ -47,7 +48,7 @@ final class AnalysisRepresentation
                 fclose($stream);
             }
         } catch (FilesystemException $failure) {
-            throw new DependencyUnavailable('storage', previous: $failure);
+            throw new DependencyUnavailable(Dependency::Storage, previous: $failure);
         }
         if (strlen($text) > 8_000_000 || hash('sha256', $text) !== $run->representationHash->hex) {
             throw new OperationDenied('representation_hash_drift');

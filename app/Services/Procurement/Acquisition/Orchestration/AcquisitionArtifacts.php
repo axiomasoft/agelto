@@ -13,6 +13,7 @@ use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use Illuminate\Contracts\Config\Repository;
 
@@ -49,7 +50,7 @@ final readonly class AcquisitionArtifacts
             $gzip = $detail && $this->config->get('acquisition.raw_html_gzip') === true;
             $bytes = $gzip ? gzencode($body->utf8) : $body->utf8;
             if ($bytes === false) {
-                throw new DependencyUnavailable('storage');
+                throw new DependencyUnavailable(Dependency::Storage);
             }
             $disk = $detail ? $this->config->get('acquisition.raw_html_disk', $this->disk) : $this->disk;
             if (! is_string($disk) || $disk === '') {
@@ -58,7 +59,7 @@ final readonly class AcquisitionArtifacts
             $this->store->execute($disk, 'raw/acquisition/'.$id->value,
                 ['physical_request_id' => $id->value], $bytes, $gzip ? 'txt.gz' : 'txt');
         } catch (DependencyUnavailable $failure) {
-            throw new DependencyUnavailable('storage', $failure);
+            throw new DependencyUnavailable(Dependency::Storage, $failure);
         }
     }
 
@@ -70,7 +71,7 @@ final readonly class AcquisitionArtifacts
 
             return new ArtifactRef($this->disk, $path, ContentHash::of($body->utf8));
         } catch (DependencyUnavailable $failure) {
-            throw new DependencyUnavailable('storage', $failure);
+            throw new DependencyUnavailable(Dependency::Storage, $failure);
         }
     }
 
@@ -82,7 +83,7 @@ final readonly class AcquisitionArtifacts
                 requestIdentity: ['input_sha256' => $hash->hex], contents: $evidence, extension: 'json');
         } catch (DependencyUnavailable $failure) {
             // Same contract as the response evidence above: WorkRunner maps only 'storage' to a deferral.
-            throw new DependencyUnavailable('storage', $failure);
+            throw new DependencyUnavailable(Dependency::Storage, $failure);
         }
 
         return new ArtifactRef($this->disk, $path, $hash);

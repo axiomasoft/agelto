@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Acquisition\Detail;
 use App\Dto\Procurement\Acquisition\Detail\ProcurementSnapshot;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
@@ -23,10 +24,10 @@ final readonly class DetailArtifacts
         $key = 'acquisition/parts/'.$hash->hex.'.json';
         try {
             if (! Storage::disk($this->disk)->put($key, $bytes)) {
-                throw new DependencyUnavailable('storage');
+                throw new DependencyUnavailable(Dependency::Storage);
             }
         } catch (FilesystemException $error) {
-            throw new DependencyUnavailable('storage', $error);
+            throw new DependencyUnavailable(Dependency::Storage, $error);
         }
         $ref = new ArtifactRef($this->disk, $key, $hash);
         $this->read($ref);
@@ -46,10 +47,10 @@ final readonly class DetailArtifacts
             }
             $bytes = Storage::disk($ref->disk)->get($ref->key);
         } catch (FilesystemException $error) {
-            throw new DependencyUnavailable('storage', $error);
+            throw new DependencyUnavailable(Dependency::Storage, $error);
         }
         if ($bytes === null) {
-            throw new DependencyUnavailable('storage');
+            throw new DependencyUnavailable(Dependency::Storage);
         }
         if (ContentHash::of($bytes)->hex !== $ref->sha256->hex) {
             throw new \RuntimeException('Detail artifact integrity failure.');

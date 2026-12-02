@@ -20,6 +20,7 @@ use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Enums\Procurement\Process\Outcomes\DeliveryOutcome;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
@@ -427,7 +428,7 @@ test('WorkRunner классифицирует транзиентный сбой 
         {
             $this->calls++;
             if ($this->throwStorageUnavailable) {
-                throw new DependencyUnavailable('storage');
+                throw new DependencyUnavailable(Dependency::Storage);
             }
 
             return FinalizeFixtures::succeeded(StageCode::Listing, 'delivered');

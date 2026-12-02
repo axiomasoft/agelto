@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Network;
 
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use GuzzleHttp\Psr7\Stream;
 use GuzzleHttp\Psr7\StreamDecoratorTrait;
@@ -26,12 +27,12 @@ final class ArtifactResponseStream implements StreamInterface
         } catch (\Throwable $failure) {
             $this->closed = true;
             $this->deleteArtifactSafely();
-            throw new DependencyUnavailable('outbound_spool_unavailable', $failure);
+            throw new DependencyUnavailable(Dependency::OutboundSpool, $failure);
         }
         if (! is_resource($resource)) {
             $this->closed = true;
             $this->deleteArtifactSafely();
-            throw new DependencyUnavailable('outbound_spool_unavailable');
+            throw new DependencyUnavailable(Dependency::OutboundSpool);
         }
         $this->stream = new Stream($resource);
     }
