@@ -11,7 +11,7 @@ use App\Dto\Llm\Prompt\JsonSchema;
 use App\Dto\Llm\Prompt\LlmPrompt;
 
 /**
- * Контракт транспорта LLM (ТЗ 04 §2). Домен зависит только от этого интерфейса, не от Prism/
+ * Контракт транспорта LLM. Домен зависит только от этого интерфейса, не от Prism/
  * laravel/ai напрямую — конкретный пакет остаётся сменяемым адаптером за
  * `app/Services/Llm/Providers/*`.
  */

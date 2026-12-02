@@ -6,7 +6,7 @@ namespace App\Enums\Platforms\Eis;
 
 /**
  * Закрытая карта способов определения поставщика по 44-ФЗ (колонка CSV-экспорта
- * ЕИС `methodOrderPurchaseCsv` → «Способ определения поставщика», `research/eis-csv-recon.md`).
+ * ЕИС `methodOrderPurchaseCsv` → «Способ определения поставщика»).
  * 223-ФЗ способы закупки — свободный текст заказчика, не закрытый список — сюда не попадают.
  */
 enum EisProcedureType: string

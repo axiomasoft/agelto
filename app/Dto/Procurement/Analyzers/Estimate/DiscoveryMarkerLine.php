@@ -9,7 +9,7 @@ use App\Enums\Procurement\Estimate\DiscoveryMarker;
 use Spatie\LaravelData\Data;
 
 /**
- * Одна маркерная запись discovery-окна (docs/specs/v2/08-estimate-extraction.md §3.4).
+ * Одна маркерная запись discovery-окна (docs/dev/ai/estimate-extraction.md).
  */
 final class DiscoveryMarkerLine extends Data
 {

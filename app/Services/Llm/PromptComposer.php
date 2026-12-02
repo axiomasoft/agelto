@@ -11,11 +11,10 @@ use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\Schema\PromptContextGenerator;
 
 /**
- * Собирает системную часть шага (ТЗ 04 §3.2, порядок v1 — `Old/app/Repositories/Prompt/PromptRuleRepository.php`):
+ * Собирает системную часть шага:
  * правила из `llm_prompts` (global → step-global → step, `priority` ASC внутри) + блок схем
  * (`PromptContextGenerator`), Responses-обёртки всегда последними (канон v1, внутри
- * генератора). Композиция детерминирована — это префикс implicit-кэша всех провайдеров
- * (research/E §1).
+ * генератора). Композиция детерминирована — это префикс implicit-кэша всех провайдеров.
  */
 final readonly class PromptComposer
 {

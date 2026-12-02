@@ -19,8 +19,8 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use UnexpectedValueException;
 
 /**
- * Прогон ТЕКУЩЕГО extraction-пайплайна (`ExtractionOrchestrator`) по golden-датасету
- * (ТЗ 04 §5): реальный маршрут/провайдер (FakeLlm недопустим) —
+ * Прогон ТЕКУЩЕГО extraction-пайплайна (`ExtractionOrchestrator`) по golden-датасету:
+ * реальный маршрут/провайдер (FakeLlm недопустим) —
  * запускается ВРУЧНУЮ владельцем. В CI — только `--dry-run` (или пустой датасет, тот же исход):
  * пишет EvalRun-заглушку без единого LLM-вызова. Логика цикла оркестратора вынесена в
  * {@see ExtractionEvalRunner}/{@see ScreeningEvalRunner}.

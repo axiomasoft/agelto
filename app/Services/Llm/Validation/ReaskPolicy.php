@@ -13,7 +13,7 @@ use InvalidArgumentException;
 use Spatie\LaravelData\Data;
 
 /**
- * Политика ретраев structured-вызова (ТЗ 04 §2/§6, research/E §6 — «repair — синтаксис, re-ask —
+ * Политика ретраев structured-вызова («repair — синтаксис, re-ask —
  * семантика, escalate — неопределённость»): до 2 re-ask с текстом ошибки валидатора и прошлым
  * выводом на ТОМ ЖЕ маршруте, затем эскалация на следующий по `priority` маршрут
  * (`LlmRouteResolver::candidatesFor`); маршруты исчерпаны — итоговый `retryable`/`fatal` исход

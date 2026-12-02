@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Enums\Llm;
 
 /**
- * Причина остановки генерации LLM (research/E §2,§6). Обязательное поле `LlmResponse`/
+ * Причина остановки генерации LLM. Обязательное поле `LlmResponse`/
  * `LlmStructuredResponse` — валидационный каскад гейтит `MaxTokens` ДО json_decode,
  * т.к. structured output не гарантирует валидность JSON при обрезании вывода.
  */

@@ -11,8 +11,7 @@ use App\Models\Llm\Prompt;
 use Illuminate\Support\Collection;
 
 /**
- * Чтение активных промтов для композиции системной инструкции (`PromptComposer`, ТЗ 04 §3.2,
- * порядок v1 — `Old/app/Repositories/Prompt/PromptRuleRepository.php`).
+ * Чтение активных промтов для композиции системной инструкции (`PromptComposer`).
  */
 final readonly class PromptReadRepository
 {

@@ -14,7 +14,7 @@ use Spatie\LaravelData\Exceptions\CannotCreateData;
 use Throwable;
 
 /**
- * Валидационный каскад structured-ответа (ТЗ 04 §2/§6, research/E §2/§6): finishReason-гейт →
+ * Валидационный каскад structured-ответа: finishReason-гейт →
  * json_validate/json_decode(JSON_THROW_ON_ERROR) → гидрация Data-класса → структурные проверки.
  * Никакого «repair» невалидного JSON (дописывание скобок) — гейт finishReason обязан ловить
  * обрезание раньше; семантические проблемы уходят на re-ask (`ReaskPolicy`).

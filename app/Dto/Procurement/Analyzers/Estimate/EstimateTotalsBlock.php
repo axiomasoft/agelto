@@ -8,7 +8,7 @@ use App\Attributes\Ai\Description;
 use Spatie\LaravelData\Data;
 
 /**
- * Блок итогов сметы — дерево начислений (docs/specs/v2/08-estimate-extraction.md §1.3/§3.1/§3.3).
+ * Блок итогов сметы — дерево начислений (docs/dev/ai/estimate-extraction.md).
  * Один и тот же контракт используется и внутри extract_passport (footer, если документ виден
  * целиком), и как тело отдельного extract_totals-вызова (TotalsResponse) — вызывается отдельно,
  * когда паспорт запрашивался без полного документа и не мог увидеть концевик.

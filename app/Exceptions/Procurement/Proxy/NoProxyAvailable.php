@@ -8,7 +8,7 @@ use App\Enums\Procurement\Proxy\ProxyScope;
 use App\Exceptions\Procurement\OperationFailed;
 
 /**
- * Резолвер не нашёл ни одного кандидата для скоупа/цели (research/02 §10) — «тихого прямого
+ * Резолвер не нашёл ни одного кандидата для скоупа/цели — «тихого прямого
  * запроса не существует»: это ОТКАЗ, а не молчаливая деградация до прямого соединения (дыра 8).
  */
 final class NoProxyAvailable extends OperationFailed

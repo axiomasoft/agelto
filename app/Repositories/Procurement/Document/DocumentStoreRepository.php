@@ -123,8 +123,8 @@ final readonly class DocumentStoreRepository
     }
 
     /**
-     * Версии по возрастанию `id`, начиная с `$fromId` — read-путь backfill'а дисков (
-     * `research/07-storage-addressing.md` §6): Eloquent cursor, память не растёт с объёмом.
+     * Версии по возрастанию `id`, начиная с `$fromId` — read-путь backfill'а дисков:
+     * Eloquent cursor, память не растёт с объёмом.
      *
      * @return LazyCollection<int, DocumentVersion>
      */

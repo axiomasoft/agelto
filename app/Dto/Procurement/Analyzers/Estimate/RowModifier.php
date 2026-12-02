@@ -11,8 +11,8 @@ use App\Services\Llm\Schema\SchemaConstraints;
 use Spatie\LaravelData\Data;
 
 /**
- * Коэффициент/индекс позиции (напр. К=1.15, перенос v1 EstimateModifierItem, docs/specs/v2/
- * 08-estimate-extraction.md §1.4/§4.2). Низкая частота — не отдельная таблица, персистится в
+ * Коэффициент/индекс позиции (напр. К=1.15, перенос v1 EstimateModifierItem, docs/dev/ai/
+ * estimate-extraction.md). Низкая частота — не отдельная таблица, персистится в
  * `prc_estimate_items.attributes->'modifiers'` (jsonb, фиксированная схема).
  */
 final class RowModifier extends Data

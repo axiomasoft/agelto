@@ -47,7 +47,7 @@ final readonly class DatasetImporter
         }
 
         if (! is_array($decoded) || ! is_array($decoded['estimates'] ?? null)) {
-            return ['errors' => ['ожидается объект вида {"estimates": [...]} (docs/specs/v2/08-estimate-extraction.md §8)'], 'normalized' => null];
+            return ['errors' => ['ожидается объект вида {"estimates": [...]} (docs/dev/ai/estimate-extraction.md)'], 'normalized' => null];
         }
 
         $errors = [];

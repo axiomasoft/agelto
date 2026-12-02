@@ -7,7 +7,7 @@ namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 use App\Enums\Procurement\Estimate\RowQualityReason;
 
 /**
- * Метрики офлайн-оценки качества извлечения (ТЗ 04 §5): field-level precision/recall/F1
+ * Метрики офлайн-оценки качества извлечения: field-level precision/recall/F1
  * на паре (row_index, field) + row coverage. Чистая функция над УЖЕ нормализованными массивами
  * `{"estimates": [{..PassportResponse-поля.., "rows": [EstimateRow-массивы]}]}`.
  */

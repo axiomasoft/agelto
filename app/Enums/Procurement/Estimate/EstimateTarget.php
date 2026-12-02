@@ -6,7 +6,7 @@ namespace App\Enums\Procurement\Estimate;
 
 /**
  * Направление/категория объекта сметы (поле target в EstimatePassport,
- * docs/specs/v2/08-estimate-extraction.md §3.5).
+ * docs/dev/ai/estimate-extraction.md).
  * - Construction: Строительство.
  * - Renovation: Ремонт.
  * - MedicalEquipment: Медоборудование.

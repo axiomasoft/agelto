@@ -10,7 +10,7 @@ use App\Dto\Llm\Prompt\LlmCacheOptions;
 use Carbon\CarbonInterval;
 
 /**
- * Опциональный контракт explicit context caching (ТЗ 04 §2.1) — реализуют не все провайдеры
+ * Опциональный контракт explicit context caching — реализуют не все провайдеры
  * (Gemini `cachedContents`; OpenAI/vLLM полагаются на implicit/prompt-caching и его не реализуют).
  * Домен проверяет `instanceof SupportsContextCaching` перед использованием.
  */

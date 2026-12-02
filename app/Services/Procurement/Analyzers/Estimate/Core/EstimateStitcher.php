@@ -11,8 +11,8 @@ use App\Enums\Procurement\Estimate\IncompleteReason;
 use App\Enums\Procurement\Estimate\RowType;
 
 /**
- * Детерминированный (без LLM) merge построчных чанков сметы (`docs/specs/v2/
- * 08-estimate-extraction.md` §4.2 «Stitcher»). Чистая функция над DTO
+ * Детерминированный (без LLM) merge построчных чанков сметы (`docs/dev/ai/
+ * estimate-extraction.md`). Чистая функция над DTO
  * — никакого состояния/БД, обслуживает ОБА пути извлечения
  * (row-range и оконный) одинаково: вход — уже накопленный плоский список
  * строк/буфера одной сметы (`analysis.result.estimates[].{rows,incomplete_items}`), выход —

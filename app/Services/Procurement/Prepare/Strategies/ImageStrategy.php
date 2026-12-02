@@ -9,7 +9,7 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 
 /**
- * Изображения (смета сканом, ТЗ 03 §3.3) — без конвертации, идут в vision-ветку
+ * Изображения (смета сканом) — без конвертации, идут в vision-ветку
  * скрининга/извлечения как есть; extension/mime версии уже достаточно downstream-стадиям,
  * чтобы выбрать vision-путь — отдельный флаг не заводим (YAGNI).
  */

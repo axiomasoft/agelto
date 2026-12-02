@@ -8,7 +8,7 @@ use App\Attributes\Ai\Description;
 use Spatie\LaravelData\Data;
 
 /**
- * Ответ LLM на шаге extraction:discovery (docs/specs/v2/08-estimate-extraction.md §3.4). Новый
+ * Ответ LLM на шаге extraction:discovery (docs/dev/ai/estimate-extraction.md). Новый
  * контракт — в v1 «несколько смет в файле» системно не решалось. Вызывается на каждое окно
  * страниц оконного fallback-пути (§4.2 Стадия 1); модель НЕ видит документ целиком и не решает
  * сегментацию сама — она лишь размечает маркеры на видимых страницах окна. Бэкенд детерминированно

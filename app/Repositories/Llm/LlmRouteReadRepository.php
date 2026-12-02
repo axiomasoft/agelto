@@ -11,7 +11,7 @@ use App\Models\Llm\LlmRoute;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * Чтение матрицы роутинга `llm_routes` (ТЗ 04 §3.1). Точное совпадение `document_type`
+ * Чтение матрицы роутинга `llm_routes`. Точное совпадение `document_type`
  * предпочитается зарезервированному кросс-документному носителю `DocumentTypeScope::Any`
  * (пример матрицы: `(DocumentTypeScope::Any, screening)` → общий дешёвый маршрут, конкретный
  * тип документа может переопределить его отдельной строкой).
@@ -21,7 +21,7 @@ final readonly class LlmRouteReadRepository
     /**
      * Активные маршруты для (document_type, purpose), отсортированы: точное совпадение
      * `document_type` раньше `DocumentTypeScope::Any`, внутри группы — `priority` ASC (меньше =
-     * основной маршрут, следующие по возрастанию — fallback/эскалация, ТЗ 04 §3.1).
+     * основной маршрут, следующие по возрастанию — fallback/эскалация).
      *
      * @return Collection<int, LlmRoute>
      */
@@ -42,7 +42,7 @@ final readonly class LlmRouteReadRepository
     }
 
     /**
-     * Первый активный теневой маршрут (`shadow=true`, ТЗ 04 §5) для (document_type,
+     * Первый активный теневой маршрут (`shadow=true`) для (document_type,
      * purpose) — та же сортировка exact-match/`priority`, что `activeCandidatesFor`; `shadow`
      * маршруты — отдельное подмножество (обычный основной маршрут `shadow=false` этим методом
      * никогда не возвращается).

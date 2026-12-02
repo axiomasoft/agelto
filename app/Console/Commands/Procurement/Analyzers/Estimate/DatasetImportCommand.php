@@ -12,8 +12,8 @@ use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Импорт папки эталонных смет (ТЗ 04 §5): пары `<name>.<ext>` (исходный файл — pdf/xlsx/
- * скан) + `<name>.gold.json` (эталонный разбор, формат — `docs/specs/v2/08-estimate-extraction.md`
+ * Импорт папки эталонных смет: пары `<name>.<ext>` (исходный файл — pdf/xlsx/
+ * скан) + `<name>.gold.json` (эталонный разбор, формат — `docs/dev/ai/estimate-extraction.md`
  * §8). Каждый эталон валидируется контрактом  (`PassportResponse`/`EstimateRow`) ДО записи —
  * битый JSON отклоняется с перечнем ошибок, остальные пары импорта не затрагивает. Валидация и
  * запись пары вынесены в {@see DatasetImporter}.

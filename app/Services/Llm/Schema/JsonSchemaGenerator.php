@@ -14,8 +14,8 @@ use RuntimeException;
 use Spatie\LaravelData\Data;
 
 /**
- * Reflection-маппер Data-класса → `responseJsonSchema` для structured output (docs/specs/v2/
- * 08-estimate-extraction.md §6; research/E §2). Нативной генерации JSON Schema в
+ * Reflection-маппер Data-класса → `responseJsonSchema` для structured output (docs/dev/ai/
+ * estimate-extraction.md). Нативной генерации JSON Schema в
  * spatie/laravel-data нет — маппинг ручной по конструктору + докблоку `@param Type[] $prop` для
  * элементов массивов. `description` каждого свойства берётся из `#[Description]` через
  * `ContractAttributeReader` — единственный носитель семантики поля, второго канала

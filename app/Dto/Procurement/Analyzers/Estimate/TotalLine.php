@@ -9,8 +9,8 @@ use App\Enums\Procurement\Estimate\TotalKind;
 use Spatie\LaravelData\Data;
 
 /**
- * Итоговая строка/начисление сметы (перенос v1 EstimateFooterItem, docs/specs/v2/
- * 08-estimate-extraction.md §1.3/§3.1). Рекурсивная структура — маппится 1:1 в дерево
+ * Итоговая строка/начисление сметы (перенос v1 EstimateFooterItem, docs/dev/ai/
+ * estimate-extraction.md). Рекурсивная структура — маппится 1:1 в дерево
  * prc_estimate_totals (parent_id/position).
  */
 final class TotalLine extends Data

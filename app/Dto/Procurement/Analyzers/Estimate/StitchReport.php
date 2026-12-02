@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Dto\Procurement\Analyzers\Estimate;
 
 /**
- * Результат `EstimateStitcher::stitch` (`docs/specs/v2/08-estimate-extraction.md` §4.2 «Stitcher»). Каждый нетривиальный шаг фиксируется в отчёте.
+ * Результат `EstimateStitcher::stitch` (`docs/dev/ai/estimate-extraction.md`). Каждый нетривиальный шаг фиксируется в отчёте.
  * Чистый value-объект — никакой персистентности.
  *
  * - rows: финальный дедуплицированный, отсортированный по row_index список строк.

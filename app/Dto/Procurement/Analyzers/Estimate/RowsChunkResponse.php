@@ -9,7 +9,7 @@ use App\Services\Llm\Contracts\StructurallyValidatable;
 use Spatie\LaravelData\Data;
 
 /**
- * Ответ LLM на шаге extract_rows (docs/specs/v2/08-estimate-extraction.md §3.2; сменяет v1
+ * Ответ LLM на шаге extract_rows (docs/dev/ai/estimate-extraction.md; сменяет v1
  * fetch_items). Построчный диапазон (основной путь, §4.1) или постраничное окно внутри сегмента
  * сметы (оконный путь, §4.2) — контракт один и тот же, различается только семантика границ
  * incomplete_items (§4б).

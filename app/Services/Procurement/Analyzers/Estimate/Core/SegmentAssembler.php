@@ -8,7 +8,7 @@ use App\Dto\Procurement\Analyzers\Estimate\DiscoveryMarkerLine;
 use App\Enums\Procurement\Estimate\DiscoveryMarker;
 
 /**
- * Детерминированная (БЕЗ LLM) сборка сегментов смет из накопленных discovery-маркеров ( `docs/specs/v2/08-estimate-extraction.md` §4.2 Стадия 1). Вход — ПЛОСКИЙ
+ * Детерминированная (БЕЗ LLM) сборка сегментов смет из накопленных discovery-маркеров (`docs/dev/ai/estimate-extraction.md`, стадия 1). Вход — ПЛОСКИЙ
  * список маркеров ВСЕХ discovery-окон, В ПОРЯДКЕ ПРИХОДА ОКОН (окно 0 первым; порядок маркеров
  * внутри окна не важен — коллапс идёт по номеру физической страницы). 2 прохода:
  * (1) `collapseMarkers` схлопывает противоречивые маркеры с ОДНОЙ страницы, пришедшие из
