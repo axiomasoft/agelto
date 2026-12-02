@@ -7,11 +7,16 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
 use App\Models\Procurement\Parsing\ParsingRuleEvent;
+use App\Models\Procurement\Parsing\ParsingRuleSet;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
 use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
+use App\Services\Procurement\Parsing\Healing\ParsingRuleAutoHealer;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
 use App\Services\Procurement\Parsing\ParsingRuleSetResolver;
+use Database\Seeders\Platforms\Eis\EisPlatformSeeder;
+
+use function Pest\Laravel\seed;
 
 /** @return array<string, mixed> */
 function lifecycleListingRules(string $alias = 'Номер'): array
@@ -71,4 +76,32 @@ test('правила проходят публикацию, повтор, пра
     $store->setEnabled($v1->rule_set_id, true, ParsingRuleActorType::User, null, 'старт');
     expect($active())->toBe($rollback->id)
         ->and(ParsingRuleVersion::query()->where('rule_set_id', $v1->rule_set_id)->where('status', 'active')->count())->toBe(1);
+});
+
+// A worker retry or a second operator run after a crash must not stack identical auto-heal
+// candidates: the second heal of the same broken page sees the first candidate and stops; only the repeated drift observation is recorded.
+test('повторное автолечение той же сломанной страницы не плодит кандидатов', function (): void {
+    seed(EisPlatformSeeder::class);
+    $platform = Platform::query()->where('code', 'eis')->sole();
+    $detailSet = ParsingRuleSet::query()
+        ->where('platform_id', $platform->id)->where('stage', StageCode::Detail->value)->sole();
+    $html = (string) file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Card/documents.html'));
+    $broken = '<a class="cardMainInfo__purchaseLink">№ 0338200009125000001</a>'
+        .str_replace('blockFilesTabDocs', 'newFilesWrap', $html);
+    $heal = fn () => app(ParsingRuleAutoHealer::class)
+        ->discoverCandidates(ruleSet: $detailSet, brokenSample: $broken, part: 'documents');
+
+    $first = $heal();
+    $versions = ParsingRuleVersion::query()->where('rule_set_id', $detailSet->id)->count();
+    $events = ParsingRuleEvent::query()->where('rule_set_id', $detailSet->id)->count();
+
+    expect($first)->not->toBeNull()
+        ->and($first?->status->value)->toBe('validated')
+        ->and($heal())->toBeNull()
+        ->and(ParsingRuleVersion::query()->where('rule_set_id', $detailSet->id)->count())->toBe($versions)
+        // The drift itself is observed again and stays in the audit trail; nothing else is written.
+        ->and(ParsingRuleEvent::query()->where('rule_set_id', $detailSet->id)->count())->toBe($events + 1)
+        ->and(ParsingRuleEvent::query()->where('rule_set_id', $detailSet->id)->latest('id')->value('event_type')?->value)
+        ->toBe('drift_detected')
+        ->and($detailSet->fresh()?->active_version_id)->not->toBe($first?->id);
 });

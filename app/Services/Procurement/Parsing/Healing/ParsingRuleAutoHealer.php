@@ -255,8 +255,17 @@ final class ParsingRuleAutoHealer
 
         // The candidate, its two audit events and the optional activation land together:
         // a crash in between must not leave a candidate without its verification record.
+        // The rule-set lock serialises concurrent heals: the second one sees the first
+        // candidate and stops, and a candidate built on a baseline that is no longer
+        // active is kept for review instead of overriding the newer version.
         return DB::transaction(function () use ($ruleSet, $baselineVersion, $validation, $canonicalRules, $rulesHash,
-            $changeSummary, $validationReport, $actorType, $actorId, $report, $shouldAutoActivate): ParsingRuleVersion {
+            $changeSummary, $validationReport, $actorType, $actorId, $report, $shouldAutoActivate): ?ParsingRuleVersion {
+            $active = $this->storeRepository->lockActiveVersion($ruleSet->id);
+            if ($this->readRepository->findByHash($ruleSet->id, $rulesHash) !== null) {
+                return null;
+            }
+            $shouldAutoActivate = $shouldAutoActivate && $active?->id === $baselineVersion->id;
+
             $version = $this->storeRepository->createVersion(
                 ruleSetId: $ruleSet->id,
                 schemaId: $validation->schemaId,
