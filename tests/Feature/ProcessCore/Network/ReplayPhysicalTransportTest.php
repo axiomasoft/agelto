@@ -127,7 +127,9 @@ test('различает timeout, truncation, connect и byte limit без по�
     $prepared = $this->physicalPrepared($path, timeouts: new RequestTimeoutPolicy(200, 200, 1000, 0));
     $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer, 128);
     $result = $transport->sendOnce($this->physicalCapability($prepared));
-    expect($result->failure)->toBe($failure)->and($this->socket->events('origin'))->toHaveCount(1);
+    // The wire server logs from its own process; on a loaded runner the client can give up
+    // before that line is flushed, so wait for the evidence before asserting a single send.
+    expect($result->failure)->toBe($failure)->and($this->socket->await('origin'))->toHaveCount(1);
 })->with([['/stall', TransportFailure::Timeout], ['/truncated', TransportFailure::Truncated], ['/drop', TransportFailure::Connect], ['/large', TransportFailure::ByteLimit]]);
 
 test('ограничивает распакованный ответ и освобождает временный файл при отказе', function (): void {
