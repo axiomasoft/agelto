@@ -1,7 +1,7 @@
 {
   "format": "process-core-scenario-transfers/v1",
   "owner": "P3.17",
-  "before_cases_sha256": "94c888646045db7c28688b7a96622f8ec6c332a5496c3b2e4322043f3cbbd65a",
+  "before_cases_sha256": "a8242309d99db9112081ef81595a6f9d21d5edd6420fc7753fbb8dcf3c066868",
   "transfers": [
     {
       "source": {
