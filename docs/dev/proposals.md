@@ -46,11 +46,11 @@ PHP 8.6, исключение нужно удалить. Альтернатив�
 ### Строгие флаги PHPStan для offset-доступа
 
 Флаги `reportPossiblyNonexistentGeneralArrayOffset` и `reportPossiblyNonexistentConstantArrayOffset`
-включены через `phpstan-strict-offsets.neon` для `app/Services/Procurement/Process` (см.
-[статический анализ](static-analysis.md)). Осталось около 380 замечаний вне этого каталога.
-Следующие кандидаты по числу замечаний: `app/Repositories/Procurement/Process` (около 80:
-`RecoveryRepository`, `WorkFinalizationRepository`, `WorkMutationRepository`), затем
-`Services/Procurement/Network/OutboundPolicy`, `Proxyma/Migration`, `Document/*StageCodec`.
+включены через `phpstan-strict-offsets.neon` для всех каталогов `Process` (сервисы, репозитории,
+DTO, команды, задания и др.; см.
+[статический анализ](static-analysis.md)). Осталось около 300 замечаний вне этих каталогов.
+Следующие кандидаты: `Services/Procurement/Proxyma` (около 14 файлов), `Acquisition`, `Prepare`,
+`Extraction`, `Network/OutboundPolicy`, `Document/*StageCodec`.
 Подход тот же: типизированные формы и `?? throw`, без подавлений.
 
 ### checkUninitializedProperties

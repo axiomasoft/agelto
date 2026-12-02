@@ -151,7 +151,7 @@ jobs:
       - name: PHPStan
         run: vendor/bin/phpstan analyse --memory-limit=2G --no-progress
       - name: PHPStan strict array offsets (directories already fixed)
-        run: vendor/bin/phpstan analyse -c phpstan-strict-offsets.neon --memory-limit=2G --no-progress app/Services/Procurement/Process
+        run: vendor/bin/phpstan analyse -c phpstan-strict-offsets.neon --memory-limit=2G --no-progress app/Actions/Procurement/Process app/Console/Commands/Process app/Dto/Procurement/Process app/Enums/Procurement/Process app/Exceptions/Procurement/Process app/Filament/Resources/Procurement/Process app/Jobs/Procurement/Process app/Models/Procurement/Process app/Repositories/Procurement/Process app/Services/Procurement/Process
 
   quality:
     name: Quality and static analysis
