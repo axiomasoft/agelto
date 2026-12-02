@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Parsing\Validation;
 
 use App\Dto\Procurement\Parsing\Primitives\RegexPattern;
+use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Procurement\Parsing\RegexExecutionFailed;
 use InvalidArgumentException;
 
@@ -100,6 +101,32 @@ final class SafeRegex
             if ($prevRecursion !== false) {
                 ini_set('pcre.recursion_limit', $prevRecursion);
             }
+        }
+    }
+
+    /**
+     * Same as match(), but a value the pattern cannot be evaluated on (oversized subject,
+     * PCRE backtrack/recursion limit) counts as "no match". Parsers call this per cell or
+     * per journal line, so one pathological value skips that value instead of failing the
+     * whole page; the skip is logged so a rule that keeps hitting the limit is visible.
+     *
+     * @param  array<int|string, mixed>  $matches
+     *
+     * @param-out array<int|string, mixed> $matches
+     */
+    public static function matchOrMiss(RegexPattern $pattern, string $subject, array &$matches = []): bool
+    {
+        try {
+            return self::match($pattern, $subject, $matches);
+        } catch (RegexExecutionFailed $failure) {
+            $matches = [];
+            LogChannel::Platforms->warning('parsing.regex_skipped', [
+                'pattern_sha256' => hash('sha256', $pattern->pattern),
+                'subject_bytes' => strlen($subject),
+                'reason' => $failure->getMessage(),
+            ]);
+
+            return false;
         }
     }
 
