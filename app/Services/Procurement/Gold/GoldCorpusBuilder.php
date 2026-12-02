@@ -136,7 +136,7 @@ final readonly class GoldCorpusBuilder
         $lines[] = '';
         $lines[] = $downgrades === [] ? 'Нет понижений в этом прогоне.' : implode("\n", $downgrades);
         $lines[] = '';
-        $lines[] = '## Что это значит для P8';
+        $lines[] = '## Ожидает ручной разметки';
         $lines[] = '';
         $lines[] = $hitl === [] ? 'Нет эталонов, ожидающих HITL по итогам этого прогона.' : implode("\n", $hitl);
         $lines[] = '';
@@ -154,7 +154,7 @@ final readonly class GoldCorpusBuilder
         }
 
         if ($fixture->profileGoldSource() === GoldSource::LlmAssisted) {
-            return $this->reportRow($fixture, 'skipped', 'gold строится в P8');
+            return $this->reportRow($fixture, 'skipped', 'gold готовится вручную с помощью LLM');
         }
 
         // gold_source === Deterministic отсюда.

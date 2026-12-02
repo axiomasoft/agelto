@@ -84,7 +84,6 @@ final class DatasetExportCommand extends Command
             'by_representation_kind' => $stats['by_representation_kind'],
             'prompt_version_set' => $stats['prompt_version_set'],
             'rules_hash' => $stats['rules_hash'],
-            'plan' => '2026.07.28-EST-ARCH (D56)',
             'generated_at' => now()->toIso8601String(),
             'sha256' => hash('sha256', $written),
         ], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));

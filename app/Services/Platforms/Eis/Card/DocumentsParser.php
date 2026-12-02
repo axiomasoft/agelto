@@ -192,7 +192,7 @@ final readonly class DocumentsParser
     }
 
     /**
-     * Тихий отказ (research/10-p4-remediation.md §3.6): страница несёт ссылки `filestore`, а
+     * Тихий отказ: страница несёт ссылки `filestore`, а
      * распознано 0 документов — признак разошедшейся вёрстки, обязан быть виден в логе.
      */
     /** @param list<array-key> $recognized */

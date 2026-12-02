@@ -62,10 +62,10 @@ final readonly class EvalSplitPlanner
 
         $payload = [
             'generated_at' => now()->toIso8601String(),
-            'rule' => 'holdout: form-stratified (D119) — группы по form (возрастание), в группе ≥2 '
+            'rule' => 'holdout: form-stratified — группы по form (возрастание), в группе ≥2 '
                 .'первый по коду кандидат, чей уход не оставляет tune без эталона его source_format; '
                 .'форма с единственным эталоном остаётся в tune целиком. tune — дополнение пула, не '
-                .'определение фильтра (D120).',
+                .'определение фильтра.',
             'holdout' => $holdout,
             'tune' => $tune,
         ];
