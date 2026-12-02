@@ -46,7 +46,7 @@ final class MetricCatalog
         }
         $parts = [self::VERSION];
         foreach ($definition as $name => $allowed) {
-            $value = $dimensions[$name];
+            $value = $dimensions[$name] ?? throw new ProjectionSchemaError('dimension_set_invalid');
             $valid = $allowed === null
                 ? ($value === 'manual' || preg_match(self::PLATFORM_PATTERN, $value) === 1)
                 : in_array($value, $allowed, true);

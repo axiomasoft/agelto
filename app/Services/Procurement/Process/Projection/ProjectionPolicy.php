@@ -38,12 +38,12 @@ final readonly class ProjectionPolicy
         if ($actual !== $keys) {
             throw new \InvalidArgumentException('Invalid projection policy: process.projection');
         }
-        $this->rebuildMaxEvents = self::positive($projection['rebuild_max_events'], 'rebuild_max_events');
-        $this->rebuildDeadlineSeconds = self::positive($projection['rebuild_deadline_seconds'], 'rebuild_deadline_seconds');
-        $this->rebuildPage = self::positive($projection['rebuild_page'], 'rebuild_page');
-        $this->quarantineRetrySeconds = self::positive($projection['quarantine_retry_seconds'], 'quarantine_retry_seconds');
-        $this->maintenanceDeferSeconds = self::positive($projection['maintenance_defer_seconds'], 'maintenance_defer_seconds');
-        $this->pruneBatch = self::positive($projection['prune_batch'], 'prune_batch');
+        $this->rebuildMaxEvents = self::positive($projection['rebuild_max_events'] ?? null, 'rebuild_max_events');
+        $this->rebuildDeadlineSeconds = self::positive($projection['rebuild_deadline_seconds'] ?? null, 'rebuild_deadline_seconds');
+        $this->rebuildPage = self::positive($projection['rebuild_page'] ?? null, 'rebuild_page');
+        $this->quarantineRetrySeconds = self::positive($projection['quarantine_retry_seconds'] ?? null, 'quarantine_retry_seconds');
+        $this->maintenanceDeferSeconds = self::positive($projection['maintenance_defer_seconds'] ?? null, 'maintenance_defer_seconds');
+        $this->pruneBatch = self::positive($projection['prune_batch'] ?? null, 'prune_batch');
         if ($this->rebuildPage > $this->rebuildMaxEvents) {
             throw new \InvalidArgumentException('Invalid projection policy: process.projection.rebuild_page');
         }

@@ -62,7 +62,7 @@ final readonly class WorkFeeder
         $passes = $parent->refillMax * self::PASSES_PER_GRANT;
         while ($granted < $parent->refillMax && $passes-- > 0) {
             $loads = $this->lanes->loads($laneKeys);
-            $current = $loads[$parentLane];
+            $current = $loads[$parentLane] ?? throw new \LogicException('Missing lane load: '.$parentLane);
             if ($current->outstanding >= $current->maxOutstanding) {
                 break;
             }
@@ -98,7 +98,7 @@ final readonly class WorkFeeder
             if ($count >= 2 && ($active[$cohort] ?? 0) >= $cap) {
                 continue;
             }
-            $values = array_map(static fn (StageCode $code): string => $code->value, $eligible[$cohort]);
+            $values = array_map(static fn (StageCode $code): string => $code->value, $eligible[$cohort] ?? throw new \LogicException('Missing eligible stages: '.$cohort));
             foreach (FairnessCursor::after($values, $cursor->lastStage($cohort)?->value) as $value) {
                 foreach ($this->admissions->candidates(StageCode::from($value), $cohort) as $workId) {
                     $result = $this->admissions->admit($workId, $cursor, $count);

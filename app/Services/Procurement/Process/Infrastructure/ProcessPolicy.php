@@ -98,22 +98,28 @@ final readonly class ProcessPolicy
         $this->stageTimings = self::stageTimings($config->get('process.stages'), 2 * $this->heartbeatSeconds + $this->leaseSafetySeconds);
     }
 
+    /** @return array{claim_visibility: int, slice: int, lease: int} */
+    private function timing(StageCode $stage): array
+    {
+        return $this->stageTimings[$stage->value] ?? throw new \LogicException('Missing stage timing: '.$stage->value);
+    }
+
     /** Monotonic slice одного attempt: после него handler выходит checkpoint/partial. */
     public function sliceSeconds(StageCode $stage): int
     {
-        return $this->stageTimings[$stage->value]['slice'];
+        return $this->timing($stage)['slice'];
     }
 
     /** Delivery deadline admitted work: transport bound, не execution lease. */
     public function claimVisibilitySeconds(StageCode $stage): int
     {
-        return $this->stageTimings[$stage->value]['claim_visibility'];
+        return $this->timing($stage)['claim_visibility'];
     }
 
     /** DB lease claimed attempt; решения истечения принимает PostgreSQL clock. */
     public function leaseSeconds(StageCode $stage): int
     {
-        return $this->stageTimings[$stage->value]['lease'];
+        return $this->timing($stage)['lease'];
     }
 
     /** Parent lane stage: общий fairness cursor и W/C всех sibling stages. */
@@ -219,26 +225,29 @@ final readonly class ProcessPolicy
         $policies = [];
         foreach ($lanes as $key => $lane) {
             $path = 'process.lanes.'.$key;
-            if (! is_string($key) || ! is_array($lane) || array_keys($lane) !== ['parent', 'max_outstanding', 'max_running', 'low_watermark', 'refill_max']
-                || ! (is_string($lane['parent']) || $lane['parent'] === null)) {
+            if (! is_string($key) || ! is_array($lane) || array_keys($lane) !== ['parent', 'max_outstanding', 'max_running', 'low_watermark', 'refill_max']) {
+                throw new \InvalidArgumentException('Invalid process policy: '.$path);
+            }
+            $parent = $lane['parent'] ?? null;
+            if ($parent !== null && ! is_string($parent)) {
                 throw new \InvalidArgumentException('Invalid process policy: '.$path);
             }
             try {
                 $policies[$key] = new LanePolicy(
                     key: $key,
-                    parentKey: $lane['parent'],
-                    maxOutstanding: self::positiveInteger($lane['max_outstanding'], $path.'.max_outstanding'),
-                    maxRunning: self::positiveInteger($lane['max_running'], $path.'.max_running'),
-                    lowWatermark: self::integer($lane['low_watermark'], $path.'.low_watermark'),
-                    refillMax: self::positiveInteger($lane['refill_max'], $path.'.refill_max'),
+                    parentKey: $parent,
+                    maxOutstanding: self::positiveInteger(($lane['max_outstanding'] ?? null), $path.'.max_outstanding'),
+                    maxRunning: self::positiveInteger(($lane['max_running'] ?? null), $path.'.max_running'),
+                    lowWatermark: self::integer(($lane['low_watermark'] ?? null), $path.'.low_watermark'),
+                    refillMax: self::positiveInteger(($lane['refill_max'] ?? null), $path.'.refill_max'),
                 );
             } catch (\InvalidArgumentException $exception) {
                 throw new \InvalidArgumentException('Invalid process policy: '.$path, previous: $exception);
             }
         }
         foreach ($policies as $policy) {
-            $parent = $policy->parentKey === null ? null : ($policies[$policy->parentKey] ?? null);
-            if ($policy->parentKey !== null && ($parent === null || $parent->parentKey !== null)) {
+            $parentPolicy = $policy->parentKey === null ? null : ($policies[$policy->parentKey] ?? null);
+            if ($policy->parentKey !== null && ($parentPolicy === null || $parentPolicy->parentKey !== null)) {
                 throw new \InvalidArgumentException('Invalid process policy: process.lanes.'.$policy->key.'.parent');
             }
         }
@@ -271,9 +280,9 @@ final readonly class ProcessPolicy
                 throw new \InvalidArgumentException('Invalid process policy: '.$path);
             }
             $timings[$code->value] = [
-                'claim_visibility' => self::positiveInteger($timing['claim_visibility'], $path.'.claim_visibility'),
-                'slice' => self::positiveInteger($timing['slice'], $path.'.slice'),
-                'lease' => self::positiveInteger($timing['lease'], $path.'.lease'),
+                'claim_visibility' => self::positiveInteger($timing['claim_visibility'] ?? null, $path.'.claim_visibility'),
+                'slice' => self::positiveInteger($timing['slice'] ?? null, $path.'.slice'),
+                'lease' => self::positiveInteger($timing['lease'] ?? null, $path.'.lease'),
             ];
             if ($timings[$code->value]['lease'] <= max($timings[$code->value]['slice'], $minimumLease)) {
                 throw new \InvalidArgumentException('Invalid process policy: '.$path.'.lease');

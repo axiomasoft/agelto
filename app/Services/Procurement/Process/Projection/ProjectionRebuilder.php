@@ -164,7 +164,9 @@ final readonly class ProjectionRebuilder
                 $newTotals = [];
                 ksort($sums, SORT_STRING);
                 foreach ($sums as $slot => $value) {
-                    [$metric, $dimension] = explode("\0", (string) $slot, 2);
+                    $slotParts = explode("\0", (string) $slot, 2);
+                    $metric = $slotParts[0];
+                    $dimension = $slotParts[1] ?? throw new \LogicException('Malformed metric slot key.');
                     $total = new MetricTotalRow($metric, $dimension, $value);
                     // Общий deadline команды действует и на записи totals: каждый statement ограничен остатком.
                     $this->boundByDeadline($deadline);
