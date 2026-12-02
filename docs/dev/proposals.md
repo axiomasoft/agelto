@@ -88,30 +88,33 @@ Inventory схемы, манифесты fixtures, миграции и поля 
 
 ## Стабильность тестов
 
-### Падения исходного прогона
+### Плановый прогон `main` от 30.11.2026
 
-При исходном сравнении автор ветки зафиксировал 64 падения в 31 файле на коде и зависимостях
-`main` и кандидата. После исправления создания администратора автор насчитал 61 падение в
-release-прогоне на `efba21b5`. Группы ниже служат указателем для диагностики. Для закрытия
-падения нужны совпадающие сценарий, причина и результат повторной проверки.
-[Исходный прогон GitHub Actions](https://github.com/axiomasoft/agelto/actions/runs/46004222063).
+[Плановый полный прогон](https://github.com/axiomasoft/agelto/actions/runs/46445577870) на
+`ef8eefcf` упал в четырёх местах. Все прогоны `main` на push и PR при этом зелёные: эти задачи
+выполняются только в полном пути.
 
-| Группа | Файлы | Причина |
+| Задача | Падение | Состояние |
 | --- | --- | --- |
-| Хранилище и источники | `StorageAddressingGateTest`, `CsvSourceMethodTest`, `AuditRemediationTest`, `CardCollectDetailsTest`, `CrawlRunJobTest`, `EisListingReliabilityTest`, `BudgetExhaustionTest`, `ArchiveWindowScannerTest` | класс `BoundedResponseReader` удалён, `fetch` теперь возвращает `FetchItemRejected`, `LocalEstimateSourcePreparer` читает конфигурацию диска, сигнатура `DownloadFixtures::handler()` изменилась |
-| Proxyma и сеть | `ProviderJointSendTest`, `ProxymaUiAuthorityTest`, `SupplementalDaemonWiringTest`, `BlockedProviderRecoveryTest`, `RecoveryReconcileConcurrencyTest`, `MultiProcessPipelineE2eTest`, `DaemonRedisLossAcceptanceTest`, `HorizonPipelineTest`, `LoadTest` | SSRF-запрет приватных прокси (`Proxy address denied`), новый секрет `proxyma_wire_digest_key`, `TransportBlocked configuration_hold`, `reconcile_category_failed` |
-| Панель | `AdminRouteInventoryTest`, `NavigationLabelsTest`, `TrainingUiIndependenceTest`, `LlmRouteResourceTest`, `PlatformUiRegistryTest` | добавлены страницы Proxyma (66 маршрутов вместо 61), меню и бюджет запросов не обновлены |
-| Готовность и консоль | `ApplicationReadinessTest` (20), `ReleaseReadinessDiagnosticsTest`, `CreateInitialAdminTest`, `FreshCrawlerScheduleTest`, `VerifyFreshBoundaryTest`, `RefreshCyclesTest` | проверки готовности учитывают Proxyma. Метод `PgTimeoutGuard::remainingBudgetMs()` присутствует в исходном `main@c8bd595d` |
-| Прочее | `ProjectionRetentionTest`, `SourceControlPolicyTest` | требуют сверки правил хранения проекций и политики источников |
+| Выборка `selected` | `OrganizationResolverTest`: гонка двух вызовов на границе секунды | исправлено в тесте: время заморожено |
+| Выборка `profile` | `ReplayPhysicalTransportTest` `/stall`: проверка до того, как сервер принял соединение | исправлено в тесте: ожидание соединения |
+| Выборка `random` (seed 104729) | `SourceCatalogSyncTest`: абсолютные счётчики строк | тест считает разницу; источник утёкших строк `prc_network_budgets` не найден |
+| `coverage-merge` | общее покрытие 87,11% при пороге 88,22% (`tests/performance-budget.json`) | открыто, см. ниже |
 
-В исходном LLM-манифесте на `main@c8bd595d` совпадали 115 из 115 хешей. На авторской
-ветке `dd617e91` разошлись четыре входа. При приёмке обновлены привязки для Compose,
-Composer, валидатора схемы и шлюза отправки. Добавлена привязка общей реализации часов.
-Проверка байтов охватывает 116 входов. Выполнение сценариев подтверждает отдельный прогон стенда.
+### Порог покрытия
 
-Исправлены ожидание отказа ЕИС для неизвестной процедуры и подстановка ограничения частоты
-при скачивании документа. Оба сценария требуют повторного запуска на стенде. Для остальных
-падений открыты проверки хранилища, транспорта Proxyma, маршрутов панели и готовности.
+До порога не хватает около 486 покрытых операторов. Больше всего непокрытого кода в
+`ParseEstimateCommand` (202), `EvalConsolePresenter` (134), `ParsingRuleDryRunVerifier` (128),
+`ParsingRuleValidator` (89), `ParsingRuleAutoHealer` (81), страницах Filament для наборов правил
+(около 100) и консольных командах правил разбора (около 80). Варианты: дописать тесты на
+команды и валидатор правил (предпочтительно) или осознанно снизить порог решением владельца.
+Порог в этой ветке не менялся.
+
+### Утечка строк `prc_network_budgets` между тестами
+
+При случайном порядке тестов в таблице остаются строки от предыдущего теста. Тест каталога
+переведён на относительные проверки, но источник утечки (тест без отката транзакции или с
+собственным соединением) не найден. Нужен поиск по тестам, открывающим отдельные соединения.
 
 ### Проверка чистой установки
 
@@ -129,3 +132,67 @@ Composer, валидатора схемы и шлюза отправки. Доб
 проверить сопоставимость `tests/performance-budget.json` с полным текущим корпусом и
 продолжительность серии на выбранном раннере. Действующие пороги применяются ко всем
 запускам, указанным в `check-release-quality.py`.
+
+## Наследие плановой разработки
+
+### Базовый снимок сценариев
+
+`tests/Fixtures/ProcessCore/scenario-transfers.json`, `parser-scenarios.json` и манифест фикстур
+фиксируют имена и хэши тестов прошлых этапов. Любое переименование теста или правка файла
+сценариев требует синхронизации снимка. Снимок выполнил свою задачу при переносе на Process
+Core. Предложение: вывести его из CI и удалить вместе со скриптами сверки отдельным решением.
+
+### Классы, которые используются только в тестах
+
+`Arps110Parser`, `NativeEstimateFormatDetector`, `PdfPageSlicer`, `ScreeningEvalMetrics`,
+`SegmentAssembler`, `CardAnchorProbe`, `ListingEvidence`, `ProxyLease`, `NoProviderOperations`
+не вызываются из рабочего кода. Для каждого нужно решение: подключить к конвейеру или удалить
+вместе с тестами.
+
+### Диагностика `VerifyDocumentUid`
+
+Команда читает одноразовый файл авторизации живой проверки и схему отчёта с плановым именем.
+Предложение: удалить команду или переименовать файлы и схему по назначению.
+
+### Плановые ID в миграциях и `process-schema.md`
+
+Комментарии в миграциях содержат ID пунктов плана, но хэши миграций закреплены в инвентаре
+схемы, поэтому править их нельзя. Убрать ID можно только новой миграцией с `COMMENT ON` и
+обновлением инвентаря. `process-schema.md` разбирают `verify-schema.php`, `verify-baseline.php`
+и `test_schema_inventory.py`; чистка ID требует одновременной правки этих скриптов.
+Плановые ID остаются и в длинных справочниках (`process-core.md`, `platform-extension.md`,
+`database.md`, ADR, `ai/training-loop.md`); новые страницы `processes.md`, `reliability.md`,
+`configuration.md`, `ci.md` и раздел `managers` их не содержат.
+
+### Файлы владельца в корне
+
+`plan/`, `AGENTS.md`, `CLAUDE.md`, `.ai/`, `skills-lock.json` — конфигурация агентов и планы
+владельца. В этой ветке не менялись; решение об их хранении в репозитории за владельцем.
+
+### Устаревшие имена классов в документации
+
+Около 120 упоминаний в обратных кавычках указывают на классы, которых больше нет
+(`architecture.md`, `process-core.md`, `state-machines.md`, ADR 0003/0006/0009,
+`entity-lifecycle-map.md`, `platform-extension.md`, `crawling-pipeline.md`, `static-analysis.md`,
+`runbooks/gemini-errors.md`, карточки фич, `recipes.md`). Предложение: тест документации, который
+сверяет CamelCase-идентификаторы в обратных кавычках с классами `app/` и `tests/` и ведёт
+список исключений для внешних имён; затем чистка по его отчёту.
+
+### Сохранение сигналов дрейфа
+
+Дрейф вёрстки сейчас пишется только в журнал (`parsing.drift_detected`). Для витрины в админке
+и автоматического запуска автолечения нужна таблица сигналов с дедупликацией по
+стадии/полю/версии правил. Запись в БД на горячем пути разбора — отдельное решение по нагрузке.
+
+## Открытые вопросы предметной области
+
+### Связь протокола с файлом-источником
+
+`prc_protocols.document_version_id` не заполняется: на вкладке итогов нет ссылки на файл
+протокола. Нужно решить, как связывать протокол с версией документа (номер, дата, совпадение
+текста).
+
+### Разъяснения и отмены
+
+Модели `Clarification` и `Cancellation` и их таблицы есть, но парсер их не заполняет: источник
+(файлы документов или журнал событий) не подтверждён. Нужна разведка разметки ЕИС.
