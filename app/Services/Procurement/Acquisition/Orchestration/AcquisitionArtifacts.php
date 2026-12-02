@@ -77,8 +77,13 @@ final readonly class AcquisitionArtifacts
     public function rejectedInput(string $evidence): ArtifactRef
     {
         $hash = ContentHash::of($evidence);
-        $path = $this->store->execute(disk: $this->disk, prefix: 'raw/acquisition/input',
-            requestIdentity: ['input_sha256' => $hash->hex], contents: $evidence, extension: 'json');
+        try {
+            $path = $this->store->execute(disk: $this->disk, prefix: 'raw/acquisition/input',
+                requestIdentity: ['input_sha256' => $hash->hex], contents: $evidence, extension: 'json');
+        } catch (DependencyUnavailable $failure) {
+            // Same contract as the response evidence above: WorkRunner maps only 'storage' to a deferral.
+            throw new DependencyUnavailable('storage', $failure);
+        }
 
         return new ArtifactRef($this->disk, $path, $hash);
     }
