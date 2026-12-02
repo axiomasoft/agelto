@@ -74,7 +74,7 @@ Inventory схемы, манифесты fixtures, миграции и поля 
 
 ## Документация
 
-### process-core.md, process-schema.md и subagents-and-workflows.md
+### process-core.md и process-schema.md
 
 В `process-core.md` около 70 англоязычных абзацев. Это исторический журнал реализации по
 этапам плана с их ID. Построчный перевод сохранит устаревшую структуру «по этапам». Лучше
@@ -82,9 +82,8 @@ Inventory схемы, манифесты fixtures, миграции и поля 
 сеть, документы, ИИ) со ссылками на тесты, а историю этапов перенести в архив. Это отдельная
 задача на 1–2 дня. Генерируемый блок inventory в `process-schema.md` рендерится кодом
 (`SchemaInventory`) и проверяется верификатором; переводить его заголовки нужно в генераторе и
-верификаторе одновременно. `docs/dev/subagents-and-workflows.md` сгенерирован harness
-(`DO NOT edit`); его русская версия уже есть в `ai-context/subagents-and-workflows.md`, поэтому
-английский дубликат стоит удалить или перегенерировать на русском.
+верификаторе одновременно. Английский дубликат `docs/dev/subagents-and-workflows.md` удалён:
+русская версия — `ai-context/subagents-and-workflows.md`.
 
 ## Стабильность тестов
 
