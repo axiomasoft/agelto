@@ -1101,7 +1101,7 @@ P3.5 still run in their frozen test-only harness and do not establish production
 PDF is the activated typed prepare path; other format strategies remain a safety corpus with an
 explicit runtime hold. Bounded W10/W20 proofs do not establish future T16 load or model accuracy.
 
-See [document acceptance](runbooks/document-acceptance-p36.md) for the invariant/test map,
+See [document acceptance](runbooks/document-acceptance.md) for the invariant/test map,
 sequential acceptance commands, evidence paths and precise retained limitations.
 
 ## P3.8 analysis contracts

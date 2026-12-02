@@ -4,12 +4,12 @@ type: runbook
 status: living
 ---
 
-# P3.6: приёмка документного контура
+# Приёмка документного контура
 
 Download и PDF prepare активированы через `DocumentRuntime`. Общие Process owners выполняют
 admission/claim/checkpoint/finalize/recovery; `DocumentFeeder` только создаёт ready work.
 Скачивание создаёт отдельный prepare run с required membership, а prepare атомарно сохраняет
-representations и pending screening intent. Production AI остаётся `handler_not_activated`.
+representations и pending screening intent.
 
 ## Проверяемые инварианты
 
@@ -29,28 +29,18 @@ Fixture sink — PostgreSQL temporary table, существующая тольк
 estimate publication, analysis-window/chunk implementation или финансовый/provider protocol.
 Test-only stage binding не активирует и не поглощает реальный pending screening intent.
 
-## Оговорка P3.5 и оставшиеся границы
+## Границы приёмки
 
-Исторические AI recovery/orphan/retry/manual-rerun assertions сохранены в
-`tests/Support/ProcessCore/Historical/AnalysisRecoveryHarness.php`. Они исполняются в полном
-no-TIA regression с fake queue/provider и testing guards. Их pass — compatibility evidence
-исторической реализации, не подтверждение нового production AI. Отдельные имена и frozen hashes
-зафиксированы в `tests/Fixtures/ProcessCore/Documents/p35-semantic-dispositions.json` и
-[P3.5 dispositions](document-cutover-p35.md). Сценарии не удаляются и не заменяются общим
-`handler_not_activated` assertion. P3.6 не меняет ни эти mappings, ни historical harness.
+Исторические сценарии восстановления ИИ (recovery, orphan, retry, ручной перезапуск) сохранены в
+`tests/Support/ProcessCore/Historical/AnalysisRecoveryHarness.php` и исполняются в полном
+регрессионном прогоне без TIA. Их прохождение подтверждает совместимость со старой реализацией,
+а не работу нового production AI. Их имена и зафиксированные хэши лежат в
+`tests/Fixtures/ProcessCore/Documents/p35-semantic-dispositions.json`.
 
-PDF — текущий typed prepare runtime. Остальные форматы сохраняют deterministic strategy/safety
-corpus и явно blocked в runtime; архивная lineage проверяется в canonical storage tests. Их
-retained tests не доказывают runtime conversion. Legacy queue/budget declarations для этого
-корпуса ещё присутствуют в config, но StageQueueMap document runtime использует только Process
-маршруты; отсутствие всех legacy config declarations здесь не заявляется. Stub page semantics
-дополняют, а не заменяют real-tool tests; semantic OCR/AI accuracy ими не установлена. JSON/manual cohorts здесь доказывают
-независимость обработки после bytes, а не полный source download второй production площадки.
-
-Real AI recipes/schema validation/receipts/billing/windows/chunks/current estimate publication
-принадлежат P3.8–P3.14. Fault/load T15/T16 и ≥1000 documents/30 минут принадлежат последующим
-owning пунктам; bounded concurrency текущей группы их не подменяет. Production deployment и
-paid requests не входят в эту приёмку.
+PDF — текущий типизированный runtime подготовки. Остальные форматы сохраняют детерминированный
+корпус стратегий и безопасности и в runtime явно заблокированы. Stub-семантика страниц
+дополняет тесты с реальными инструментами, но не заменяет их; точность OCR и ИИ ими не
+доказывается. Production-развёртывание и платные запросы в приёмку не входят.
 
 ## Команды и evidence
 
@@ -71,7 +61,6 @@ skip/empty suite или отчёт от другого input tree. Команд�
 project `agelto_core_test` и его БД `agelto_test`; точный DB guard описан в
 [process-test-rig](process-test-rig.md).
 
-Stage report: `storage/app/testing/process-core/p36-stage-report.json`. Он содержит command logs,
-result/JUnit/scenario paths, HEAD/dirty/input-tree/fixture fingerprints, изменённые файлы,
-историю технических повторов и ограничения. Ignored report не является плановым lifecycle:
-регистрацию finish/evidence и commit выполняет координатор.
+Отчёт стадии пишется в `storage/app/testing/process-core/`: логи команд, пути результатов, JUnit и
+сценариев, отпечатки HEAD, дерева и фикстур, изменённые файлы, история технических повторов и
+ограничения. Отчёт не коммитится.

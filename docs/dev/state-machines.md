@@ -19,7 +19,7 @@ status: living
 | `AnalysisStatus` (5 кейсов) | guarded FSM | новая диаграмма ниже |
 | `RunStatus` (5 кейсов) | guarded FSM | новая диаграмма ниже |
 | `ProcurementStatus` (7 кейсов) | **не guarded-FSM** — задаётся внешним маппингом | классификация, без transition-графа |
-| `PipelineStage` (3), `AnalysisStep` (2) | не статус — ось-измерение | раздел «это не FSM» |
+| `StageCode` (8), `AnalysisStep` (2) | не статус — ось-измерение | раздел «это не FSM» |
 
 Нотация диаграмм ниже: только `Class.method()` (mermaid трактует `::` как разделитель метки
 состояния и ломает парсер; workaround зафиксирован уже в Д1, `document-pipeline.md`).
@@ -153,16 +153,14 @@ Evaluation` означало бы приписать enum'у transition-гард
   констант (`DetailRefetchSelector::RESCAN_STATUSES`, `CsvSourceMethod::FINALIZING_STATUSES`) —
   writer'а, присваивающего их значением, нет.
 
-## Не FSM: `PipelineStage` / `AnalysisStep`
+## Не FSM: `StageCode` / `AnalysisStep`
 
 Обе оси — измерения маршрута/шага, не статусы с переходами.
 
-- **`PipelineStage`** (`app/Enums/Procurement/Document/PipelineStage.php`: `Prepare`/`Screening`/
-  `Extraction`) — стадия конвейера-диспетчера, не статус документа. Фабрики: `forDocumentRetry()`
-  (`:26`) всегда возвращает `Prepare` — документы ретраятся только на стадии подготовки;
-  `fromAnalysisStep()` (`:31`) — чистое сопоставление `AnalysisStep → PipelineStage`. Связана с Д2
-  (`docs/dev/document-pipeline.md`, раздел «Д2 — стадии, очереди, lease/retry»,
-  `PipelineDispatcher`). `ProcessStage` в коде не существует (`grep` = 0), упоминать не следует.
+- **`StageCode`** (`app/Enums/Procurement/Process/Core/StageCode.php`) — стадия конвейера Process Core
+  (`listing`, `detail`, `status_refresh`, `download`, `prepare`, `screening`, `extraction`,
+  `publication`), не статус документа. Каждая стадия — отдельная работа со своей очередью; см.
+  [процессы в схемах](processes.md).
 - **`AnalysisStep`** (`app/Enums/Procurement/Ai/AnalysisStep.php`: `Screening`/`Extraction`) — какой
   шаг анализа выполняется для сессии `Ai\Analysis`; ортогонален `AnalysisStatus` (см. выше) — одна
   сессия несёт `step` и прогоняет свой `pending → running → terminal` в его рамках.

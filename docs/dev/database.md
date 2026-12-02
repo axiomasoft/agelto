@@ -113,7 +113,7 @@ authorized_institution/specialized_organization/platform_operator; winner/partic
 сохраняются только для `profile`. `default` читает nullable ID из typed `prc_settings`, `direct`
 получает typed direct-лизу. `prc_fetches.proxy_source` фиксирует именно выбранный
 `profile|default|direct` для листинга, карточки и документа. Настроенный source не имеет availability
-fallback: пустой или unhealthy exact set даёт `NoProxyAvailableException`. Единственная точка выдачи
+fallback: пустой или unhealthy exact set даёт `NoProxyAvailable`. Единственная точка выдачи
 — `App\Services\Procurement\Proxy\ProxyResolver`; global health в `prc_proxies` и per-target health
 в `prc_proxy_targets` обновляются для profile/default одинаково, direct их не меняет.
 
