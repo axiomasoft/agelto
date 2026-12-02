@@ -1,0 +1,8 @@
+# Reviewed exceptions for the pinned redis:8.12-alpine image only. Each entry expires so the
+# scan blocks again once upstream had time to publish a rebuilt image; bump the digest then.
+#
+# busybox httpd document-root disclosure: the redis container never runs busybox httpd.
+CVE-2026-140044 exp:2027-01-15
+# OpenSSL QUIC frame/memory DoS: redis TLS uses TCP only and never enables QUIC.
+CVE-2026-107494 exp:2027-01-15
+CVE-2026-124709 exp:2027-01-15
