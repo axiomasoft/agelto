@@ -96,7 +96,7 @@ if [[ -n "$SOCKET_IN_CONTAINER" ]]; then
 
     docker run -d \
         --name "$RELAY_CONTAINER" \
-        --restart unless-stopped \
+        --restart no \
         --network host \
         --health-cmd "test -S /var/www/html/storage/logs/vpn-bypass.sock" \
         --health-interval 10s \

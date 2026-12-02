@@ -40,7 +40,7 @@ services:
       context: .
       dockerfile: docker/php/Dockerfile
       target: development
-    restart: unless-stopped
+    restart: "no"
     stop_signal: SIGTERM
     stop_grace_period: 30s
     working_dir: /var/www/html
@@ -114,7 +114,7 @@ services:
       context: .
       dockerfile: docker/php/Dockerfile
       target: development-prepare
-    restart: unless-stopped
+    restart: "no"
     stop_signal: SIGTERM
     # Цепочка таймаутов Process Core: ExecuteWorkJob::$timeout (320s) < supervisor-process-download (340s)
     # < stop_grace_period (370s) < redis_process_download.retry_after (390s).
@@ -151,7 +151,7 @@ services:
       context: .
       dockerfile: docker/php/Dockerfile
       target: development
-    restart: unless-stopped
+    restart: "no"
     stop_signal: SIGTERM
     stop_grace_period: 60s
     working_dir: /var/www/html
@@ -184,7 +184,7 @@ services:
 
   process-relay: &process_daemon
     image: *app_image
-    restart: unless-stopped
+    restart: "no"
     stop_signal: SIGTERM
     stop_grace_period: 60s
     working_dir: /var/www/html
@@ -268,7 +268,7 @@ services:
       context: ./docker/postgres
       dockerfile: Dockerfile
     image: agelto_postgres:19-partman
-    restart: unless-stopped
+    restart: "no"
     stop_grace_period: 30s
     security_opt:
       - no-new-privileges:true
@@ -325,7 +325,7 @@ services:
 
   redis:
     image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
-    restart: unless-stopped
+    restart: "no"
     stop_grace_period: 30s
     security_opt:
       - no-new-privileges:true
@@ -348,7 +348,7 @@ services:
 
   minio:
     image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329
-    restart: unless-stopped
+    restart: "no"
     stop_grace_period: 30s
     security_opt:
       - no-new-privileges:true
@@ -376,7 +376,7 @@ services:
   # (см. 02-crawling.md) — сервис НЕ на критическом пути, здесь только пустой контейнер.
   browser:
     image: node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
-    restart: unless-stopped
+    restart: "no"
     command: ["tail", "-f", "/dev/null"]
     networks:
       - agelto_network
