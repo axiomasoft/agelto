@@ -115,7 +115,7 @@ final readonly class RecoveryRepository
         return $this->queries()->pinnedPlan($work);
     }
 
-    /** @param array<string, ProcessUuid> $ids */
+    /** @param array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid} $ids */
     public function recoverRunning(AuthoritySnapshot $snapshot, ?ProviderRecoveryPlan $finding, int $pinnedSeq, ProviderRecoveryResolver $resolver, array $ids): RecoveryOutcome
     {
         CallerTransaction::require('Expired running recovery');
@@ -209,7 +209,7 @@ final readonly class RecoveryRepository
         return RecoveryOutcome::Recovered;
     }
 
-    /** @param array<string, ProcessUuid> $ids */
+    /** @param array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid, wake: ProcessUuid} $ids */
     public function recoverAdmitted(AuthoritySnapshot $snapshot, array $ids): RecoveryOutcome
     {
         CallerTransaction::require('Admitted recovery');
@@ -293,7 +293,7 @@ final readonly class RecoveryRepository
         return RecoveryOutcome::Recovered;
     }
 
-    /** @param array<string, ProcessUuid> $ids */
+    /** @param array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid} $ids */
     public function releaseBlocked(AuthoritySnapshot $snapshot, array $ids): RecoveryOutcome
     {
         CallerTransaction::require('Blocked release');
@@ -342,7 +342,7 @@ final readonly class RecoveryRepository
         return RecoveryOutcome::Recovered;
     }
 
-    /** @param array<string, ProcessUuid> $ids */
+    /** @param array{incident: ProcessUuid, incident_event: ProcessUuid, incident_projection: ProcessUuid, event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid} $ids */
     public function recoverProvider(AuthoritySnapshot $snapshot, ?ProviderRecoveryPlan $finding, int $pinnedSeq, ProviderRecoveryResolver $resolver, array $ids): RecoveryOutcome
     {
         CallerTransaction::require('Blocked provider recovery');
@@ -475,7 +475,7 @@ final readonly class RecoveryRepository
 
     /**
      * @param  array{attempt_id: string, handler_version: string, signature: string, finished_at: string, stage: StageCode}  $candidate
-     * @param  array<string, ProcessUuid>  $ids
+     * @param  array{incident: ProcessUuid, incident_event: ProcessUuid, incident_projection: ProcessUuid}  $ids
      */
     public function detectFault(array $candidate, array $ids): bool
     {

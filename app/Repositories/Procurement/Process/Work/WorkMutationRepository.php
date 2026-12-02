@@ -60,7 +60,7 @@ final readonly class WorkMutationRepository
      * active attempt закрыт, вся group освобождена, transition+projection+feed wake. Уже claimed
      * provider send не отзывается; ещё не claimed send authorization инвалидируется resolver-ом.
      *
-     * @param  array<string, ProcessUuid>  $ids  event, projection, feed
+     * @param  array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid}  $ids
      */
     public function cancelWork(
         AuthoritySnapshot $snapshot,
@@ -121,7 +121,7 @@ final readonly class WorkMutationRepository
     }
 
     /**
-     * @param  array<string, ProcessUuid>  $ids
+     * @param  array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid}  $ids
      */
     private function applyCancelUpdate(
         AuthoritySnapshot $snapshot,
@@ -187,7 +187,7 @@ final readonly class WorkMutationRepository
      * incomplete(reason=cancelled), discovery_closed_at и audit event атомарны. Shared work других
      * runs не отменяется: он может завершиться и сохранить provenance этого run.
      *
-     * @param  array<string, ProcessUuid>  $ids  event, projection
+     * @param  array{event: ProcessUuid, projection: ProcessUuid}  $ids  event, projection
      */
     public function cancelRun(ProcessUuid $runId, string $reason, ?int $expectedTransitionSeq, ?int $actorId, array $ids): WorkMutationResult
     {
@@ -240,7 +240,7 @@ final readonly class WorkMutationRepository
      * required run links переносятся (старые становятся observes: история сохранена). Автоматический
      * scheduler эту мутацию не вызывает.
      *
-     * @param  array<string, ProcessUuid>  $ids  intent, work, work_event, work_projection, event, projection, feed
+     * @param  array{intent: ProcessUuid, feed: ProcessUuid, work: ProcessUuid, work_event: ProcessUuid, work_projection: ProcessUuid, event: ProcessUuid, projection: ProcessUuid}  $ids
      */
     public function retryFaulted(
         AuthoritySnapshot $snapshot,
@@ -371,7 +371,7 @@ final readonly class WorkMutationRepository
     }
 
     /**
-     * @param  array<string, ProcessUuid>  $ids
+     * @param  array{event: ProcessUuid, projection: ProcessUuid, work: ProcessUuid, work_event: ProcessUuid, work_projection: ProcessUuid}  $ids
      */
     private function supersedeWorkForRetry(
         AuthoritySnapshot $snapshot,

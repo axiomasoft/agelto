@@ -99,7 +99,7 @@ final readonly class WorkFinalizationRepository
     }
 
     /**
-     * @param  array<string, ProcessUuid>  $ids  precreated stable IDs: event, projection, feed, incident*
+     * @param  array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid, incident: ProcessUuid, incident_event: ProcessUuid, incident_projection: ProcessUuid}  $ids  precreated stable IDs
      * @param  \Closure(int): array{work: ProcessUuid, event: ProcessUuid, projection: ProcessUuid}  $successorIds
      */
     public function finishLocked(
@@ -215,7 +215,7 @@ final readonly class WorkFinalizationRepository
     }
 
     /**
-     * @param  array<string, ProcessUuid>  $ids
+     * @param  array{incident_event: ProcessUuid, incident_projection: ProcessUuid, event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid, incident: ProcessUuid}  $ids
      * @param  \Closure(int): array{work: ProcessUuid, event: ProcessUuid, projection: ProcessUuid}  $successorIds
      */
     private function applyDecision(
@@ -281,7 +281,7 @@ final readonly class WorkFinalizationRepository
     }
 
     /**
-     * @param  array<string, ProcessUuid>  $ids
+     * @param  array{incident: ProcessUuid, incident_event: ProcessUuid, incident_projection: ProcessUuid}  $ids
      */
     private function openDecisionIncidents(
         ExecutionLease $lease,

@@ -159,7 +159,7 @@ final readonly class AdmissionRepository
     }
 
     /**
-     * @param  array<string, ProcessUuid>  $ids
+     * @param  array{group: ProcessUuid, event: ProcessUuid, projection: ProcessUuid, wake: ProcessUuid}  $ids
      * @param  array<string, EligibilityAuthority|AuthorityGap>  $eligibility
      */
     private function admitLocked(AuthoritySnapshot $snapshot, FairnessCursor $expectedCursor, int $eligibleCohorts, array $ids, array $eligibility): AdmissionResult
@@ -297,7 +297,7 @@ final readonly class AdmissionRepository
         ));
     }
 
-    /** @param array<string, ProcessUuid> $ids */
+    /** @param array{group: ProcessUuid, event: ProcessUuid, projection: ProcessUuid, wake: ProcessUuid} $ids */
     private function grantLocked(AuthoritySnapshot $snapshot, LockedPrefix $prefix, FairnessCursor $cursor, array $ids): AdmissionResult
     {
         $code = $snapshot->handler->stage;

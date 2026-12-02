@@ -34,12 +34,13 @@ final readonly class WorkStateCounts
             if (WorkState::tryFrom((string) $state) === null) {
                 throw new \LogicException('Unknown work state in run links: '.$state);
             }
-            $counts[$state] += $count;
+            $counts[$state] = ($counts[$state] ?? 0) + $count;
         }
+        $of = static fn (WorkState $state): int => $counts[$state->value] ?? 0;
 
         return new self(
-            $counts['ready'], $counts['admitted'], $counts['running'], $counts['deferred'], $counts['blocked'],
-            $counts['succeeded'], $counts['failed_item'], $counts['cancelled'], $counts['superseded'],
+            $of(WorkState::Ready), $of(WorkState::Admitted), $of(WorkState::Running), $of(WorkState::Deferred), $of(WorkState::Blocked),
+            $of(WorkState::Succeeded), $of(WorkState::FailedItem), $of(WorkState::Cancelled), $of(WorkState::Superseded),
         );
     }
 

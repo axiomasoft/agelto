@@ -53,7 +53,8 @@ final readonly class ControlRepository
 
         foreach ($ordered as $definition) {
             $key = $definition->key;
-            $expectedParent = $definition->parentKey === null ? null : $rows[$definition->parentKey]->id;
+            $expectedParent = $definition->parentKey === null ? null
+                : ($rows[$definition->parentKey] ?? throw new \LogicException('Parent control scope was not loaded: '.$definition->parentKey))->id;
             if (! isset($rows[$key])) {
                 // Конкурентный creator того же key: ON CONFLICT ждёт его commit, затем читаем его row.
                 DB::insert(
@@ -180,14 +181,17 @@ final readonly class ControlRepository
         $depths = [];
         foreach ($byKey as $key => $definition) {
             $depth = 0;
-            for ($parent = $definition->parentKey; $parent !== null; $parent = $byKey[$parent]->parentKey) {
-                if (! isset($byKey[$parent]) || ++$depth > count($byKey)) {
+            $parent = $definition->parentKey;
+            while ($parent !== null) {
+                $ancestor = $byKey[$parent] ?? null;
+                if ($ancestor === null || ++$depth > count($byKey)) {
                     throw new \InvalidArgumentException('Control scope chain must include every ancestor and no cycle: '.$key);
                 }
+                $parent = $ancestor->parentKey;
             }
             $depths[$key] = $depth;
         }
-        uksort($byKey, static fn (int|string $a, int|string $b): int => [$depths[$a], (string) $a] <=> [$depths[$b], (string) $b]);
+        uksort($byKey, static fn (int|string $a, int|string $b): int => [$depths[$a] ?? 0, (string) $a] <=> [$depths[$b] ?? 0, (string) $b]);
 
         return $byKey;
     }
