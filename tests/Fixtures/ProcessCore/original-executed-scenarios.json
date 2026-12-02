@@ -28,7 +28,7 @@
       "clean-reset/seeds.json": "19860954dec9543268b0bd521035aac1c9233b2c90c18c9113c45268c5d919e7"
     },
     "p42_before_sha256": "d8761b62ce1ac781c883a5c346d9ff38b38b4fb082aeb5ae026b831816e06919",
-    "cases_sha256": "a8242309d99db9112081ef81595a6f9d21d5edd6420fc7753fbb8dcf3c066868"
+    "cases_sha256": "94c888646045db7c28688b7a96622f8ec6c332a5496c3b2e4322043f3cbbd65a"
   },
   "cases": [
     {
@@ -2261,6 +2261,132 @@
       "class": "Tests.Unit.Procurement.SourceControl.SourceControlPolicyTest",
       "file": "tests/Unit/Procurement/SourceControl/SourceControlPolicyTest.php::ошибка конфига валит разбор с адресом ошибки with data set \"dataset \"не статус\"\"",
       "name": "ошибка конфига валит разбор с адресом ошибки with data set \"dataset \"не статус\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"407 — прокси\"\"",
+      "name": "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"407 — прокси\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"403 — блокировка\"\"",
+      "name": "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"403 — блокировка\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"429 — лимит\"\"",
+      "name": "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"429 — лимит\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"503 — площадка лежит\"\"",
+      "name": "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"503 — площадка лежит\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"408 — таймаут\"\"",
+      "name": "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"408 — таймаут\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"404 — не найдено (по конфигу)\"\"",
+      "name": "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"404 — не найдено (по конфигу)\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"410 — прочий\"\"",
+      "name": "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"410 — прочий\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"502 — 5xx по умолчанию\"\"",
+      "name": "HTTP-статус классифицируется по стороне сбоя with data set \"dataset \"502 — 5xx по умолчанию\"\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::успешный ответ без единой распознанной записи — ответ не по формату",
+      "name": "успешный ответ без единой распознанной записи — ответ не по формату",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::частичные ошибки строк классифицируются как неполный блок",
+      "name": "частичные ошибки строк классифицируются как неполный блок",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::успешный блок и пустой блок не являются отказом with data set \"(0, 0)\"",
+      "name": "успешный блок и пустой блок не являются отказом with data set \"(0, 0)\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::успешный блок и пустой блок не являются отказом with data set \"(10, 10)\"",
+      "name": "успешный блок и пустой блок не являются отказом with data set \"(10, 10)\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::исключения транспорта по типу, без разбора текста: прокси, соединение, прочее",
+      "name": "исключения транспорта по типу, без разбора текста: прокси, соединение, прочее",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::скачанный блок без обязательных колонок — изменилась структура",
+      "name": "скачанный блок без обязательных колонок — изменилась структура",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::пустое тело при 2xx — EmptyBody; пустая выдача с заголовком — норма",
+      "name": "пустое тело при 2xx — EmptyBody; пустая выдача с заголовком — норма",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::карточка: сеть, прокси и чужая страница — недоступность; прочее — ошибка нашего кода",
+      "name": "карточка: сеть, прокси и чужая страница — недоступность; прочее — ошибка нашего кода",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(403, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (SourceBlocked, 'source_blocked'))\"",
+      "name": "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(403, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (SourceBlocked, 'source_blocked'))\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(500, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (SourceUnavailable, 'source_unavailable'))\"",
+      "name": "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(500, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (SourceUnavailable, 'source_unavailable'))\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, true, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (EmptyBody, 'empty_body'))\"",
+      "name": "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, true, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (EmptyBody, 'empty_body'))\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (InvalidContent, 'invalid_content'))\"",
+      "name": "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (InvalidContent, 'invalid_content'))\"",
+      "status": "passed"
+    },
+    {
+      "class": "Tests.Unit.Procurement.SourceControl.SourceFailureClassifierTest",
+      "file": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php::отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (LayoutDrift, 'layout_drift'), …)\"",
+      "name": "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого with data set \"(200, false, App\\Enums\\Procurement\\Crawler\\SourceFailureKind Enum (LayoutDrift, 'layout_drift'), …)\"",
       "status": "passed"
     },
     {

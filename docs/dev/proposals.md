@@ -145,8 +145,10 @@ Core. Предложение: вывести его из CI и удалить в
 ### Классы, которые используются только в тестах
 
 `Arps110Parser`, `NativeEstimateFormatDetector`, `PdfPageSlicer`, `ScreeningEvalMetrics`,
-`SegmentAssembler`, `CardAnchorProbe`, `ListingEvidence`, `ProxyLease`, `NoProviderOperations`
-не вызываются из рабочего кода. Для каждого нужно решение: подключить к конвейеру или удалить
+`SegmentAssembler`, `CardAnchorProbe`, `ListingEvidence`, `ProxyLease`, `NoProviderOperations`,
+`LegacyResponseAssessment` (с `SourceFailureKind` и `InvalidListingResponse`) не вызываются из
+рабочего кода. Последний удалить нельзя, пока действует базовый снимок сценариев: его 21 сценарий
+записан в снимке, а снимок запрещает терять сценарии без исполняемой замены. Для каждого нужно решение: подключить к конвейеру или удалить
 вместе с тестами.
 
 ### Диагностика `VerifyDocumentUid`

@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "0bf892e39f2af932686b506a9bb54305b3284e32e29fd57d9075039aa31de9db",
+            "sha256": "cd142ccd5e1f3510eb4b620b21c8fb375675bc5317249e05bf8b4ec1edb6f7f1",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -4867,6 +4867,23 @@
             "change_reason": "P2.6 canonical owner/caller cutover; original provenance and executed scenario identities retained.",
             "before_proxyma_runtime_removal_sha256": "80cc2ccba8f1634948624abe5822a02b6f0fdffb7ab8c125f8865442018dc86e",
             "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
+        },
+        {
+            "path": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php",
+            "scenarios": [
+                "HTTP-статус классифицируется по стороне сбоя",
+                "успешный ответ без единой распознанной записи — ответ не по формату",
+                "частичные ошибки строк классифицируются как неполный блок",
+                "успешный блок и пустой блок не являются отказом",
+                "исключения транспорта по типу, без разбора текста: прокси, соединение, прочее",
+                "скачанный блок без обязательных колонок — изменилась структура",
+                "пустое тело при 2xx — EmptyBody; пустая выдача с заголовком — норма",
+                "карточка: сеть, прокси и чужая страница — недоступность; прочее — ошибка нашего кода",
+                "отвергнутый ответ листинга сохраняет классификацию HTTP и содержимого"
+            ],
+            "original_sha256": "e9856384b87aa7106301d7751366d9d3f0a6c6e24016cef65b41c84983c11116",
+            "original_path": "tests/Unit/Procurement/SourceControl/SourceFailureClassifierTest.php",
+            "change_reason": "P2.6 canonical owner/caller cutover; original provenance and executed scenario identities retained."
         },
         {
             "path": "tests/Unit/Procurement/SourceTargetValidatorTest.php",
