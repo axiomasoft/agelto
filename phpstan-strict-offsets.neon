@@ -1,0 +1,9 @@
+# Stricter array-offset checks, enabled directory by directory (see docs/dev/static-analysis.md).
+# The checked directories are listed in the CI step and in docs/dev/static-analysis.md; add a
+# directory there once its findings are fixed with typed shapes, never with ignore entries.
+includes:
+    - phpstan.neon
+
+parameters:
+    reportPossiblyNonexistentGeneralArrayOffset: true
+    reportPossiblyNonexistentConstantArrayOffset: true

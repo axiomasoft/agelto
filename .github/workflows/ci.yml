@@ -70,6 +70,7 @@ jobs:
               - 'composer.lock'
               - 'phpunit.xml'
               - 'phpstan.neon'
+              - 'phpstan-strict-offsets.neon'
               - '.env*.example'
               - 'docker-compose*.yml'
               - 'scripts/**'
@@ -149,6 +150,8 @@ jobs:
         run: vendor/bin/pint --test --parallel
       - name: PHPStan
         run: vendor/bin/phpstan analyse --memory-limit=2G --no-progress
+      - name: PHPStan strict array offsets (directories already fixed)
+        run: vendor/bin/phpstan analyse -c phpstan-strict-offsets.neon --memory-limit=2G --no-progress app/Services/Procurement/Process
 
   quality:
     name: Quality and static analysis
