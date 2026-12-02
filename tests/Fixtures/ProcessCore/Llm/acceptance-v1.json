@@ -180,7 +180,7 @@
     },
     {
       "path": "app/Dto/Procurement/Ai/Screening/ScreeningResult.php",
-      "sha256": "cd1d3ebab3ad439f415039bcb63efcf62e41e170cf8e47f76ca9bab88bbcb37d",
+      "sha256": "fbbb32399a3ad37af9abb8366520dab72fa1f393869aeea164923eda5504f718",
       "original_sha256": "40798aea297fbf825e8be57e6ea950ff88793c8522d6b1403781c8d3f0ea348e",
       "before_polish_sha256": "40798aea297fbf825e8be57e6ea950ff88793c8522d6b1403781c8d3f0ea348e"
     },
@@ -212,7 +212,7 @@
     },
     {
       "path": "app/Dto/Procurement/Ai/Tuning/PromptSuggestionResponse.php",
-      "sha256": "f8271b886c16c65ef94e5a24d422517b1b289924a1b34aad44c9734eeeef1db4",
+      "sha256": "1a9e7716158ce3932214197353c14977bc693b5e13aaf6d2daea3446351e0bd2",
       "original_sha256": "91de5e29b02ed23d40457054c7c4cb4b81bfb0344408858cbfd5601725d92713",
       "before_polish_sha256": "91de5e29b02ed23d40457054c7c4cb4b81bfb0344408858cbfd5601725d92713"
     },
@@ -256,7 +256,7 @@
     },
     {
       "path": "app/Services/Llm/Schema/ContractAttributeReader.php",
-      "sha256": "9cfcd423873bfa7eb2d2a2560b8d88d96954b93b746f12aaaff52e9f96684dfe",
+      "sha256": "6e92b68987e81fc7b2d830da4e19b7499779d6608e87710dbc3fd4b54affe7d2",
       "original_sha256": "47830a73688354e92ca63b0205c7b7c543635ad9320be38bf7219547ccacc0f9",
       "before_polish_sha256": "47830a73688354e92ca63b0205c7b7c543635ad9320be38bf7219547ccacc0f9"
     },
@@ -274,13 +274,13 @@
     },
     {
       "path": "app/Services/Llm/Schema/JsonSchemaGenerator.php",
-      "sha256": "79688a837dc98dbc352b165173515cb5b07bd0c7219f18ba608f352a4370622a",
+      "sha256": "b6637925972da6a607a26d94d5e6675a5df7be5603998db235a33c6438dfc8a2",
       "original_sha256": "d92e25e184f2a0cd56988ebe1348fca78cc8756a1e746db33eb48a7c07e6010e",
       "before_polish_sha256": "d92e25e184f2a0cd56988ebe1348fca78cc8756a1e746db33eb48a7c07e6010e"
     },
     {
       "path": "app/Services/Llm/Schema/PromptContextGenerator.php",
-      "sha256": "36af0bf0658c3dc1ba28649d2044482aebc4ee0de834b146aa6298750b8c5773",
+      "sha256": "58e72e1b649b57949afe6ab8b789e076ddcf4933876585f8ffe2b2f65385e720",
       "original_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce",
       "before_polish_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce"
     },
