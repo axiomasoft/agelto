@@ -48,7 +48,7 @@ flowchart TD
 
 | Отказ | Где обрабатывается | Реакция |
 |---|---|---|
-| Временная ошибка БД (разрыв соединения, в том числе общий `HY000` с текстом о потере соединения; нехватка ресурсов; остановка сервера; таймаут запроса; сериализация, дедлок или блокировка, не снятые повторами `ProcessTransaction`) | `DatabaseFailureClassifier` | Доставка возвращается как `DependencyUnavailable`, работа не меняется и бюджет ошибок обработчика не расходуется |
+| Временная ошибка БД (разрыв соединения, в том числе общий `HY000` с текстом о потере соединения; нехватка ресурсов; остановка сервера; таймаут запроса; сериализация, дедлок или блокировка, не снятые повторами `ProcessTransaction`) | `DatabaseFailureClassifier` | Доставка возвращается как `DependencyUnavailable`, работа остаётся `running` до recovery; бюджет ошибок обработчика не расходуется. Если в обработчике случилась конкуренция (`40001`, `40P01`, `55P03`), БД доступна, поэтому работа сразу уходит в `deferred(dependency_unavailable)` с повтором через 30–45 с, без ожидания конца lease |
 | Площадка недоступна, лимит частоты, WAF | маршрутизация и бюджеты сети (`config/outbound.php`) | `StageDeferred` с `rate_limit`, `target_cooldown`, `no_route`; экспоненциальный cooldown маршрута и цели |
 | Битый ответ по одной закупке | `FetchItemRejected`, `FailureScope::Item` | Только эта закупка уходит в `failed_item` |
 | Вёрстка изменилась на нескольких закупках | `AdapterHealthRepository::observe` | При `input_layout_attempts`/`distinct_inputs` разных входах за окно адаптер переходит в `held` и открывается инцидент `adapter_contract_held`; счётчик отдельный от сетевых отказов |
@@ -80,6 +80,7 @@ flowchart TD
 | Concurrency | `tests/Integration/ProcessCore/Concurrency` | Гонки admission, claim, finalize, каталога, хранилища |
 | Правила разбора | `tests/Feature/Procurement/Parsing/ParsingRuleLifecycleScenarioTest.php` | Публикация, повтор, правка, ошибка, откат, отключение; повторное автолечение без дублей |
 | Изоляция сбоев разбора | `tests/Unit/Procurement/Parsing/ParsingFailureIsolationTest.php` | Одна аномальная ячейка или строка журнала не ломает страницу; дрейф виден в журнале |
+| Отказы БД в обработчике | `tests/Feature/ProcessCore/Execution/DatabaseFailureScenarioTest.php` | Четыре дедлока подряд не исчерпывают бюджет и не блокируют работу; обрыв соединения (`HY000`) оставляет работу `running`, recovery возвращает её, повтор завершается |
 | Статусы AgentHub | `tests/Unit/Llm/AsyncOperationStatusTest.php` | Перечисление совпадает с типом БД и индексом опроса |
 
 Запуск: `make core-test-faults`, `make core-test-load`, `make core-test-e2e`,
