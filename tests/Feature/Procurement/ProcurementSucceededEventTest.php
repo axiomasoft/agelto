@@ -53,11 +53,15 @@ function successfulAwardData(Organization $winner): SupplierResultsData
 }
 
 test('сценарий успешной закупки использует существующую площадку без изменения её реквизитов', function (): void {
-    $platform = Platform::factory()->create(['code' => 'eis', 'name' => 'Существующая площадка']);
+    $platform = Platform::query()->firstOrCreate(
+        ['code' => 'eis'],
+        ['name' => 'Существующая площадка', 'base_url' => 'https://zakupki.gov.ru', 'is_active' => true, 'is_public' => true],
+    );
+    $originalName = $platform->name;
     $registry = succeededEventRegistry('Завершена', ProcurementStatus::Completed);
 
     expect($registry->platform_id)->toBe($platform->id)
-        ->and($platform->fresh()->name)->toBe('Существующая площадка')
+        ->and($platform->fresh()->name)->toBe($originalName)
         ->and(Platform::query()->where('code', 'eis')->count())->toBe(1);
 });
 
