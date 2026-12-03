@@ -249,6 +249,7 @@ final class ParsingRuleAutoHealer
         ];
 
         $explicitActivation = $autoActivate && ($allowModeAutoActivate || $regressionFixtures !== []);
+
         // The candidate, its two audit events and the optional activation land together:
         // a crash in between must not leave a candidate without its verification record.
         // The rule-set lock serialises concurrent heals: the second one sees the first

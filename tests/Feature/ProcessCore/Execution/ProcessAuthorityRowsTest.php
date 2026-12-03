@@ -213,6 +213,7 @@ test('handler registration материализует healthy row, повтор 
         ->and($sync->registerHandler(StageCode::Extraction, 'fixture-extraction/1')->eligibility)->toBe(HandlerEligibility::Healthy)
         ->and(DB::table('prc_process_handler_holds')->count())->toBe(3);
 });
+
 test('соседние числовые ключи захватываются в байтовом порядке', function (): void {
     $repository = app(ControlRepository::class);
     DB::enableQueryLog();
