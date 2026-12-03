@@ -29,14 +29,12 @@ final readonly class WorkStateCounts
     /** @param array<string, int> $byState ключи — значения WorkState */
     public static function fromMap(array $byState): self
     {
-        $counts = array_fill_keys(array_map(static fn (WorkState $state): string => $state->value, WorkState::cases()), 0);
-        foreach ($byState as $state => $count) {
+        foreach (array_keys($byState) as $state) {
             if (WorkState::tryFrom((string) $state) === null) {
                 throw new \LogicException('Unknown work state in run links: '.$state);
             }
-            $counts[$state] = ($counts[$state] ?? 0) + $count;
         }
-        $of = static fn (WorkState $state): int => $counts[$state->value] ?? 0;
+        $of = static fn (WorkState $state): int => $byState[$state->value] ?? 0;
 
         return new self(
             $of(WorkState::Ready), $of(WorkState::Admitted), $of(WorkState::Running), $of(WorkState::Deferred), $of(WorkState::Blocked),
