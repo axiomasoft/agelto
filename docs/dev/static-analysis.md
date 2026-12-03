@@ -204,4 +204,3 @@ grep -oP "count: \K\d+" phpstan-baseline.neon | paste -sd+ | bc                 
 
 Чтобы включить следующий каталог, исправьте его замечания (`phpstan analyse -c
 phpstan-strict-offsets.neon <каталог>`) и добавьте путь в шаг CI.
-
