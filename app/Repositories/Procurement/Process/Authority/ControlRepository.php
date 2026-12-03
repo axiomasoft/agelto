@@ -42,7 +42,7 @@ final readonly class ControlRepository
     {
         CallerTransaction::require('Control scope ensure');
         $ordered = self::parentFirst($definitions);
-        $keys = array_map(static fn (ScopeDefinition $definition): string => $definition->key, array_values($ordered));
+        $keys = array_map(static fn (ScopeDefinition $definition): string => $definition->key, $ordered);
         sort($keys, SORT_STRING);
 
         /** @var array<string, ControlScope> $rows */
@@ -161,7 +161,7 @@ final readonly class ControlRepository
 
     /**
      * @param  list<ScopeDefinition>  $definitions
-     * @return array<string, ScopeDefinition>
+     * @return list<ScopeDefinition>
      */
     private static function parentFirst(array $definitions): array
     {
@@ -178,7 +178,7 @@ final readonly class ControlRepository
 
         // Глобальный порядок (depth, key): конкурентные ensureScopes вставляют пересекающиеся keys
         // в одной последовательности и не ждут uncommitted unique keys друг друга по кругу.
-        $depths = [];
+        $ranked = [];
         foreach ($byKey as $key => $definition) {
             $depth = 0;
             $parent = $definition->parentKey;
@@ -189,10 +189,10 @@ final readonly class ControlRepository
                 }
                 $parent = $ancestor->parentKey;
             }
-            $depths[$key] = $depth;
+            $ranked[] = [$depth, $definition];
         }
-        uksort($byKey, static fn (int|string $a, int|string $b): int => [$depths[$a] ?? 0, (string) $a] <=> [$depths[$b] ?? 0, (string) $b]);
+        usort($ranked, static fn (array $a, array $b): int => ($a[0] <=> $b[0]) ?: strcmp($a[1]->key, $b[1]->key));
 
-        return $byKey;
+        return array_column($ranked, 1);
     }
 }
