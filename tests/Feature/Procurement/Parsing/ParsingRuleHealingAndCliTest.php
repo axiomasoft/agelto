@@ -357,3 +357,49 @@ test('роль оператора имеет только чтение и соз
         ParsingRuleSetPermission::AutoHeal,
     );
 });
+
+test('пробный разбор листинга отличает записи от пустого и отрицательного образцов', function (array $overrides, string $populated, string $empty): void {
+    $rules = ListingRuleSetDto::fromArray(csvListingRulesPayload($overrides));
+    $report = app(ParsingRuleDryRunVerifier::class)->verify($rules, [
+        ['name' => 'listing', 'part' => 'listing', 'body' => $populated],
+        ['name' => 'missing', 'part' => 'listing', 'body' => $empty],
+        ['name' => 'negative', 'part' => 'listing', 'body' => $empty, 'negative' => true],
+        ['name' => 'false_positive', 'part' => 'listing', 'body' => $populated, 'negative' => true],
+    ]);
+
+    expect(array_column($report->samples, 'passed'))->toBe([true, false, true, false])
+        ->and(array_column($report->samples, 'extractedCount'))->toBe([2, 0, 0, 2])
+        ->and($report->passedCount)->toBe(2)
+        ->and($report->passed)->toBeFalse();
+})->with([
+    'CSV' => [[], "Номер закупки\n1001\n1002", "Номер закупки\n"],
+    'HTML' => [['format' => 'html', 'columns' => ['row_selectors' => ['.item']]], '<p class="item">1</p><p class="item">2</p>', '<p>Нет записей</p>'],
+    'JSON' => [['format' => 'json', 'json_listing' => ['items_path' => 'entries', 'field_paths' => ['external_id' => 'id']]], '{"entries":[{"id":"1001"},{"id":"1002"}]}', '{"entries":[]}'],
+]);
+
+test('пробный разбор карточки JSON считает поля, документы и события отдельно', function (): void {
+    $rules = DetailRuleSetDto::fromArray([
+        'format' => 'json',
+        'json_detail' => [
+            'root_path' => 'card',
+            'field_paths' => ['external_id' => 'id'],
+            'documents_path' => 'files',
+            'document_field_paths' => ['url' => 'link'],
+            'events_path' => 'history',
+            'event_field_paths' => ['description' => 'title'],
+        ],
+    ]);
+    $body = '{"card":{"id":"1001","files":[{"link":"/1"},{"link":"/2"}],"history":[{"title":"Опубликовано"}]}}';
+    $report = app(ParsingRuleDryRunVerifier::class)->verify($rules, [
+        ['name' => 'files', 'part' => 'documents', 'body' => $body],
+        ['name' => 'history', 'part' => 'events', 'body' => $body],
+        ['name' => 'all', 'part' => 'default', 'body' => $body],
+        ['name' => 'empty', 'part' => 'default', 'body' => '{}', 'negative' => true],
+        ['name' => 'wrong_page', 'part' => 'documents', 'body' => $body, 'negative' => true],
+        ['name' => 'invalid', 'part' => 'default', 'body' => '<html>'],
+    ]);
+
+    expect(array_column($report->samples, 'extractedCount'))->toBe([2, 1, 4, 0, 2, 0])
+        ->and(array_column($report->samples, 'passed'))->toBe([true, true, true, true, false, false])
+        ->and($report->samples[5]->errors)->toContain('Некорректный JSON-документ карточки.');
+});

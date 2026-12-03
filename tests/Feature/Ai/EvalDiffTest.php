@@ -48,6 +48,11 @@ test('artisan(estimate:eval:diff) по --code печатает JSON-отчёт �
         ->expectsOutputToContain('расхождений нет')
         ->assertExitCode(0);
 
+    $this->artisan('estimate:eval:diff', ['--code' => 'EST-DIFF-001', '--format' => 'md'])
+        ->expectsOutputToContain('## Строки (0)')
+        ->expectsOutputToContain('Вердикт: расхождений нет')
+        ->assertSuccessful();
+
     File::deleteDirectory($goldDir);
 });
 

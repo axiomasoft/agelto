@@ -277,6 +277,16 @@ test('noise-aware: нулевая пара, сравнённая сама с с�
 
     expect($result['verdict'])->toBe('accept')
         ->and($result['reasons'])->toBe([]);
+
+    $this->artisan('estimate:eval:compare', [
+        '--base' => $noiseBase->id,
+        '--candidate' => $noiseCandidate->id,
+        '--criterion' => 'noise-aware',
+        '--noise-pair' => $noiseBase->id.','.$noiseCandidate->id,
+        '--format' => 'md',
+    ])->expectsOutputToContain('Основание порогов (шум пары #'.$noiseBase->id.'/#'.$noiseCandidate->id.')')
+        ->expectsOutputToContain('Вердикт: accept')
+        ->assertSuccessful();
 });
 
 test('noise-aware: дельта РОВНО на пороге шума — accept (граница включена)', function () {
