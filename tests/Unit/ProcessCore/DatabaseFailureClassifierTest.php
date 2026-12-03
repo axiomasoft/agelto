@@ -50,3 +50,12 @@ test('only serialization, deadlock and lock timeout count as contention', functi
         ->and(DatabaseFailureClassifier::isContention(classifierSqlFailure('08006', 'connection failure')))->toBeFalse()
         ->and(DatabaseFailureClassifier::isContention(new RuntimeException('deadlock detected')))->toBeFalse();
 });
+
+test('текст запроса с упоминанием обрыва связи не маскирует ошибку драйвера', function (): void {
+    $driver = new PDOException('General error');
+    $driver->errorInfo = ['HY000', 1, 'General error'];
+    $failure = new QueryException('pgsql', 'select ?', ['Lost connection'], $driver);
+
+    expect($failure->getMessage())->toContain('Lost connection')
+        ->and(DatabaseFailureClassifier::isTransient($failure))->toBeFalse();
+});

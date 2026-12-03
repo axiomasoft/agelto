@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Infrastructure;
 
 use Illuminate\Database\LostConnectionDetector;
+use Illuminate\Database\QueryException;
 
 /**
  * Transient DB failures: connection (08*), resources (53*), admin shutdown/statement timeout
@@ -34,8 +35,10 @@ final class DatabaseFailureClassifier
             return true;
         }
 
-        // Only the generic HY000 is matched by message: a specific SQLSTATE always wins.
-        return $state === 'HY000' && (new LostConnectionDetector)->causedByLostConnection($failure);
+        // QueryException appends SQL and bindings. Only the driver diagnostic identifies a disconnect.
+        $driver = $failure instanceof QueryException ? $failure->getPrevious() : $failure;
+
+        return $state === 'HY000' && $driver !== null && (new LostConnectionDetector)->causedByLostConnection($driver);
     }
 
     /** Contention (serialization, deadlock, lock timeout): the database answered, only a lock was lost. */
