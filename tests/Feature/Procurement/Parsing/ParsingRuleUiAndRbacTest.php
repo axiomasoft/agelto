@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Pages\CreateParsingRuleSet;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Pages\ViewParsingRuleSet;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\RelationManagers\VersionsRelationManager;
@@ -12,6 +13,7 @@ use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
+use App\Models\Procurement\Parsing\ParsingRuleSet;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\User;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
@@ -77,10 +79,10 @@ test('ресурс правил парсинга имеет корректные
         ->and(ParsingRuleSetResource::getNavigationSort())->toBe(50);
 });
 
-test('Livewire действия управления версиями и режимом скрыты для оператора и выполняются суперадмином', function (): void {
-    $platform = Platform::factory()->create();
-    $manager = app(ParsingRuleManager::class);
-    $validRules = [
+/** @return array<string, mixed> */
+function parsingUiListingRules(): array
+{
+    return [
         'format' => 'csv',
         'transport' => [
             'method' => 'GET',
@@ -111,6 +113,12 @@ test('Livewire действия управления версиями и реж�
             ],
         ],
     ];
+}
+
+test('Livewire действия управления версиями и режимом скрыты для оператора и выполняются суперадмином', function (): void {
+    $platform = Platform::factory()->create();
+    $manager = app(ParsingRuleManager::class);
+    $validRules = parsingUiListingRules();
 
     $v1 = $manager->publish($platform->id, StageCode::Listing, $validRules, 'v1');
     $v2Draft = $manager->createDraft($platform->id, StageCode::Listing, $validRules, 'v2 draft');
@@ -167,4 +175,29 @@ test('Livewire действия управления версиями и реж�
 
     expect($v2Draft->fresh()->status)->toBe(ParsingRuleVersionStatus::Superseded)
         ->and($ruleSet->fresh()->current_version_number)->toBe(4);
+});
+
+test('форма показывает ошибку JSON и после исправления сохраняет только черновик', function (): void {
+    $platform = Platform::factory()->create();
+    $form = Livewire::actingAs(parsingUiUser(OperatorRole::class))
+        ->test(CreateParsingRuleSet::class)
+        ->fillForm([
+            'platform_id' => $platform->id,
+            'stage' => StageCode::Listing->value,
+            'scope_key' => 'catalog',
+            'change_summary' => 'Первичный разбор',
+            'rules_json' => '{',
+        ]);
+
+    $form->call('create')->assertHasFormErrors(['rules_json']);
+    $sets = ParsingRuleSet::query()->where('platform_id', $platform->id)->where('scope_key', 'catalog');
+    expect($sets->exists())->toBeFalse();
+
+    $form->set('data.rules_json', json_encode(parsingUiListingRules(), JSON_THROW_ON_ERROR))
+        ->call('create')->assertHasNoFormErrors();
+
+    $set = $sets->sole();
+    expect($set->active_version_id)->toBeNull()
+        ->and($set->auto_heal_mode)->toBe(AutoHealMode::Propose)
+        ->and($set->versions()->sole()->status)->toBe(ParsingRuleVersionStatus::Draft);
 });
