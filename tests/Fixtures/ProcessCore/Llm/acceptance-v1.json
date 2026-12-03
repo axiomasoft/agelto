@@ -50,7 +50,7 @@
   "inputs": [
     {
       "path": "docker/compose.core-test.yml",
-      "sha256": "df05236a38084ffcdec5dce2ce7c8d36c994242b61b0fa224436ea428d0a7cfb",
+      "sha256": "46d9443bc19cede65267e420d061eca7274f318e78f519fa617a955e2003a965",
       "original_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111",
       "before_polish_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111"
     },
