@@ -178,8 +178,7 @@ P7.3: из пяти критериев физического разделени
 
 ## Слои и транзакции/jobs
 
-Полное изложение — корневой `CLAUDE.md` (Layer Responsibilities, Transaction & Jobs Policy), не
-дублируется здесь. Кратко: короткие синхронные мутации — в Action/Service с явной транзакцией;
+Короткие синхронные мутации — в Action/Service с явной транзакцией;
 длительный crawling/parsing/AI — queued Jobs через Horizon, не в HTTP-request; Chromium — только в
 worker-контейнере `horizon`; повтор job не должен дублировать Document/Analysis (idempotency-guard
 по статусу + lease, см. [`document-pipeline.md`](document-pipeline.md)).

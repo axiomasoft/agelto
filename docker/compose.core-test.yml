@@ -78,8 +78,6 @@ x-runtime: &runtime
     - ../public:/var/www/html/public:ro
     - ../.ai:/var/www/html/.ai:ro
     - ../.github:/var/www/html/.github:ro
-    - ../AGENTS.md:/var/www/html/AGENTS.md:ro
-    - ../CLAUDE.md:/var/www/html/CLAUDE.md:ro
     - ../artisan:/var/www/html/artisan:ro
     - ../composer.json:/var/www/html/composer.json:ro
     - ../composer.lock:/var/www/html/composer.lock:ro

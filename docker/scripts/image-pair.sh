@@ -30,8 +30,8 @@ done
 [[ "$publish" == false || -n "$registry" ]] || { echo '--publish requires --registry for an isolated registry' >&2; exit 2; }
 
 root="$(cd "$root" && pwd -P)"
-git -C "$root" diff --quiet -- . ':(exclude)plans/**' ':(exclude)AGENTS.md' \
-    && git -C "$root" diff --cached --quiet -- . ':(exclude)plans/**' ':(exclude)AGENTS.md' || {
+git -C "$root" diff --quiet -- . ':(exclude)plans/**' \
+    && git -C "$root" diff --cached --quiet -- . ':(exclude)plans/**' || {
     echo 'image pair requires a clean tracked product source tree' >&2
     exit 3
 }
