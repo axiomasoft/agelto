@@ -167,7 +167,7 @@ final class RecoveryReconciler
                 return 0;
             } catch (DependencyUnavailable $unavailable) {
                 // Storage недоступен: dependency wait, новый provider send не разрешается — work остаётся running-expired.
-                ProcessLog::dependencyUnavailable($unavailable->dependency->value, $unavailable);
+                ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
                 $this->rememberExpiredRunning($workId);
 
                 return 0;
@@ -244,7 +244,7 @@ final class RecoveryReconciler
                     $finding = null;
                 } catch (DependencyUnavailable $unavailable) {
                     // Storage/lookup недоступен: unknown и reserve сохранены, только отложить следующий scan.
-                    ProcessLog::dependencyUnavailable($unavailable->dependency->value, $unavailable);
+                    ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
                     // Reschedule through the same full prefix and checkpoint/state guards below.
                     $finding = null;
                 }

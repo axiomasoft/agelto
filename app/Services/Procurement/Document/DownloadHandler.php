@@ -152,13 +152,13 @@ final readonly class DownloadHandler implements StageHandler
                     $this->gc->cleanup($reservations->temporary);
                 }
             } catch (\Throwable $failure) {
-                ProcessLog::dependencyUnavailable('storage', $failure);
+                ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
             }
             if (! $published) {
                 try {
                     $this->gc->cleanup($reservations->durable);
                 } catch (\Throwable $failure) {
-                    ProcessLog::dependencyUnavailable('storage', $failure);
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
                 }
             }
             // Successful staged original remains charged until guarded transfer or orphan GC.

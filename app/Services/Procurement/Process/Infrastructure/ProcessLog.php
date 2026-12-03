@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Infrastructure;
 
 use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Telemetry\LogChannel;
 
 /**
@@ -14,9 +15,9 @@ use App\Enums\Telemetry\LogChannel;
  */
 final class ProcessLog
 {
-    public static function dependencyUnavailable(string $dependency, \Throwable $failure): void
+    public static function dependencyUnavailable(Dependency $dependency, \Throwable $failure): void
     {
-        self::write('warning', 'process.dependency_unavailable', ['dependency' => $dependency, ...self::failure($failure)]);
+        self::write('warning', 'process.dependency_unavailable', ['dependency' => $dependency->value, ...self::failure($failure)]);
     }
 
     public static function jobFailed(string $workId, int $dispatchGeneration, ?\Throwable $failure): void

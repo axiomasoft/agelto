@@ -93,14 +93,14 @@ final readonly class WorkRunner
             }
             $context = $this->contexts->open($lease);
         } catch (DependencyUnavailable $unavailable) {
-            ProcessLog::dependencyUnavailable($unavailable->dependency->value, $unavailable);
+            ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
 
             return DeliveryOutcome::DependencyUnavailable;
         } catch (\PDOException $failure) {
             if (! DatabaseFailureClassifier::isTransient($failure)) {
                 throw $failure;
             }
-            ProcessLog::dependencyUnavailable(Dependency::Database->value, $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
 
             return DeliveryOutcome::DependencyUnavailable;
         }
@@ -115,7 +115,7 @@ final readonly class WorkRunner
             $reason = $unavailable->dependency->deferral();
             if ($reason === null) {
                 // No finalize: durable running until recovery (database, process authority).
-                ProcessLog::dependencyUnavailable($unavailable->dependency->value, $unavailable);
+                ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
 
                 return DeliveryOutcome::DependencyUnavailable;
             }
@@ -124,7 +124,7 @@ final readonly class WorkRunner
             if (! DatabaseFailureClassifier::isTransient($failure)) {
                 return $this->finishFault($context, $failure);
             }
-            ProcessLog::dependencyUnavailable(Dependency::Database->value, $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
             if (! DatabaseFailureClassifier::isContention($failure)) {
                 return DeliveryOutcome::DependencyUnavailable;
             }
@@ -152,14 +152,14 @@ final readonly class WorkRunner
         try {
             $result = $finalization();
         } catch (DependencyUnavailable $unavailable) {
-            ProcessLog::dependencyUnavailable($unavailable->dependency->value, $unavailable);
+            ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
 
             return DeliveryOutcome::DependencyUnavailable;
         } catch (\PDOException $failure) {
             if (! DatabaseFailureClassifier::isTransient($failure)) {
                 throw $failure;
             }
-            ProcessLog::dependencyUnavailable(Dependency::Database->value, $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
 
             return DeliveryOutcome::DependencyUnavailable;
         }
@@ -214,7 +214,7 @@ final readonly class WorkRunner
             if (! DatabaseFailureClassifier::isTransient($exception)) {
                 throw $exception;
             }
-            ProcessLog::dependencyUnavailable(Dependency::Database->value, $exception);
+            ProcessLog::dependencyUnavailable(Dependency::Database, $exception);
         }
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Jobs\Procurement\Process;
 
 use App\Dto\Procurement\Process\Execution\DeliveryEnvelope;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Services\Procurement\Process\Execution\WorkRunner;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -57,7 +58,7 @@ final class ExecuteWorkJob implements ShouldQueue
                 throw $failure;
             }
             // Sanitized и non-throwing: ACK, work остаётся durable и его подберут scanners.
-            ProcessLog::dependencyUnavailable('database', $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
         }
     }
 
