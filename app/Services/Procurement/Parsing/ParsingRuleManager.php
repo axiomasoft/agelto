@@ -104,7 +104,7 @@ final class ParsingRuleManager
         return DB::transaction(function () use ($platformId, $stage, $registryCode, $scopeKey, $autoHealMode, $candidate,
             $source, $changeSummary, $actorType, $actorId): ParsingRuleVersion {
             $ruleSet = $this->store->ensureRuleSet($platformId, $stage, $registryCode, $scopeKey, $autoHealMode);
-            $active = $this->store->lockActiveVersion($ruleSet->id);
+            $active = $this->store->lockRuleSet($ruleSet->id)->activeVersion;
             if ($active !== null && $active->rules_hash === $candidate['hash']->hex) {
                 return $active;
             }

@@ -418,20 +418,8 @@ final class ParsingRuleStoreRepository
         });
     }
 
-    /**
-     * Locks the rule set row and returns its active version. Callers must already be inside a
-     * transaction; the lock serialises the "is this already active?" check with activation.
-     */
-    public function lockActiveVersion(int $ruleSetId): ?ParsingRuleVersion
-    {
-        $ruleSet = $this->lockRuleSet($ruleSetId);
-
-        return $ruleSet->active_version_id === null
-            ? null
-            : ParsingRuleVersion::query()->whereKey($ruleSet->active_version_id)->first();
-    }
-
-    private function lockRuleSet(int $ruleSetId): ParsingRuleSet
+    /** Call within a transaction to serialize publication and operator policy changes. */
+    public function lockRuleSet(int $ruleSetId): ParsingRuleSet
     {
         return ParsingRuleSet::query()
             ->whereKey($ruleSetId)

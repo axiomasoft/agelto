@@ -248,23 +248,21 @@ final class ParsingRuleAutoHealer
             'dry_run' => $report->toArray(),
         ];
 
-        $shouldAutoActivate = (($autoActivate && ($allowModeAutoActivate || $regressionFixtures !== []))
-                || ($allowModeAutoActivate && $ruleSet->auto_heal_mode === AutoHealMode::AutoPromoteFallback))
-            && $report->improved
-            && $report->regressions === [];
-
+        $explicitActivation = $autoActivate && ($allowModeAutoActivate || $regressionFixtures !== []);
         // The candidate, its two audit events and the optional activation land together:
         // a crash in between must not leave a candidate without its verification record.
         // The rule-set lock serialises concurrent heals: the second one sees the first
         // candidate and stops, and a candidate built on a baseline that is no longer
         // active is kept for review instead of overriding the newer version.
         return DB::transaction(function () use ($ruleSet, $baselineVersion, $validation, $canonicalRules, $rulesHash,
-            $changeSummary, $validationReport, $actorType, $actorId, $report, $shouldAutoActivate): ?ParsingRuleVersion {
-            $active = $this->storeRepository->lockActiveVersion($ruleSet->id);
+            $changeSummary, $validationReport, $actorType, $actorId, $report, $allowModeAutoActivate, $explicitActivation): ?ParsingRuleVersion {
+            $locked = $this->storeRepository->lockRuleSet($ruleSet->id);
+            if ($locked->auto_heal_mode === AutoHealMode::Disabled) {
+                return null;
+            }
             if ($this->readRepository->findByHash($ruleSet->id, $rulesHash) !== null) {
                 return null;
             }
-            $shouldAutoActivate = $shouldAutoActivate && $active?->id === $baselineVersion->id;
 
             $version = $this->storeRepository->createVersion(
                 ruleSetId: $ruleSet->id,
@@ -302,7 +300,9 @@ final class ParsingRuleAutoHealer
                 metadata: $report->toArray(),
             );
 
-            if ($shouldAutoActivate) {
+            $automaticActivation = $allowModeAutoActivate && $locked->auto_heal_mode === AutoHealMode::AutoPromoteFallback;
+            if (($explicitActivation || $automaticActivation) && $report->improved && $report->regressions === []
+                && $locked->active_version_id === $baselineVersion->id) {
                 return $this->storeRepository->activateVersion(
                     ruleSetId: $ruleSet->id,
                     versionId: $version->id,

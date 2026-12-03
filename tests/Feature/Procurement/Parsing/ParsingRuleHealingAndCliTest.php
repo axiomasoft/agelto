@@ -6,6 +6,7 @@ use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Dto\Procurement\Parsing\Rules\ListingRuleSetDto;
 use App\Enums\Procurement\Parsing\AutoHealMode;
+use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleEventType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
@@ -15,6 +16,7 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Parsing\ParsingRuleEvent;
 use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Procurement\Parsing\ParsingRuleReadRepository;
+use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
 use App\Services\Procurement\Parsing\Healing\ParsingRuleAutoHealer;
 use App\Services\Procurement\Parsing\Healing\ParsingRuleDryRunVerifier;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
@@ -170,6 +172,13 @@ test('auto-heal продвигает fallback-селектор на позици
     $samples = [
         ['name' => 'common', 'part' => 'common-info', 'body' => $html, 'negative' => false],
     ];
+
+    // A worker holding yesterday's model must honor an operator disabling healing.
+    $store = app(ParsingRuleStoreRepository::class);
+    $store->setAutoHealMode($ruleSet->id, AutoHealMode::Disabled, ParsingRuleActorType::User, null, 'maintenance');
+    expect($healer->proposeFallbackPromotion($ruleSet, $signals, $samples, autoActivate: true))->toBeNull()
+        ->and($ruleSet->versions()->count())->toBe(1);
+    $store->setAutoHealMode($ruleSet->id, AutoHealMode::Propose, ParsingRuleActorType::User, null, 'resume');
 
     // В режиме Propose без autoActivate — создаётся validated, но не активируется.
     $proposed = $healer->proposeFallbackPromotion($ruleSet, $signals, $samples, autoActivate: false);
