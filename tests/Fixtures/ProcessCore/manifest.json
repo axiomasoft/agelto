@@ -74,9 +74,9 @@
             "adapter_version": "analysis/1",
             "provenance": "P3.14 current contract/prompt/schema/test hashes and legacy eval inventory. No paid model calls; unverified legacy labels are explicitly not canonical quality proof.",
             "captured_at": "2026-11-03",
-            "contract_hashes_refreshed_at": "2026-11-27",
-            "previous_accepted_sha256": "b910db33b772938f028a1734cba5942d004684718ab5b6058caa5e7c86e16063",
-            "sha256": "671a455d0b2e9f14730277986de56c5aae05125eb6f4ecdf0539aa4c58bef0c2",
+            "contract_hashes_refreshed_at": "2026-12-03",
+            "previous_accepted_sha256": "46c4d1b91989e4d5fcfa6769c19e4ccbbbe62d4587db32d519bd344b09afa035",
+            "sha256": "6b93241ac3a7635f61a2c727059724b7d555f50837e2d40ef368da86d366d0df",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -92,7 +92,7 @@
             "coverage": "deterministic_contract_inventory_not_live_quality",
             "original_path": "tests/Fixtures/ProcessCore/Llm/acceptance-v1.json",
             "original_sha256": "331d6298fd76a918783a6bec1103697554935bf02d95462a78207480eeebd303",
-            "current_change_reason": "Refresh the reviewed runtime inputs and pin the clock used by the schema validator and send gate.",
+            "current_change_reason": "Refresh reviewed recovery inputs and the test rig after removing the local agent mounts.",
             "before_polish_sha256": "8f476821f0017d7879426625018ad6da8540f0f7e83540ecd4a44d739b34e5a0",
             "before_proxyma_ui_correction_sha256": "320c03715ac58d5b55d4d0c6d7d643e3b1747c1eec44a6fb0c53c24d45861e06",
             "accepted_change_item": "Proxyma:P10.2",

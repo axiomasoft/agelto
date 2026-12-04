@@ -15,7 +15,7 @@ use App\Enums\Procurement\Estimate\RowQualityReason;
  * - anomalousRowIndexes: row_index строк, вовлечённых в обнаруженные аномалии (арифметика/
  *   монотонность/дубли) — кандидаты точечного re-run (`RerunRangeAction`).
  * - rowReasons/rowNotes: та же аномалия, что и `anomalousRowIndexes`, но привязанная к КОНКРЕТНОЙ
- *   причине по `row_index` (research/12-uncertainty-model.md §3.2/§3.3) — без неё построчную
+ *   причине по `row_index` — без неё построчную
  *   причину пришлось бы восстанавливать разбором текста `notes` (хрупко и запрещено). Обе
  *   карты заполняются В ОДНОМ месте — на строке `$rowReasons[$i][] =...; $rowNotes[$i][] = $note;`
  *   — поэтому список на одном и том же `row_index` идёт парами 1:1 по индексу списка, готовыми к

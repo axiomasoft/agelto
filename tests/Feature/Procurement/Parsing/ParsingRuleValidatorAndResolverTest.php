@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Dto\Procurement\Parsing\Rules\ListingRuleSetDto;
+use App\Enums\Procurement\Parsing\DriftSeverity;
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleEventType;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSetException;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabledException;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailableException;
+use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
 use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
@@ -114,7 +115,7 @@ test('менеджер публикует правила, фиксирует д�
         stage: StageCode::Listing,
         rules: ['format' => 'csv'],
         changeSummary: 'Невалидные правила',
-    ))->toThrow(InvalidParsingRuleSetException::class);
+    ))->toThrow(InvalidParsingRuleSet::class);
 
     $published = $manager->publish(
         platformId: $platform->id,
@@ -131,16 +132,16 @@ test('менеджер публикует правила, фиксирует д�
     $driftEvent = $manager->recordDriftDetected(
         ruleSetId: $published->rule_set_id,
         ruleVersionId: $published->id,
-        signal: new DriftSignal('missing_column', StageCode::Listing, 'external_id', 'Номер', null, 'critical'),
+        signal: new DriftSignal('missing_column', StageCode::Listing, 'external_id', 'Номер', null, DriftSeverity::Critical),
     );
     expect($driftEvent->event_type)->toBe(ParsingRuleEventType::DriftDetected);
 
     $store->setEnabled($published->rule_set_id, false, ParsingRuleActorType::User, null, 'Отключено');
     expect(fn () => $resolver->resolve($platform, StageCode::Listing))
-        ->toThrow(ParsingRuleSetDisabledException::class);
+        ->toThrow(ParsingRuleSetDisabled::class);
 
     $emptySet = $store->ensureRuleSet($platform->id, StageCode::Detail);
     expect($emptySet->active_version_id)->toBeNull();
     expect(fn () => $resolver->resolve($platform, StageCode::Detail))
-        ->toThrow(ParsingRuleSetUnavailableException::class);
+        ->toThrow(ParsingRuleSetUnavailable::class);
 });

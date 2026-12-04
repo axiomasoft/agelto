@@ -12,8 +12,8 @@ final readonly class EstimateStoreRepository
 {
     /**
      * Сметы с вынесенным сырым результатом (`raw_result_ref IS NOT NULL`) по возрастанию `id`,
-     * начиная с `$fromId` — read-путь backfill'а дисков (`research/07-storage-addressing.md`
-     * §6): строки с inline `raw_result` не носят файла и backfill'у не подлежат.
+     * начиная с `$fromId` — read-путь backfill'а дисков:
+     * строки с inline `raw_result` не носят файла и backfill'у не подлежат.
      *
      * @return LazyCollection<int, Estimate>
      */

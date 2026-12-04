@@ -50,7 +50,7 @@
   "inputs": [
     {
       "path": "docker/compose.core-test.yml",
-      "sha256": "df05236a38084ffcdec5dce2ce7c8d36c994242b61b0fa224436ea428d0a7cfb",
+      "sha256": "46d9443bc19cede65267e420d061eca7274f318e78f519fa617a955e2003a965",
       "original_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111",
       "before_polish_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111"
     },
@@ -180,7 +180,7 @@
     },
     {
       "path": "app/Dto/Procurement/Ai/Screening/ScreeningResult.php",
-      "sha256": "cd1d3ebab3ad439f415039bcb63efcf62e41e170cf8e47f76ca9bab88bbcb37d",
+      "sha256": "fbbb32399a3ad37af9abb8366520dab72fa1f393869aeea164923eda5504f718",
       "original_sha256": "40798aea297fbf825e8be57e6ea950ff88793c8522d6b1403781c8d3f0ea348e",
       "before_polish_sha256": "40798aea297fbf825e8be57e6ea950ff88793c8522d6b1403781c8d3f0ea348e"
     },
@@ -212,7 +212,7 @@
     },
     {
       "path": "app/Dto/Procurement/Ai/Tuning/PromptSuggestionResponse.php",
-      "sha256": "f8271b886c16c65ef94e5a24d422517b1b289924a1b34aad44c9734eeeef1db4",
+      "sha256": "1a9e7716158ce3932214197353c14977bc693b5e13aaf6d2daea3446351e0bd2",
       "original_sha256": "91de5e29b02ed23d40457054c7c4cb4b81bfb0344408858cbfd5601725d92713",
       "before_polish_sha256": "91de5e29b02ed23d40457054c7c4cb4b81bfb0344408858cbfd5601725d92713"
     },
@@ -256,7 +256,7 @@
     },
     {
       "path": "app/Services/Llm/Schema/ContractAttributeReader.php",
-      "sha256": "9cfcd423873bfa7eb2d2a2560b8d88d96954b93b746f12aaaff52e9f96684dfe",
+      "sha256": "6e92b68987e81fc7b2d830da4e19b7499779d6608e87710dbc3fd4b54affe7d2",
       "original_sha256": "47830a73688354e92ca63b0205c7b7c543635ad9320be38bf7219547ccacc0f9",
       "before_polish_sha256": "47830a73688354e92ca63b0205c7b7c543635ad9320be38bf7219547ccacc0f9"
     },
@@ -274,13 +274,13 @@
     },
     {
       "path": "app/Services/Llm/Schema/JsonSchemaGenerator.php",
-      "sha256": "79688a837dc98dbc352b165173515cb5b07bd0c7219f18ba608f352a4370622a",
+      "sha256": "b6637925972da6a607a26d94d5e6675a5df7be5603998db235a33c6438dfc8a2",
       "original_sha256": "d92e25e184f2a0cd56988ebe1348fca78cc8756a1e746db33eb48a7c07e6010e",
       "before_polish_sha256": "d92e25e184f2a0cd56988ebe1348fca78cc8756a1e746db33eb48a7c07e6010e"
     },
     {
       "path": "app/Services/Llm/Schema/PromptContextGenerator.php",
-      "sha256": "36af0bf0658c3dc1ba28649d2044482aebc4ee0de834b146aa6298750b8c5773",
+      "sha256": "58e72e1b649b57949afe6ab8b789e076ddcf4933876585f8ffe2b2f65385e720",
       "original_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce",
       "before_polish_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce"
     },
@@ -318,7 +318,7 @@
     },
     {
       "path": "app/Services/Procurement/Process/Daemons/RecoveryReconciler.php",
-      "sha256": "79827d485dbb7c0ec39782b21e57e684b12480fe03a0a0bbc427f48d8d663110",
+      "sha256": "ddea641d624d7710e1eb820ab38ef4a8bb932a2b6cd93411acb6deac1381e372",
       "original_sha256": "76029ae424584a7051ca1135e49d2fb350069783e981fda17e75e3958100b47b",
       "before_polish_sha256": "76029ae424584a7051ca1135e49d2fb350069783e981fda17e75e3958100b47b"
     },
@@ -328,7 +328,7 @@
     },
     {
       "path": "composer.lock",
-      "sha256": "e4faa5bbc391a8b04884bfbe2c901d69697f58412d62c3db9411374d08bf1777",
+      "sha256": "cf16b5e32501968871b29728abf5c96510182f407fbe5d9c36ee745944891e1d",
       "original_sha256": "e5981e6030590ce94182e8d364f1b6c0dfa9ed571e2642bc899a98e3435d912f",
       "before_proxyma_runtime_removal_sha256": "261267132daf469821d596ae4a0a9ddd3f2c422800f7b40aec6727d80d4d5d05"
     },

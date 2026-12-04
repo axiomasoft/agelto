@@ -7,7 +7,7 @@ namespace App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Pages;
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
-use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSetException;
+use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Models\Procurement\Parsing\ParsingRuleSet;
@@ -173,7 +173,7 @@ class ViewParsingRuleSet extends ViewRecord
                         ->title(sprintf('Создан черновик версии v%d', $version->version))
                         ->success()
                         ->send();
-                } catch (InvalidParsingRuleSetException $e) {
+                } catch (InvalidParsingRuleSet $e) {
                     Notification::make()
                         ->title('Не удалось создать черновик')
                         ->body($e->getMessage())

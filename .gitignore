@@ -48,12 +48,13 @@ yarn-error.log
 /.zed
 .yarn/cache
 
-# AI Tools
-# CLAUDE.md / AGENTS.md / GEMINI.md ведём вручную (Boost = только MCP, не композитор контекста)
-.claude/*
-# Логи инструментов внутри каталогов планов: `git add plans/<PLAN-ID>` шага 6 топологии
-# закрытия item'а не различает их и файлов плана и дважды затягивал в индекс (P3.1).
-plans/**/.claude/
+# Local agent configuration
+.claude/
+.cursor/
+.codex/
+AGENTS.md
+CLAUDE.md
+/skills-lock.json
 plans/**/.swissknife/
 /.swissknife/
 /.swissknifeman/
@@ -67,7 +68,6 @@ plans/**/.swissknife/
 
 # Boost: other agent configs are generated
 .agents/
-.codex/*
 .github/skills/
 opencode.json
 
@@ -128,9 +128,6 @@ project_context.txt
 # рабочие артефакты, не храним в git.
 /estimates/reports/
 .grok/config.toml
-.cursor/mcp.json
-.codex/config.toml
-.claude/agent-pack.lock.json
 
 # Локальные материалы аудитов и артефакты прогонов
 /audits/local/

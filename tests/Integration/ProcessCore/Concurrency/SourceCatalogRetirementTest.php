@@ -56,6 +56,9 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     ProxymaFixtures::resetAuthority();
+    // Integration suites commit outside a test transaction: budgets created by the registered
+    // catalog and permit reservation would otherwise leak into later Feature tests.
+    DB::statement('TRUNCATE prc_network_budgets CASCADE');
 });
 
 function reserveRealDefinitionPermit(OutboundRequestPlan $plan, OutboundExecutionContext $context): array

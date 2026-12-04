@@ -100,7 +100,7 @@ final readonly class PipelineDiagnosticsInspector
 
     /**
      * Всплеск `unknown`-веток скрининга (`ScreeningOutcomeHandler::branchByType()`) за окно —
-     * возможен дрейф классификатора/новый тип документа (ТЗ 03 §5).
+     * возможен дрейф классификатора/новый тип документа.
      *
      * @return array<string, string>
      */
@@ -146,7 +146,7 @@ final readonly class PipelineDiagnosticsInspector
     }
 
     /**
-     * Расхождение rows_expected/extracted (ТЗ 03 §5) — сметы, детерминированно помеченные
+     * Расхождение rows_expected/extracted — сметы, детерминированно помеченные
      * `EstimateValidator` как suspicious/invalid, за окно.
      *
      * @return array<string, string>

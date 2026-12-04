@@ -8,13 +8,14 @@ use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Dto\Procurement\Parsing\Validation\RuleValidationResult;
 use App\Dto\Procurement\Platform\Definition\PlatformDefinition;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleEventType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSetException;
+use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Models\Procurement\Parsing\ParsingRuleEvent;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
@@ -22,6 +23,7 @@ use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Parsing\Validation\ParsingRuleValidator;
 use App\Services\Procurement\Platform\PlatformRegistry;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Фасад управления жизненным циклом версионированных правил парсинга.
@@ -68,41 +70,19 @@ final class ParsingRuleManager
         ?PlatformDefinition $definition = null,
         AutoHealMode $autoHealMode = AutoHealMode::Propose,
     ): ParsingRuleVersion {
-        $resolvedDefinition = $this->resolveDefinition($definition, $platformId);
-        $validation = $this->validator->validate($stage, $rules, $schemaVersion, $resolvedDefinition);
-        if (! $validation->valid) {
-            throw new InvalidParsingRuleSetException($validation);
-        }
+        $candidate = $this->validatedCandidate($platformId, $stage, $rules, $schemaVersion, $definition);
+        $ruleSet = $this->store->ensureRuleSet($platformId, $stage, $registryCode, $scopeKey, $autoHealMode);
 
-        $dto = $this->validator->hydrateDto($stage, $rules);
-        $canonicalRules = $dto->toArray();
-        $rulesHash = $this->validator->computeCanonicalHash($stage, $canonicalRules);
-
-        $ruleSet = $this->store->ensureRuleSet(
-            platformId: $platformId,
-            stage: $stage,
-            registryCode: $registryCode,
-            scopeKey: $scopeKey,
-            autoHealMode: $autoHealMode,
-        );
-
-        return $this->store->createVersion(
-            ruleSetId: $ruleSet->id,
-            schemaId: $validation->schemaId,
-            schemaVersion: $validation->schemaVersion,
-            rulesJson: $canonicalRules,
-            rulesHash: $rulesHash,
-            source: $source,
-            changeSummary: $changeSummary,
-            status: ParsingRuleVersionStatus::Draft,
-            validationReport: $validation->toArray(),
-            createdBy: $createdBy,
-            actorType: $actorType,
-            actorId: $actorId,
-        );
+        return $this->storeCandidate($ruleSet->id, $candidate, $source, $changeSummary,
+            ParsingRuleVersionStatus::Draft, $createdBy, $actorType, $actorId);
     }
 
     /**
+     * Validates, stores and activates the rules in one transaction, so a failed activation
+     * never leaves a stray validated version behind. Publishing the rules that are already
+     * active is a no-op that returns the active version: re-running a seeder or an import
+     * must not create a new version and invalidate every resolver cache for nothing.
+     *
      * @param  array<string, mixed>  $rules
      */
     public function publish(
@@ -119,46 +99,27 @@ final class ParsingRuleManager
         ?PlatformDefinition $definition = null,
         AutoHealMode $autoHealMode = AutoHealMode::Propose,
     ): ParsingRuleVersion {
-        $resolvedDefinition = $this->resolveDefinition($definition, $platformId);
-        $validation = $this->validator->validate($stage, $rules, $schemaVersion, $resolvedDefinition);
-        if (! $validation->valid) {
-            throw new InvalidParsingRuleSetException($validation);
-        }
+        $candidate = $this->validatedCandidate($platformId, $stage, $rules, $schemaVersion, $definition);
 
-        $dto = $this->validator->hydrateDto($stage, $rules);
-        $canonicalRules = $dto->toArray();
-        $rulesHash = $this->validator->computeCanonicalHash($stage, $canonicalRules);
+        return DB::transaction(function () use ($platformId, $stage, $registryCode, $scopeKey, $autoHealMode, $candidate,
+            $source, $changeSummary, $actorType, $actorId): ParsingRuleVersion {
+            $ruleSet = $this->store->ensureRuleSet($platformId, $stage, $registryCode, $scopeKey, $autoHealMode);
+            $active = $this->store->lockRuleSet($ruleSet->id)->activeVersion;
+            if ($active !== null && $active->rules_hash === $candidate['hash']->hex) {
+                return $active;
+            }
 
-        $ruleSet = $this->store->ensureRuleSet(
-            platformId: $platformId,
-            stage: $stage,
-            registryCode: $registryCode,
-            scopeKey: $scopeKey,
-            autoHealMode: $autoHealMode,
-        );
+            $version = $this->storeCandidate($ruleSet->id, $candidate, $source, $changeSummary,
+                ParsingRuleVersionStatus::Validated, $actorId, $actorType, $actorId);
 
-        $version = $this->store->createVersion(
-            ruleSetId: $ruleSet->id,
-            schemaId: $validation->schemaId,
-            schemaVersion: $validation->schemaVersion,
-            rulesJson: $canonicalRules,
-            rulesHash: $rulesHash,
-            source: $source,
-            changeSummary: $changeSummary,
-            status: ParsingRuleVersionStatus::Validated,
-            validationReport: $validation->toArray(),
-            createdBy: $actorId,
-            actorType: $actorType,
-            actorId: $actorId,
-        );
-
-        return $this->store->activateVersion(
-            ruleSetId: $ruleSet->id,
-            versionId: $version->id,
-            actorType: $actorType,
-            actorId: $actorId,
-            reason: $changeSummary,
-        );
+            return $this->store->activateVersion(
+                ruleSetId: $ruleSet->id,
+                versionId: $version->id,
+                actorType: $actorType,
+                actorId: $actorId,
+                reason: $changeSummary,
+            );
+        });
     }
 
     public function activate(
@@ -209,14 +170,45 @@ final class ParsingRuleManager
             actorType: $actorType,
             actorId: $actorId,
             reason: sprintf('[%s] %s', $signal->signalCode, $signal->fieldOrSelector),
-            metadata: [
-                'signal_code' => $signal->signalCode,
-                'stage' => $signal->stage->value,
-                'field_or_selector' => $signal->fieldOrSelector,
-                'expected' => $signal->expected,
-                'actual' => $signal->actual,
-                'severity' => $signal->severity,
-            ],
+            metadata: $signal->toArray(),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $rules
+     * @return array{validation: RuleValidationResult, rules: array<string, mixed>, hash: ContentHash}
+     */
+    private function validatedCandidate(int $platformId, StageCode $stage, array $rules, int $schemaVersion,
+        ?PlatformDefinition $definition): array
+    {
+        $validation = $this->validator->validate($stage, $rules, $schemaVersion, $this->resolveDefinition($definition, $platformId));
+        if (! $validation->valid) {
+            throw new InvalidParsingRuleSet($validation);
+        }
+        $canonical = $this->validator->hydrateDto($stage, $rules)->toArray();
+
+        return ['validation' => $validation, 'rules' => $canonical, 'hash' => $this->validator->computeCanonicalHash($stage, $canonical)];
+    }
+
+    /**
+     * @param  array{validation: RuleValidationResult, rules: array<string, mixed>, hash: ContentHash}  $candidate
+     */
+    private function storeCandidate(int $ruleSetId, array $candidate, ParsingRuleSource $source, string $changeSummary,
+        ParsingRuleVersionStatus $status, ?int $createdBy, ParsingRuleActorType $actorType, ?int $actorId): ParsingRuleVersion
+    {
+        return $this->store->createVersion(
+            ruleSetId: $ruleSetId,
+            schemaId: $candidate['validation']->schemaId,
+            schemaVersion: $candidate['validation']->schemaVersion,
+            rulesJson: $candidate['rules'],
+            rulesHash: $candidate['hash'],
+            source: $source,
+            changeSummary: $changeSummary,
+            status: $status,
+            validationReport: $candidate['validation']->toArray(),
+            createdBy: $createdBy,
+            actorType: $actorType,
+            actorId: $actorId,
         );
     }
 

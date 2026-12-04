@@ -87,7 +87,7 @@
         },
         {
             "path": "tests/Feature/Crawler/EisCardUrlBuilderTest.php",
-            "sha256": "a86e393784ddc94308bee04374034caaf69f3629784227fa4dd790303152022f",
+            "sha256": "f85a605f14214d48d3516d8575b1686199a4ebbcccba7389440014edbff94ebc",
             "scenarios": [
                 "resolveProcedureUrlType \u0440\u0435\u0437\u043e\u043b\u0432\u0438\u0442 \u0421\u042b\u0420\u0423\u042e \u043c\u0435\u0442\u043a\u0443 \u0441\u043f\u043e\u0441\u043e\u0431\u0430 \u0437\u0430\u043a\u0443\u043f\u043a\u0438 \u0432 \u0441\u0435\u0433\u043c\u0435\u043d\u0442 URL \u043f\u043e settings.procedure_url_types (\u041f-8)",
                 "resolveProcedureUrlType \u0431\u0440\u043e\u0441\u0430\u0435\u0442 \u0438\u0441\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 \u043f\u0440\u0438 \u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0438\u0438 \u043c\u0430\u043f\u043f\u0438\u043d\u0433\u0430 \u0442\u0438\u043f\u0430 \u043f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u044b",

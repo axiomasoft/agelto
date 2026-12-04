@@ -8,7 +8,7 @@ use App\Dto\Procurement\Analyzers\Estimate\RowQuality;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;
 
 /**
- * Одна запись расхождения «gold ↔ предсказание» (`docs/specs/v2/08-estimate-extraction.md`
+ * Одна запись расхождения «gold ↔ предсказание» (`docs/dev/ai/estimate-extraction.md`
  * §8.6) — самодостаточна (адрес + оба значения), не полагается на соседние записи. Используется
  * во всех трёх группах отчёта (`rows`/`passport`/`totals`, `EstimateDiffReport`):
  * - estimateIndex: номер СЛОТА парного сопоставления смет (`estimate_number` →

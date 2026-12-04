@@ -23,11 +23,15 @@ beforeEach(function (): void {
 
 test('повтор sync сохраняет origin aliases, overrides, debt и health epoch без нового audit', function (): void {
     $sync = app(SourceCatalogSync::class);
+    // Counted relative to the start: concurrency suites commit their own rows outside the
+    // test transaction, and the claim here is only that sync itself writes no budgets.
+    $budgets = DB::table('prc_network_budgets')->count();
+    $health = DB::table('prc_target_health')->count();
     $first = $sync->sync(NetworkFixtures::catalog());
     expect($first->targetsCreated)->toBe(2)
         ->and($first->budgetsCreated)->toBe(0)->and($first->healthRowsCreated)->toBe(0)
-        ->and(DB::table('prc_network_budgets')->count())->toBe(0)
-        ->and(DB::table('prc_target_health')->count())->toBe(0);
+        ->and(DB::table('prc_network_budgets')->count())->toBe($budgets)
+        ->and(DB::table('prc_target_health')->count())->toBe($health);
     HistoricalNetworkFixtures::synchronize();
     $scope = CanonicalOrigin::fromUrl('https://example.test')->budgetScopeKey();
     DB::table('prc_network_budgets')->where('scope_key', $scope)->update([
@@ -51,11 +55,12 @@ test('повтор sync сохраняет origin aliases, overrides, debt и he
 
 test('target key принадлежит platform а quota общему canonical origin', function (): void {
     $sync = app(SourceCatalogSync::class);
+    $budgets = DB::table('prc_network_budgets')->count();
     $sync->sync(NetworkFixtures::catalog());
     NetworkFixtures::platform('other');
     $sync->sync(NetworkFixtures::catalog('other'));
     expect(DB::table('prc_source_targets')->where('target_key', 'card')->count())->toBe(2)
-        ->and(DB::table('prc_network_budgets')->count())->toBe(0);
+        ->and(DB::table('prc_network_budgets')->count())->toBe($budgets);
     expect(fn () => $sync->sync(NetworkFixtures::catalog('other', new OriginBudgetPolicy(16, 1, 2))))->toThrow(InvalidArgumentException::class, 'Conflicting origin');
     expect(DB::table('prc_source_targets')->pluck('policy_version')->all())->toBe([1, 1, 1, 1]);
 });

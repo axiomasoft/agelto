@@ -34,7 +34,7 @@ final readonly class SubjectLockSnapshot
                     throw new \InvalidArgumentException('Cyclic subject linkage.');
                 }
                 $seen[] = $parent->key();
-                $parent = $byKey[$parent->key()]->parent;
+                $parent = ($byKey[$parent->key()] ?? throw new \InvalidArgumentException('Subject ancestor must already be loaded.'))->parent;
             }
         }
         usort($subjects, static function (SubjectAuthoritySnapshot $a, SubjectAuthoritySnapshot $b): int {

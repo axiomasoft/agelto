@@ -7,7 +7,7 @@ namespace App\Dto\Llm\Prompt;
 use Carbon\CarbonImmutable;
 
 /**
- * Ссылка на файл, загруженный провайдеру через Files API (Gemini: 48ч TTL, research/E §3).
+ * Ссылка на файл, загруженный провайдеру через Files API (Gemini: 48ч TTL).
  * `uri` — provider-специфичный идентификатор (`files/xxx`), домен его не парсит.
  */
 final readonly class LlmFileHandle

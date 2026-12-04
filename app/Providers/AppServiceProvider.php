@@ -47,7 +47,7 @@ use App\Services\Procurement\Network\Contracts\LegacyOutbound;
 use App\Services\Procurement\Network\LegacyOutboundClient;
 use App\Services\Procurement\Network\NetworkProbeReconcileCategory;
 use App\Services\Procurement\Network\NetworkReconcileCategory;
-use App\Services\Procurement\Parsing\Engine\InMemoryDriftCollector;
+use App\Services\Procurement\Parsing\Engine\LoggingDriftCollector;
 use App\Services\Procurement\Parsing\Engine\UniversalCardUrlRouter;
 use App\Services\Procurement\Parsing\Engine\UniversalCsvReader;
 use App\Services\Procurement\Parsing\Engine\UniversalDocumentListExtractor;
@@ -123,7 +123,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(DocumentListExtractor::class, UniversalDocumentListExtractor::class);
         $this->app->bind(EventTableExtractor::class, UniversalEventTableExtractor::class);
         $this->app->bind(JsonPayloadExtractor::class, UniversalJsonExtractor::class);
-        $this->app->bind(DriftCollector::class, InMemoryDriftCollector::class);
+        $this->app->bind(DriftCollector::class, LoggingDriftCollector::class);
         $this->app->bind(EisCardRoutes::class, static function (Application $app): EisCardRoutes {
             $catalog = new EisCardCatalog;
             $procedures = $catalog->cardUrlTemplates();

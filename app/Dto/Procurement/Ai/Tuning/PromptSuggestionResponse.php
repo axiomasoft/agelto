@@ -8,8 +8,8 @@ use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use Spatie\LaravelData\Data;
 
 /**
- * Ответ LLM-критика промтов (`CorePromptStep::PromptCritic`, `docs/specs/v2/
- * 08-estimate-extraction.md` §6.1) — критик читает diff-отчёт и текущую композицию промта
+ * Ответ LLM-критика промтов (`CorePromptStep::PromptCritic`, `docs/dev/ai/
+ * estimate-extraction.md`) — критик читает diff-отчёт и текущую композицию промта
  * шага и решает ОДИН из двух исходов:
  * - kind: `prompt_patch` — правка версионируемого текста промта, `correction_hint` —
  *   переиспользуемая подсказка для существующего носителя `prc_ai_corrections`.

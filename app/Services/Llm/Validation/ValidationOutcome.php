@@ -7,7 +7,7 @@ namespace App\Services\Llm\Validation;
 use Spatie\LaravelData\Data;
 
 /**
- * Исход валидационного каскада `StructuredResponseValidator`/`ReaskPolicy` (ТЗ 04 §2/§6):
+ * Исход валидационного каскада `StructuredResponseValidator`/`ReaskPolicy`:
  * sealed-подобный value object с тремя закрытыми состояниями через приватный конструктор +
  * фабричные методы (канон тестов проекта — без boolean-флагов).
  * - ok: гидратированный `Data`-класс прошёл финишную/JSON/схемную/структурную проверку.

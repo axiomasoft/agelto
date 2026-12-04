@@ -25,8 +25,8 @@ final readonly class RetentionPolicy
         if (! is_array($retention) || array_keys($retention) !== ['transition_days', 'audit_days']) {
             throw new \InvalidArgumentException('Invalid retention policy: process.retention');
         }
-        $this->transitionDays = self::days($retention['transition_days'], 'transition_days');
-        $this->auditDays = self::days($retention['audit_days'], 'audit_days');
+        $this->transitionDays = self::days($retention['transition_days'] ?? null, 'transition_days');
+        $this->auditDays = self::days($retention['audit_days'] ?? null, 'audit_days');
     }
 
     private static function days(mixed $value, string $key): int

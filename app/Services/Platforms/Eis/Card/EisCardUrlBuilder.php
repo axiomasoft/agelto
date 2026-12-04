@@ -6,7 +6,7 @@ namespace App\Services\Platforms\Eis\Card;
 
 use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Dto\Procurement\Parsing\Rules\CardRoutesRule;
-use App\Exceptions\Platforms\Eis\CardUrlTemplateMissingException;
+use App\Exceptions\Platforms\Eis\CardUrlTemplateMissing;
 use App\Services\Procurement\Platform\Contracts\CardUrlRouter;
 
 /** Pure typed card route catalogue; no mutable registry settings lookup. */
@@ -30,7 +30,7 @@ final readonly class EisCardUrlBuilder
         $procedureUrlType = $procedureTypeRaw !== null ? ($map[$procedureTypeRaw] ?? null) : null;
 
         if (! is_string($procedureUrlType) || $procedureUrlType === '') {
-            throw CardUrlTemplateMissingException::forUnknownProcedureType(
+            throw CardUrlTemplateMissing::forUnknownProcedureType(
                 registryCode: $registry,
                 procedureType: $procedureTypeRaw,
             );
@@ -50,7 +50,7 @@ final readonly class EisCardUrlBuilder
         $templates = $this->routes->procedures;
 
         if (! array_key_exists($procedureUrlType, $templates) || ! array_key_exists($tab, $templates[$procedureUrlType])) {
-            throw CardUrlTemplateMissingException::forMissingTabTemplate(
+            throw CardUrlTemplateMissing::forMissingTabTemplate(
                 registryCode: $registry,
                 procedureUrlType: $procedureUrlType,
                 tab: $tab,

@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\DeliveryOutcome;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\SliceExhausted;
@@ -163,25 +164,25 @@ test('SliceExhausted без checkpoint — deferred(slice_exhausted), с уст�
         ->and(DB::table('prc_crawl_blocks')->whereRaw("cursor->>'position' = '7'")->count())->toBe(1);
 });
 
-test('typed dependency: storage → deferred(storage_unavailable); database → без finalize; неизвестная зависимость — дефект кода', function (): void {
+test('typed dependency: storage → deferred(storage_unavailable); database → без finalize; agenthub → deferred(provider_unavailable)', function (): void {
     $handler = runnerHandler();
-    $handler->behavior = static fn () => throw new DependencyUnavailable('storage');
+    $handler->behavior = static fn () => throw new DependencyUnavailable(Dependency::Storage);
     $storage = runnerAdmitted();
     expect(app(WorkRunner::class)->runDelivery(runnerEnvelope($storage)))->toBe(DeliveryOutcome::Executed);
 
-    $handler->behavior = static fn () => throw new DependencyUnavailable('database');
+    $handler->behavior = static fn () => throw new DependencyUnavailable(Dependency::Database);
     $database = ExecutionFixtures::listingWork();
     app(WorkFeeder::class)->tick('acquisition');
     expect(app(WorkRunner::class)->runDelivery(runnerEnvelope($database)))->toBe(DeliveryOutcome::DependencyUnavailable);
 
-    $handler->behavior = static fn () => throw new DependencyUnavailable('mystery');
-    $unknown = ExecutionFixtures::listingWork();
+    $handler->behavior = static fn () => throw new DependencyUnavailable(Dependency::AgentHub);
+    $provider = ExecutionFixtures::listingWork();
     app(WorkFeeder::class)->tick('acquisition');
-    expect(app(WorkRunner::class)->runDelivery(runnerEnvelope($unknown)))->toBe(DeliveryOutcome::Executed);
+    expect(app(WorkRunner::class)->runDelivery(runnerEnvelope($provider)))->toBe(DeliveryOutcome::Executed);
 
     expect([runnerWork($storage)->state, runnerWork($storage)->reason_code, runnerWork($storage)->item_failures])->toBe(['deferred', 'storage_unavailable', 0])
         ->and(runnerWork($database)->state)->toBe('running')
-        ->and([runnerWork($unknown)->state, runnerWork($unknown)->reason_code])->toBe(['deferred', 'handler_fault']);
+        ->and([runnerWork($provider)->state, runnerWork($provider)->reason_code])->toBe(['deferred', 'provider_unavailable']);
 });
 
 /** Transient/нетранзиентная SQL ошибка на первом чтении claim: statement до БД не доходит. */

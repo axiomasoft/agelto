@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Jobs\Procurement\Process\ExecuteWorkJob;
 use App\Models\Procurement\Document\Document;
@@ -70,7 +71,7 @@ test('database dependency interruption leaves durable running work for recovery 
     {
         public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
         {
-            throw new DependencyUnavailable('database');
+            throw new DependencyUnavailable(Dependency::Database);
         }
     });
     app(WorkFeeder::class)->tick('acquisition');

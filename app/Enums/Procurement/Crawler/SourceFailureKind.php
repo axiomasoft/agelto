@@ -18,7 +18,7 @@ use Filament\Support\Contracts\HasLabel;
  */
 enum SourceFailureKind: string implements HasLabel
 {
-    /** Нет доступного прокси (`NoProxyAvailableException`) или прокси ответил 407. */
+    /** No proxy was available, or the proxy returned HTTP 407. */
     case ProxyUnavailable = 'proxy_unavailable';
 
     /** Площадка отказывает нам: 401/403/429/451. */

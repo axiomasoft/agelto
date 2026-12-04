@@ -33,19 +33,25 @@ final readonly class StageQueueMap
         foreach (StageCode::cases() as $code) {
             $path = 'process.queues.'.$code->value;
             $entry = $queues[$code->value] ?? null;
-            if (! is_array($entry) || array_keys($entry) !== ['connection', 'queue', 'job_timeout']
-                || ! is_string($entry['connection']) || ! is_string($entry['queue']) || ! is_int($entry['job_timeout'])) {
+            if (! is_array($entry) || array_keys($entry) !== ['connection', 'queue', 'job_timeout']) {
+                throw new \InvalidArgumentException('Invalid process queue map: '.$path);
+            }
+            // The key set is closed above; `?? null` keeps each read total for the type checks below.
+            $connection = $entry['connection'] ?? null;
+            $queue = $entry['queue'] ?? null;
+            $jobTimeout = $entry['job_timeout'] ?? null;
+            if (! is_string($connection) || ! is_string($queue) || ! is_int($jobTimeout)) {
                 throw new \InvalidArgumentException('Invalid process queue map: '.$path);
             }
             try {
                 $routes[$code->value] = new QueueRoute(
                     stage: $code,
-                    connection: $entry['connection'],
-                    queue: $entry['queue'],
+                    connection: $connection,
+                    queue: $queue,
                     sliceSeconds: $policy->sliceSeconds($code),
-                    jobTimeout: $entry['job_timeout'],
-                    horizonTimeout: self::horizonTimeout($config, $entry['connection'], $entry['queue'], $path),
-                    retryAfter: self::retryAfter($config, $entry['connection'], $path),
+                    jobTimeout: $jobTimeout,
+                    horizonTimeout: self::horizonTimeout($config, $connection, $queue, $path),
+                    retryAfter: self::retryAfter($config, $connection, $path),
                     leaseSeconds: $policy->leaseSeconds($code),
                 );
             } catch (\InvalidArgumentException $exception) {

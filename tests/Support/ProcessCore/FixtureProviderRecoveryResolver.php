@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Dto\Procurement\Process\Provider\ReceiptRef;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
@@ -34,7 +35,7 @@ final class FixtureProviderRecoveryResolver implements ProviderRecoveryResolver
 
     public int $inspections = 0;
 
-    /** Недоступное хранилище receipt: inspect бросает DependencyUnavailable('storage'). */
+    /** Недоступное хранилище receipt: inspect бросает DependencyUnavailable(Dependency::Storage). */
     public bool $storageDown = false;
 
     /** Hook между pre-read и locked tx: моделирует cancel/pause, пришедшие после проверки receipt. */
@@ -58,7 +59,7 @@ final class FixtureProviderRecoveryResolver implements ProviderRecoveryResolver
     {
         $this->inspections++;
         if ($this->storageDown) {
-            throw new DependencyUnavailable('storage');
+            throw new DependencyUnavailable(Dependency::Storage);
         }
         $finding = $this->findings[$workId->value->value] ?? null;
         if ($this->afterInspect !== null) {

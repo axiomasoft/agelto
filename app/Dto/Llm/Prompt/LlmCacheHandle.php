@@ -7,7 +7,7 @@ namespace App\Dto\Llm\Prompt;
 use Carbon\CarbonImmutable;
 
 /**
- * Ссылка на explicit context cache провайдера (`SupportsContextCaching`, ТЗ 04 §2.1). `id` —
+ * Ссылка на explicit context cache провайдера (`SupportsContextCaching`). `id` —
  * provider-специфичный идентификатор (Gemini: `cachedContents/xxx`).
  */
 final readonly class LlmCacheHandle

@@ -96,18 +96,16 @@ bash "$root_dir/docker/tests/dev-code-sync.sh"
 bash "$root_dir/docker/tests/prod-image-contract.sh" application
 bash "$root_dir/docker/tests/vite-contract.sh" dynamic
 
-# The AI guideline is the source; its release boundary must be reflected in the Claude hub and
-# operator docs, rather than relying on a green Docker-only test surface.
+# Check the deployment contract in the shared guideline and operator documentation.
 release_boundary='production consumes a promoted immutable `IMAGE_TAG` without source, `vendor`, or frontend bind mounts and never builds on the host'
 grep -F "$release_boundary" "$root_dir/.ai/guidelines/architecture.md" >/dev/null
-grep -F "$release_boundary" "$root_dir/CLAUDE.md" >/dev/null
+grep -F 'up -d --wait --no-build' "$root_dir/docs/dev/docker/production.md" >/dev/null
 grep -F 'make prod:deploy:{code,php-deps,frontend,runtime}' "$root_dir/docs/dev/commands.md" >/dev/null
 for target in prod:deploy:code prod:deploy:php-deps prod:deploy:frontend prod:deploy:runtime prod:image:promote prod:deploy:image; do
     grep -F "$target" "$root_dir/docs/dev/process/deploy.md" >/dev/null
 done
 ! grep -En '\byarn\b' \
     "$root_dir/.ai/guidelines/architecture.md" \
-    "$root_dir/CLAUDE.md" \
     "$root_dir/docs/dev/getting-started.md" \
     "$root_dir/docs/dev/commands.md" \
     "$root_dir/docs/dev/docker/index.md" \

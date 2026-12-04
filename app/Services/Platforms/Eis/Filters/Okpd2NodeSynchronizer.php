@@ -287,8 +287,8 @@ final readonly class Okpd2NodeSynchronizer
 
         if (! is_array($decoded) || ! array_is_list($decoded)) {
             throw new RuntimeException(
-                "children.html вернул не JSON-массив на parentId={$parentId} — формат разошёлся "
-                .'со снятым 2026-08-07 (`findings/P1-okpd2-map.md` §6.1).'
+                "children.html вернул не JSON-массив на parentId={$parentId} — формат ответа ЕИС "
+                .'изменился, пересборка карты прервана, карта в БД не тронута.'
             );
         }
 

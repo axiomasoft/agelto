@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Llm\Async;
 
 use App\Dto\Llm\AgentHub\AsyncOperationAck;
+use App\Enums\Llm\AsyncOperationStatus;
 use App\Repositories\Llm\Request\ProviderRow;
 use Illuminate\Support\Facades\DB;
 
@@ -31,7 +32,7 @@ final class AsyncOperationRepository
 
     public function canRecoverInWork(ProviderRow $operation): bool
     {
-        if (in_array($operation->string('remote_status'), AsyncOperationAck::TERMINAL, true)) {
+        if (AsyncOperationStatus::from($operation->string('remote_status'))->isTerminal()) {
             return ! $operation->bool('evidence_expired') || $operation->nullableString('terminal_receipt_body') !== null;
         }
 
@@ -59,11 +60,15 @@ final class AsyncOperationRepository
 
     public function observe(string $physical, ?AsyncOperationAck $ack, ?int $httpStatus, int $delay, ?string $error = null): void
     {
-        DB::update("UPDATE llm_async_operations SET remote_job_id=coalesce(remote_job_id,?::uuid),remote_status=coalesce(?,remote_status),
+        // A terminal status is final: a later poll may refresh timing and errors but never
+        // replace it with a different status.
+        $status = $ack?->status->value;
+        DB::update('UPDATE llm_async_operations SET remote_job_id=coalesce(remote_job_id,?::uuid),remote_status=coalesce(?,remote_status),
             poll_attempts=poll_attempts+1,next_poll_at=clock_timestamp()+make_interval(secs => ?),
             last_http_status=?,last_error_code=?,updated_at=clock_timestamp()
             WHERE physical_call_id=? AND (?::uuid IS NULL OR remote_job_id IS NULL OR remote_job_id=?::uuid)
-                AND (remote_status NOT IN ('completed','failed','validation_failed','cancelled','unknown_outcome') OR ?::text IS NULL OR remote_status=?)",
-            [$ack?->jobId, $ack?->status, $delay, $httpStatus, $error, $physical, $ack?->jobId, $ack?->jobId, $ack?->status, $ack?->status]);
+                AND (NOT (remote_status::text = ANY(?::text[])) OR ?::text IS NULL OR remote_status=?)',
+            [$ack?->jobId, $status, $delay, $httpStatus, $error, $physical, $ack?->jobId, $ack?->jobId,
+                '{'.implode(',', AsyncOperationStatus::terminalValues()).'}', $status, $status]);
     }
 }

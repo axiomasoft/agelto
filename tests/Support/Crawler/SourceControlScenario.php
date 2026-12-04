@@ -13,7 +13,6 @@ use App\Enums\Procurement\Crawler\SourceMethod as SourceMethodEnum;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
-use App\Services\Procurement\Exceptions\CardPageMismatchException;
 use LogicException;
 use Tests\Support\Doubles\Crawler\CardHtmlFixture;
 use Tests\Support\Doubles\Crawler\ScriptedSourceMethod;
@@ -126,11 +125,6 @@ final class SourceControlScenario
         $stub = '<html><body><p>'.self::CardNumber.' новая вёрстка</p></body></html>';
 
         return new ProcurementDetails(self::CardNumber, 'ea20', $stub, $stub, $stub, $stub);
-    }
-
-    public static function cardStatus(int $status): CardPageMismatchException
-    {
-        return CardPageMismatchException::forTab('common-info', 'https://zakupki.gov.ru/x', $status, 10);
     }
 
     /**

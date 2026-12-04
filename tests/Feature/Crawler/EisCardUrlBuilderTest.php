@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Dto\Platforms\Eis\EisCardRoutes;
-use App\Exceptions\Platforms\Eis\CardUrlTemplateMissingException;
+use App\Exceptions\Platforms\Eis\CardUrlTemplateMissing;
 use App\Services\Platforms\Eis\Card\EisCardCatalog;
 use App\Services\Platforms\Eis\Card\EisCardUrlBuilder;
 
@@ -15,11 +15,11 @@ test('resolveProcedureUrlType резолвит СЫРУЮ метку спосо�
 test('resolveProcedureUrlType бросает исключение при отсутствии маппинга типа процедуры', function () {
     $builder = new EisCardUrlBuilder(new EisCardRoutes((new EisCardCatalog)->cardUrlTemplates()));
     $builder->resolveProcedureUrlType('fz44', 'Электронный аукцион');
-})->throws(CardUrlTemplateMissingException::class);
+})->throws(CardUrlTemplateMissing::class);
 
 test('resolveProcedureUrlType бросает исключение при null procedure_type_raw', function () {
     (new EisCardUrlBuilder((new EisCardCatalog)->routes()))->resolveProcedureUrlType('fz44', null);
-})->throws(CardUrlTemplateMissingException::class);
+})->throws(CardUrlTemplateMissing::class);
 
 test('buildUrl строит полный URL вкладки из card_url_templates с подстановкой regNumber', function () {
     $url = (new EisCardUrlBuilder((new EisCardCatalog)->routes()))->buildUrl('fz44', 'ea20', 'common-info', '0173200001234000001');
@@ -29,7 +29,7 @@ test('buildUrl строит полный URL вкладки из card_url_templa
 
 test('buildUrl бросает исключение при отсутствии шаблона для типа+вкладки', function () {
     (new EisCardUrlBuilder(new EisCardRoutes([])))->buildUrl('fz44', 'ea20', 'common-info', '0173200001234000001');
-})->throws(CardUrlTemplateMissingException::class);
+})->throws(CardUrlTemplateMissing::class);
 
 test('buildUrl возвращает null для явного маркера «вкладки нет по природе», а не бросает исключение', function () {
     $url = (new EisCardUrlBuilder((new EisCardCatalog)->routes()))->buildUrl('fz44', 'ea615', 'supplier-results', '0173200001234000001');

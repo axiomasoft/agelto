@@ -14,6 +14,7 @@ use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Llm\OperationDenied;
@@ -78,9 +79,9 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
                 }
             }
         } catch (ReceiptUnavailable $failure) {
-            throw new DependencyUnavailable('storage', previous: $failure);
+            throw new DependencyUnavailable(Dependency::Storage, previous: $failure);
         } catch (OutboundUnavailable|OperationDenied|\InvalidArgumentException|\JsonException $failure) {
-            throw new DependencyUnavailable('agenthub', previous: $failure);
+            throw new DependencyUnavailable(Dependency::AgentHub, previous: $failure);
         }
         $mode = ProviderRecoveryMode::BlockedUnknown;
         if (! $call->claimed || $call->outcome === 'not_sent') {

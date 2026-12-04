@@ -30,7 +30,7 @@ test('верхний уровень без estimates отклоняется с �
     $errors = (new GoldValidator)->validate(['foo' => 'bar']);
 
     expect($errors)->toHaveCount(1)
-        ->and($errors[0])->toContain('08-estimate-extraction.md §8.2');
+        ->and($errors[0])->toContain('docs/dev/ai/estimate-extraction.md');
 });
 
 test('estimates не являющийся списком объектов отклоняется', function () {

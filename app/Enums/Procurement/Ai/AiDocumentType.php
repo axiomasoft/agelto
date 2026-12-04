@@ -7,7 +7,7 @@ namespace App\Enums\Procurement\Ai;
 use App\Enums\Llm\DocumentScope;
 
 /**
- * Тип документа, определённый LLM-скринингом (шаг screening, docs/specs/v2/03-document-pipeline.md §3.4).
+ * Тип документа, определённый LLM-скринингом (шаг screening, docs/dev/document-pipeline.md).
  * - Estimate: смета (ЛСР, КС-2, ведомость ресурсов, дефектная ведомость).
  * - TechSpec: техническое задание.
  * - ContractDraft: проект контракта/договора.

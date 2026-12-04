@@ -104,3 +104,12 @@ test('команда estimate:parse в режиме live отклоняет за
         @unlink($gsfxPath);
     }
 });
+
+test('явный пробный режим исключает платный запуск даже при указанном бюджете', function (): void {
+    $this->artisan('estimate:parse', [
+        'source' => 'unused.pdf',
+        '--dry-run' => true,
+        '--live' => true,
+        '--cap' => '1',
+    ])->expectsOutputToContain('Выберите один режим разбора')->assertExitCode(1);
+});

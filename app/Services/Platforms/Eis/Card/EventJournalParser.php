@@ -18,8 +18,8 @@ use Illuminate\Support\Carbon;
 use Symfony\Component\DomCrawler\Crawler;
 
 /**
- * Разбор вкладки `event-journal` карточки закупки ЕИС (`research/eis-card-recon.md`,
- * `docs/dev/crawling-pipeline.md` §5.1) в список {@see JournalEntryData}. Только
+ * Разбор вкладки `event-journal` карточки закупки ЕИС
+ * (`docs/dev/crawling-pipeline.md`) в список {@see JournalEntryData}. Только
  * HTML → DTO (дата + сырой текст строки), без маппинга в {@see ProcurementEventType}
  * (это `EventJournalProcessor`) — вкладка хрупкая (`docs/dev/database.md` §3), структура не
  * подтверждена публичной схемой. Строка с нераспознаваемой датой — пропускается, без
@@ -134,7 +134,7 @@ final readonly class EventJournalParser
     }
 
     /**
-     * Тихий отказ (`research/10-p4-remediation.md` §3.7): страница несёт признаки таблицы
+     * Тихий отказ: страница несёт признаки таблицы
      * событий (`.timeZoneName`), а распознано 0 записей — признак разошедшейся вёрстки,
      * обязан быть виден в логе.
      */

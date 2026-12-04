@@ -13,6 +13,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Llm\AsyncOperationStatus;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
@@ -172,11 +173,11 @@ final readonly class AgentHubAsyncGeneration
             $this->defer($operation);
         }
         $job = $operation->nullableString('remote_job_id');
-        $status = $operation->string('remote_status');
+        $status = AsyncOperationStatus::from($operation->string('remote_status'));
         $pollError = $operation->nullableString('terminal_receipt_body') === null ? 'remote_poll_unavailable' : 'result_unavailable';
         try {
             $exchange = $this->network->forExecution($hub, $execution, $run);
-            if ($job !== null && in_array($status, AsyncOperationAck::TERMINAL, true)) {
+            if ($job !== null && $status->isTerminal()) {
                 return $this->terminal($exchange, $hub, $call, $operation, $job, $status);
             }
             $response = $job === null
@@ -207,7 +208,7 @@ final readonly class AgentHubAsyncGeneration
 
     /** @param \Closure(string, string, ?string=, ?string=): Response $exchange */
     private function terminal(\Closure $exchange, AgentHubConnection $hub, ProviderCall $call, ProviderRow $operation,
-        string $job, string $status): VerifiedReceipt
+        string $job, AsyncOperationStatus $status): VerifiedReceipt
     {
         $raw = $operation->nullableString('terminal_receipt_body');
         if ($raw === null) {
@@ -221,7 +222,7 @@ final readonly class AgentHubAsyncGeneration
         $this->assertTerminalIdentity($call, $operation, $receipt, $job, $status);
         $result = null;
         $resultRetriesExpired = $operation->bool('evidence_expired') && $operation->nullableString('last_error_code') === 'result_unavailable';
-        if ($status === 'completed') {
+        if ($status === AsyncOperationStatus::Completed) {
             if ($resultRetriesExpired) {
                 throw new OperationDenied('provider_result_unknown');
             }
@@ -279,10 +280,10 @@ final readonly class AgentHubAsyncGeneration
             $raw = $response->body();
         }
         $receipt = CanonicalJson::decodeObject($raw);
-        $status = is_string($receipt['status'] ?? null) ? strtolower($receipt['status']) : '';
-        $observedStatus = $operation->string('remote_status');
-        if ($job === null || ! in_array($status, AsyncOperationAck::TERMINAL, true)
-            || (in_array($observedStatus, AsyncOperationAck::TERMINAL, true) && $observedStatus !== $status)) {
+        $status = AsyncOperationStatus::fromHub($receipt['status'] ?? null);
+        $observedStatus = AsyncOperationStatus::from($operation->string('remote_status'));
+        if ($job === null || $status === null || ! $status->isTerminal()
+            || ($observedStatus->isTerminal() && $observedStatus !== $status)) {
             return null;
         }
         $this->assertTerminalIdentity($call, $operation, $receipt, $job, $status);
@@ -291,7 +292,7 @@ final readonly class AgentHubAsyncGeneration
             $this->operations->observe($physical, new AsyncOperationAck($job, $status), 200, $hub->pollInterval);
         }
         $result = null;
-        if ($recoverResult && $status === 'completed') {
+        if ($recoverResult && $status === AsyncOperationStatus::Completed) {
             // Keep receipt evidence across scans so each recovery attempt performs one read.
             if ($receivedNow) {
                 $this->operations->rememberTerminalReceipt($physical, $raw);
@@ -320,15 +321,15 @@ final readonly class AgentHubAsyncGeneration
     }
 
     /** @param array<string,mixed> $receipt */
-    private function assertTerminalIdentity(ProviderCall $call, ProviderRow $operation, array $receipt, string $job, string $status): void
+    private function assertTerminalIdentity(ProviderCall $call, ProviderRow $operation, array $receipt, string $job, AsyncOperationStatus $status): void
     {
         $options = $call->context->options;
-        $undispatched = in_array($status, ['failed', 'cancelled'], true) && ($receipt['attempts'] ?? null) === []
+        $undispatched = in_array($status, [AsyncOperationStatus::Failed, AsyncOperationStatus::Cancelled], true) && ($receipt['attempts'] ?? null) === []
             && ($receipt['actual_account_id'] ?? null) === null && ($receipt['provider'] ?? null) === null;
         if (($receipt['schema_version'] ?? null) !== '1.0' || ($receipt['job_id'] ?? null) !== $job
             || ($receipt['idempotency_key'] ?? null) !== $operation->string('idempotency_key')
             || ($receipt['request_sha256'] ?? null) !== $operation->string('request_hash')
-            || ($receipt['status'] ?? null) !== strtoupper($status)
+            || ($receipt['status'] ?? null) !== strtoupper($status->value)
             || (! $undispatched && (($receipt['actual_account_id'] ?? null) !== ($options['remote_account_id'] ?? null)
                 || ($receipt['provider'] ?? null) !== ($options['remote_provider'] ?? null)))
             || ($receipt['billing_mode'] ?? null) !== ($options['billing_mode'] ?? null)

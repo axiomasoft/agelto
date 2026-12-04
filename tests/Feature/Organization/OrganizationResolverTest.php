@@ -168,6 +168,11 @@ test('гонка создания внешнего ключа откатывае
 });
 
 test('гонка создания организации только по ОГРН сериализуется и не плодит дубликаты', function () {
+    // Both writes share one observation instant. Without a frozen clock a slow runner can
+    // cross a second boundary between the resolver's observedAt and the competing insert;
+    // the resolver then (correctly) treats its own data as older and keeps the competitor's
+    // name, which made this test flaky in the release samples.
+    $this->freezeSecond();
     $injected = false;
     DB::listen(function (QueryExecuted $query) use (&$injected): void {
         if (! $injected && str_starts_with($query->sql, 'select') && in_array('1027700987654', $query->bindings, true)) {

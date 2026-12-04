@@ -106,7 +106,7 @@ final class ProcessDiagnoseCommand extends Command
         }
 
         $tables = PackageSchema::tables();
-        $rows = DB::table($tables['budgets'])->where('tenant_key', 'system')
+        $rows = DB::table($tables['budgets'] ?? throw new \LogicException('Proxyma budgets table is not declared.'))->where('tenant_key', 'system')
             ->orderBy('scope_key')->limit(100)->get(['scope_key', 'emission_interval_us', 'burst', 'max_inflight', 'cooldown_until']);
         $this->table(['Scope', 'Interval µs', 'Burst', 'Max inflight', 'Cooldown'],
             $rows->map(static fn ($row): array => array_values((array) $row))->all());

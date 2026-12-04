@@ -10,8 +10,8 @@ use App\Repositories\Procurement\Ai\FixtureStoreRepository;
 use RuntimeException;
 
 /**
- * Пересобирает `estimates/eval-splits.json` по правилу отбора (детерминированное,
- * `research/18-holdout-split-rule.md` §6): пул — `gold_source=deterministic`, группировка по
+ * Пересобирает `estimates/eval-splits.json` по правилу отбора (детерминированное):
+ * пул — `gold_source=deterministic`, группировка по
  * `form` (возрастание), группа из одного эталона остаётся в `tune` целиком, в группе ≥2 берётся
  * ПЕРВЫЙ по возрастанию кода кандидат, чей уход в `holdout` не оставляет `tune` без единого
  * эталона его `source_format`. `tune` в файле — снимок дополнения пула на момент генерации, не определение фильтра. Вынесено из `EvalRunCommand::writeSplits`.
@@ -62,10 +62,10 @@ final readonly class EvalSplitPlanner
 
         $payload = [
             'generated_at' => now()->toIso8601String(),
-            'rule' => 'holdout: form-stratified (D119) — группы по form (возрастание), в группе ≥2 '
+            'rule' => 'holdout: form-stratified — группы по form (возрастание), в группе ≥2 '
                 .'первый по коду кандидат, чей уход не оставляет tune без эталона его source_format; '
                 .'форма с единственным эталоном остаётся в tune целиком. tune — дополнение пула, не '
-                .'определение фильтра (D120).',
+                .'определение фильтра.',
             'holdout' => $holdout,
             'tune' => $tune,
         ];

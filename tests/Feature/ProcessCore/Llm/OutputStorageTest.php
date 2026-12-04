@@ -89,7 +89,7 @@ test('two real PostgreSQL output writers cannot exceed the durable capacity and 
         .'[$lease,$canonical,$root]=unserialize(base64_decode('.var_export($payload, true).'));'
         .'config(["filesystems.disks.local.root"=>$root]);\Illuminate\Support\Facades\Storage::forgetDisk("local");'
         .'try {app(\App\Services\Procurement\Extraction\Pipeline\ValidatedOutputStore::class)->put($canonical,app(\App\Services\Procurement\Process\Execution\ExecutionContextFactory::class)->open($lease));$result="stored";}'
-        .'catch(\App\Exceptions\Procurement\Process\DependencyUnavailable $failure){$result=$failure->dependency;}'
+        .'catch(\App\Exceptions\Procurement\Process\DependencyUnavailable $failure){$result=$failure->dependency->value;}'
         .'return ["result"=>$result,"pid"=>\Illuminate\Support\Facades\DB::selectOne("SELECT pg_backend_pid() AS id")->id];';
     $results = ConcurrentTransactions::concurrently(['one' => $code, 'two' => $code]);
     $outcomes = [$results['one']['result'], $results['two']['result']];

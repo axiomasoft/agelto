@@ -10,8 +10,7 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Services\Procurement\Prepare\DocumentPreparer;
 
 /**
- * Стратегия подготовки документа к скринингу/извлечению (ТЗ 03 §3.3, канон v1
- * `Old/app/Process/DocumentPrepare/Strategies/PreparationStrategy.php`) — выбор по
+ * Стратегия подготовки документа к скринингу/извлечению: выбор по
  * расширению/сигнатуре версии, реестр порядка — `config('ai.prepare.strategies')`.
  * Стратегия не переводит документ в `prepared` — это делает WorkFinalizer после успеха.
  *

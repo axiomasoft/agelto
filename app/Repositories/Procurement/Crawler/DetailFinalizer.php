@@ -24,8 +24,8 @@ use App\Enums\Procurement\DetailSnapshotStatus;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabledException;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailableException;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
@@ -219,7 +219,7 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             $rules = $resolved?->rules;
 
             return $rules instanceof DetailRuleSetDto ? $rules->eventJournal?->classifications : null;
-        } catch (ParsingRuleSetDisabledException|ParsingRuleSetUnavailableException) {
+        } catch (ParsingRuleSetDisabled|ParsingRuleSetUnavailable) {
             return null;
         }
     }

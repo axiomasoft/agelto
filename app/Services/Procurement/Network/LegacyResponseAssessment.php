@@ -8,7 +8,6 @@ use App\Enums\Procurement\Crawler\SourceFailureKind;
 use App\Exceptions\Procurement\Crawler\InvalidListingResponse;
 use App\Exceptions\Procurement\Crawler\SourceResponseLimitExceeded;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
-use App\Services\Procurement\Exceptions\CardPageMismatchException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Throwable;
@@ -18,7 +17,9 @@ use Throwable;
  * признаки: тип исключения, HTTP-статус, проверка формата. Текст ошибок и «похожесть» тела не
  * анализируются.
  *
- * Это публичная классификация surviving callers; сетевое и adapter health она не меняет.
+ * No runtime code calls this class: the process core classifies failures through typed fetch
+ * outcomes. It stays only because its scenarios belong to the executed-scenario baseline, which
+ * forbids dropping a recorded scenario; see docs/dev/proposals.md before extending it.
  */
 final readonly class LegacyResponseAssessment
 {
@@ -87,10 +88,6 @@ final readonly class LegacyResponseAssessment
             $exception instanceof OutboundUnavailable => SourceFailureKind::ProxyUnavailable,
             $exception instanceof ConnectionException => SourceFailureKind::SourceUnavailable,
             $exception instanceof RequestException => $this->classifyStatus($exception->response->status()),
-            // Не-2xx — по статусу (404 → NotFound); 2xx без номера — «чужая страница» (Д-8).
-            $exception instanceof CardPageMismatchException => $exception->status >= 300
-                ? $this->classifyStatus($exception->status)
-                : SourceFailureKind::SourceUnavailable,
             default => SourceFailureKind::CodeError,
         };
     }

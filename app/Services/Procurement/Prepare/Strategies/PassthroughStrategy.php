@@ -10,7 +10,7 @@ use App\Models\Procurement\Document\DocumentVersion;
 
 /**
  * Катч-всё стратегия (PDF/текст/прочее, не подошедшее `ArchiveStrategy`/`SpreadsheetStrategy`/
- * `ImageStrategy`, ТЗ 03 §3.3) — пропускает файл дальше как есть. Всегда последняя
+ * `ImageStrategy`) — пропускает файл дальше как есть. Всегда последняя
  * в `config('ai.prepare.strategies')`.
  */
 final readonly class PassthroughStrategy implements PreparationStrategy

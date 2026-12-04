@@ -17,7 +17,7 @@ use Illuminate\Support\Collection;
 use RuntimeException;
 
 /**
- * Резолвер матрицы роутинга `llm_routes` (ТЗ 04 §3.1): `(document_type, purpose)` → активная
+ * Резолвер матрицы роутинга `llm_routes`: `(document_type, purpose)` → активная
  * строка с МИНИМАЛЬНЫМ `priority` (основной маршрут) + инстанс `LlmProvider` из `llm_providers`.
  * `candidatesFor` отдаёт весь упорядоченный список — следующие по `priority` строки нужны
  * `ReaskPolicy` для эскалации при недоступности провайдера/провале валидации.
@@ -26,7 +26,7 @@ final readonly class LlmRouteResolver
 {
     // 8192 достаточно 2.5-линейке (нет/низкий `thinking`-бюджет); `gemini-3.x` тратит на reasoning
     // ДО ответа 5900-7900+ токенов сверх этого (боевой прогон 2026-07-28, модель сама называет
-    // требуемый порог 12-14k/комфортный запас 23-26k — research/12-format-benchmark.md §5).
+    // требуемый порог 12-14k/комфортный запас 23-26k).
     private const int DEFAULT_MAX_TOKENS = 32768;
 
     public function __construct(
@@ -50,7 +50,7 @@ final readonly class LlmRouteResolver
 
     /**
      * Все активные маршруты для (document_type, purpose), `priority` ASC — первый элемент
-     * основной, следующие — fallback/эскалация (ТЗ 04 §3.1).
+     * основной, следующие — fallback/эскалация.
      *
      * @return Collection<int, ResolvedRoute>
      */
@@ -62,7 +62,7 @@ final readonly class LlmRouteResolver
     }
 
     /**
-     * Теневой маршрут (`shadow=true`, ТЗ 04 §5) для (document_type, purpose) — первый по
+     * Теневой маршрут (`shadow=true`) для (document_type, purpose) — первый по
      * `priority`, если активный теневой маршрут вообще заведён; `null` — shadow-режим для этой
      * пары выключен (обычное состояние, пока владелец не поднимет локальную LLM).
      */

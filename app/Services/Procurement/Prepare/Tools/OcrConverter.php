@@ -15,8 +15,7 @@ use RuntimeException;
 /**
  * Обёртка над `ocrmypdf` (Tesseract) и над зондами `pdftotext`/`pdfinfo` —
  * единственный вызывающий OCR-бинари в фабрике представлений; о `Document` и представлениях
- * не знает, домен живёт в {@see ScanStrategy} (тот же приём, что у {@see LibreOfficeConverter},
- * переиспользуется замером потолка `research/04-ocr-ceiling.md`).
+ * не знает, домен живёт в {@see ScanStrategy} (тот же приём, что у {@see LibreOfficeConverter}).
  *
  * Таймаут OCR — СВОЙ (`documents.format_tools.ocr_seconds`), а не общий `default_timeout_seconds`:
  * распознавание сотни сканированных страниц идёт минутами, а не секундами.

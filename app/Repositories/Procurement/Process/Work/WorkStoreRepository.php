@@ -32,6 +32,7 @@ use App\Enums\Procurement\Process\Governance\AuthorityGap;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\CheckpointStatus;
 use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Exceptions\Procurement\Process\AttemptCheckpointClosed;
 use App\Exceptions\Procurement\Process\AttemptHeartbeatClosed;
@@ -112,7 +113,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         } catch (AttemptHeartbeatClosed) {
             return LeaseRenewal::lost();
         } catch (QueryException $exception) {
-            throw DatabaseFailureClassifier::isTransient($exception) ? new DependencyUnavailable('database', $exception) : $exception;
+            throw DatabaseFailureClassifier::isTransient($exception) ? new DependencyUnavailable(Dependency::Database, $exception) : $exception;
         }
     }
 
@@ -133,7 +134,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         } catch (AttemptCheckpointClosed) {
             return CheckpointResult::refused(CheckpointStatus::LostOwnership);
         } catch (QueryException $exception) {
-            throw DatabaseFailureClassifier::isTransient($exception) ? new DependencyUnavailable('database', $exception) : $exception;
+            throw DatabaseFailureClassifier::isTransient($exception) ? new DependencyUnavailable(Dependency::Database, $exception) : $exception;
         }
 
         return CheckpointResult::refused(CheckpointStatus::InputSuperseded);

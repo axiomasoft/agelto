@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Acquisition\Detail\DetailFetched;
 use App\Enums\Procurement\Platform\Completeness;
-use App\Exceptions\Procurement\Health\HealthBaselineUnavailableException;
+use App\Exceptions\Procurement\Health\HealthBaselineUnavailable;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Services\Procurement\Acquisition\Detail\DetailArtifacts;
 use App\Services\Procurement\Acquisition\Detail\DetailHandler;
@@ -46,7 +46,7 @@ test('missing diagnostic baseline fails closed without consuming detail budget a
     $f = F::work();
     $configured = config('process.diagnostics.baseline_path');
     config(['process.diagnostics.baseline_path' => 'tests/Fixtures/Health/missing-baseline.json']);
-    expect(fn () => app(HealthBaselineReader::class)->read())->toThrow(HealthBaselineUnavailableException::class)
+    expect(fn () => app(HealthBaselineReader::class)->read())->toThrow(HealthBaselineUnavailable::class)
         ->and(ExecutionFixtures::work($f['work'])->state)->toBe('ready')
         ->and(ExecutionFixtures::work($f['work'])->item_failures)->toBe(0)
         ->and(DB::table('prc_process_attempts')->count())->toBe(0)

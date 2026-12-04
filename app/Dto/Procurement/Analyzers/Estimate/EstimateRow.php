@@ -15,7 +15,7 @@ use Illuminate\Validation\ValidationException;
 use Spatie\LaravelData\Data;
 
 /**
- * Плоская строка построчного извлечения (docs/specs/v2/08-estimate-extraction.md §3.2).
+ * Плоская строка построчного извлечения (docs/dev/ai/estimate-extraction.md).
  * Вложенное дерево section→subsection→item модель НЕ формирует — иерархия prc_estimate_sections
  * собирается на бэкенде из row_type + section_title. row_type=section_header/subtotal/summary_row
  * — тоже строки, участвуют в сквозной нумерации row_index (§4а, счёт ведётся ПО СМЕТЕ).

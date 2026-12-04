@@ -376,7 +376,7 @@ services:
 
 **Gemini требует управляемый proxy pool.** `OutboundProxy` → `PoolOutboundProxy` →
 `ProxyResolver` для scope `llm`; active proxy должен иметь разрешённую страну (не RU/unknown),
-scope и рабочее состояние. Пустой pool даёт `NoProxyAvailableException` до HTTP request.
+scope и рабочее состояние. Пустой pool даёт `NoProxyAvailable` до HTTP request.
 Ключ сам по себе не доказывает доступ к Google API. Пустой proxy pool не блокирует startup,
 HTTPS или readiness приложения, но LLM jobs до заполнения pool fail closed.
 Прокси вводят через защищённую админку

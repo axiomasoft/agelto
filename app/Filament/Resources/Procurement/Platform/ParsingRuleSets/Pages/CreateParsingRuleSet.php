@@ -8,7 +8,7 @@ use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSetException;
+use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
@@ -33,13 +33,13 @@ class CreateParsingRuleSet extends CreateRecord
             $decoded = json_decode($rawJson, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException $e) {
             throw ValidationException::withMessages([
-                'rules_json' => 'Некорректный JSON: '.$e->getMessage(),
+                'data.rules_json' => 'Некорректный JSON: '.$e->getMessage(),
             ]);
         }
 
         if (! is_array($decoded)) {
             throw ValidationException::withMessages([
-                'rules_json' => 'Правила должны быть JSON-объектом.',
+                'data.rules_json' => 'Правила должны быть JSON-объектом.',
             ]);
         }
 
@@ -53,7 +53,7 @@ class CreateParsingRuleSet extends CreateRecord
         $stageRaw = is_string($data['stage'] ?? null) ? $data['stage'] : '';
         if (! in_array($stageRaw, [StageCode::Listing->value, StageCode::Detail->value, StageCode::StatusRefresh->value], true)) {
             throw ValidationException::withMessages([
-                'stage' => 'Недопустимая стадия для правил парсинга.',
+                'data.stage' => 'Недопустимая стадия для правил парсинга.',
             ]);
         }
 
@@ -80,9 +80,9 @@ class CreateParsingRuleSet extends CreateRecord
                 actorId: $actorId,
                 autoHealMode: $autoHealMode,
             );
-        } catch (InvalidParsingRuleSetException $e) {
+        } catch (InvalidParsingRuleSet $e) {
             throw ValidationException::withMessages([
-                'rules_json' => $e->getMessage(),
+                'data.rules_json' => $e->getMessage(),
             ]);
         }
 

@@ -79,7 +79,7 @@ final class UniversalEventTableExtractor implements EventTableExtractor
             $matchedPattern = false;
             if ($classification->pattern !== null) {
                 $matches = [];
-                $matchedPattern = SafeRegex::match($classification->pattern, $description, $matches);
+                $matchedPattern = SafeRegex::matchOrMiss($classification->pattern, $description, $matches);
             }
 
             if ($matchedKeyword || $matchedPattern) {

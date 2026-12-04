@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\RecoveryOutcome;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
@@ -31,6 +32,8 @@ use Illuminate\Container\Attributes\Singleton;
  * здесь не участвуют. Pre-read provider facts (object I/O) выполняется вне DB locks, под locks
  * resolver только пишет settlement. Resolver provider operations composition root подключает
  * через bindProviderResolver до admission соответствующей stage.
+ *
+ * @phpstan-type StableIds array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid, wake: ProcessUuid, incident: ProcessUuid, incident_event: ProcessUuid, incident_projection: ProcessUuid}
  */
 #[Singleton]
 final class RecoveryReconciler
@@ -285,7 +288,7 @@ final class RecoveryReconciler
      * Один work: unlocked snapshot → ProcessTransaction → при Reload новый snapshot. Corruption
      * открывает incident отдельной tx и не чинится молча.
      *
-     * @param  \Closure(AuthoritySnapshot, array<string, ProcessUuid>): RecoveryOutcome  $locked
+     * @param  \Closure(AuthoritySnapshot, StableIds): RecoveryOutcome  $locked
      * @return int 1, если состояние work изменено
      */
     private function each(WorkId $workId, bool $executing, \Closure $locked): int
@@ -335,15 +338,18 @@ final class RecoveryReconciler
     /**
      * Stable IDs до transaction retry: повтор tx не создаёт дубль transition/outbox.
      *
-     * @return array<string, ProcessUuid>
+     * @return StableIds
      */
     private static function ids(): array
     {
-        $ids = [];
-        foreach (['event', 'projection', 'feed', 'wake', 'incident', 'incident_event', 'incident_projection'] as $name) {
-            $ids[$name] = ProcessUuid::random();
-        }
-
-        return $ids;
+        return [
+            'event' => ProcessUuid::random(),
+            'projection' => ProcessUuid::random(),
+            'feed' => ProcessUuid::random(),
+            'wake' => ProcessUuid::random(),
+            'incident' => ProcessUuid::random(),
+            'incident_event' => ProcessUuid::random(),
+            'incident_projection' => ProcessUuid::random(),
+        ];
     }
 }

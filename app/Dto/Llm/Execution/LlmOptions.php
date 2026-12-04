@@ -7,7 +7,7 @@ namespace App\Dto\Llm\Execution;
 use App\Dto\Llm\Prompt\LlmCacheHandle;
 
 /**
- * Параметры одного вызова провайдера (ТЗ 04 §2). `cacheHandle` — ЕДИНСТВЕННОЕ место, где живёт
+ * Параметры одного вызова провайдера. `cacheHandle` — ЕДИНСТВЕННОЕ место, где живёт
  * cache-hint: интерпретация — на адаптере (Gemini → `cachedContentName`, Anthropic →
  * `cache_control`, OpenAI → `prompt_cache_key`, vLLM → no-op). `provider`/`model` — идентификаторы
  * маршрута (`llm_providers`/`llm_routes`), не сами объекты — контракт не зависит от Eloquent.

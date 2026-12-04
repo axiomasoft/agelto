@@ -21,6 +21,7 @@ use App\Enums\Procurement\Process\Outcomes\ClaimStatus;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\DeliveryOutcome;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\SliceExhausted;
@@ -39,20 +40,12 @@ use Illuminate\Database\QueryException;
  * stage и не знает платформ: handler приходит из StageRegistry. Управляющие выходы различаются до
  * generic Throwable: LeaseLost прекращает работу без публикации, SliceExhausted сохраняет только
  * уже устойчивый checkpoint (StagePartial) либо deferred(slice_exhausted), typed dependency
- * становится deferred соответствующего reason. Только неожиданный programming Throwable идёт в
+ * становится deferred по {@see Dependency::deferral()} либо оставляет work running. Только неожиданный programming Throwable идёт в
  * finishHandlerFault (locked per-work budget). Сбой finalizer никогда не запускает handler или
  * send второй раз в этой delivery: work остаётся durable running до recovery.
  */
 final readonly class WorkRunner
 {
-    /** Typed зависимость → deferred reason; имя вне таблицы — дефект кода, а не ожидание. */
-    private const array DEPENDENCY_REASONS = [
-        'storage' => DeferralReason::StorageUnavailable,
-        'storage_capacity' => DeferralReason::CapacityWait,
-        'converter' => DeferralReason::ConverterUnavailable,
-        'provider' => DeferralReason::ProviderUnavailable,
-    ];
-
     /** Минимальная пауза до повтора после typed dependency / slice без устойчивого checkpoint. */
     private const int RETRY_SECONDS = 30;
 
@@ -107,7 +100,7 @@ final readonly class WorkRunner
             if (! DatabaseFailureClassifier::isTransient($failure)) {
                 throw $failure;
             }
-            ProcessLog::dependencyUnavailable('database', $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
 
             return DeliveryOutcome::DependencyUnavailable;
         }
@@ -119,24 +112,24 @@ final readonly class WorkRunner
         } catch (SliceExhausted) {
             $outcome = $this->sliceOutcome($context);
         } catch (DependencyUnavailable $unavailable) {
-            $reason = self::DEPENDENCY_REASONS[$unavailable->dependency] ?? null;
-            if ($unavailable->dependency === 'database') {
-                // DB недоступна: новых effects нет, finalize тоже невозможен; durable running → recovery.
-                ProcessLog::dependencyUnavailable('database', $unavailable);
+            $reason = $unavailable->dependency->deferral();
+            if ($reason === null) {
+                // No finalize: durable running until recovery (database, process authority).
+                ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
 
                 return DeliveryOutcome::DependencyUnavailable;
-            }
-            if ($reason === null) {
-                return $this->finishFault($context, $unavailable);
             }
             $outcome = new StageDeferred($reason, $this->retryAt());
         } catch (\PDOException $failure) {
             if (! DatabaseFailureClassifier::isTransient($failure)) {
                 return $this->finishFault($context, $failure);
             }
-            ProcessLog::dependencyUnavailable('database', $failure);
-
-            return DeliveryOutcome::DependencyUnavailable;
+            ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
+            if (! DatabaseFailureClassifier::isContention($failure)) {
+                return DeliveryOutcome::DependencyUnavailable;
+            }
+            // The database answered: release the work now instead of waiting for lease expiry.
+            $outcome = new StageDeferred(DeferralReason::DependencyUnavailable, $this->retryAt());
         } catch (\Throwable $fault) {
             return $this->finishFault($context, $fault);
         }
@@ -166,7 +159,7 @@ final readonly class WorkRunner
             if (! DatabaseFailureClassifier::isTransient($failure)) {
                 throw $failure;
             }
-            ProcessLog::dependencyUnavailable('database', $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
 
             return DeliveryOutcome::DependencyUnavailable;
         }
@@ -221,7 +214,7 @@ final readonly class WorkRunner
             if (! DatabaseFailureClassifier::isTransient($exception)) {
                 throw $exception;
             }
-            ProcessLog::dependencyUnavailable('database', $exception);
+            ProcessLog::dependencyUnavailable(Dependency::Database, $exception);
         }
     }
 }

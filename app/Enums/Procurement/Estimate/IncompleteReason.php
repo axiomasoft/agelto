@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Enums\Procurement\Estimate;
 
 /**
- * Причина попадания строки в буфер incomplete_items (docs/specs/v2/08-estimate-extraction.md §4б).
+ * Причина попадания строки в буфер incomplete_items (docs/dev/ai/estimate-extraction.md).
  * Семантика границы разная в двух путях извлечения (row-range vs windowed) — сам факт причины
  * общий для обоих.
  * - SplitByPageEnd: строка началась внизу страницы/диапазона, код расценки есть, но числовые

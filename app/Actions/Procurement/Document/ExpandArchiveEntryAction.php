@@ -7,6 +7,7 @@ namespace App\Actions\Procurement\Document;
 use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\DocumentStoreRepository;
@@ -75,7 +76,7 @@ final readonly class ExpandArchiveEntryAction
                 try {
                     $this->gc->cleanup($reservation);
                 } catch (\Throwable $failure) {
-                    ProcessLog::dependencyUnavailable('storage', $failure);
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
                 }
             }
         }

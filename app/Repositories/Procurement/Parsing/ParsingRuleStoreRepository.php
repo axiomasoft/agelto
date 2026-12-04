@@ -418,7 +418,8 @@ final class ParsingRuleStoreRepository
         });
     }
 
-    private function lockRuleSet(int $ruleSetId): ParsingRuleSet
+    /** Call within a transaction to serialize publication and operator policy changes. */
+    public function lockRuleSet(int $ruleSetId): ParsingRuleSet
     {
         return ParsingRuleSet::query()
             ->whereKey($ruleSetId)

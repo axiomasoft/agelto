@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Health;
 
 use App\Dto\Procurement\Health\HealthBaseline;
-use App\Exceptions\Procurement\Health\HealthBaselineUnavailableException;
+use App\Exceptions\Procurement\Health\HealthBaselineUnavailable;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Platform\Registry;
 use JsonException;
@@ -21,40 +21,40 @@ final readonly class HealthBaselineReader
             : config("process.diagnostics.platform_baselines.{$platformCode}");
 
         if (! is_string($configuredPath) || $configuredPath === '') {
-            throw new HealthBaselineUnavailableException('путь к эталону должен быть непустой строкой');
+            throw new HealthBaselineUnavailable('путь к эталону должен быть непустой строкой');
         }
 
         $path = str_starts_with($configuredPath, DIRECTORY_SEPARATOR) ? $configuredPath : base_path($configuredPath);
 
         if (! is_file($path)) {
-            throw new HealthBaselineUnavailableException("файл {$path} не найден");
+            throw new HealthBaselineUnavailable("файл {$path} не найден");
         }
 
         $contents = file_get_contents($path);
 
         if ($contents === false) {
-            throw new HealthBaselineUnavailableException("файл {$path} не читается");
+            throw new HealthBaselineUnavailable("файл {$path} не читается");
         }
 
         try {
             $baseline = json_decode($contents, associative: true, flags: JSON_THROW_ON_ERROR);
         } catch (JsonException $exception) {
-            throw new HealthBaselineUnavailableException("JSON невалиден ({$exception->getMessage()})");
+            throw new HealthBaselineUnavailable("JSON невалиден ({$exception->getMessage()})");
         }
 
         if (! is_array($baseline)) {
-            throw new HealthBaselineUnavailableException('корень JSON должен быть объектом');
+            throw new HealthBaselineUnavailable('корень JSON должен быть объектом');
         }
 
         foreach (['platform', 'captured_at', 'source', 'card_tabs', 'listing_csv', 'thresholds', 'calibrated'] as $key) {
             if (! array_key_exists($key, $baseline)) {
-                throw new HealthBaselineUnavailableException("отсутствует обязательный ключ {$key}");
+                throw new HealthBaselineUnavailable("отсутствует обязательный ключ {$key}");
             }
         }
 
         $platform = $baseline['platform'];
         if ($expectedPlatform !== null && $platform !== $platformCode) {
-            throw new HealthBaselineUnavailableException('эталон принадлежит другой площадке');
+            throw new HealthBaselineUnavailable('эталон принадлежит другой площадке');
         }
         $capturedAt = $baseline['captured_at'];
         $source = $baseline['source'];
@@ -66,13 +66,13 @@ final readonly class HealthBaselineReader
         if (! is_string($platform) || ! is_string($capturedAt) || ! is_string($source)
             || ! is_array($cardTabs) || ! is_array($listingCsv) || ! is_array($thresholds)
             || ! is_array($listingCsv['required_headers'] ?? null) || ! is_bool($calibrated)) {
-            throw new HealthBaselineUnavailableException('структура эталона не соответствует контракту');
+            throw new HealthBaselineUnavailable('структура эталона не соответствует контракту');
         }
 
         $sha256 = hash_file('sha256', $path);
 
         if (! is_string($sha256)) {
-            throw new HealthBaselineUnavailableException("не удалось вычислить SHA-256 для {$path}");
+            throw new HealthBaselineUnavailable("не удалось вычислить SHA-256 для {$path}");
         }
 
         return new HealthBaseline(
@@ -97,14 +97,14 @@ final readonly class HealthBaselineReader
 
         foreach ($value as $group => $entries) {
             if (! is_string($group) || ! is_array($entries)) {
-                throw new HealthBaselineUnavailableException('структура эталона не соответствует контракту');
+                throw new HealthBaselineUnavailable('структура эталона не соответствует контракту');
             }
 
             $normalizedEntries = [];
 
             foreach ($entries as $key => $entry) {
                 if (! is_string($key)) {
-                    throw new HealthBaselineUnavailableException('структура эталона не соответствует контракту');
+                    throw new HealthBaselineUnavailable('структура эталона не соответствует контракту');
                 }
 
                 $normalizedEntries[$key] = $entry;
@@ -126,7 +126,7 @@ final readonly class HealthBaselineReader
 
         foreach ($value as $entry) {
             if (! is_string($entry)) {
-                throw new HealthBaselineUnavailableException('структура эталона не соответствует контракту');
+                throw new HealthBaselineUnavailable('структура эталона не соответствует контракту');
             }
 
             $result[] = $entry;

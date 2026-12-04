@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Llm\Providers;
 
-use App\Dto\Llm\AgentHub\AsyncOperationAck;
 use App\Dto\Llm\Requests\FinancialAmount;
 use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\ReceiptAssessment;
+use App\Enums\Llm\AsyncOperationStatus;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Services\Llm\Execution\ReceiptPolicy;
@@ -33,7 +33,7 @@ final class AgentHubReceiptPolicy implements ReceiptPolicy
             return $unknown;
         }
         $status = $receipt['status'] ?? null;
-        if ($httpStatus !== 200 || ! is_string($status) || ! in_array(strtolower($status), AsyncOperationAck::TERMINAL, true)
+        if ($httpStatus !== 200 || ! is_string($status) || AsyncOperationStatus::fromHub($status)?->isTerminal() !== true
             || $status !== strtoupper($status) || $status === 'UNKNOWN_OUTCOME' || ($receipt['cost_confirmed'] ?? null) !== true
             || ($value['failover_policy'] ?? null) !== 'none') {
             return $unknown;

@@ -7,7 +7,7 @@ namespace App\Console\Commands\Platform;
 use App\Console\Commands\Platform\Concerns\InteractsWithParsingRules;
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
 use App\Enums\Procurement\Parsing\ParsingRuleSource;
-use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSetException;
+use App\Exceptions\Procurement\Parsing\InvalidParsingRuleSet;
 use App\Services\Procurement\Parsing\Healing\ParsingRuleDryRunVerifier;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
 use App\Services\Procurement\Parsing\Validation\ParsingRuleValidator;
@@ -105,7 +105,7 @@ final class PublishParsingRulesCommand extends Command
                 );
                 $this->info(sprintf('Опубликована и активирована версия v%d (id=%d).', $version->version, $version->id));
             }
-        } catch (InvalidParsingRuleSetException $e) {
+        } catch (InvalidParsingRuleSet $e) {
             $this->error('Ошибка валидации правил:');
             foreach ($e->result->issues as $issue) {
                 $this->line(sprintf(' - [%s] %s: %s', $issue->severity, $issue->path, $issue->message));

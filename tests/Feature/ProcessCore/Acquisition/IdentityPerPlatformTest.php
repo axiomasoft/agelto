@@ -116,8 +116,12 @@ test('два concurrent blocks commit одну identity без повторно�
     $fixture = ConcurrentTransactions::execute(<<<'PHP'
 \Tests\Support\ProcessCore\ExecutionFixtures::truncateLedger();
 \Tests\Support\ProcessCore\ListingFixtures::bind();
-$registry = \App\Models\Procurement\Platform\Registry::factory()->eis()->create();
-return ['registry' => $registry->id, 'platform' => $registry->platform_id];
+$platform = \App\Models\Procurement\Platform\Platform::query()->firstOrCreate(
+    ['code' => 'eis'],
+    ['name' => 'Единая информационная система', 'base_url' => 'https://zakupki.gov.ru', 'is_active' => true, 'is_public' => true],
+);
+$registry = \App\Models\Procurement\Platform\Registry::factory()->for($platform)->create();
+return ['registry' => $registry->id, 'platform' => $registry->platform_id, 'platform_created' => $platform->wasRecentlyCreated];
 PHP);
     $wire = new WireFixture;
     $barrier = sys_get_temp_dir().'/identity-'.bin2hex(random_bytes(8));
@@ -155,7 +159,9 @@ PHP);
             \\Illuminate\\Support\\Facades\\DB::table("prc_procurements")->whereIn("id", $ids)->delete();
             \\Illuminate\\Support\\Facades\\DB::table("prc_status_mappings")->where("registry_id", '.$fixture['registry'].')->delete();
             \\Illuminate\\Support\\Facades\\DB::table("prc_registries")->where("id", '.$fixture['registry'].')->delete();
-            \\Illuminate\\Support\\Facades\\DB::table("prc_platforms")->where("id", '.$fixture['platform'].')->delete();
+            if ('.($fixture['platform_created'] ? 'true' : 'false').') {
+                \\Illuminate\\Support\\Facades\\DB::table("prc_platforms")->where("id", '.$fixture['platform'].')->delete();
+            }
             return ["cleaned" => true];');
     }
 })->group('platform-identity-ownership');

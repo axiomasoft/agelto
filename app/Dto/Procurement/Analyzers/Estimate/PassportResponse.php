@@ -10,7 +10,7 @@ use App\Enums\Procurement\Estimate\CalcMethod;
 use Spatie\LaravelData\Data;
 
 /**
- * Ответ LLM на шаге extract_passport (docs/specs/v2/08-estimate-extraction.md §3.1; сменяет v1
+ * Ответ LLM на шаге extract_passport (docs/dev/ai/estimate-extraction.md; сменяет v1
  * preview+fetch_info). Один вызов на весь документ (кэшированный system prompt + документ) в
  * основном пути (§4.1); в оконном пути (§4.2) — на первую страницу сегмента, footer в этом случае
  * обычно не заполняется (см. TotalsResponse).

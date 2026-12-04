@@ -70,6 +70,7 @@ jobs:
               - 'composer.lock'
               - 'phpunit.xml'
               - 'phpstan.neon'
+              - 'phpstan-strict-offsets.neon'
               - '.env*.example'
               - 'docker-compose*.yml'
               - 'scripts/**'
@@ -149,6 +150,8 @@ jobs:
         run: vendor/bin/pint --test --parallel
       - name: PHPStan
         run: vendor/bin/phpstan analyse --memory-limit=2G --no-progress
+      - name: PHPStan strict array offsets (directories already fixed)
+        run: vendor/bin/phpstan analyse -c phpstan-strict-offsets.neon --memory-limit=2G --no-progress app/Actions/Procurement/Process app/Console/Commands/Process app/Dto/Procurement/Process app/Enums/Procurement/Process app/Exceptions/Procurement/Process app/Filament/Resources/Procurement/Process app/Jobs/Procurement/Process app/Models/Procurement/Process app/Repositories/Procurement/Process app/Services/Procurement/Process
 
   quality:
     name: Quality and static analysis
@@ -555,6 +558,8 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           cache: false
+          # Dated exceptions for packages redis never uses; see the file for each reason.
+          trivyignores: .github/trivy/redis.trivyignore
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329

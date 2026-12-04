@@ -24,8 +24,8 @@ use App\Enums\Procurement\Platform\TerminalProof;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabledException;
-use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailableException;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
+use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -277,7 +277,7 @@ final class ListingFinalizer implements StagePublicationRepository
             );
 
             return $resolved?->rulesHashHex;
-        } catch (ParsingRuleSetDisabledException|ParsingRuleSetUnavailableException) {
+        } catch (ParsingRuleSetDisabled|ParsingRuleSetUnavailable) {
             return null;
         }
     }

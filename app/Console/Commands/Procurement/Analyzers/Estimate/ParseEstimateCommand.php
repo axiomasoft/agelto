@@ -85,6 +85,12 @@ final class ParseEstimateCommand extends Command
     public function handle(): int
     {
         $live = (bool) $this->option('live');
+        if ($live && $this->option('dry-run')) {
+            $this->error('Выберите один режим разбора: --dry-run или --live.');
+
+            return self::FAILURE;
+        }
+
         $stage = $this->optionString('stage', 'all');
         if (! in_array($stage, ['screening', 'discovery', 'all'], true)) {
             $this->error("Недопустимый --stage={$stage} (ожидается screening|discovery|all).");

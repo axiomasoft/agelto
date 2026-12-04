@@ -40,6 +40,7 @@ final readonly class EventJournalProcessor
      */
     public function ensurePartitions(array $entries, ?array $patterns = null): void
     {
+        $patterns = self::byPriority($patterns);
         $dates = [];
         foreach ($entries as $entry) {
             if ($this->mapEntry($entry, $patterns) !== null) {
@@ -55,6 +56,7 @@ final readonly class EventJournalProcessor
      */
     public function storePrepared(Procurement $procurement, array $entries, ?array $patterns = null): void
     {
+        $patterns = self::byPriority($patterns);
         $skipped = 0;
 
         foreach ($entries as $entry) {
@@ -102,21 +104,34 @@ final readonly class EventJournalProcessor
     }
 
     /**
+     * Sorted once per journal instead of once per entry: the order only depends on the rules.
+     *
+     * @param  list<EventClassificationRule>|null  $patterns
+     * @return list<EventClassificationRule>|null
+     */
+    private static function byPriority(?array $patterns): ?array
+    {
+        if ($patterns !== null) {
+            usort(
+                $patterns,
+                static fn (EventClassificationRule $a, EventClassificationRule $b): int => $b->priority <=> $a->priority,
+            );
+        }
+
+        return $patterns;
+    }
+
+    /**
      * @param  list<EventClassificationRule>|null  $patterns
      * @return array{0: ProcurementEventType, 1: ?string}|null
      */
     private function mapEntry(JournalEntryData $entry, ?array $patterns = null): ?array
     {
         if ($patterns !== null && $patterns !== []) {
-            usort(
-                $patterns,
-                static fn (EventClassificationRule $a, EventClassificationRule $b): int => $b->priority <=> $a->priority,
-            );
-
             foreach ($patterns as $rule) {
                 if ($rule->pattern !== null) {
                     $matches = [];
-                    if (SafeRegex::match($rule->pattern, $entry->rawText, $matches)) {
+                    if (SafeRegex::matchOrMiss($rule->pattern, $entry->rawText, $matches)) {
                         $newValue = $rule->eventType === ProcurementEventType::StatusChanged && isset($matches[1]) && is_string($matches[1])
                             ? trim($matches[1])
                             : null;

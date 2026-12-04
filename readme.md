@@ -106,6 +106,15 @@ make prod:readiness ENV_FILE=.env.production IMAGE_TAG=<tag> COMPOSE_PROJECT_NAM
 
 ## Каноническая документация и Runbooks
 
+Вход в документацию — [`docs/index.md`](docs/index.md). Для менеджеров без кода —
+[`docs/managers/_index.md`](docs/managers/_index.md), для разработчиков —
+[`docs/dev/_index.md`](docs/dev/_index.md).
+
+- **Процессы и надёжность:**
+  - `docs/dev/processes.md` — все процессы в схемах: стадии, жизненный цикл работы, фоновые службы, правила разбора, задачи AgentHub
+  - `docs/dev/reliability.md` — классификация отказов, реакции и сценарные тесты
+  - `docs/dev/configuration.md` — где что настраивается
+  - `docs/dev/ci.md` — устройство CI и стоимость прогона
 - **Архитектура и контракты:**
   - `.ai/guidelines/cheatsheet.md` — шпаргалка по стадиям, блокировкам, очередям, таблицам и CLI
   - `docs/dev/architecture.md` — доменная архитектура и границы слоёв

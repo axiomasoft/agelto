@@ -263,8 +263,8 @@ ACK-ится, durable scanners восстанавливают; constraint/schema
 (`bindHandler`/`handler`, без выбора по stage) → единственный `WorkFinalizer`. До generic
 `Throwable` различаются: `LeaseLost` (без публикации, work остаётся durable running),
 `SliceExhausted` (устойчивый checkpoint → `StagePartial`, иначе deferred `slice_exhausted`),
-`DependencyUnavailable` (storage/converter/provider → deferred соответствующего reason; database —
-без finalize; неизвестное имя — дефект кода). Отмена `CancelWork` во время исполнения приходит как
+`DependencyUnavailable` (реакция по `Dependency::deferral()`: storage/converter/provider и остальные
+с причиной — deferred; database и process_authority — без finalize; неизвестное имя собрать нельзя). Отмена `CancelWork` во время исполнения приходит как
 `LeaseLost`: heartbeat CAS на новом generation возвращает 0 строк (`ExecutionContext::tick`); отдельного
 типа «cancelled» для runner нет. Только неожиданный programming Throwable идёт в
 `finishHandlerFault` (locked budget execution#handler-fault-budget). Сбой finalizer handler второй
@@ -1101,7 +1101,7 @@ P3.5 still run in their frozen test-only harness and do not establish production
 PDF is the activated typed prepare path; other format strategies remain a safety corpus with an
 explicit runtime hold. Bounded W10/W20 proofs do not establish future T16 load or model accuracy.
 
-See [document acceptance](runbooks/document-acceptance-p36.md) for the invariant/test map,
+See [document acceptance](runbooks/document-acceptance.md) for the invariant/test map,
 sequential acceptance commands, evidence paths and precise retained limitations.
 
 ## P3.8 analysis contracts

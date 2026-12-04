@@ -8,7 +8,7 @@ use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;
 
 /**
  * Детерминированный отчёт «gold vs предсказание» (`EstimateDiffReport::build`,
- * `docs/specs/v2/08-estimate-extraction.md` §8.6). Состав контракта закрыт; новый ключ требует согласованного изменения потребителей:
+ * `docs/dev/ai/estimate-extraction.md`). Состав контракта закрыт; новый ключ требует согласованного изменения потребителей:
  * - summary: результат `EvalMetrics::compare` как есть, без переупаковки.
  * - matches: таблица парного сопоставления смет — слот → смета эталона, смета
  *   предсказания, сработавшее правило ({@see EvalMetrics::matchEstimates});

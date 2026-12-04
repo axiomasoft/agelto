@@ -24,8 +24,8 @@ final class SyncDocumentsCommand extends Command
         $domains = config('documents.storage');
         foreach (array_unique([$download->durableDomain, $download->temporaryDomain, $prepare->durableDomain, $prepare->temporaryDomain]) as $key) {
             $limits = is_array($domains) ? ($domains[$key] ?? null) : null;
-            if (! is_array($limits) || array_keys($limits) !== ['capacity_bytes', 'high_watermark_bytes']
-                || ! is_int($limits['capacity_bytes']) || ! is_int($limits['high_watermark_bytes'])) {
+            if (! is_array($limits) || count($limits) !== 2
+                || ! is_int($limits['capacity_bytes'] ?? null) || ! is_int($limits['high_watermark_bytes'] ?? null)) {
                 throw new \InvalidArgumentException('documents.storage.'.$key.': explicit integer capacities required.');
             }
             $capacity->ensureDomain(ProcessUuid::derived('storage-domain:'.$key), $key, $limits['capacity_bytes'], $limits['high_watermark_bytes']);

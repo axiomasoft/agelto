@@ -8,7 +8,7 @@ use App\Enums\Procurement\Proxy\ProxyRouteSource;
 use App\Enums\Procurement\Proxy\ProxyScope;
 
 /**
- * Выдача резолвера (research/02 §9.1) — НЕ модель Eloquent: несёт `scope`/`target`, чтобы
+ * Выдача резолвера — НЕ модель Eloquent: несёт `scope`/`target`, чтобы
  * `reportOutcome()` не терял контекст исхода (сегодняшняя дыра 7 — `ProxyPool::reportFailure()`
  * не знает цели отказа), и дискретные поля `server`/`username`/`password` — прямая форма опции
  * `newContext({proxy})` Playwright, задел под браузерный канал без переделки лизы (§9.3, OQ-4).

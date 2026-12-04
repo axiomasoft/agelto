@@ -198,7 +198,7 @@ sequenceDiagram
 - **`SAVEPOINT` при создании организаций (`OrganizationResolver`)**:
   - Разрешение и создание организаций заказчиков/участников (`org_organizations`, `org_organization_identifiers`) внутри внешней транзакции оборачивает `create()` во вложенный `DB::transaction()` (`SAVEPOINT`), чтобы перехват `UniqueConstraintViolationException` при параллельной вставке не переводил внешнюю транзакцию PostgreSQL в состояние `aborted`.
 - **Переход документа в подготовку**:
-  - Согласно [`adr/0009-job-owns-document-transition.md`](adr/0009-job-owns-document-transition.md), статус подготовки версии документа изменяется только хендлером стадии под блокировкой субъекта (`SubjectLockResolver`); фидер (`DocumentFeeder`) создаёт `OperationIntent`, не мутируя доменный статус напрямую. Открытые вопросы задокументированы в [`open-follow-ups.md`](open-follow-ups.md).
+  - Согласно [`adr/0009-job-owns-document-transition.md`](adr/0009-job-owns-document-transition.md), статус подготовки версии документа изменяется только хендлером стадии под блокировкой субъекта (`SubjectLockResolver`); фидер (`DocumentFeeder`) создаёт `OperationIntent`, не мутируя доменный статус напрямую.
 
 ## Смежное
 

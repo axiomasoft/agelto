@@ -29,7 +29,7 @@ namespace-ренейма»` (источник: W3C/DDD-практика, сво�
 (`app/Models/Procurement/{Ai,Crawler,Document,Estimate,Platform}/`,
 `app/Services/Procurement/{Prepare,Screening,Extraction,Detail,Eis,Modes}/`). В коде разделение
 осей уже сделано де-факто: `PipelineDispatcher` — явный мост crawling → пайплайн документов,
-`PipelineStage`/`CrawlerMode` — отдельные enum'ы, сервисы именованы по роли (`DocumentPreparer`,
+`StageCode`/`CrawlerMode` — отдельные enum'ы, сервисы именованы по роли (`DocumentPreparer`,
 `EstimateStitcher`, `ExtractionOrchestrator`), а не как универсальный `Service`-контейнер.
 
 ## Decision

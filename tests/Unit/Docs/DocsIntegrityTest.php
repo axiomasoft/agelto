@@ -102,7 +102,7 @@ test('разделы документации имеют согласованн�
 
     sort($sections);
 
-    expect($sections)->toBe(['business', 'dev', 'ideas', 'meta', 'operators', 'workflow']);
+    expect($sections)->toBe(['dev', 'ideas', 'managers', 'meta', 'operators', 'workflow']);
 });
 
 test('каждый документ имеет допустимый frontmatter', function (): void {

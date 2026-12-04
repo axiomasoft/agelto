@@ -61,12 +61,12 @@ final readonly class DaemonPolicy
 
         $daemons = $config->get('process.daemons');
         self::closed($daemons, ['heartbeat_seconds', 'live_seconds', 'max_runtime_seconds', 'memory_limit_mb', 'error_backoff_min_seconds', 'error_backoff_max_seconds', 'relay', 'reconcile', 'feed', 'project'], 'process.daemons');
-        $this->heartbeatSeconds = self::positive($daemons['heartbeat_seconds'], 'process.daemons.heartbeat_seconds');
-        $this->liveSeconds = self::positive($daemons['live_seconds'], 'process.daemons.live_seconds');
-        $this->maxRuntimeSeconds = self::positive($daemons['max_runtime_seconds'], 'process.daemons.max_runtime_seconds');
-        $this->memoryLimitMb = self::positive($daemons['memory_limit_mb'], 'process.daemons.memory_limit_mb');
-        $this->errorBackoffMinSeconds = self::positive($daemons['error_backoff_min_seconds'], 'process.daemons.error_backoff_min_seconds');
-        $this->errorBackoffMaxSeconds = self::positive($daemons['error_backoff_max_seconds'], 'process.daemons.error_backoff_max_seconds');
+        $this->heartbeatSeconds = self::positive($daemons, 'heartbeat_seconds', 'process.daemons');
+        $this->liveSeconds = self::positive($daemons, 'live_seconds', 'process.daemons');
+        $this->maxRuntimeSeconds = self::positive($daemons, 'max_runtime_seconds', 'process.daemons');
+        $this->memoryLimitMb = self::positive($daemons, 'memory_limit_mb', 'process.daemons');
+        $this->errorBackoffMinSeconds = self::positive($daemons, 'error_backoff_min_seconds', 'process.daemons');
+        $this->errorBackoffMaxSeconds = self::positive($daemons, 'error_backoff_max_seconds', 'process.daemons');
         // Свежий heartbeat обязан пережить минимум два пропущенных интервала, иначе живой daemon мигает Down.
         if ($this->liveSeconds < 2 * $this->heartbeatSeconds) {
             throw new \InvalidArgumentException('Invalid daemon policy: process.daemons.live_seconds');
@@ -75,34 +75,34 @@ final readonly class DaemonPolicy
             throw new \InvalidArgumentException('Invalid daemon policy: process.daemons.error_backoff_max_seconds');
         }
 
-        $relay = $daemons['relay'];
+        $relay = $daemons['relay'] ?? null;
         self::closed($relay, ['batch', 'claim_seconds', 'idle_min_ms', 'idle_max_ms'], 'process.daemons.relay');
-        $this->relayBatch = self::positive($relay['batch'], 'process.daemons.relay.batch');
-        $this->relayClaimSeconds = self::positive($relay['claim_seconds'], 'process.daemons.relay.claim_seconds');
-        $this->relayIdleMinMs = self::positive($relay['idle_min_ms'], 'process.daemons.relay.idle_min_ms');
-        $this->relayIdleMaxMs = self::positive($relay['idle_max_ms'], 'process.daemons.relay.idle_max_ms');
+        $this->relayBatch = self::positive($relay, 'batch', 'process.daemons.relay');
+        $this->relayClaimSeconds = self::positive($relay, 'claim_seconds', 'process.daemons.relay');
+        $this->relayIdleMinMs = self::positive($relay, 'idle_min_ms', 'process.daemons.relay');
+        $this->relayIdleMaxMs = self::positive($relay, 'idle_max_ms', 'process.daemons.relay');
         if ($this->relayIdleMaxMs < $this->relayIdleMinMs) {
             throw new \InvalidArgumentException('Invalid daemon policy: process.daemons.relay.idle_max_ms');
         }
 
-        $reconcile = $daemons['reconcile'];
+        $reconcile = $daemons['reconcile'] ?? null;
         self::closed($reconcile, ['tick_seconds', 'jitter_percent'], 'process.daemons.reconcile');
-        $this->reconcileTickSeconds = self::positive($reconcile['tick_seconds'], 'process.daemons.reconcile.tick_seconds');
-        $this->reconcileJitterPercent = self::jitter($reconcile['jitter_percent'], 'process.daemons.reconcile.jitter_percent');
+        $this->reconcileTickSeconds = self::positive($reconcile, 'tick_seconds', 'process.daemons.reconcile');
+        $this->reconcileJitterPercent = self::jitter($reconcile, 'jitter_percent', 'process.daemons.reconcile');
 
-        $feed = $daemons['feed'];
+        $feed = $daemons['feed'] ?? null;
         self::closed($feed, ['tick_seconds', 'jitter_percent', 'poll_ms', 'wake_batch', 'claim_seconds'], 'process.daemons.feed');
-        $this->feedTickSeconds = self::positive($feed['tick_seconds'], 'process.daemons.feed.tick_seconds');
-        $this->feedJitterPercent = self::jitter($feed['jitter_percent'], 'process.daemons.feed.jitter_percent');
-        $this->feedPollMs = self::positive($feed['poll_ms'], 'process.daemons.feed.poll_ms');
-        $this->feedWakeBatch = self::positive($feed['wake_batch'], 'process.daemons.feed.wake_batch');
-        $this->feedClaimSeconds = self::positive($feed['claim_seconds'], 'process.daemons.feed.claim_seconds');
+        $this->feedTickSeconds = self::positive($feed, 'tick_seconds', 'process.daemons.feed');
+        $this->feedJitterPercent = self::jitter($feed, 'jitter_percent', 'process.daemons.feed');
+        $this->feedPollMs = self::positive($feed, 'poll_ms', 'process.daemons.feed');
+        $this->feedWakeBatch = self::positive($feed, 'wake_batch', 'process.daemons.feed');
+        $this->feedClaimSeconds = self::positive($feed, 'claim_seconds', 'process.daemons.feed');
 
-        $project = $daemons['project'];
+        $project = $daemons['project'] ?? null;
         self::closed($project, ['tick_seconds', 'batch', 'claim_seconds'], 'process.daemons.project');
-        $this->projectTickSeconds = self::positive($project['tick_seconds'], 'process.daemons.project.tick_seconds');
-        $this->projectBatch = self::positive($project['batch'], 'process.daemons.project.batch');
-        $this->projectClaimSeconds = self::positive($project['claim_seconds'], 'process.daemons.project.claim_seconds');
+        $this->projectTickSeconds = self::positive($project, 'tick_seconds', 'process.daemons.project');
+        $this->projectBatch = self::positive($project, 'batch', 'process.daemons.project');
+        $this->projectClaimSeconds = self::positive($project, 'claim_seconds', 'process.daemons.project');
     }
 
     /**
@@ -144,19 +144,28 @@ final readonly class DaemonPolicy
         }
     }
 
-    private static function positive(mixed $value, string $path): int
+    /**
+     * Key presence is guaranteed by closed(); `?? null` keeps the read total and the type check
+     * rejects a missing or non-integer value with the full config path.
+     *
+     * @param  array<string, mixed>  $section
+     */
+    private static function positive(array $section, string $key, string $path): int
     {
+        $value = $section[$key] ?? null;
         if (! is_int($value) || $value < 1) {
-            throw new \InvalidArgumentException('Invalid daemon policy: '.$path);
+            throw new \InvalidArgumentException('Invalid daemon policy: '.$path.'.'.$key);
         }
 
         return $value;
     }
 
-    private static function jitter(mixed $value, string $path): int
+    /** @param  array<string, mixed>  $section */
+    private static function jitter(array $section, string $key, string $path): int
     {
+        $value = $section[$key] ?? null;
         if (! is_int($value) || $value < 0 || $value > 50) {
-            throw new \InvalidArgumentException('Invalid daemon policy: '.$path);
+            throw new \InvalidArgumentException('Invalid daemon policy: '.$path.'.'.$key);
         }
 
         return $value;

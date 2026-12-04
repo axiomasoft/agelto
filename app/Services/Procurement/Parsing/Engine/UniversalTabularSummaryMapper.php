@@ -77,7 +77,7 @@ final class UniversalTabularSummaryMapper implements TabularSummaryMapper
 
                 if ($value !== null && $column->valueRegex !== null) {
                     $matches = [];
-                    if (SafeRegex::match($column->valueRegex, $value, $matches)) {
+                    if (SafeRegex::matchOrMiss($column->valueRegex, $value, $matches)) {
                         $captured = $matches[1] ?? $matches[0] ?? null;
                         $value = is_string($captured) && trim($captured) !== '' ? trim($captured) : null;
                     } else {

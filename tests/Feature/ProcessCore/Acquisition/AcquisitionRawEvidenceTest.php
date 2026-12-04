@@ -15,6 +15,7 @@ use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Models\Procurement\Crawler\RawArtifact;
@@ -119,7 +120,7 @@ test('raw acquisition evidence storage failure is a dependency and cannot confir
         $this->fixture->fetch($this->fixture->listingRequest());
         $this->fail('Missing mandatory raw evidence must not be successful input validation.');
     } catch (DependencyUnavailable $failure) {
-        expect($failure->dependency)->toBe('storage');
+        expect($failure->dependency)->toBe(Dependency::Storage);
     }
     expect($this->wire->receipts())->toHaveCount(1)
         ->and(DB::table('prc_observations')->where('kind', 'adapter_validation')->count())->toBe(0)

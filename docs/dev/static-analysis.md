@@ -182,3 +182,25 @@ grep -oP "count: \K\d+" phpstan-baseline.neon | paste -sd+ | bc                 
 - `plans/archive/2026.07.28-EST-ARCH/plan.md` §5 D53 — граница «снимается / объясняется» для этого item'а.
 - `plans/archive/2026.07.28-EST-ARCH/findings/inherited-debts-2026-07-29.md` §2 — исходный разбор корня
   `property.notFound` и механического рычага.
+
+## Строгие проверки доступа к элементам массива
+
+`phpstan-strict-offsets.neon` подключает `phpstan.neon` и включает
+`reportPossiblyNonexistentGeneralArrayOffset` и `reportPossiblyNonexistentConstantArrayOffset`.
+Глобально флаги дают около 420 замечаний, поэтому они включаются по каталогам: список каталогов
+задан аргументами команды в шаге `PHPStan strict array offsets` job `preflight`.
+
+Сейчас проверяются все каталоги `Process` в `app/` (сервисы, репозитории, DTO, консольные команды,
+задания, действия, модели, перечисления, исключения, Filament). Замечания там сняты без
+`ignoreErrors`:
+
+- конфигурация читается как `$section['key'] ?? null` после проверки закрытого набора ключей,
+  затем значение проверяется по типу; отсутствующий ключ даёт то же исключение с путём конфигурации;
+- стабильные идентификаторы recovery описаны формой `StableIds` (`@phpstan-type` в
+  `RecoveryReconciler`), а не `array<string, ProcessUuid>`;
+- инварианты «ключ обязан существовать» читаются как `$map[$key] ?? throw new \LogicException(...)`;
+- наборы идентификаторов в репозиториях описаны формой `array{...}` в PHPDoc параметра, а не
+  `array<string, ...>`: вызывающий код обязан передать все ключи.
+
+Чтобы включить следующий каталог, исправьте его замечания (`phpstan analyse -c
+phpstan-strict-offsets.neon <каталог>`) и добавьте путь в шаг CI.

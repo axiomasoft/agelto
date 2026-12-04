@@ -6,6 +6,13 @@ plans
 tasks
 .ai/
 .claude/
+.cursor/
+.codex/
+.agents/
+AGENTS.md
+CLAUDE.md
+.mcp.json
+skills-lock.json
 vendor/
 node_modules/
 .pnpm-store/

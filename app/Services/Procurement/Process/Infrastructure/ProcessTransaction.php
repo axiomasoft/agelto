@@ -17,8 +17,6 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class ProcessTransaction
 {
-    private const array RETRYABLE = ['40P01', '40001', '55P03'];
-
     /**
      * @template T
      *
@@ -40,8 +38,7 @@ final readonly class ProcessTransaction
                     return $operation();
                 }, attempts: 1);
             } catch (QueryException $exception) {
-                $sqlState = $exception->errorInfo[0] ?? null;
-                if ($nested || $attempt >= $maxAttempts || ! is_string($sqlState) || ! in_array($sqlState, self::RETRYABLE, true)) {
+                if ($nested || $attempt >= $maxAttempts || ! DatabaseFailureClassifier::isContention($exception)) {
                     throw $exception;
                 }
                 usleep(random_int(20_000, 200_000));

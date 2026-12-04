@@ -9,6 +9,7 @@ use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -95,7 +96,7 @@ final readonly class PrepareWorkspace
                     }
                     $this->gc->cleanup($reservation);
                 } catch (\Throwable $cleanupFailure) {
-                    ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
                 }
             }
 

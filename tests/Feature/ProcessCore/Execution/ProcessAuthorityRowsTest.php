@@ -213,3 +213,25 @@ test('handler registration материализует healthy row, повтор 
         ->and($sync->registerHandler(StageCode::Extraction, 'fixture-extraction/1')->eligibility)->toBe(HandlerEligibility::Healthy)
         ->and(DB::table('prc_process_handler_holds')->count())->toBe(3);
 });
+
+test('соседние числовые ключи захватываются в байтовом порядке', function (): void {
+    $repository = app(ControlRepository::class);
+    DB::enableQueryLog();
+    try {
+        DB::transaction(fn () => $repository->ensureScopes([
+            new ScopeDefinition(ScopeKind::System, 'system', null),
+            new ScopeDefinition(ScopeKind::Cohort, '1', 'system'),
+            new ScopeDefinition(ScopeKind::Cohort, '01', 'system'),
+        ]));
+        $inserted = [];
+        foreach (DB::getQueryLog() as $query) {
+            if (str_starts_with($query['query'], 'INSERT INTO prc_control_scopes')) {
+                $inserted[] = $query['bindings'][2];
+            }
+        }
+        expect($inserted)->toBe(['system', '01', '1']);
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+});

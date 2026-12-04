@@ -8,7 +8,7 @@ use App\Attributes\Ai\Description;
 use Spatie\LaravelData\Data;
 
 /**
- * Ответ LLM на шаге extract_totals (docs/specs/v2/08-estimate-extraction.md §3.3). Тот же
+ * Ответ LLM на шаге extract_totals (docs/dev/ai/estimate-extraction.md). Тот же
  * контракт footer, что в PassportResponse.totals — вызывается отдельно, когда паспорт
  * запрашивался без полного документа и не мог увидеть концевик, либо когда паспорт-вызов
  * намеренно экономит токены и не возвращает footer вовсе.

@@ -22,7 +22,7 @@ use Illuminate\Support\Collection;
 /**
  * Обратный маппер `prc_estimate_*` (нормализованное хранилище) → DTO-контракт
  * (`PassportResponse` + `rows: EstimateRow[]`) — та же форма, что `analysis.result.estimates[]`
- * и `<name>.gold.json` (docs/specs/v2/08-estimate-extraction.md §8.2). Единственный потребитель —
+ * и `<name>.gold.json` (docs/dev/ai/estimate-extraction.md). Единственный потребитель —
  * `GoldExampleRecorder`: без этого маппера gold-снапшот собрать нечем ( делал только DTO→таблицы). Собирает данные из НОРМАЛИЗОВАННЫХ таблиц, НЕ из
  * `Estimate.raw_result`/`raw_result_ref` — датасет учит целевому
  * контракту, а не сырому выводу модели.

@@ -10,8 +10,8 @@ use App\Enums\Procurement\Estimate\EstimateType;
 use Spatie\LaravelData\Data;
 
 /**
- * Паспорт сметы — прямое соответствие jsonb-колонке prc_estimates.passport (docs/specs/v2/
- * 08-estimate-extraction.md §1.1/§1.3). Не участвует в фильтрах напрямую — поэтому храним объектом,
+ * Паспорт сметы — прямое соответствие jsonb-колонке prc_estimates.passport (docs/dev/ai/
+ * estimate-extraction.md). Не участвует в фильтрах напрямую — поэтому храним объектом,
  * а не отдельными колонками.
  */
 final class EstimatePassport extends Data

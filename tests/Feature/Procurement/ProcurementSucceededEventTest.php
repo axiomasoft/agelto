@@ -23,7 +23,10 @@ use Tests\Support\Procurement\SnapshotFactory;
 
 function succeededEventRegistry(string $stage, ProcurementStatus $status): Registry
 {
-    $platform = Platform::factory()->create(['code' => 'eis', 'uuid' => (string) Str::uuid7()]);
+    $platform = Platform::query()->firstOrCreate(
+        ['code' => 'eis'],
+        ['uuid' => (string) Str::uuid7(), 'name' => 'Единая информационная система', 'base_url' => 'https://zakupki.gov.ru', 'is_active' => true, 'is_public' => true],
+    );
     $registry = Registry::factory()->for($platform)->create(['uuid' => (string) Str::uuid7()]);
 
     StatusMapping::factory()->create([
@@ -48,6 +51,19 @@ function successfulAwardData(Organization $winner): SupplierResultsData
         ),
     );
 }
+
+test('сценарий успешной закупки использует существующую площадку без изменения её реквизитов', function (): void {
+    $platform = Platform::query()->firstOrCreate(
+        ['code' => 'eis'],
+        ['name' => 'Существующая площадка', 'base_url' => 'https://zakupki.gov.ru', 'is_active' => true, 'is_public' => true],
+    );
+    $originalName = $platform->name;
+    $registry = succeededEventRegistry('Завершена', ProcurementStatus::Completed);
+
+    expect($registry->platform_id)->toBe($platform->id)
+        ->and($platform->fresh()->name)->toBe($originalName)
+        ->and(Platform::query()->where('code', 'eis')->count())->toBe(1);
+});
 
 test('переход в completed рождает событие успешной закупки', function () {
     Event::fake();

@@ -13,7 +13,7 @@ use Spatie\LaravelData\Data;
  * ЧЕТЫРЕ (`Value_OZ`/`Value_EM`/`Value_ZM`/`Value_MT`). Ридер несёт атрибуты
  * источника ИМЕНАМИ ИСТОЧНИКА как есть; раскладку по `RowModifier` (`value_oz → $value_labor`,
  * `value_em → $value_machines`, `value_zm → $value_machinists_wage`, `value_mt → $value_materials`,
- * `level → $level`) делает маппер (research/16-gsfx-reader-reopen.md §2).
+ * `level → $level`) делает маппер.
  */
 final class GsfxCoefficient extends Data
 {

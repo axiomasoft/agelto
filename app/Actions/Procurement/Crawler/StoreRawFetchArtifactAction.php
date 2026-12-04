@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Procurement\Crawler;
 
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Models\Procurement\Crawler\RawArtifact;
 use App\Services\Procurement\Process\Diagnostics\RawArtifactRetention;
@@ -31,7 +32,7 @@ final readonly class StoreRawFetchArtifactAction
             try {
                 return $this->write($disk, $path, $contents, $contentHash);
             } catch (FilesystemException $failure) {
-                throw new DependencyUnavailable('raw_artifact_storage', $failure);
+                throw new DependencyUnavailable(Dependency::RawArtifactStorage, $failure);
             }
         });
     }
@@ -47,7 +48,7 @@ final readonly class StoreRawFetchArtifactAction
         }
 
         if ($storage->put($path, $contents) !== true) {
-            throw new DependencyUnavailable('raw_artifact_storage');
+            throw new DependencyUnavailable(Dependency::RawArtifactStorage);
         }
 
         $this->verifyStoredContents(storage: $storage, path: $path, contentHash: $contentHash);
@@ -81,13 +82,13 @@ final readonly class StoreRawFetchArtifactAction
     private function verifyStoredContents(FilesystemAdapter $storage, string $path, string $contentHash): void
     {
         if (! $storage->exists($path)) {
-            throw new DependencyUnavailable('raw_artifact_storage');
+            throw new DependencyUnavailable(Dependency::RawArtifactStorage);
         }
 
         $contents = $storage->get($path);
 
         if (! is_string($contents) || hash('sha256', $contents) !== $contentHash) {
-            throw new DependencyUnavailable('raw_artifact_storage');
+            throw new DependencyUnavailable(Dependency::RawArtifactStorage);
         }
     }
 }

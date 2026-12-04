@@ -26,7 +26,7 @@ test('два PostgreSQL worker с одинаковым снимком созда
                 ProcurementEventType::StatusChanged->value,
             ]);
     } finally {
-        concurrentIngestCleanup(registryId: $fixture['registry_id']);
+        concurrentIngestCleanup(registryId: $fixture['registry_id'], platformCreated: $fixture['platform_created']);
     }
 });
 
@@ -54,7 +54,7 @@ test('два PostgreSQL worker с разными снимками создают
                 ProcurementEventType::PriceChanged->value,
             ]);
     } finally {
-        concurrentIngestCleanup(registryId: $fixture['registry_id']);
+        concurrentIngestCleanup(registryId: $fixture['registry_id'], platformCreated: $fixture['platform_created']);
     }
 });
 
@@ -99,24 +99,28 @@ test('logical head следует номеру ревизии при обрат�
     } finally {
         concurrentIngestRemoveSignal(path: $lockReadyPath);
         concurrentIngestRemoveSignal(path: $waitingPidPath);
-        concurrentIngestCleanup(registryId: $fixture['registry_id']);
+        concurrentIngestCleanup(registryId: $fixture['registry_id'], platformCreated: $fixture['platform_created']);
     }
 });
 
 /**
- * @return array{registry_id: int}
+ * @return array{registry_id: int, platform_created: bool}
  */
 function concurrentIngestFixture(): array
 {
     return ConcurrentTransactions::execute(<<<'PHP'
-$registry = \App\Models\Procurement\Platform\Registry::factory()->eis()->create();
+$platform = \App\Models\Procurement\Platform\Platform::query()->firstOrCreate(
+    ['code' => 'eis'],
+    ['name' => 'Единая информационная система', 'base_url' => 'https://zakupki.gov.ru', 'is_active' => true, 'is_public' => true],
+);
+$registry = \App\Models\Procurement\Platform\Registry::factory()->for($platform)->create();
 \App\Models\Procurement\Platform\StatusMapping::factory()->create([
     'registry_id' => $registry->id,
     'source_stage' => 'Подача заявок',
     'canonical_status' => 'bidding',
 ]);
 
-return ['registry_id' => $registry->id];
+return ['registry_id' => $registry->id, 'platform_created' => $platform->wasRecentlyCreated];
 PHP);
 }
 
@@ -333,8 +337,9 @@ function concurrentIngestRemoveSignal(string $path): void
     }
 }
 
-function concurrentIngestCleanup(int $registryId): void
+function concurrentIngestCleanup(int $registryId, bool $platformCreated): void
 {
+    $deletePlatform = $platformCreated ? 'true' : 'false';
     ConcurrentTransactions::execute(<<<PHP
 \$platformId = \App\Models\Procurement\Platform\Registry::query()
     ->whereKey({$registryId})
@@ -349,7 +354,9 @@ foreach (\$procurements as \$procurement) {
 
 \App\Models\Procurement\Platform\StatusMapping::query()->where('registry_id', {$registryId})->delete();
 \App\Models\Procurement\Platform\Registry::query()->whereKey({$registryId})->delete();
-\App\Models\Procurement\Platform\Platform::query()->whereKey(\$platformId)->delete();
+if ({$deletePlatform}) {
+    \App\Models\Procurement\Platform\Platform::query()->whereKey(\$platformId)->delete();
+}
 
 return ['cleaned' => true];
 PHP);

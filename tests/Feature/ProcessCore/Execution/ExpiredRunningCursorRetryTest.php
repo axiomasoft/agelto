@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use Illuminate\Support\Facades\DB;
@@ -48,7 +49,7 @@ test('сбой inspect у самой старой expired running не ждёт 
     $resolver = FixtureProviderRecoveryResolver::install();
     $resolver->afterInspect = static function (WorkId $workId) use ($oldestId, &$oldestInspections): void {
         if ($workId->value->value === $oldestId && ++$oldestInspections === 1) {
-            throw new DependencyUnavailable('storage');
+            throw new DependencyUnavailable(Dependency::Storage);
         }
     };
     $reconciler = app(RecoveryReconciler::class);

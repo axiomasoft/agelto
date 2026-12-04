@@ -25,7 +25,7 @@ final readonly class GoldValidator
     public function validate(array $gold): array
     {
         if (! is_array($gold['estimates'] ?? null)) {
-            return ['ожидается объект вида {"estimates": [...]} (docs/specs/v2/08-estimate-extraction.md §8.2)'];
+            return ['ожидается объект вида {"estimates": [...]} (docs/dev/ai/estimate-extraction.md)'];
         }
 
         $errors = [];

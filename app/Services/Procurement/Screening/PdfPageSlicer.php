@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
- * Резка первых N страниц PDF через `qpdf` CLI (`docs/specs/v2/08-estimate-extraction.md`
+ * Резка первых N страниц PDF через `qpdf` CLI (`docs/dev/ai/estimate-extraction.md`
  * §4в) — НЕ `setasign/fpdi`: бесплатная версия не читает PDF ≥1.5 с compressed cross-reference/
  * object streams (массовый формат вывода Гранд-Сметы/принтеров ЕИС/MS Office), `qpdf` их
  * нативно поддерживает. Документ с числом страниц ≤ N возвращается КАК ЕСТЬ, без реза

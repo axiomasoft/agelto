@@ -58,51 +58,8 @@ function coreClassesOfContract(): array
 test('периметр ядра собран правилом вычитания §6.2, не перечнем руками', function (): void {
     $classes = coreClassesOfContract();
 
-    // 108 = 107 + `App\Services\Procurement\Contracts\ListingSchemaAware` (preflight заголовка
-    // листинга): объявляет обязательные колонки маппера, о типе документа не знает.
-    // 107 = 105 + два provider-agnostic resource/lifecycle контракта:
-    // `App\Support\Files\PipelineTemporaryFile` (единый managed temporary workspace) и
-    // `App\Services\Procurement\Contracts\DeadlineAwareSourceMethod` (transport deadline seam).
-    // 105 = 103 + два provider-agnostic document lifecycle job:
-    // `DownloadDocumentJob` и `RevalidateDocumentJob`; оба работают с общим Document contract
-    // и не импортируют поверхность конкретного типа документа.
-    // Историческая detail job входила в счётчик 103; передаёт исполнение Process,
-    // а документные обязательства создаются в fenced publication без inline dispatch.
-    // 102 = 98 + четыре файла ядра: `App\Enums\Llm\FinishReason` (терминальный исход LLM),
-    // `App\Jobs\Procurement\Crawler\CrawlRunJob` (очередной прогон),
-    // `App\Services\Procurement\Proxy\OutboundProxy` (транспортный прокси) и
-    // `App\Services\Procurement\Contracts\ContractAttributeReader` (чтение атрибутов контракта).
-    // 98 = 97 + один новый файл ядра: `App\Services\Llm\Schema\DataTypeGraph` —
-    // единственный владелец правила обхода графа типов, общий с JSON-схемой; правило обходит
-    // Data-классы и enum'ы рефлексией и о типе документа не знает (сметные словари объявляет сам
-    // тип, `App\Services\Procurement\Analyzers\Estimate\Core\EstimateStepDictionaries`).
-    // 97 = 95 + два файла ядра: `App\Services\Llm\LlmPayloadReader` (чтение
-    // сохранённого payload'а) и `App\Dto\Llm\Reporting\StoredPayload` (DTO трёх штатных состояний)
-    // — домен транспорта `Llm` кросс-документен по контракту, витрина финального промта
-    // читает вызовы ОБОИХ шагов, типовой специфики в этих файлах нет.
-    // Счётчик — канарейка периметра: растёт при КАЖДОМ новом файле ядра.
-    // 109 = 108 + platform-neutral DetailParser contract.
-    // 110 = 109 + CooperativeListingSourceMethod (60d6162c): cooperative
-    // listing progress — нейтральный transport contract, не тип документа.
-    // 111 = 110 + ExecuteWorkJob: общая доставка work envelope без знания типа документа.
-    // 113 = 111 + generic Llm endpoint declaration and configured provider reader.
-    // 114 = 113 + generic DiagnosticSourceMethod full-validation capability.
-    // removes two acquisition jobs and their obsolete cooperative contract.
-    // removes three ordinary document delivery jobs; Process owns their stages.
-    // Canonical bytea hashing adds the type-neutral Sha256Cast at the Eloquent boundary.
-    // adds ten provider-neutral schema/task validation and staged extraction contract classes.
-    // adds twelve provider-neutral financial/receipt and consumer coordination classes.
-    // adds twelve provider-neutral wire, send capability and joint owner classes.
-    // adds five provider-neutral asset lifecycle/policy components and Gemini codecs.
-    // 164 = 165 - two provider stubs + CatalogOnlyProvider.
-    // 165 = 164 + type-neutral UntrustedDocumentSanitizer at the extraction boundary.
-    // 166 = 165 + BillingExportCsvReader extracted from BillingReconciler.
-    // 145 = 166 - 21 App\Services\Llm\Dto\* moved to App\Dto\Llm\*.
-    // 144 = 145 - JointProviderSendRejected moved to App\Exceptions\Procurement\Ai\*.
-    // 151 = 144 + AuthHeaderScheme, ProviderWireCodec, ProviderCodecs, OpenAiStrictSchemaCompiler, OpenAiChatCompletionsClient, OpenAiReceiptPolicy, GeminiWireCodec.
-    // Two candidate/primary commands and the normalized estimate writer.
-    // AgentHub adds catalog, async network and extraction carriers.
-    // 169 = 167 + AnalysisTargetSelector and DefaultEnvTargetSelector for document-type-neutral target selection.
+    // Счётчик — канарейка периметра ядра: любой добавленный или удалённый файл ядра
+    // меняет число и требует осознанно обновить его здесь вместе с причиной в коммите.
     expect($classes)->toHaveCount(169)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\DiagnosticSourceMethod')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')

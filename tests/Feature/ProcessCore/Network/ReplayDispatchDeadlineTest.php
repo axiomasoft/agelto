@@ -129,10 +129,11 @@ test('подменённый proxy endpoint при том же revision не п�
 });
 
 test('cancellation запрещает первый send и останавливает actual stalled socket без retry', function (bool $during): void {
-    $prepared = $this->physicalPrepared($during ? '/stall' : '/ok', timeouts: new RequestTimeoutPolicy(500, 1000, 1500, 0));
+    $prepared = $this->physicalPrepared($during ? '/late' : '/ok', timeouts: new RequestTimeoutPolicy(500, 1000, 1500, 0));
     $cap = $this->physicalCapability($prepared);
-    $start = hrtime(true);
-    $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer, cancelled: static fn () => ! $during || hrtime(true) - $start > 100_000_000);
+    $socket = $this->socket;
+    // Cancel only after the fixture records the complete request, not after an arbitrary delay.
+    $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer, cancelled: static fn () => ! $during || $socket->events('origin') !== []);
     expect($transport->sendOnce($cap)->failure)->toBe(TransportFailure::Cancelled)->and($cap->isConsumed())->toBeTrue();
     if ($during) {
         expect($this->socket->events('origin'))->toHaveCount(1);

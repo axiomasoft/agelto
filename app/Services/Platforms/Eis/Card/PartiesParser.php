@@ -19,7 +19,7 @@ use Symfony\Component\DomCrawler\Crawler;
 
 /**
  * Разбор организаций и их ролей на вкладке `common-info` карточки закупки ЕИС
- * (`research/eis-card-recon.md` §3) в список {@see PartyData}. Только HTML → DTO, без
+ * в список {@see PartyData}. Только HTML → DTO, без
  * записи в БД (это `OrganizationPartiesProcessor`) и без entity resolution (это
  * `OrganizationResolver`) — здесь организация ровно как упомянута в источнике.
  */

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Enums\Procurement\Estimate;
 
 /**
- * Тип сметного документа (поле type в EstimatePassport, docs/specs/v2/08-estimate-extraction.md §3.5).
+ * Тип сметного документа (поле type в EstimatePassport, docs/dev/ai/estimate-extraction.md).
  * - LocalEstimate: Смета (ЛСР) — «Локальный сметный расчёт», «Локальная смета».
  * - Act: Акт (КС-2) — «Акт о приемке выполненных работ», «Форма № КС-2».
  * - ResourceCalculation: Ресурсная ведомость — «Ведомость ресурсов», «Расчет ресурсов».

@@ -20,7 +20,7 @@ use Spatie\LaravelData\Data;
  *   не несут дочернего `<Resources>`.
  * - work_type_id: ссылка позиции на вид работ (`Position@Vr2001`), значение КАК ЕСТЬ — резолвится
  *   в `GsfxWorkType::$id` 110 из 110 на эталоне (findings §7); резолв в дерево `EstimateWorkType` —
- *   работа маппера (`research/16-gsfx-reader-reopen.md` §1).
+ *   работа маппера.
  * - price_base: базовая цена позиции (`PriceBase/@Value`, при отсутствии — `@MT`, затем `@PZ`).
  * - price_curr: текущая цена позиции (`PriceCurr/@Value`, при отсутствии — `@MT`).
  * - indices: коды индексов пересчёта, СОБРАННЫЕ из `index_code` дочерних ресурсов (уникальные,
@@ -29,7 +29,7 @@ use Spatie\LaravelData\Data;
  *   того, есть ли у позиции собственные ресурсы (позиция без `<Resources>` несёт `IndexCode` сама,
  *   позиция с `<Resources>` — на каждом ресурсе отдельно).
  * - coefficients: коэффициенты ПОЗИЦИИ из `Position/Koefficients/K` — связь с позицией выражена
- *   ВЛОЖЕННОСТЬЮ (`research/16-gsfx-reader-reopen.md` §2), додумывать её не нужно. Документные
+ *   ВЛОЖЕННОСТЬЮ, додумывать её не нужно. Документные
  *   `Document/Koefficients/K` — ОТДЕЛЬНЫЙ список без ссылки на конкретную позицию (`Options="InPos …"`
  *   — флаг применимости, не ID) — уходят в `GsfxDocument::$coefficients`, по позициям не раскладываются.
  * - resources: ресурсы позиции. Трудозатраты — это записи `resources` с

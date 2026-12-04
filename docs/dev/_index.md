@@ -14,9 +14,11 @@ status: living
 
 1. [Требования и локальный запуск](getting-started.md) — Docker, Make, `.env` и первый здоровый запуск.
 2. [Обзор архитектуры в схемах](architecture-overview.md) и [архитектура](architecture.md) — компоненты, конвейер, отказы, CI, домены и границы слоёв.
-3. Выберите рабочий поток: [краулинг](crawling-pipeline.md), [документы](document-pipeline.md) или
+3. [Процессы в схемах](processes.md) и [надёжность](reliability.md) — стадии, жизненный цикл
+   работы, фоновые службы, правила разбора, асинхронные задачи и реакция на отказы.
+4. Выберите рабочий поток: [краулинг](crawling-pipeline.md), [документы](document-pipeline.md) или
    [нейросети и маршруты моделей](llm-providers.md).
-4. Перед изменением запускайте нужные проверки из [тестирования](process/testing.md) и
+5. Перед изменением запускайте нужные проверки из [тестирования](process/testing.md) и
    [шпаргалки команд](commands.md).
 
 ## Карта инженерных тем
@@ -24,9 +26,11 @@ status: living
 | Вопрос | Каноническая глава |
 |---|---|
 | Как устроена система и данные | [Архитектура](architecture.md), [база данных](database.md), [жизненный цикл сущностей](entity-lifecycle-map.md) |
-| Как работает сбор и обработка | [Краулинг](crawling-pipeline.md), [документы](document-pipeline.md) |
+| Как работает сбор и обработка | [Процессы в схемах](processes.md), [краулинг](crawling-pipeline.md), [документы](document-pipeline.md) |
+| Что происходит при сбоях | [Надёжность и обработка отказов](reliability.md), [runbooks](runbooks/_index.md) |
+| Где что настраивается | [Конфигурация](configuration.md) |
 | Как работают нейросети | [LLM-провайдеры](llm-providers.md), [извлечение смет](ai/estimate-extraction.md), [промты](ai/prompts.md) |
-| Как запустить и проверить код | [Локальный запуск](getting-started.md), [команды](commands.md), [тестирование](process/testing.md) |
+| Как запустить и проверить код | [Локальный запуск](getting-started.md), [команды](commands.md), [тестирование](process/testing.md), [CI](ci.md) |
 | Как готовится production-артефакт | [Docker production](docker/production.md), [модель релизов](process/deploy.md), [руководство оператора](../operators/production/deployment.md) |
 
 ## Основа и интерфейсы
@@ -50,8 +54,10 @@ status: living
 - [Документы](document-pipeline.md)
 - [LLM-провайдеры](llm-providers.md)
 - [Контракт извлечения смет](ai/estimate-extraction.md)
-- [Открытые технические вопросы](open-follow-ups.md)
-- [Аудит репозитория: надёжность, тесты и AI-контекст](repository-audit.md)
+- [Процессы в схемах](processes.md)
+- [Надёжность и обработка отказов](reliability.md)
+- [Конфигурация](configuration.md)
+- [CI](ci.md)
 
 ## AI и контекст агента
 
@@ -68,7 +74,6 @@ status: living
 - [AI-контекст](ai-context/index.md)
 - [Сценарии AI-агента](ai-context/scenarios.md)
 - [Агенты и workflow](ai-context/subagents-and-workflows.md)
-- [Сгенерированный справочник ролей и workflow](subagents-and-workflows.md)
 - [Docker: обзор](docker/index.md)
 - [Docker: development](docker/development.md)
 - [Docker: production](docker/production.md)

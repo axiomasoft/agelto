@@ -12,7 +12,7 @@ use Spatie\LaravelData\Data;
 
 /**
  * Ресурс позиции сметы (материал/машина/труд/накладные — перенос v1 EstimateItemResource,
- * docs/specs/v2/08-estimate-extraction.md §1.4/§3.2). Маппится 1:1 в prc_estimate_resources
+ * docs/dev/ai/estimate-extraction.md). Маппится 1:1 в prc_estimate_resources
  * (FK item_id).
  */
 final class RowResource extends Data
