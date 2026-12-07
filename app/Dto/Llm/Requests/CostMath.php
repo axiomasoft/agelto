@@ -176,9 +176,16 @@ final class CostMath
         $longOutMult = $mayExceedLong ? $p->longContextOutputMultiplier : '1.0';
         $effectiveTier = self::exactMul($p->tierMultiplier, $p->regionalMultiplier);
 
+        if ($ttl === '30m' && $p->cacheWrite30mPerMillion === null) {
+            throw new \InvalidArgumentException("PricingSnapshot requires explicit cache_write_30m_per_million rate for plannedCacheTtl='30m'.");
+        }
+        if ($ttl === '12h' && $p->cacheWrite12hPerMillion === null) {
+            throw new \InvalidArgumentException("PricingSnapshot requires explicit cache_write_12h_per_million rate for plannedCacheTtl='12h'.");
+        }
+
         $worstInputRate = match ($ttl) {
-            '12h' => max($p->inputPerMillion, $p->cacheWrite12hPerMillion ?? $p->inputPerMillion, $p->cacheWrite30mPerMillion ?? $p->inputPerMillion),
-            '30m' => max($p->inputPerMillion, $p->cacheWrite30mPerMillion ?? $p->inputPerMillion),
+            '12h' => max($p->inputPerMillion, $p->cacheWrite12hPerMillion ?? 0, $p->cacheWrite30mPerMillion ?? 0),
+            '30m' => max($p->inputPerMillion, $p->cacheWrite30mPerMillion ?? 0),
             default => $p->inputPerMillion,
         };
         if ($p->cachedInputPerMillion !== null) {

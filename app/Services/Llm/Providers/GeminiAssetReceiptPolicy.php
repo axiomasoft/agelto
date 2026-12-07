@@ -409,10 +409,11 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
         );
     }
 
-    private static function nonbillable(ReceiptOutcome $outcome, int $status, ?int $retryAfterSeconds = null): ReceiptAssessment
+    private static function nonbillable(ReceiptOutcome $outcome, int $status, ?int $retryAfterSeconds = null, ?string $resolvedModelVersion = null): ReceiptAssessment
     {
         return new ReceiptAssessment(outcome: $outcome, cost: '0', policyEvidence: "gemini-assets/2:http_{$status}_{$outcome->value}",
             usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
+            resolvedModelVersion: $resolvedModelVersion,
             retryAfterSeconds: $retryAfterSeconds);
     }
 
@@ -430,11 +431,17 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
         if ($status < 400 || $status >= 500 || ! is_array($error) || ($error['code'] ?? null) !== $status) {
             return null;
         }
+        $model = self::provenance($value['modelVersion'] ?? $value['model'] ?? null);
         if ($purpose === OperationPurpose::Generate && array_key_exists('usageMetadata', $value)) {
             $usage = self::generationUsage($value['usageMetadata']);
 
-            return $usage === null ? null : new ReceiptAssessment(outcome: ReceiptOutcome::BilledError, cost: null,
-                policyEvidence: "gemini-assets/2:http_{$status}_reported_usage", usage: $usage);
+            return $usage === null ? null : new ReceiptAssessment(
+                outcome: ReceiptOutcome::BilledError,
+                cost: null,
+                policyEvidence: "gemini-assets/2:http_{$status}_reported_usage",
+                usage: $usage,
+                resolvedModelVersion: $model,
+            );
         }
         $message = $error['message'] ?? null;
         if ($status === 404 && $purpose === OperationPurpose::Generate && is_string($message)
@@ -452,7 +459,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
             } catch (\Throwable) {
             }
 
-            return self::nonbillable(ReceiptOutcome::BilledError, $status);
+            return self::nonbillable(ReceiptOutcome::BilledError, $status, resolvedModelVersion: $model);
         }
 
         return null;

@@ -249,6 +249,10 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
             return $this->assessFileAssetResponse($purpose, $value, $unknown);
         }
 
+        if ($purpose === OperationPurpose::InputTokenCount) {
+            return $this->assessInputTokenCountResponse($value, $unknown);
+        }
+
         if ($this->isResponsesApiEnvelope($value)) {
             return $this->assessResponsesApiEnvelope($value, $unknown);
         }
@@ -327,6 +331,26 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
             outcome: ReceiptOutcome::Success,
             cost: '0',
             policyEvidence: 'openai/2:file_asset_metadata',
+            usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
+        );
+    }
+
+    /** @param array<array-key, mixed> $value */
+    private function assessInputTokenCountResponse(array $value, ReceiptAssessment $unknown): ReceiptAssessment
+    {
+        $object = $value['object'] ?? null;
+        $inputTokens = $value['input_tokens'] ?? null;
+        if (($object !== null && $object !== 'response.input_tokens')
+            || ! is_int($inputTokens)
+            || $inputTokens < 0
+            || $inputTokens > 1_000_000_000) {
+            return $unknown;
+        }
+
+        return new ReceiptAssessment(
+            outcome: ReceiptOutcome::Success,
+            cost: '0',
+            policyEvidence: 'openai/2:input_token_count',
             usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
         );
     }

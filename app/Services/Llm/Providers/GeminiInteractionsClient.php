@@ -297,8 +297,8 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
         }
 
         $apiSurface = $context->options['api_surface'] ?? null;
-        if ($apiSurface !== null && $apiSurface !== 'interactions') {
-            throw new \InvalidArgumentException('Unsupported pinned Gemini Interactions api_surface.');
+        if ($apiSurface !== 'interactions') {
+            throw new \InvalidArgumentException('Gemini Interactions API requires explicit context.options.api_surface="interactions".');
         }
 
         LlmModel::assertAllowedModelKey($context->model);

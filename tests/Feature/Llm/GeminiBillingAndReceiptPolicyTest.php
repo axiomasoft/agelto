@@ -2,27 +2,48 @@
 
 declare(strict_types=1);
 
+use App\Dto\Llm\Cache\FileAssetKey;
+use App\Dto\Llm\Cache\ProviderCapabilities;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
+use App\Dto\Llm\Requests\PromptSnapshot;
 use App\Dto\Llm\Requests\RequestIdentity;
+use App\Dto\Llm\Schema\CanonicalSchema;
+use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
+use App\Dto\Procurement\Ai\Screening\ScreeningResult;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\Provider;
+use App\Repositories\Llm\Cache\AssetRepository;
 use App\Repositories\Llm\LlmCallReadRepository;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
+use App\Services\Llm\Execution\ProviderGenerationInput;
 use App\Services\Llm\Execution\ProviderOperationPlan;
+use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Execution\ReceiptPolicies;
 use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Llm\Execution\RequestLedger;
 use App\Services\Llm\LlmSpendReporter;
 use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
 use App\Services\Llm\Providers\OpenAiReceiptPolicy;
+use App\Services\Llm\Schema\JsonSchemaGenerator;
+use App\Services\Llm\Schema\ProviderSchemaCompiler;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
+use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
+use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
+use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
+use App\Services\Procurement\Process\Execution\StageRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\FinancialFixtures;
+use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\ProviderSendFixtures;
+use Tests\Support\ProcessCore\StructuredChainFixtures;
 
 pest()->group('provider-financial-ledger');
 
@@ -59,8 +80,8 @@ test('Gemini списывает использованные токены по �
         ->and(DB::table('llm_budget_periods')->soleValue('spent'))->toBe($cost)
         ->and(DB::table('llm_budget_periods')->soleValue('reserved'))->toBe('0.00000000');
 })->with([
-    'отдельный тариф размышлений' => [false, '0.00117000', 1170],
-    'размышления по тарифу вывода' => [true, '0.00116000', 1160],
+    'отдельный тариф размышлений' => [false, '0.00117100', 1171],
+    'размышления по тарифу вывода' => [true, '0.00116100', 1161],
 ]);
 
 test('доказанный бесплатный ответ освобождает резерв и допускает следующий вызов', function (OperationPurpose $purpose, int $status, string $body, ReceiptOutcome $outcome): void {
@@ -318,4 +339,197 @@ test('RequestRepository и ReceiptStore сохраняют Retry-After на 429 
     $argonReceipt = $ledger->capture($requests->get($gemMismatchOp->physicalCallId), 200, $argonBody);
     expect($argonReceipt->assessment->outcome)->toBe(ReceiptOutcome::Unknown)
         ->and($requests->get($gemMismatchOp->physicalCallId)->requestState)->toBe('unknown');
+});
+
+test('HTTP 400 BilledError с gemini-4-argon отклоняется при settlement, а InputTokenCount закрывается как $0 Success', function (): void {
+    Provider::factory()->create(['code' => 'gemini', 'is_active' => true]);
+    Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
+    app(ReceiptPolicies::class)->register('gemini', new GeminiAssetReceiptPolicy);
+    app(ReceiptPolicies::class)->register('openai', new OpenAiReceiptPolicy);
+
+    $requests = app(RequestRepository::class);
+    $ledger = app(RequestLedger::class);
+
+    // 1. HTTP 400 BilledError reporting banned gemini-4-argon with usageMetadata MUST reject settlement
+    $gemContext = new PinnedLlmContext('gemini', 'fixture-account', 'v1', 'gemini-4-hydrogen', 'catalog/2', ['max_output_tokens' => 4096], ['level' => 'medium']);
+    $gemPricing = new PricingSnapshot('USD', 'catalog/2', OperationPurpose::Generate, 1000, 4096, 1000, false, 1_500_000, 7_500_000, 7_500_000, 0, 0, 0, 0, 'fixture', '2027-12-31T23:59:59Z');
+    $gemPlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('c', 64), str_repeat('d', 64), OperationPurpose::Generate, 0, LedgerFixtures::uuid()->value),
+        $gemContext,
+        $gemPricing,
+        'corr-400-argon',
+    );
+    $gemOp = DB::transaction(fn () => $requests->authorize($gemPlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($gemOp))->toBeTrue();
+
+    $argon400Body = json_encode([
+        'modelVersion' => 'gemini-4-argon',
+        'error' => ['code' => 400, 'status' => 'INVALID_ARGUMENT', 'message' => 'Invalid'],
+        'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 0],
+    ], JSON_THROW_ON_ERROR);
+    expect(fn () => $ledger->capture($requests->get($gemOp->physicalCallId), 400, $argon400Body))
+        ->toThrow(OperationDenied::class, 'reported_model_mismatch');
+
+    // 2. OperationPurpose::InputTokenCount receipt settles cleanly as Success $0 (never Unknown)
+    $oaiContext = new PinnedLlmContext('openai', 'fixture-account', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $oaiPricing = new PricingSnapshot('USD', 'catalog/2', OperationPurpose::InputTokenCount, 1000, 4096, 1000, true, 1_000_000, 5_000_000, 5_000_000, 0, 0, 0, 0, 'fixture', '2027-12-31T23:59:59Z');
+    $countPlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('e', 64), str_repeat('f', 64), OperationPurpose::InputTokenCount, 0, LedgerFixtures::uuid()->value),
+        $oaiContext,
+        $oaiPricing,
+        'corr-input-tokens',
+    );
+    $countOp = DB::transaction(fn () => $requests->authorize($countPlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($countOp))->toBeTrue();
+
+    $countBody = json_encode(['object' => 'response.input_tokens', 'input_tokens' => 2_500], JSON_THROW_ON_ERROR);
+    $countReceipt = $ledger->capture($requests->get($countOp->physicalCallId), 200, $countBody);
+    expect($countReceipt->assessment->outcome)->toBe(ReceiptOutcome::Success)
+        ->and($requests->get($countOp->physicalCallId)->requestState)->toBe('completed')
+        ->and(DB::table('llm_provider_calls')->where('physical_call_id', $countOp->physicalCallId)->value('cost_actual'))->toBe('0.00000000');
+});
+
+test('AssetRepository delete надёжно хоронит файл: повторный replay квитанции upload не возвращает ACTIVE', function (): void {
+    Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
+    app(ReceiptPolicies::class)->register('openai', new OpenAiReceiptPolicy);
+
+    $requests = app(RequestRepository::class);
+    $ledger = app(RequestLedger::class);
+    $assets = app(AssetRepository::class);
+
+    $context = new PinnedLlmContext('openai', 'fixture-account', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $pricing = new PricingSnapshot('USD', 'catalog/2', OperationPurpose::FileUpload, 0, 4096, 0, true, 0, 0, 0, 0, 0, 0, 0, 'free', '2027-12-31T23:59:59Z');
+    $key = new FileAssetKey($context, hash('sha256', '%PDF-1.7 test'), 'application/pdf');
+
+    $uploadPlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('1', 64), $key->hash, OperationPurpose::FileUpload, 0, LedgerFixtures::uuid()->value),
+        $context,
+        $pricing,
+        'corr-file-upload',
+    );
+    $uploadOp = DB::transaction(fn () => $requests->authorize($uploadPlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    $uploadCall = $requests->get($uploadOp->physicalCallId);
+    DB::transaction(fn () => $assets->claim($key, $uploadCall));
+    expect(FinancialFixtures::claim($uploadOp))->toBeTrue();
+
+    $uploadBody = json_encode([
+        'id' => 'file-replay123',
+        'object' => 'file',
+        'bytes' => 1024,
+        'created_at' => time(),
+        'expires_at' => time() + 86400,
+        'status' => 'processed',
+    ], JSON_THROW_ON_ERROR);
+    $uploadReceipt = $ledger->capture($requests->get($uploadOp->physicalCallId), 200, $uploadBody);
+    $uploadedAsset = (new OpenAiReceiptPolicy)->assetMetadata($key, $uploadReceipt);
+    DB::transaction(fn () => $assets->restore($uploadedAsset, $requests->get($uploadOp->physicalCallId)));
+    expect($assets->findFile($key)?->usable())->toBeTrue();
+
+    // Delete file durably (clears creation_token and marks state='deleted')
+    $deletePricing = new PricingSnapshot('USD', 'catalog/2', OperationPurpose::Delete, 0, 4096, 0, true, 0, 0, 0, 0, 0, 0, 0, 'free', '2027-12-31T23:59:59Z');
+    $deletePlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('2', 64), $key->hash, OperationPurpose::Delete, 0, LedgerFixtures::uuid()->value),
+        $context,
+        $deletePricing,
+        'corr-file-delete',
+    );
+    $deleteOp = DB::transaction(fn () => $requests->authorize($deletePlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($deleteOp))->toBeTrue();
+    $deleteBody = json_encode(['id' => 'file-replay123', 'object' => 'file', 'deleted' => true], JSON_THROW_ON_ERROR);
+    $deleteReceipt = $ledger->capture($requests->get($deleteOp->physicalCallId), 200, $deleteBody);
+    $deletedAsset = (new OpenAiReceiptPolicy)->assetMetadata($key, $deleteReceipt);
+    DB::transaction(fn () => $assets->restore($deletedAsset, $requests->get($deleteOp->physicalCallId)));
+
+    expect($assets->findFile($key))->toBeNull()
+        ->and(DB::table('llm_file_assets')->soleValue('state'))->toBe('deleted')
+        ->and(DB::table('llm_file_assets')->soleValue('creation_token'))->toBeNull();
+
+    // Replay earlier upload receipt before pruning -> MUST fail and NEVER reactivate to ACTIVE
+    expect(fn () => DB::transaction(fn () => $assets->restore($uploadedAsset, $requests->get($uploadOp->physicalCallId))))
+        ->toThrow(OperationDenied::class)
+        ->and($assets->findFile($key))->toBeNull()
+        ->and(DB::table('llm_file_assets')->soleValue('state'))->toBe('deleted');
+});
+
+test('AnalysisProviderSendGate передаёт фактический api_surface (interactions / responses) в assertContext', function (): void {
+    $server = new WireFixture;
+    try {
+        app()->instance(StageRegistry::class, new StageRegistry);
+        $f = new ProviderSendFixtures($server);
+        $gate = ProviderSendFixtures::gateFor($f->lease, $f->run, $f->target, $f->route, $f->profile, $server);
+        $assertConsumer = new ReflectionMethod($gate, 'assertConsumer');
+        $schema = (new ProviderSchemaCompiler)->compile(new CanonicalSchema((new JsonSchemaGenerator)->generate(ScreeningResult::class, canonical: true)));
+
+        foreach ([
+            ['gemini', 'https://generativelanguage.googleapis.com/v1/interactions', 'interactions', ['max_output_tokens' => 4096, 'api_surface' => 'interactions']],
+            ['openai', 'https://api.openai.com/v1/responses', 'responses', ['max_output_tokens' => 4096]],
+        ] as [$provider, $endpoint, $surface, $options]) {
+            $ctx = new PinnedLlmContext($provider, 'acc-1', 'v1', $provider === 'gemini' ? 'gemini-4-hydrogen' : 'gpt-6.1-terra', 'catalog/2', $options, []);
+            $caps = new ProviderCapabilities($ctx, $surface, 'catalog/2', '2027-12-31T23:59:59Z', true, false, true, 1024, 52_428_800, 3600, 'surface test');
+            $pricing = new PricingSnapshot('USD', 'catalog/2', OperationPurpose::Generate, 1000, 4096, 1000, true, 1000, 5000, 5000, 0, 0, 0, 0, 'test', '2027-12-31T23:59:59Z');
+            $plan = new ProviderOperationPlan(
+                new RequestIdentity(str_repeat('a', 64), str_repeat('b', 64), OperationPurpose::Generate, 0, LedgerFixtures::uuid()->value),
+                $ctx,
+                $pricing,
+                'corr-surface',
+                generation: new ProviderGenerationInput(new PromptSnapshot('sys', 1), 'usr', $schema, capabilities: $caps),
+            );
+            $wire = new ProviderWireRequest($plan, 'POST', $endpoint, parse_url($endpoint, PHP_URL_SCHEME).'://'.parse_url($endpoint, PHP_URL_HOST), '{}', capabilities: $caps);
+
+            // assertConsumer MUST pass capabilities check (only fail later on consumer run/recipe mismatch if any, NEVER capability_configuration_hold!)
+            $thrown = null;
+            try {
+                $assertConsumer->invoke($gate, $f->operation, $wire);
+            } catch (OperationDenied $e) {
+                $thrown = $e->getMessage();
+            }
+            expect($thrown)->toBe('consumer_operation_drift');
+
+            // Mismatched capability surface MUST still throw capability_configuration_hold
+            $wrongCaps = new ProviderCapabilities($ctx, $surface === 'interactions' ? 'generateContent' : 'interactions', 'catalog/2', '2027-12-31T23:59:59Z', true, false, true, 1024, 52_428_800, 3600, 'wrong');
+            $wrongWire = new ProviderWireRequest($plan, 'POST', $endpoint, parse_url($endpoint, PHP_URL_SCHEME).'://'.parse_url($endpoint, PHP_URL_HOST), '{}', capabilities: $wrongCaps);
+            expect(fn () => $assertConsumer->invoke($gate, $f->operation, $wrongWire))
+                ->toThrow(OperationDenied::class, 'capability_configuration_hold');
+        }
+    } finally {
+        $server->stop();
+    }
+});
+
+test('AnalysisGeneration и AnalysisSendPolicy сохраняют Retry-After: 120 при 429 в отложенном retry >= 120s', function (): void {
+    $server = new WireFixture;
+    try {
+        app()->instance(StageRegistry::class, new StageRegistry);
+        $f = new StructuredChainFixtures($server);
+        $server->respond('/v1beta/models/fixture-model:generateContent', json_encode([
+            'error' => ['code' => 429, 'status' => 'RESOURCE_EXHAUSTED', 'message' => 'Rate limited'],
+        ], JSON_THROW_ON_ERROR), 429, ['Content-Type' => 'application/json', 'Retry-After' => '120'], method: 'POST', replace: true);
+
+        $before = app(ProcessClock::class)->dbNow()->value;
+        $range = $f->window->range;
+        $task = WindowExtractionTask::for($f->window, $range);
+        try {
+            app(AnalysisGeneration::class)->receipt(
+                $f->window,
+                $range,
+                0,
+                $task,
+                app(ExecutionContextFactory::class)->open($f->lease),
+            );
+            $caught = null;
+        } catch (OperationDenied $e) {
+            $caught = $e;
+        }
+
+        expect($caught)->toBeInstanceOf(OperationDenied::class)
+            ->and($caught?->getMessage())->toBe('provider_send_not_sent')
+            ->and($caught?->retryAfterSeconds)->toBe(120);
+
+        $outcome = app(AnalysisSendPolicy::class)->deniedOutcome($caught, new ExtractionProgress);
+
+        expect($outcome)->toBeInstanceOf(StageDeferred::class)
+            ->and($outcome->retryAt->value->getTimestamp() - $before->getTimestamp())->toBeGreaterThanOrEqual(120);
+    } finally {
+        $server->stop();
+    }
 });

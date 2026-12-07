@@ -6,6 +6,7 @@ namespace App\Services\Llm\Providers;
 
 use App\Dto\Llm\Cache\FileAssetKey;
 use App\Dto\Llm\Cache\ProviderCapabilities;
+use App\Dto\Llm\Cache\ProviderFileAsset;
 use App\Enums\Llm\AuthHeaderScheme;
 use App\Enums\Llm\OperationPurpose;
 use App\Exceptions\Llm\OperationDenied;
@@ -111,16 +112,18 @@ final readonly class OpenAiFileClient
     public function deleteFile(
         ProviderOperationPlan $plan,
         FileAssetKey $key,
-        string $fileId,
+        ProviderFileAsset $asset,
         ?ProviderCapabilities $capabilities = null,
     ): ProviderWireRequest {
         $this->assertPlan($plan, OperationPurpose::Delete, $capabilities);
         $key->assertContext($plan->context);
-        self::assertFileId($fileId);
+        $asset->key->assertContext($plan->context);
 
-        if ($plan->identity->inputHash !== $key->hash) {
+        if ($plan->identity->inputHash !== $key->hash || $asset->key->hash !== $key->hash || $asset->key != $key) {
             throw new OperationDenied('asset_delete_identity_drift');
         }
+
+        $fileId = self::extractFileId($asset->uri);
 
         $resolvedOrigin = rtrim($this->origin, '/');
 

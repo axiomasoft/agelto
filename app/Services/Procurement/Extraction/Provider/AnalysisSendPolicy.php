@@ -61,7 +61,9 @@ final readonly class AnalysisSendPolicy
             default => null,
         };
         if ($reason !== null) {
-            return new StageDeferred($reason, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+            $delaySeconds = $denied->retryAfterSeconds !== null ? max(0, $denied->retryAfterSeconds) : 30;
+
+            return new StageDeferred($reason, new RetryAt($this->clock->dbNow()->value->modify("+{$delaySeconds} seconds")));
         }
         if ($denied->getMessage() === 'slice_exhausted') {
             return new StagePartial($progress, new MissingParts([$sliceMissingPart]));

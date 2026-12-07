@@ -396,3 +396,118 @@ test('ProviderUsage round-trip с нулевыми cache-write счётчика�
     expect(ProviderUsage::schemaVersionForJson($v2Json))->toBe(2)
         ->and(ProviderUsage::restore($v2Json))->toEqual($withCacheWrite);
 });
+
+test('CostMath отклоняет 30m/12h plannedCacheTtl при отсутствии cache_write_*_per_1m ставки (без fallback к input rate)', function (): void {
+    expect(fn () => new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 100_000,
+        outputMaxTokens: 4_096,
+        thinkingMaxTokens: 4_096,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 100_000,
+        outputPerMillion: 500_000,
+        thinkingPerMillion: 500_000,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'missing:12h',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        cacheWrite30mPerMillion: 125_000,
+        cacheWrite12hPerMillion: null,
+        plannedCacheTtl: '12h',
+    ))->toThrow(InvalidArgumentException::class, 'cache_write_12h_per_million');
+
+    expect(fn () => new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 100_000,
+        outputMaxTokens: 4_096,
+        thinkingMaxTokens: 4_096,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 100_000,
+        outputPerMillion: 500_000,
+        thinkingPerMillion: 500_000,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'missing:30m',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        cacheWrite30mPerMillion: null,
+        cacheWrite12hPerMillion: 250_000,
+        plannedCacheTtl: '30m',
+    ))->toThrow(InvalidArgumentException::class, 'cache_write_30m_per_million');
+
+    $noneSnapshot = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 100_000,
+        outputMaxTokens: 4_096,
+        thinkingMaxTokens: 4_096,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 100_000,
+        outputPerMillion: 500_000,
+        thinkingPerMillion: 500_000,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'none:only',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+        plannedCacheTtl: 'none',
+    );
+    expect(fn () => CostMath::upperBoundMicros($noneSnapshot, '12h'))
+        ->toThrow(InvalidArgumentException::class, 'cache_write_12h_per_million');
+});
+
+test('PricingSnapshot отклоняет v2-поля при schema_version === 1 и гарантирует идентичную стоимость memory vs restore', function (): void {
+    foreach ([
+        'long_context_threshold_tokens' => ['longContextThresholdTokens' => 272_000],
+        'long_context_input_multiplier' => ['longContextInputMultiplier' => '2.0'],
+        'long_context_output_multiplier' => ['longContextOutputMultiplier' => '1.5'],
+        'cache_write_30m_per_million' => ['cacheWrite30mPerMillion' => 125_000],
+        'cache_write_12h_per_million' => ['cacheWrite12hPerMillion' => 250_000],
+        'tier_multiplier' => ['tierMultiplier' => '0.5'],
+        'regional_multiplier' => ['regionalMultiplier' => '1.1'],
+        'planned_cache_ttl' => ['plannedCacheTtl' => '30m', 'cacheWrite30mPerMillion' => 125_000],
+    ] as $overrides) {
+        $args = [
+            'currency' => 'USD',
+            'version' => 'catalog/1',
+            'purpose' => OperationPurpose::Generate,
+            'inputMaxTokens' => 300_000,
+            'outputMaxTokens' => 4_096,
+            'thinkingMaxTokens' => 4_096,
+            'thinkingIncludedInOutput' => true,
+            'inputPerMillion' => 1_000_000,
+            'outputPerMillion' => 5_000_000,
+            'thinkingPerMillion' => 5_000_000,
+            'fixedCharge' => 0,
+            'cacheCreateCharge' => 0,
+            'storageTokenHoursMax' => 0,
+            'storagePerTokenHour' => 0,
+            'boundEvidence' => 'v1-guard',
+            'validUntil' => '2027-12-31T23:59:59Z',
+            'schemaVersion' => 1,
+            ...$overrides,
+        ];
+        expect(fn () => new PricingSnapshot(...$args))
+            ->toThrow(InvalidArgumentException::class, 'schema_version === 1');
+    }
+
+    $memory = makeTerraPricingSnapshot(inputMaxTokens: 350_000, tierMultiplier: '0.7', regionalMultiplier: '1.1', plannedCacheTtl: '12h');
+    $restored = PricingSnapshot::restore($memory->json);
+    $usage = new ProviderUsage(280_000, 10_000, 2_000, 500, 0, false, cacheWrite30m: 5_000, cacheWrite12h: 10_000);
+
+    expect($restored->calculateActualCostMicros($usage))->toBe($memory->calculateActualCostMicros($usage))
+        ->and($restored->calculateActualCost($usage))->toBe($memory->calculateActualCost($usage))
+        ->and($restored->upperBound)->toBe($memory->upperBound);
+});

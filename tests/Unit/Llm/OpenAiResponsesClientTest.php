@@ -41,6 +41,7 @@ function makeResponsesPlan(
     array $files = [],
     array $inlineFiles = [],
     ?string $plannedCacheTtlOverride = null,
+    OperationPurpose $purpose = OperationPurpose::Generate,
 ): ProviderOperationPlan {
     $expectedPrefixReuses = is_int($options['expected_prefix_reuses'] ?? null) ? $options['expected_prefix_reuses'] : 1;
     $requestedCacheTtl = is_string($options['prompt_cache_ttl'] ?? null) ? $options['prompt_cache_ttl'] : null;
@@ -58,7 +59,7 @@ function makeResponsesPlan(
     $pricing = new PricingSnapshot(
         currency: 'USD',
         version: 'catalog/2',
-        purpose: OperationPurpose::Generate,
+        purpose: $purpose,
         inputMaxTokens: 128_000,
         outputMaxTokens: 16_384,
         thinkingMaxTokens: 16_384,
@@ -85,7 +86,7 @@ function makeResponsesPlan(
     $identity = new RequestIdentity(
         recipeHash: str_repeat('a', 64),
         inputHash: str_repeat('b', 64),
-        purpose: OperationPurpose::Generate,
+        purpose: $purpose,
         semanticReaskOrdinal: 0,
         replayIntentId: '00000000-0000-4000-8000-000000000001',
     );
@@ -245,6 +246,7 @@ test('OpenAiResponsesClient поддерживает input_file (file_id и base
         uri: 'openai://files/file-pdf123456',
         state: 'ACTIVE',
         expiresAt: gmdate('c', time() + 86400),
+        fileSizeBytes: strlen($pdfBytes),
     );
     $inlinePdf = InlineFileAttachment::fromBytes('smeta.pdf', $pdfBytes);
 
@@ -438,6 +440,35 @@ test('OpenAiResponsesClient отклоняет несогласованный pl
     );
     expect(fn () => $client->compileGeneration($overReservedN1Plan, 'https://api.openai.com'))
         ->toThrow(InvalidArgumentException::class, 'plannedCacheTtl');
+
+    // Contradictory TTL: N=2 with prompt_cache_ttl='none' MUST be rejected (every N>=2 requires prompt_cache_breakpoint)
+    expect(fn () => OpenAiResponsesClient::resolvePlannedCacheTtl(2, 'none'))
+        ->toThrow(InvalidArgumentException::class, 'prompt_cache_ttl');
+    expect(fn () => makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 2, 'prompt_cache_ttl' => 'none'],
+        thinking: ['effort' => 'low'],
+        plannedCacheTtlOverride: 'none',
+    ))->not->toThrow(InvalidArgumentException::class);
+    $contradictoryN2Plan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 2, 'prompt_cache_ttl' => 'none'],
+        thinking: ['effort' => 'low'],
+        plannedCacheTtlOverride: 'none',
+    );
+    expect(fn () => $client->compileGeneration($contradictoryN2Plan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, 'prompt_cache_ttl');
+
+    // 12h option resolved once before PricingSnapshot aligns wire + snapshot cleanly
+    $aligned12hPlan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 2, 'prompt_cache_ttl' => '12h'],
+        thinking: ['effort' => 'low'],
+    );
+    $aligned12hBody = json_decode($client->compileGeneration($aligned12hPlan, 'https://api.openai.com')->body, true, flags: JSON_THROW_ON_ERROR);
+    expect($aligned12hPlan->pricing->plannedCacheTtl)->toBe('12h')
+        ->and($aligned12hBody['input'][0]['content'][0]['prompt_cache_breakpoint'])->toBe(['ttl' => '12h'])
+        ->and($aligned12hBody['prompt_cache_options'])->toBe(['mode' => 'explicit', 'ttl' => '12h']);
 });
 
 test('OpenAiResponsesClient отклоняет background=true и проверяет суммарный лимит 50 MiB across uploaded и inline PDF', function (): void {
@@ -488,6 +519,30 @@ test('OpenAiResponsesClient отклоняет background=true и проверя
     );
     expect(fn () => $client->compileGeneration($mixedPlan, 'https://api.openai.com'))
         ->toThrow(InvalidArgumentException::class, '50 MiB');
+
+    // 50 MiB uploaded + unknown-size (fileSizeBytes: null) uploaded PDF MUST fail closed (rejected!)
+    $pdf50m = new ProviderFileAsset(
+        key: new FileAssetKey($baseContext, str_repeat('3', 64), 'application/pdf'),
+        uri: 'openai://files/file-50m',
+        state: 'ACTIVE',
+        expiresAt: gmdate('c', time() + 86400),
+        fileSizeBytes: InlineFileAttachment::MAX_DECODED_BYTES,
+    );
+    $unknownSizeFile = new ProviderFileAsset(
+        key: new FileAssetKey($baseContext, str_repeat('4', 64), 'application/pdf'),
+        uri: 'openai://files/file-unknown-size',
+        state: 'ACTIVE',
+        expiresAt: gmdate('c', time() + 86400),
+        fileSizeBytes: null,
+    );
+    $unknownSizePlan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096],
+        thinking: ['effort' => 'low'],
+        files: [$pdf50m, $unknownSizeFile],
+    );
+    expect(fn () => $client->compileGeneration($unknownSizePlan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, 'fileSizeBytes');
 });
 
 test('OpenAiResponsesClient компилирует POST /v1/responses/input_tokens с идентичным input/text и декодирует legacy Chat Completions при recovery', function (): void {
@@ -499,7 +554,15 @@ test('OpenAiResponsesClient компилирует POST /v1/responses/input_toke
     );
 
     $genWire = $client->compileGeneration($plan, 'https://api.openai.com');
-    $countWire = $client->compileInputTokenCount($plan, 'https://api.openai.com');
+    $countPlan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 3, 'prompt_cache_ttl' => '30m'],
+        thinking: ['effort' => 'low'],
+        purpose: OperationPurpose::InputTokenCount,
+    );
+    $countWire = $client->compileInputTokenCount($countPlan, 'https://api.openai.com');
+    expect(fn () => $client->compileInputTokenCount($plan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, 'input_tokens');
 
     $genBody = json_decode($genWire->body, true, flags: JSON_THROW_ON_ERROR);
     $countBody = json_decode($countWire->body, true, flags: JSON_THROW_ON_ERROR);

@@ -59,21 +59,38 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
 
     /**
      * Resolves the effective prompt-cache TTL once before cost reservation and wire sealing.
-     * Enforces N=1 -> 'none' (explicit mode without breakpoints) and N>=2 -> '30m' or '12h' (unless 'none').
+     * Enforces N=1 -> 'none' (explicit mode without breakpoints) and N>=2 -> '30m' or '12h' (rejecting 'none').
+     * When $snapshotPlannedCacheTtl is provided, rejects contradictory TTL settings.
      */
-    public static function resolvePlannedCacheTtl(int $expectedPrefixReuses = 1, ?string $requestedCacheTtl = null): string
-    {
+    public static function resolvePlannedCacheTtl(
+        int $expectedPrefixReuses = 1,
+        ?string $requestedCacheTtl = null,
+        ?string $snapshotPlannedCacheTtl = null,
+    ): string {
         if ($expectedPrefixReuses < 1) {
             throw new \InvalidArgumentException('Invalid expected_prefix_reuses option.');
         }
         if ($requestedCacheTtl !== null && ! in_array($requestedCacheTtl, self::ALLOWED_CACHE_TTLS, true)) {
             throw new \InvalidArgumentException('Invalid prompt_cache_ttl option.');
         }
-        if ($expectedPrefixReuses < 2 || $requestedCacheTtl === 'none') {
-            return 'none';
+        if ($snapshotPlannedCacheTtl !== null && ! in_array($snapshotPlannedCacheTtl, self::ALLOWED_CACHE_TTLS, true)) {
+            throw new \InvalidArgumentException('Invalid snapshot plannedCacheTtl.');
+        }
+        if ($expectedPrefixReuses >= 2 && $requestedCacheTtl === 'none') {
+            throw new \InvalidArgumentException("Contradictory prompt cache options: expected_prefix_reuses >= 2 requires prompt_cache_ttl '30m' or '12h', got 'none'.");
         }
 
-        return $requestedCacheTtl ?? '30m';
+        $resolved = $expectedPrefixReuses < 2 ? 'none' : ($requestedCacheTtl ?? '30m');
+
+        if ($snapshotPlannedCacheTtl !== null && $resolved !== $snapshotPlannedCacheTtl) {
+            throw new \InvalidArgumentException(sprintf(
+                "OpenAI Responses plannedCacheTtl mismatch: wire resolved '%s' while PricingSnapshot reserved '%s'.",
+                $resolved,
+                $snapshotPlannedCacheTtl,
+            ));
+        }
+
+        return $resolved;
     }
 
     public function compileGeneration(ProviderOperationPlan $plan, string $origin): ProviderWireRequest
@@ -109,8 +126,7 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
         $context = $plan->context;
         $input = $plan->generation;
 
-        if (! in_array($plan->identity->purpose, [OperationPurpose::Generate, OperationPurpose::Lookup], true)
-            || $input === null) {
+        if ($plan->identity->purpose !== OperationPurpose::InputTokenCount || $input === null) {
             throw new \InvalidArgumentException('Unsupported pinned OpenAI Responses input_tokens operation.');
         }
 
@@ -195,14 +211,7 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             throw new \InvalidArgumentException('Invalid prompt_cache_ttl option.');
         }
 
-        $plannedCacheTtl = self::resolvePlannedCacheTtl($expectedPrefixReuses, $requestedCacheTtl);
-        if ($plannedCacheTtl !== $plan->pricing->plannedCacheTtl) {
-            throw new \InvalidArgumentException(sprintf(
-                "OpenAI Responses plannedCacheTtl mismatch: wire resolved '%s' while PricingSnapshot reserved '%s'.",
-                $plannedCacheTtl,
-                $plan->pricing->plannedCacheTtl,
-            ));
-        }
+        $plannedCacheTtl = self::resolvePlannedCacheTtl($expectedPrefixReuses, $requestedCacheTtl, $plan->pricing->plannedCacheTtl);
 
         $fileDetail = $context->options['file_detail'] ?? 'high';
         if ($fileDetail !== 'high') {
@@ -236,11 +245,14 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             'type' => 'input_text',
             'text' => $input->system->content,
         ];
-        if ($expectedPrefixReuses >= 2 && $plannedCacheTtl !== 'none') {
+        if ($expectedPrefixReuses >= 2) {
+            if ($plannedCacheTtl === 'none') {
+                throw new \InvalidArgumentException('OpenAI Responses requires a prompt_cache_breakpoint when expected_prefix_reuses >= 2.');
+            }
             $developerPart['prompt_cache_breakpoint'] = ['ttl' => $plannedCacheTtl];
             $promptCacheOptions = ['mode' => 'explicit', 'ttl' => $plannedCacheTtl];
         } else {
-            // N=1 (or ttl=none): explicit mode WITHOUT breakpoints avoids GPT-6 +25% implicit cache write tax.
+            // N=1: explicit mode WITHOUT breakpoints avoids GPT-6 +25% implicit cache write tax.
             $promptCacheOptions = ['mode' => 'explicit'];
         }
 
@@ -258,11 +270,12 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
                 if (! $file->usable()) {
                     throw new OperationDenied('file_asset_unavailable');
                 }
-                if ($file->fileSizeBytes !== null) {
-                    $totalAttachmentBytes += $file->fileSizeBytes;
-                    if ($totalAttachmentBytes > InlineFileAttachment::MAX_DECODED_BYTES) {
-                        throw new \InvalidArgumentException('Total PDF attachment size exceeds 50 MiB OpenAI Responses limit.');
-                    }
+                if ($file->fileSizeBytes === null) {
+                    throw new \InvalidArgumentException('Uploaded OpenAI Responses PDF attachment requires known fileSizeBytes.');
+                }
+                $totalAttachmentBytes += $file->fileSizeBytes;
+                if ($totalAttachmentBytes > InlineFileAttachment::MAX_DECODED_BYTES) {
+                    throw new \InvalidArgumentException('Total PDF attachment size exceeds 50 MiB OpenAI Responses limit.');
                 }
                 $fileId = OpenAiFileClient::extractFileId($file->uri);
                 $userContent[] = [

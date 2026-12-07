@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Llm\Providers;
 
 use App\Dto\Llm\Cache\CachePrefix;
+use App\Dto\Llm\Cache\ProviderFileAsset;
 use App\Dto\Llm\Requests\GenerationResponse;
+use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Enums\Llm\OperationPurpose;
 use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\LlmModel;
@@ -211,7 +213,7 @@ final readonly class GeminiGenerateContentClient
                 throw new OperationDenied('files_unsupported');
             }
             foreach ($input->files as $file) {
-                $file->key->assertContext($context);
+                self::assertOwnedGenerationFile($file, $context);
                 if (! $file->usable() || preg_match('~^https://generativelanguage\.googleapis\.com/v1(?:beta)?/files/[a-z0-9-]+$~D', $file->uri) !== 1) {
                     throw new OperationDenied('file_asset_unavailable');
                 }
@@ -253,6 +255,25 @@ final readonly class GeminiGenerateContentClient
     public static function schemaPolicyHash(string $canonicalSchemaHash): string
     {
         return hash('sha256', CanonicalJson::encode(['canonical_schema' => $canonicalSchemaHash, 'tools' => 'forbidden', 'version' => 1]));
+    }
+
+    private static function assertOwnedGenerationFile(ProviderFileAsset $file, PinnedLlmContext $context): void
+    {
+        if ($file->key->context->provider !== $context->provider || $file->key->context->account !== $context->account) {
+            throw new \InvalidArgumentException('File belongs to a different provider/account/API.');
+        }
+
+        if ($file->key->context->apiVersion === $context->apiVersion) {
+            return;
+        }
+
+        if ($context->apiVersion === 'v1'
+            && $file->key->context->apiVersion === 'v1beta'
+            && preg_match('~^https://generativelanguage\.googleapis\.com/v1beta/files/[a-z0-9-]+$~D', $file->uri) === 1) {
+            return;
+        }
+
+        throw new \InvalidArgumentException('File belongs to a different provider/account/API.');
     }
 
     /** @return list<array{fileData: array{mimeType: string, fileUri: string}}> */

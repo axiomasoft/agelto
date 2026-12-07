@@ -151,19 +151,19 @@ final class LlmModel extends Model
         return $this->pricingInt('cached_input_per_1m', $this->inputPer1mMicros());
     }
 
-    public function cacheWrite30mPer1mMicros(): int
+    public function cacheWrite30mPer1mMicros(): ?int
     {
-        return $this->pricingInt(
+        return $this->nullablePricingInt(
             'cache_write_30m_per_1m',
-            $this->pricingInt('cache_write_30m_per_1m_usd'),
+            'cache_write_30m_per_1m_usd',
         );
     }
 
-    public function cacheWrite12hPer1mMicros(): int
+    public function cacheWrite12hPer1mMicros(): ?int
     {
-        return $this->pricingInt(
+        return $this->nullablePricingInt(
             'cache_write_12h_per_1m',
-            $this->pricingInt('cache_write_12h_per_1m_usd'),
+            'cache_write_12h_per_1m_usd',
         );
     }
 
@@ -190,6 +190,24 @@ final class LlmModel extends Model
     public function longContextOutputMultiplier(): string
     {
         return $this->pricingString('long_context_output_multiplier', '1.0');
+    }
+
+    private function nullablePricingInt(string $key, ?string $fallbackKey = null): ?int
+    {
+        foreach ([$key, $fallbackKey] as $candidate) {
+            if ($candidate === null) {
+                continue;
+            }
+            $value = $this->pricing[$candidate] ?? null;
+            if (is_int($value)) {
+                return $value;
+            }
+            if (is_numeric($value)) {
+                return (int) $value;
+            }
+        }
+
+        return null;
     }
 
     private function pricingInt(string $key, int $default = 0): int

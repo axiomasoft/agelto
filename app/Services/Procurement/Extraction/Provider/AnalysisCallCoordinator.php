@@ -189,7 +189,7 @@ final readonly class AnalysisCallCoordinator
                 match ($plan->identity->purpose) {
                     OperationPurpose::Generate => ProviderOperationPurpose::Generation,
                     OperationPurpose::FileUpload => ProviderOperationPurpose::File,
-                    OperationPurpose::Lookup, OperationPurpose::Delete => ProviderOperationPurpose::Lookup,
+                    OperationPurpose::Lookup, OperationPurpose::Delete, OperationPurpose::InputTokenCount => ProviderOperationPurpose::Lookup,
                     default => ProviderOperationPurpose::Cache,
                 }, null, $lease->inputHash, $run->recipe->hash, $operation->requestEpoch));
 

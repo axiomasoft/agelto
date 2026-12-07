@@ -211,7 +211,8 @@ final readonly class AnalysisGeneration
                 if ($executionResult instanceof SendClaimResult) {
                     throw new AnalysisSendDenied($executionResult);
                 }
-                throw new OperationDenied('provider_send_not_sent');
+
+                throw new OperationDenied('provider_send_not_sent', retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
             }
             if ($receipt?->assessment->outcome === ReceiptOutcome::BilledError) {
                 throw new OperationDenied('provider_error_review');

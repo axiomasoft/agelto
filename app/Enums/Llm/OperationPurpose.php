@@ -13,4 +13,5 @@ enum OperationPurpose: string
     case FileUpload = 'file_upload';
     case Lookup = 'lookup';
     case Delete = 'delete';
+    case InputTokenCount = 'input_token_count';
 }

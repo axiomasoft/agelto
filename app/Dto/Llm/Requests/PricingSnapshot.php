@@ -104,6 +104,17 @@ final readonly class PricingSnapshot
         $this->tierMultiplier = self::validatedMultiplier($tierMultiplier ?? '1.0', 'tier_multiplier');
         $this->regionalMultiplier = self::validatedMultiplier($regionalMultiplier ?? '1.0', 'regional_multiplier');
 
+        if ($schemaVersion === 1 && ($cacheWrite30mPerMillion !== null
+            || $cacheWrite12hPerMillion !== null
+            || $longContextThresholdTokens !== null
+            || bccomp($this->longContextInputMultiplier, '1.0', 6) !== 0
+            || bccomp($this->longContextOutputMultiplier, '1.0', 6) !== 0
+            || bccomp($this->tierMultiplier, '1.0', 6) !== 0
+            || bccomp($this->regionalMultiplier, '1.0', 6) !== 0
+            || $this->plannedCacheTtl !== 'none')) {
+            throw new \InvalidArgumentException('v2 pricing fields are not permitted when schema_version === 1.');
+        }
+
         $micros = CostMath::upperBoundMicros($this, $this->plannedCacheTtl);
         if (bccomp($micros, '1000000000000000', 0) > 0) {
             throw new \InvalidArgumentException('Unbounded pricing.');

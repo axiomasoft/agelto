@@ -112,7 +112,7 @@ final readonly class AssetRepository
                 }
             }
             if ($row->nullableString('expires_at') !== null && ! $row->bool('is_expired')
-                && ! in_array($row->string($stateColumn), ['expired', 'creating', 'FAILED'], true)
+                && ! in_array($row->string($stateColumn), ['expired', 'deleted', 'creating', 'FAILED'], true)
                 && $call->purpose !== OperationPurpose::CacheRefresh) {
                 throw new OperationDenied('asset_still_usable');
             }
@@ -147,8 +147,26 @@ final readonly class AssetRepository
             if (in_array($call->purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true) && $row->nullableString('provider_uri') !== $asset->uri) {
                 throw new OperationDenied('asset_lookup_identity_drift');
             }
-            if ($call->purpose === OperationPurpose::Delete || $asset->state === 'FAILED' && strtotime($asset->expiresAt) <= time()) {
-                $this->query($key)->update(['state' => 'expired', 'expires_at' => DB::raw('clock_timestamp()')]);
+            if ($call->purpose === OperationPurpose::Delete) {
+                $this->query($key)->update([
+                    'state' => 'deleted',
+                    'expires_at' => DB::raw('clock_timestamp()'),
+                    'creation_token' => null,
+                    'creation_lease_until' => null,
+                ]);
+
+                return;
+            }
+            if ($row->string('state') === 'deleted') {
+                throw new OperationDenied('asset_deleted');
+            }
+            if ($asset->state === 'FAILED' && strtotime($asset->expiresAt) <= time()) {
+                $this->query($key)->update([
+                    'state' => 'expired',
+                    'expires_at' => DB::raw('clock_timestamp()'),
+                    'creation_token' => null,
+                    'creation_lease_until' => null,
+                ]);
 
                 return;
             }
@@ -183,7 +201,12 @@ final readonly class AssetRepository
         if (! in_array($call->purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true)) {
             throw new OperationDenied('asset_lookup_required');
         }
-        $this->query($key)->update([$key instanceof FileAssetKey ? 'state' : 'creation_state' => 'expired', 'expires_at' => DB::raw('clock_timestamp()')]);
+        $this->query($key)->update([
+            $key instanceof FileAssetKey ? 'state' : 'creation_state' => $key instanceof FileAssetKey && $call->purpose === OperationPurpose::Delete ? 'deleted' : 'expired',
+            'expires_at' => DB::raw('clock_timestamp()'),
+            'creation_token' => null,
+            'creation_lease_until' => null,
+        ]);
     }
 
     /** @return array{files: int, caches: int} */

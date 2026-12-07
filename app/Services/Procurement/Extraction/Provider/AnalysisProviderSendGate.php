@@ -271,7 +271,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
 
     private function assertConsumer(AuthorizedProviderOperation $operation, ProviderWireRequest $wire): void
     {
-        $wire->capabilities?->assertContext($wire->operation->context);
+        $wire->capabilities?->assertContext($wire->operation->context, self::expectedApiSurface($wire));
         $lease = $this->context->lease();
         $link = $this->mapping->active($lease->workId);
         $run = $this->analyses->getRun($this->runId);
@@ -332,6 +332,21 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             return;
         }
         throw new \LogicException('Missing package transport authorization; legacy history is read-only.');
+    }
+
+    private static function expectedApiSurface(ProviderWireRequest $wire): string
+    {
+        $context = $wire->operation->context;
+        $path = parse_url($wire->endpoint, PHP_URL_PATH);
+        $path = is_string($path) ? $path : '';
+
+        return match ($context->provider) {
+            'openai' => 'responses',
+            'gemini' => (str_ends_with($path, '/interactions') || ($context->options['api_surface'] ?? null) === 'interactions')
+                ? 'interactions'
+                : 'generateContent',
+            default => 'generateContent',
+        };
     }
 
     private static function hasAttemptsTable(string $table): bool

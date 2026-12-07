@@ -73,18 +73,25 @@ test('OpenAiFileClient собирает multipart/form-data POST /v1/files (purp
         ->and($wire->body)->toContain('Content-Type: application/pdf')
         ->and($wire->body)->toContain($largePdf);
 
-    // Lookup and Delete (Delete MUST use OperationPurpose::Delete, never Lookup!)
+    // Lookup and Delete (Delete MUST use OperationPurpose::Delete, never Lookup, and binds strictly to ProviderFileAsset!)
     $lookupPlan = makeOpenAiFilePlan(OperationPurpose::Lookup, $key->hash);
     $deletePlan = makeOpenAiFilePlan(OperationPurpose::Delete, $key->hash);
+    $storedAsset = new ProviderFileAsset($key, 'openai://files/file-abc123XYZ', 'ACTIVE', gmdate('c', time() + 86400), strlen($largePdf));
     $lookupWire = $client->lookupFile($lookupPlan, $key, 'file-abc123XYZ', $caps);
-    $deleteWire = $client->deleteFile($deletePlan, $key, 'file-abc123XYZ', $caps);
+    $deleteWire = $client->deleteFile($deletePlan, $key, $storedAsset, $caps);
 
     expect($lookupWire->method)->toBe('GET')
         ->and($lookupWire->endpoint)->toBe('https://api.openai.com/v1/files/file-abc123XYZ')
         ->and($deleteWire->method)->toBe('DELETE')
         ->and($deleteWire->endpoint)->toBe('https://api.openai.com/v1/files/file-abc123XYZ')
-        ->and(fn () => $client->deleteFile($lookupPlan, $key, 'file-abc123XYZ', $caps))
+        ->and(fn () => $client->deleteFile($lookupPlan, $key, $storedAsset, $caps))
         ->toThrow(OperationDenied::class, 'asset_operation_configuration_hold');
+
+    // Mismatched file A key + file B asset/ID MUST be rejected before building DELETE /v1/files/...
+    $otherKey = new FileAssetKey($context, str_repeat('f', 64), 'application/pdf');
+    $otherAsset = new ProviderFileAsset($otherKey, 'openai://files/file-other999', 'ACTIVE', gmdate('c', time() + 86400), 1024);
+    expect(fn () => $client->deleteFile($deletePlan, $key, $otherAsset, $caps))
+        ->toThrow(OperationDenied::class, 'asset_delete_identity_drift');
 
     // Hash mismatch rejected
     expect(fn () => $client->uploadPdf($uploadPlan, $key, 'tampered bytes', 'doc.pdf', $caps))

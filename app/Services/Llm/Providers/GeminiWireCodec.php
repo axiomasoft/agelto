@@ -17,11 +17,16 @@ final readonly class GeminiWireCodec implements ProviderWireCodec
         $surface = $this->resolvePinnedSurface(
             $plan->context->options['api_surface'] ?? null,
             $plan->generation?->capabilities?->apiSurface,
+            requireExplicitForInteractions: true,
         );
 
-        return $surface === 'interactions'
-            ? (new GeminiInteractionsClient($origin))->compileGeneration($plan, $origin)
-            : (new GeminiGenerateContentClient($origin))->compile($plan);
+        if ($surface === 'interactions') {
+            $plan->generation?->capabilities?->assertContext($plan->context, 'interactions');
+
+            return (new GeminiInteractionsClient($origin))->compileGeneration($plan, $origin);
+        }
+
+        return (new GeminiGenerateContentClient($origin))->compile($plan);
     }
 
     public function decodeGeneration(VerifiedReceipt $receipt): GenerationResponse
@@ -29,6 +34,7 @@ final readonly class GeminiWireCodec implements ProviderWireCodec
         $surface = $this->resolvePinnedSurface(
             $receipt->call->context->options['api_surface'] ?? null,
             null,
+            requireExplicitForInteractions: false,
         );
 
         return $surface === 'interactions'
@@ -47,8 +53,11 @@ final readonly class GeminiWireCodec implements ProviderWireCodec
         return is_array($decoded) && ! array_key_exists('cachedContent', $decoded);
     }
 
-    private function resolvePinnedSurface(bool|int|string|null $optionSurface, ?string $capabilitySurface): string
-    {
+    private function resolvePinnedSurface(
+        bool|int|string|null $optionSurface,
+        ?string $capabilitySurface,
+        bool $requireExplicitForInteractions = false,
+    ): string {
         $normalizedOption = match ($optionSurface) {
             null => null,
             'generate_content', 'generateContent' => 'generate_content',
@@ -62,6 +71,10 @@ final readonly class GeminiWireCodec implements ProviderWireCodec
             'interactions' => 'interactions',
             default => throw new \InvalidArgumentException('Unsupported Gemini capability apiSurface.'),
         };
+
+        if ($requireExplicitForInteractions && $normalizedCap === 'interactions' && $normalizedOption !== 'interactions') {
+            throw new \InvalidArgumentException('Gemini Interactions API requires explicit context.options.api_surface="interactions".');
+        }
 
         if ($normalizedOption !== null && $normalizedCap !== null && $normalizedOption !== $normalizedCap) {
             throw new \InvalidArgumentException('Gemini pinned api_surface option disagrees with capabilities.');

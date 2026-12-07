@@ -297,4 +297,30 @@ test('GeminiAssetReceiptPolicy отклоняет запрещённый gemini-
     $rateAssessment = $policy->assess(OperationPurpose::Generate, 429, $rateLimit429, ['Retry-After' => '30']);
     expect($rateAssessment->outcome)->toBe(ReceiptOutcome::NonbillableRetry)
         ->and($rateAssessment->retryAfterSeconds)->toBe(30);
+
+    // HTTP 400 BilledError with usageMetadata preserves resolvedModelVersion for RequestRepository validation
+    $argon400 = json_encode([
+        'modelVersion' => 'gemini-4-argon',
+        'error' => ['code' => 400, 'status' => 'INVALID_ARGUMENT', 'message' => 'Bad request'],
+        'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 0],
+    ], JSON_THROW_ON_ERROR);
+    $argon400Assessment = $policy->assess(OperationPurpose::Generate, 400, $argon400);
+    expect($argon400Assessment->outcome)->toBe(ReceiptOutcome::BilledError)
+        ->and($argon400Assessment->resolvedModelVersion)->toBe('gemini-4-argon')
+        ->and($argon400Assessment->usage?->uncachedInput)->toBe(100);
+});
+
+test('OpenAiReceiptPolicy обрабатывает OperationPurpose::InputTokenCount как бесплатный Success (без Unknown)', function (): void {
+    $policy = new OpenAiReceiptPolicy;
+    $body = json_encode([
+        'object' => 'response.input_tokens',
+        'input_tokens' => 4_250,
+    ], JSON_THROW_ON_ERROR);
+
+    $assessment = $policy->assess(OperationPurpose::InputTokenCount, 200, $body);
+    expect($assessment->outcome)->toBe(ReceiptOutcome::Success)
+        ->and($assessment->cost)->toBe('0.00000000')
+        ->and($assessment->policyEvidence)->toBe('openai/2:input_token_count')
+        ->and($assessment->usage?->unknown)->toBeFalse()
+        ->and($assessment->usage?->uncachedInput)->toBe(0);
 });
