@@ -140,7 +140,9 @@ final readonly class DownloadHandler implements StageHandler
 
                 return $this->persistVerifiedDownload($head, $plan, $reservations, $response, $binary, $stream, $mime, $execution, $published);
             }
-        } catch (ArtifactUnavailable|FilesystemException) {
+        } catch (ArtifactUnavailable|FilesystemException $failure) {
+            ProcessLog::dependencyUnavailable('storage', $failure);
+
             return $this->defer(DeferralReason::StorageUnavailable);
         } finally {
             if (is_resource($stream)) {
@@ -168,16 +170,36 @@ final readonly class DownloadHandler implements StageHandler
     private function validateResponse(DocumentFetchPlan $plan, ResponseEnvelope $response, BinaryBodyArtifact $binary): ?StageOutcome
     {
         if ($response->status !== 200 || $binary->bytes < 1 || $binary->bytes > $this->policy->maxBytes) {
+            $reason = $response->status !== 200 ? 'http_status_rejected' : ($binary->bytes < 1 ? 'empty_body' : 'max_bytes_exceeded');
+            ProcessLog::deliveryWarning('download_blocked', [
+                'stage' => 'download',
+                'reason' => $reason,
+                'http_status' => $response->status,
+                'bytes' => $binary->bytes,
+            ]);
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
         $length = $response->header('Content-Length');
         // Content-Length describes encoded transfer bytes when Content-Encoding is present.
         if (($response->header('Content-Encoding') === null || $response->header('Content-Encoding') === 'identity')
             && $length !== null && (! ctype_digit($length) || (int) $length !== $binary->bytes)) {
+            ProcessLog::deliveryWarning('download_deferred', [
+                'stage' => 'download',
+                'reason' => 'content_length_mismatch',
+                'bytes' => $binary->bytes,
+            ]);
+
             return $this->defer(DeferralReason::TargetCooldown);
         }
         if (($plan->expectedBytes !== null && $plan->expectedBytes !== $binary->bytes)
             || ($plan->expectedHash !== null && $plan->expectedHash->hex !== $binary->artifact->sha256->hex)) {
+            ProcessLog::deliveryWarning('download_blocked', [
+                'stage' => 'download',
+                'reason' => ($plan->expectedBytes !== null && $plan->expectedBytes !== $binary->bytes) ? 'expected_bytes_mismatch' : 'expected_hash_mismatch',
+                'bytes' => $binary->bytes,
+            ]);
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 
@@ -196,6 +218,12 @@ final readonly class DownloadHandler implements StageHandler
         }
         $mime = MimeDetector::of($prefix);
         if (in_array($mime, ['text/html', 'application/xhtml+xml'], true) || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix)) {
+            ProcessLog::deliveryWarning('download_blocked', [
+                'stage' => 'download',
+                'reason' => 'html_response_rejected',
+                'mime' => $mime,
+            ]);
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 

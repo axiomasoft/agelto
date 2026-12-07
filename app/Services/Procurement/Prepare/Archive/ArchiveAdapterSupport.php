@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Prepare\Archive;
 
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
@@ -92,7 +93,7 @@ final class ArchiveAdapterSupport
     public static function assertWithinDeadline(?float $deadlineAt): void
     {
         if ($deadlineAt !== null && microtime(true) >= $deadlineAt - self::persistenceReserveSeconds()) {
-            throw new ArchiveValidationException('единый deadline распаковки исчерпан');
+            throw OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: 0, requiredSeconds: 1);
         }
     }
 
@@ -132,14 +133,18 @@ final class ArchiveAdapterSupport
                     reportStderr: true,
                 ),
             );
-        } catch (ToolFailed|ToolUnavailable $exception) {
-            if ($exception instanceof ToolFailed) {
-                if ($exception->reason === 'page_timeout') {
-                    throw new RuntimeException('Истекло время работы распаковщика.', previous: $exception);
+        } catch (ToolUnavailable $exception) {
+            throw $exception;
+        } catch (ToolFailed $exception) {
+            if ($exception->reason === 'page_timeout') {
+                if ($deadlineAt !== null && $deadlineAt - microtime(true) - self::persistenceReserveSeconds() < 1) {
+                    throw OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: 0, requiredSeconds: 1);
                 }
-                if (in_array($exception->reason, ['tool_output_limit', 'tmp_limit'], true)) {
-                    throw new ArchiveValidationException('вывод распаковщика превысил бюджет', previous: $exception);
-                }
+
+                throw new RuntimeException('Истекло время работы распаковщика.', previous: $exception);
+            }
+            if (in_array($exception->reason, ['tool_output_limit', 'tmp_limit'], true)) {
+                throw new ArchiveValidationException('вывод распаковщика превысил бюджет', previous: $exception);
             }
 
             self::rejectByOutput($exception->getMessage());
@@ -193,7 +198,7 @@ final class ArchiveAdapterSupport
 
         $remaining = (int) floor($deadlineAt - microtime(true) - self::persistenceReserveSeconds());
         if ($remaining < 1) {
-            throw new ArchiveValidationException('единый deadline распаковки исчерпан');
+            throw OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: $remaining, requiredSeconds: 1);
         }
 
         return min($configured, $remaining);

@@ -10,6 +10,7 @@ use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ProviderSendDenial;
 use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Services\Llm\Cache\ProviderAssetManager;
@@ -77,9 +78,34 @@ final readonly class StructuredCallExecutor
         // Durable raw financial capture is independent of optional network observation.
         try {
             if ($outcome->status !== null && ($body = $outcome->body()) !== null) {
-                $receipt = $this->ledger->capture($this->requests->get($operation->physicalCallId), $outcome->status, $body);
-                if ($wire->assetKey !== null && $receipt->assessment->outcome === ReceiptOutcome::Success) {
-                    $this->assets->restore($wire->assetKey, $receipt);
+                try {
+                    $receipt = $this->ledger->capture($this->requests->get($operation->physicalCallId), $outcome->status, $body);
+                    if ($wire->assetKey !== null && $receipt->assessment->outcome === ReceiptOutcome::Success) {
+                        $this->assets->restore($wire->assetKey, $receipt);
+                    }
+                } catch (\Throwable $captureFailure) {
+                    try {
+                        LogChannel::Process->warning('process.llm_receipt_capture_failed', [
+                            'physical_call_id' => $operation->physicalCallId,
+                            'http_status' => $outcome->status,
+                            'body_bytes' => strlen($body),
+                            'exception' => $captureFailure::class,
+                        ]);
+                    } catch (\Throwable) {
+                    }
+                    try {
+                        DB::transaction(fn () => $this->requests->interruptLocked($this->requests->get($operation->physicalCallId)));
+                    } catch (\Throwable $interruptFailure) {
+                        try {
+                            LogChannel::Process->warning('process.dependency_unavailable', [
+                                'dependency' => 'database',
+                                'exception' => $interruptFailure::class,
+                            ]);
+                        } catch (\Throwable) {
+                        }
+                    }
+
+                    throw $captureFailure;
                 }
             } else {
                 DB::transaction(fn () => $this->requests->interruptLocked($this->requests->get($operation->physicalCallId)));

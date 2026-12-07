@@ -48,6 +48,7 @@ use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\Contracts\StatusSource;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use Illuminate\Support\Str;
@@ -68,10 +69,21 @@ final readonly class AcquisitionHandler implements StageHandler
             FROM prc_process_work w JOIN prc_platforms p ON p.id=w.platform_id
             JOIN prc_process_runs r ON r.id=w.origin_run_id WHERE w.id=?', [$execution->lease()->workId->value->value]);
         if ($run === null || ! in_array($run->int('configuration_schema_version'), [1, 2, 3], true)) {
+            ProcessLog::deliveryWarning('acquisition_blocked', [
+                'stage' => $this->stage->value,
+                'reason' => $run === null ? 'origin_run_missing' : 'configuration_schema_unsupported',
+            ]);
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
         $definition = $this->platforms->get(new PlatformCode($run->string('code')));
         if ($definition->version->value !== $input->adapterVersion) {
+            ProcessLog::deliveryWarning('acquisition_blocked', [
+                'stage' => $this->stage->value,
+                'platform' => $definition->code->value,
+                'reason' => 'adapter_version_mismatch',
+            ]);
+
             return new StageBlocked(BlockedReason::HandlerHold);
         }
         $settings = AcquisitionConfiguration::decode(
@@ -80,7 +92,14 @@ final readonly class AcquisitionHandler implements StageHandler
         $expectedPolicyVersion = $settings->routePolicyVersionForStage($this->stage);
         try {
             app(BindingAdapter::class)->snapshotProfile($settings, $this->stage);
-        } catch (\DomainException) {
+        } catch (\DomainException $failure) {
+            ProcessLog::deliveryWarning('acquisition_blocked', [
+                'stage' => $this->stage->value,
+                'platform' => $definition->code->value,
+                'reason' => 'binding_snapshot_invalid',
+                'exception' => $failure::class,
+            ]);
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
         $profileId = $this->resolveStageRouteProfileId($definition, $settings);
@@ -91,6 +110,12 @@ final readonly class AcquisitionHandler implements StageHandler
             default => throw new \LogicException('Unsupported acquisition stage.'),
         };
         if (! $capability instanceof SupportedListingCapability && ! $capability instanceof SupportedDetailCapability && ! $capability instanceof SupportedStatusCapability) {
+            ProcessLog::deliveryWarning('acquisition_blocked', [
+                'stage' => $this->stage->value,
+                'platform' => $definition->code->value,
+                'reason' => 'capability_unsupported',
+            ]);
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
         $endpoint = $definition->endpoints->get($capability->endpoints[0]);
@@ -102,6 +127,13 @@ final readonly class AcquisitionHandler implements StageHandler
             contract: $contract,
         );
         if ($targetId === null) {
+            ProcessLog::deliveryWarning('acquisition_blocked', [
+                'stage' => $this->stage->value,
+                'platform' => $definition->code->value,
+                'target_key' => $target->key,
+                'reason' => 'active_adapter_target_missing',
+            ]);
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
         $traffic = $this->stage === StageCode::StatusRefresh ? TrafficClass::StatusRefresh
@@ -121,7 +153,13 @@ final readonly class AcquisitionHandler implements StageHandler
                 stage: $this->stage,
                 registryCode: $registryCode,
             );
-        } catch (ParsingRuleSetDisabled|ParsingRuleSetUnavailable) {
+        } catch (ParsingRuleSetDisabled|ParsingRuleSetUnavailable $failure) {
+            ProcessLog::deliveryWarning('acquisition_blocked', [
+                'stage' => $this->stage->value,
+                'platform' => $definition->code->value,
+                'reason' => $failure instanceof ParsingRuleSetDisabled ? 'parsing_ruleset_disabled' : 'parsing_ruleset_unavailable',
+                'exception' => $failure::class,
+            ]);
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 

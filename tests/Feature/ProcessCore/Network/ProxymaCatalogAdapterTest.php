@@ -23,6 +23,7 @@ use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
+use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
 use App\Services\Procurement\Proxyma\Transport\TlsTrustAdapter;
 use Illuminate\Database\QueryException;
@@ -215,6 +216,7 @@ test('слоты исключают финансовые настройки, а 
     expect($migrator->getMigrationFiles($migrator->paths()))->toHaveKeys([
         '2026_11_09_000001_create_pxm_authority_tables',
         '2026_11_10_000014_restore_binding_audit_type',
+        '2026_12_04_000015_allow_profile_health_audit',
     ]);
     expect(DB::table('prc_network_authorities')->sole()->authority)->toBe('legacy');
 });
@@ -273,3 +275,25 @@ test('profile binding owner и journal mappings не принимают повт
     DB::table($table)->insert($row);
     expect(fn () => DB::transaction(fn () => DB::table($table)->insert($row)))->toThrow(QueryException::class);
 })->with(['profile', 'binding', 'owner', 'journal']);
+
+test('новый профиль Proxyma разрешается для карточки без исторической записи', function (): void {
+    P::activate();
+    $id = LedgerFixtures::uuid();
+    DB::table('pxm_route_profiles')->insert([
+        'id' => $id->value, 'tenant_key' => TenantKey::SYSTEM, 'profile_key' => 'native.fixture',
+        'strategy_key' => 'uniform_random', 'revision' => 3,
+    ]);
+    $resolver = app(ProfileResolver::class);
+    expect($resolver->snapshot(key: 'native.fixture')?->string('id'))->toBe($id->value)
+        ->and($resolver->profile($id)->profileId?->value)->toBe($id->value);
+    $snapshot = new AcquisitionConfiguration(1, $id, 3, AcquisitionKind::Archive,
+        new DateTimeImmutable('2025-01-01'), new DateTimeImmutable('2025-12-31'), null, null);
+    expect(app(BindingAdapter::class)->snapshotProfile($snapshot, StageCode::Detail))
+        ->toBe(['profile_id' => $id->value, 'profile_version' => 3]);
+    DB::table('pxm_route_profiles')->where('id', $id->value)->increment('revision');
+    expect(app(BindingAdapter::class)->snapshotProfile($snapshot, StageCode::Detail))
+        ->toBe(['profile_id' => $id->value, 'profile_version' => 4]);
+    $newer = new AcquisitionConfiguration(1, $id, 5, AcquisitionKind::Archive,
+        new DateTimeImmutable('2025-01-01'), new DateTimeImmutable('2025-12-31'), null, null);
+    expect(fn () => app(BindingAdapter::class)->snapshotProfile($newer, StageCode::Detail))->toThrow(DomainException::class);
+});

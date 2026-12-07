@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Diagnostics;
 
+use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /** Retired raw namespaces only. Canonical acquisition evidence remains pinned. */
 final readonly class RawArtifactRetention
 {
+    private const int ADVISORY_LOCK_MAX_ATTEMPTS = 25;
+
+    private const int ADVISORY_LOCK_WAIT_US = 200_000;
+
     public function prune(int $limit): int
     {
         $rows = DB::table('prc_raw_artifacts')->whereRaw("last_seen_at < clock_timestamp() - interval '30 days'")
@@ -47,13 +53,25 @@ final readonly class RawArtifactRetention
     {
         $key = $disk.':'.$path;
         // Session gate spans object I/O without opening a database transaction.
-        DB::select('SELECT pg_advisory_lock(317, hashtext(?))', [$key]);
+        $locked = false;
+        for ($attempt = 0; $attempt < self::ADVISORY_LOCK_MAX_ATTEMPTS; $attempt++) {
+            $row = DB::selectOne('SELECT pg_try_advisory_lock(317, hashtext(?)) AS locked', [$key]);
+            if (is_object($row) && ($row->locked ?? false) === true) {
+                $locked = true;
+                break;
+            }
+            usleep(self::ADVISORY_LOCK_WAIT_US);
+        }
+        if (! $locked) {
+            throw new DependencyUnavailable('database');
+        }
         try {
             return $operation();
         } finally {
             try {
                 DB::select('SELECT pg_advisory_unlock(317, hashtext(?))', [$key]);
-            } catch (\Throwable) {
+            } catch (\Throwable $failure) {
+                ProcessLog::dependencyUnavailable('database', $failure);
             }
         }
     }

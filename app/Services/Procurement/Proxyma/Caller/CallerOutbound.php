@@ -28,7 +28,9 @@ use App\Models\Procurement\Proxyma\NetworkAuthority;
 use App\Models\Procurement\Proxyma\TargetLink;
 use App\Services\Procurement\Network\ResponseDecoder;
 use App\Services\Procurement\Network\UrlPolicy;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\UnableToWriteFile;
 use Proxyma\Application\Execution\FiniteOutboundExecutor;
@@ -46,6 +48,12 @@ final readonly class CallerOutbound
     {
         try {
             if (DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->value('authority') !== 'proxyma') {
+                Log::channel('network')->warning('Proxyma outbound blocked: network authority is not proxyma', [
+                    'traffic_class' => $plan->trafficClass->value,
+                    'target_id' => $plan->targetId->value,
+                    'physical_request_id' => $plan->physicalRequestId->value,
+                ]);
+
                 return new TransportBlocked(E\NetworkBlockedReason::ConfigurationHold);
             }
             if ($plan->bodyHash?->hex !== ($payload->body === null ? null : hash('sha256', $payload->body))) {
@@ -54,6 +62,23 @@ final readonly class CallerOutbound
 
             return app(RuntimeCaller::class)->run($plan, $context, fn (): TransportOutcome => $this->send($plan, $context, $gate, $policy, $budget, $payload));
         } catch (AdmissionRejected $denied) {
+            $safeReason = preg_match('/^[a-z0-9_.:-]{1,64}$/D', $denied->reason) === 1 ? $denied->reason : 'invalid_reason';
+            if ($plan->trafficClass === E\TrafficClass::Diagnostic) {
+                logger()->debug('Proxyma diagnostic admission rejected', ['reason' => $safeReason]);
+            } elseif (! str_contains($denied->reason, 'owner')) {
+                Log::channel('network')->warning('Proxyma outbound admission rejected', [
+                    'reason' => $safeReason,
+                    'traffic_class' => $plan->trafficClass->value,
+                    'target_id' => $plan->targetId->value,
+                    'physical_request_id' => $plan->physicalRequestId->value,
+                ]);
+            }
+            if (in_array($denied->reason, ['probe_expired_backoff', 'probe_not_due', 'probe_already_owned', 'probe_route_missing'], true)) {
+                $retry = $this->targetCooldown($plan);
+                if ($retry !== null) {
+                    return new TransportDeferred(E\NetworkDeferralReason::TargetCooldown, $retry);
+                }
+            }
             if ($denied->reason === 'owner_paused') {
                 return new TransportBlocked(E\NetworkBlockedReason::Paused);
             }
@@ -65,12 +90,34 @@ final readonly class CallerOutbound
         }
     }
 
+    private function targetCooldown(OutboundRequestPlan $plan): ?RetryAt
+    {
+        $health = PackageSchema::tables()['target_health'];
+        $deadline = DB::table((new TargetLink)->getTable().' as link')
+            ->join($health.' as h', function (JoinClause $join): void {
+                $join->on('h.target_id', '=', 'link.target_id')->on('h.tenant_key', '=', 'link.tenant_key');
+            })
+            ->where('link.tenant_key', TenantKey::SYSTEM)->where('link.source_target_id', $plan->targetId->value)
+            ->whereRaw("((h.state = 'open' AND h.open_until > clock_timestamp())
+                OR (h.state = 'half_open' AND h.probe_until > clock_timestamp()))")
+            ->selectRaw("CASE WHEN h.state = 'open' THEN h.open_until ELSE h.probe_until END AS retry_at")
+            ->first()?->retry_at;
+
+        return is_string($deadline) ? new RetryAt(new \DateTimeImmutable($deadline)) : null;
+    }
+
     private function send(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
         CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload): TransportOutcome
     {
         $target = DB::table((new TargetLink)->getTable())->where('tenant_key', TenantKey::SYSTEM)
             ->where('source_target_id', $plan->targetId->value)->value('target_id');
         if (! is_string($target)) {
+            Log::channel('network')->warning('Proxyma outbound blocked: source target link missing', [
+                'traffic_class' => $plan->trafficClass->value,
+                'target_id' => $plan->targetId->value,
+                'physical_request_id' => $plan->physicalRequestId->value,
+            ]);
+
             return new TransportBlocked(E\NetworkBlockedReason::ConfigurationHold);
         }
         $attempts = $plan->adapterClaim?->canary === true || $plan->trafficClass === E\TrafficClass::Diagnostic ? 1 : $plan->maxAttempts();
@@ -85,6 +132,12 @@ final readonly class CallerOutbound
                 $plan->profile->maxEntityBytes, $plan->profile->maxEntityBytes, $plan->profile->maxTextBytes ?? $plan->profile->maxEntityBytes));
         $result = app(FiniteOutboundExecutor::class)->execute($request,
             new CallerExecutionPort($plan, $context, $gate, $policy, $budget));
+        if ($plan->trafficClass === E\TrafficClass::Diagnostic && $result instanceof X\ExecutionBlocked) {
+            $reason = $result->safeDetails['admission_reason'] ?? $result->safeDetails['reason'] ?? $result->safeDetails['stage'] ?? $result->reason->value;
+            if (is_string($reason) && preg_match('/^[a-z_]{1,64}$/D', $reason)) {
+                logger()->debug('Proxyma diagnostic execution blocked', ['reason' => $reason]);
+            }
+        }
         $ids = match (true) {
             $result instanceof X\ExecutionUnknownAfterAuthorization => [$result->attemptId],
             $result instanceof X\ExecutionSucceeded, $result instanceof X\ExecutionDeferred, $result instanceof X\ExecutionBlocked => $result->attemptIds,
@@ -104,7 +157,7 @@ final readonly class CallerOutbound
         }
 
         if ($result instanceof X\ExecutionBlocked && $result->reason === X\BlockedReason::EmptyProfile) {
-            return new TransportDeferred(E\NetworkDeferralReason::NoRoute, new RetryAt(new \DateTimeImmutable('+1 second')), null, $last);
+            return new TransportDeferred(E\NetworkDeferralReason::NoRoute, new RetryAt(DatabaseClock::now(DB::connection())->modify('+1 second')), null, $last);
         }
         if ($result instanceof X\ExecutionBlocked && $this->canRevalidateStalePreauthorization($result, $plan)) {
             return new TransportDeferred(E\NetworkDeferralReason::DependencyUnavailable,

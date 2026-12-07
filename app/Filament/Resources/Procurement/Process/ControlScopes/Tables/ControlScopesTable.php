@@ -6,7 +6,9 @@ namespace App\Filament\Resources\Procurement\Process\ControlScopes\Tables;
 
 use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
 use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\ControlScope;
 use App\Models\User;
@@ -25,18 +27,18 @@ final class ControlScopesTable
     public static function configure(Table $table): Table
     {
         return $table->columns([
-            TextColumn::make('scope_key')->label('Область')->searchable()->sortable(),
-            TextColumn::make('scope_kind')->label('Тип')->formatStateUsing(fn (mixed $state): string => $state instanceof \BackedEnum ? (string) $state->value : '—'),
-            TextColumn::make('desired_mode')->label('Режим')->badge()
+            TextColumn::make('scope_kind')->label('Область обработки')->formatStateUsing(AdminPresentation::formatter(ScopeKind::class)),
+            TextColumn::make('scope_key')->label('Что управляется')->searchable()->sortable(),
+            TextColumn::make('desired_mode')->label('Режим обработки')->badge()
                 ->formatStateUsing(fn (mixed $state): string => $state === ControlMode::Paused ? 'Пауза оператора' : 'Работает')
                 ->color(fn (mixed $state): string => $state === ControlMode::Paused ? 'warning' : 'success'),
-            TextColumn::make('control_version')->label('Версия')->sortable(),
-            TextColumn::make('change_reason')->label('Причина')->placeholder('—')->wrap()->lineClamp(3)->tooltip(fn (?string $state): ?string => $state),
-            TextColumn::make('changed_by')->label('Кто (user id)')->placeholder('—')->toggleable(),
-            TextColumn::make('changed_at')->label('Когда')->dateTime()->placeholder('—')->sortable(),
+            TextColumn::make('change_reason')->label('Причина изменения')->placeholder('—')->wrap()->lineClamp(3)->tooltip(fn (?string $state): ?string => $state),
+            TextColumn::make('changed_at')->label('Изменено')->dateTime()->placeholder('—')->sortable(),
+            TextColumn::make('control_version')->label('Версия записи')->sortable()->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('changed_by')->label('Код пользователя')->placeholder('—')->toggleable(),
         ])
             ->filters([
-                SelectFilter::make('desired_mode')->label('Режим')->options([
+                SelectFilter::make('desired_mode')->label('Режим обработки')->options([
                     ControlMode::Paused->value => 'Пауза оператора',
                     ControlMode::Enabled->value => 'Работает',
                 ]),

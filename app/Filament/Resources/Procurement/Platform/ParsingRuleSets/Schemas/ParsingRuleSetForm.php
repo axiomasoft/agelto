@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Schemas;
 
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Models\Procurement\Platform\Platform;
 use Filament\Forms\Components\Select;
@@ -21,19 +22,19 @@ class ParsingRuleSetForm
     {
         return $schema
             ->components([
-                Section::make('Координаты набора правил')
+                Section::make('Область действия правил')
                     ->schema([
                         Select::make('platform_id')
                             ->label('Площадка')
-                            ->options(static fn (): array => Platform::query()->orderBy('code')->pluck('code', 'id')->all())
+                            ->options(static fn (): array => Platform::query()->orderBy('name')->pluck('name', 'id')->all())
                             ->required()
                             ->searchable(),
                         Select::make('stage')
-                            ->label('Стадия')
+                            ->label('Что читаем')
                             ->options([
-                                StageCode::Listing->value => StageCode::Listing->value,
-                                StageCode::Detail->value => StageCode::Detail->value,
-                                StageCode::StatusRefresh->value => StageCode::StatusRefresh->value,
+                                StageCode::Listing->value => AdminPresentation::label(StageCode::class, StageCode::Listing),
+                                StageCode::Detail->value => AdminPresentation::label(StageCode::class, StageCode::Detail),
+                                StageCode::StatusRefresh->value => AdminPresentation::label(StageCode::class, StageCode::StatusRefresh),
                             ])
                             ->in([
                                 StageCode::Listing->value,
@@ -46,17 +47,13 @@ class ParsingRuleSetForm
                             ->maxLength(64)
                             ->nullable(),
                         TextInput::make('scope_key')
-                            ->label('Scope')
+                            ->label('Область применения')
                             ->default('default')
                             ->required()
                             ->maxLength(64),
                         Select::make('auto_heal_mode')
-                            ->label('Режим самокоррекции')
-                            ->options([
-                                AutoHealMode::Disabled->value => 'Отключена (disabled)',
-                                AutoHealMode::Propose->value => 'Предлагать (propose)',
-                                AutoHealMode::AutoPromoteFallback->value => 'Авто-продвижение fallback (auto_promote_fallback)',
-                            ])
+                            ->label('Автоисправление')
+                            ->options(AdminPresentation::options(AutoHealMode::class))
                             ->default(AutoHealMode::Propose->value)
                             ->visible(static fn (): bool => (Auth::user()?->hasPermission(ParsingRuleSetPermission::AutoHeal) ?? false)
                                 || (Auth::user()?->hasPermission(ParsingRuleSetPermission::Update) ?? false))

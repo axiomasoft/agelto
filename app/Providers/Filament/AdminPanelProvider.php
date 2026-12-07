@@ -6,6 +6,7 @@ namespace App\Providers\Filament;
 
 use App\Filament\Pages\Dashboard;
 use App\Guards\Admin\Permissions\DocumentationPermission;
+use App\Http\Controllers\Procurement\DownloadDocumentController;
 use AzGuard\Filament\AzGuardPlugin;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -17,14 +18,13 @@ use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
 use Filament\Widgets\AccountWidget;
-use Filament\Widgets\FilamentInfoWidget;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
-use Proxyma\Filament\ProxymaPlugin;
 
 class AdminPanelProvider extends PanelProvider
 {
@@ -39,8 +39,16 @@ class AdminPanelProvider extends PanelProvider
                 'primary' => Color::Amber,
             ])
             ->plugins([
-                AzGuardPlugin::make()->guardPanel('admin'),
-                ProxymaPlugin::make(),
+                // Для возврата разделов AzGuard используйте AzGuardPlugin::make()->guardPanel('admin').
+                AzGuardPlugin::make()->guardPanel('admin')->resources(
+                    roles: false,
+                    roleGrants: false,
+                    permissionGrants: false,
+                    permissions: false,
+                    panels: false,
+                    doctor: false,
+                ),
+                // \Proxyma\Filament\ProxymaPlugin::make(),
             ])
             // Ресурсы раскладываются по доменным подпапкам (зеркало app/Models/**);
             // discoverResources рекурсивен — подхватывает вложенные namespace.
@@ -52,16 +60,13 @@ class AdminPanelProvider extends PanelProvider
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
             ->widgets([
                 AccountWidget::class,
-                FilamentInfoWidget::class,
             ])
-                // Стабильный порядок навигации; ресурсы используют только эти группы.
+            // Стабильный порядок навигации; ресурсы используют только эти группы.
             ->navigationGroups([
                 NavigationGroup::make('Закупки'),
                 NavigationGroup::make('Площадки'),
-                NavigationGroup::make('Сбор данных'),
-                NavigationGroup::make('Качество анализа'),
-                NavigationGroup::make('Настройка AI'),
-                NavigationGroup::make('Доступ и безопасность'),
+                NavigationGroup::make('Сбор и обработка'),
+                NavigationGroup::make('Настройка ИИ'),
                 NavigationGroup::make('Система'),
             ])
             ->navigationItems([
@@ -85,6 +90,10 @@ class AdminPanelProvider extends PanelProvider
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
+            ->authenticatedRoutes(function (): void {
+                Route::get('procurement/documents/{document}/download', DownloadDocumentController::class)
+                    ->whereNumber('document')->name('procurement.documents.download');
+            })
             ->authMiddleware([
                 Authenticate::class,
             ]);

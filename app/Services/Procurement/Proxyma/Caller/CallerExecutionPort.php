@@ -149,6 +149,10 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             responseProfile: $request->responseProfile, outcomePolicyKey: $request->outcomePolicyKey);
         $bindings = $gate->routePolicy();
         $profile = $effective->routeProfileId ?? ($bindings->profileId === null ? null : app(BindingAdapter::class)->activeProfile($bindings->profileId)->id);
+        if ($bindings->directOnly && $bindings->profileId !== null
+            && ! $profile?->equals(app(BindingAdapter::class)->activeProfile($bindings->profileId)->id)) {
+            throw new AdmissionRejected('direct_profile_required');
+        }
         if ($profile === null) {
             throw new AdmissionRejected('profile_missing');
         }
@@ -188,6 +192,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
                 profile: $profile, effective: $effective, route: $probeRoute);
         }
         $transport = app()->makeWith(PhysicalTransport::class, ['maxResponseBytes' => $plan->profile->maxEntityBytes,
+            'directOnly' => $bindings->directOnly,
             'cancelled' => static function () use ($context): bool {
                 try {
                     $context->tick();
@@ -240,11 +245,14 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $tables = PackageSchema::tables();
         $targetState = $this->probeHealth($db->table($tables['target_health'])
             ->where('tenant_key', TenantKey::SYSTEM)->where('target_id', $target->value));
-        if ($targetState === 'blocked') {
+        $profileState = $this->probeHealth($db->table($tables['profile_health'])
+            ->where('tenant_key', TenantKey::SYSTEM)->where('profile_id', $profile->id->value));
+        if ($targetState === 'blocked' || $profileState === 'blocked') {
             return null;
         }
 
         $targetRecovery = null;
+        $routeRecovery = null;
         $bootstrap = null;
         foreach ($snapshot->candidates as $candidate) {
             $route = $candidate->route;
@@ -255,14 +263,18 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
                 ->where('route_id', $route->id->value)->whereNull('credential_endpoint_id'));
             $pairState = $this->probeHealth($db->table($tables['route_target_health'])->where('tenant_key', $route->tenantKey->value)
                 ->where('route_id', $route->id->value)->where('target_id', $target->value));
-            $states = [$targetState, $routeState, $pairState];
+            $states = [$profileState, $targetState, $routeState, $pairState];
             if (in_array('blocked', $states, true)) {
                 continue;
             }
             if ($routeState === 'due' || $pairState === 'due') {
-                return $route;
+                $routeRecovery ??= $route;
+
+                continue;
             }
-            if ($targetState === 'due') {
+            // When the target itself is due, another eligible route distinguishes target recovery
+            // from a repeat failure of the previously probed pair.
+            if ($targetState === 'due' || $profileState === 'due') {
                 $targetRecovery ??= $route;
             }
             if ($allowBootstrap && in_array('unknown', $states, true)) {
@@ -270,7 +282,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             }
         }
 
-        return $targetRecovery ?? $bootstrap;
+        return $targetRecovery ?? $routeRecovery ?? $bootstrap;
     }
 
     /** Unlocked candidate read. ProbeCoordinator rechecks the selected route and health under locks. */
@@ -309,7 +321,6 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         // Consumer exception: начальный unknown становится due probe; PostgreSQL остаётся authority времени.
         $tables = PackageSchema::tables();
         foreach (['target_health' => ['tenant_key' => TenantKey::SYSTEM, 'target_id' => $request->targetId->value],
-            'profile_health' => ['tenant_key' => TenantKey::SYSTEM, 'profile_id' => $profile->value],
             'route_health' => ['tenant_key' => $route->tenantKey->value, 'route_id' => $route->id->value],
             'route_target_health' => ['tenant_key' => $route->tenantKey->value, 'route_id' => $route->id->value, 'target_id' => $request->targetId->value]] as $name => $identity) {
             $patch = ['state' => 'open', 'open_until' => DB::raw("clock_timestamp() - interval '1 second'")];

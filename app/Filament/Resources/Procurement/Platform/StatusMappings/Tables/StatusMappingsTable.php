@@ -25,21 +25,21 @@ final class StatusMappingsTable
                     ->placeholder('Через реестр')
                     ->wrapHeader(),
                 TextColumn::make('registry.code')
-                    ->label('Реестр')
+                    ->label('Код реестра')
                     ->searchable()
                     ->visibleFrom('md'),
                 TextColumn::make('applicability')
-                    ->label('Применимость')
+                    ->label('Где действует')
                     ->badge(),
                 TextColumn::make('source_stage')
-                    ->label('Этап площадки')
+                    ->label('Статус на площадке')
                     ->searchable()
                     ->wrapHeader()
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('canonical_status')
-                    ->label('Канонический статус')
+                    ->label('Статус в реестре закупок')
                     ->badge(),
             ])
             ->filters([
@@ -62,7 +62,7 @@ final class StatusMappingsTable
                     ->label('Реестр')
                     ->relationship('registry', 'name'),
                 SelectFilter::make('applicability')
-                    ->label('Применимость')
+                    ->label('Где действует')
                     ->options(StatusMappingApplicability::class)
                     ->query(function (Builder $query, array $data): Builder {
                         return match ($data['value'] ?? null) {
@@ -72,7 +72,7 @@ final class StatusMappingsTable
                         };
                     }),
                 SelectFilter::make('canonical_status')
-                    ->label('Канонический статус')
+                    ->label('Статус в реестре закупок')
                     ->options(ProcurementStatus::class),
                 Filter::make('only_unknown')
                     ->label('Только unknown')

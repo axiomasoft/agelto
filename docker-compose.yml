@@ -75,6 +75,8 @@ services:
       DB_PASSWORD_FILE: /run/secrets/db_password
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PREFIX:
+      HORIZON_PREFIX:
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
       CACHE_STORE: ${CACHE_STORE:-redis}
       READINESS_SCHEDULER_CACHE_STORE: ${READINESS_SCHEDULER_CACHE_STORE:-readiness}

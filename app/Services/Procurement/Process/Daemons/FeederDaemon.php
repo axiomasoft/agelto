@@ -72,6 +72,7 @@ final class FeederDaemon implements ProcessDaemon
             $granted = 0;
             $firstFailure = null;
             foreach ($this->producers as $name => $producer) {
+                $heartbeat?->__invoke();
                 try {
                     $granted += $producer->reconcile();
                 } catch (\Throwable $failure) {
@@ -90,6 +91,7 @@ final class FeederDaemon implements ProcessDaemon
                 if ($parent !== null) {
                     continue;
                 }
+                $heartbeat?->__invoke();
                 try {
                     $granted += $this->feeder->tick($lane);
                 } catch (\Throwable $failure) {
@@ -103,6 +105,7 @@ final class FeederDaemon implements ProcessDaemon
                     );
                 }
             }
+            $heartbeat?->__invoke();
             $consumed = $this->consume(wakes: $wakes, parentByLane: $parentByLane, failedLanes: $failedLanes);
             if ($firstFailure !== null) {
                 throw $firstFailure;
@@ -162,7 +165,9 @@ final class FeederDaemon implements ProcessDaemon
         $ids = [ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random()];
         ProcessLog::quarantined($code, ['message_id' => $wake->messageId->value]);
         $this->transaction->run(function () use ($wake, $code, $ids): void {
-            $this->outbox->quarantine($wake, $code, 3600);
+            if (! $this->outbox->quarantine($wake, $code, 3600)) {
+                return;
+            }
             $this->incidents->open(
                 fingerprint: ContentHash::of('outbox-quarantine:v1:feeder_wake:'.$code),
                 scopeKey: 'outbox:feeder_wake',

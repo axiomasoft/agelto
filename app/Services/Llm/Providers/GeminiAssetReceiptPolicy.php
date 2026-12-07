@@ -13,6 +13,7 @@ use App\Dto\Llm\Requests\ReceiptAssessment;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Llm\OperationDenied;
 use App\Services\Llm\Execution\AssetRecoveryPolicy;
 
@@ -71,7 +72,10 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
                 return new ReceiptAssessment(outcome: ReceiptOutcome::Success, cost: null, policyEvidence: 'gemini-assets/2:generation_unknown_usage_conservative_bound',
                     usage: $unknown->usage, resolvedModelVersion: $model, finishReason: $finish);
             }
-            $usage = self::generationUsage($rawUsage, blocked: $blocked);
+            $candidateBlockedOrZeroText = $blocked || in_array($finish, [
+                'SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'MAX_TOKENS', 'MALFORMED_FUNCTION_CALL', 'OTHER',
+            ], true);
+            $usage = self::generationUsage($rawUsage, allowZeroOutput: $candidateBlockedOrZeroText);
 
             return $usage === null ? $unknown : new ReceiptAssessment(outcome: ReceiptOutcome::Success, cost: null,
                 policyEvidence: 'gemini-assets/2:generation_reported_usage', usage: $usage, resolvedModelVersion: $model, finishReason: $finish);
@@ -136,18 +140,35 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
             return self::nonbillable(ReceiptOutcome::NonbillableCacheMiss, $status);
         }
 
-        return in_array($status, [400, 401, 402, 403], true) ? self::nonbillable(ReceiptOutcome::NonbillableRetry, $status) : null;
+        if (in_array($status, [400, 401, 402, 403], true)) {
+            try {
+                LogChannel::Process->warning('llm.provider_client_rejected', [
+                    'provider' => 'gemini',
+                    'purpose' => $purpose->value,
+                    'http_status' => $status,
+                ]);
+            } catch (\Throwable) {
+            }
+
+            return self::nonbillable(ReceiptOutcome::BilledError, $status);
+        }
+
+        return null;
     }
 
-    private static function generationUsage(mixed $value, bool $blocked = false): ?ProviderUsage
+    private static function generationUsage(mixed $value, bool $allowZeroOutput = false): ?ProviderUsage
     {
         if (! is_array($value)) {
             return null;
         }
         $prompt = $value['promptTokenCount'] ?? null;
         $cached = $value['cachedContentTokenCount'] ?? 0;
-        $output = array_key_exists('candidatesTokenCount', $value) ? $value['candidatesTokenCount'] : ($blocked ? 0 : null);
         $thinking = $value['thoughtsTokenCount'] ?? 0;
+        $total = $value['totalTokenCount'] ?? null;
+        $zeroOutputProvenByTotal = is_int($prompt) && is_int($thinking) && is_int($total) && $total === $prompt + $thinking;
+        $output = array_key_exists('candidatesTokenCount', $value)
+            ? $value['candidatesTokenCount']
+            : (($allowZeroOutput || $zeroOutputProvenByTotal) ? 0 : null);
         if (! is_int($prompt) || ! is_int($cached) || ! is_int($output) || ! is_int($thinking) || $cached > $prompt
             || min($prompt, $cached, $output, $thinking) < 0 || max($prompt, $cached, $output, $thinking) > 1_000_000_000) {
             return null;

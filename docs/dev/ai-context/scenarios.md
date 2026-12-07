@@ -46,8 +46,7 @@ status: living
    **не выполнять** (блокирует `screening`/`extraction`/`publication` на уровне отсутствия
    `prc_process_handler_holds` и бюджетного периода `llm_budget_periods`).
 3. **Маршрутизация прокси**: убедиться, что у активного профиля `prc_crawlers` привязан
-   `route_profile_id` с маршрутом на российский VDS (`PLAYWRIGHT_MCP_PROXY_SERVER`), а при
-   включённом VPN на хосте (`amn0`) IP адрес VDS выведен напрямую через физический шлюз LAN.
+   `route_profile_id` с маршрутом на российский VDS (`PLAYWRIGHT_MCP_PROXY_SERVER`).
 4. **Поэтапный прогон через `prc_control_scopes`**:
    - Итерация 1 (`listing`): поставить на паузу `acquisition:stage:detail` и
      `documents` (`php artisan process:control pause ...`), прогнать ограниченное окно

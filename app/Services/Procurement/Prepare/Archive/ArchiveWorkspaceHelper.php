@@ -94,7 +94,7 @@ final readonly class ArchiveWorkspaceHelper
         $remaining = (int) floor($deadlineAt - microtime(true) - self::persistenceReserveSeconds());
 
         if ($remaining < 1) {
-            throw new ArchiveValidationException('единый deadline распаковки исчерпан');
+            throw OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: $remaining, requiredSeconds: 1);
         }
 
         return min($configured, $remaining);
@@ -103,7 +103,7 @@ final readonly class ArchiveWorkspaceHelper
     public static function assertWithinDeadline(?float $deadlineAt): void
     {
         if ($deadlineAt !== null && microtime(true) >= $deadlineAt - self::persistenceReserveSeconds()) {
-            throw new ArchiveValidationException('единый deadline распаковки исчерпан');
+            throw OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: 0, requiredSeconds: 1);
         }
     }
 

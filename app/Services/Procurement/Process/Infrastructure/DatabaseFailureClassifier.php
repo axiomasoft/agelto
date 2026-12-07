@@ -16,7 +16,7 @@ use Illuminate\Database\QueryException;
  */
 final class DatabaseFailureClassifier
 {
-    private const array TRANSIENT = ['57P01', '57P02', '57P03', '57014'];
+    private const array TRANSIENT = ['40P01', '40001', '55P03', '57P01', '57P02', '57P03', '57014'];
 
     private const array CONTENTION = ['40001', '40P01', '55P03'];
 

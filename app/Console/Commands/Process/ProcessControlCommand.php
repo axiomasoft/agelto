@@ -21,12 +21,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * существующего пользователя, поэтому RBAC и audit actor не обходятся. Код 0 — команда settled
  * (applied/unchanged/duplicate), 1 — отказ без записей, 2 — неверные аргументы/нет прав.
  */
-#[Description('Typed operator command Process-ядра: pause, resume, cancel-work, cancel-run, retry-fault, retry-failed-item, ack-incident')]
+#[Description('Typed operator command Process-ядра: pause, resume, cancel-work, cancel-run, retry-fault, retry-failed-item, release-reviewed-listing, ack-incident')]
 #[AsCommand(name: 'process:control')]
-#[Signature('process:control {action : pause|resume|cancel-work|cancel-run|retry-fault|retry-failed-item|ack-incident} {target : scope key, work id, run id или incident id} {--user= : id или email оператора} {--reason= : причина для audit} {--expected= : ожидаемая control_version либо transition_seq} {--command-id= : UUID команды для dedup retry-fault/retry-failed-item}')]
+#[Signature('process:control {action : pause|resume|cancel-work|cancel-run|retry-fault|retry-failed-item|release-reviewed-listing|ack-incident} {target : scope key, work id, run id или incident id} {--user= : id или email оператора} {--reason= : причина для audit} {--expected= : ожидаемая control_version либо transition_seq} {--command-id= : UUID команды для dedup retry-fault/retry-failed-item}')]
 final class ProcessControlCommand extends Command
 {
-    private const array ACTIONS = ['pause', 'resume', 'cancel-work', 'cancel-run', 'retry-fault', 'retry-failed-item', 'ack-incident'];
+    private const array ACTIONS = ['pause', 'resume', 'cancel-work', 'cancel-run', 'retry-fault', 'retry-failed-item', 'release-reviewed-listing', 'ack-incident'];
 
     public function handle(ProcessOperatorCommands $commands): int
     {
@@ -36,8 +36,23 @@ final class ProcessControlCommand extends Command
         $expected = $this->option('expected');
         $actor = $this->actor();
 
-        if (! in_array($action, self::ACTIONS, true) || $actor === null || $reason === '' || ! is_string($expected) || preg_match('/^\d+$/D', $expected) !== 1) {
-            $this->error('Нужны: известное действие, существующий --user, --reason и числовой --expected.');
+        if (! in_array($action, self::ACTIONS, true)) {
+            $this->error("Неизвестное действие '{$action}'. Допустимо: ".implode(', ', self::ACTIONS).'.');
+
+            return self::INVALID;
+        }
+        if ($actor === null) {
+            $this->error('Не найден существующий оператор для --user (укажите numeric ID или email).');
+
+            return self::INVALID;
+        }
+        if ($reason === '') {
+            $this->error('Не указана причина для audit: передайте непустой --reason.');
+
+            return self::INVALID;
+        }
+        if (! is_string($expected) || preg_match('/^\d+$/D', $expected) !== 1) {
+            $this->error('Ожидаемая версия --expected должна быть неотрицательным целым числом.');
 
             return self::INVALID;
         }
@@ -47,6 +62,7 @@ final class ProcessControlCommand extends Command
             $result = match ($action) {
                 'pause' => $commands->pauseScope($actor, $target, $version, $reason),
                 'resume' => $commands->resumeScope($actor, $target, $version, $reason),
+                'release-reviewed-listing' => $commands->releaseReviewedListing($actor, new WorkId(new ProcessUuid($target)), $version, $reason),
                 'cancel-work' => $commands->cancelWork($actor, new WorkId(new ProcessUuid($target)), $version, $reason),
                 'cancel-run' => $commands->cancelRun($actor, new ProcessUuid($target), $version, $reason),
                 'retry-fault' => $commands->retryHandlerFaultedWork($actor, new WorkId(new ProcessUuid($target)), $version, new ProcessUuid($this->commandId()), $reason),
@@ -80,6 +96,9 @@ final class ProcessControlCommand extends Command
 
             return self::SUCCESS;
         }
+        if ($result->status->value === 'version_conflict' && $result->controlVersion === null) {
+            $line .= ' (перечитайте актуальный transition_seq / control_version и повторите команду)';
+        }
         $this->error($line);
 
         return self::FAILURE;
@@ -92,7 +111,9 @@ final class ProcessControlCommand extends Command
             return null;
         }
 
-        return ctype_digit($identifier) ? User::query()->find((int) $identifier) : User::query()->where('email', $identifier)->first();
+        return ctype_digit($identifier)
+            ? User::query()->find((int) $identifier)
+            : User::query()->whereRaw('LOWER(email) = ?', [mb_strtolower($identifier)])->first();
     }
 
     private function commandId(): string

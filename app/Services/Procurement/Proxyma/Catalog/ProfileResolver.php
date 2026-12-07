@@ -36,26 +36,20 @@ final readonly class ProfileResolver
             return new ProfileBindings(HistoricalCatalog::bindings($source), $source);
         }
         $tables = PackageSchema::tables();
-        $query = DB::table((new ProfileLink)->getTable().' as l')
-            ->join($tables['route_profiles'].' as p', 'p.id', '=', 'l.profile_id')
-            ->where('l.tenant_key', TenantKey::SYSTEM)->where('p.tenant_key', TenantKey::SYSTEM)->whereNull('p.retired_at');
-        $id === null
-            ? $query->where('p.profile_key', $provider ? $this->policy->providerRouteProfile : $this->policy->defaultRouteProfile)
-            : $query->where('l.source_profile_id', $id->value);
-        $profile = $query->orderByDesc('l.source_version')->first(['l.source_profile_id', 'l.profile_id']);
-        if ($profile === null || ! is_string($profile->source_profile_id) || ! is_string($profile->profile_id)) {
+        $snapshot = $this->packageSnapshot($id, $provider ? $this->policy->providerRouteProfile : $this->policy->defaultRouteProfile);
+        if ($snapshot === null) {
             throw new OutboundUnavailable(new TransportBlocked(NetworkBlockedReason::ConfigurationHold));
         }
         $bindings = [];
         /** @var object{id: string}&\stdClass $route */
         foreach (DB::table($tables['route_profile_members'].' as m')->join($tables['routes'].' as r', 'r.id', '=', 'm.route_id')
-            ->where('m.profile_id', $profile->profile_id)->where('m.tenant_key', TenantKey::SYSTEM)
+            ->where('m.profile_id', $snapshot->string('profile_id'))->where('m.tenant_key', TenantKey::SYSTEM)
             ->where('r.tenant_key', TenantKey::SYSTEM)->whereNull('r.retired_at')->orderBy('r.id')
             ->get(['r.id']) as $route) {
             $bindings[] = new HttpRouteBinding(new ProcessUuid($route->id));
         }
 
-        return new ProfileBindings($bindings, new ProcessUuid($profile->source_profile_id));
+        return new ProfileBindings($bindings, new ProcessUuid($snapshot->string('id')));
     }
 
     public function outboundRoutes(ProfileBindings $policy): ProfileBindings
@@ -69,13 +63,26 @@ final readonly class ProfileResolver
         if (DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->value('authority') !== 'proxyma') {
             return HistoricalCatalog::profile($id, $key ?? $this->policy->defaultRouteProfile);
         }
+
+        return $this->packageSnapshot($id, $key ?? $this->policy->defaultRouteProfile);
+    }
+
+    private function packageSnapshot(?ProcessUuid $id, string $key): ?LedgerRow
+    {
         $links = (new ProfileLink)->getTable();
         $tables = PackageSchema::tables();
-        $condition = $id === null ? 'p.profile_key = ?' : 'l.source_profile_id = ?::uuid';
+        $condition = $id === null ? 'p.profile_key = ?' : 'COALESCE(l.source_profile_id, p.id) = ?::uuid';
 
-        return LedgerRow::one("SELECT l.source_profile_id AS id, p.profile_key, l.source_version AS policy_version
-            FROM {$links} l JOIN {$tables['route_profiles']} p ON p.id=l.profile_id AND p.tenant_key=l.tenant_key
-            WHERE l.tenant_key=? AND p.retired_at IS NULL AND {$condition}
-            ORDER BY l.source_version DESC LIMIT 1", [TenantKey::SYSTEM, $id === null ? ($key ?? $this->policy->defaultRouteProfile) : $id->value]);
+        $row = LedgerRow::one("SELECT l.source_profile_id, COALESCE(l.source_profile_id, p.id) AS id, p.id AS profile_id,
+                p.profile_key, COALESCE(l.source_version, p.revision) AS policy_version
+            FROM {$tables['route_profiles']} p LEFT JOIN {$links} l ON p.id=l.profile_id AND p.tenant_key=l.tenant_key
+            WHERE p.tenant_key=? AND p.retired_at IS NULL AND {$condition}
+            ORDER BY l.source_version DESC LIMIT 1", [TenantKey::SYSTEM, $id === null ? $key : $id->value]);
+        if ($row !== null && $row->nullableString('source_profile_id') === null
+            && HistoricalCatalog::profile(new ProcessUuid($row->string('id')), '') !== null) {
+            return null;
+        }
+
+        return $row;
     }
 }

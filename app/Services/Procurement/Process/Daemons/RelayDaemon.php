@@ -67,7 +67,13 @@ final class RelayDaemon implements ProcessDaemon
             $heartbeat?->__invoke();
             $wake = $this->decode($message);
             if (is_string($wake)) {
-                $this->quarantine($message, $wake);
+                try {
+                    $this->quarantine($message, $wake);
+                } catch (\Throwable $failure) {
+                    $this->release(array_slice($messages, $index), 'relay_quarantine_failed');
+
+                    throw $failure;
+                }
 
                 continue;
             }
@@ -82,15 +88,20 @@ final class RelayDaemon implements ProcessDaemon
                 return new DaemonTick($published, 'redis_publish_failed');
             }
             // Mark после publish: false означает takeover claim — duplicate допустим, mark чужого запрещён.
-            if ($this->outbox->markPublished($message)) {
-                $published++;
+            try {
+                if ($this->outbox->markPublished($message)) {
+                    $published++;
+                }
+            } catch (\Throwable $failure) {
+                $this->release(array_slice($messages, $index + 1), 'relay_mark_failed');
+
+                throw $failure;
             }
         }
+        // Redis publish в этом тике не падал: сбрасываем счётчик backoff независимо от quarantined-сообщений.
+        $this->publishFailures = 0;
         if ($this->outbox->quarantinedCount(OutboxKind::WorkWake) > 0) {
             $error = 'outbox_quarantined';
-        }
-        if ($error === null) {
-            $this->publishFailures = 0;
         }
 
         return new DaemonTick($published, $error);
@@ -134,7 +145,9 @@ final class RelayDaemon implements ProcessDaemon
         $ids = [ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random()];
         ProcessLog::quarantined($code, ['message_id' => $message->messageId->value]);
         $this->transaction->run(function () use ($message, $code, $ids): void {
-            $this->outbox->quarantine($message, $code, self::QUARANTINE_RETRY_SECONDS);
+            if (! $this->outbox->quarantine($message, $code, self::QUARANTINE_RETRY_SECONDS)) {
+                return;
+            }
             $this->incidents->open(
                 fingerprint: ContentHash::of('outbox-quarantine:v1:work_wake:'.$code),
                 scopeKey: 'outbox:work_wake',

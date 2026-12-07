@@ -26,11 +26,11 @@ final class WorkItemResource extends Resource
 
     protected static ?string $model = WorkItem::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Система';
+    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
 
-    protected static ?int $navigationSort = 23;
+    protected static ?int $navigationSort = 30;
 
-    protected static ?string $navigationLabel = 'Процессы: работа';
+    protected static ?string $navigationLabel = 'Очередь задач';
 
     protected static ?string $modelLabel = 'работа процесса';
 

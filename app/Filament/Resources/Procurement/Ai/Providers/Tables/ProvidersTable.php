@@ -9,6 +9,7 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 
 class ProvidersTable
@@ -18,31 +19,31 @@ class ProvidersTable
         return $table
             ->columns([
                 TextColumn::make('code')
-                    ->label('Код')
+                    ->label('Код провайдера')
                     ->searchable()
                     ->copyable(),
                 TextColumn::make('driver')
-                    ->label('Драйвер')
+                    ->label('Тип подключения')
                     ->searchable(),
                 TextColumn::make('base_url')
-                    ->label('Базовый адрес')
+                    ->label('Адрес API')
                     ->placeholder('Стандартный адрес драйвера')
                     ->wrap()
                     ->toggleable(),
                 IconColumn::make('is_active')
-                    ->label('Активен')
+                    ->label('Включён')
                     ->boolean(),
-                TextColumn::make('created_at')
+                TextColumn::make('created_at')->label('Добавлен')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('updated_at')
+                TextColumn::make('updated_at')->label('Изменён')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                //
+                TernaryFilter::make('is_active')->label('Провайдер включён'),
             ])
             ->recordActions([
                 EditAction::make(),

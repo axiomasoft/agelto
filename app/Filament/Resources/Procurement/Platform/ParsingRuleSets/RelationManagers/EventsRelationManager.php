@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Platform\ParsingRuleSets\RelationManagers;
 
+use App\Enums\Procurement\Parsing\ParsingRuleActorType;
+use App\Enums\Procurement\Parsing\ParsingRuleEventType;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
+use App\Filament\Support\AdminPresentation;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -19,7 +22,7 @@ class EventsRelationManager extends RelationManager
 
     protected static string $relationship = 'events';
 
-    protected static ?string $title = 'Журнал событий';
+    protected static ?string $title = 'История изменений';
 
     public function table(Table $table): Table
     {
@@ -32,10 +35,10 @@ class EventsRelationManager extends RelationManager
                     ->dateTime()
                     ->sortable(),
                 TextColumn::make('event_type')
-                    ->label('Событие')
+                    ->label('Что произошло')->formatStateUsing(AdminPresentation::formatter(ParsingRuleEventType::class))
                     ->badge(),
                 TextColumn::make('actor_type')
-                    ->label('Инициатор')
+                    ->label('Кто изменил')->formatStateUsing(AdminPresentation::formatter(ParsingRuleActorType::class))
                     ->badge()
                     ->visibleFrom('md'),
                 TextColumn::make('ruleVersion.version')

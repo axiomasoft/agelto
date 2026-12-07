@@ -1,0 +1,449 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Guards\Admin\Roles\OperatorRole;
+use App\Models\User;
+use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Proxyma\Application\Catalog\RotateCredentials;
+use Proxyma\Contracts\CatalogCommands;
+use Proxyma\Domain\Catalog\ActorRef;
+use Proxyma\Domain\Catalog\CatalogMutationActor;
+use Proxyma\Domain\Catalog\EgressIdentity;
+use Proxyma\Domain\Catalog\ProxyProtocol;
+use Proxyma\Domain\Catalog\RouteKind;
+use Proxyma\Domain\Catalog\SetRouteEnabledCommand;
+use Proxyma\Domain\Catalog\UpsertEndpointCommand;
+use Proxyma\Domain\Catalog\UpsertRouteCommand;
+use Proxyma\Domain\Catalog\UpsertRouteProfileCommand;
+use Proxyma\Domain\Execution\Uuid;
+use Proxyma\Domain\Policy\TenantKey;
+use Proxyma\Infrastructure\Database\PackageSchema;
+use Tests\Support\ProcessCore\ProxymaFixtures as P;
+
+beforeEach(function (): void {
+    P::clean();
+    DB::table('prc_desktop_captures')->delete();
+    DB::table('prc_desktop_profile_bindings')->delete();
+    DB::table('prc_desktop_workstations')->delete();
+});
+
+afterEach(function (): void {
+    DB::table('prc_desktop_captures')->delete();
+    DB::table('prc_desktop_profile_bindings')->delete();
+    DB::table('prc_desktop_workstations')->delete();
+    P::resetAuthority();
+    P::clean();
+});
+
+function desktopMutationActor(User $user, int $expectedRevision = 0): CatalogMutationActor
+{
+    return new CatalogMutationActor(
+        new ActorRef('operator', (string) $user->id),
+        'desktop sync test',
+        expectedRevision: $expectedRevision,
+        idempotencyKey: 'desktop-sync-'.Str::uuid(),
+        authorityVersion: 'proxyma:2',
+    );
+}
+
+test('динамическая синхронизация профиля маршрутов автоматически создаёт и блокирует профили станции', function (): void {
+    P::activate();
+    Artisan::call('guard:sync-roles');
+    $user = User::factory()->create();
+    $user->assignRole(OperatorRole::class);
+    $this->actingAs($user);
+
+    $commands = app(CatalogCommands::class);
+    $rotate = app(RotateCredentials::class);
+    $sync = app(DesktopWorkstationSyncService::class);
+    $tenant = TenantKey::system();
+
+    $ep1 = Uuid::random();
+    $ep2 = Uuid::random();
+    $route1 = Uuid::random();
+    $route2 = Uuid::random();
+    $profileId = Uuid::random();
+
+    $endpoint1 = $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $ep1,
+        $tenant,
+        ProxyProtocol::Http,
+        '10.10.0.1',
+        8081,
+        null,
+        desktopMutationActor($user),
+    ));
+    $rotate->handle($ep1, $tenant, 'user1', 'pass1', desktopMutationActor($user, $endpoint1->revision));
+
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route1,
+        $tenant,
+        'eis-route-1',
+        RouteKind::Proxy,
+        $ep1,
+        true,
+        new EgressIdentity('egress-1'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+    $profile = $commands->upsertProfile(new UpsertRouteProfileCommand(
+        $profileId,
+        $tenant,
+        'eis-detail-test',
+        [$route1],
+        'uniform_random',
+        desktopMutationActor($user),
+    ));
+
+    $ws = $sync->registerWorkstation('ws-auto-1', 'eis-detail-test');
+
+    // 1. Первый опрос автоматически создаёт привязку для route1 и отдаёт креды из SecretResolver.
+    $response1 = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config');
+    $response1->assertOk();
+    expect($response1->headers->get('Cache-Control'))->toContain('no-store');
+    $profiles1 = $response1->json('profiles');
+    expect($profiles1)->toHaveCount(1);
+    expect($profiles1[0]['mode'])->toBe('proxy');
+    expect($profiles1[0]['route_id'])->toBe($route1->value);
+    expect($profiles1[0]['proxy']['host'])->toBe('10.10.0.1');
+    expect($profiles1[0]['proxy']['port'])->toBe(8081);
+    expect($profiles1[0]['proxy']['username'])->toBe('user1');
+    expect($profiles1[0]['proxy']['password'])->toBe('pass1');
+
+    $profileName1 = $profiles1[0]['profile'];
+    $gen1 = $profiles1[0]['generation'];
+
+    // 2. Станция подтверждает применение; в БД нет пароля, а статус in_sync = true.
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => $profileName1,
+        'applied_generation' => $gen1,
+        'status' => 'applied',
+    ])->assertOk()->assertJson(['stale' => false, 'apply_status' => 'applied']);
+
+    $report = $sync->statusReport($ws['workstation_id']);
+    expect($report[0]['in_sync'])->toBeTrue();
+
+    // 3. Администратор динамически добавляет второй прокси в профиль eis-detail-test.
+    $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $ep2,
+        $tenant,
+        ProxyProtocol::Http,
+        '10.10.0.2',
+        8082,
+        null,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route2,
+        $tenant,
+        'eis-route-2',
+        RouteKind::Proxy,
+        $ep2,
+        true,
+        new EgressIdentity('egress-2'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+    $profile = $commands->upsertProfile(new UpsertRouteProfileCommand(
+        $profileId,
+        $tenant,
+        'eis-detail-test',
+        [$route1, $route2],
+        'uniform_random',
+        desktopMutationActor($user, $profile->revision),
+    ));
+
+    $response2 = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk();
+    expect($response2->json('profiles'))->toHaveCount(2);
+
+    // 4. Администратор удаляет route1 из профиля и отключает route2 -> оба переходят в fail-closed blocked без падения.
+    $commands->upsertProfile(new UpsertRouteProfileCommand(
+        $profileId,
+        $tenant,
+        'eis-detail-test',
+        [$route2],
+        'uniform_random',
+        desktopMutationActor($user, $profile->revision),
+    ));
+    $commands->setRouteEnabled(new SetRouteEnabledCommand(
+        $route2,
+        $tenant,
+        false,
+        desktopMutationActor($user, 1),
+    ));
+
+    $response3 = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk();
+    $byRoute = collect($response3->json('profiles'))->keyBy('route_id');
+    expect($byRoute[$route1->value]['mode'])->toBe('blocked');
+    expect($byRoute[$route1->value]['block_reason'])->toBe('removed_from_profile');
+    expect($byRoute[$route2->value]['mode'])->toBe('blocked');
+    expect($byRoute[$route2->value]['block_reason'])->toBe('route_disabled');
+});
+
+test('приём карточки идемпотентен, отклоняет конфликт и не пускает неавторизованную станцию', function (): void {
+    $sync = app(DesktopWorkstationSyncService::class);
+    $ws = $sync->registerWorkstation('ws-capture-1');
+
+    $this->getJson('/api/desktop/v1/config')->assertUnauthorized();
+
+    $workUuid = (string) Str::uuid();
+    $body = [
+        'work_uuid' => $workUuid,
+        'work_revision' => 2,
+        'profile_name' => 'eis-1',
+        'schema_name' => 'eis.common_info_fields.v1',
+        'reg_number' => '0338200009125000001',
+        'event_kind' => 'finished',
+        'payload' => ['fields' => [['label' => 'ИКЗ', 'value' => '252410001365041010100100020011811244']]],
+    ];
+
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $body)
+        ->assertOk()
+        ->assertJson(['accepted' => true, 'duplicate' => false]);
+
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $body)
+        ->assertOk()
+        ->assertJson(['accepted' => true, 'duplicate' => true]);
+
+    $conflicting = $body;
+    $conflicting['payload'] = ['fields' => [['label' => 'ИКЗ', 'value' => '999999999999999999999999999999999999']]];
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $conflicting)
+        ->assertStatus(409);
+});
+
+test('один прокси-маршрут нельзя привязать одновременно к двум профилям и поддерживаются platform_code и metadata', function (): void {
+    P::activate();
+    Artisan::call('guard:sync-roles');
+    $user = User::factory()->create();
+    $user->assignRole(OperatorRole::class);
+    $this->actingAs($user);
+
+    $commands = app(CatalogCommands::class);
+    $sync = app(DesktopWorkstationSyncService::class);
+    $tenant = TenantKey::system();
+
+    $ep = Uuid::random();
+    $route = Uuid::random();
+    $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $ep,
+        $tenant,
+        ProxyProtocol::Http,
+        '10.20.0.1',
+        8080,
+        null,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route,
+        $tenant,
+        'eis-exclusive-route',
+        RouteKind::Proxy,
+        $ep,
+        true,
+        new EgressIdentity('egress-excl'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+
+    $ws = $sync->registerWorkstation('ws-exclusive-1');
+    $sync->bindProfile($ws['workstation_id'], 'eis-1', $route->value, 'eis', ['slot' => 'primary', 'region' => 'ru']);
+
+    expect(fn () => $sync->bindProfile($ws['workstation_id'], 'eis-2', $route->value, 'eis'))
+        ->toThrow(DomainException::class, 'One proxy route can only run in one browser profile');
+
+    $cfg = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk()->json('profiles');
+    expect($cfg)->toHaveCount(1);
+    expect($cfg[0]['platform_code'])->toBe('eis');
+    expect($cfg[0]['metadata'])->toBe(['slot' => 'primary', 'region' => 'ru']);
+});
+
+test('устаревший ACK отбрасывается, browser_disconnected сохраняется, socks5 блокируется, отключённая станция получает 401', function (): void {
+    P::activate();
+    Artisan::call('guard:sync-roles');
+    $user = User::factory()->create();
+    $user->assignRole(OperatorRole::class);
+    $this->actingAs($user);
+
+    $commands = app(CatalogCommands::class);
+    $sync = app(DesktopWorkstationSyncService::class);
+    $tenant = TenantKey::system();
+
+    $epSocks = Uuid::random();
+    $routeSocks = Uuid::random();
+    $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $epSocks,
+        $tenant,
+        ProxyProtocol::Socks5,
+        '5.129.193.16',
+        1080,
+        null,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $routeSocks,
+        $tenant,
+        'eis-socks-route',
+        RouteKind::Proxy,
+        $epSocks,
+        true,
+        new EgressIdentity('egress-socks'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+
+    $ws = $sync->registerWorkstation('ws-edge-1');
+    $sync->bindProfile($ws['workstation_id'], 'eis-1', $routeSocks->value);
+
+    // 1. SOCKS5 маршрут в браузерном профиле переводится в fail-closed blocked (unsupported_protocol).
+    $cfg = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk()->json('profiles');
+    expect($cfg[0]['mode'])->toBe('blocked');
+    expect($cfg[0]['block_reason'])->toBe('unsupported_protocol');
+    expect($cfg[0]['force_revoke'])->toBeTrue();
+
+    // 2. ACK со статусом browser_disconnected сохраняется, а более старый b1 после b3 отбрасывается как stale.
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => 'eis-1',
+        'applied_generation' => 'b3:r1:e1:c1',
+        'status' => 'browser_disconnected',
+        'error' => 'Браузер закрыт',
+    ])->assertOk()->assertJson(['stale' => false, 'apply_status' => 'browser_disconnected']);
+
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => 'eis-1',
+        'applied_generation' => 'b1:r1:e1:c1',
+        'status' => 'applied',
+    ])->assertOk()->assertJson(['stale' => true, 'applied_generation' => 'b3:r1:e1:c1']);
+
+    $report = $sync->statusReport($ws['workstation_id']);
+    expect($report[0]['in_sync'])->toBeFalse();
+    expect($report[0]['apply_status'])->toBe('browser_disconnected');
+
+    // 3. Отключённая рабочая станция немедленно получает 401 на всех эндпоинтах.
+    DB::table('prc_desktop_workstations')->where('id', $ws['workstation_id'])->update(['enabled' => false]);
+    $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertUnauthorized();
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => 'eis-1',
+        'applied_generation' => 'b4:r1:e1:c1',
+        'status' => 'applied',
+    ])->assertUnauthorized();
+});
+
+test('нездоровый маршрут в pxm_route_health блокирует профиль, устаревший r/e/c ACK отбрасывается, API stateless и CLI валидирует ввод', function (): void {
+    P::activate();
+    Artisan::call('guard:sync-roles');
+    $user = User::factory()->create();
+    $user->assignRole(OperatorRole::class);
+    $this->actingAs($user);
+
+    $commands = app(CatalogCommands::class);
+    $sync = app(DesktopWorkstationSyncService::class);
+    $tenant = TenantKey::system();
+
+    $ep = Uuid::random();
+    $route = Uuid::random();
+    $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $ep,
+        $tenant,
+        ProxyProtocol::Http,
+        '10.30.0.1',
+        8080,
+        null,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route,
+        $tenant,
+        'eis-health-route',
+        RouteKind::Proxy,
+        $ep,
+        true,
+        new EgressIdentity('egress-health'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+
+    $ws = $sync->registerWorkstation('ws-health-1');
+    $sync->bindProfile($ws['workstation_id'], 'eis-1', $route->value);
+
+    // 1. Stateless API не выставляет сессионные cookies.
+    $healthyResp = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk();
+    expect($healthyResp->headers->getCookies())->toBe([])
+        ->and($healthyResp->json('profiles.0.mode'))->toBe('proxy');
+
+    // Подтверждаем применение b1:r2:e2:c2, затем пробуем устаревший b1:r1:e1:c1.
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => 'eis-1',
+        'applied_generation' => 'b1:r2:e2:c2',
+        'status' => 'applied',
+    ])->assertOk()->assertJson(['stale' => false]);
+
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => 'eis-1',
+        'applied_generation' => 'b1:r1:e1:c1',
+        'status' => 'applied',
+    ])->assertOk()->assertJson(['stale' => true, 'applied_generation' => 'b1:r2:e2:c2']);
+
+    // 2. Переводим маршрут в open в pxm_route_health -> config отдаёт blocked (route_unhealthy) и statusReport отражает рассинхрон.
+    $tables = PackageSchema::tables();
+    DB::table($tables['route_health'])->updateOrInsert(
+        ['tenant_key' => TenantKey::SYSTEM, 'route_id' => $route->value],
+        [
+            'state' => 'open',
+            'reason_code' => 'credential_hold:1',
+            'open_until' => DB::raw("clock_timestamp() + interval '1 hour'"),
+            'updated_at' => DB::raw('clock_timestamp()'),
+        ],
+    );
+
+    $unhealthyResp = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk();
+    expect($unhealthyResp->json('profiles.0.mode'))->toBe('blocked')
+        ->and($unhealthyResp->json('profiles.0.block_reason'))->toBe('route_unhealthy');
+
+    $report = $sync->statusReport($ws['workstation_id']);
+    expect($report[0]['desired_generation'])->toEndWith(':unhealthy')
+        ->and($report[0]['in_sync'])->toBeFalse();
+
+    // 3. Другая станция не может перезаписать или выдать дубль за чужую карточку (409).
+    $ws2 = $sync->registerWorkstation('ws-health-2');
+    $capture = [
+        'work_uuid' => (string) Str::uuid(),
+        'work_revision' => 2,
+        'profile_name' => 'eis-1',
+        'schema_name' => 'eis.common_info_fields.v1',
+        'reg_number' => '0338200009125000001',
+        'event_kind' => 'finished',
+        'payload' => ['fields' => [['label' => 'ИКЗ', 'value' => '252410001365041010100100020011811244']]],
+    ];
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $capture)->assertOk();
+    $this->withToken($ws2['token'])->postJson('/api/desktop/v1/captures', $capture)->assertStatus(409);
+
+    // 4. CLI desktop:workstation корректно валидирует UUID, metadata и неизвестную станцию без неперехваченных исключений.
+    $this->artisan('desktop:workstation', [
+        'action' => 'bind',
+        '--workstation' => 'not-a-uuid',
+        '--profile' => 'eis-1',
+        '--route' => $route->value,
+    ])->assertExitCode(2);
+
+    $this->artisan('desktop:workstation', [
+        'action' => 'bind',
+        '--workstation' => $ws['workstation_id'],
+        '--profile' => 'eis-1',
+        '--route' => $route->value,
+        '--metadata' => '[1,2,3]',
+    ])->assertExitCode(2);
+
+    $this->artisan('desktop:workstation', [
+        'action' => 'status',
+        '--workstation' => (string) Str::uuid(),
+    ])->assertExitCode(1);
+});

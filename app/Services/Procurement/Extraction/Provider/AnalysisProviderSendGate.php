@@ -36,6 +36,7 @@ use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Execution\SendClaimResult;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\UrlPolicy;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
@@ -67,7 +68,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
     public function __construct(
         private ExecutionContext $context, private ProcessUuid $runId, private ProcessUuid $target,
         private RequestProfile $profile, private UrlPolicy $urlPolicy,
-        private string $apiKey,
+        #[\SensitiveParameter] private string $apiKey,
         private RequestRepository $requests,
         private FinancialReservationRepository $finance, private AnalysisRepository $analyses,
         private AnalysisRequestRepository $mapping, private ProcessTransaction $transactions,
@@ -250,9 +251,15 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
 
             return new SendClaimResult(null, self::admissionDenial($denied instanceof AdmissionRejected ? $denied->reason : ''));
         } finally {
-            if ($prepared !== null && ! $authorized && DB::table(PackageSchema::tables()['permits'])
-                ->where('id', $prepared->permit->permitId->value)->whereNull('authorized_at')->where('state', 'reserved')->exists()) {
-                app(ReservationService::class)->cancel(TenantKey::system(), $prepared->input->operation->operationId, $prepared->permit->permitId);
+            if ($prepared !== null && ! $authorized) {
+                try {
+                    if (DB::table(PackageSchema::tables()['permits'])
+                        ->where('id', $prepared->permit->permitId->value)->whereNull('authorized_at')->where('state', 'reserved')->exists()) {
+                        app(ReservationService::class)->cancel(TenantKey::system(), $prepared->input->operation->operationId, $prepared->permit->permitId);
+                    }
+                } catch (\Throwable $cleanupFailure) {
+                    ProcessLog::dependencyUnavailable('database', $cleanupFailure);
+                }
             }
         }
     }

@@ -14,6 +14,7 @@ use App\Dto\Procurement\Details\AwardData;
 use App\Dto\Procurement\Details\SupplierResultsData;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Process\Inputs\DetailInput;
+use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -24,6 +25,7 @@ use App\Enums\Procurement\AwardStatus;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\SnapshotConsistency;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\CheckpointStatus;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Models\Organization\Organization;
@@ -44,6 +46,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Database\QueryException;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Mockery\ExpectationInterface;
 use Tests\Support\Platforms\Contract\ContractRuntime;
@@ -360,4 +363,51 @@ test('artifact persistence failure is a storage dependency rather than a handler
     Storage::shouldReceive('disk')->with('local')->once()->andReturn($disk);
     expect(fn () => app(DetailArtifacts::class)->put(F::snapshot($f['request'], 'attributes')))
         ->toThrow(DependencyUnavailable::class, 'storage');
+});
+
+test('три неполных HTML ответа без номера карточки логируют предупреждение и переводят detail в policy_review', function (): void {
+    Log::spy();
+    F::bind();
+    ListingFixtures::bind();
+    $run = ListingFixtures::run(from: '2026-10-31');
+    $csv = <<<'CSV'
+        Реестровый номер закупки;Наименование закупки;Этап закупки;Дата размещения;Дата обновления;Начальная (максимальная) цена контракта;Способ определения поставщика (подрядчика, исполнителя), подрядной организации (размещения закупки)
+        00042;Работы;Подача заявок;31.10.2026;31.10.2026;;Электронный аукцион
+        CSV;
+    $page = EisContractManifest::listing()->parse(request: EisContractManifest::request(), response: ContractRuntime::response($csv, 'text/csv'));
+    ListingFixtures::finish(work: $run['work'], input: $run['input'], page: $page);
+
+    $workId = DB::table('prc_process_work')->where('stage', 'detail')->value('id');
+    assert(is_string($workId));
+    $work = new WorkId(new ProcessUuid($workId));
+    $execution = app(ExecutionContextFactory::class);
+    $finalizer = app(WorkFinalizer::class);
+    $stubHtml = '<html><body><p>Страница без идентификатора закупки</p></body></html>';
+
+    foreach ([1, 2, 3] as $strike) {
+        $outbound = new RecordingOutbound([
+            new TransportSucceeded(ContractRuntime::response($stubHtml, 'text/html')),
+        ]);
+        $handler = eisDetailFixtureHandler(outbound: $outbound);
+        $lease = FinalizeFixtures::running($work);
+        $outcome = $handler->execute(input: F::input($work), execution: $execution->open($lease));
+        if ($strike < 3) {
+            expect($outcome)->toBeInstanceOf(StagePartial::class);
+            assert($outcome instanceof StagePartial && $outcome->checkpoint instanceof DetailProgress);
+            expect($outcome->checkpoint->failures)->toBe($strike);
+        } else {
+            expect($outcome)->toBeInstanceOf(StageBlocked::class);
+            assert($outcome instanceof StageBlocked);
+            expect($outcome->reason)->toBe(BlockedReason::PolicyReview);
+        }
+        expect($finalizer->finish(lease: $lease, outcome: $outcome)->status->value)->toBe('applied');
+    }
+
+    expect(DB::table('prc_process_work')->where('id', $workId)->value('state'))->toBe('blocked')
+        ->and(DB::table('prc_process_work')->where('id', $workId)->value('reason_code'))->toBe('policy_review');
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, 'идентификатор закупки')
+        && $context['reg_number'] === '00042'
+        && $context['tab'] === 'common-info'
+        && $context['http_status'] === 200
+        && $context['identity_matches'] === 0)->times(3);
 });

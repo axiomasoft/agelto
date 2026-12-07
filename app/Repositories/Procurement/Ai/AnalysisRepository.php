@@ -28,17 +28,38 @@ use Illuminate\Support\Facades\DB;
 /** Typed canonical rows, deliberately independent of the legacy AnalysisRun model binding. */
 final class AnalysisRepository
 {
+    public function __construct(private readonly DocumentAnalysisRequestRepository $requests) {}
+
     /** @return list<PreparedAnalysisCandidate> Latest complete text for each unplanned current version. */
     public function preparedBacklog(): array
     {
+        return $this->preparedCandidates();
+    }
+
+    public function preparedCandidate(int $versionId): ?PreparedAnalysisCandidate
+    {
+        return $this->preparedCandidates($versionId)[0] ?? null;
+    }
+
+    /** @return list<PreparedAnalysisCandidate> */
+    private function preparedCandidates(?int $versionId = null): array
+    {
+        $versionFilter = $versionId === null
+            ? "AND NOT EXISTS (SELECT 1 FROM prc_process_runs p WHERE p.discovery_outcome='collecting'
+                AND p.cancel_requested_at IS NULL AND p.trigger_key LIKE (? || d.id::text || ':%'))"
+            : 'AND v.id=?';
         $rows = LedgerRow::all(
             "SELECT d.id AS document_id,d.head_generation,d.platform_id,d.procurement_id,v.id AS version_id,v.analysis_generation,
-                r.id AS representation_id,encode(r.content_hash,'hex') AS hash,encode(r.preparation_recipe_hash,'hex') AS preparation_hash
+                r.id AS representation_id,encode(r.content_hash,'hex') AS hash,encode(r.preparation_recipe_hash,'hex') AS preparation_hash,
+                b.disk AS file_disk, b.object_key AS file_key
              FROM prc_documents d JOIN prc_document_versions v ON v.id=d.current_version_id
+             JOIN prc_document_blobs b ON b.id=v.blob_id
              JOIN prc_document_representations r ON r.document_version_id=v.id
              WHERE d.removed_at IS NULL AND v.current_analysis_run_id IS NULL AND r.range_key='complete' AND r.kind='text'
                AND r.id=(SELECT max(s.id) FROM prc_document_representations s WHERE s.document_version_id=v.id AND s.range_key='complete' AND s.kind='text')
+               {$versionFilter}
              ORDER BY v.id LIMIT 50",
+            [$versionId ?? DocumentAnalysisRequestRepository::TRIGGER_PREFIX],
         );
 
         return array_map(static fn (LedgerRow $row): PreparedAnalysisCandidate => new PreparedAnalysisCandidate(
@@ -51,15 +72,17 @@ final class AnalysisRepository
             analysisGeneration: $row->int('analysis_generation'),
             platformId: $row->nullableInt('platform_id'),
             procurementId: $row->nullableInt('procurement_id'),
+            fileDisk: $row->string('file_disk'),
+            fileKey: $row->string('file_key'),
         ), $rows);
     }
 
     /** Serialize competing backlog producers in Document → Version order before creating the run. */
-    public function startPreparedRunLocked(int $documentId, AnalysisRunSnapshot $run): bool
+    public function startPreparedRunLocked(int $documentId, AnalysisRunSnapshot $run, bool $manual = false): bool
     {
         CallerTransaction::require('Prepared analysis planning');
         $document = LedgerRow::one(
-            'SELECT current_version_id,head_generation FROM prc_documents WHERE id=? FOR UPDATE',
+            'SELECT current_version_id,head_generation FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE',
             [$documentId],
         );
         $version = LedgerRow::one(
@@ -67,6 +90,7 @@ final class AnalysisRepository
             [$run->documentVersionId],
         );
         if ($version === null || $document === null
+            || (! $manual && $this->requests->hasPending($documentId))
             || $version->int('document_id') !== $documentId
             || $version->nullableString('current_analysis_run_id') !== null
             || $version->int('analysis_generation') + 1 !== $run->expectedAnalysisGeneration
@@ -90,7 +114,7 @@ final class AnalysisRepository
         $documentId = $ancestry->int('document_id');
         // Resolve ancestry without locks, then acquire the same Document → Version → Analysis prefix as finalization.
         $document = LedgerRow::one(
-            'SELECT current_version_id,head_generation,platform_id,procurement_id FROM prc_documents WHERE id=? FOR UPDATE',
+            'SELECT current_version_id,head_generation,platform_id,procurement_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE',
             [$documentId],
         ) ?? throw new \InvalidArgumentException('Missing source document.');
         $version = LedgerRow::one(
@@ -129,13 +153,14 @@ final class AnalysisRepository
             throw new \InvalidArgumentException('Finish or explicitly cancel the current analysis work first.');
         }
         $platformId = $document->int('platform_id');
+        $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId;
 
         return new ReanalysisSource(
             documentHeadGeneration: $document->int('head_generation'),
             nextAnalysisGeneration: $version->int('analysis_generation') + 1,
             previousScreeningWorkId: $screeningWorkId,
             platformId: $platformId,
-            cohortKey: $document->nullableInt('procurement_id') === null ? 'manual' : 'platform:'.$platformId,
+            cohortKey: $document->nullableInt('procurement_id') === null ? 'manual' : 'platform:'.$platformCode,
         );
     }
 

@@ -93,6 +93,26 @@ final readonly class WorkStoreSqlHelper
         }
     }
 
+    public function clearSettledProviderOperationLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): void
+    {
+        CallerTransaction::require('Provider settled operation checkpoint cleanup');
+        $envelope = $this->lockedCheckpoint($work);
+        $plan = $envelope?->providerRecoveryPlan;
+        if (! $plan instanceof ProviderRecoveryPlan) {
+            return;
+        }
+        if ($plan->physicalCallId != $physical) {
+            throw new \LogicException('Settled cleanup cannot clear a different pinned provider operation.');
+        }
+        $payload = $this->registry->payloadCodec()->encodeCheckpoint($envelope->withoutProviderRecovery());
+        if (DB::update(
+            'UPDATE prc_process_work SET checkpoint=?::jsonb,checkpoint_schema_version=?,checkpoint_seq=checkpoint_seq+1 WHERE id=? AND checkpoint_seq=?',
+            [$payload->json, $payload->schemaVersion, $workId->value->value, $work->int('checkpoint_seq')],
+        ) !== 1) {
+            throw new \LogicException('Provider settled cleanup checkpoint conflict.');
+        }
+    }
+
     /**
      * @param  \Closure(StoreWorkData): void  $storeWork
      */

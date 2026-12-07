@@ -201,3 +201,14 @@ test('организация по части 6 статьи 15 44-ФЗ разб�
         ->and($parties[1]->role)->toBe(ProcurementPartyRole::AuthorizedInstitution)
         ->and($parties[2]->role)->toBe(ProcurementPartyRole::Customer);
 });
+
+test('таблица внутри требований лота не подменяет сведения о размещающей организации и заказчике', function () {
+    $html = file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Card/parties-january-3.html'));
+    $html = str_replace('<div class="row lots-block">', '<div class="row lots-block"><table><tbody><tr><td>Позиция плана-графика</td></tr></tbody></table>', $html);
+    $parser = app(PartiesParser::class);
+    $parties = $parser->parse($html, strict: true);
+
+    expect(array_column($parties, 'role'))->toBe([
+        ProcurementPartyRole::Placer, ProcurementPartyRole::AuthorizedInstitution, ProcurementPartyRole::Customer,
+    ])->and($parser->authorizesReconciliation($html, $parties, strict: true))->toBeTrue();
+});

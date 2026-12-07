@@ -84,4 +84,24 @@ final readonly class RunStoreRepository
             actorId: $actorId,
         ));
     }
+
+    public function failCreatedRunLocked(ProcessUuid $runId, string $reason, ProcessUuid $eventId, ProcessUuid $projectionMessageId): void
+    {
+        CallerTransaction::require('Incomplete process run discovery closure');
+        $changed = DB::update("UPDATE prc_process_runs SET discovery_outcome='incomplete',discovery_closed_at=clock_timestamp(),
+            discovery_reason_code=?,transition_seq=2 WHERE id=? AND discovery_outcome='collecting' AND transition_seq=1", [$reason, $runId->value]);
+        if ($changed !== 1) {
+            throw new \LogicException('The process run discovery is no longer open.');
+        }
+        $this->transitions->recordRun(new TransitionData(
+            eventId: $eventId,
+            projectionMessageId: $projectionMessageId,
+            entityId: $runId,
+            entitySeq: 2,
+            previousState: 'collecting',
+            newState: 'incomplete',
+            reasonCode: $reason,
+            actor: ActorKind::System,
+        ));
+    }
 }

@@ -48,6 +48,6 @@ final readonly class RunProjector
         $counts = WorkStateCounts::fromMap($required);
         $state = $this->reducer->reduce(new RunFacts($header['cancelled'], $discovery, $header['started'] || $links > 0, $counts));
 
-        return new RunSummary($runId, $state, $discovery, $counts, $observes, $executed);
+        return new RunSummary($runId, $state, $discovery, $counts, $observes, $executed, $header['reason']);
     }
 }

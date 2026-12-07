@@ -98,11 +98,18 @@ optimistic version, audit transition с actor/before/after/reason. Прямых 
 | `cancelRun` | `transition_seq` run | `cancel_run` | Operator |
 | `acknowledgeIncident` | `transition_seq` incident | `acknowledge_incident` | Operator |
 | `retryHandlerFaultedWork` | `transition_seq` work + `commandId` | `retry_handler_fault` | только SuperAdmin |
+| `releaseReviewedListing` | `transition_seq` окна выдачи | `release_reviewed_listing` | SuperAdmin либо явное назначение |
 
 `ResumeScope` снимает только manual pause этой области: `blocked(handler_fault_limit)`, health и handler
 holds он не трогает. Повтор `commandId` возвращает `Duplicate` и прежний successor без второго intent.
 
-CLI: `process:control {pause|resume|cancel-work|cancel-run|retry-fault|ack-incident} {target} --user= --reason= --expected=`
+После разбора причины `policy_review` оператор может вернуть конкретное окно выдачи в очередь командой
+`process:control release-reviewed-listing WORK_UUID --user=ID --expected=SEQ --reason="основание проверки"`.
+Перед вызовом сверьте журнал физических попыток с попытками work, сроком восстановления цели и журналом Proxyma.
+Команда сохраняет UUID work, связь с запуском, поколение и историю попыток. Обычный admission при следующей
+доставке заново проверяет controls, состояние адаптера, маршруты и бюджеты.
+
+CLI: `process:control {pause|resume|cancel-work|cancel-run|retry-fault|retry-failed-item|release-reviewed-listing|ack-incident} {target} --user= --reason= --expected=`
 (код 0 — settled, 1 — отказ без записей, 2 — аргументы или права). UI, раздел «Система»: «Процессы: управление»
 (Pause/Resume), «Процессы: инциденты» (Acknowledge), «Процессы: запуски» (учёт required work, полнота discovery,
 `CancelRun`) и «Процессы: работа» (почему ждёт, следующая попытка, число попыток и отказов по объекту,

@@ -1,0 +1,15 @@
+[package]
+name = "agelto-desktop-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+serde_json = "1"
+uuid = "1"
+
+tempfile = "3"

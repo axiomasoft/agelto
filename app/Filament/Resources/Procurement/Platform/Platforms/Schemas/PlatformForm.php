@@ -23,17 +23,17 @@ class PlatformForm
                     ->description('Код, название и базовый адрес определяют источник закупочных данных.')
                     ->schema([
                         TextInput::make('uuid')
-                            ->label('UUID')
+                            ->label('Внутренний идентификатор')
                             ->disabled()
                             ->dehydrated(false),
                         TextInput::make('code')
-                            ->label('Код')
+                            ->label('Код площадки')
                             ->required(),
                         TextInput::make('name')
-                            ->label('Название')
+                            ->label('Название площадки')
                             ->required(),
                         TextInput::make('base_url')
-                            ->label('Базовый адрес')
+                            ->label('Адрес площадки')
                             ->url()
                             ->required(),
                     ])
@@ -67,7 +67,7 @@ class PlatformForm
                     ->description('Неактивная площадка не участвует в новых заданиях сбора.')
                     ->schema([
                         Toggle::make('is_active')
-                            ->label('Активна')
+                            ->label('Разрешить сбор с площадки')
                             ->required(),
                     ]),
             ]);

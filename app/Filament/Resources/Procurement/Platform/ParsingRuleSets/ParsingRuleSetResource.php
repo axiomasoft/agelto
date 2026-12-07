@@ -38,7 +38,7 @@ class ParsingRuleSetResource extends Resource
 
     protected static ?int $navigationSort = 50;
 
-    protected static ?string $navigationLabel = 'Правила парсинга';
+    protected static ?string $navigationLabel = 'Правила чтения';
 
     protected static ?string $modelLabel = 'набор правил парсинга';
 

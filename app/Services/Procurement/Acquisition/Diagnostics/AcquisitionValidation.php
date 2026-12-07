@@ -39,6 +39,7 @@ use App\Services\Procurement\Network\NetworkOwnerFence;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
@@ -68,13 +69,13 @@ final readonly class AcquisitionValidation
         $work->tick();
         $selector = $this->routes->outboundRoutes($routes);
         $selection = CallerSendFacts::needsProbe($routes, $first->targetId->value)
-            ? new TransportDeferred(NetworkDeferralReason::TargetCooldown, new RetryAt(new \DateTimeImmutable('+1 second'))) : null;
+            ? new TransportDeferred(NetworkDeferralReason::TargetCooldown, new RetryAt($work->dbNow()->value->modify('+1 second'))) : null;
         $probe = null;
         $owner = $work;
         if ($health->string('state') !== 'healthy' || $selection instanceof TransportDeferred) {
             $seconds = min(240, (int) floor($work->remainingSlice()->milliseconds / 1000) - 15);
             if ($seconds < 1) {
-                return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt(new \DateTimeImmutable('+1 second')));
+                return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($work->dbNow()->value->modify('+1 second')));
             }
             $authority = app(NetworkOwnerFence::class)->snapshot($work->lease())
                 ?? throw new \LogicException('Missing acquisition authority.');
@@ -92,7 +93,7 @@ final readonly class AcquisitionValidation
             if (! $claim instanceof AdapterValidationClaim) {
                 if ($probe === null && $claim instanceof TransportBlocked
                     && in_array($this->adapters->find($contract)?->string('state'), ['validating', 'suspect'], true)) {
-                    return new StageDeferred(DeferralReason::CapacityWait, new RetryAt(new \DateTimeImmutable('+1 second')));
+                    return new StageDeferred(DeferralReason::CapacityWait, new RetryAt($work->dbNow()->value->modify('+1 second')));
                 }
 
                 return $this->bridge->failure($claim instanceof TransportDeferred
@@ -132,9 +133,17 @@ final readonly class AcquisitionValidation
 
             return $result instanceof StageSucceeded ? new StageSucceeded(new ValidatedAcquisitionResult($result->result, $receipt)) : $result;
         } finally {
-            $this->tx->run(fn () => $this->adapters->release($owner));
+            try {
+                $this->tx->run(fn () => $this->adapters->release($owner));
+            } catch (\Throwable $cleanupFailure) {
+                ProcessLog::dependencyUnavailable('database', $cleanupFailure);
+            }
             if ($probe !== null) {
-                $this->tx->run(fn () => $this->operations->close($probe));
+                try {
+                    $this->tx->run(fn () => $this->operations->close($probe));
+                } catch (\Throwable $cleanupFailure) {
+                    ProcessLog::dependencyUnavailable('database', $cleanupFailure);
+                }
             }
         }
     }

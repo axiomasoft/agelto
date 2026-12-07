@@ -70,6 +70,17 @@ final class ProcessLog
         self::write('warning', 'process.sink_failed', ['sink' => $sink, ...self::failure($failure)]);
     }
 
+    /** @param array<string, int|string> $evidence */
+    public static function incidentOpened(string $incidentId, string $scopeKey, string $kind, array $evidence): void
+    {
+        self::write('error', 'process.incident_opened', [
+            'incident_id' => $incidentId,
+            'scope_key' => $scopeKey,
+            'kind' => $kind,
+            'evidence' => $evidence,
+        ]);
+    }
+
     /** @return array{exception: class-string<\Throwable>, sqlstate?: string} */
     private static function failure(\Throwable $failure): array
     {

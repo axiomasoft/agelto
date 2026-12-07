@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Platform;
 
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
+use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\TransferBudget;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
@@ -44,11 +45,12 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
         private ?int $platformId = null,
     ) {}
 
-    public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context): TransportOutcome
+    public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
+        HttpRequestPayload $payload = new HttpRequestPayload): TransportOutcome
     {
         if (! $context instanceof ExecutionContext || $this->routes === null || $this->platformId === null
             || $plan->idempotency !== IdempotencyClass::ReadOnly || ! in_array($plan->method, ['GET', 'HEAD'], true)) {
-            return $this->executor->execute($plan, $context, $this->gate, $this->urls, $this->budget);
+            return $this->executor->execute($plan, $context, $this->gate, $this->urls, $this->budget, $payload);
         }
         $routes = $this->routes;
         try {
@@ -59,7 +61,7 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
         $selection = CallerSendFacts::needsProbe($routes, $plan->targetId->value, $profile)
             ? new TransportDeferred(NetworkDeferralReason::TargetCooldown, new RetryAt(new \DateTimeImmutable('+1 second'))) : null;
         if (! $selection instanceof TransportDeferred) {
-            return $this->executor->execute($plan, $context, $this->gate, $this->urls, $this->budget);
+            return $this->executor->execute($plan, $context, $this->gate, $this->urls, $this->budget, $payload);
         }
         $seconds = min(300, (int) floor($context->remainingSlice()->milliseconds / 1000) - 15);
         if ($seconds < 1) {
@@ -83,7 +85,7 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
                 $single = new OutboundRequestPlan($plan->physicalRequestId, $plan->targetId, $plan->method,
                     $plan->url, $plan->profile, $plan->trafficClass, $plan->idempotency, $plan->bodyHash, 1, $plan->adapterClaim);
                 $gate = new CallerGate(new ProfileBindings([$binding], $routes->profileId));
-                $result = $this->executor->execute($single, $owner, $gate, $this->urls, $this->budget);
+                $result = $this->executor->execute($single, $owner, $gate, $this->urls, $this->budget, $payload);
             } finally {
                 $tx->run(fn () => $operations->close($probe));
             }
@@ -96,7 +98,7 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
                     $plan->url, $plan->profile, $plan->trafficClass, $plan->idempotency, $plan->bodyHash,
                     $plan->sendLimit === null ? null : $plan->sendLimit - 1, $plan->adapterClaim);
 
-                return $this->executor->execute($next, $context, $this->gate, $this->urls, $this->budget);
+                return $this->executor->execute($next, $context, $this->gate, $this->urls, $this->budget, $payload);
             }
             if (CallerSendFacts::operationSends($probe->id->value) > 0) {
                 return $result;

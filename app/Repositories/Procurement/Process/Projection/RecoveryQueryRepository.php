@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Outcomes\WorkCheckpointEnvelope;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -248,7 +249,7 @@ final readonly class RecoveryQueryRepository
     }
 
     /** Envelope сохраняет stage progress; работе без checkpoint даётся initial progress её codec. */
-    public function envelope(AuthoritySnapshot $snapshot, ?WorkCheckpointEnvelope $current, ProviderRecoveryPlan $plan): VersionedPayload
+    public function envelope(AuthoritySnapshot $snapshot, ?WorkCheckpointEnvelope $current, ProviderRecoveryPlan|NoProviderRecovery $plan): VersionedPayload
     {
         $progress = $current->stageProgress ?? $this->registry->initialProgress($snapshot->handler->stage);
 

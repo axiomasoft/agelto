@@ -51,6 +51,7 @@ final class DocumentStorageReconciler implements ReconcileCategory
             $this->cursor = null;
         }
         $cleaned = 0;
+        $firstFailure = null;
         foreach ($rows as $candidate) {
             $reservation = $candidate->reservation;
             $this->cursor = $reservation->id;
@@ -61,6 +62,7 @@ final class DocumentStorageReconciler implements ReconcileCategory
             } catch (\LogicException $invariant) {
                 throw $invariant;
             } catch (\Throwable $failure) {
+                $firstFailure ??= $failure;
                 ProcessLog::daemonError('reconcile', 'document_storage_reservation_cleanup_failed', $failure, [
                     'reservation_id' => $reservation->id->value,
                     'disk' => $reservation->disk,
@@ -83,6 +85,7 @@ final class DocumentStorageReconciler implements ReconcileCategory
             } catch (\LogicException $invariant) {
                 throw $invariant;
             } catch (\Throwable $failure) {
+                $firstFailure ??= $failure;
                 ProcessLog::daemonError('reconcile', 'document_storage_repair_recovery_failed', $failure, [
                     'blob_id' => $blob->id->value,
                     'disk' => $blob->disk,
@@ -112,6 +115,7 @@ final class DocumentStorageReconciler implements ReconcileCategory
             } catch (\LogicException $invariant) {
                 throw $invariant;
             } catch (\Throwable $failure) {
+                $firstFailure ??= $failure;
                 ProcessLog::daemonError('reconcile', 'document_storage_blob_cleanup_failed', $failure, [
                     'blob_id' => $blob->id->value,
                     'disk' => $blob->disk,
@@ -121,6 +125,9 @@ final class DocumentStorageReconciler implements ReconcileCategory
         if (count($candidates) < self::BLOB_BATCH) {
             $this->blobVerifiedAtCursor = null;
             $this->blobIdCursor = null;
+        }
+        if ($firstFailure !== null) {
+            throw $firstFailure;
         }
 
         return $cleaned;

@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\WorkItem;
 use App\Models\User;
@@ -35,10 +36,8 @@ final class WorkItemsTable
     public static function configure(Table $table): Table
     {
         return $table->columns([
-            TextColumn::make('id')->label('UUID')->searchable()->toggleable(isToggledHiddenByDefault: true),
-            TextColumn::make('updated_at')->label('Изменена')->dateTime()->sortable(),
-            TextColumn::make('stage')->label('Стадия')->formatStateUsing(fn (mixed $state): string => $state instanceof StageCode ? $state->value : '—')->searchable(),
-            TextColumn::make('state')->label('Состояние')->badge()
+            TextColumn::make('stage')->label('Что выполняется')->formatStateUsing(AdminPresentation::formatter(StageCode::class))->searchable(),
+            TextColumn::make('state')->label('Статус задачи')->badge()
                 ->formatStateUsing(fn (mixed $state): string => $state instanceof WorkState ? self::STATES[$state->value] : '—')
                 ->color(fn (mixed $state): string => match ($state) {
                     WorkState::Blocked, WorkState::FailedItem => 'danger',
@@ -46,19 +45,18 @@ final class WorkItemsTable
                     WorkState::Succeeded => 'success',
                     default => 'gray',
                 }),
-            TextColumn::make('why')->label('Почему ждёт')->state(static fn (WorkItem $record): string => self::why($record))->wrap(),
+            TextColumn::make('why')->label('Ход обработки')->state(static fn (WorkItem $record): string => self::why($record))->wrap(),
             TextColumn::make('due_at')->label('Следующая попытка')->dateTime()->placeholder('—')->sortable(),
+            TextColumn::make('updated_at')->label('Изменена')->dateTime()->sortable(),
             TextColumn::make('execution_attempts')->label('Попыток')->description(static fn (WorkItem $record): string => sprintf('отказов по объекту %d из 3', $record->item_failures)),
-            TextColumn::make('heartbeat_at')->label('Heartbeat')->dateTime()->placeholder('—')->toggleable(),
-            TextColumn::make('cohort_key')->label('Когорта')->toggleable(),
-            TextColumn::make('transition_seq')->label('Версия')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('id')->label('Идентификатор задачи')->searchable()->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('heartbeat_at')->label('Последний отклик')->dateTime()->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('cohort_key')->label('Группа задач')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('transition_seq')->label('Версия записи')->toggleable(isToggledHiddenByDefault: true),
         ])
             ->filters([
-                SelectFilter::make('state')->label('Состояние')->options(self::STATES),
-                SelectFilter::make('stage')->label('Стадия')->options(array_combine(
-                    array_map(static fn (StageCode $stage): string => $stage->value, StageCode::cases()),
-                    array_map(static fn (StageCode $stage): string => $stage->value, StageCode::cases()),
-                )),
+                SelectFilter::make('state')->label('Статус задачи')->options(self::STATES),
+                SelectFilter::make('stage')->label('Что выполняется')->options(AdminPresentation::options(StageCode::class)),
             ])
             ->recordActions([
                 Action::make('cancel_work')
@@ -97,13 +95,11 @@ final class WorkItemsTable
     /** Человекочитаемая причина вместо токенов lease. */
     private static function why(WorkItem $record): string
     {
-        $reason = $record->reason_code ?? '—';
+        $reason = AdminPresentation::workReason($record->reason_code ?? '—');
 
         return match ($record->state) {
             WorkState::Deferred => 'Отложена: '.$reason,
-            WorkState::Blocked => $reason === self::FAULT_LIMIT
-                ? 'Заблокирована: исчерпан бюджет ошибок handler; общее «Возобновить» не снимает'
-                : 'Заблокирована: '.$reason,
+            WorkState::Blocked => 'Приостановлена: '.$reason,
             WorkState::Running => 'Выполняется',
             WorkState::Admitted, WorkState::Ready => 'Ожидает исполнителя',
             WorkState::FailedItem, WorkState::Cancelled, WorkState::Superseded => 'Завершена: '.$reason,

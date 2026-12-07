@@ -205,6 +205,40 @@ class Proxy(socketserver.StreamRequestHandler):
                     (upstream if source is self.connection else self.connection).sendall(data)
 
 
+class AuthenticatedSocks(socketserver.StreamRequestHandler):
+    """Only the two loopback HTTP and TLS fixtures in this process are permitted."""
+
+    def handle(self):
+        def read_field():
+            return self.rfile.read(self.rfile.read(1)[0])
+
+        if self.rfile.read(1) != bytes([5]) or 2 not in read_field():
+            return
+        self.wfile.write(bytes([5, 2]))
+        if self.rfile.read(1) != bytes([1]):
+            return
+        authorized = read_field() == b"fixture" and read_field() == self.server.password
+        self.wfile.write(bytes([1, 0 if authorized else 1]))
+        if not authorized or self.rfile.read(4) != bytes([5, 1, 0, 1]):
+            return
+        ip = socket.inet_ntoa(self.rfile.read(4))
+        port = int.from_bytes(self.rfile.read(2), "big")
+        if (ip, port) not in (http_service.server_address, tls.server_address):
+            return
+        record({"kind": "socks", "port": self.server.server_address[1]})
+        with socket.create_connection((ip, port), timeout=5) as upstream:
+            self.wfile.write(bytes([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]))
+            while True:
+                ready, _, _ = select.select([self.connection, upstream], [], [], 5)
+                if not ready:
+                    return
+                for source in ready:
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    (upstream if source is self.connection else self.connection).sendall(data)
+
+
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -224,8 +258,14 @@ auth.stall = False
 stall_proxy = Server(("127.0.0.1", 0), Proxy)
 stall_proxy.reject = False
 stall_proxy.stall = True
-for service in (http_service, tls, proxy, auth, stall_proxy):
+socks = {}
+if len(sys.argv) > 3 and sys.argv[3] == "socks":
+    for key in ("one", "two", "three"):
+        socks[key] = Server(("127.0.0.1", 0), AuthenticatedSocks)
+        socks[key].password = key.encode()
+for service in (http_service, tls, proxy, auth, stall_proxy, *socks.values()):
     threading.Thread(target=service.serve_forever, daemon=True).start()
 print(json.dumps({"http": http_service.server_address[1], "tls": tls.server_address[1],
+                  **{k: v.server_address[1] for k, v in socks.items()},
                   "proxy": proxy.server_address[1], "auth": auth.server_address[1], "stall_proxy": stall_proxy.server_address[1]}), flush=True)
 threading.Event().wait()

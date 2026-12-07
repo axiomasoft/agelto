@@ -38,6 +38,7 @@ use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 
 /** One bounded operation; acceptance and every state change belong to WorkFinalizer. */
 final readonly class ScreeningHandler implements StageHandler
@@ -104,11 +105,28 @@ final readonly class ScreeningHandler implements StageHandler
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
+        $finishReason = 'unknown';
         try {
             $response = $this->executor->decodeGeneration($receipt);
+            $finishReason = $response->finishReason;
             $result = $this->validator->validate($task, $response->modelJson, $response->finishReason, unexpectedContent: $response->unexpectedContent);
-        } catch (\JsonException) {
+        } catch (\JsonException $failure) {
+            ProcessLog::deliveryWarning('llm_response_decode_failed', [
+                'stage' => 'screening',
+                'physical_call_id' => $receipt->call->authorization->physicalCallId,
+                'exception' => $failure::class,
+            ]);
             $result = new StructuredResult(StructuredDisposition::Unsupported);
+        }
+        if ($result->disposition !== StructuredDisposition::Accepted) {
+            ProcessLog::deliveryWarning('llm_validation_rejected', [
+                'stage' => 'screening',
+                'physical_call_id' => $receipt->call->authorization->physicalCallId,
+                'disposition' => $result->disposition->value,
+                'finish_reason' => $finishReason,
+                'reask_ordinal' => $progress->reaskOrdinal,
+                'error_count' => count($result->errors),
+            ]);
         }
         $ordinal = $progress->reaskOrdinal;
         $blocked = match ($result->disposition) {

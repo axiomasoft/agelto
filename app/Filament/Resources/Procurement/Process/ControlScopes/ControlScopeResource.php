@@ -25,11 +25,11 @@ final class ControlScopeResource extends Resource
 
     protected static ?string $model = ControlScope::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Система';
+    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 50;
 
-    protected static ?string $navigationLabel = 'Процессы: управление';
+    protected static ?string $navigationLabel = 'Паузы обработки';
 
     protected static ?string $modelLabel = 'область управления процессами';
 

@@ -8,6 +8,7 @@ use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Telemetry\LogChannel;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
+use App\Support\SecretRedactor;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -70,7 +71,7 @@ final readonly class PipelineAlert
         $header = "⚠️ <b>[AGELTO{$env}] Проблемы пайплайна</b>\n\n";
         $footer = "\n\nПроверьте Horizon или запустите <code>php artisan process:status</code> / <code>php artisan pipeline:status</code>";
         $body = implode("\n", array_map(
-            static fn (string $message): string => '• '.htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+            static fn (string $message): string => '• '.htmlspecialchars(SecretRedactor::text($message), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
             $messages,
         ));
 

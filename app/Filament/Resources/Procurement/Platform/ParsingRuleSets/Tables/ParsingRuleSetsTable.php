@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Tables;
 
 use App\Enums\Procurement\Parsing\AutoHealMode;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Filament\Support\AdminPresentation;
 use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -19,12 +20,12 @@ class ParsingRuleSetsTable
     {
         return $table
             ->columns([
-                TextColumn::make('platform.code')
+                TextColumn::make('platform.name')
                     ->label('Площадка')
                     ->sortable()
                     ->searchable(),
                 TextColumn::make('stage')
-                    ->label('Стадия')
+                    ->label('Что читаем')->formatStateUsing(AdminPresentation::formatter(StageCode::class))
                     ->badge()
                     ->sortable(),
                 TextColumn::make('registry_code')
@@ -32,20 +33,20 @@ class ParsingRuleSetsTable
                     ->placeholder('—')
                     ->searchable(),
                 TextColumn::make('scope_key')
-                    ->label('Scope')
+                    ->label('Область применения')
                     ->searchable(),
                 TextColumn::make('activeVersion.version')
-                    ->label('Активная')
+                    ->label('Действующая версия')
                     ->formatStateUsing(static fn (mixed $state): string => is_int($state) || is_string($state) ? 'v'.(string) $state : '—')
                     ->placeholder('—'),
                 TextColumn::make('current_version_number')
-                    ->label('Версий')
+                    ->label('Номер последней версии')
                     ->sortable(),
                 TextColumn::make('auto_heal_mode')
-                    ->label('Auto-heal')
+                    ->label('Автоисправление')->formatStateUsing(AdminPresentation::formatter(AutoHealMode::class))
                     ->badge(),
                 IconColumn::make('is_enabled')
-                    ->label('Вкл.')
+                    ->label('Включено')
                     ->boolean(),
                 TextColumn::make('updated_at')
                     ->label('Обновлён')
@@ -56,21 +57,17 @@ class ParsingRuleSetsTable
             ->defaultSort('id', 'desc')
             ->filters([
                 SelectFilter::make('stage')
-                    ->label('Стадия')
+                    ->label('Что читаем')
                     ->options([
-                        StageCode::Listing->value => StageCode::Listing->value,
-                        StageCode::Detail->value => StageCode::Detail->value,
-                        StageCode::StatusRefresh->value => StageCode::StatusRefresh->value,
+                        StageCode::Listing->value => AdminPresentation::label(StageCode::class, StageCode::Listing),
+                        StageCode::Detail->value => AdminPresentation::label(StageCode::class, StageCode::Detail),
+                        StageCode::StatusRefresh->value => AdminPresentation::label(StageCode::class, StageCode::StatusRefresh),
                     ]),
                 SelectFilter::make('auto_heal_mode')
-                    ->label('Режим самокоррекции')
-                    ->options([
-                        AutoHealMode::Disabled->value => AutoHealMode::Disabled->value,
-                        AutoHealMode::Propose->value => AutoHealMode::Propose->value,
-                        AutoHealMode::AutoPromoteFallback->value => AutoHealMode::AutoPromoteFallback->value,
-                    ]),
+                    ->label('Автоисправление')
+                    ->options(AdminPresentation::options(AutoHealMode::class)),
                 TernaryFilter::make('is_enabled')
-                    ->label('Включён'),
+                    ->label('Включено'),
             ])
             ->recordActions([
                 ViewAction::make(),

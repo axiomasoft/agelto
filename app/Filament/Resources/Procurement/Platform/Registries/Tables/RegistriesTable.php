@@ -8,6 +8,7 @@ use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 
 class RegistriesTable
@@ -16,34 +17,34 @@ class RegistriesTable
     {
         return $table
             ->columns([
-                TextColumn::make('uuid')
-                    ->label('UUID')
-                    ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('platform.name')
-                    ->searchable()
-                    ->label('Площадка')
-                    ->wrapHeader()
-                    ->visibleFrom('md'),
-                TextColumn::make('code')
-                    ->searchable()
-                    ->wrapHeader(),
-                TextColumn::make('name')
+                TextColumn::make('name')->label('Название реестра')
                     ->searchable()
                     ->wrapHeader()
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
-                TextColumn::make('created_at')
+                TextColumn::make('platform.name')
+                    ->searchable()
+                    ->label('Площадка')
+                    ->wrapHeader()
+                    ->visibleFrom('md'),
+                TextColumn::make('code')->label('Код реестра')
+                    ->searchable()
+                    ->wrapHeader(),
+                TextColumn::make('uuid')
+                    ->label('Внутренний идентификатор')
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('created_at')->label('Добавлен')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('updated_at')
+                TextColumn::make('updated_at')->label('Изменён')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                //
+                SelectFilter::make('platform_id')->label('Площадка')->relationship('platform', 'name')->searchable(),
             ])
             ->recordActions([
                 EditAction::make(),

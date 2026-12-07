@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Analyses\RelationManagers;
 
+use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Ai\Analyses\Related\CorrectionResource;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\Correction;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\IconColumn;
@@ -32,10 +34,10 @@ class CorrectionsRelationManager extends RelationManager
             ->modifyQueryUsing(static fn (Builder $query): Builder => $query->with('createdBy'))
             ->recordTitleAttribute('content')
             ->columns([
-                TextColumn::make('reason')
+                TextColumn::make('reason')->formatStateUsing(AdminPresentation::formatter(CorrectionReason::class))
                     ->badge(),
                 TextColumn::make('field_path')
-                    ->label('Поле')
+                    ->label('Поле результата')
                     ->placeholder('весь документ')
                     ->visibleFrom('md'),
                 TextColumn::make('content')
@@ -44,14 +46,14 @@ class CorrectionsRelationManager extends RelationManager
                     ->lineClamp(3)
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('hint')
-                    ->label('Hint для промта')
+                    ->label('Уточнение для инструкции')
                     ->placeholder('-')
                     ->wrap()
                     ->lineClamp(3)
                     ->tooltip(fn (?string $state): ?string => $state)
                     ->visibleFrom('md'),
                 IconColumn::make('is_reusable')
-                    ->label('Для всех документов типа')
+                    ->label('Использовать в похожих случаях')
                     ->boolean(),
                 IconColumn::make('applied_at')
                     ->label('Применена')

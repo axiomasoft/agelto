@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\DatasetExamples\Tables;
 
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\DatasetExample;
 use Filament\Actions\ViewAction;
@@ -19,11 +21,6 @@ class DatasetExamplesTable
     {
         return $table
             ->columns([
-                TextColumn::make('fixture.code')
-                    ->label('Код эталона')
-                    ->placeholder('—')
-                    ->searchable()
-                    ->wrapHeader(),
                 TextColumn::make('documentVersion.document.title')
                     ->label('Документ')
                     ->placeholder('—')
@@ -32,11 +29,25 @@ class DatasetExamplesTable
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('task')
-                    ->label('Задача')
+                    ->label('Что проверяли')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
                     ->badge(),
                 TextColumn::make('document_type')
-                    ->label('Тип документа')
+                    ->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
                     ->badge(),
+                TextColumn::make('verified_at')
+                    ->label('Проверено')
+                    ->dateTime()
+                    ->placeholder('—')
+                    ->sortable()
+                    ->visibleFrom('md'),
+                TextColumn::make('verifiedBy.name')
+                    ->label('Проверил')
+                    ->placeholder('—'),
+                TextColumn::make('fixture.code')
+                    ->label('Код образца')
+                    ->placeholder('—')
+                    ->searchable()
+                    ->wrapHeader(),
                 TextColumn::make('source')
                     ->label('Источник')
                     ->badge()
@@ -45,15 +56,6 @@ class DatasetExamplesTable
                     ->label('Версия')
                     ->numeric()
                     ->sortable(),
-                TextColumn::make('verifiedBy.name')
-                    ->label('Проверил')
-                    ->placeholder('—'),
-                TextColumn::make('verified_at')
-                    ->label('Проверено')
-                    ->dateTime()
-                    ->placeholder('—')
-                    ->sortable()
-                    ->visibleFrom('md'),
                 TextColumn::make('created_at')
                     ->label('Создан')
                     ->dateTime()
@@ -62,10 +64,8 @@ class DatasetExamplesTable
             ->defaultSort('id', 'desc')
             ->filters([
                 SelectFilter::make('task')
-                    ->label('Задача')
-                    ->options(collect(AnalysisStep::cases())->mapWithKeys(
-                        static fn (AnalysisStep $step): array => [$step->value => $step->value],
-                    )->all()),
+                    ->label('Что проверяли')
+                    ->options(AdminPresentation::options(AnalysisStep::class)),
                 SelectFilter::make('document_type')
                     ->label('Тип документа')
                     ->options(LlmPresentation::documentTypeOptions()),
@@ -77,7 +77,7 @@ class DatasetExamplesTable
                         ->pluck('source', 'source')
                         ->all()),
                 SelectFilter::make('fixture_id')
-                    ->label('Есть эталон-фикстура')
+                    ->label('Связан с образцом')
                     ->options(['yes' => 'Да', 'no' => 'Нет'])
                     ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
                         'yes' => $query->whereNotNull('fixture_id'),

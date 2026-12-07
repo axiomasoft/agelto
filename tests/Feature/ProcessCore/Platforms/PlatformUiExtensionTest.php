@@ -31,6 +31,11 @@ final class ExampleUiExtension implements PlatformUiExtension
         return [Section::make('Fixture profile')];
     }
 
+    public function procurementProcedureLabel(Procurement $procurement): ?string
+    {
+        return null;
+    }
+
     public function procurementInfolistSections(Procurement $procurement): array
     {
         return [Section::make('Fixture procurement')];

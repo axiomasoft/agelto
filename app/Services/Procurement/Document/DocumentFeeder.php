@@ -23,6 +23,7 @@ final readonly class DocumentFeeder implements ReconcileCategory
         foreach ($this->works->dueRevalidationDocumentIds() as $documentId) {
             $created += (int) ($this->revalidator->allocate(documentId: $documentId) !== null);
         }
+        $this->revalidator->recoverPreparationSources();
         foreach ($this->works->pendingDownloadDocumentIds() as $documentId) {
             $created += $this->works->activate(documentId: $documentId);
         }

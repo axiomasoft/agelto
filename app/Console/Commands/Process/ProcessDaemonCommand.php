@@ -50,6 +50,22 @@ final class ProcessDaemonCommand extends Command
         if ($this->option('health')) {
             $health = $readiness->of($kind);
             $this->line("{$kind->value}: {$health->value}");
+            if ($this->getOutput()->isVerbose()) {
+                $latest = DB::table('prc_process_daemon_heartbeats')
+                    ->where('daemon', $kind->value)
+                    ->orderByDesc('last_tick_at')
+                    ->first(['instance_id', 'host', 'pid', 'last_tick_at', 'last_error_code']);
+                if ($latest === null) {
+                    $this->line('heartbeat: none (демон ещё не запускался или его запись устарела)');
+                } else {
+                    $instanceId = is_string($latest->instance_id ?? null) ? $latest->instance_id : 'unknown';
+                    $host = is_string($latest->host ?? null) ? $latest->host : 'unknown';
+                    $pid = is_scalar($latest->pid ?? null) ? (string) $latest->pid : '0';
+                    $lastTick = is_string($latest->last_tick_at ?? null) ? $latest->last_tick_at : 'unknown';
+                    $lastErr = is_string($latest->last_error_code ?? null) && $latest->last_error_code !== '' ? $latest->last_error_code : 'none';
+                    $this->line("heartbeat: instance={$instanceId} host={$host} pid={$pid} last_tick_at={$lastTick} last_error_code={$lastErr}");
+                }
+            }
 
             return $health === DaemonHealth::Healthy ? self::SUCCESS : self::FAILURE;
         }

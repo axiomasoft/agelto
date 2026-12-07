@@ -12,6 +12,7 @@ use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Services\Llm\AgentHub\AgentHubConnection;
@@ -32,7 +33,13 @@ final class SyncAnalysisCommand extends Command
         FinancialReservationRepository $finance, SourceCatalogSync $catalog): int
     {
         $hubId = $this->option('agenthub');
-        $hub = is_string($hubId) ? AgentHubConnection::configured($hubId) : null;
+        try {
+            $hub = is_string($hubId) && $hubId !== '' ? AgentHubConnection::configured($hubId) : null;
+        } catch (OperationDenied $denied) {
+            $this->error('Некорректная или неактивная конфигурация --agenthub: '.$denied->getMessage());
+
+            return self::INVALID;
+        }
         if ($hub !== null && $this->option('profile') !== null) {
             $this->error('Choose a single analysis configuration.');
 
@@ -51,19 +58,30 @@ final class SyncAnalysisCommand extends Command
             $options[$key] = $value;
         }
         $hard = $this->option('hard-exposure');
+        if ($hard === '') {
+            $this->error('Explicit --hard-exposure must be a non-empty decimal amount or omitted.');
+
+            return self::INVALID;
+        }
         if ($connection === null && $hub === null) {
             $this->error('An explicitly configured analysis profile is required.');
 
             return self::FAILURE;
         }
         // Validate every supplied amount/date before the first durable change.
-        $cap = (new FinancialAmount($options['cap']))->value;
-        if ($hard !== null) {
-            new FinancialAmount($hard);
-        }
-        if (strtotime($options['period-start']) === false || strtotime($options['period-end']) === false
-            || strtotime($options['period-start']) >= strtotime($options['period-end'])) {
-            throw new \InvalidArgumentException('Invalid explicit financial period.');
+        try {
+            $cap = (new FinancialAmount($options['cap']))->value;
+            if (is_string($hard)) {
+                new FinancialAmount($hard);
+            }
+            if (strtotime($options['period-start']) === false || strtotime($options['period-end']) === false
+                || strtotime($options['period-start']) >= strtotime($options['period-end'])) {
+                throw new \InvalidArgumentException('Invalid explicit financial period (expected period-start < period-end).');
+            }
+        } catch (\InvalidArgumentException $exception) {
+            $this->error($exception->getMessage());
+
+            return self::INVALID;
         }
         $targets = [];
         if ($hub !== null) {

@@ -22,15 +22,15 @@ class PromptsTable
         return $table
             ->columns([
                 TextColumn::make('document_type')
-                    ->label('Тип документа')
+                    ->label('Для документов')
                     ->sortable()
                     ->wrapHeader(),
                 TextColumn::make('key')
-                    ->label('Ключ')
+                    ->label('Инструкция')
                     ->searchable()
                     ->sortable(),
                 TextColumn::make('step')
-                    ->label('Шаг')
+                    ->label('Раздел анализа')
                     ->searchable()
                     ->sortable()
                     ->visibleFrom('md'),
@@ -39,7 +39,7 @@ class PromptsTable
                     ->numeric()
                     ->sortable(),
                 TextColumn::make('priority')
-                    ->label('Приоритет')
+                    ->label('Порядок применения')
                     ->numeric()
                     ->sortable()
                     ->visibleFrom('md'),
@@ -47,21 +47,21 @@ class PromptsTable
                     ->label('Активен')
                     ->boolean(),
                 IconColumn::make('is_protected')
-                    ->label('Канон')
+                    ->label('Защищена от правок')
                     ->boolean()
                     ->tooltip('Канонический промт из git — правится через репозиторий и db:seed, в админке read-only'),
-                TextColumn::make('created_at')
+                TextColumn::make('created_at')->label('Добавлена')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('updated_at')
+                TextColumn::make('updated_at')->label('Изменена')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
                 SelectFilter::make('document_type')
-                    ->label('Тип документа')
+                    ->label('Для документов')
                     ->options(static fn (): array => Prompt::query()
                         ->distinct()
                         ->orderBy('document_type')
@@ -69,7 +69,7 @@ class PromptsTable
                         ->all())
                     ->searchable(),
                 SelectFilter::make('key')
-                    ->label('Ключ')
+                    ->label('Инструкция')
                     ->options(static fn (): array => Prompt::query()
                         ->distinct()
                         ->orderBy('key')
@@ -77,7 +77,7 @@ class PromptsTable
                         ->all())
                     ->searchable(),
                 SelectFilter::make('step')
-                    ->label('Шаг')
+                    ->label('Раздел анализа')
                     ->options(static fn (): array => Prompt::query()
                         ->distinct()
                         ->orderBy('step')
@@ -87,7 +87,7 @@ class PromptsTable
                 TernaryFilter::make('is_active')
                     ->label('Активность'),
                 TernaryFilter::make('is_protected')
-                    ->label('Канон'),
+                    ->label('Защищена от правок'),
             ])
             ->recordActions([
                 ViewAction::make(),

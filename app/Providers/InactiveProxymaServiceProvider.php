@@ -81,6 +81,7 @@ final class InactiveProxymaServiceProvider extends ProxymaServiceProvider
             $app->make(ConnectionScope::class), $app->make(WireSealer::class),
             is_int($parameters['maxResponseBytes'] ?? null) ? $parameters['maxResponseBytes'] : 67_108_864,
             ($parameters['cancelled'] ?? null) instanceof \Closure ? $parameters['cancelled'] : null,
+            directOnly: ($parameters['directOnly'] ?? false) === true,
         ));
         $this->app->bind(OutboundExecutor::class, static fn (Application $app, array $parameters): OutboundExecutor => new OutboundExecutor(
             $app->make(ConnectionScope::class), $app->make(CatalogQueries::class),

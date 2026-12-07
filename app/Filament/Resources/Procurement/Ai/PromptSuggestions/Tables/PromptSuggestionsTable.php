@@ -9,6 +9,7 @@ use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
+use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use Filament\Actions\ViewAction;
@@ -22,38 +23,38 @@ class PromptSuggestionsTable
     {
         return $table
             ->columns([
-                TextColumn::make('status')
-                    ->label('Статус')
-                    ->badge()
-                    ->color(static fn (PromptSuggestionStatus $state): string => self::statusColor($state)),
-                TextColumn::make('kind')
-                    ->label('Форма')
-                    ->badge(),
                 TextColumn::make('prompt_key')
-                    ->label('Ключ промта')
+                    ->label('Инструкция')
                     ->placeholder('-')
                     ->searchable()
                     ->wrapHeader()
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
-                TextColumn::make('base_version')
-                    ->label('Базовая версия')
-                    ->placeholder('-'),
+                TextColumn::make('kind')
+                    ->label('Вид правки')->formatStateUsing(AdminPresentation::formatter(PromptSuggestionKind::class))
+                    ->badge(),
+                TextColumn::make('status')
+                    ->label('Решение')->formatStateUsing(AdminPresentation::formatter(PromptSuggestionStatus::class))
+                    ->badge()
+                    ->color(static fn (PromptSuggestionStatus $state): string => self::statusColor($state)),
                 TextColumn::make('document_type')
                     ->label('Тип документа')
                     ->visibleFrom('md'),
                 TextColumn::make('analysis_step')
-                    ->label('Стадия')
+                    ->label('Этап анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
                     ->badge()
                     ->placeholder('-'),
+                TextColumn::make('base_version')
+                    ->label('Версия инструкции')
+                    ->placeholder('-'),
                 TextColumn::make('origin')
-                    ->label('Происхождение')
+                    ->label('Основание')
                     ->state(static fn (PromptSuggestion $record): string => PromptSuggestionResource::origin($record))
                     ->placeholder('-')
                     ->visibleFrom('md'),
                 TextColumn::make('decidedBy.name')
-                    ->label('Решил')
+                    ->label('Кто рассмотрел')
                     ->placeholder('-'),
                 TextColumn::make('applied_version')
                     ->label('Применённая версия')
@@ -69,18 +70,18 @@ class PromptSuggestionsTable
             ->filters([
                 // Очередь открывается на нерешённом: остальное — история.
                 SelectFilter::make('status')
-                    ->label('Статус')
-                    ->options(self::enumOptions(PromptSuggestionStatus::cases()))
+                    ->label('Решение')
+                    ->options(AdminPresentation::options(PromptSuggestionStatus::class))
                     ->default(PromptSuggestionStatus::Pending->value),
                 SelectFilter::make('kind')
-                    ->label('Форма')
-                    ->options(self::enumOptions(PromptSuggestionKind::cases())),
+                    ->label('Вид правки')
+                    ->options(AdminPresentation::options(PromptSuggestionKind::class)),
                 SelectFilter::make('document_type')
                     ->label('Тип документа')
                     ->options(self::documentTypeOptions()),
                 SelectFilter::make('analysis_step')
-                    ->label('Стадия')
-                    ->options(self::enumOptions(AnalysisStep::cases())),
+                    ->label('Этап анализа')
+                    ->options(AdminPresentation::options(AnalysisStep::class)),
             ])
             ->recordActions([
                 ViewAction::make(),
@@ -102,20 +103,6 @@ class PromptSuggestionsTable
         $options = LlmPresentation::documentTypeOptions();
         $options[DocumentTypeScope::Any->value] = LlmPresentation::documentType(DocumentTypeScope::Any);
 
-        return $options;
-    }
-
-    /**
-     * @param  list<\BackedEnum>  $cases
-     * @return array<string, string>
-     */
-    private static function enumOptions(array $cases): array
-    {
-        $options = collect($cases)->mapWithKeys(
-            static fn (\BackedEnum $case): array => [$case->value => $case->value],
-        )->all();
-
-        /** @var array<string, string> $options */
         return $options;
     }
 

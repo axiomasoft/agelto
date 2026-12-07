@@ -8,6 +8,7 @@ use App\Dto\Procurement\Acquisition\Fetch\FetchItemRejected;
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\DecodedTextBody;
+use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\TransferBudget;
 use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
@@ -30,7 +31,8 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
         private UrlPolicy $urls, private TransferBudget $budget, private ExecutionContext|OutboundExecutionContext $work,
         private ExecutionContext|OutboundExecutionContext $owner, private AcquisitionArtifacts $artifacts) {}
 
-    public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context): TransportOutcome
+    public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
+        HttpRequestPayload $payload = new HttpRequestPayload): TransportOutcome
     {
         if ($context !== $this->work || $plan->adapterClaim !== null) {
             throw new \LogicException('Acquisition cannot replace its execution owner.');
@@ -41,7 +43,7 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
             ? TrafficClass::Diagnostic : $plan->trafficClass;
         $bound = new OutboundRequestPlan($plan->physicalRequestId, $plan->targetId, $plan->method, $plan->url,
             $plan->profile, $traffic, $plan->idempotency, $plan->bodyHash, $plan->sendLimit, $claim);
-        $result = $this->executor->execute($bound, $this->owner, $this->gate, $this->urls, $this->budget);
+        $result = $this->executor->execute($bound, $this->owner, $this->gate, $this->urls, $this->budget, $payload);
         $this->artifacts->capture($result, $plan->trafficClass);
         if ($result instanceof TransportSucceeded) {
             $this->owner->recordSuccessfulRequest($result->physicalRequestId ?? throw new \LogicException('Missing physical receipt.'));

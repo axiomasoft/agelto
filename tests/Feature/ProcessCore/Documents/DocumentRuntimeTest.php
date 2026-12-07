@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\SourceDocumentKey;
 use App\Dto\Procurement\Network\Http\TransferBudget;
@@ -20,13 +21,17 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Jobs\Procurement\Process\ExecuteWorkJob;
+use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentRepresentation;
+use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Procurement;
+use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DocumentRuntime;
 use App\Services\Procurement\Document\RuntimeDownloadHandler;
+use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Execution\StageRegistry;
@@ -183,6 +188,82 @@ test('registered runtime проводит reference download prepare через 
             ->and(DB::table('prc_process_reservations')->count())->toBe(0)
             ->and(DB::table('prc_operation_intents')->where('stage', 'screening')->value('pending_reason'))->toBeNull()
             ->and(DB::table('prc_estimates')->count())->toBe(0);
+    } finally {
+        $wire->stop();
+        PermitFixtures::clean();
+    }
+});
+
+test('анализ скачивает исходник, восстанавливает потерянную копию и использует выбранную модель', function (): void {
+    PermitFixtures::clean();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    $wire = new WireFixture;
+    try {
+        $registry = CallerFixtures::platform($wire);
+        $routeId = DB::table('prc_network_routes')->sole()->id;
+        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile(app(OutboundPolicy::class)->defaultRouteProfile, $routeId));
+        CallerFixtures::healthReady();
+        app()->instance(PdfPreparationTools::class, new StubPdfTools(1));
+        ProxymaCallerFixtures::install($wire);
+        app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $wire->policy()]));
+        app()->forgetInstance(StageRegistry::class);
+        $this->artisan('process:sync-documents')->assertSuccessful();
+        $procurement = Procurement::factory()->create(['platform_id' => $registry->platform_id, 'registry_id' => $registry->id]);
+        $ref = new DocumentReference(new SourceIdentity(new PlatformCode('eis'), new SourceIdentifierType($procurement->source_identity_type),
+            new SourceIdentifierValue($procurement->source_identity_value)), 'fixture', 'fixture.pdf', $wire->url('/document'), new SourceDocumentKey('fixture:document', 1));
+        DB::transaction(fn () => app(DocumentCatalogRepository::class)->upsertReference($procurement, $ref, ContentHash::of('access')));
+        $bytes = "%PDF-1.4\nfixture\n%%EOF";
+        $wire->respond('/document', $bytes, headers: ['Content-Type' => 'application/pdf', 'ETag' => '"fixture-v1"']);
+
+        $document = Document::query()->sole();
+        $analysis = app(ManualDocumentAnalysis::class);
+        $command = LedgerFixtures::uuid();
+        $context = new PinnedLlmContext('gemini', 'fixture-account', 'v1beta', 'selected-model', 'route/1', [], []);
+        expect($document->current_version_id)->toBeNull();
+        $analysis->request($document->id, $command, $context, User::factory()->create()->id);
+        expect($analysis->reconcile())->toBe(0);
+        expect(app(DocumentFeeder::class)->reconcile())->toBe(1);
+
+        $runWork = function (string $stage, object $work): void {
+            app(WorkFeeder::class)->tick($stage);
+            $id = new WorkId(new ProcessUuid($work->id));
+            (new ExecuteWorkJob($work->id, ExecutionFixtures::delivery($id)->value, LedgerFixtures::uuid()->value))
+                ->handle(app(WorkRunner::class));
+        };
+        $runWork('download', DB::table('prc_process_work')->where('stage', 'download')->sole());
+        $version = DocumentVersion::query()->sole();
+        $prepare = DB::table('prc_process_work')->where('stage', 'prepare')->sole();
+        $storage = Storage::disk($version->disk);
+        expect($storage->get($version->storage_path))->toBe($bytes);
+        $storage->delete($version->storage_path);
+        $runWork('prepare', $prepare);
+        expect(DB::table('prc_process_work')->where('id', $prepare->id)->value('reason_code'))->toBe('storage_unavailable')
+            ->and(app(DocumentFeeder::class)->reconcile())->toBe(1);
+        $runWork('download', DB::table('prc_process_work')->where('stage', 'download')->where('input_revision', 2)->sole());
+        expect($storage->get($version->storage_path))->toBe($bytes);
+        DB::update("UPDATE prc_process_work SET due_at=clock_timestamp()-interval '1 second' WHERE id=? AND state='deferred'", [$prepare->id]);
+
+        for ($i = 0; $i < 4 && DB::table('prc_process_work')->where('id', $prepare->id)->value('state') !== 'succeeded'; $i++) {
+            $runWork('prepare', $prepare);
+        }
+        expect(DB::table('prc_process_work')->where('id', $prepare->id)->value('state'))->toBe('succeeded');
+
+        $storage->delete($version->storage_path);
+        expect($analysis->reconcile())->toBe(0)
+            ->and($analysis->reconcile())->toBe(0)
+            ->and(DB::table('prc_operation_intents')->where('stage', 'download')->where('state', 'pending')->count())->toBe(1)
+            ->and(app(DocumentFeeder::class)->reconcile())->toBe(1);
+        $runWork('download', DB::table('prc_process_work')->where('stage', 'download')->where('state', 'ready')->sole());
+
+        expect($storage->get($version->storage_path))->toBe($bytes)
+            ->and(DocumentVersion::query()->count())->toBe(1)
+            ->and($analysis->reconcile())->toBe(1)
+            ->and($analysis->reconcile())->toBe(0)
+            ->and(DB::table('prc_process_work')->where('stage', 'screening')->soleValue('origin_run_id'))->toBe(ProcessUuid::derived('analysis-command:'.$command->value)->value)
+            ->and(json_decode(DB::table('prc_analysis_runs')->soleValue('recipe_json'), true, flags: JSON_THROW_ON_ERROR)['llm']['model'])->toBe('selected-model')
+            ->and(PackageNetworkFacts::attempts()->count())->toBe(3)
+            ->and(DB::table('llm_provider_requests')->count())->toBe(0);
     } finally {
         $wire->stop();
         PermitFixtures::clean();

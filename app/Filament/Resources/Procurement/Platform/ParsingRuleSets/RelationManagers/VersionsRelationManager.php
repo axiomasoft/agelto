@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Platform\ParsingRuleSets\RelationManagers;
 
 use App\Enums\Procurement\Parsing\ParsingRuleActorType;
+use App\Enums\Procurement\Parsing\ParsingRuleSource;
 use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Models\Procurement\Parsing\ParsingRuleVersion;
 use App\Services\Procurement\Parsing\ParsingRuleManager;
@@ -46,13 +48,13 @@ class VersionsRelationManager extends RelationManager
                     ->formatStateUsing(static fn (int $state): string => 'v'.$state)
                     ->sortable(),
                 TextColumn::make('status')
-                    ->label('Статус')
+                    ->label('Статус')->formatStateUsing(AdminPresentation::formatter(ParsingRuleVersionStatus::class))
                     ->badge(),
                 TextColumn::make('source')
-                    ->label('Источник')
+                    ->label('Как создана')->formatStateUsing(AdminPresentation::formatter(ParsingRuleSource::class))
                     ->badge(),
                 TextColumn::make('change_summary')
-                    ->label('Описание')
+                    ->label('Что изменилось')
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(static fn (?string $state): ?string => $state),

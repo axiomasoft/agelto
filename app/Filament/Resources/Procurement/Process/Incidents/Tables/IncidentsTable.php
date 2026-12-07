@@ -26,23 +26,23 @@ final class IncidentsTable
     public static function configure(Table $table): Table
     {
         return $table->columns([
-            TextColumn::make('last_seen_at')->label('Последний раз')->dateTime()->sortable(),
-            TextColumn::make('kind')->label('Тип')->badge()->searchable(),
-            TextColumn::make('scope_key')->label('Область')->searchable(),
-            TextColumn::make('state')->label('Состояние')->badge()
+            TextColumn::make('kind')->label('Тип сбоя')->badge()->searchable(),
+            TextColumn::make('state')->label('Статус разбора')->badge()
                 ->formatStateUsing(fn (mixed $state): string => is_string($state) ? (self::STATES[$state] ?? $state) : '—')
                 ->color(fn (mixed $state): string => match ($state) {
                     'open' => 'danger',
                     'acknowledged' => 'warning',
                     default => 'success',
                 }),
+            TextColumn::make('scope_key')->label('Где произошёл')->searchable(),
             TextColumn::make('occurrences')->label('Повторов')->sortable(),
-            TextColumn::make('first_seen_at')->label('Впервые')->dateTime()->toggleable(isToggledHiddenByDefault: true),
-            TextColumn::make('acknowledged_by')->label('Принял (user id)')->placeholder('—')->toggleable(),
-            TextColumn::make('resolved_at')->label('Решён')->dateTime()->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('last_seen_at')->label('Последнее появление')->dateTime()->sortable(),
+            TextColumn::make('first_seen_at')->label('Первое появление')->dateTime()->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('acknowledged_by')->label('Код ответственного')->placeholder('—')->toggleable(),
+            TextColumn::make('resolved_at')->label('Устранён')->dateTime()->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
         ])
             ->filters([
-                SelectFilter::make('state')->label('Состояние')->options(self::STATES),
+                SelectFilter::make('state')->label('Статус разбора')->options(self::STATES),
             ])
             ->recordActions([
                 Action::make('acknowledge')

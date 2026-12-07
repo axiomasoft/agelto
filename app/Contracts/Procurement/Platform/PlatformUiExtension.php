@@ -12,6 +12,8 @@ interface PlatformUiExtension
     /** @return list<Component> */
     public function profileFormSchema(): array;
 
+    public function procurementProcedureLabel(Procurement $procurement): ?string;
+
     /** @return list<Component> */
     public function procurementInfolistSections(Procurement $procurement): array;
 }

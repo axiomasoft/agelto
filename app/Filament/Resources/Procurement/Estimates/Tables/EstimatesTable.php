@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Estimates\Tables;
 
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
+use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
+use App\Filament\Support\AdminDateFilter;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Estimate\Estimate;
 use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
@@ -19,16 +23,21 @@ class EstimatesTable
     {
         return $table
             ->columns([
-                TextColumn::make('is_primary')->label('Вариант')->badge()
-                    ->state(fn (Estimate $record): string => $record->is_primary ? 'Основная' : 'Кандидат'),
-                TextColumn::make('model')->label('Модель / агент')
-                    ->state(fn (Estimate $record): mixed => data_get($record->analysisRun?->recipe_json, 'llm.model') ?? $record->analysis?->model)->placeholder('—'),
                 TextColumn::make('title')
-                    ->label('Смета')
+                    ->label('Название сметы')
+                    ->state(fn (Estimate $record): string => EstimateResource::displayName($record))
+                    ->description(fn (Estimate $record): ?string => EstimateResource::displayName($record) === $record->title ? null : $record->title)
+                    ->searchable(query: static fn (Builder $query, string $search): Builder => $query
+                        ->whereLike('estimate_number', '%'.$search.'%')
+                        ->orWhereLike('source_sheet_name', '%'.$search.'%')
+                        ->orWhereHas('documentVersion.document', fn (Builder $query): Builder => $query->whereLike('title', '%'.$search.'%')))
                     ->wrapHeader()
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
+                TextColumn::make('is_primary')->label('Вариант сметы')->badge()
+                    ->state(fn (Estimate $record): string => $record->is_primary ? 'Основная' : 'Кандидат')
+                    ->tooltip('Основная смета выбрана из результатов разбора документа'),
                 TextColumn::make('procurement.title')
                     ->label('Закупка')
                     ->placeholder('-')
@@ -44,29 +53,43 @@ class EstimatesTable
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state)
-                    ->visibleFrom('md'),
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('total_amount')
+                    ->label('Сумма сметы')
+                    ->money(fn (Estimate $record): ?string => $record->currency)
+                    ->placeholder('—')
+                    ->sortable(),
                 TextColumn::make('analysis.id')
-                    ->label('Анализ')
+                    ->label('Результат анализа')
                     ->placeholder('-')
                     ->formatStateUsing(static fn (int $state): string => "Анализ #{$state}")
                     ->url(fn (Estimate $record): ?string => $record->analysis === null ? null : AnalysisResource::getUrl('view', ['record' => $record->analysis]))
-                    ->visibleFrom('md'),
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('validation_status')
-                    ->label('Статус валидации')
+                    ->label('Проверка сметы')
+                    ->formatStateUsing(fn (string $state): string => AdminPresentation::label(EstimateValidationStatus::class, $state))
                     ->badge()
                     ->sortable(),
                 // Агрегат withCount из getEloquentQuery() сохраняет постоянное число запросов списка.
                 TextColumn::make('marked_items_count')
-                    ->label('Помечено')
+                    ->label('Позиции с замечаниями')
                     ->state(fn (Estimate $record): string => "{$record->marked_items_count} из {$record->items_count}")
                     ->visibleFrom('md'),
+                TextColumn::make('model')->label('Модель разбора')
+                    ->state(fn (Estimate $record): mixed => data_get($record->analysisRun?->recipe_json, 'llm.model') ?? $record->analysis?->model)
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')
+                    ->label('Добавлена')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                SelectFilter::make('primary')->label('Варианты разборов')
+                SelectFilter::make('validation_status')->label('Проверка сметы')->multiple()
+                    ->options(AdminPresentation::options(EstimateValidationStatus::class)),
+                AdminDateFilter::make('prc_estimates.created_at', 'Дата добавления', 'created_at'),
+                SelectFilter::make('primary')->label('Какие сметы показать')
                     ->options(['primary' => 'Только основные', 'all' => 'Все варианты разборов'])->default('primary')
                     ->selectablePlaceholder(false)
                     ->query(static function (Builder $query, array $data): void {

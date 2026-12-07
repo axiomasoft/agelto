@@ -13,6 +13,7 @@ use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
 use App\Filament\Resources\Procurement\Ai\Providers\ProviderResource;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\CrawlerResource;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Health\PlatformChecks\PlatformCheckResource;
 use App\Filament\Resources\Procurement\OperationLogs\OperationLogResource;
@@ -38,27 +39,28 @@ test('назначает всем обнаруженным ресурсам ос
         ->values();
 
     $expected = [
-        ProcurementResource::class => ['Закупки', 'Закупки', 10],
+        ProcurementResource::class => ['Закупки', 'Реестр закупок', 10],
+        DocumentResource::class => ['Закупки', 'Документы закупок', 15],
         EstimateResource::class => ['Закупки', 'Сметы', 20],
-        AnalysisResource::class => ['Закупки', 'Результаты анализа', 30],
+        AnalysisResource::class => ['Закупки', 'Анализ документов', 30],
         PlatformResource::class => ['Площадки', 'Площадки', 10],
         RegistryResource::class => ['Площадки', 'Реестры закупок', 20],
-        StatusMappingResource::class => ['Площадки', 'Соответствие статусов', 30],
+        StatusMappingResource::class => ['Площадки', 'Статусы площадок', 30],
         PlatformCheckResource::class => ['Площадки', 'Проверки площадок', 40],
-        ParsingRuleSetResource::class => ['Площадки', 'Правила парсинга', 50],
-        CrawlerResource::class => ['Сбор данных', 'Задания сбора', 10],
-        FixtureResource::class => ['Качество анализа', 'Эталонные документы', 10],
-        DatasetExampleResource::class => ['Качество анализа', 'Проверенные примеры', 20],
-        ExecutionTargetResource::class => ['Настройка AI', 'Цели AgentHub', null],
-        ProviderResource::class => ['Настройка AI', 'AI-провайдеры', 10],
-        LlmRouteResource::class => ['Настройка AI', 'Модели для задач', 20],
-        PromptResource::class => ['Настройка AI', 'Инструкции для AI', 30],
-        PromptSuggestionResource::class => ['Настройка AI', 'Предложения по улучшению', 50],
-        OperationLogResource::class => ['Система', 'Журнал процессов', 10],
-        ControlScopeResource::class => ['Система', 'Процессы: управление', 20],
-        IncidentResource::class => ['Система', 'Процессы: инциденты', 21],
-        ProcessRunResource::class => ['Система', 'Процессы: запуски', 22],
-        WorkItemResource::class => ['Система', 'Процессы: работа', 23],
+        ParsingRuleSetResource::class => ['Площадки', 'Правила чтения', 50],
+        CrawlerResource::class => ['Сбор и обработка', 'Настройки сбора', 10],
+        FixtureResource::class => ['Закупки', 'Образцы документов', 40],
+        DatasetExampleResource::class => ['Закупки', 'Проверенные примеры', 50],
+        ExecutionTargetResource::class => ['Настройка ИИ', 'Доступные агенты', 60],
+        ProviderResource::class => ['Настройка ИИ', 'Провайдеры ИИ', 10],
+        LlmRouteResource::class => ['Настройка ИИ', 'Модели для задач', 20],
+        PromptResource::class => ['Настройка ИИ', 'Инструкции', 30],
+        PromptSuggestionResource::class => ['Настройка ИИ', 'Правки инструкций', 50],
+        OperationLogResource::class => ['Сбор и обработка', 'Журнал обработки', 60],
+        ControlScopeResource::class => ['Сбор и обработка', 'Паузы обработки', 50],
+        IncidentResource::class => ['Сбор и обработка', 'Сбои', 40],
+        ProcessRunResource::class => ['Сбор и обработка', 'Запуски', 20],
+        WorkItemResource::class => ['Сбор и обработка', 'Очередь задач', 30],
     ];
 
     expect($resources->all())->toHaveCount(count($expected));
@@ -84,21 +86,14 @@ test('фиксирует точный порядок групп и application p
     expect($groups)->toBe([
         'Закупки',
         'Площадки',
-        'Сбор данных',
-        'Качество анализа',
-        'Настройка AI',
-        'Доступ и безопасность',
+        'Сбор и обработка',
+        'Настройка ИИ',
         'Система',
     ])->and(Dashboard::getNavigationLabel())->toBe('Обзор')
         ->and(Dashboard::getNavigationSort())->toBe(-100)
-        ->and(RouteProfiles::getNavigationGroup())->toBe('Proxyma')
-        ->and(RouteProfiles::getNavigationLabel())->toBe('Профили маршрутов')
-        ->and(Endpoints::getNavigationGroup())->toBe('Proxyma')
-        ->and(Endpoints::getNavigationLabel())->toBe('Узлы прокси')
-        ->and(Routes::getNavigationGroup())->toBe('Proxyma')
-        ->and(Routes::getNavigationLabel())->toBe('Маршруты')
-        ->and(Filament::getPanel('admin')->getPages())->toContain(RouteProfiles::class, Endpoints::class, Routes::class)
-        ->and(PromptCompositionPage::getNavigationGroup())->toBe('Настройка AI')
+        ->and(Filament::getPanel('admin')->getPages())->not->toContain(RouteProfiles::class, Endpoints::class, Routes::class)
+        ->and(Filament::getPanel('admin')->getPlugin('azguard')->hasEditor('roles'))->toBeFalse()
+        ->and(PromptCompositionPage::getNavigationGroup())->toBe('Настройка ИИ')
         ->and(PromptCompositionPage::getNavigationLabel())->toBe('Сборка инструкции')
         ->and(PromptCompositionPage::getNavigationSort())->toBe(40);
 });

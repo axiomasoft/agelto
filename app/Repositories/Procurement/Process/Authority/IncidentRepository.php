@@ -10,11 +10,12 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
-use App\Enums\Telemetry\LogChannel;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\SecretRedactor;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Writer prc_process_incidents: один нерешённый incident на fingerprint (partial unique). Повтор
@@ -76,7 +77,9 @@ final readonly class IncidentRepository
                 reasonCode: $kind,
                 actor: ActorKind::System,
             ));
-            LogChannel::Process->error('process.incident_opened', ['incident_id' => $id->value, 'scope_key' => $scopeKey, 'kind' => $kind, 'evidence' => $evidence]);
+            DB::afterCommit(static function () use ($id, $scopeKey, $kind, $evidence): void {
+                ProcessLog::incidentOpened($id->value, $scopeKey, $kind, $evidence);
+            });
         }
 
         return $id;

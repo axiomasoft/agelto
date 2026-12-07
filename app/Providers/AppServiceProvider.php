@@ -40,6 +40,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
+use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
@@ -182,6 +183,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->afterResolving(FeederDaemon::class,
             static function (FeederDaemon $daemon): void {
                 $daemon->registerProducer(app(DocumentFeeder::class));
+                $daemon->registerProducer(app(ManualDocumentAnalysis::class));
                 $daemon->registerProducer(app(AnalysisFeeder::class));
             });
         $this->app->bind(LegacyOutbound::class, LegacyOutboundClient::class);

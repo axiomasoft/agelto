@@ -43,7 +43,7 @@ class FixtureForm
                             ->previewable(false)
                             ->visibleOn('create'),
                         TextInput::make('title')
-                            ->label('Название')
+                            ->label('Название документа')
                             ->required()
                             ->maxLength(255),
                     ]),
@@ -51,16 +51,16 @@ class FixtureForm
                     ->description('Тип документа задаёт ожидаемый результат, а профиль проверяется выбранным анализатором.')
                     ->schema([
                         Select::make('document_type')
-                            ->label('Тип документа (ожидаемый вердикт скрининга)')
+                            ->label('Ожидаемый тип документа')
                             ->options(LlmPresentation::documentTypeOptions())
                             ->required(),
                         Select::make('owner_document_type')
-                            ->label('Владелец профиля')
+                            ->label('Тип для настроек проверки')
                             ->options(LlmPresentation::documentTypeOptions())
                             ->required()
                             ->live(),
                         KeyValue::make('type_profile')
-                            ->label('Профиль типа')
+                            ->label('Параметры проверки')
                             ->helperText('Структура зависит от владельца профиля и валидируется анализатором до сохранения.')
                             ->required()
                             ->columnSpanFull()

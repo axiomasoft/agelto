@@ -102,7 +102,11 @@ final readonly class AgentHubAsyncGeneration
                 throw $denied;
             }
         }
-        $this->coordinator->acceptAgentHubReceipt($execution->lease(), $receipt);
+        $this->coordinator->acceptAgentHubReceipt(
+            $execution->lease(),
+            $receipt,
+            consumeLinkage: $receipt->assessment->outcome === ReceiptOutcome::BilledError,
+        );
 
         return match ($receipt->assessment->outcome) {
             ReceiptOutcome::Success => $receipt,
@@ -138,7 +142,7 @@ final readonly class AgentHubAsyncGeneration
         if ($response->status !== null && $body !== null && AgentHubReceiptPolicy::isSubmitRejection($response->status, $body)) {
             $call = $this->requests->get($operation->physicalCallId);
             $receipt = $this->putReceipt($call, $response->status, $body);
-            $this->coordinator->acceptAgentHubReceipt($execution->lease(), $receipt);
+            $this->coordinator->acceptAgentHubReceipt($execution->lease(), $receipt, consumeLinkage: true);
             throw new OperationDenied($this->knownFailureReason($receipt)->value);
         }
         $ack = null;
@@ -359,6 +363,11 @@ final readonly class AgentHubAsyncGeneration
         return CanonicalJson::encode([
             'receipt' => $raw, 'result' => $result, 'failover_policy' => $call->context->options['failover_policy'],
         ]);
+    }
+
+    public function consumeSettledLinkage(ExecutionContext $execution, VerifiedReceipt $receipt): void
+    {
+        $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
     }
 
     public function knownFailureReason(VerifiedReceipt $receipt): BlockedReason

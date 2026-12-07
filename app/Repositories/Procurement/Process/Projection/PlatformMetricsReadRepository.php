@@ -78,7 +78,22 @@ final readonly class PlatformMetricsReadRepository
         }
         $modes = $this->controlModes($platform);
         $paused = array_keys(array_filter($modes, static fn (ControlMode $mode): bool => $mode === ControlMode::Paused));
-        $control = $paused !== [] ? ControlMode::Paused : (count($modes) === 6 ? ControlMode::Enabled : null);
+        $requiredKeys = [
+            'system',
+            'acquisition',
+            'acquisition:stage:listing',
+            'acquisition:stage:detail',
+            'acquisition:stage:status_refresh',
+            'acquisition:platform:'.$platform->value,
+        ];
+        $allRequiredPresent = true;
+        foreach ($requiredKeys as $requiredKey) {
+            if (! array_key_exists($requiredKey, $modes)) {
+                $allRequiredPresent = false;
+                break;
+            }
+        }
+        $control = $paused !== [] ? ControlMode::Paused : ($allRequiredPresent ? ControlMode::Enabled : null);
 
         return new PlatformMetricsSnapshot(
             $platform, $now, $through,
@@ -167,6 +182,11 @@ final readonly class PlatformMetricsReadRepository
     {
         $keys = array_map(static fn (ScopeDefinition $scope): string => $scope->key,
             $this->policy->workScopes($stage, 'platform:'.$platform->value));
+        $platformId = $this->platformId($platform);
+        if ($platformId !== null) {
+            $keys[] = 'acquisition:platform:'.$platformId;
+            $keys = array_values(array_unique($keys));
+        }
         $paused = LedgerRow::one("SELECT EXISTS(SELECT 1 FROM prc_control_scopes WHERE desired_mode='paused'
             AND scope_key IN (".LedgerRow::placeholders(count($keys)).')) AS paused', $keys);
         if ($paused?->bool('paused')) {
@@ -198,12 +218,28 @@ final readonly class PlatformMetricsReadRepository
     private function controlModes(PlatformCode $platform): array
     {
         $modes = [];
-        foreach (LedgerRow::all("SELECT scope_key, desired_mode FROM prc_control_scopes
-            WHERE scope_key IN ('system','acquisition','acquisition:stage:listing','acquisition:stage:detail',
-                'acquisition:stage:status_refresh',?) ORDER BY scope_key", ['acquisition:platform:'.$platform->value]) as $row) {
+        $keys = [
+            'system',
+            'acquisition',
+            'acquisition:stage:listing',
+            'acquisition:stage:detail',
+            'acquisition:stage:status_refresh',
+            'acquisition:platform:'.$platform->value,
+        ];
+        $platformId = $this->platformId($platform);
+        if ($platformId !== null) {
+            $keys[] = 'acquisition:platform:'.$platformId;
+        }
+        foreach (LedgerRow::all('SELECT scope_key, desired_mode FROM prc_control_scopes
+            WHERE scope_key IN ('.LedgerRow::placeholders(count($keys)).') ORDER BY scope_key', $keys) as $row) {
             $modes[$row->string('scope_key')] = ControlMode::from($row->string('desired_mode'));
         }
 
         return $modes;
+    }
+
+    private function platformId(PlatformCode $platform): ?int
+    {
+        return LedgerRow::one('SELECT id FROM prc_platforms WHERE code = ?', [$platform->value])?->int('id');
     }
 }

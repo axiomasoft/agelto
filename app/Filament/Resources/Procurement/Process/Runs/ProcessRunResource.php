@@ -25,11 +25,11 @@ final class ProcessRunResource extends Resource
 
     protected static ?string $model = ProcessRun::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Система';
+    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
 
-    protected static ?int $navigationSort = 22;
+    protected static ?int $navigationSort = 20;
 
-    protected static ?string $navigationLabel = 'Процессы: запуски';
+    protected static ?string $navigationLabel = 'Запуски';
 
     protected static ?string $modelLabel = 'запуск процессов';
 

@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Fixtures\RelationManagers;
 
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\Related\FixtureRunResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\Schemas\RunResultSchema;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Ai\Fixture;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
@@ -30,7 +32,7 @@ class RunsRelationManager extends RelationManager
 
     protected static string $relationship = 'runs';
 
-    protected static ?string $title = 'Прогоны';
+    protected static ?string $title = 'Запуски проверки';
 
     public function table(Table $table): Table
     {
@@ -42,58 +44,55 @@ class RunsRelationManager extends RelationManager
             })
             ->columns([
                 TextColumn::make('execution_state')
-                    ->label('Статус')
+                    ->label('Статус')->formatStateUsing(AdminPresentation::formatter(WorkState::class))
                     ->badge(),
                 TextColumn::make('requested_reason')
                     ->label('Основание')
                     ->badge(),
                 TextColumn::make('started_at')
-                    ->label('Создан')
+                    ->label('Начало проверки')
                     ->dateTime()
                     ->sortable(),
                 TextColumn::make('finished_at')
-                    ->label('Завершён')
+                    ->label('Конец проверки')
                     ->dateTime()
                     ->placeholder('—')
                     ->sortable()
                     ->visibleFrom('md'),
                 TextColumn::make('duration')
-                    ->label('Время с создания')
+                    ->label('Длительность')
                     ->state(fn (AnalysisRun $record): ?string => $record->started_at === null
                         ? null
                         : $record->started_at->diffForHumans($record->finished_at ?? now(), syntax: CarbonInterface::DIFF_ABSOLUTE))
                     ->placeholder('—')
                     ->visibleFrom('md'),
                 TextColumn::make('prompt_tokens')
-                    ->label('Prompt')
+                    ->label('Токены запроса')
                     ->numeric()
-                    ->placeholder('нет данных')
-                    ->visibleFrom('md'),
+                    ->placeholder('нет данных')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('cached_tokens')
-                    ->label('Cached')
+                    ->label('Токены из кэша')
                     ->numeric()
-                    ->placeholder('нет данных')
-                    ->visibleFrom('md'),
+                    ->placeholder('нет данных')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('completion_tokens')
-                    ->label('Completion')
+                    ->label('Токены ответа')
                     ->numeric()
-                    ->placeholder('нет данных')
-                    ->visibleFrom('md'),
+                    ->placeholder('нет данных')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('total_tokens')
                     ->label('Всего токенов')
                     ->numeric()
                     ->placeholder('нет данных')
                     ->visibleFrom('md'),
                 TextColumn::make('unknown_calls')
-                    ->label('Неуточнённые usage/charge')
-                    ->numeric()->visibleFrom('md'),
+                    ->label('Запросы без данных о расходе')
+                    ->numeric()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('reserved_micros')
                     ->label('Остаётся в резерве')
                     ->formatStateUsing(fn (?int $state, AnalysisRun $record): ?string => $state === null || $record->cost_currency === null
                         ? null : ReportMoney::format($state, $record->cost_currency))
-                    ->placeholder('нет данных')->visibleFrom('md'),
+                    ->placeholder('нет данных')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('cost_micros')
-                    ->label('Цена')
+                    ->label('Стоимость проверки')
                     ->formatStateUsing(fn (?int $state, AnalysisRun $record): ?string => $state === null || $record->cost_currency === null
                         ? null : ReportMoney::format($state, $record->cost_currency))
                     ->placeholder('нет данных')

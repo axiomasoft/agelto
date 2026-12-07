@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
@@ -169,7 +170,7 @@ final readonly class RecoveryRepository
             [$state, $reason] = [WorkState::Ready, null];
         }
         $this->settle($resolver, $finding);
-        $payload = $plan === null ? null : $this->queries()->envelope($snapshot, $current, $plan);
+        $payload = $plan === null ? null : $this->queries()->envelope($snapshot, $current, $terminal !== null ? new NoProviderRecovery : $plan);
         $row = LedgerRow::one(
             "UPDATE prc_process_work
              SET state = ?, reason_code = ?, generation = generation + 1, owner_token = NULL, lease_until = NULL,
@@ -401,7 +402,7 @@ final readonly class RecoveryRepository
 
         $hold = $terminal ?? $this->queries()->holdReason($prefix);
         $next = $hold === null ? WorkState::Ready : WorkState::Blocked;
-        $payload = $this->queries()->envelope($snapshot, $current, $finding);
+        $payload = $this->queries()->envelope($snapshot, $current, $terminal !== null ? new NoProviderRecovery : $finding);
         $row = LedgerRow::one(
             "UPDATE prc_process_work
              SET state = ?, reason_code = ?, provider_recovery_due_at = NULL, checkpoint = ?::jsonb, checkpoint_schema_version = ?::smallint,

@@ -55,6 +55,44 @@ final readonly class WorkMutationRepository
         private DetailSnapshotRepository $details,
     ) {}
 
+    /** @param array<string, ProcessUuid> $ids */
+    public function releaseReviewedWork(AuthoritySnapshot $snapshot, string $reason, int $expectedTransitionSeq,
+        int $actorId, array $ids): WorkMutationResult|PrefixFailure
+    {
+        CallerTransaction::require('Work policy review');
+        $reason = self::reason($reason);
+        $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
+        if ($prefix instanceof PrefixFailure) {
+            return $prefix;
+        }
+        $work = $prefix->work;
+        if ($work->int('transition_seq') !== $expectedTransitionSeq) {
+            return WorkMutationResult::refused(WorkMutationStatus::VersionConflict);
+        }
+        if ($work->string('state') !== WorkState::Blocked->value
+            || $work->nullableString('reason_code') !== BlockedReason::PolicyReview->value
+            || $prefix->group !== null || $prefix->members !== [] || ! $prefix->intentActive
+            || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
+            return WorkMutationResult::refused(WorkMutationStatus::NotEligible);
+        }
+        $changed = DB::update("UPDATE prc_process_work SET state = 'ready', reason_code = NULL,
+            transition_seq = transition_seq + 1, updated_at = clock_timestamp()
+            WHERE id = ? AND transition_seq = ? AND state = 'blocked' AND reason_code = 'policy_review'",
+            [$snapshot->workId->value->value, $expectedTransitionSeq]);
+        if ($changed !== 1) {
+            throw new \LogicException('Locked listing work changed during operator review.');
+        }
+        $this->transitions->recordWork(new TransitionData(
+            eventId: $ids['event'], projectionMessageId: $ids['projection'], entityId: $snapshot->workId->value,
+            entitySeq: $expectedTransitionSeq + 1, previousState: WorkState::Blocked->value, newState: WorkState::Ready->value,
+            reasonCode: $snapshot->handler->stage->value.'_policy_reviewed', actor: ActorKind::Operator, generation: $work->int('generation'),
+            actorId: $actorId, details: ['reason' => $reason],
+        ));
+        $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($snapshot->handler->stage));
+
+        return new WorkMutationResult(WorkMutationStatus::Applied);
+    }
+
     /**
      * Hard cancel: generation+1, token/lease/claim/due/provider_recovery_due_at/checkpoint очищены,
      * active attempt закрыт, вся group освобождена, transition+projection+feed wake. Уже claimed

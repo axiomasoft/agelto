@@ -17,6 +17,8 @@ final class ProxymaMaintenanceContext
 
     public const string PRUNE = 'execution.retention.prune';
 
+    public const string DESKTOP_CREDENTIAL_RESOLVE = 'catalog.credential.resolve';
+
     private ?object $owner = null;
 
     private ?string $ability = null;
@@ -44,7 +46,7 @@ final class ProxymaMaintenanceContext
 
     public function begin(string $ability, object $owner): void
     {
-        if ($this->owner !== null || ! in_array($ability, [self::RECONCILE, self::PRUNE], true)) {
+        if ($this->owner !== null || ! in_array($ability, [self::RECONCILE, self::PRUNE, self::DESKTOP_CREDENTIAL_RESOLVE], true)) {
             throw new AuthorizationDenied;
         }
 

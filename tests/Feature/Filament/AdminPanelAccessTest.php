@@ -15,9 +15,7 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\Llm\Prompt;
 use App\Models\User;
-use AzGuard\Filament\Resources\RoleGrantResource\Pages\ListRoleGrants;
 use Filament\Facades\Filament;
-use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
@@ -81,10 +79,13 @@ test('прямые admin URL повторно проверяют роль, а н
     $this->get('/admin/procurement/platform/platforms')->assertForbidden();
 
     actingAs($operator);
-    $this->get('/admin/azguard-roles')->assertForbidden();
+    $this->get('/admin/azguard-roles')->assertNotFound();
+    $this->get('/admin/proxyma-routes')->assertNotFound();
 
     actingAs($superAdmin);
-    $this->get('/admin/azguard-roles')->assertOk();
+    $this->get('/admin/procurement/platform/platforms')->assertOk();
+    $this->get('/admin/azguard-roles')->assertNotFound();
+    $this->get('/admin/proxyma-routes')->assertNotFound();
 });
 
 test('Dashboard, FinalPromptPage и LlmSpendChartWidget авторизуются через AzGuard для оператора и аналитика и закрыты без права', function () {
@@ -156,8 +157,7 @@ test('отзыв роли в RoleUsersRelationManager и удаление RolePe
     $grant = $target->guard('admin')->roleGrants()->first();
     expect($grant)->not->toBeNull();
 
-    Livewire::test(ListRoleGrants::class)
-        ->callTableAction('revoke', 'role:'.$grant->getKey());
+    $target->guard('admin')->revokeRole(SuperAdminRole::class);
 
     expect($target->fresh()->isSuperAdmin())->toBeFalse();
 

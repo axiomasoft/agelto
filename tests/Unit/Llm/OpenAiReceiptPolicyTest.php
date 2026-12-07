@@ -31,7 +31,7 @@ test('политика квитанций учитывает кэширован�
         ->and($assessment->usage?->unknown)->toBeFalse();
 });
 
-test('политика квитанций классифицирует 429, 503, 400 и 401 как нетарифицируемый повтор', function (int $status, string $body): void {
+test('политика квитанций классифицирует 429 и 503 как нетарифицируемый повтор', function (int $status, string $body): void {
     $policy = new OpenAiReceiptPolicy;
     $assessment = $policy->assess(OperationPurpose::Generate, $status, $body);
 
@@ -41,8 +41,22 @@ test('политика квитанций классифицирует 429, 503,
 })->with([
     '429 rate limit' => [429, '{"error":{"message":"Rate limit"}}'],
     '503 service unavailable' => [503, 'Service Unavailable'],
+]);
+
+test('политика квитанций классифицирует постоянные клиентские ошибки 4xx как терминальный отказ без повторов', function (int $status, string $body): void {
+    $policy = new OpenAiReceiptPolicy;
+    $assessment = $policy->assess(OperationPurpose::Generate, $status, $body);
+
+    expect($assessment->outcome)->toBe(ReceiptOutcome::BilledError)
+        ->and($assessment->cost)->toBe('0.00000000')
+        ->and($assessment->policyEvidence)->toBe("openai/1:http_{$status}_client_rejected")
+        ->and($assessment->usage?->unknown)->toBeFalse();
+})->with([
     '400 bad request' => [400, '{"error":{"message":"Invalid schema"}}'],
     '401 unauthorized' => [401, '{"error":{"message":"Invalid API key"}}'],
+    '403 forbidden' => [403, '{"error":{"message":"Permission denied"}}'],
+    '404 not found' => [404, '{"error":{"message":"Model not found"}}'],
+    '422 unprocessable entity' => [422, '{"error":{"message":"Invalid parameters"}}'],
 ]);
 
 test('политика квитанций классифицирует 500 и битый JSON как unknown', function (int $status, string $body): void {

@@ -21,15 +21,15 @@ class ProviderForm
                     ->description('Код и драйвер определяют интеграцию; адрес указывает endpoint провайдера.')
                     ->schema([
                         Textarea::make('code')
-                            ->label('Код')
+                            ->label('Код провайдера')
                             ->required()
                             ->columnSpanFull(),
                         Textarea::make('driver')
-                            ->label('Драйвер')
+                            ->label('Тип подключения')
                             ->required()
                             ->columnSpanFull(),
                         TextInput::make('base_url')
-                            ->label('Базовый адрес')
+                            ->label('Адрес API')
                             ->url()
                             ->helperText('Оставьте пустым, чтобы драйвер использовал свой стандартный endpoint.')
                             ->columnSpanFull(),
@@ -38,10 +38,10 @@ class ProviderForm
                     ->description('Дополнительные параметры действуют только для этого провайдера.')
                     ->schema([
                         KeyValue::make('options')
-                            ->label('Параметры')
+                            ->label('Параметры подключения')
                             ->columnSpanFull(),
                         Toggle::make('is_active')
-                            ->label('Активен')
+                            ->label('Включить провайдера')
                             ->required(),
                     ])
                     ->columns(2),

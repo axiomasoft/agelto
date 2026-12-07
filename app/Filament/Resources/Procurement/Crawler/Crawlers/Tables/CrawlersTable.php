@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Crawler\Crawlers\Tables;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Filament\Resources\Procurement\Process\Runs\ProcessRunResource;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\User;
@@ -17,6 +19,8 @@ use Filament\Forms\Components\Hidden;
 use Filament\Notifications\Notification;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -26,11 +30,14 @@ final class CrawlersTable
     public static function configure(Table $table): Table
     {
         return $table->columns([
-            TextColumn::make('name')->label('Название')->searchable(),
+            TextColumn::make('name')->label('Название настройки')->searchable(),
             TextColumn::make('registry.name')->label('Реестр'),
-            TextColumn::make('listing_kind')->label('Режим')->formatStateUsing(fn (mixed $state): string => $state instanceof \BackedEnum ? (string) $state->value : '—'),
-            TextColumn::make('schedule')->label('Расписание (UTC)')->placeholder('—')->visibleFrom('md'),
-            IconColumn::make('is_active')->label('Активно')->boolean(),
+            TextColumn::make('listing_kind')->label('Способ сбора')->formatStateUsing(AdminPresentation::formatter(AcquisitionKind::class)),
+            TextColumn::make('schedule')->label('Расписание запуска')->placeholder('—')->visibleFrom('md'),
+            IconColumn::make('is_active')->label('Включено')->boolean(),
+        ])->filters([
+            SelectFilter::make('listing_kind')->label('Способ сбора')->options(AdminPresentation::options(AcquisitionKind::class)),
+            TernaryFilter::make('is_active')->label('Включён сбор'),
         ])->recordActions([
             Action::make('start')->label('Запустить')->requiresConfirmation()
                 ->authorize(fn (): bool => auth()->user()?->hasPermission(ProcessControlPermission::LaunchRun, panelId: 'admin') ?? false)

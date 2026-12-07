@@ -8,6 +8,7 @@ use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\ReceiptAssessment;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Telemetry\LogChannel;
 use App\Services\Llm\Execution\ReceiptPolicy;
 
 final readonly class OpenAiReceiptPolicy implements ReceiptPolicy
@@ -33,7 +34,9 @@ final readonly class OpenAiReceiptPolicy implements ReceiptPolicy
         }
         if (in_array($httpStatus, [400, 401, 403, 404, 422], true)) {
             if (array_key_exists('error', $value) && ! array_key_exists('usage', $value)) {
-                return self::nonbillable($httpStatus);
+                self::logClientRejection($purpose, $httpStatus);
+
+                return self::clientRejected($httpStatus);
             }
 
             return $unknown;
@@ -80,6 +83,28 @@ final readonly class OpenAiReceiptPolicy implements ReceiptPolicy
             policyEvidence: "openai/1:http_{$status}_known_nonbillable_retry",
             usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
         );
+    }
+
+    private static function clientRejected(int $status): ReceiptAssessment
+    {
+        return new ReceiptAssessment(
+            outcome: ReceiptOutcome::BilledError,
+            cost: '0',
+            policyEvidence: "openai/1:http_{$status}_client_rejected",
+            usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
+        );
+    }
+
+    private static function logClientRejection(OperationPurpose $purpose, int $status): void
+    {
+        try {
+            LogChannel::Process->warning('llm.provider_client_rejected', [
+                'provider' => 'openai',
+                'purpose' => $purpose->value,
+                'http_status' => $status,
+            ]);
+        } catch (\Throwable) {
+        }
     }
 
     private static function generationUsage(mixed $value): ?ProviderUsage

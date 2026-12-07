@@ -119,8 +119,12 @@ final readonly class TransferCatalog
         $tenant = ['tenant_key' => TenantKey::SYSTEM];
         /** @var list<array{id: string, capability: string, retired_at: string|null, provider_key: string|null, platform_id: int|null, endpoint_policy: array<string, mixed>}> $targets */
         $targets = $this->journal->inventory->rows('prc_source_targets');
+        $initialInstall = $this->journal->inventory->hasNoNetworkHistory();
         foreach ($targets as $target) {
             if ($target['retired_at'] !== null) {
+                continue;
+            }
+            if ($target['capability'] === 'diagnostic') {
                 continue;
             }
             [$panel, $slots] = match ($target['capability']) {
@@ -133,7 +137,7 @@ final readonly class TransferCatalog
                 default => throw new DomainException('Unknown target capability needs explicit migration mapping.'),
             };
             $default = $db->table('prc_network_route_profiles')->where('profile_key', config('outbound.routing.'.($target['provider_key'] === null ? 'default_profile' : 'provider_profile')))->value('id');
-            if (! is_string($default)) {
+            if (! is_string($default) && ! $initialInstall) {
                 throw new DomainException('Default profile missing for migrated target.');
             }
             $subjects = [[$target['provider_key'] === null ? 'platform' : 'provider', (string) ($target['platform_id'] ?? $target['provider_key']), $default]];
@@ -185,7 +189,7 @@ final readonly class TransferCatalog
         /** @var object{id: int, route_profile_id: string|null}&\stdClass $crawler */
         foreach ($db->table('prc_crawlers')->orderBy('id')->get() as $crawler) {
             $profile = $crawler->route_profile_id ?? $db->table('prc_network_route_profiles')->where('profile_key', config('outbound.routing.default_profile'))->value('id');
-            if ($profile === null) {
+            if ($profile === null && ! $initialInstall) {
                 throw new DomainException('Crawler has no mapped profile.');
             }
             foreach (['listing' => 'agelto.acquisition', 'detail' => 'agelto.acquisition', 'status_refresh' => 'agelto.acquisition', 'download' => 'agelto.document'] as $slot => $panel) {

@@ -11,8 +11,10 @@ use App\Dto\Procurement\Process\Projection\RunFacts;
 use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\ProcessRunState;
+use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\ProcessRun;
 use App\Models\User;
@@ -38,28 +40,34 @@ final class ProcessRunsTable
         return $table
             ->modifyQueryUsing(self::withWorkCounts(...))
             ->columns([
-                TextColumn::make('requested_at')->label('Запрошен')->dateTime()->sortable(),
-                TextColumn::make('kind')->label('Вид')->badge()->formatStateUsing(fn (mixed $state): string => $state instanceof \BackedEnum ? (string) $state->value : '—'),
-                TextColumn::make('status_text')->label('Состояние')->badge()
+                TextColumn::make('requested_at')->label('Запущен')->dateTime()->sortable(),
+                TextColumn::make('kind')->label('Способ запуска')->badge()->formatStateUsing(AdminPresentation::formatter(RunKind::class)),
+                TextColumn::make('status_text')->label('Статус запуска')->badge()
                     ->state(static fn (ProcessRun $record): string => self::status($record))
                     ->color(static fn (ProcessRun $record): string => match (self::runState($record)) {
                         ProcessRunState::Completed => 'success', ProcessRunState::CompletedWithIssues, ProcessRunState::Waiting => 'warning', default => 'gray'
                     }),
-                TextColumn::make('discovery_outcome')->label('Обнаружение')
+                TextColumn::make('discovery_outcome')->label('Сбор закупок')
                     ->formatStateUsing(fn (mixed $state): string => is_string($state) ? (self::DISCOVERY[$state] ?? $state) : '—')
-                    ->description(static fn (ProcessRun $record): ?string => $record->discovery_reason_code),
-                TextColumn::make('required_total')->label('Required work')
+                    ->description(static fn (ProcessRun $record): ?string => match ($record->discovery_reason_code) {
+                        'document_removed' => 'Документ удалён на площадке',
+                        'document_download_unavailable' => 'Файл не удалось скачать',
+                        'document_preparation_unavailable' => 'Подготовка не дала пригодного файла',
+                        'document_analysis_unavailable' => 'Анализ документа сейчас недоступен',
+                        default => $record->discovery_reason_code,
+                    }),
+                TextColumn::make('required_total')->label('Обязательные задачи')
                     ->description(static function (ProcessRun $record): string {
                         $counts = self::requiredCounts($record);
 
                         return sprintf('в работе %d, ждут %d', $counts->active(), $counts->waiting());
                     }),
                 TextColumn::make('cancel_requested_at')->label('Отмена запрошена')->dateTime()->placeholder('—')->toggleable(),
-                TextColumn::make('requested_by')->label('Кто (user id)')->placeholder('—')->toggleable(),
-                TextColumn::make('transition_seq')->label('Версия')->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('requested_by')->label('Код пользователя')->placeholder('—')->toggleable(),
+                TextColumn::make('transition_seq')->label('Версия записи')->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                SelectFilter::make('discovery_outcome')->label('Обнаружение')->options(self::DISCOVERY),
+                SelectFilter::make('discovery_outcome')->label('Сбор закупок')->options(self::DISCOVERY),
             ])
             ->recordActions([
                 Action::make('cancel_run')

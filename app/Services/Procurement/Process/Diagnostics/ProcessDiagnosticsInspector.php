@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Diagnostics;
 
 use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Support\SecretRedactor;
+use Illuminate\Support\Str;
 
 /** @phpstan-import-type StageQueueReport from StageQueueInspector */
 final readonly class ProcessDiagnosticsInspector
@@ -35,6 +38,8 @@ final readonly class ProcessDiagnosticsInspector
             'open_incidents' => $this->openIncidents(...),
             'blocked_work' => $this->blockedWork(...),
             'stale_outbox' => $this->staleOutbox(...),
+            'handler_holds' => $this->handlerHolds(...),
+            'daemon_health' => $this->daemonHealth(...),
             'stage_queues' => $this->stageQueueCoverage(...),
         ];
 
@@ -43,7 +48,10 @@ final readonly class ProcessDiagnosticsInspector
             try {
                 $findings = [...$findings, ...$check()];
             } catch (\Throwable $e) {
-                $findings[$key] = "Ошибка выполнения диагностической проверки ({$key}): {$e->getMessage()}";
+                ProcessLog::daemonError('diagnostics', 'diagnostic_check_failed', $e, ['check' => $key]);
+                $exceptionClass = $e::class;
+                $safeMessage = Str::limit(SecretRedactor::text($e->getMessage()), 160);
+                $findings[$key] = "Ошибка выполнения диагностической проверки ({$key}): {$exceptionClass} — {$safeMessage}";
             }
         }
 
@@ -126,6 +134,18 @@ final readonly class ProcessDiagnosticsInspector
     public function staleOutbox(): array
     {
         return $this->ledger->staleOutbox();
+    }
+
+    /** @return array<string, string> */
+    public function handlerHolds(): array
+    {
+        return $this->ledger->handlerHolds();
+    }
+
+    /** @return array<string, string> */
+    public function daemonHealth(): array
+    {
+        return $this->ledger->daemonHealth();
     }
 
     /** @return array<string, string> */

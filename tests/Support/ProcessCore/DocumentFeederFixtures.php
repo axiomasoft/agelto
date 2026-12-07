@@ -40,7 +40,7 @@ final class DocumentFeederFixtures
             $procurement = Procurement::factory()->create(['registry_id' => $registry->id, 'platform_id' => $platform->id])->id;
         }
         $doc = Document::factory()->create(['procurement_id' => $procurement, 'platform_id' => $platform->id]);
-        $cohort = $manual ? 'manual' : 'platform:'.$platform->id;
+        $cohort = $manual ? 'manual' : 'platform:'.$platform->code;
         $revision = DocumentStorageFixtures::observe(new DocumentHead($doc->id, 1, null),
             DocumentStorageFixtures::upload('immutable fixture source', DocumentStorageFixtures::domain()));
         $domain = DocumentStorageFixtures::domain();

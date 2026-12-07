@@ -26,6 +26,7 @@ use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
+use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -39,8 +40,10 @@ use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Database\TransactionGuard;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\FilesystemException;
 
 final readonly class AttachedDocumentExtractionHandler implements StageHandler
 {
@@ -114,7 +117,12 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             return $this->sendPolicy->networkOutcome($unavailable->outcome);
         } catch (OperationDenied $denied) {
             return $this->sendPolicy->deniedOutcome($denied, $progress);
-        } catch (\InvalidArgumentException|\JsonException|\TypeError) {
+        } catch (\InvalidArgumentException|\JsonException $failure) {
+            ProcessLog::deliveryWarning('attached_extraction_recipe_invalid', [
+                'stage' => 'extraction',
+                'exception' => $failure::class,
+            ]);
+
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         try {
@@ -130,16 +138,29 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 new ProcessUuid($receipt->call->authorization->physicalCallId), new ProcessUuid($jobId),
                 $sourceHash, new ContentHash(hash('sha256', $result)), CanonicalJson::encode($canonical),
             ));
-        } catch (\InvalidArgumentException|\JsonException) {
+        } catch (\InvalidArgumentException|\JsonException $failure) {
+            $this->async->consumeSettledLinkage($execution, $receipt);
+            ProcessLog::deliveryWarning('attached_extraction_response_invalid', [
+                'stage' => 'extraction',
+                'physical_call_id' => $receipt->call->authorization->physicalCallId,
+                'exception' => $failure::class,
+            ]);
+
             return new StageBlocked(BlockedReason::AiResponseInvalid);
         }
     }
 
     private function source(int $version): LedgerRow
     {
-        return LedgerRow::one("SELECT v.filename,b.disk,b.object_key,b.size_bytes,encode(b.content_hash,'hex') AS blob_hash
-            FROM prc_document_versions v JOIN prc_document_blobs b ON b.id=v.blob_id WHERE v.id=? AND b.deletion_marked_at IS NULL", [$version])
-            ?? throw new \InvalidArgumentException('Missing immutable document blob.');
+        $row = LedgerRow::one("SELECT v.filename,b.disk,b.object_key,b.size_bytes,encode(b.content_hash,'hex') AS blob_hash
+            FROM prc_document_versions v JOIN prc_document_blobs b ON b.id=v.blob_id WHERE v.id=? AND b.deletion_marked_at IS NULL", [$version]);
+        if ($row === null) {
+            ProcessLog::deliveryWarning('attached_blob_missing', ['document_version_id' => $version]);
+
+            throw new DependencyUnavailable('storage');
+        }
+
+        return $row;
     }
 
     private function upload(LedgerRow $blob, AgentHubConnection $hub, ExecutionContext $execution, AnalysisRunSnapshot $run, string $filename): string
@@ -148,7 +169,11 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         if ($blob->int('size_bytes') > $hub->maxUploadBytes) {
             throw new OperationDenied('agenthub_upload_input_rejected');
         }
-        $stream = Storage::disk($blob->string('disk'))->readStream($blob->string('object_key'));
+        try {
+            $stream = Storage::disk($blob->string('disk'))->readStream($blob->string('object_key'));
+        } catch (FilesystemException $failure) {
+            throw new DependencyUnavailable('storage', previous: $failure);
+        }
         if (! is_resource($stream)) {
             throw $this->temporaryUploadFailure($execution);
         }
@@ -158,7 +183,12 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             fclose($stream);
         }
         if (! is_string($bytes) || strlen($bytes) !== $blob->int('size_bytes') || hash('sha256', $bytes) !== $blob->string('blob_hash')) {
-            throw new \InvalidArgumentException('Immutable document blob integrity mismatch.');
+            ProcessLog::deliveryWarning('attached_blob_integrity_mismatch', [
+                'disk' => $blob->string('disk'),
+                'expected_bytes' => $blob->int('size_bytes'),
+            ]);
+
+            throw new DependencyUnavailable('storage');
         }
 
         try {

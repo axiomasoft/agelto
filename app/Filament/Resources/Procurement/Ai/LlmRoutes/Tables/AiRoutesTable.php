@@ -14,6 +14,8 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 
 class AiRoutesTable
@@ -22,13 +24,6 @@ class AiRoutesTable
     {
         return $table
             ->columns([
-                TextColumn::make('document_type')
-                    ->label('Тип документа')
-                    ->formatStateUsing(static function (string $state): string {
-                        $documentType = AiDocumentType::tryFrom($state) ?? DocumentTypeScope::tryFrom($state);
-
-                        return $documentType === null ? $state : LlmPresentation::documentType($documentType);
-                    }),
                 TextColumn::make('purpose')
                     ->label('Задача')
                     ->formatStateUsing(static function (string $state, LlmRoute $record): string {
@@ -46,33 +41,42 @@ class AiRoutesTable
 
                         return LlmPresentation::purpose(app(DocumentAnalyzerRegistry::class)->purposeFor($documentType, $state));
                     }),
+                TextColumn::make('model')
+                    ->label('Модель ИИ')
+                    ->searchable()
+                    ->wrap(),
                 TextColumn::make('provider.code')
                     ->label('Провайдер')
                     ->searchable()
                     ->wrapHeader(),
-                TextColumn::make('model')
-                    ->label('Модель')
-                    ->searchable()
-                    ->wrap(),
-                TextColumn::make('priority')
+                TextColumn::make('document_type')
+                    ->label('Для документов')
+                    ->formatStateUsing(static function (string $state): string {
+                        $documentType = AiDocumentType::tryFrom($state) ?? DocumentTypeScope::tryFrom($state);
+
+                        return $documentType === null ? $state : LlmPresentation::documentType($documentType);
+                    }),
+                IconColumn::make('is_active')->label('Включена')
+                    ->boolean(),
+                TextColumn::make('priority')->label('Порядок выбора')
                     ->numeric()
                     ->sortable(),
-                IconColumn::make('is_active')
-                    ->boolean(),
-                IconColumn::make('shadow')
+                IconColumn::make('shadow')->label('Только для проверки')
                     ->boolean()
                     ->visibleFrom('md'),
-                TextColumn::make('created_at')
+                TextColumn::make('created_at')->label('Добавлена')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('updated_at')
+                TextColumn::make('updated_at')->label('Изменена')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                //
+                SelectFilter::make('provider_id')->label('Провайдер')->relationship('provider', 'code')->searchable(),
+                TernaryFilter::make('is_active')->label('Модель включена'),
+                TernaryFilter::make('shadow')->label('Только для проверки'),
             ])
             ->recordActions([
                 EditAction::make(),

@@ -182,7 +182,7 @@ test('replay без ProxyPermission закрыты navigation URL и прямо�
     $f = proxymaUiFixture();
     test()->actingAs(User::factory()->create());
     expect(RouteProfiles::canAccess())->toBeFalse();
-    test()->get(RouteProfiles::getUrl())->assertForbidden();
+    test()->get('/admin/proxyma-profiles')->assertNotFound();
     $before = DB::table(PackageSchema::tables()['audit_events'])->count();
     expect(fn () => app(SaveCatalog::class)->save('profile', $f['profile'], 1, proxymaUiProfileData(), 'proxyma:2'))
         ->toThrow(AuthorizationDenied::class);

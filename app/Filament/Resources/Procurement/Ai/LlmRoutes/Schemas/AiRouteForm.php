@@ -27,7 +27,7 @@ class AiRouteForm
                     ->description('Выберите, для какого типа документа и шага AI будет использовать эту модель.')
                     ->schema([
                         Select::make('document_type')
-                            ->label('Тип документа')
+                            ->label('Для документов')
                             ->options([
                                 ...LlmPresentation::documentTypeOptions(),
                                 DocumentTypeScope::Any->value => LlmPresentation::documentType(DocumentTypeScope::Any),
@@ -35,7 +35,7 @@ class AiRouteForm
                             ->live()
                             ->required(),
                         Select::make('purpose')
-                            ->label('Назначение')
+                            ->label('Задача')
                             ->options(function (Get $get) {
                                 $value = $get('document_type');
                                 $documentType = is_string($value) ? AiDocumentType::tryFrom($value) : null;
@@ -61,24 +61,24 @@ class AiRouteForm
                             ->required()
                             ->columnSpanFull(),
                         KeyValue::make('options')
-                            ->label('Параметры')
+                            ->label('Параметры запроса')
                             ->helperText('Необязательные параметры конкретного провайдера; значения имеют приоритет только для этой модели.')
                             ->columnSpanFull(),
                     ])
                     ->columns(2),
                 Section::make('Приоритет и доступность')
-                    ->description('Активная модель с большим приоритетом выбирается первой; shadow-модель используется для сравнения.')
+                    ->description('Для основной обработки первой выбирается включённая модель с наибольшим приоритетом. Проверочные модели используются для сравнения.')
                     ->schema([
                         TextInput::make('priority')
-                            ->label('Приоритет')
+                            ->label('Порядок выбора')
                             ->required()
                             ->numeric()
                             ->default(0),
                         Toggle::make('is_active')
-                            ->label('Активна')
+                            ->label('Включить модель для этой задачи')
                             ->required(),
                         Toggle::make('shadow')
-                            ->label('Теневая')
+                            ->label('Только для проверки')
                             ->required(),
                     ])
                     ->columns(3),

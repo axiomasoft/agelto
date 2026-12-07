@@ -23,6 +23,7 @@ use App\Dto\Procurement\Document\Download\SourceDocumentKey;
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\DecodedTextBody;
+use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\ResponseEnvelope;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
@@ -184,7 +185,11 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
     private function executePlan(OutboundRequestPlan $plan, string $tab, DetailRequest $request, ExecutionContext|OutboundExecutionContext $context): ResponseEnvelope|FetchDeferred|FetchBlocked
     {
         $context->tick();
-        $outcome = $this->outbound->execute($plan, $context);
+        $payload = new HttpRequestPayload(headers: [
+            'user-agent' => config()->string('outbound.http.user_agent'),
+            'referer' => 'https://zakupki.gov.ru/',
+        ]);
+        $outcome = $this->outbound->execute($plan, $context, $payload);
         if ($outcome instanceof TransportDeferred) {
             return new FetchDeferred($outcome->reason, $outcome->retryAt);
         }
@@ -244,6 +249,14 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             if ($response === null || $response->status !== 200 || $body === ''
                 || strlen($body) > $this->policy->endpoints->get('card')->profile->maxTextBytes
                 || ! preg_match(EisDefaultParsingRules::DETAIL_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '')) {
+                CardDomHelper::logWarning('Вкладка карточки ЕИС вернула недоступный HTTP-ответ', [
+                    'reg_number' => $request->identity->value->value,
+                    'tab' => $tab,
+                    'section' => $section,
+                    'http_status' => $response?->status,
+                    'content_type' => $response?->header('content-type'),
+                    'body_bytes' => strlen($body),
+                ]);
                 $parts[] = new SnapshotPart($section, Completeness::Unavailable, true, $hash, $fetchedAt);
 
                 continue;
@@ -251,6 +264,14 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $dom = new Crawler($body);
             $identity = $this->firstMatching($dom, $rules->envelope?->numberSelectors, '.cardMainInfo__purchaseLink');
             if ($identity->count() !== 1) {
+                CardDomHelper::logWarning('На вкладке карточки ЕИС отсутствует уникальный идентификатор закупки (partial)', [
+                    'reg_number' => $request->identity->value->value,
+                    'tab' => $tab,
+                    'section' => $section,
+                    'http_status' => $response->status,
+                    'identity_matches' => $identity->count(),
+                    'body_bytes' => strlen($body),
+                ]);
                 $parts[] = new SnapshotPart($section, Completeness::Partial, true, $hash, $fetchedAt);
 
                 continue;

@@ -25,11 +25,11 @@ final class IncidentResource extends Resource
 
     protected static ?string $model = Incident::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Система';
+    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
 
-    protected static ?int $navigationSort = 21;
+    protected static ?int $navigationSort = 40;
 
-    protected static ?string $navigationLabel = 'Процессы: инциденты';
+    protected static ?string $navigationLabel = 'Сбои';
 
     protected static ?string $modelLabel = 'инцидент процессов';
 

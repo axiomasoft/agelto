@@ -45,6 +45,20 @@ class EstimateResource extends Resource
 
     protected static ?string $pluralModelLabel = 'сметы';
 
+    public static function getRecordTitle(?Model $record): ?string
+    {
+        if (! $record instanceof Estimate) {
+            return null;
+        }
+
+        return static::displayName($record);
+    }
+
+    public static function displayName(Estimate $record): string
+    {
+        return $record->source_sheet_name ?: ($record->documentVersion?->document?->title ?: $record->title);
+    }
+
     public static function infolist(Schema $schema): Schema
     {
         return EstimateInfolist::configure($schema);

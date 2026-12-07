@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Estimates\Schemas;
 
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Estimate\Estimate;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
@@ -17,12 +19,18 @@ class EstimateInfolist
     {
         return $schema
             ->components([
-                Section::make('Смета и источник')
-                    ->description('Смета связана с закупкой, документом и запуском анализа; экран доступен только для просмотра.')
+                Section::make('Сведения о смете')
+                    ->columnSpanFull()
                     ->schema([
                         TextEntry::make('title')
-                            ->label('Смета')
-                            ->columnSpanFull(),
+                            ->label('Номер сметы'),
+                        TextEntry::make('total_amount')
+                            ->label('Сумма сметы')
+                            ->money(fn (Estimate $record): ?string => $record->currency)
+                            ->placeholder('—'),
+                        TextEntry::make('source_sheet_name')
+                            ->label('Лист в документе')
+                            ->placeholder('—'),
                         TextEntry::make('procurement.title')
                             ->label('Закупка')
                             ->placeholder('-')
@@ -35,27 +43,27 @@ class EstimateInfolist
                             ->placeholder('-')
                             ->columnSpanFull(),
                         TextEntry::make('analysis.id')
-                            ->label('Анализ')
+                            ->label('Результат анализа')
                             ->placeholder('-')
                             ->url(fn (Estimate $record): ?string => $record->analysis === null ? null : AnalysisResource::getUrl('view', ['record' => $record->analysis])),
                         TextEntry::make('validation_status')
-                            ->label('Статус валидации')
+                            ->label('Проверка сметы')->formatStateUsing(AdminPresentation::formatter(EstimateValidationStatus::class))
                             ->badge(),
                         TextEntry::make('rows_extracted')
-                            ->label('Строк извлечено')
+                            ->label('Позиций извлечено')
                             ->placeholder('-'),
                         TextEntry::make('rows_expected')
-                            ->label('Строк ожидалось')
+                            ->label('Позиций ожидалось')
                             ->placeholder('-'),
                     ])
                     ->columns(3),
-                Section::make('Проверка результата')
-                    ->description('Замечания относятся ко всей смете и не заменяют пометки отдельных позиций.')
+                Section::make('Замечания по смете')
+                    ->columnSpanFull()
                     ->schema([
                         // Пометка уровня сметы — сигнал
                         // валидатора, не адресующий конкретную строку (полнота, grand total).
                         TextEntry::make('validation_notes')
-                            ->label('Замечания валидатора (уровень сметы)')
+                            ->label('Замечания к смете')
                             ->state(fn (Estimate $record): array => $record->validation_notes?->all() ?? [])
                             ->listWithLineBreaks()
                             ->bulleted()

@@ -346,12 +346,14 @@ test('actual producer: пауза площадки A не блокирует lis
     $scheduler = app(AcquisitionScheduler::class);
     $runA = $scheduler->manual(lifecycleLaunch($eis), ListingStoreRepository::id('t02-a'), null);
     $runB = $scheduler->manual(lifecycleLaunch($second), ListingStoreRepository::id('t02-b'), null);
+    $eisCode = $eis->registry->platform->code;
+    $otherCode = $other->platform->code;
     expect(DB::table('prc_process_work')->where('stage', 'listing')->pluck('cohort_key')->sort()->values()->all())
-        ->toBe(collect(['platform:'.$eis->registry->platform_id, 'platform:'.$other->platform_id])->sort()->values()->all());
+        ->toBe(collect(['platform:'.$eisCode, 'platform:'.$otherCode])->sort()->values()->all());
 
     $lane = app(ProcessPolicy::class)->parentLane(StageCode::Listing);
     app(WorkFeeder::class)->tick($lane);
-    $paused = ExecutionFixtures::setMode('acquisition:platform:'.$eis->registry->platform_id, ControlMode::Paused);
+    $paused = ExecutionFixtures::setMode('acquisition:platform:'.$eisCode, ControlMode::Paused);
     expect($paused->status->value)->toBe('applied');
     $rootA = ListingFixtures::next(lifecycleCrawl($runA)) ?? throw new LogicException('Missing A root.');
     expect(fn () => FinalizeFixtures::running($rootA['work']))->toThrow(LogicException::class, 'paused');
@@ -362,7 +364,7 @@ test('actual producer: пауза площадки A не блокирует lis
         ->and(DB::table('prc_process_runs')->where('id', $runA->value)->value('discovery_outcome'))->toBe('collecting')
         ->and(DB::table('prc_process_work')->where('id', $rootA['work']->value->value)->value('state'))->not->toBe('running');
 
-    ExecutionFixtures::setMode('acquisition:platform:'.$eis->registry->platform_id, ControlMode::Enabled);
+    ExecutionFixtures::setMode('acquisition:platform:'.$eisCode, ControlMode::Enabled);
     lifecycleDrainListing($runA, []);
     expect(DB::table('prc_process_runs')->where('id', $runA->value)->value('discovery_outcome'))->toBe('complete');
 });

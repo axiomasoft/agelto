@@ -9,6 +9,7 @@ use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\ProcessRunState;
 use App\Services\Procurement\Process\Projection\RunProjector;
 use App\Services\Procurement\Process\Projection\RunStateReducer;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
@@ -77,6 +78,31 @@ function closeDiscovery(ProcessUuid $run, string $outcome = 'complete'): void
         'discovery_reason_code' => $outcome === 'incomplete' ? 'source_cap' : null,
     ]);
 }
+
+test('наблюдатель видит причины ожидания своего прогона и отличает частичное завершение', function (): void {
+    $own = LedgerFixtures::crawlBlock();
+    $other = LedgerFixtures::crawlBlock();
+    $waiting = runWork($own['block'], 'deferred');
+    runLink($own['run'], $waiting, 'created', 'required');
+    runLink($other['run'], runWork($other['block'], 'blocked'), 'created', 'required');
+    $args = ['run' => $own['run']->value, '--details' => true];
+
+    expect(Artisan::call('process:run-status', $args))->toBe(0);
+    $report = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+    expect($report)->toMatchArray(['run_id' => $own['run']->value, 'state' => 'waiting', 'terminal' => false, 'percent' => null])
+        ->and($report['work_groups'])->toHaveCount(1)
+        ->and($report['work_groups'][0])->toMatchArray(['stage' => 'listing', 'reason' => 'item_retry', 'example_work_id' => $waiting->value])
+        ->and($report['work_groups'][0]['first_due_at'])->not->toBeNull();
+
+    closeDiscovery($own['run'], 'incomplete');
+    DB::table('prc_process_work')->where('id', $waiting->value)->update(['state' => 'succeeded', 'due_at' => null, 'reason_code' => null]);
+    expect(Artisan::call('process:run-status', ['run' => $own['run']->value]))->toBe(0);
+    $report = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+    expect($report)->toMatchArray(['state' => 'completed_with_issues', 'terminal' => true, 'discovery_reason' => 'source_cap'])
+        ->and($report)->not->toHaveKey('work_groups');
+    $this->artisan('process:run-status', ['run' => LedgerFixtures::uuid()->value])->assertFailed();
+    $this->artisan('process:run-status', ['run' => 'invalid'])->assertExitCode(2);
+});
 
 test('run из БД: open empty остаётся requested, ожидаемый итог неизвестен (percent null)', function (): void {
     $fixture = LedgerFixtures::crawlBlock();

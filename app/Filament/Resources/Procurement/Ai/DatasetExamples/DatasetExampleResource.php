@@ -26,9 +26,9 @@ class DatasetExampleResource extends Resource
 
     protected static ?string $model = DatasetExample::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Качество анализа';
+    protected static string|\UnitEnum|null $navigationGroup = 'Закупки';
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 50;
 
     protected static ?string $navigationLabel = 'Проверенные примеры';
 

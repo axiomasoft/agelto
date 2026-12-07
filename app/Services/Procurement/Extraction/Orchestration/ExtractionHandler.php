@@ -35,6 +35,7 @@ use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 
 /** One bounded subrange per delivery; only WorkFinalizer accepts chunks or changes state. */
 final readonly class ExtractionHandler implements StageHandler
@@ -90,11 +91,28 @@ final readonly class ExtractionHandler implements StageHandler
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
+        $finishReason = 'unknown';
         try {
             $response = $this->executor->decodeGeneration($receipt);
+            $finishReason = $response->finishReason;
             $result = $this->validator->validate($task, $response->modelJson, $response->finishReason, unexpectedContent: $response->unexpectedContent);
-        } catch (\JsonException) {
+        } catch (\JsonException $failure) {
+            ProcessLog::deliveryWarning('llm_response_decode_failed', [
+                'stage' => 'extraction',
+                'physical_call_id' => $receipt->call->authorization->physicalCallId,
+                'exception' => $failure::class,
+            ]);
             $result = new StructuredResult(StructuredDisposition::Unsupported);
+        }
+        if ($result->disposition !== StructuredDisposition::Accepted) {
+            ProcessLog::deliveryWarning('llm_validation_rejected', [
+                'stage' => 'extraction',
+                'physical_call_id' => $receipt->call->authorization->physicalCallId,
+                'disposition' => $result->disposition->value,
+                'finish_reason' => $finishReason,
+                'reask_ordinal' => $ordinal,
+                'error_count' => count($result->errors),
+            ]);
         }
         $pending = $checkpoint->pending;
         $accepted = $checkpoint->acceptedChunks;

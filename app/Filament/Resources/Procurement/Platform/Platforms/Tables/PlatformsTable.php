@@ -9,6 +9,7 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 
 class PlatformsTable
@@ -17,37 +18,37 @@ class PlatformsTable
     {
         return $table
             ->columns([
-                TextColumn::make('uuid')
-                    ->label('UUID')
-                    ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('code')
-                    ->searchable()
-                    ->wrapHeader(),
-                TextColumn::make('name')
+                TextColumn::make('name')->label('Название площадки')
                     ->searchable()
                     ->wrapHeader()
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
-                TextColumn::make('base_url')
+                IconColumn::make('is_active')->label('Включена')
+                    ->boolean(),
+                TextColumn::make('base_url')->label('Адрес площадки')
                     ->searchable()
                     ->wrapHeader()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state)
                     ->visibleFrom('md'),
-                IconColumn::make('is_active')
-                    ->boolean(),
-                TextColumn::make('created_at')
+                TextColumn::make('code')->label('Код площадки')
+                    ->searchable()
+                    ->wrapHeader(),
+                TextColumn::make('uuid')
+                    ->label('Внутренний идентификатор')
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('created_at')->label('Добавлена')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('updated_at')
+                TextColumn::make('updated_at')->label('Изменена')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                //
+                TernaryFilter::make('is_active')->label('Сбор с площадки включён'),
             ])
             ->recordActions([
                 EditAction::make(),

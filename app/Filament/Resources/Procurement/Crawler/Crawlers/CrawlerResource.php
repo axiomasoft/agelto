@@ -25,11 +25,11 @@ class CrawlerResource extends Resource
 
     protected static ?string $model = Crawler::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Сбор данных';
+    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
 
     protected static ?int $navigationSort = 10;
 
-    protected static ?string $navigationLabel = 'Задания сбора';
+    protected static ?string $navigationLabel = 'Настройки сбора';
 
     protected static ?string $modelLabel = 'задание сбора';
 

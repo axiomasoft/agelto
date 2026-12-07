@@ -10,6 +10,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
@@ -82,7 +83,7 @@ final readonly class ScanStrategy implements PreparationStrategy
             // Скан-эталон корпуса весит 132 МБ (`EST-PDF-SCAN-001`) — оригинал и результат OCR
             // ходят между диском и временным файлом ПОТОКОМ, целиком в память не читаются
             // В памяти живёт только sidecar-текст.
-            ArchiveWorkspaceHelper::copyToLocal($sourceDisk, $version->storage_path, $localInput);
+            ArchiveWorkspaceHelper::copyToLocal($sourceDisk, $version->storage_path, $localInput, deadlineAt: $deadlineAt);
 
             if ($isPdf && ! $this->needsOcr(localPdf: $localInput, deadlineAt: $deadlineAt)) {
                 return PreparationResult::ReadyForScreening;
@@ -105,7 +106,7 @@ final readonly class ScanStrategy implements PreparationStrategy
                 if (trim($text) === '') {
                     throw new RuntimeException('OCR не извлёк ни одного символа (пустой sidecar)');
                 }
-            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed $exception) {
+            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed|ToolUnavailable $exception) {
                 // A job-slice deadline is a transient scheduling outcome. It must enter the
                 // PipelineJob error block and retry; OCR itself has not proved the PDF invalid.
                 throw $exception;

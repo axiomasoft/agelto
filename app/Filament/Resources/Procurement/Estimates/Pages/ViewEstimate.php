@@ -108,7 +108,7 @@ class ViewEstimate extends ViewRecord
             Select::make('profile')->label('Профиль')->visible(fn (Get $get): bool => ! $hub($get))
                 ->required(fn (Get $get): bool => ! $hub($get))
                 ->options(fn (): array => app(AnalysisProviderConnections::class)->profileOptions()),
-            Select::make('account')->label('Учётка')->visible($hub)->required($hub)->live()
+            Select::make('account')->label('Аккаунт')->visible($hub)->required($hub)->live()
                 ->options(fn (): array => ExecutionTarget::query()->selectable()
                     ->select('connection_id', 'remote_account_id', 'account_label', 'remote_provider')->distinct()
                     ->orderBy('account_label')->get()->mapWithKeys(fn (ExecutionTarget $target): array => [
@@ -140,7 +140,7 @@ class ViewEstimate extends ViewRecord
                         })->all();
                 })
                 ->afterStateUpdated(fn (Set $set) => $set('effort', null)),
-            Select::make('effort')->label('Effort')->visible(fn (Get $get): bool => $hub($get) && $efforts($get) !== [])
+            Select::make('effort')->label('Глубина анализа')->visible(fn (Get $get): bool => $hub($get) && $efforts($get) !== [])
                 ->placeholder('По умолчанию для модели')
                 ->options(fn (Get $get): array => array_combine($efforts($get), $efforts($get))),
             Select::make('mode')->label('Режим')->visible($hub)->required($hub)

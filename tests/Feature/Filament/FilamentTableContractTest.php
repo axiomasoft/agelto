@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Filament\Pages\FinalPromptPage;
+use App\Filament\Resources\Procurement\Procurements\Tables\ProcurementsTable;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\IconColumn;
@@ -81,4 +82,16 @@ test('скрытая страница финального промта пока
     expect($success)->toBeInstanceOf(IconColumn::class)
         ->and($success->isBoolean())->toBeTrue()
         ->and($table->getColumn('provider')?->getVisibleFrom())->toBe('md');
+});
+
+test('обе границы даты и цены стоят рядом на отдельных строках фильтров закупок', function (): void {
+    $table = ProcurementsTable::configure(Table::make(Mockery::mock(HasTable::class)));
+
+    expect($table->getFiltersFormColumns())->toBe(2)
+        ->and($table->getFilter('status')->getColumnSpan())->toBe(['default' => 'full']);
+
+    foreach (['published_at', 'initial_price'] as $name) {
+        expect($table->getFilter($name)->getColumnSpan())->toBe(['default' => 'full'])
+            ->and($table->getFilter($name)->getColumns())->toBe(2);
+    }
 });

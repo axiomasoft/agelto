@@ -40,12 +40,12 @@ final readonly class RunReadRepository
      * relation не удваивает executed, `created` — только relation=created. Строки без links (`state` NULL)
      * — run без work.
      *
-     * @return array{header: array{outcome: string, started: bool, cancelled: bool}, groups: list<array{state: string, role: string, links: int, created: int}>}|null null — run не найден
+     * @return array{header: array{outcome: string, reason: ?string, started: bool, cancelled: bool}, groups: list<array{state: string, role: string, links: int, created: int}>}|null null — run не найден
      */
     public function runSnapshot(ProcessUuid $runId): ?array
     {
         $rows = LedgerRow::all(
-            "SELECT r.discovery_outcome, r.started_at IS NOT NULL AS started, r.cancel_requested_at IS NOT NULL AS cancelled,
+            "SELECT r.discovery_outcome, r.discovery_reason_code, r.started_at IS NOT NULL AS started, r.cancel_requested_at IS NOT NULL AS cancelled,
                     g.state, g.accounting_role, g.links, g.created
              FROM prc_process_runs r
              LEFT JOIN (
@@ -74,8 +74,28 @@ final readonly class RunReadRepository
         }
 
         return [
-            'header' => ['outcome' => $rows[0]->string('discovery_outcome'), 'started' => $rows[0]->bool('started'), 'cancelled' => $rows[0]->bool('cancelled')],
+            'header' => ['outcome' => $rows[0]->string('discovery_outcome'), 'reason' => $rows[0]->nullableString('discovery_reason_code'),
+                'started' => $rows[0]->bool('started'), 'cancelled' => $rows[0]->bool('cancelled')],
             'groups' => $groups,
         ];
+    }
+
+    /** @return list<array{role: string, stage: string, state: string, reason: ?string, count: int, first_due_at: ?string, example_work_id: string}> */
+    public function workGroups(ProcessUuid $runId): array
+    {
+        $rows = LedgerRow::all("SELECT rw.accounting_role, w.stage, w.state, w.reason_code, count(*) AS total,
+                min(w.id::text) AS example_id, min(w.due_at) AS first_due_at
+            FROM prc_process_run_work rw JOIN prc_process_work w ON w.id = rw.work_id
+            WHERE rw.run_id = ? GROUP BY rw.accounting_role, w.stage, w.state, w.reason_code
+            ORDER BY (rw.accounting_role = 'required') DESC,
+                (w.state IN ('blocked','failed_item')) DESC, (w.state = 'deferred') DESC,
+                total DESC, w.stage, w.state, w.reason_code LIMIT 20", [$runId->value]);
+
+        return array_map(static fn (LedgerRow $row): array => [
+            'role' => $row->string('accounting_role'), 'stage' => $row->string('stage'),
+            'state' => $row->string('state'), 'reason' => $row->nullableString('reason_code'),
+            'count' => $row->int('total'), 'first_due_at' => $row->nullableString('first_due_at'),
+            'example_work_id' => $row->string('example_id'),
+        ], $rows);
     }
 }

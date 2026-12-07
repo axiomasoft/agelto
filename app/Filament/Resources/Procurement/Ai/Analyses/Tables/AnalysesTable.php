@@ -12,9 +12,13 @@ use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
+use App\Filament\Support\AdminDateFilter;
+use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\Analysis;
-use BackedEnum;
+use App\Models\Procurement\Document\Document;
+use AzGuard\Filament\Authorization\FilamentGate;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
 use Filament\Support\Icons\Heroicon;
@@ -43,16 +47,16 @@ class AnalysesTable
                     ->tooltip(fn (?string $state): ?string => $state)
                     ->placeholder('-')
                     ->searchable(),
-                TextColumn::make('step')
+                TextColumn::make('step')->label('Этап анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
                     ->badge(),
-                TextColumn::make('status')
+                TextColumn::make('status')->label('Статус анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStatus::class))
                     ->badge(),
                 TextColumn::make('document_type')
-                    ->label('Тип')
+                    ->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
                     ->badge()
                     ->placeholder('-'),
                 TextColumn::make('screening_cardinality')
-                    ->label('Смет')
+                    ->label('Количество смет')->formatStateUsing(AdminPresentation::formatter(EstimateCardinality::class))
                     ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->estimateCardinality->value)
                     ->badge()
                     ->placeholder('—'),
@@ -62,18 +66,18 @@ class AnalysesTable
                     ->placeholder('—')
                     ->visibleFrom('md'),
                 TextColumn::make('screening_disposition')
-                    ->label('Решение')
+                    ->label('Что дальше')->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
                     ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->disposition->value)
                     ->badge()
                     ->placeholder('—'),
                 TextColumn::make('screening_reason')
-                    ->label('Причина')
+                    ->label('Причина')->formatStateUsing(AdminPresentation::formatter(ScreeningDecisionReason::class))
                     ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->reason->value)
                     ->badge()
                     ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('screening_summary')
-                    ->label('Кратко')
+                    ->label('О чём документ')
                     ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->summary)
                     ->wrap()
                     ->lineClamp(2)
@@ -88,33 +92,40 @@ class AnalysesTable
                     ->state(static fn (Analysis $record): ?string => self::tags($record))
                     ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('review_status')
+                TextColumn::make('review_status')->label('Ручная проверка')->formatStateUsing(AdminPresentation::formatter(ReviewStatus::class))
                     ->badge()
                     ->visibleFrom('md'),
                 TextColumn::make('screening_lifecycle')
-                    ->label('Состояние')
+                    ->label('Актуальность результата')
                     ->state(static fn (Analysis $record): string => self::lifecycle($record))
                     ->badge()
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('parent_analysis_id')
-                    ->label('Re-run из')
+                    ->label('Предыдущий анализ')
                     ->placeholder('-')
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('created_at')
+                TextColumn::make('created_at')->label('Записано')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->defaultSort('id', 'desc')
             ->filters([
-                SelectFilter::make('step')
-                    ->options(self::enumOptions(AnalysisStep::cases())),
-                SelectFilter::make('status')
-                    ->options(self::enumOptions(AnalysisStatus::cases())),
-                SelectFilter::make('review_status')
-                    ->options(self::enumOptions(ReviewStatus::cases())),
+                AdminDateFilter::make('created_at', 'Дата анализа'),
+                SelectFilter::make('document')->label('Документ закупки')->searchable()
+                    ->visible(fn (): bool => DocumentResource::canViewAny())
+                    ->relationship('documentVersion.document', 'title', modifyQueryUsing: static function (Builder $query): Builder {
+                        /** @var Builder<Document> $query */
+                        return FilamentGate::visible(DocumentResource::class, $query->procurementCatalog());
+                    }),
+                SelectFilter::make('step')->label('Этап анализа')
+                    ->options(AdminPresentation::options(AnalysisStep::class)),
+                SelectFilter::make('status')->label('Статус анализа')
+                    ->options(AdminPresentation::options(AnalysisStatus::class)),
+                SelectFilter::make('review_status')->label('Ручная проверка')
+                    ->options(AdminPresentation::options(ReviewStatus::class)),
                 SelectFilter::make('screening_document_type')
-                    ->label('Тип screening')
+                    ->label('Тип по результату анализа')
                     ->options(LlmPresentation::documentTypeOptions())
                     ->query(static function (Builder $query, array $data): Builder {
                         /** @var Builder<Analysis> $query */
@@ -124,7 +135,7 @@ class AnalysesTable
                     }),
                 SelectFilter::make('screening_cardinality')
                     ->label('Количество смет')
-                    ->options(self::enumOptions(EstimateCardinality::cases()))
+                    ->options(AdminPresentation::options(EstimateCardinality::class))
                     ->query(static function (Builder $query, array $data): Builder {
                         /** @var Builder<Analysis> $query */
                         $cardinality = EstimateCardinality::tryFrom(self::filterValue($data));
@@ -132,8 +143,8 @@ class AnalysesTable
                         return $cardinality === null ? $query : $query->withEstimateCardinality($cardinality);
                     }),
                 SelectFilter::make('screening_disposition')
-                    ->label('Решение screening')
-                    ->options(self::enumOptions(ScreeningDisposition::cases()))
+                    ->label('Что дальше')
+                    ->options(AdminPresentation::options(ScreeningDisposition::class))
                     ->query(static function (Builder $query, array $data): Builder {
                         /** @var Builder<Analysis> $query */
                         $disposition = ScreeningDisposition::tryFrom(self::filterValue($data));
@@ -142,7 +153,7 @@ class AnalysesTable
                     }),
                 SelectFilter::make('screening_reason')
                     ->label('Причина решения')
-                    ->options(self::enumOptions(ScreeningDecisionReason::cases()))
+                    ->options(AdminPresentation::options(ScreeningDecisionReason::class))
                     ->query(static function (Builder $query, array $data): Builder {
                         /** @var Builder<Analysis> $query */
                         $reason = ScreeningDecisionReason::tryFrom(self::filterValue($data));
@@ -200,28 +211,10 @@ class AnalysesTable
     private static function lifecycle(Analysis $record): string
     {
         if ($record->is_shadow) {
-            return 'теневая';
+            return 'Проверочный анализ';
         }
 
-        return $record->superseded_at === null ? 'активная' : 'заменена';
-    }
-
-    /** @param list<BackedEnum> $cases
-     * @return array<string, string>
-     */
-    private static function enumOptions(array $cases): array
-    {
-        $options = [];
-
-        foreach ($cases as $case) {
-            if (! is_string($case->value)) {
-                throw new \RuntimeException('Фильтр Filament ожидает строковые enum values.');
-            }
-
-            $options[$case->value] = $case->value;
-        }
-
-        return $options;
+        return $record->superseded_at === null ? 'Актуальный' : 'Заменён';
     }
 
     /** @param array<mixed> $data */

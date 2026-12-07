@@ -19,5 +19,7 @@ final readonly class PreparedAnalysisCandidate
         public int $analysisGeneration,
         public ?int $platformId,
         public ?int $procurementId,
+        public string $fileDisk,
+        public string $fileKey,
     ) {}
 }

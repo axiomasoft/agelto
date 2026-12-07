@@ -32,48 +32,21 @@ class FixturesTable
 
         return $table
             ->columns([
-                TextColumn::make('code')
-                    ->label('Код')
-                    ->searchable()
-                    ->sortable(),
                 TextColumn::make('title')
-                    ->label('Название')
+                    ->label('Название документа')
                     ->searchable()
                     ->wrapHeader()
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('document_type')
-                    ->label('Тип (вердикт)')
+                    ->label('Ожидаемый тип документа')
                     ->badge(),
-                TextColumn::make('owner_document_type')
-                    ->label('Владелец профиля')
-                    ->badge()
-                    ->visibleFrom('md'),
-                TextColumn::make('source_format')
-                    ->label('Формат')
-                    ->badge()
-                    ->visibleFrom('md'),
                 IconColumn::make('is_verified')
                     ->label('Проверен')
                     ->boolean(),
-                TextColumn::make('in_manifest')
-                    ->label('Манифест')
-                    ->state(function (Fixture $record) use ($manifestState): string {
-                        if (! $manifestState['available']) {
-                            return 'манифест недоступен';
-                        }
-
-                        return in_array($record->code, $manifestState['codes'], true) ? 'в манифесте' : 'нет в манифесте';
-                    })
-                    ->badge()
-                    ->color(fn (string $state): string => match ($state) {
-                        'в манифесте' => 'success',
-                        'нет в манифесте' => 'danger',
-                        default => 'gray',
-                    }),
                 TextColumn::make('gold')
-                    ->label('Золото')
+                    ->label('Проверенный ответ')
                     ->state(function (Fixture $record) use ($manifestState): string {
                         if (! $manifestState['available']) {
                             return 'манифест недоступен';
@@ -87,17 +60,44 @@ class FixturesTable
                         'нет' => 'gray',
                         default => 'gray',
                     }),
-                TextColumn::make('created_at')
+                TextColumn::make('source_format')
+                    ->label('Формат файла')
+                    ->badge()
+                    ->visibleFrom('md'),
+                TextColumn::make('code')
+                    ->label('Код')
+                    ->searchable()
+                    ->sortable(),
+                TextColumn::make('owner_document_type')
+                    ->label('Тип для настроек проверки')
+                    ->badge()
+                    ->visibleFrom('md'),
+                TextColumn::make('in_manifest')
+                    ->label('В наборе тестов')
+                    ->state(function (Fixture $record) use ($manifestState): string {
+                        if (! $manifestState['available']) {
+                            return 'манифест недоступен';
+                        }
+
+                        return in_array($record->code, $manifestState['codes'], true) ? 'в манифесте' : 'нет в манифесте';
+                    })
+                    ->badge()
+                    ->color(fn (string $state): string => match ($state) {
+                        'в манифесте' => 'success',
+                        'нет в манифесте' => 'danger',
+                        default => 'gray',
+                    }),
+                TextColumn::make('created_at')->label('Добавлен')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
                 SelectFilter::make('document_type')
-                    ->label('Тип (вердикт)')
+                    ->label('Ожидаемый тип документа')
                     ->options(LlmPresentation::documentTypeOptions()),
                 SelectFilter::make('owner_document_type')
-                    ->label('Владелец профиля')
+                    ->label('Тип для настроек проверки')
                     ->options(LlmPresentation::documentTypeOptions()),
                 // Витрина НЕ знает имён и множеств значений полей профиля — фильтр по
                 // `type_profile` целиком генерический: оператор вводит ИМЯ произвольного поля

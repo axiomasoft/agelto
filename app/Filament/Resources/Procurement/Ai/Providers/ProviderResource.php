@@ -25,11 +25,11 @@ class ProviderResource extends Resource
 
     protected static ?string $model = Provider::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка AI';
+    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
 
     protected static ?int $navigationSort = 10;
 
-    protected static ?string $navigationLabel = 'AI-провайдеры';
+    protected static ?string $navigationLabel = 'Провайдеры ИИ';
 
     protected static ?string $modelLabel = 'AI-провайдер';
 

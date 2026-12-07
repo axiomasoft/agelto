@@ -11,9 +11,9 @@ use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Exceptions\Llm\OperationDenied;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
-use App\Filament\Resources\Procurement\Process\Work\WorkItemResource;
 use App\Models\Procurement\Ai\Analysis;
-use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
+use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -152,18 +152,18 @@ class ViewAnalysis extends ViewRecord
             ->authorize('update')
             ->requiresConfirmation()
             ->visible(fn (Analysis $record): bool => in_array($record->status, [AnalysisStatus::Succeeded, AnalysisStatus::Failed], strict: true))
-            ->action(function (Analysis $record) {
+            ->action(function (Analysis $record): void {
+                $actor = Auth::id();
+                abort_unless(is_int($actor), 403);
                 try {
-                    $new = app(RerunAnalysisAction::class)->run($record, actorId: is_int(auth()->id()) ? auth()->id() : null);
+                    app(ManualDocumentAnalysis::class)->requestRerun($record, app(AnalysisProviderConnections::class)->preferred()->context, $actor);
                 } catch (OperationDenied|\InvalidArgumentException) {
                     Notification::make()->title('Повторный разбор недоступен: проверьте текущую работу и профиль анализа.')->warning()->send();
 
-                    return null;
+                    return;
                 }
 
-                Notification::make()->title('Повторный разбор запущен')->success()->send();
-
-                return redirect(WorkItemResource::getUrl(name: 'index', parameters: ['search' => $new->value->value]));
+                Notification::make()->title('Повторный разбор поставлен в очередь')->success()->send();
             });
     }
 }

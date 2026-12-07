@@ -94,9 +94,9 @@ test('оператор видит v2 классификацию и backend-ре�
     Livewire::test(ViewAnalysis::class, ['record' => $analysis->getKey()])
         ->assertSuccessful()
         ->assertActionHidden('finalPrompt')
-        ->assertSee('Классификация screening')
+        ->assertSee('Что найдено в документе')
         ->assertSee('Смета на строительные работы')
-        ->assertSee(ScreeningDecisionReason::AnalyzerAvailable->value)
+        ->assertSee('Доступен разбор документа')
         ->assertSee('строительство');
 });
 
@@ -179,7 +179,7 @@ test('legacy или повреждённый envelope показывает place
 
     Livewire::test(ViewAnalysis::class, ['record' => $analysis->getKey()])
         ->assertSuccessful()
-        ->assertSee('Нет v2-результата screening')
+        ->assertSee('Сводка по документу отсутствует')
         ->assertSee('устаревший');
 });
 

@@ -41,11 +41,11 @@ class FixtureResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Качество анализа';
+    protected static string|\UnitEnum|null $navigationGroup = 'Закупки';
 
-    protected static ?int $navigationSort = 10;
+    protected static ?int $navigationSort = 40;
 
-    protected static ?string $navigationLabel = 'Эталонные документы';
+    protected static ?string $navigationLabel = 'Образцы документов';
 
     protected static ?string $modelLabel = 'эталонный документ';
 
@@ -101,9 +101,9 @@ class FixtureResource extends Resource
         assert($page instanceof ViewRecord);
 
         return [
-            NavigationItem::make('Эталон')
+            NavigationItem::make('Образец')
                 ->url(static::getUrl('view', ['record' => $page->getRecord()])),
-            NavigationItem::make('Золото')
+            NavigationItem::make('Проверенный ответ')
                 ->url(static::getUrl('gold', ['record' => $page->getRecord()])),
         ];
     }

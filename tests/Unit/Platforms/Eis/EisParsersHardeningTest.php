@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Dto\Platforms\Eis\EisListingCursor;
 use App\Dto\Platforms\Eis\EisPolicy;
+use App\Dto\Procurement\Acquisition\Detail\DetailFetched;
 use App\Dto\Procurement\Acquisition\Detail\DetailRequest;
 use App\Dto\Procurement\Acquisition\Fetch\FetchDeferred;
 use App\Dto\Procurement\Acquisition\Fetch\FetchItemRejected;
@@ -25,6 +26,7 @@ use App\Enums\Procurement\DetailSnapshotStatus;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Enums\Procurement\Platform\AssessmentReason;
+use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\FailureScope;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
@@ -263,3 +265,30 @@ test('HTML карточки и диагностики без объявлени�
         expect($decoded->utf8)->toBe($html)->and($decoded->sourceCharset)->toBe('UTF-8');
     }
 });
+
+test('неуспешный HTTP ответ карточки и отсутствие номера закупки логируют предупреждение и возвращают неполный снимок', function (int $status, string $body, Completeness $completeness, string $needle): void {
+    Log::spy();
+    $outbound = new RecordingOutbound([
+        new TransportSucceeded(new ResponseEnvelope($status, ['content-type' => ['text/html; charset=UTF-8']], new DecodedTextBody($body, 'UTF-8'), strlen($body), strlen($body))),
+    ]);
+    $routes = new EisCardRoutes(['ea20' => [
+        'common-info' => 'https://zakupki.gov.ru/common-info?regNumber={regNumber}',
+        'documents' => 'https://zakupki.gov.ru/documents?regNumber={regNumber}',
+        'event-journal' => null, 'supplier-results' => null,
+    ]]);
+    $source = new EisDetailSource(policy: new EisPolicy(config()), routes: $routes, parser: app(EisDetailParser::class),
+        outbound: $outbound, targetId: ContractFixtures::id());
+
+    $outcome = $source->fetchPart(request: EisContractManifest::detailRequest(), part: 'common-info', context: ContractRuntime::context());
+    expect($outcome)->toBeInstanceOf(DetailFetched::class);
+    assert($outcome instanceof DetailFetched);
+    expect($outcome->snapshot->complete())->toBeFalse()
+        ->and($outcome->snapshot->parts[0]->completeness)->toBe($completeness);
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, $needle)
+        && $context['tab'] === 'common-info'
+        && $context['http_status'] === $status)->once();
+})->with([
+    'http 500' => [500, '<html>error</html>', Completeness::Unavailable, 'недоступный HTTP-ответ'],
+    'http 200 без номера закупки' => [200, '<html><body>stub</body></html>', Completeness::Partial, 'идентификатор закупки'],
+]);

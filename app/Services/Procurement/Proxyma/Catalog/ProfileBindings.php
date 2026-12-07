@@ -14,7 +14,8 @@ final readonly class ProfileBindings
     public array $bindings;
 
     /** @param list<HttpRouteBinding> $bindings */
-    public function __construct(array $bindings, public ?ProcessUuid $profileId = null, public bool $random = false)
+    public function __construct(array $bindings, public ?ProcessUuid $profileId = null, public bool $random = false,
+        public bool $directOnly = false)
     {
         $indexed = [];
         foreach ($bindings as $binding) {

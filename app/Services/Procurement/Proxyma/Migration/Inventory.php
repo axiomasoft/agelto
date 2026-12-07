@@ -191,6 +191,19 @@ final readonly class Inventory
         });
     }
 
+    public function hasNoNetworkHistory(): bool
+    {
+        foreach (['prc_proxies', 'prc_network_routes', 'prc_network_route_profiles', 'prc_network_budgets',
+            'prc_process_runs', 'prc_request_attempts', 'prc_network_demands', 'prc_network_permits',
+            'prc_outbound_operations'] as $table) {
+            if ($this->db->table($table)->exists()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function lockSource(): void
     {
         $this->db->statement('LOCK TABLE '.implode(', ', self::Tables).' IN SHARE MODE');

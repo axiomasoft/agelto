@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Models\Procurement;
 
 use App\Enums\Procurement\ProcurementStatus;
+use App\Models\Organization\Organization;
+use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Scopes\PublicPlatformScope;
 use Database\Factories\Procurement\ProcurementFactory;
@@ -139,6 +141,18 @@ final class Procurement extends Model
     public function registry(): BelongsTo
     {
         return $this->belongsTo(related: Registry::class);
+    }
+
+    /** @return BelongsTo<Organization, $this> */
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(related: Organization::class, foreignKey: 'customer_org_id');
+    }
+
+    /** @return HasMany<Document, $this> */
+    public function documents(): HasMany
+    {
+        return $this->hasMany(related: Document::class);
     }
 
     /** @return HasMany<ProcurementRevision, $this> */

@@ -1,0 +1,335 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Filament\Support;
+
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\AnalysisStatus;
+use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\CorrectionReason;
+use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Enums\Procurement\Ai\PromptSuggestionKind;
+use App\Enums\Procurement\Ai\PromptSuggestionStatus;
+use App\Enums\Procurement\Ai\ReviewStatus;
+use App\Enums\Procurement\Ai\ScreeningDecisionReason;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Health\PlatformCheckKind;
+use App\Enums\Procurement\Health\PlatformCheckVerdict;
+use App\Enums\Procurement\Parsing\AutoHealMode;
+use App\Enums\Procurement\Parsing\ParsingRuleActorType;
+use App\Enums\Procurement\Parsing\ParsingRuleEventType;
+use App\Enums\Procurement\Parsing\ParsingRuleSource;
+use App\Enums\Procurement\Parsing\ParsingRuleVersionStatus;
+use App\Enums\Procurement\Process\Core\AcquisitionKind;
+use App\Enums\Procurement\Process\Core\ProcessRunState;
+use App\Enums\Procurement\Process\Core\RunKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
+use App\Enums\Procurement\ProcurementEventType;
+use BackedEnum;
+use Closure;
+use Filament\Support\Contracts\HasLabel;
+use Illuminate\Contracts\Support\Htmlable;
+
+final class AdminPresentation
+{
+    private const array LABELS = [
+        AcquisitionKind::class => [
+            'fresh' => 'Новые закупки',
+            'archive' => 'Архив за период',
+            'delta' => 'Изменения закупок',
+        ],
+        ProcessRunState::class => [
+            'requested' => 'Ожидает запуска',
+            'running' => 'Выполняется',
+            'waiting' => 'Ожидает продолжения',
+            'completed' => 'Завершён',
+            'completed_with_issues' => 'Завершён с замечаниями',
+            'cancelled' => 'Отменён',
+        ],
+        DeferralReason::class => [
+            'no_route' => 'Нет доступного подключения',
+            'target_cooldown' => 'Площадка временно недоступна',
+            'rate_limit' => 'Достигнут лимит запросов',
+            'capacity_wait' => 'Ожидает свободного исполнителя',
+            'status_refresh_budget' => 'Достигнут лимит обновлений статуса',
+            'attempts_exhausted' => 'Исчерпан лимит попыток',
+            'dependency_unavailable' => 'Недоступен необходимый сервис',
+            'item_retry' => 'Запланирована повторная попытка',
+            'storage_unavailable' => 'Недоступно хранилище',
+            'converter_unavailable' => 'Недоступно преобразование файла',
+            'provider_unavailable' => 'Недоступен провайдер ИИ',
+            'provider_upload_unavailable' => 'Файл пока нельзя передать провайдеру',
+            'provider_budget' => 'Достигнут бюджет провайдера',
+            'waiting_remote_job' => 'Ожидает ответа внешнего сервиса',
+            'waiting_reference' => 'Ожидает данные справочника',
+            'lease_recovery' => 'Восстанавливается после остановки исполнителя',
+            'slice_exhausted' => 'Работа продолжится в следующей попытке',
+            'handler_fault' => 'Ошибка обработки',
+        ],
+        BlockedReason::class => [
+            'paused' => 'Приостановлено оператором',
+            'handler_hold' => 'Этап обработки приостановлен',
+            'handler_not_activated' => 'Этап обработки ещё не включён',
+            'provider_result_unknown' => 'Результат запроса к провайдеру неизвестен',
+            'handler_fault_limit' => 'Исчерпан лимит ошибок, требуется ручной повтор',
+            'document_quality' => 'Качество документа требует проверки',
+            'converter_policy_incompatible' => 'Способ преобразования файла недоступен',
+            'preparation_recipe_mismatch' => 'Изменились настройки подготовки файла',
+            'policy_review' => 'Требуется проверка правил обработки',
+            'invalid_recipe_configuration' => 'Неверные настройки обработки',
+            'ai_response_invalid' => 'Ответ модели не прошёл проверку',
+            'model_refusal' => 'Модель отказалась выполнить запрос',
+            'model_response_incomplete' => 'Модель вернула неполный ответ',
+            'unsupported_provider_outcome' => 'Неизвестный ответ провайдера',
+            'extraction_incomplete' => 'Извлечение данных не завершено',
+            'semantic_review_required' => 'Нужна ручная проверка результата',
+            'chunk_conflict' => 'Результаты обработки частей документа расходятся',
+        ],
+        ItemFailureReason::class => [
+            'invalid_input' => 'Невозможно обработать входные данные',
+            'contract_rejected' => 'Данные не прошли проверку',
+        ],
+        PlatformCheckKind::class => [
+            'listing_filter' => 'Фильтры поиска',
+            'card_parse' => 'Чтение карточки',
+            'listing_shape' => 'Структура списка',
+            'estimate_fields' => 'Поля сметы',
+        ],
+        PlatformCheckVerdict::class => [
+            'ok' => 'В норме',
+            'degraded' => 'Есть отклонения',
+            'broken' => 'Ошибка',
+            'not_enough_data' => 'Мало данных',
+        ],
+        RunKind::class => [
+            'profile' => 'Сбор по настройкам',
+            'schedule' => 'По расписанию',
+            'manual' => 'Вручную',
+            'recovery' => 'Восстановление',
+            'eval' => 'Проверка анализа',
+        ],
+        ScopeKind::class => [
+            'system' => 'Вся система',
+            'acquisition' => 'Сбор закупок',
+            'documents' => 'Обработка документов',
+            'platform' => 'Площадка',
+            'provider' => 'Провайдер',
+            'cohort' => 'Группа задач',
+            'stage' => 'Этап обработки',
+        ],
+        AutoHealMode::class => [
+            'disabled' => 'Выключено',
+            'propose' => 'Предлагать исправления',
+            'auto_promote_fallback' => 'Применять запасное правило',
+        ],
+        ParsingRuleVersionStatus::class => [
+            'draft' => 'Черновик',
+            'validated' => 'Проверена',
+            'active' => 'Действует',
+            'superseded' => 'Заменена',
+            'rejected' => 'Отклонена',
+        ],
+        ParsingRuleSource::class => [
+            'seed' => 'Начальные настройки',
+            'manual' => 'Вручную',
+            'import' => 'Импорт',
+            'auto_heal' => 'Автоисправление',
+            'rollback' => 'Возврат к прошлой версии',
+        ],
+        ParsingRuleEventType::class => [
+            'created' => 'Создано правило',
+            'validated' => 'Проверка пройдена',
+            'validation_failed' => 'Проверка не пройдена',
+            'activated' => 'Включена версия',
+            'rolled_back' => 'Восстановлена версия',
+            'archived' => 'Отправлено в архив',
+            'drift_detected' => 'Изменилась структура данных',
+            'candidate_proposed' => 'Предложено исправление',
+            'candidate_verified' => 'Исправление проверено',
+        ],
+        ParsingRuleActorType::class => [
+            'user' => 'Пользователь',
+            'system' => 'Система',
+            'cli' => 'Командная строка',
+            'seeder' => 'Начальные настройки',
+            'auto_heal' => 'Автоисправление',
+        ],
+        PromptSuggestionKind::class => [
+            'prompt_patch' => 'Изменение инструкции',
+            'correction_hint' => 'Уточнение по исправлению',
+        ],
+        PromptSuggestionStatus::class => [
+            'pending' => 'Ожидает решения',
+            'approved' => 'Одобрено',
+            'rejected' => 'Отклонено',
+            'applied' => 'Применено',
+            'reverted' => 'Отменено',
+        ],
+        AnalysisInputMode::class => [
+            'windowed_structured' => 'Разбор по частям',
+            'attached_document_dialogue' => 'Разбор файла целиком',
+        ],
+        CorrectionReason::class => [
+            'wrong_value' => 'Неверное значение',
+            'missed_row' => 'Пропущена позиция',
+            'extra_row' => 'Лишняя позиция',
+            'wrong_type' => 'Неверный тип',
+            'split_error' => 'Ошибка разделения',
+            'other' => 'Другая причина',
+        ],
+        WorkState::class => [
+            'ready' => 'В очереди',
+            'admitted' => 'Назначено',
+            'running' => 'В работе',
+            'deferred' => 'Отложено',
+            'blocked' => 'Приостановлено',
+            'succeeded' => 'Готово',
+            'failed_item' => 'Не удалось',
+            'cancelled' => 'Отменено',
+            'superseded' => 'Заменено новой задачей',
+        ],
+        StageCode::class => [
+            'listing' => 'Поиск закупок',
+            'detail' => 'Получение карточки',
+            'status_refresh' => 'Обновление статуса закупки',
+            'download' => 'Скачивание документов',
+            'prepare' => 'Подготовка файлов',
+            'screening' => 'Определение типа документа',
+            'extraction' => 'Извлечение данных',
+            'publication' => 'Публикация результата',
+        ],
+        DocumentStatus::class => [
+            'discovered' => 'Найден',
+            'downloaded' => 'Скачан',
+            'expanded' => 'Распакован',
+            'prepared' => 'Подготовлен',
+            'screened' => 'Тип определён',
+            'extracted' => 'Данные извлечены',
+            'ignored' => 'Пропущен',
+            'failed' => 'Ошибка обработки',
+            'unprocessable' => 'Обработка недоступна',
+        ],
+        ProcurementEventType::class => [
+            'discovered' => 'Закупка найдена',
+            'revision_published' => 'Опубликована редакция',
+            'status_changed' => 'Изменился статус',
+            'price_changed' => 'Изменилась цена',
+            'dates_changed' => 'Изменились сроки',
+            'document_added' => 'Добавлен документ',
+            'document_replaced' => 'Заменён документ',
+            'document_removed' => 'Удалён документ',
+            'lot_changed' => 'Изменился лот',
+            'protocol_published' => 'Опубликован протокол',
+            'clarification_published' => 'Опубликовано разъяснение',
+            'cancelled' => 'Закупка отменена',
+            'restored' => 'Закупка восстановлена',
+            'award_made' => 'Определён поставщик',
+            'succeeded' => 'Закупка успешно завершена',
+            'ignored' => 'Исключена из обработки',
+            'document_screened' => 'Определён тип документа',
+            'estimate_extracted' => 'Извлечена смета',
+        ],
+        AnalysisStep::class => [
+            'screening' => 'Определение типа документа',
+            'extraction' => 'Извлечение данных',
+        ],
+        AnalysisStatus::class => [
+            'pending' => 'Ожидает запуска',
+            'running' => 'В работе',
+            'succeeded' => 'Завершён',
+            'failed' => 'Ошибка',
+            'skipped' => 'Пропущен',
+        ],
+        ReviewStatus::class => [
+            'unreviewed' => 'Не проверен',
+            'approved' => 'Подтверждён',
+            'rejected' => 'Отклонён',
+        ],
+        AiDocumentType::class => [
+            'estimate' => 'Смета',
+            'tech_spec' => 'Техническое задание',
+            'contract_draft' => 'Проект договора',
+            'protocol' => 'Протокол',
+            'unknown' => 'Не определён',
+        ],
+        ScreeningDisposition::class => [
+            'extract' => 'Извлечь данные',
+            'retain' => 'Сохранить документ',
+            'review' => 'Проверить вручную',
+            'ignore' => 'Пропустить документ',
+        ],
+        ScreeningDecisionReason::class => [
+            'ignore_rule' => 'Подходит под правило пропуска',
+            'low_confidence' => 'Низкая уверенность',
+            'borderline_confidence' => 'Нужна проверка типа',
+            'unknown_type' => 'Неизвестный тип документа',
+            'known_type_no_analyzer' => 'Для этого типа разбор не настроен',
+            'analyzer_available' => 'Доступен разбор документа',
+        ],
+        EstimateCardinality::class => [
+            'none' => 'Нет',
+            'single' => 'Одна',
+            'multiple' => 'Несколько',
+            'unknown' => 'Не определено',
+        ],
+        EstimateValidationStatus::class => [
+            'valid' => 'Пройдена',
+            'suspicious' => 'Есть замечания',
+            'invalid' => 'Есть существенные ошибки',
+        ],
+    ];
+
+    public static function workReason(string $reason): string
+    {
+        return self::LABELS[BlockedReason::class][$reason]
+            ?? self::LABELS[DeferralReason::class][$reason]
+            ?? self::LABELS[ItemFailureReason::class][$reason]
+            ?? $reason;
+    }
+
+    /** @param class-string<BackedEnum> $type */
+    public static function label(string $type, BackedEnum|string $state): string
+    {
+        $case = $state instanceof BackedEnum ? $state : $type::tryFrom($state);
+        $value = $state instanceof BackedEnum ? $state->value : $state;
+
+        $label = $case instanceof HasLabel ? $case->getLabel() : null;
+
+        return ($label instanceof Htmlable ? $label->toHtml() : $label)
+            ?? self::LABELS[$type][$value]
+            ?? (string) $value;
+    }
+
+    /**
+     * @param  class-string<BackedEnum>  $type
+     * @return Closure(BackedEnum|string): string
+     */
+    public static function formatter(string $type): Closure
+    {
+        return static fn (BackedEnum|string $state): string => self::label($type, $state);
+    }
+
+    /**
+     * @param  class-string<BackedEnum>  $type
+     * @return array<int|string, string>
+     */
+    public static function options(string $type): array
+    {
+        $options = [];
+
+        foreach ($type::cases() as $case) {
+            $options[$case->value] = self::label($type, $case);
+        }
+
+        return $options;
+    }
+}

@@ -38,7 +38,9 @@ final readonly class TransferState
                     'cooldown_until' => $budget['not_before'], 'inflight' => 0,
                 ]);
             }
-            $this->trafficCapacity($cutover);
+            if (! $i->hasNoNetworkHistory()) {
+                $this->trafficCapacity($cutover);
+            }
             foreach (['route_health', 'route_target_health', 'target_health'] as $kind) {
                 foreach ($i->rows('prc_'.$kind) as $health) {
                     if ($kind === 'route_health' && $health['reason_code'] === 'credential_hold') {

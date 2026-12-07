@@ -23,7 +23,7 @@ final readonly class PanelProvider implements ExtensionProvider
     {
         $registry->registerSubjectResolver(new SubjectResolverDefinition('agelto.subjects', $this->bindings,
             ['crawler', 'procurement', 'registry', 'platform', 'provider', 'system']));
-        foreach (['acquisition' => ['listing', 'detail', 'status_refresh'], 'document' => ['download'], 'reference' => ['reference'], 'provider' => ['llm'], 'notification' => ['notification']] as $panel => $slots) {
+        foreach (['acquisition' => ['listing', 'detail', 'status_refresh', 'diagnostic', 'direct_health'], 'document' => ['download'], 'reference' => ['reference'], 'provider' => ['llm'], 'notification' => ['notification']] as $panel => $slots) {
             $registry->registerPanel(new PanelDefinition('agelto.'.$panel, 'agelto.subjects',
                 array_map(static fn (string $slot): PanelSlot => new PanelSlot($slot,
                     ['timeout.connect_ms', 'timeout.read_ms', 'timeout.total_ms', 'retry.max_attempts',

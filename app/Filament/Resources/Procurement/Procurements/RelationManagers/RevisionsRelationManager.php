@@ -9,6 +9,7 @@ use App\Filament\Resources\Procurement\Procurements\Related\ProcurementRevisionR
 use App\Models\Procurement\Procurement;
 use App\Models\Procurement\ProcurementRevision;
 use App\Services\Procurement\History\RevisionDiffService;
+use AzGuard\Filament\Authorization\FilamentGate;
 use DateTimeInterface;
 use Filament\Actions\Action;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -32,6 +33,20 @@ class RevisionsRelationManager extends RelationManager
     protected static ?string $azguardResource = ProcurementRevisionResource::class;
 
     protected static string $relationship = 'revisions';
+
+    protected static ?string $title = 'Редакции';
+
+    public static function getBadge(Model $ownerRecord, string $pageClass): string
+    {
+        assert($ownerRecord instanceof Procurement);
+
+        return (string) FilamentGate::visible(ProcurementRevisionResource::class, $ownerRecord->revisions()->getQuery())->count();
+    }
+
+    public static function getBadgeTooltip(Model $ownerRecord, string $pageClass): string
+    {
+        return 'Записей за всё время';
+    }
 
     public function table(Table $table): Table
     {

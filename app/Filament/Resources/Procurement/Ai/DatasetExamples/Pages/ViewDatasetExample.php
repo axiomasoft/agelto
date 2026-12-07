@@ -77,7 +77,7 @@ class ViewDatasetExample extends ViewRecord implements HasTable
             return "Тело снимка хранится во внешнем хранилище: {$example->gold_ref}. Витрина его не загружает.";
         }
 
-        return 'Содержимое gold-снапшота отсутствует.';
+        return 'Содержимое проверенного ответа отсутствует.';
     }
 
     private function datasetExample(): DatasetExample

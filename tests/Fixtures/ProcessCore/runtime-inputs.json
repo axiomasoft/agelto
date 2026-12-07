@@ -286,10 +286,10 @@
       }
     },
     "proxyma": {
-      "commit": "363354e180a9de76d7cfb80805b8444600554b6f",
+      "commit": "5ce8b712a5b6cd564775ee8fc846f8b7f759a4da",
       "packages": {
-        "packages/core": "ec0a3bb874a3e10f0d984e84b5d712ca2c01a5800529a72f496015dfc7a6a000",
-        "packages/filament": "f7b38627f081120bdaea6ca5d78189492ca0fee3ee1a1c87ac1239e195b74864"
+        "packages/core": "db9ad477e0cd50fa19464e5cd98cb703e7e40aed36e82c0746d4626baf1e98ad",
+        "packages/filament": "b983fc5d109b982bfdad1b2a90f1e5e22a608f82d67bc8925820691829d47ec0"
       }
     }
   }

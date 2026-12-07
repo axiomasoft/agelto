@@ -70,7 +70,7 @@ final readonly class AnalysisSendPolicy
         return new StageBlocked(match ($denied->getMessage()) {
             'paused' => BlockedReason::Paused,
             'handler_hold' => BlockedReason::HandlerHold,
-            'provider_result_unknown' => BlockedReason::ProviderResultUnknown,
+            'provider_result_unknown', 'invalid_receipt_capture' => BlockedReason::ProviderResultUnknown,
             'ai_response_invalid' => BlockedReason::AiResponseInvalid,
             'agenthub_upload_input_rejected' => BlockedReason::DocumentQuality,
             'agenthub_upload_access_denied' => BlockedReason::InvalidRecipeConfiguration,

@@ -13,7 +13,7 @@ final class WireFixture
 {
     public readonly string $root;
 
-    /** @var array{http: int, tls: int, proxy: int, auth: int, stall_proxy: int} */
+    /** @var array{http: int, tls: int, proxy: int, auth: int, stall_proxy: int, one?: int, two?: int, three?: int} */
     public readonly array $ports;
 
     private Process $process;
@@ -21,7 +21,7 @@ final class WireFixture
     /** @var array<string, list<array{status: int, headers: array<string, string>, body_base64: string, drop: bool, record_body: bool}>> */
     private array $responses = [];
 
-    public function __construct(int $tlsPort = 0)
+    public function __construct(int $tlsPort = 0, bool $authenticatedSocks = false)
     {
         if (getenv('PROCESS_CORE_TEST') !== '1' || ! app()->environment('testing')) {
             throw new \RuntimeException('Real wire tests require isolated core rig.');
@@ -32,7 +32,7 @@ final class WireFixture
             '-subj', '/CN=fixture.test', '-addext', 'subjectAltName=DNS:fixture.test',
             '-keyout', $this->root.'/key.pem', '-out', $this->root.'/cert.pem']);
         $certificate->mustRun();
-        $this->process = new Process(['python3', base_path('tests/Support/ProcessCore/Http/server.py'), $this->root, (string) $tlsPort]);
+        $this->process = new Process(['python3', base_path('tests/Support/ProcessCore/Http/server.py'), $this->root, (string) $tlsPort, $authenticatedSocks ? 'socks' : 'http']);
         $this->process->setTimeout(null)->start();
         $until = hrtime(true) + 5_000_000_000;
         while (! str_contains($this->process->getOutput(), "\n")) {

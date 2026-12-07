@@ -105,6 +105,9 @@ final readonly class BindingAdapter implements SubjectResolver
             ->join(PackageSchema::tables()['route_profiles'].' as p', 'p.id', '=', 'l.profile_id')
             ->where('l.tenant_key', TenantKey::SYSTEM)->where('p.tenant_key', TenantKey::SYSTEM)->whereNull('p.retired_at')
             ->where('l.source_profile_id', $source->value)->orderByDesc('l.source_version')->value('l.profile_id');
+        if ($id === null && $this->packageActive()) {
+            $id = app(ProfileResolver::class)->snapshot($source)?->string('profile_id');
+        }
         $profile = is_string($id) ? $this->catalog->findProfile(TenantKey::system(), new Uuid($id)) : null;
         if ($profile === null) {
             throw new \DomainException('Missing or retired active route profile mapping.');
@@ -122,7 +125,7 @@ final readonly class BindingAdapter implements SubjectResolver
         if ($row !== null) {
             return ['profile_id' => $row->string('profile_id'), 'profile_version' => $row->int('profile_version')];
         }
-        if (DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->value('authority') !== 'proxyma') {
+        if (! $this->packageActive()) {
             $profile = HistoricalCatalog::profile($source, '');
             if ($profile === null || $profile->int('policy_version') !== $version) {
                 throw new \DomainException('Historical snapshot profile revision mismatch.');
@@ -130,6 +133,16 @@ final readonly class BindingAdapter implements SubjectResolver
 
             return ['profile_id' => $source->value, 'profile_version' => $version];
         }
+        $native = app(ProfileResolver::class)->snapshot($source);
+        if ($native !== null && $native->string('profile_id') === $source->value
+            && $native->int('policy_version') >= $version && HistoricalCatalog::profile($source, '') === null) {
+            return ['profile_id' => $source->value, 'profile_version' => $native->int('policy_version')];
+        }
         throw new \DomainException('Missing immutable acquisition profile mapping.');
+    }
+
+    private function packageActive(): bool
+    {
+        return DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->value('authority') === 'proxyma';
     }
 }

@@ -20,7 +20,7 @@ class RegistryForm
                     ->description('Реестр принадлежит площадке и задаёт источник, из которого создаются задания сбора.')
                     ->schema([
                         TextInput::make('uuid')
-                            ->label('UUID')
+                            ->label('Внутренний идентификатор')
                             ->disabled()
                             ->dehydrated(false),
                         Select::make('platform_id')
@@ -28,10 +28,10 @@ class RegistryForm
                             ->relationship('platform', 'name')
                             ->required(),
                         TextInput::make('code')
-                            ->label('Код')
+                            ->label('Код реестра')
                             ->required(),
                         TextInput::make('name')
-                            ->label('Название')
+                            ->label('Название реестра')
                             ->required(),
                     ])
                     ->columns(2),
@@ -39,7 +39,7 @@ class RegistryForm
                     ->description('Дополнительные параметры применяются к этому реестру и не меняют настройки площадки.')
                     ->schema([
                         KeyValue::make('settings')
-                            ->label('Параметры')
+                            ->label('Дополнительные параметры')
                             ->helperText('Указывайте только параметры, которые поддерживает адаптер выбранной площадки.')
                             ->columnSpanFull(),
                     ]),

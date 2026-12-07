@@ -18,6 +18,7 @@ use App\Dto\Procurement\Acquisition\Listing\ListingRequest;
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\DecodedTextBody;
+use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\ResponseEnvelope;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
@@ -102,7 +103,12 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         if ($request->filter instanceof EisListingProbeFilter && ! $context instanceof OutboundExecutionContext) {
             throw new \InvalidArgumentException('Unfiltered listing comparison requires a diagnostic operation.');
         }
-        $outcome = $this->outbound->execute($this->plan($request), $context);
+        $plan = $this->plan($request);
+        $payload = new HttpRequestPayload(headers: [
+            'user-agent' => config()->string('outbound.http.user_agent'),
+            'referer' => 'https://zakupki.gov.ru/',
+        ]);
+        $outcome = $this->outbound->execute($plan, $context, $payload);
 
         return match (true) {
             $outcome instanceof TransportDeferred => new FetchDeferred($outcome->reason, $outcome->retryAt),

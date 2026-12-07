@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Execution\QueueRoute;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Process\Execution\StageQueueMap;
+use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -33,6 +34,7 @@ final readonly class StageQueueInspector
         private StageQueueMap $queueMap,
         private ProcessPolicy $policy,
         private ?SupervisorRepository $supervisorRepository = null,
+        private ?StageRegistry $stageRegistry = null,
     ) {}
 
     /**
@@ -51,14 +53,25 @@ final readonly class StageQueueInspector
         $report = $this->inspectStageQueues();
         $findings = [];
 
+        $unconsumedWithBacklog = [];
         foreach ($report as $stage => $entry) {
             if ($supervisors !== [] && ! $entry['has_active_consumer']) {
                 $findings['stage_queue_'.$stage] = "Очередь стадии {$stage} ({$entry['connection']}:{$entry['queue']}) не обслуживается активным supervisor Horizon (eligible backlog={$entry['eligible_backlog']}, oldest={$entry['oldest_eligible_age_seconds']}с)";
             }
 
+            if ($supervisors === [] && $entry['eligible_backlog'] > 0) {
+                $unconsumedWithBacklog[] = "{$stage}({$entry['eligible_backlog']})";
+            }
+
             if ($entry['status'] === 'stalled_progress') {
                 $findings['stage_stalled_'.$stage] = "Стадия {$stage} ({$entry['connection']}:{$entry['queue']}) не продвигается: eligible backlog={$entry['eligible_backlog']}, oldest={$entry['oldest_eligible_age_seconds']}с";
             }
+        }
+
+        if ($unconsumedWithBacklog !== [] && $this->supervisorRepository !== null) {
+            $findings['horizon_down'] = 'Horizon не имеет активных supervisor-ов, пока в очередях есть готовые работы: '
+                .implode(', ', $unconsumedWithBacklog)
+                .'. Проверьте сервис horizon и выполните php artisan app:readiness --only=horizon';
         }
 
         return $findings;
@@ -290,10 +303,18 @@ final readonly class StageQueueInspector
         }
 
         $held = [];
-        foreach (DB::table('prc_process_handler_holds')->where('state', 'held')->pluck('stage') as $stageKey) {
-            if (is_string($stageKey) && $stageKey !== '') {
-                $held[$stageKey] = true;
+        foreach (DB::table('prc_process_handler_holds')->where('state', 'held')->get(['stage', 'handler_version']) as $row) {
+            $stageKey = is_string($row->stage ?? null) ? $row->stage : '';
+            $version = is_string($row->handler_version ?? null) ? $row->handler_version : '';
+            if ($stageKey === '') {
+                continue;
             }
+            $stageCode = StageCode::tryFrom($stageKey);
+            $activeVersion = $stageCode !== null ? $this->stageRegistry?->handlerVersion($stageCode) : null;
+            if ($activeVersion !== null && $activeVersion !== $version) {
+                continue;
+            }
+            $held[$stageKey] = true;
         }
 
         return $held;

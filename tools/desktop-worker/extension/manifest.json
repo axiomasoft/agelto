@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Agelto — карточки закупок",
+  "version": "1.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1taZ1YsVNsMLMXBx6d3IPd1iBqq/cFhQclr9OxJZg0Ppwh5GJ5uiLT8vEniicFq7fUzhJ5NFwbgi0qgEqeWIUqk34H6B3dRT9IcLGpXe0DVt/b8lgsn0bBUI/H9wFkUXjAn8462KnnDNAggtIvIi0ePGr0hueF74jN8p7cH9NU2P+V5vPycypGkPAr7eDlsUlpSpBhU4LWCKZyp2f5xts0jfeHKsMIkOqBsOH8uy/avXsu6n2veIqAQ7G+ExIhS0msxTjsQEzoT9NrH+SWCWs7GTRX+YDnDphLyi3FGtpHbOpsly6e3tGmgwrW+m7NCkqo548WxvC6SmK0kMGpkrGQIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "alarms",
+    "tabs",
+    "activeTab",
+    "scripting",
+    "proxy",
+    "webRequest",
+    "webRequestAuthProvider"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_title": "Agelto", "default_popup": "popup.html"}
+}

@@ -35,7 +35,7 @@ class PromptForm
                     ->description('Свяжите инструкцию с типом документа и этапом обработки.')
                     ->schema([
                         Select::make('document_type')
-                            ->label('Тип документа')
+                            ->label('Для документов')
                             ->options([
                                 ...LlmPresentation::documentTypeOptions(),
                                 DocumentTypeScope::Any->value => LlmPresentation::documentType(DocumentTypeScope::Any),
@@ -43,11 +43,11 @@ class PromptForm
                             ->live()
                             ->required(),
                         Textarea::make('key')
-                            ->label('Ключ')
+                            ->label('Название инструкции')
                             ->required()
                             ->columnSpanFull(),
                         Select::make('step')
-                            ->label('Этап')
+                            ->label('Раздел анализа')
                             ->options(function (Get $get) {
                                 $value = $get('document_type');
                                 $documentType = is_string($value) ? AiDocumentType::tryFrom($value) : null;
@@ -76,7 +76,7 @@ class PromptForm
                             ->required()
                             ->numeric(),
                         TextInput::make('priority')
-                            ->label('Приоритет')
+                            ->label('Порядок применения')
                             ->required()
                             ->numeric()
                             ->default(0),

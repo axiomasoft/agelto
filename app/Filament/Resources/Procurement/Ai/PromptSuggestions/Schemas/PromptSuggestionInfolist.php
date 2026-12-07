@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\PromptSuggestions\Schemas;
 
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Repositories\Llm\PromptReadRepository;
 use Filament\Infolists\Components\TextEntry;
@@ -29,7 +31,7 @@ class PromptSuggestionInfolist
                 Section::make('Решение')
                     ->schema([
                         TextEntry::make('status')
-                            ->label('Статус')
+                            ->label('Решение')->formatStateUsing(AdminPresentation::formatter(PromptSuggestionStatus::class))
                             ->badge(),
                         TextEntry::make('decidedBy.name')
                             ->label('Решил')
@@ -62,28 +64,28 @@ class PromptSuggestionInfolist
                     ])
                     ->visible(static fn (PromptSuggestion $record): bool => $record->status === PromptSuggestionStatus::Approved),
 
-                Section::make('Предмет')
+                Section::make('Предлагаемое изменение')
                     ->schema([
                         TextEntry::make('kind')
-                            ->label('Форма')
+                            ->label('Вид правки')->formatStateUsing(AdminPresentation::formatter(PromptSuggestionKind::class))
                             ->badge(),
                         TextEntry::make('document_type')
                             ->label('Тип документа'),
                         TextEntry::make('analysis_step')
-                            ->label('Стадия')
+                            ->label('Этап анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
                             ->badge()
                             ->placeholder('-'),
                         TextEntry::make('prompt_key')
-                            ->label('Ключ промта')
+                            ->label('Инструкция')
                             ->placeholder('-'),
                         TextEntry::make('prompt_step')
-                            ->label('Шаг промта')
+                            ->label('Раздел инструкции')
                             ->placeholder('-'),
                         TextEntry::make('base_version')
-                            ->label('Базовая версия')
+                            ->label('Версия инструкции')
                             ->placeholder('-'),
                         TextEntry::make('origin')
-                            ->label('Происхождение')
+                            ->label('Основание')
                             ->state(static fn (PromptSuggestion $record): string => PromptSuggestionResource::origin($record))
                             ->placeholder('-')
                             ->columnSpanFull(),
@@ -107,7 +109,7 @@ class PromptSuggestionInfolist
                             ->columnSpanFull(),
                     ]),
 
-                Section::make('Тексты промта')
+                Section::make('Сравнение инструкций')
                     ->schema([
                         TextEntry::make('current_content')
                             ->label('Текущее тело промта')

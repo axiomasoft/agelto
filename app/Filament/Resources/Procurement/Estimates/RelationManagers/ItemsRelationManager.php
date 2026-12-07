@@ -28,6 +28,8 @@ class ItemsRelationManager extends RelationManager
 
     protected static string $relationship = 'items';
 
+    protected static ?string $title = 'Позиции сметы';
+
     public function table(Table $table): Table
     {
         return $table
@@ -41,7 +43,7 @@ class ItemsRelationManager extends RelationManager
                     ->placeholder('-')
                     ->visibleFrom('md'),
                 TextColumn::make('name')
-                    ->label('Наименование')
+                    ->label('Работа или материал')
                     ->wrap()
                     ->lineClamp(3)
                     ->tooltip(fn (?string $state): ?string => $state),
@@ -55,7 +57,7 @@ class ItemsRelationManager extends RelationManager
                     ->placeholder('-')
                     ->visibleFrom('md'),
                 TextColumn::make('unit_price_curr')
-                    ->label('Цена')
+                    ->label('Цена за единицу')
                     ->money('RUB')
                     ->placeholder('-')
                     ->visibleFrom('md'),
@@ -64,7 +66,7 @@ class ItemsRelationManager extends RelationManager
                     ->money('RUB')
                     ->placeholder('-'),
                 TextColumn::make('quality')
-                    ->label('Пометка')
+                    ->label('Замечания')
                     ->state(fn (Item $record): array => self::qualityLines($record))
                     ->listWithLineBreaks()
                     ->bulleted()

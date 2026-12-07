@@ -4,10 +4,21 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Analyses\Schemas;
 
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisStatus;
+use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Enums\Procurement\Ai\ReviewStatus;
+use App\Enums\Procurement\Ai\ScreeningDecisionReason;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\Analysis;
+use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
@@ -20,11 +31,12 @@ class AnalysisInfolist
     {
         return $schema
             ->components([
-                Section::make('Документ и состояние анализа')
-                    ->description('Здесь видны исходный документ, текущая стадия и операторская проверка результата.')
+                Section::make('Результат анализа')
+                    ->columnSpanFull()
                     ->schema([
                         TextEntry::make('documentVersion.document.title')
                             ->label('Документ')
+                            ->url(fn (Analysis $record): ?string => self::documentUrl($record))
                             ->placeholder('-')
                             ->columnSpanFull(),
                         TextEntry::make('documentVersion.document.fixture.code')
@@ -32,16 +44,16 @@ class AnalysisInfolist
                             ->placeholder('—')
                             ->url(fn (Analysis $record): ?string => $record->documentVersion?->document?->fixture === null ? null : FixtureResource::getUrl('view', ['record' => $record->documentVersion->document->fixture])),
                         TextEntry::make('step')
-                            ->label('Этап')
+                            ->label('Этап анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
                             ->badge(),
                         TextEntry::make('status')
-                            ->label('Статус')
+                            ->label('Статус анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStatus::class))
                             ->badge(),
                         TextEntry::make('document_type')
-                            ->label('Тип документа')
+                            ->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
                             ->placeholder('-'),
                         TextEntry::make('review_status')
-                            ->label('Статус проверки')
+                            ->label('Ручная проверка')->formatStateUsing(AdminPresentation::formatter(ReviewStatus::class))
                             ->badge(),
                         TextEntry::make('reviewedBy.name')
                             ->label('Проверил')
@@ -55,28 +67,28 @@ class AnalysisInfolist
                             ->placeholder('-')
                             ->columnSpanFull(),
                         TextEntry::make('parent_analysis_id')
-                            ->label('Предыдущий прогон (id)')
+                            ->label('Предыдущий анализ')
                             ->placeholder('-'),
                         TextEntry::make('superseded_at')
                             ->label('Заменён (дата)')
                             ->dateTime()
                             ->placeholder('-'),
                         TextEntry::make('screening_lifecycle')
-                            ->label('Состояние записи')
+                            ->label('Актуальность результата')
                             ->state(static fn (Analysis $record): string => self::lifecycle($record))
                             ->badge(),
                     ])
                     ->columns(3),
-                Section::make('Классификация screening')
+                Section::make('Что найдено в документе')
                     ->columns(3)
                     ->schema([
                         TextEntry::make('screening_summary')
-                            ->label('Краткое содержание')
+                            ->label('О чём документ')
                             ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->summary)
-                            ->placeholder('Нет v2-результата screening')
+                            ->placeholder('Сводка по документу отсутствует')
                             ->columnSpanFull(),
                         TextEntry::make('screening_cardinality')
-                            ->label('Количество смет')
+                            ->label('Количество смет')->formatStateUsing(AdminPresentation::formatter(EstimateCardinality::class))
                             ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->estimateCardinality->value)
                             ->badge()
                             ->placeholder('—'),
@@ -103,16 +115,16 @@ class AnalysisInfolist
                             ->columnSpanFull(),
                     ])
                     ->columnSpanFull(),
-                Section::make('Решение backend')
+                Section::make('Дальнейшая обработка')
                     ->columns(3)
                     ->schema([
                         TextEntry::make('screening_disposition')
-                            ->label('Распоряжение')
+                            ->label('Что дальше')->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
                             ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->disposition->value)
                             ->badge()
                             ->placeholder('—'),
                         TextEntry::make('screening_reason')
-                            ->label('Причина')
+                            ->label('Причина')->formatStateUsing(AdminPresentation::formatter(ScreeningDecisionReason::class))
                             ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->reason->value)
                             ->badge()
                             ->placeholder('—'),
@@ -122,15 +134,16 @@ class AnalysisInfolist
                             ->placeholder('—'),
                     ])
                     ->columnSpanFull(),
-                Section::make('Результат и ошибки')
-                    ->description('Ошибки и технический результат доступны для разбора, не изменяя историю анализа.')
+                Section::make('Сметы и диагностика')
+                    ->columnSpanFull()
+                    ->collapsible()
                     ->schema([
                         TextEntry::make('last_error')
                             ->label('Последняя ошибка')
                             ->placeholder('-')
                             ->columnSpanFull(),
                         TextEntry::make('result')
-                            ->label('Result (JSON)')
+                            ->label('Полный результат (JSON)')
                             ->state(static fn (Analysis $record): ?string => $record->result === null
                                 ? null
                                 : json_encode($record->result->toArray(), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE))
@@ -145,14 +158,24 @@ class AnalysisInfolist
                                         ? EstimateResource::getUrl('view', ['record' => $record])
                                         : null),
                                 TextEntry::make('estimate_number')->label('Номер сметы')->placeholder('-'),
-                                TextEntry::make('validation_status')->label('Статус валидации')->badge(),
-                                TextEntry::make('rows_extracted')->label('Строк извлечено'),
-                                TextEntry::make('rows_expected')->label('Строк ожидалось'),
+                                TextEntry::make('validation_status')->label('Проверка сметы')->formatStateUsing(AdminPresentation::formatter(EstimateValidationStatus::class))->badge(),
+                                TextEntry::make('rows_extracted')->label('Позиций извлечено'),
+                                TextEntry::make('rows_expected')->label('Позиций ожидалось'),
                             ])
                             ->columns(5)
                             ->columnSpanFull(),
                     ]),
             ]);
+    }
+
+    private static function documentUrl(Analysis $record): ?string
+    {
+        $document = $record->documentVersion?->document;
+
+        return $document !== null && DocumentResource::canView($document)
+            && Document::query()->procurementCatalog()->whereKey($document->id)->exists()
+            ? DocumentResource::getUrl('view', ['record' => $document])
+            : null;
     }
 
     private static function confidence(Analysis $record): ?string
@@ -183,9 +206,9 @@ class AnalysisInfolist
     private static function lifecycle(Analysis $record): string
     {
         if ($record->is_shadow) {
-            return 'теневая';
+            return 'Проверочный анализ';
         }
 
-        return $record->superseded_at === null ? 'активная' : 'заменена';
+        return $record->superseded_at === null ? 'Актуальный' : 'Заменён';
     }
 }

@@ -99,7 +99,10 @@ final readonly class LaunchCandidateAnalysisAction
                 new VersionedPayload(CanonicalJson::encode(['pipeline' => 'analysis', 'profile' => $command->targetRef]), 1),
                 $command->actorId, ProcessUuid::derived('candidate-created:'.$id->value), ProcessUuid::derived('candidate-projection:'.$id->value));
             $platformId = $document->nullableInt('platform_id');
-            $cohort = $document->nullableInt('procurement_id') === null ? 'manual' : 'platform:'.$platformId;
+            $platformCode = $platformId === null
+                ? null
+                : (LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId);
+            $cohort = $document->nullableInt('procurement_id') === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode;
             if ($attached) {
                 $this->storeWork($run, new DocumentExtractionInput($id, $recipe->hash), $id, $cohort, $platformId);
             }

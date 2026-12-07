@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
@@ -173,4 +175,27 @@ test('AcknowledgeIncident: open→acknowledged с audit, повтор — Duplic
     $resolved = openIncident('ack-2');
     DB::update("UPDATE prc_process_incidents SET state = 'resolved', resolved_at = clock_timestamp() WHERE id = ?", [$resolved->value]);
     expect($commands->acknowledgeIncident($operator, $resolved, 1, 'too late')->status)->toBe(OperatorCommandStatus::Terminal);
+});
+
+test('оператор с правом проверки возвращает только проверенное окно выдачи с сохранением истории', function (): void {
+    FinalizeFixtures::authority([StageCode::Listing]);
+    FixtureProviderRecoveryResolver::install();
+    ExecutionFixtures::ensureWorkScopes(StageCode::Listing, 'manual');
+    $work = ExecutionFixtures::listingWork();
+    $commands = app(ProcessOperatorCommands::class);
+    $admin = operatorUser(SuperAdminRole::class);
+    $reason = 'Подтверждена доступность источника';
+    $seq = ExecutionFixtures::work($work)->transition_seq;
+    expect($commands->releaseReviewedListing($admin, $work, $seq, $reason)->status)->toBe(OperatorCommandStatus::NotEligible);
+    app(WorkFinalizer::class)->finish(FinalizeFixtures::running($work), new StageBlocked(BlockedReason::PolicyReview));
+    $blocked = ExecutionFixtures::work($work);
+    expect(fn () => $commands->releaseReviewedListing(operatorUser(AnalystRole::class), $work, $blocked->transition_seq, $reason))
+        ->toThrow(AuthorizationException::class);
+    expect($commands->releaseReviewedListing($admin, $work, $blocked->transition_seq - 1, $reason)->status)->toBe(OperatorCommandStatus::VersionConflict)
+        ->and($commands->releaseReviewedListing($admin, $work, $blocked->transition_seq, $reason)->status)->toBe(OperatorCommandStatus::Applied)
+        ->and($commands->releaseReviewedListing($admin, $work, $blocked->transition_seq, $reason)->status)->toBe(OperatorCommandStatus::VersionConflict)
+        ->and(ExecutionFixtures::work($work)->state)->toBe('ready')
+        ->and(ExecutionFixtures::work($work)->generation)->toBe($blocked->generation);
+    $audit = DB::table('prc_process_transitions')->where('work_id', $work->value->value)->where('reason_code', 'listing_policy_reviewed')->sole();
+    expect([$audit->actor_kind, $audit->actor_id, json_decode($audit->details, true)])->toBe(['operator', $admin->id, ['reason' => $reason]]);
 });

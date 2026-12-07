@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Proxyma\Transport;
 
 use App\Support\Time\Monotonic;
 use Closure;
+use Illuminate\Support\Facades\Log;
 use LogicException;
 use Proxyma\Application\Execution\ResponseDecoder;
 use Proxyma\Application\Execution\WireSealer;
@@ -32,7 +33,8 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
 
     /** @param (Closure(): bool)|null $cancelled */
     public function __construct(private ConnectionScope $scope, private WireSealer $sealer,
-        private int $maxResponseBytes = 67_108_864, private ?Closure $cancelled = null)
+        private int $maxResponseBytes = 67_108_864, private ?Closure $cancelled = null,
+        private bool $directOnly = false)
     {
         if ($maxResponseBytes < 1 || $maxResponseBytes > 256 * 1024 * 1024) {
             throw new LogicException('Physical response limit must be between 1 byte and 256 MiB.');
@@ -44,6 +46,11 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
         $this->scope->assertOutsideTransaction();
         $wire = $request->prepared ?? throw new LogicException('Physical transport requires a sealed wire.');
         $this->sealer->verify($wire);
+        if ($this->directOnly && $wire->route->kind !== RouteKind::Direct) {
+            $request->consume();
+
+            return AttemptResult::failed(TransportFailure::Cancelled);
+        }
         if ($request->wire !== $wire->request || ! $request->snapshot->fullFingerprint->equals($wire->request->fingerprint())) {
             throw new LogicException('Capability does not match its prepared wire.');
         }
@@ -83,12 +90,13 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
                 curl_multi_remove_handle($multi, $curl);
             }
             curl_multi_close($multi);
-            curl_close($curl);
         }
     }
 
     private function runMultiLoop(\CurlMultiHandle $multi, \CurlHandle $curl, SealedWire $wire, CurlTransferState $state): void
     {
+        $isHttps = $wire->destination->url->origin->scheme === 'https';
+        $readPhaseStarted = false;
         do {
             $code = curl_multi_exec($multi, $running);
             if ($code !== CURLM_OK) {
@@ -102,7 +110,14 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
                 $state->failure = TransportFailure::Cancelled;
                 break;
             }
-            if ((float) curl_getinfo($curl, CURLINFO_CONNECT_TIME) > 0
+            $connected = $isHttps
+                ? (float) curl_getinfo($curl, CURLINFO_APPCONNECT_TIME) > 0
+                : (float) curl_getinfo($curl, CURLINFO_CONNECT_TIME) > 0;
+            if ($connected && ! $readPhaseStarted) {
+                $readPhaseStarted = true;
+                $state->lastActivity = Monotonic::nanoseconds();
+            }
+            if ($readPhaseStarted
                 && Monotonic::nanoseconds() - $state->lastActivity > $wire->request->timeouts->readTimeoutMs * 1_000_000) {
                 $state->failure = TransportFailure::Timeout;
                 break;
@@ -141,6 +156,24 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
         $failure = $this->classifyFailure($state, $wire, $head, $error, $proxyStatus);
         $bytes = max($state->reader?->wireBytes() ?? 0, $stats === false ? 0 : (int) $stats['size_download']);
         if ($failure !== null) {
+            if ($failure === TransportFailure::Tls || $failure === TransportFailure::Timeout) {
+                $detail = curl_error($curl);
+                $opensslCode = preg_match('/error:([0-9a-f]{8}):/i', $detail, $match) === 1 ? $match[1] : null;
+                Log::channel('network')->warning('Outbound handshake or transfer failed', [
+                    'physical_attempt_id' => $wire->request->physicalAttemptId->value,
+                    'route_id' => $wire->route->id->value,
+                    'curl_errno' => $error,
+                    'openssl_error_code' => $opensslCode,
+                    'peer_reset' => stripos($detail, 'connection reset') !== false,
+                    'tls_syscall_error' => str_contains($detail, 'SSL_ERROR_SYSCALL'),
+                    'verify_result' => curl_getinfo($curl, CURLINFO_SSL_VERIFYRESULT),
+                    'connect_ms' => $metrics->connectMs,
+                    'tls_ms' => $metrics->tlsHandshakeMs,
+                    'first_byte_ms' => $metrics->firstByteMs,
+                    'total_ms' => $metrics->totalMs,
+                ]);
+            }
+
             return AttemptResult::failed($failure, $bytes, $state->reader?->decodedBytes() ?? 0, $error, $head, $metrics);
         }
 
@@ -154,7 +187,14 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
             return AttemptResult::delivered(new ResponseDescriptor($state->status, $state->headers, $body, $bytes, $reader->decodedBytes()), $metrics);
         } catch (\LengthException) {
             return AttemptResult::failed(TransportFailure::ByteLimit, $bytes, 0, $error, $head, $metrics);
-        } catch (\Throwable) {
+        } catch (\Throwable $decodeFailure) {
+            Log::channel('network')->warning('Outbound response finish or decode failed', [
+                'physical_attempt_id' => $wire->request->physicalAttemptId->value,
+                'route_id' => $wire->route->id->value,
+                'http_status' => $state->status,
+                'exception_class' => $decodeFailure::class,
+            ]);
+
             return AttemptResult::failed(TransportFailure::Protocol, $bytes, 0, $error, $head, $metrics);
         }
     }

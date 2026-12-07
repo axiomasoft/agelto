@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
  * Подготовленные представления версии живут в `prc_document_representations`
  * ({@see DocumentRepresentation}) — отдельной колонки под подготовленный путь у версии нет.
  *
+ * @property string|null $current_analysis_run_id
  * @property string|null $published_analysis_run_id
  * @property int $document_id
  * @property string $content_hash
@@ -71,6 +72,12 @@ final class DocumentVersion extends Model
      * Родительский документ (`AnalysesTable` — колонка «Документ»); read-путь, репозитории
      * этой связью не пользуются (прямые запросы по `document_id`).
      */
+    /** @return BelongsTo<DocumentBlob, $this> */
+    public function blob(): BelongsTo
+    {
+        return $this->belongsTo(related: DocumentBlob::class);
+    }
+
     /** @return BelongsTo<Document, $this> */
     public function document(): BelongsTo
     {
@@ -87,6 +94,12 @@ final class DocumentVersion extends Model
     public function archiveChildren(): HasMany
     {
         return $this->hasMany(related: self::class, foreignKey: 'parent_version_id');
+    }
+
+    /** @return BelongsTo<AnalysisRun, $this> */
+    public function currentAnalysisRun(): BelongsTo
+    {
+        return $this->belongsTo(related: AnalysisRun::class, foreignKey: 'current_analysis_run_id');
     }
 
     /** @return HasMany<AnalysisRun, $this> */

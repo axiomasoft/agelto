@@ -199,19 +199,34 @@ final readonly class AnalysisCallCoordinator
         });
     }
 
-    public function acceptAgentHubReceipt(ExecutionLease $lease, VerifiedReceipt $receipt): void
+    public function acceptAgentHubReceipt(ExecutionLease $lease, VerifiedReceipt $receipt, bool $consumeLinkage = false): void
     {
-        $this->withAgentHubSettlementAuthority($lease, $receipt->call,
-            fn () => $this->requests->acceptReceiptLocked($receipt));
+        $this->withAgentHubSettlementAuthority($lease, $receipt->call, function (LockedPrefix $prefix) use ($lease, $receipt, $consumeLinkage): void {
+            $this->requests->acceptReceiptLocked($receipt);
+            if ($consumeLinkage) {
+                $physical = $receipt->call->authorization->physicalCallId;
+                $this->mapping->consumeLocked($lease->workId, $physical);
+                $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+            }
+        });
+    }
+
+    public function consumeAgentHubLinkage(ExecutionLease $lease, VerifiedReceipt $receipt): void
+    {
+        $this->withAgentHubSettlementAuthority($lease, $receipt->call, function (LockedPrefix $prefix) use ($lease, $receipt): void {
+            $physical = $receipt->call->authorization->physicalCallId;
+            $this->mapping->consumeLocked($lease->workId, $physical);
+            $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+        });
     }
 
     public function markAgentHubUnknown(ExecutionLease $lease, ProviderCall $call): void
     {
         $this->withAgentHubSettlementAuthority($lease, $call,
-            fn () => $this->requests->interruptLocked($call));
+            fn (LockedPrefix $prefix) => $this->requests->interruptLocked($call));
     }
 
-    /** @param \Closure(): void $settle */
+    /** @param \Closure(LockedPrefix): void $settle */
     private function withAgentHubSettlementAuthority(ExecutionLease $lease, ProviderCall $call, \Closure $settle): void
     {
         $snapshot = $this->authority->readAuthoritySnapshot($lease->workId);
@@ -230,7 +245,7 @@ final readonly class AnalysisCallCoordinator
             if ($link?->physicalCallId !== $call->authorization->physicalCallId || $link->expectedWorkInputHash != $lease->inputHash) {
                 throw new OperationDenied('provider_receipt_identity_drift');
             }
-            $settle();
+            $settle($prefix);
         });
     }
 }

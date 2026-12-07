@@ -28,7 +28,7 @@ final class PromptCompositionPage extends Page
 
     protected static ?string $slug = 'prompt-composition';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка AI';
+    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
 
     protected static ?int $navigationSort = 40;
 

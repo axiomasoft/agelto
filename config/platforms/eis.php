@@ -5,6 +5,14 @@ use App\Services\Procurement\Document\CatalogDocumentAccess;
 
 // Config-only Definition policy, used by validation and explicit catalog sync.
 return [
+    'readiness' => [
+        'certificates' => ['zakupki.gov.ru' => array_values(json_decode(
+            file_get_contents(__DIR__.'/eis-ca.json'), true, flags: JSON_THROW_ON_ERROR))],
+        'direct_profile' => env('EIS_DIRECT_HEALTH_PROFILE', 'eis.direct-health'),
+        'endpoint' => 'diagnostic',
+        'selector' => 'form[action*="extendedsearch"], input[name="searchString"]',
+        'access_check_selector' => '#anubis_challenge, script[src*="/.within.website/x/"]',
+    ],
     'okpd2' => [
         'children_endpoint' => 'https://zakupki.gov.ru/epz/api/nsi/okpd2/children.html',
 
@@ -30,12 +38,12 @@ return [
     'document_access_resolver' => CatalogDocumentAccess::class,
     'source_timezone' => env('EIS_SOURCE_TIMEZONE', 'Europe/Moscow'),
     'budgets' => [
-        // Общий потолок источника (масштабируется пулом прокси).
-        'origin_budget' => ['rate_per_minute' => 60, 'burst' => 2, 'max_inflight' => 10],
-        // Безопасный лимит одного прокси-маршрута под WAF ЕИС (6 req/min, burst=1, max_inflight=1).
-        'route_origin_budget' => ['rate_per_minute' => 6, 'burst' => 1, 'max_inflight' => 1],
+        // Консервативные начальные значения, не гарантируют отсутствие блокировки ЕИС.
+        'origin_budget' => ['rate_per_minute' => 6, 'burst' => 1, 'max_inflight' => 1],
+        // Ограничение каждого маршрута к источнику, включая повторы и перенаправления.
+        'route_origin_budget' => ['rate_per_minute' => 2, 'burst' => 1, 'max_inflight' => 1],
         // Лимит внешнего IP (egress_id), чтобы два маршрута с одним IP не удваивали квоту.
-        'egress_origin_budget' => ['rate_per_minute' => 6, 'burst' => 1, 'max_inflight' => 1],
+        'egress_origin_budget' => ['rate_per_minute' => 2, 'burst' => 1, 'max_inflight' => 1],
     ],
     'stage_route_profiles' => [
         'listing' => env('EIS_LISTING_ROUTE_PROFILE', 'eis-listing'),

@@ -56,22 +56,9 @@ function committedAdminRouteInventory(): array
 function declaredAdminRouteExtensions(): array
 {
     $routes = [
-        ['attempts-page', 'filament.admin.pages.attempts-page', 'Proxyma\\Filament\\Pages\\AttemptsPage'],
-        ['audit-page', 'filament.admin.pages.audit-page', 'Proxyma\\Filament\\Pages\\AuditPage'],
-        ['bindings-page', 'filament.admin.pages.bindings-page', 'Proxyma\\Filament\\Pages\\BindingsPage'],
-        ['budgets-page', 'filament.admin.pages.budgets-page', 'Proxyma\\Filament\\Pages\\BudgetsPage'],
-        ['health-page', 'filament.admin.pages.health-page', 'Proxyma\\Filament\\Pages\\HealthPage'],
-        ['policy-inspector', 'filament.admin.pages.policy-inspector', 'Proxyma\\Filament\\Pages\\PolicyInspector'],
-        ['proxyma-endpoints', 'filament.admin.pages.proxyma-endpoints', 'Proxyma\\Filament\\Resources\\Pages\\Endpoints'],
-        ['proxyma-profiles', 'filament.admin.pages.proxyma-profiles', 'Proxyma\\Filament\\Resources\\Pages\\RouteProfiles'],
-        ['proxyma-routes', 'filament.admin.pages.proxyma-routes', 'Proxyma\\Filament\\Resources\\Pages\\Routes'],
-        ['azguard-doctor', 'filament.admin.pages.azguard-doctor', 'AzGuard\Filament\Pages\DoctorPage'],
-        ['azguard-panels', 'filament.admin.pages.azguard-panels', 'AzGuard\Filament\Pages\PanelsPage'],
-        ['azguard-permission-grants', 'filament.admin.resources.azguard-permission-grants.index', 'AzGuard\Filament\Resources\PermissionGrantResource\Pages\ListPermissionGrants'],
-        ['azguard-permissions', 'filament.admin.resources.azguard-permissions.index', 'AzGuard\Filament\Resources\PermissionResource\Pages\ListPermissions'],
-        ['azguard-role-grants', 'filament.admin.resources.azguard-role-grants.index', 'AzGuard\Filament\Resources\RoleGrantResource\Pages\ListRoleGrants'],
-        ['azguard-roles', 'filament.admin.resources.azguard-roles.index', 'AzGuard\Filament\Resources\RoleResource\Pages\ListRoles'],
-        ['azguard-roles/{panel}/{role}', 'filament.admin.resources.azguard-roles.view', 'AzGuard\Filament\Resources\RoleResource\Pages\ViewRole'],
+        ['procurement/documents', 'filament.admin.resources.procurement.documents.index', 'App\Filament\Resources\Procurement\Documents\Pages\ListDocuments'],
+        ['procurement/documents/{record}', 'filament.admin.resources.procurement.documents.view', 'App\Filament\Resources\Procurement\Documents\Pages\ViewDocument'],
+        ['procurement/documents/{document}/download', 'filament.admin.procurement.documents.download', 'App\Http\Controllers\Procurement\DownloadDocumentController'],
         ['procurement/ai/execution-targets', 'filament.admin.resources.procurement.ai.execution-targets.index', 'App\Filament\Resources\Procurement\Ai\ExecutionTargets\Pages\ListExecutionTargets'],
         ['procurement/estimates/{record}/compare', 'filament.admin.resources.procurement.estimates.compare', 'App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage'],
         ['procurement/process/control-scopes', 'filament.admin.resources.procurement.process.control-scopes.index', 'App\Filament\Resources\Procurement\Process\ControlScopes\Pages\ListControlScopes'],
@@ -117,7 +104,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(71)
+        ->toHaveCount(58)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

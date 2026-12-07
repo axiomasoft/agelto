@@ -30,14 +30,20 @@ final class ApplicationReadinessCommand extends Command
         $only = null;
         if (is_string($onlyOption) && trim($onlyOption) !== '') {
             $only = [];
+            $allowed = implode(', ', array_map(static fn (ReadinessCheckCode $c): string => $c->value, ReadinessCheckCode::cases()));
             foreach (array_filter(array_map('trim', explode(',', $onlyOption)), static fn (string $v): bool => $v !== '') as $rawCode) {
                 $code = ReadinessCheckCode::tryFrom($rawCode);
                 if ($code === null) {
-                    $this->components->error('Unknown readiness check code.');
+                    $this->components->error("Unknown readiness check code '{$rawCode}'. Allowed: {$allowed}.");
 
                     return self::INVALID;
                 }
                 $only[] = $code;
+            }
+            if ($only === []) {
+                $this->components->error("No valid readiness check codes provided in --only. Allowed: {$allowed}.");
+
+                return self::INVALID;
             }
         }
 

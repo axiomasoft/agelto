@@ -92,6 +92,14 @@ test('настоящая карточка проходит все вкладки
         $details = $fixture->fetch(adapterCardRequest($procurement));
         expect(collect($details->value->snapshot->parts)->mapWithKeys(fn ($part) => [$part->name => $part->completeness->value])->all())
             ->toBe(['parties' => 'complete', 'attributes' => 'complete', 'documents' => 'complete', 'events' => 'complete', 'results' => 'complete']);
+        $receipts = $wire->receipts();
+        expect($receipts)->toHaveCount(4);
+        foreach ($receipts as $receipt) {
+            expect(array_change_key_case($receipt['headers']))->toMatchArray([
+                'referer' => 'https://zakupki.gov.ru/',
+                'user-agent' => config()->string('outbound.http.user_agent'),
+            ]);
+        }
         expect($details->value)->toBeInstanceOf(DetailFetched::class)
             ->and($details->receipt->verdict)->toBe(AdapterVerdict::Accepted)
             ->and($details->value->snapshot->complete())->toBeTrue()
@@ -157,6 +165,11 @@ test('частично битый CSV сохраняет mapped output и partia
         $body = rtrim(file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Csv/neutral-valid.csv')), "\r\n")."\nonly-one-cell\n";
         $wire->respond('/csv', $body, headers: ['Content-Type' => 'text/csv; charset=UTF-8']);
         $batch = $fixture->fetch($fixture->listingRequest());
+        $headers = array_change_key_case($wire->receipts()[0]['headers']);
+        expect($headers)->toMatchArray([
+            'referer' => 'https://zakupki.gov.ru/',
+            'user-agent' => config()->string('outbound.http.user_agent'),
+        ]);
         // publishes a block atomically: malformed records retain factual cardinality,
         // but the page cannot advance its cursor or expose a partially mapped canonical block.
         expect($batch->value)->toBeInstanceOf(ListingFetched::class)

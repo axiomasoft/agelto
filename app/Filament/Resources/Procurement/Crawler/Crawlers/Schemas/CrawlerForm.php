@@ -30,8 +30,8 @@ final class CrawlerForm
                 ->description('Реестр и режим определяют, что и как будет собирать задание.')
                 ->schema([
                     Select::make('registry_id')->label('Реестр')->relationship('registry', 'name')->live()->required(),
-                    Textarea::make('name')->label('Название')->required()->columnSpanFull(),
-                    Select::make('listing_kind')->label('Режим')->options(['fresh' => 'Новые извещения', 'archive' => 'Архив', 'delta' => 'Изменения'])->required(),
+                    Textarea::make('name')->label('Название настройки')->required()->columnSpanFull(),
+                    Select::make('listing_kind')->label('Способ сбора')->options(['fresh' => 'Новые извещения', 'archive' => 'Архив', 'delta' => 'Изменения'])->required(),
                 ])
                 ->columns(3),
             Section::make('Настройки площадки')
@@ -60,7 +60,7 @@ final class CrawlerForm
                             },
                         ])
                         ->columnSpanFull(),
-                    Toggle::make('is_active')->label('Активно')->required(),
+                    Toggle::make('is_active')->label('Включить по расписанию')->required(),
                 ])
                 ->columns(2),
             Section::make('Proxyma')->schema(fn (?Model $record): array => app(SettingsSections::class)->forRecord($record))->columnSpanFull(),

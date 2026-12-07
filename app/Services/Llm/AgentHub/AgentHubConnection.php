@@ -66,4 +66,21 @@ final readonly class AgentHubConnection
     {
         return $this->token;
     }
+
+    /** @return array<string, mixed> */
+    public function __debugInfo(): array
+    {
+        return [
+            'id' => $this->id,
+            'origin' => $this->origin,
+            'account' => $this->account,
+            'token' => '[redacted]',
+        ];
+    }
+
+    /** @return array<never, never> */
+    public function __serialize(): array
+    {
+        throw new \LogicException('AgentHubConnection cannot be serialized.');
+    }
 }

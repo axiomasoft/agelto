@@ -7,6 +7,8 @@ namespace App\Filament\Resources\Procurement\Ai\Fixtures\Schemas;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Ai\DatasetExample;
@@ -64,12 +66,12 @@ final class RunResultSchema
             ->columns(2)
             ->schema([
                 TextEntry::make('screening_status')
-                    ->label('Статус')
+                    ->label('Статус')->formatStateUsing(AdminPresentation::formatter(AnalysisStatus::class))
                     ->state($screening?->status)
                     ->badge()
                     ->placeholder('первичный анализ не выполнялся'),
                 TextEntry::make('screening_document_type')
-                    ->label('Вердикт: тип документа')
+                    ->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
                     ->state($screening?->document_type)
                     ->placeholder('тип не определён'),
                 TextEntry::make('screening_confidence')
@@ -77,7 +79,7 @@ final class RunResultSchema
                     ->state(self::confidence($screening))
                     ->placeholder('нет данных'),
                 TextEntry::make('screening_branch')
-                    ->label('Решение backend')
+                    ->label('Решение по документу')
                     ->state(self::decision($screening))
                     ->placeholder('—'),
                 TextEntry::make('screening_description')
@@ -130,7 +132,7 @@ final class RunResultSchema
                     ->visible($gold === null)
                     ->columnSpanFull(),
                 TextEntry::make('gold_task')
-                    ->label('Задача')
+                    ->label('Задача')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
                     ->state($task)
                     ->visible($gold !== null),
                 TextEntry::make('gold_version')
@@ -162,12 +164,12 @@ final class RunResultSchema
 
         if ($analysis === null) {
             return ['message' => $run->screening_disposition === null || $run->screening_disposition === 'extract'
-                ? 'Результат разбора ещё не опубликован. Состояние и причины ожидания доступны в workflow.'
-                : 'Первичный анализ завершён: '.$run->screening_disposition.'. Разбор не планировался.'];
+                ? 'Результат разбора ещё не опубликован. Состояние и причины ожидания видны в очереди задач.'
+                : 'Решение первичного анализа: '.AdminPresentation::label(ScreeningDisposition::class, $run->screening_disposition).'.'];
         }
 
         if ($analysis->status !== AnalysisStatus::Succeeded) {
-            return ['message' => 'Результат разбора не опубликован; состояние работы доступно в workflow.'];
+            return ['message' => 'Результат разбора не опубликован; состояние обработки видно в очереди задач.'];
         }
 
         $documentType = $analysis->document_type === null

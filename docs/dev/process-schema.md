@@ -184,6 +184,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_11_11_100002_add_prc_proxyma_cutover_fences.php` | alter | Proxyma:P10.2 | P10.3 Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. |
 | `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | PARSING:W1 | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
 | `2026_11_30_100000_create_llm_execution_targets_and_async.php` | create and alter | AgentHub bridge | Cache catalog targets, track asynchronous calls and commit immutable attached document results. |
+| `2026_12_06_100000_create_prc_desktop_workstations_tables.php` | create | Desktop workstation sync | Create desktop workstation registrations, 1:1 Proxyma profile bindings and idempotent capture inbox. |
 
 ### Legacy lifecycle
 
@@ -3640,6 +3641,94 @@ Indexes:
 - `prc_crawlers_pkey`: `CREATE UNIQUE INDEX prc_crawlers_pkey ON public.prc_crawlers USING btree (id)`
 - `prc_crawlers_registry_id_index`: `CREATE INDEX prc_crawlers_registry_id_index ON public.prc_crawlers USING btree (registry_id)`
 
+#### prc_desktop_captures
+
+Owner: Desktop workstation sync; retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| workstation_id | uuid / uuid | NO | uuid NOT NULL |
+| work_uuid | uuid / uuid | NO | uuid NOT NULL |
+| work_revision | bigint / int8 | NO | bigint NOT NULL |
+| profile_name | character varying / varchar | NO | character varying(48) NOT NULL |
+| route_id | uuid / uuid | YES | uuid |
+| applied_generation | character varying / varchar | YES | character varying(128) |
+| schema_name | character varying / varchar | NO | character varying(64) NOT NULL |
+| reg_number | character varying / varchar | NO | character varying(32) NOT NULL |
+| event_kind | character varying / varchar | NO | character varying(32) NOT NULL |
+| payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| accepted_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone NOT NULL |
+
+Constraints:
+- `prc_desktop_captures_pkey`: `PRIMARY KEY (id)`
+- `prc_desktop_captures_work_uuid_work_revision_unique`: `UNIQUE (work_uuid, work_revision)`
+- `prc_desktop_captures_workstation_id_foreign`: `FOREIGN KEY (workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE CASCADE`
+
+Indexes:
+- `prc_desktop_captures_pkey`: `CREATE UNIQUE INDEX prc_desktop_captures_pkey ON public.prc_desktop_captures USING btree (id)`
+- `prc_desktop_captures_work_uuid_work_revision_unique`: `CREATE UNIQUE INDEX prc_desktop_captures_work_uuid_work_revision_unique ON public.prc_desktop_captures USING btree (work_uuid, work_revision)`
+- `prc_desktop_captures_workstation_id_profile_name_index`: `CREATE INDEX prc_desktop_captures_workstation_id_profile_name_index ON public.prc_desktop_captures USING btree (workstation_id, profile_name)`
+
+#### prc_desktop_profile_bindings
+
+Owner: Desktop workstation sync; retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| workstation_id | uuid / uuid | NO | uuid NOT NULL |
+| platform_code | character varying / varchar | NO | character varying(32) DEFAULT 'default'::character varying NOT NULL |
+| profile_name | character varying / varchar | NO | character varying(48) NOT NULL |
+| route_id | uuid / uuid | YES | uuid |
+| metadata | jsonb / jsonb | YES | jsonb |
+| auto_managed | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| binding_revision | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
+| desired_generation | character varying / varchar | YES | character varying(128) |
+| applied_generation | character varying / varchar | YES | character varying(128) |
+| apply_status | character varying / varchar | NO | character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL |
+| apply_error | character varying / varchar | YES | character varying(255) |
+| applied_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| updated_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+
+Constraints:
+- `prc_desktop_profile_bindings_pkey`: `PRIMARY KEY (id)`
+- `prc_desktop_profile_bindings_workstation_id_foreign`: `FOREIGN KEY (workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE CASCADE`
+- `prc_desktop_profile_bindings_workstation_id_profile_name_unique`: `UNIQUE (workstation_id, profile_name)`
+
+Indexes:
+- `prc_desktop_profile_bindings_pkey`: `CREATE UNIQUE INDEX prc_desktop_profile_bindings_pkey ON public.prc_desktop_profile_bindings USING btree (id)`
+- `prc_desktop_profile_bindings_route_id_index`: `CREATE INDEX prc_desktop_profile_bindings_route_id_index ON public.prc_desktop_profile_bindings USING btree (route_id)`
+- `prc_desktop_profile_bindings_workstation_id_profile_name_unique`: `CREATE UNIQUE INDEX prc_desktop_profile_bindings_workstation_id_profile_name_unique ON public.prc_desktop_profile_bindings USING btree (workstation_id, profile_name)`
+- `prc_desktop_profile_bindings_ws_route_unique`: `CREATE UNIQUE INDEX prc_desktop_profile_bindings_ws_route_unique ON public.prc_desktop_profile_bindings USING btree (workstation_id, route_id) WHERE (route_id IS NOT NULL)`
+
+#### prc_desktop_workstations
+
+Owner: Desktop workstation sync; retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| name | character varying / varchar | NO | character varying(128) NOT NULL |
+| route_profile_key | character varying / varchar | YES | character varying(128) |
+| token_hash | character varying / varchar | NO | character varying(64) NOT NULL |
+| enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| last_seen_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| updated_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+
+Constraints:
+- `prc_desktop_workstations_name_unique`: `UNIQUE (name)`
+- `prc_desktop_workstations_pkey`: `PRIMARY KEY (id)`
+- `prc_desktop_workstations_token_hash_unique`: `UNIQUE (token_hash)`
+
+Indexes:
+- `prc_desktop_workstations_name_unique`: `CREATE UNIQUE INDEX prc_desktop_workstations_name_unique ON public.prc_desktop_workstations USING btree (name)`
+- `prc_desktop_workstations_pkey`: `CREATE UNIQUE INDEX prc_desktop_workstations_pkey ON public.prc_desktop_workstations USING btree (id)`
+- `prc_desktop_workstations_token_hash_unique`: `CREATE UNIQUE INDEX prc_desktop_workstations_token_hash_unique ON public.prc_desktop_workstations USING btree (token_hash)`
+
 #### prc_detail_snapshots
 
 Owner: Repositories/Procurement/Crawler; retention: business.
@@ -6261,7 +6350,7 @@ Constraints:
 - `pxm_audit_events_actor_type_check`: `CHECK ((actor_type ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text))`
 - `pxm_audit_events_check`: `CHECK ((((event_kind = 'mutation'::text) AND (revision = (previous_revision + 1))) OR ((event_kind = 'read'::text) AND (revision = previous_revision) AND (revision >= 0))))`
 - `pxm_audit_events_command_hash_check`: `CHECK ((command_hash ~ '^[0-9a-f]{64}$'::text))`
-- `pxm_audit_events_entity_type_check`: `CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text])))`
+- `pxm_audit_events_entity_type_check`: `CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'profile_health'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text])))`
 - `pxm_audit_events_event_kind_check`: `CHECK ((event_kind = ANY (ARRAY['mutation'::text, 'read'::text])))`
 - `pxm_audit_events_idempotency_key_check`: `CHECK ((idempotency_key ~ '^[!-~]{1,128}$'::text))`
 - `pxm_audit_events_pkey`: `PRIMARY KEY (id)`

@@ -20,17 +20,17 @@ class FixtureInfolist
     {
         return $schema
             ->components([
-                Section::make('Эталон и проверенные ответы')
+                Section::make('Образец и проверенные ответы')
                     ->description('Эталонный документ используется для воспроизводимой проверки качества анализа.')
                     ->schema([
                         TextEntry::make('code')
-                            ->label('Код'),
+                            ->label('Код образца'),
                         TextEntry::make('gold_navigation')
-                            ->label('Золото')
-                            ->state('Открыть gold-смету')
+                            ->label('Проверенные ответы')
+                            ->state('Открыть проверенный ответ')
                             ->url(fn (Fixture $record): string => FixtureResource::getUrl('gold', ['record' => $record])),
                         RepeatableEntry::make('datasetExamples')
-                            ->label('Эталонные ответы')
+                            ->label('Проверенные ответы по задачам')
                             ->schema([
                                 TextEntry::make('id')
                                     ->label('Ответ')
@@ -40,37 +40,37 @@ class FixtureInfolist
                             ->columns(2)
                             ->columnSpanFull(),
                         TextEntry::make('title')
-                            ->label('Название'),
+                            ->label('Название документа'),
                         TextEntry::make('document_type')
-                            ->label('Тип документа (вердикт)')
+                            ->label('Ожидаемый тип документа')
                             ->badge(),
                         TextEntry::make('owner_document_type')
-                            ->label('Владелец профиля')
+                            ->label('Тип для настроек проверки')
                             ->badge(),
                     ])
                     ->columns(3),
-                Section::make('Профиль и источник')
+                Section::make('Сведения о файле')->collapsible()->collapsed()
                     ->description('Технические сведения источника доступны для проверки происхождения, но не изменяют эталон.')
                     ->schema([
                         KeyValueEntry::make('type_profile')
-                            ->label('Профиль типа')
+                            ->label('Параметры проверки')
                             ->columnSpanFull(),
                         TextEntry::make('source_format')
-                            ->label('Формат исходника'),
+                            ->label('Формат файла'),
                         TextEntry::make('size_bytes')
                             ->label('Размер, байт')
                             ->numeric(),
                         TextEntry::make('mime')
-                            ->label('MIME'),
+                            ->label('Тип файла (MIME)'),
                         TextEntry::make('original_filename')
                             ->label('Исходное имя файла'),
                         TextEntry::make('sha256')
-                            ->label('sha256'),
+                            ->label('Контрольная сумма SHA-256'),
                         TextEntry::make('storage_path')
-                            ->label('Путь на диске'),
+                            ->label('Путь к файлу в хранилище'),
                     ])
                     ->columns(3),
-                Section::make('Рабочие пометки')
+                Section::make('Заметки к проверке')->collapsible()
                     ->description('Пометки и признак проверки помогают воспроизводить работу с эталоном.')
                     ->schema([
                         TextEntry::make('generator')

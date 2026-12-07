@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Estimates\RelationManagers;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Process\Core\WorkState;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Estimates\Related\EstimateRunResource;
 use App\Filament\Resources\Procurement\Estimates\SelectPrimaryAction;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
@@ -29,7 +32,7 @@ class CandidateRunsRelationManager extends RelationManager
 
     protected static string $relationship = 'candidateRuns';
 
-    protected static ?string $title = 'Все разборы этого документа';
+    protected static ?string $title = 'Варианты разбора';
 
     #[Locked]
     public string $selectionToken;
@@ -59,15 +62,15 @@ class CandidateRunsRelationManager extends RelationManager
             return app(AnalysisRunReadRepository::class)->estimateSummary($query);
         })->columns([
             TextColumn::make('is_primary')->label('Роль')->badge()->state(fn (AnalysisRun $record): string => $record->is_primary ? 'Основная' : 'Кандидат'),
-            TextColumn::make('model_label')->label('Источник / модель / effort'),
-            TextColumn::make('input_mode')->label('Режим')->formatStateUsing(fn (string $state): string => $state === 'windowed_structured' ? 'Оконный' : 'Диалог с файлом'),
-            TextColumn::make('execution_state')->label('Статус')->badge()->state(fn (AnalysisRun $record): string => match ($record->execution_state->value) {
+            TextColumn::make('model_label')->label('Модель ИИ'),
+            TextColumn::make('input_mode')->label('Способ разбора')->formatStateUsing(AdminPresentation::formatter(AnalysisInputMode::class))->formatStateUsing(fn (string $state): string => $state === 'windowed_structured' ? 'Оконный' : 'Диалог с файлом'),
+            TextColumn::make('execution_state')->label('Состояние разбора')->formatStateUsing(AdminPresentation::formatter(WorkState::class))->badge()->state(fn (AnalysisRun $record): string => match ($record->execution_state->value) {
                 'succeeded' => 'Готова', 'failed_item' => 'Ошибка', 'cancelled' => 'Отменён', 'superseded' => 'Устарел',
                 'blocked' => 'Заблокирован', 'deferred' => 'Отложен', 'running' => 'Выполняется', default => 'В очереди',
             }),
-            TextColumn::make('estimate_count')->label('Смет'),
-            TextColumn::make('extracted')->label('Строк'),
-            TextColumn::make('total')->label('Итог')->placeholder('—'),
+            TextColumn::make('estimate_count')->label('Найдено смет'),
+            TextColumn::make('extracted')->label('Извлечено позиций'),
+            TextColumn::make('total')->label('Всего позиций')->placeholder('—'),
             TextColumn::make('notes')->label('Замечания')->placeholder('—')->wrap(),
             TextColumn::make('total_tokens')->label('Токены')->placeholder('—')->toggleable(),
             TextColumn::make('cost_micros')->label('Стоимость')->placeholder('—')

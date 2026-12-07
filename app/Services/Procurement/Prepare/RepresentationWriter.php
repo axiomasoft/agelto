@@ -8,6 +8,7 @@ use App\Actions\Procurement\Document\FinalizeRepresentationAction;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Str;
 use League\Flysystem\FilesystemException;
@@ -95,8 +96,12 @@ final readonly class RepresentationWriter
 
             [$storedHash, $storedSize] = $this->hashStored(disk: $disk, path: $storagePath);
         } finally {
-            if ($disk->exists(path: $stagingPath)) {
-                $disk->delete($stagingPath);
+            try {
+                if ($disk->exists(path: $stagingPath)) {
+                    $disk->delete($stagingPath);
+                }
+            } catch (\Throwable $cleanupFailure) {
+                ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
             }
         }
 
@@ -137,7 +142,7 @@ final readonly class RepresentationWriter
             [$hash] = $this->hashStored(disk: $disk, path: $path);
 
             return hash_equals($expectedHash, $hash);
-        } catch (\Throwable) {
+        } catch (FilesystemException|\RuntimeException) {
             return false;
         }
     }

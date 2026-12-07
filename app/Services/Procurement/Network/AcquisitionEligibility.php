@@ -19,9 +19,17 @@ final readonly class AcquisitionEligibility
     {
         $excluded = [];
         foreach ($this->network->platforms() as $platformId => $code) {
-            $keys = ['system', 'acquisition', 'acquisition:platform:'.$code];
-            $modes = $this->controls->modes($keys);
-            if (count($modes) !== count($keys)
+            $requiredKeys = ['system', 'acquisition', 'acquisition:platform:'.$code];
+            $numericKey = 'acquisition:platform:'.$platformId;
+            $modes = $this->controls->modes([...$requiredKeys, $numericKey]);
+            $requiredMissing = false;
+            foreach ($requiredKeys as $requiredKey) {
+                if (! array_key_exists($requiredKey, $modes)) {
+                    $requiredMissing = true;
+                    break;
+                }
+            }
+            if ($requiredMissing
                 || in_array(ControlMode::Paused, $modes, true)
                 || ! $this->network->hasAvailableTarget($platformId, $stage)) {
                 $excluded[] = $platformId;

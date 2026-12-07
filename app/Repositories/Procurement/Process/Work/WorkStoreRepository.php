@@ -86,6 +86,11 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         $this->helper()->consumeProviderRetryLocked($workId, $work, $physical);
     }
 
+    public function clearSettledProviderOperationLocked(WorkId $workId, LedgerRow $work, ProcessUuid $physical): void
+    {
+        $this->helper()->clearSettledProviderOperationLocked($workId, $work, $physical);
+    }
+
     public function heartbeat(ExecutionLease $lease): LeaseRenewal
     {
         try {

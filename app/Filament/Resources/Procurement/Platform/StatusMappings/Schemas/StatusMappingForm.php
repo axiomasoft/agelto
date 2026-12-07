@@ -27,7 +27,7 @@ final class StatusMappingForm
                     ->description('Сопоставление относится либо ко всей площадке, либо к одному её реестру; после создания область фиксируется.')
                     ->schema([
                         Select::make('applicability')
-                            ->label('Применимость')
+                            ->label('Где действует')
                             ->options(StatusMappingApplicability::class)
                             ->live()
                             ->afterStateUpdated(function (Set $set, StatusMappingApplicability|string|null $state): void {
@@ -75,7 +75,7 @@ final class StatusMappingForm
                     ->description('Этап площадки сохраняется как исходный факт и переводится в единый статус закупки.')
                     ->schema([
                         TextInput::make('source_stage')
-                            ->label('Этап площадки')
+                            ->label('Статус на площадке')
                             ->required()
                             ->maxLength(255)
                             ->rules(fn (Get $get): array => [
@@ -91,7 +91,7 @@ final class StatusMappingForm
                             ->disabled(fn (string $operation): bool => $operation === 'edit')
                             ->dehydrated(),
                         Select::make('canonical_status')
-                            ->label('Канонический статус')
+                            ->label('Статус в реестре закупок')
                             ->options(ProcurementStatus::class)
                             ->required(),
                     ])

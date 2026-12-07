@@ -17,25 +17,25 @@ final class PromptInfolist
     {
         return $schema
             ->components([
-                Section::make('Промт')
+                Section::make('Настройки инструкции')
                     ->schema([
-                        TextEntry::make('document_type')->label('Тип документа'),
-                        TextEntry::make('key')->label('Ключ'),
-                        TextEntry::make('step')->label('Шаг'),
+                        TextEntry::make('document_type')->label('Для документов'),
+                        TextEntry::make('key')->label('Инструкция'),
+                        TextEntry::make('step')->label('Раздел анализа'),
                         TextEntry::make('version')->label('Версия'),
-                        TextEntry::make('priority')->label('Приоритет'),
+                        TextEntry::make('priority')->label('Порядок применения'),
                         TextEntry::make('is_active')->label('Активен')->badge(),
                         TextEntry::make('is_protected')->label('Канон')->badge(),
                     ])
                     ->columns(3),
-                Section::make('Тело промта')
+                Section::make('Текст инструкции')
                     ->schema([
                         TextEntry::make('content')
-                            ->label('Полный текст')
+                            ->label('Текст инструкции')
                             ->extraAttributes(['class' => 'whitespace-pre-wrap font-mono'])
                             ->columnSpanFull(),
                     ]),
-                Section::make('Все версии этого промта')
+                Section::make('История версий')->collapsible()->collapsed()
                     ->description('Версии той же пары «тип документа + ключ», до 100 последних.')
                     ->schema([
                         RepeatableEntry::make('versions')
@@ -50,8 +50,8 @@ final class PromptInfolist
                                 TextEntry::make('version')
                                     ->label('Версия')
                                     ->url(static fn (Prompt $record): string => PromptResource::getUrl('view', ['record' => $record])),
-                                TextEntry::make('step')->label('Шаг'),
-                                TextEntry::make('priority')->label('Приоритет'),
+                                TextEntry::make('step')->label('Раздел анализа'),
+                                TextEntry::make('priority')->label('Порядок применения'),
                                 TextEntry::make('is_active')->label('Активен')->badge(),
                                 TextEntry::make('is_protected')->label('Канон')->badge(),
                             ])

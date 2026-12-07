@@ -252,6 +252,8 @@ test('разбор вложения восстанавливает потеря�
         if (! $valid) {
             expect($finish($lease, $outcome)->state?->value)->toBe('blocked')
                 ->and(DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('reason_code'))->toBe('ai_response_invalid')
+                ->and(DB::table('prc_analysis_llm_requests')->where('work_id', $work->value->value)->where('recovery_active', true)->count())->toBe(0)
+                ->and(json_decode((string) DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('checkpoint'), true, flags: JSON_THROW_ON_ERROR)['provider_recovery_plan'])->toBe(['variant' => 'none'])
                 ->and(DB::table('prc_analysis_document_results')->where('analysis_run_id', $id->value)->exists())->toBeFalse()
                 ->and(Estimate::query()->where('analysis_run_id', $id->value)->exists())->toBeFalse();
 
@@ -497,6 +499,8 @@ test('явный отказ постановки сохраняет ответ, 
             ->and($reservation->soleValue('state'))->toBe('settled')
             ->and($reservation->soleValue('settled_amount'))->toBe('0.00000000')
             ->and(DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('provider_recovery_due_at'))->toBeNull()
+            ->and(DB::table('prc_analysis_llm_requests')->where('work_id', $work->value->value)->where('recovery_active', true)->count())->toBe(0)
+            ->and(json_decode((string) DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('checkpoint'), true, flags: JSON_THROW_ON_ERROR)['provider_recovery_plan'])->toBe(['variant' => 'none'])
             ->and($recovery->recoverBlockedProvider())->toBe(0)
             ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs']);
     } finally {
@@ -572,7 +576,9 @@ test('поздний COMPLETED закрывает исходный резерв 
             ->and($recovery->recoverBlockedProvider())->toBe(0)
             ->and(array_column($wire->receipts(), 'path'))->toBe([...$paths, $receiptPath, $resultPath]);
         if ($invalidDigest) {
-            expect(Estimate::query()->where('analysis_run_id', $run->id->value)->count())->toBe(0);
+            expect(Estimate::query()->where('analysis_run_id', $run->id->value)->count())->toBe(0)
+                ->and(DB::table('prc_analysis_llm_requests')->where('work_id', $work->value->value)->where('recovery_active', true)->count())->toBe(0)
+                ->and(json_decode((string) $workRow->soleValue('checkpoint'), true, flags: JSON_THROW_ON_ERROR)['provider_recovery_plan'])->toBe(['variant' => 'none']);
 
             return;
         }

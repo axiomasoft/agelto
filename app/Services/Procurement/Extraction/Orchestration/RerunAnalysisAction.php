@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\ReanalysisSource;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
@@ -45,13 +46,24 @@ final readonly class RerunAnalysisAction
         $previousRunId = new ProcessUuid(
             $analysis->analysis_run_id ?? throw new \InvalidArgumentException('An accepted canonical run is required.'),
         );
+
+        return $this->runFromRun($previousRunId, commandId: $commandId, actorId: $actorId);
+    }
+
+    public function runFromRun(
+        ProcessUuid $previousRunId,
+        ?PinnedLlmContext $context = null,
+        ?ProcessUuid $commandId = null,
+        ?int $actorId = null,
+        bool $requestQueued = false,
+    ): WorkId {
         $previousRun = $this->analyses->getRun($previousRunId);
         $commandId ??= new ProcessUuid((string) Str::uuid());
         $runId = ProcessUuid::derived('analysis-command:'.$commandId->value);
         $workId = new WorkId(ProcessUuid::derived('analysis-command-work:'.$commandId->value));
         $recipe = $this->recipes->make(
             preparation: $previousRun->recipe->preparationHash,
-            context: $this->connections->preferred()->context,
+            context: $context ?? $this->connections->preferred()->context,
             coverage: $previousRun->recipe->coverage,
         );
         $input = new ScreeningInput(
@@ -60,7 +72,7 @@ final readonly class RerunAnalysisAction
             screeningRecipeHash: $recipe->hash,
         );
 
-        return $this->transactions->run(function () use ($previousRun, $commandId, $runId, $workId, $recipe, $input, $actorId): WorkId {
+        return $this->transactions->run(function () use ($previousRun, $commandId, $runId, $workId, $recipe, $input, $actorId, $requestQueued): WorkId {
             $source = $this->analyses->rerunSourceLocked(previousRun: $previousRun, commandRunId: $runId);
             if ($source === null) {
                 return $workId;
@@ -85,6 +97,7 @@ final readonly class RerunAnalysisAction
                 input: $input,
                 commandId: $commandId,
                 actorId: $actorId,
+                requestQueued: $requestQueued,
             );
         });
     }
@@ -96,6 +109,7 @@ final readonly class RerunAnalysisAction
         ScreeningInput $input,
         ProcessUuid $commandId,
         ?int $actorId,
+        bool $requestQueued,
     ): WorkId {
         $intentId = ProcessUuid::derived('analysis-command-intent:'.$commandId->value);
         $workId = new WorkId(ProcessUuid::derived('analysis-command-work:'.$commandId->value));
@@ -116,16 +130,18 @@ final readonly class RerunAnalysisAction
             expectedHeadGeneration: $run->expectedDocumentHeadGeneration,
             state: IntentState::Active,
         );
-        $this->runs->storeRun(
-            id: $run->id,
-            kind: RunKind::Manual,
-            triggerKey: 'analysis-command:'.$commandId->value,
-            profileId: null,
-            configuration: new VersionedPayload(json: '{"pipeline":"analysis","manual_reanalysis":true}', schemaVersion: 1),
-            requestedBy: $actorId,
-            eventId: ProcessUuid::derived('analysis-command-event:'.$commandId->value),
-            projectionMessageId: ProcessUuid::derived('analysis-command-project:'.$commandId->value),
-        );
+        if (! $requestQueued) {
+            $this->runs->storeRun(
+                id: $run->id,
+                kind: RunKind::Manual,
+                triggerKey: 'analysis-command:'.$commandId->value,
+                profileId: null,
+                configuration: new VersionedPayload(json: '{"pipeline":"analysis","manual_reanalysis":true}', schemaVersion: 1),
+                requestedBy: $actorId,
+                eventId: ProcessUuid::derived('analysis-command-event:'.$commandId->value),
+                projectionMessageId: ProcessUuid::derived('analysis-command-project:'.$commandId->value),
+            );
+        }
         $this->works->storeWork(new StoreWorkData(
             id: $workId,
             input: $input,

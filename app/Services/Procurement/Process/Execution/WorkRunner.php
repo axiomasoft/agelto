@@ -108,6 +108,12 @@ final readonly class WorkRunner
         try {
             $outcome = $this->registry->handler($lease->stage)->execute($snapshot->input, $context);
         } catch (LeaseLost) {
+            ProcessLog::deliveryWarning('lease_lost', [
+                'work_id' => $lease->workId->value->value,
+                'stage' => $lease->stage->value,
+                'generation' => $lease->generation,
+            ]);
+
             return DeliveryOutcome::LeaseLost;
         } catch (SliceExhausted) {
             $outcome = $this->sliceOutcome($context);
@@ -119,6 +125,10 @@ final readonly class WorkRunner
 
                 return DeliveryOutcome::DependencyUnavailable;
             }
+            if ($reason === null) {
+                return $this->finishFault($context, $unavailable);
+            }
+            ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
             $outcome = new StageDeferred($reason, $this->retryAt());
         } catch (\PDOException $failure) {
             if (! DatabaseFailureClassifier::isTransient($failure)) {
@@ -134,7 +144,7 @@ final readonly class WorkRunner
             return $this->finishFault($context, $fault);
         }
 
-        return $this->finalize(fn () => $this->finalizer->finish($context->lease(), $outcome));
+        return $this->finalize($context->lease(), fn () => $this->finalizer->finish($context->lease(), $outcome));
     }
 
     private function finishFault(ExecutionContext $context, \Throwable $fault): DeliveryOutcome
@@ -143,11 +153,11 @@ final readonly class WorkRunner
         $evidence = HandlerFaultEvidence::fromThrowable($fault);
         ProcessLog::handlerFault($lease->workId->value->value, $lease->stage->value, $lease->generation, $evidence->signature->hex, $fault);
 
-        return $this->finalize(fn () => $this->finalizer->finishHandlerFault($lease, $evidence));
+        return $this->finalize($lease, fn () => $this->finalizer->finishHandlerFault($lease, $evidence));
     }
 
     /** @param \Closure(): CompletionResult $finalization */
-    private function finalize(\Closure $finalization): DeliveryOutcome
+    private function finalize(ExecutionLease $lease, \Closure $finalization): DeliveryOutcome
     {
         try {
             $result = $finalization();
@@ -165,7 +175,19 @@ final readonly class WorkRunner
         }
 
         if ($result->status === CompletionStatus::InvariantViolation) {
-            ProcessLog::deliveryWarning('work_finalization_invariant_violation', ['status' => $result->status->value]);
+            ProcessLog::deliveryWarning('work_finalization_invariant_violation', [
+                'status' => $result->status->value,
+                'work_id' => $lease->workId->value->value,
+                'stage' => $lease->stage->value,
+                'generation' => $lease->generation,
+            ]);
+        } elseif ($result->status === CompletionStatus::LostOwnership) {
+            ProcessLog::deliveryWarning('work_finalization_lost_ownership', [
+                'status' => $result->status->value,
+                'work_id' => $lease->workId->value->value,
+                'stage' => $lease->stage->value,
+                'generation' => $lease->generation,
+            ]);
         }
 
         return match ($result->status) {

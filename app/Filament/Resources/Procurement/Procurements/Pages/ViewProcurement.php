@@ -10,4 +10,14 @@ use Filament\Resources\Pages\ViewRecord;
 class ViewProcurement extends ViewRecord
 {
     protected static string $resource = ProcurementResource::class;
+
+    public function hasCombinedRelationManagerTabsWithContent(): bool
+    {
+        return true;
+    }
+
+    public function getContentTabLabel(): string
+    {
+        return 'О закупке';
+    }
 }

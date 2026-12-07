@@ -38,7 +38,7 @@ class AnalysisResource extends Resource
 
     protected static ?int $navigationSort = 30;
 
-    protected static ?string $navigationLabel = 'Результаты анализа';
+    protected static ?string $navigationLabel = 'Анализ документов';
 
     protected static ?string $modelLabel = 'результат анализа';
 

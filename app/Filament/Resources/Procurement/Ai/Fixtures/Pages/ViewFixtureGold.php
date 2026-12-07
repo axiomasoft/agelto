@@ -33,7 +33,7 @@ final class ViewFixtureGold extends ViewRecord implements HasTable
 
     public function getTitle(): string
     {
-        return 'Золото эталона';
+        return 'Проверенный ответ';
     }
 
     public function table(Table $table): Table
@@ -69,7 +69,7 @@ final class ViewFixtureGold extends ViewRecord implements HasTable
         }
 
         if ($this->manifestPromisesGold()) {
-            return 'Манифест обещает gold-файл, но он отсутствует на диске.';
+            return 'Файл с проверенным ответом указан в наборе тестов и отсутствует в хранилище.';
         }
 
         return 'Золота нет. Соберите его командой php artisan estimate:gold:build.';

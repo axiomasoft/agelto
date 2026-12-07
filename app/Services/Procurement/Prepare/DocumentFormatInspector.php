@@ -6,10 +6,13 @@ namespace App\Services\Procurement\Prepare;
 
 use App\Dto\Procurement\Prepare\DocumentFormatEvidence;
 use App\Enums\Procurement\Document\UnprocessableReason;
+use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Storage\FileLocationResolver;
 use App\Support\Files\MimeDetector;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\FilesystemException;
 use RuntimeException;
 
 final readonly class DocumentFormatInspector
@@ -34,11 +37,21 @@ final readonly class DocumentFormatInspector
             return new DocumentFormatEvidence($entry['format'], $extension, $version->mime, null, UnprocessableReason::TooLarge, "размер версии превышает {$maxBytes} байт");
         }
 
-        $location = $this->locations->forDocumentVersion($version);
-        $stream = Storage::disk($location->disk)->readStream($location->path);
+        try {
+            $location = $this->locations->forDocumentVersion($version);
+            $disk = Storage::disk($location->disk);
+            if (! $disk->fileExists($location->path)) {
+                return new DocumentFormatEvidence($entry['format'], $extension, $version->mime, null, UnprocessableReason::FormatMismatch, 'объект версии отсутствует в хранилище');
+            }
+            $stream = $disk->readStream($location->path);
+        } catch (FilesystemException $failure) {
+            ProcessLog::dependencyUnavailable('storage', $failure);
+
+            throw new DependencyUnavailable('storage', previous: $failure);
+        }
 
         if (! is_resource($stream)) {
-            return new DocumentFormatEvidence($entry['format'], $extension, $version->mime, null, UnprocessableReason::FormatMismatch, 'объект версии не читается через FileLocationResolver');
+            throw new DependencyUnavailable('storage');
         }
 
         try {

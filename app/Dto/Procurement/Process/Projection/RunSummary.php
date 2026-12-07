@@ -24,6 +24,7 @@ final readonly class RunSummary
         public WorkStateCounts $required,
         public int $observes,
         public int $executed,
+        public ?string $discoveryReason = null,
     ) {
         ProcessValue::nonNegative($observes);
         ProcessValue::nonNegative($executed);

@@ -5,12 +5,39 @@ declare(strict_types=1);
 use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\ProcessCore\AcquisitionProfileFixtures as P;
 use Tests\Support\ProcessCore\ListingFixtures;
 
 beforeEach(fn () => ListingFixtures::bind());
+
+test('запуск без доверенных сертификатов площадки отклоняется до создания работ', function (): void {
+    $profile = P::create(AcquisitionKind::Archive);
+    config(['outbound.http.tls_bundles' => []]);
+    $this->artisan('process:run', ['profile' => (string) $profile->id, '--kind' => 'archive',
+        '--from' => '2024-01-01', '--to' => '2024-01-01'])
+        ->expectsOutputToContain('CA bundle unavailable')->assertFailed();
+    expect(DB::table('prc_process_runs')->count())->toBe(0)
+        ->and(DB::table('prc_process_work')->count())->toBe(0);
+});
+
+test('предпросмотр года показывает профиль и окно до запуска и защищает от подмены настроек', function (): void {
+    $profile = P::create(AcquisitionKind::Archive);
+    $args = ['profile' => (string) $profile->id, '--kind' => 'archive', '--from' => '2024-01-01', '--to' => '2024-12-31'];
+    expect(Artisan::call('process:run', [...$args, '--preview' => true]))->toBe(0);
+    $preview = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+    expect($preview)->toMatchArray(['profile_id' => $profile->id, 'kind' => 'archive', 'from' => '2024-01-01',
+        'to' => '2024-12-31', 'planned_windows' => 366, 'has_continuation' => false])
+        ->and($preview['profile_filter']['okpd2Codes'])->toBe(['43'])
+        ->and($preview['stage_route_profiles']['detail'])->toBe(['route_profile_id' => $profile->route_profile_id, 'route_policy_version' => 1])
+        ->and(DB::table('prc_process_runs')->count())->toBe(0);
+
+    $profile->update(['name' => 'обновлённый профиль']);
+    $this->artisan('process:run', [...$args, '--expect-profile-version' => (string) $preview['profile_version']])->assertFailed();
+    expect(DB::table('prc_process_work')->count())->toBe(0);
+});
 
 test('process run allocates archive day roots for explicit bounds without direct dispatch', function (): void {
     $profile = P::create(AcquisitionKind::Archive);

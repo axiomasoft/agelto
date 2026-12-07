@@ -9,6 +9,7 @@ use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Guards\Admin\Permissions\ControlScopePermission;
 use App\Guards\Admin\Permissions\CrawlerPermission;
 use App\Guards\Admin\Permissions\DatasetExamplePermission;
+use App\Guards\Admin\Permissions\DocumentPermission;
 use App\Guards\Admin\Permissions\EstimatePermission;
 use App\Guards\Admin\Permissions\ExecutionTargetPermission;
 use App\Guards\Admin\Permissions\FixturePermission;
@@ -78,6 +79,8 @@ final class OperatorRole extends BaseRole
             // Update (действия карточки авторизуются через `update`, ResourceGate-конвенция),
             // без delete (пайплайн не удаляет анализы сам). Create — право ЗАПУСКА
             // прогона с карточки эталона, проверяется строкой ability, не абилкой ресурса анализов.
+            DocumentPermission::ViewAny,
+            DocumentPermission::View,
             AnalysisPermission::ViewAny,
             AnalysisPermission::View,
             AnalysisPermission::Create,

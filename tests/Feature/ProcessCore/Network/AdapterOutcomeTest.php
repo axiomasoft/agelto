@@ -12,6 +12,7 @@ use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\TransferBudget;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
+use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
 use App\Enums\Procurement\Network\AdapterVerdict;
@@ -26,6 +27,7 @@ use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings as RoutePolicy;
+use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\AdapterFixtures;
@@ -75,6 +77,33 @@ function adapterOutcomeInspect(LegacyOutboundClient $client, AdapterValidationCa
             $verdict === AdapterVerdict::ContractFailure ? LedgerFixtures::hash('same_signature') : null);
     };
 }
+
+test('диагностическая цель получает ответ через заданный транспорт без проверки контракта адаптера', function (): void {
+    $wire = new WireFixture;
+    try {
+        $f = new F($wire);
+        app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->code, [
+            new SourceTargetDefinition('eis.diagnostic', 'diagnostic', $f->url->origin, [$f->profile]),
+        ]));
+        HistoricalNetworkFixtures::synchronize();
+        ProxymaCallerFixtures::install($wire);
+        $wire->respond('/ok', 'diagnostic response');
+        $client = app()->makeWith(LegacyOutboundClient::class, ['urls' => $wire->policy()]);
+        $result = $client->execute(callerCode: 'network.probe',
+            platformId: DB::table('prc_platforms')->where('code', $f->code)->value('id'),
+            providerKey: null, targetKey: 'eis.diagnostic', profileCode: $f->profile->code, url: $f->url,
+            trafficClass: TrafficClass::Diagnostic, routePolicy: app(ProfileResolver::class)->profile(),
+            controls: ['system', 'acquisition:platform:'.$f->code], deadlineSeconds: 120, sendLimit: 1, probeOnly: true);
+
+        expect($result)->toBeInstanceOf(TransportSucceeded::class)
+            ->and($result->response->status)->toBe(200)
+            ->and($wire->receipts())->toHaveCount(1)
+            ->and(PackageNetworkFacts::attempts()->count())->toBe(1)
+            ->and(DB::table('prc_observations')->where('kind', 'adapter_validation')->count())->toBe(0);
+    } finally {
+        $wire->stop();
+    }
+})->group('network-admission-probes');
 
 test('полная canary проверка двух вкладок имеет одного owner и один итоговый факт с реальными request IDs', function (): void {
     $wire = new WireFixture;

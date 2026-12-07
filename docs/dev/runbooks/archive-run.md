@@ -6,6 +6,10 @@ status: living
 
 # Runbook: локальная репетиция и продакшен-запуск обхода ЕИС (Process Core)
 
+Для регулярного запуска по критериям и сопровождения до результата используйте файл `.ai/prompts/crawl-supervisor.md` из корня проекта. Он включает предпросмотр профиля, повтор запуска с тем же UUID команды и фоновое наблюдение.
+
+Если профиль использует Proxyma, пропустите шаги настройки VDS и прямой проверки ЕИС из Playwright ниже. Для такого профиля действуют привязки маршрутов и бюджеты физических попыток в Proxyma. Проверяйте ответы через штатную операцию адаптера, а покрытие окон и связанные карточки сверяйте по UUID запуска в PostgreSQL. HTTP 404 оставляет окно непроверенным. Для подтверждения пустого окна нужен корректный ответ выгрузки и завершённый протокол проверки выдачи.
+
 ## Symptoms
 
 Нужно провести поэтапную локальную репетицию пайплайна госзакупок ЕИС (`zakupki.gov.ru`) без расхода бюджета на платный AI (парсинг смет), сверить полноту выдачи через Playwright, либо запустить продакшен-схему из трёх профилей (архив за прошлый год, архив за текущий год и непрерывное отслеживание созданных/обновлённых закупок).
@@ -60,21 +64,16 @@ flowchart TD
 
 ## Triage (предварительная проверка перед стартом)
 
-1. **Автоматический обход локального VPN через `.env` (`LOCAL_VPN_BYPASS_ENABLED`)**:
-   - В локальном `.env` задаются:
-     ```dotenv
-     PLAYWRIGHT_MCP_PROXY_SERVER=http://user:pass@<VDS_IP>:3128
-     LOCAL_VPN_BYPASS_ENABLED=true
-     OUTBOUND_PROXY_UNIX_SOCKET=/var/www/html/storage/logs/vpn-bypass.sock
-     ```
-   - При запуске `make dev:up` или `make dev:vpn-bypass` скрипт `docker/scripts/dev-vpn-bypass.sh` автоматически настраивает в NetworkManager маршрут `<VDS_IP>/32` и правило приоритета `100` в таблицу `main` мимо `amn0` и `tun_*` (`table 2022`), а также запускает `agelto_dev-vpn-bypass` (`--network host`), чтобы контейнеры `app`/`horizon` обращались к прокси через Unix-сокет без перехвата трафика локальным VPN.
-   - На продакшене (`LOCAL_VPN_BYPASS_ENABLED=false`, `OUTBOUND_PROXY_UNIX_SOCKET=` пусто) этот локальный мост не используется, и всё работает штатно.
-2. **Доверие TLS Минцифры РФ**:
-   - Контейнер содержит бандл `docker/php/certs/russian-trusted-ca.pem` (`SourceTlsTrust`, настройка `outbound.http.tls_bundles.eis`); отключение проверки сертификата (`verify => false`) в коде запрещено.
-3. **Защита от случайного списания средств за AI локально**:
+1. **Доверие TLS Минцифры РФ**:
+   - Версионированный бандл находится в `docker/php/certs/russian-trusted-ca.pem` и попадает в образ при сборке автоматически (при обычном деплое ничего отдельно скачивать не нужно). Единый манифест URL и SHA-256 отпечатков — `config/platforms/eis-ca.json`. `SourceTlsTrust` выбирает бандл по точному хосту из карты `outbound.http.tls_bundles`; прямой и проксированный транспорт используют одну политику проверки сервера ЕИС.
+   - При ротации сертификатов (или для проверки/пересборки бандла) сверьте новые сертификаты у издателя, обновите URL и отпечатки в `config/platforms/eis-ca.json` и выполните `python3 scripts/prepare-eis-trust.py`. Скрипт использует уже проверенные сертификаты из текущего бандла и скачивает недостающие; для офлайн-пересборки передайте `--source /path/to/official-files` с файлами под именами из манифеста. Перед атомарной заменой проверяются SHA-256 DER и срок окончания. После обновления закоммитьте `config/platforms/eis-ca.json` и `docker/php/certs/russian-trusted-ca.pem` и пересоберите образ. [Сертификаты Госуслуг](https://www.gosuslugi.ru/crt)
+   - В контейнере воркера выполните `php artisan process:platform-readiness eis --local`. Проверка читает файл, сверяет точный набор CA и проверяет оба конца срока действия. При ошибке общий планировщик отклоняет создание нового запуска до записи работ. Повтор команды с тем же UUID сохраняет результат уже созданного запуска.
+   - Для прямой сетевой диагностики один раз установите выделенный профиль через `PLATFORM_HEALTH_CODE=eis PLATFORM_HEALTH_SEED_OPERATOR=<id> php artisan db:seed --class=PlatformDirectHealthSeeder`. Нужны действующий оператор каталога и активная Proxyma. Профиль и разрешение прямой отправки привязываются к слоту `direct_health` площадки. Затем выполните `php artisan process:platform-readiness eis`. Код 0 требует валидных сертификатов и ожидаемой разметки контрольной страницы. Код 1 означает отказ. При получении страницы проверки доступа в отчёте видны HTTP-статус, размер и ID попытки. Активная проба выполняет максимум одну отправку.
+   - Для другой площадки задайте собственный блок `platforms.<код>.readiness`: карту хостов и SHA-256 сертификатов, код диагностического endpoint, имя прямого профиля, CSS-селектор ожидаемой страницы и при необходимости селектор страницы проверки доступа. Для площадки с системным хранилищем доверия карта дополнительных сертификатов пуста.
+2. **Защита от случайного списания средств за AI локально**:
    - Старые переменные `.env` (`AI_SCREENING_ENABLED`, `AI_EXTRACTION_ENABLED`, `CRAWLER_DOWNSTREAM_ENABLED`) не управляют стадиями Process Core.
    - Локально **не запускайте** `php artisan process:sync-analysis` и дополнительно держите на паузе контрольные скоупы `documents:platform:eis` (или `documents:stage:screening` и `documents:stage:extraction` через [`process-controls.md`](process-controls.md)).
-4. **Проверка привязки прокси-маршрута и потолка цены**:
+3. **Проверка привязки прокси-маршрута и потолка цены**:
    - `EisCrawlerProxySeeder` создаёт прокси-маршрут и привязывает его к профилям `eis.audit` и `default` (обеспечивая маршрутизацию через VDS для `listing`, `detail`, `status_refresh` и `download`).
    - Во всех боевых профилях `EisCrawlerProfileSeeder` и `EisAuditSeeder` задана нижняя граница `'priceFrom' => 100_000` (от 100 тыс. руб.) и `'priceTo' => null` (без верхнего потолка цены). При `priceTo = null` (`EisListingCursor::UNBOUNDED_HIGH_CENTS`) `EisListingSource` не отправляет `priceToGeneral` в ЕИС и не ограничивает НМЦК сверху (включая правую ветку `[mid, ∞)` при ценовом делении `split()`).
 
@@ -122,11 +121,23 @@ docker compose up -d horizon process-relay process-reconciler process-feeder pro
    ```bash
    docker compose exec app php artisan process:status --platform=eis
    ```
-   Каждый закрытый день в `prc_crawl_blocks` должен перейти в `status = 'complete'` с заполненным `terminal_proof` (`pass_1_digest === pass_2_digest`).
+   Проверяйте закрытие выдачи по `discovery` конкретного run. Для завершённого устойчивого раздела итоговая квитанция содержит `terminal_proof->>'outcome' = 'complete'`. При `listing_coverage_debt` эта выборка покажет до 20 интервалов текущего обхода, где ещё нет квитанции, полнота ограничена или день оставался открытым. Подставьте UUID из `process:run` в параметр `:run_uuid`.
+
+   ```sql
+   SELECT b.partition_payload->>'windowStart' AS date_from,
+          b.partition_payload->>'windowEnd' AS date_to,
+          b.terminal_proof->>'outcome' AS outcome, b.limitation_reason_code, count(*) AS blocks
+   FROM prc_crawl_blocks b
+   JOIN prc_crawl_runs c ON c.id = b.crawl_run_id
+   WHERE c.process_run_id = :run_uuid
+     AND (b.terminal_proof IS NULL OR b.terminal_proof->>'outcome' IN ('incomplete', 'observed'))
+   GROUP BY 1, 2, 3, 4
+   ORDER BY 1, 2, 3, 4 LIMIT 20;
+   ```
 4. **Сверка через Playwright**:
    - Откройте `zakupki.gov.ru` через Playwright (с тем же прокси `PLAYWRIGHT_MCP_PROXY_SERVER`) и выставите идентичные фильтры профиля (`fz44`, вся Россия без фильтра по регионам, ОКПД2 `41, 42, 43` (`okpd2Ids=8873919,8873920,8873921&okpd2IdsWithNested=on`), этап `PC` (`pc=on`), цена от `100 000 ₽` без верхнего потолка, диапазон дат размещения).
    - *Примечание по UI ЕИС*: в веб-интерфейсе ЕИС чекбокс `#okpd2IdsWithNested` («Искать с учетом вложенных») по умолчанию снят для ОКПД2 — перед открытием дерева в браузере его нужно отметить вручную, тогда как в коде `EisListingFilter::query()` параметр `okpd2IdsWithNested=on` передаётся всегда автоматически.
-   - Сравните итоговое число результатов на сайте ЕИС с `SELECT count(*) FROM prc_procurements;` в базе.
+   - Сравните итоговое число результатов на сайте ЕИС с числом уникальных закупок, найденных в тех же границах. Для связанных карточек используйте `SELECT count(DISTINCT w.procurement_id) FROM prc_process_run_work rw JOIN prc_process_work w ON w.id = rw.work_id WHERE rw.run_id = :run_uuid AND w.stage = 'detail'`.
    - Убедитесь, что в `prc_operation_intents` для всех найденных закупок созданы интенты `stage = 'detail'`, ожидающие снятия паузы.
 
 ### Итерация 2. Парсинг карточек (`detail`) без скачивания и AI
@@ -225,7 +236,7 @@ docker compose up -d horizon process-relay process-reconciler process-feeder pro
 - Логи пайплайна разделены по доменным каналам в `storage/logs/`:
   - `network-YYYY-MM-DD.log` и `system-warnings-YYYY-MM-DD.log`: транспортные сбои (`network.transport_failure`) и срабатывания сетевых предохранителей (`network.circuit_opened` по `prc_route_health`, `prc_target_health`, `prc_route_target_health`).
   - `platforms-YYYY-MM-DD.log` и `system-warnings-YYYY-MM-DD.log`: предупреждения парсера карточек ЕИС (`EisDetailSource`) с точным указанием `reg_number`, вкладки (`tab`), класса исключения, файла и строки при `schema_mismatch` или `Completeness::Partial`.
-  - `process-YYYY-MM-DD.log` и `system-errors-YYYY-MM-DD.log`: непредвиденные исключения в обработчиках (`work.handler_fault` из `WorkRunner`) и открытие инцидентов (`process.incident_opened` в `prc_incidents`).
-- Если `process:status --platform=eis` показывает задачи в статусе `blocked` или открытые инциденты в `prc_incidents`, используйте `php artisan process:diagnose <work_or_run_uuid>` и проверьте `storage/logs/system-errors-*.log` / `storage/logs/system-warnings-*.log`.
+  - `process-YYYY-MM-DD.log` и `system-errors-YYYY-MM-DD.log`: непредвиденные исключения в обработчиках (`work.handler_fault` из `WorkRunner`) и открытие инцидентов (`process.incident_opened` в `prc_process_incidents`).
+- Если `process:status --platform=eis` показывает задачи в статусе `blocked` или открытые инциденты в `prc_process_incidents`, используйте `php artisan process:run-status <run_uuid> --details` и проверьте `storage/logs/system-errors-*.log` / `storage/logs/system-warnings-*.log`.
 - При деградации маршрута (`prc_route_health` / `prc_route_target_health` в состоянии `open`) проверьте доступность VDS-прокси и таблицу маршрутизации хоста (`ip route get <VDS_IP>`).
 - Подробное устройство классов и таблиц пайплайна описано в [`../crawling-pipeline.md`](../crawling-pipeline.md) и [`../process-core.md`](../process-core.md).

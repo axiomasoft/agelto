@@ -22,6 +22,7 @@ use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
 use App\Filament\Resources\Procurement\Ai\Providers\ProviderResource;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\CrawlerResource;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Health\PlatformChecks\PlatformCheckResource;
 use App\Filament\Resources\Procurement\OperationLogs\OperationLogResource;
@@ -123,10 +124,8 @@ test('навигация и все страницы админки рендер�
     expect($groups)->toBe([
         'Закупки',
         'Площадки',
-        'Сбор данных',
-        'Качество анализа',
-        'Настройка AI',
-        'Доступ и безопасность',
+        'Сбор и обработка',
+        'Настройка ИИ',
         'Система',
     ]);
 
@@ -137,6 +136,7 @@ test('навигация и все страницы админки рендер�
 
     $expectedResources = [
         ProcurementResource::class => 'Закупки',
+        DocumentResource::class => 'Закупки',
         EstimateResource::class => 'Закупки',
         AnalysisResource::class => 'Закупки',
         PlatformResource::class => 'Площадки',
@@ -144,18 +144,18 @@ test('навигация и все страницы админки рендер�
         StatusMappingResource::class => 'Площадки',
         PlatformCheckResource::class => 'Площадки',
         ParsingRuleSetResource::class => 'Площадки',
-        CrawlerResource::class => 'Сбор данных',
-        FixtureResource::class => 'Качество анализа',
-        DatasetExampleResource::class => 'Качество анализа',
-        ProviderResource::class => 'Настройка AI',
-        LlmRouteResource::class => 'Настройка AI',
-        PromptResource::class => 'Настройка AI',
-        PromptSuggestionResource::class => 'Настройка AI',
-        OperationLogResource::class => 'Система',
-        ControlScopeResource::class => 'Система',
-        IncidentResource::class => 'Система',
-        ProcessRunResource::class => 'Система',
-        WorkItemResource::class => 'Система',
+        CrawlerResource::class => 'Сбор и обработка',
+        FixtureResource::class => 'Закупки',
+        DatasetExampleResource::class => 'Закупки',
+        ProviderResource::class => 'Настройка ИИ',
+        LlmRouteResource::class => 'Настройка ИИ',
+        PromptResource::class => 'Настройка ИИ',
+        PromptSuggestionResource::class => 'Настройка ИИ',
+        OperationLogResource::class => 'Сбор и обработка',
+        ControlScopeResource::class => 'Сбор и обработка',
+        IncidentResource::class => 'Сбор и обработка',
+        ProcessRunResource::class => 'Сбор и обработка',
+        WorkItemResource::class => 'Сбор и обработка',
     ];
 
     foreach ($expectedResources as $resourceClass => $expectedGroup) {
@@ -164,7 +164,7 @@ test('навигация и все страницы админки рендер�
     $proxymaPages = [Endpoints::class, Routes::class, RouteProfiles::class, BindingsPage::class,
         PolicyInspector::class, BudgetsPage::class, HealthPage::class, AttemptsPage::class, AuditPage::class];
     foreach ($proxymaPages as $pageClass) {
-        expect($pageClass::getNavigationGroup())->toBe('Proxyma');
+        expect($panel->getPages())->not->toContain($pageClass);
     }
 
     // Verify guest is redirected to login on protected admin routes.
@@ -184,15 +184,15 @@ test('навигация и все страницы админки рендер�
     actingAs($analyst)->get(ProcessRunResource::getUrl())->assertOk();
     actingAs($analyst)->get(ControlScopeResource::getUrl())->assertForbidden();
     actingAs($analyst)->get(WorkItemResource::getUrl())->assertForbidden();
-    actingAs($analyst)->get('/admin/azguard-roles')->assertForbidden();
+    actingAs($analyst)->get('/admin/azguard-roles')->assertNotFound();
 
     actingAs($operator)->get('/admin')->assertOk();
     actingAs($operator)->get(ControlScopeResource::getUrl())->assertOk();
     actingAs($operator)->get(WorkItemResource::getUrl())->assertOk();
-    actingAs($operator)->get('/admin/azguard-roles')->assertForbidden();
+    actingAs($operator)->get('/admin/azguard-roles')->assertNotFound();
 
     actingAs($admin)->get('/admin')->assertOk();
-    actingAs($admin)->get('/admin/azguard-roles')->assertOk();
+    actingAs($admin)->get('/admin/azguard-roles')->assertNotFound();
 
     expect(Schema::hasTable('prc_source_incidents'))->toBeFalse();
 
@@ -215,10 +215,7 @@ test('навигация и все страницы админки рендер�
     foreach (array_keys($expectedResources) as $resourceClass) {
         $this->get($resourceClass::getUrl('index'))->assertOk();
     }
-    foreach ($proxymaPages as $pageClass) {
-        expect($pageClass::canAccess())->toBeTrue($pageClass);
-        $this->get($pageClass::getUrl())->assertOk();
-    }
+    $this->get('/admin/proxyma-routes')->assertNotFound();
 
     foreach ([
         Dashboard::getUrl(),

@@ -28,10 +28,22 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Visible route diagnostics use the configured proxy, strict TLS and a pinned MCP.
+route_check=false
+if [[ ${1:-} == --route-check ]]; then
+  route_check=true
+  shift
+fi
+
 # Значение из .env, со снятием возможных обрамляющих кавычек.
 RAW="$(grep -E '^PLAYWRIGHT_MCP_PROXY_SERVER=' "$ROOT/.env" 2>/dev/null | head -n1 | cut -d= -f2- || true)"
 RAW="${RAW%\"}"; RAW="${RAW#\"}"
 RAW="${RAW%\'}"; RAW="${RAW#\'}"
+
+if [[ $route_check == true && -z $RAW ]]; then
+  echo 'Маршрут проекта не настроен: показ через прокси невозможен.' >&2
+  exit 1
+fi
 
 CONFIG="$(mktemp "${TMPDIR:-/tmp}/playwright-mcp-XXXXXX")"
 chmod 600 "$CONFIG"
@@ -39,9 +51,10 @@ trap 'rm -f "$CONFIG"' EXIT
 
 # Раскладываем URL на server/username/password и пишем JSON-конфиг.
 # Прокси может быть не задан — тогда в конфиге остаётся только contextOptions.
-PWMCP_PROXY="$RAW" PWMCP_CONFIG="$CONFIG" node -e '
+PWMCP_PROXY="$RAW" PWMCP_CONFIG="$CONFIG" PWMCP_ROUTE_CHECK="$route_check" node -e '
   const fs = require("fs");
   const raw = process.env.PWMCP_PROXY;
+  const routeCheck = process.env.PWMCP_ROUTE_CHECK === "true";
   const launchOptions = {};
   if (raw) {
     let proxy;
@@ -51,7 +64,15 @@ PWMCP_PROXY="$RAW" PWMCP_CONFIG="$CONFIG" node -e '
       if (u.username) proxy.username = decodeURIComponent(u.username);
       if (u.password) proxy.password = decodeURIComponent(u.password);
     } catch {
+      if (routeCheck) {
+        console.error("Для проверки маршрута нужен корректный URL прокси проекта.");
+        process.exit(1);
+      }
       proxy = { server: raw };
+    }
+    if (routeCheck && /^socks5:/i.test(proxy.server) && (proxy.username || proxy.password)) {
+      console.error("Playwright с Яндекс Браузером не поддерживает авторизацию SOCKS5. Запрос не отправлен.");
+      process.exit(1);
     }
     launchOptions.proxy = proxy;
   }
@@ -60,10 +81,14 @@ PWMCP_PROXY="$RAW" PWMCP_CONFIG="$CONFIG" node -e '
       launchOptions,
       // Цепочка Минцифры у госплощадок — см. шапку файла. Послабление ограничено
       // этим launcher-ом разведки и не относится к боевому клиенту.
-      contextOptions: { ignoreHTTPSErrors: true },
+      contextOptions: { ignoreHTTPSErrors: !routeCheck },
     },
   }));
 '
 
 # Без exec — чтобы trap почистил временный конфиг после остановки сервера.
-npx -y @playwright/mcp@latest --config "$CONFIG" "$@"
+if [[ $route_check == true ]]; then
+  npx -y @playwright/mcp@0.0.82 --config "$CONFIG" --isolated --executable-path /usr/bin/yandex-browser "$@"
+else
+  npx -y @playwright/mcp@latest --config "$CONFIG" "$@"
+fi

@@ -21,16 +21,22 @@ use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Illuminate\Support\Facades\Storage;
+use League\Flysystem\FilesystemException;
 
 /** Independent prepared backlog. No acquisition/source-health predicate, admission or provider call. */
 final readonly class AnalysisFeeder implements ReconcileCategory
@@ -39,6 +45,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         private AnalysisTargetSelector $selector,
         private AnalysisRecipeFactory $recipes,
         private AnalysisRepository $analyses,
+        private DocumentWorkRepository $documents,
         private IntentRepository $intents,
         private WorkStoreRepository $works,
         private RunStoreRepository $runs,
@@ -56,7 +63,26 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         foreach ($this->analyses->preparedBacklog() as $candidate) {
             try {
                 $context = $this->selector->selectForDocument($candidate);
-            } catch (OperationDenied) {
+                $hasFile = Storage::disk($candidate->fileDisk)->fileExists($candidate->fileKey);
+            } catch (FilesystemException $failure) {
+                ProcessLog::dependencyUnavailable('storage', $failure);
+
+                continue;
+            } catch (OperationDenied $denied) {
+                ProcessLog::deliveryWarning('analysis_feeder_skipped', [
+                    'document_version_id' => $candidate->documentVersionId,
+                    'reason' => $denied->getMessage(),
+                ]);
+
+                continue;
+            }
+            if (! $hasFile) {
+                $this->transactions->run(fn (): bool => $this->documents->ensureAnalysisDownloadLocked(
+                    $candidate->documentId,
+                    ProcessUuid::derived('analysis-download-recovery:'.$candidate->documentVersionId),
+                    $candidate->documentHeadGeneration,
+                ));
+
                 continue;
             }
             $run = $this->planRun(candidate: $candidate, context: $context);
@@ -66,7 +92,18 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         return $created;
     }
 
-    private function planRun(PreparedAnalysisCandidate $candidate, PinnedLlmContext $context): AnalysisRunSnapshot
+    public function launchPrepared(int $versionId, PinnedLlmContext $context, int $actorId, ProcessUuid $requestId): void
+    {
+        $candidate = $this->analyses->preparedCandidate($versionId)
+            ?? throw new \InvalidArgumentException('Текущая версия ещё не подготовлена или анализ уже запланирован.');
+
+        $run = $this->planRun(candidate: $candidate, context: $context, reason: 'manual_document_analysis');
+        if ($this->activate(candidate: $candidate, run: $run, actorId: $actorId, requestId: $requestId) === 0) {
+            throw new \InvalidArgumentException('Версия документа изменилась или анализ уже запланирован.');
+        }
+    }
+
+    private function planRun(PreparedAnalysisCandidate $candidate, PinnedLlmContext $context, string $reason = 'prepared_backlog'): AnalysisRunSnapshot
     {
         $recipe = $this->recipes->make(
             preparation: $candidate->preparationHash,
@@ -83,11 +120,11 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             generation: 1,
             expectedDocumentHeadGeneration: $candidate->documentHeadGeneration,
             expectedAnalysisGeneration: $candidate->analysisGeneration + 1,
-            requestedReason: 'prepared_backlog',
+            requestedReason: $reason,
         );
     }
 
-    private function activate(PreparedAnalysisCandidate $candidate, AnalysisRunSnapshot $run): int
+    private function activate(PreparedAnalysisCandidate $candidate, AnalysisRunSnapshot $run, ?int $actorId = null, ?ProcessUuid $requestId = null): int
     {
         $input = new ScreeningInput(
             documentVersionId: $run->documentVersionId,
@@ -96,11 +133,11 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         );
         $key = (new WorkIdentity($input))->key();
 
-        return $this->transactions->run(function () use ($candidate, $run, $input, $key): int {
-            if (! $this->analyses->startPreparedRunLocked(documentId: $candidate->documentId, run: $run)) {
+        return $this->transactions->run(function () use ($candidate, $run, $input, $key, $actorId, $requestId): int {
+            if (! $this->analyses->startPreparedRunLocked(documentId: $candidate->documentId, run: $run, manual: $requestId !== null)) {
                 return 0;
             }
-            $this->publishScreeningWork(candidate: $candidate, run: $run, input: $input, key: $key);
+            $this->publishScreeningWork(candidate: $candidate, run: $run, input: $input, key: $key, actorId: $actorId, requestId: $requestId);
 
             return 1;
         });
@@ -112,6 +149,8 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         AnalysisRunSnapshot $run,
         ScreeningInput $input,
         ContentHash $key,
+        ?int $actorId,
+        ?ProcessUuid $requestId,
     ): void {
         $subject = new SubjectKey(kind: SubjectKind::DocumentVersion, id: $run->documentVersionId);
         // Staging intents never acquired a handler or performed a provider effect.
@@ -129,28 +168,33 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             state: IntentState::Active,
         );
 
-        $processRunId = ProcessUuid::derived('analysis-process:'.$key->hex);
-        $this->runs->storeRun(
-            id: $processRunId,
-            kind: RunKind::Profile,
-            triggerKey: 'analysis:'.$key->hex,
-            profileId: null,
-            configuration: new VersionedPayload(
-                json: CanonicalJson::encode(['pipeline' => 'analysis', 'recipe_hash' => $run->recipe->hash->hex]),
-                schemaVersion: 1,
-            ),
-            requestedBy: null,
-            eventId: ProcessUuid::derived('analysis-run-event:'.$key->hex),
-            projectionMessageId: ProcessUuid::derived('analysis-run-project:'.$key->hex),
-        );
+        $processRunId = $requestId ?? ProcessUuid::derived('analysis-process:'.$key->hex);
+        if ($requestId === null) {
+            $this->runs->storeRun(
+                id: $processRunId,
+                kind: $actorId === null ? RunKind::Profile : RunKind::Manual,
+                triggerKey: 'analysis:'.$key->hex,
+                profileId: null,
+                configuration: new VersionedPayload(
+                    json: CanonicalJson::encode(['pipeline' => 'analysis', 'recipe_hash' => $run->recipe->hash->hex]),
+                    schemaVersion: 1,
+                ),
+                requestedBy: $actorId,
+                eventId: ProcessUuid::derived('analysis-run-event:'.$key->hex),
+                projectionMessageId: ProcessUuid::derived('analysis-run-project:'.$key->hex),
+            );
+        }
 
+        $platformCode = $candidate->platformId === null
+            ? null
+            : (LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$candidate->platformId])?->string('code') ?? (string) $candidate->platformId);
         $workId = new WorkId(ProcessUuid::derived('analysis-work:'.$key->hex));
         $this->works->storeWork(new StoreWorkData(
             id: $workId,
             input: $input,
             inputRevision: $run->expectedAnalysisGeneration,
             intentId: $intentId,
-            cohortKey: $candidate->procurementId === null ? 'manual' : 'platform:'.$candidate->platformId,
+            cohortKey: $candidate->procurementId === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode,
             platformId: $candidate->platformId,
             originRunId: $processRunId,
             priority: 100,
@@ -167,6 +211,8 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             runId: $processRunId,
             eventId: ProcessUuid::derived('analysis-close:'.$key->hex),
             projectionMessageId: ProcessUuid::derived('analysis-close-project:'.$key->hex),
+            actor: $actorId === null ? ActorKind::System : ActorKind::Operator,
+            actorId: $actorId,
         );
     }
 }

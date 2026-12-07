@@ -87,6 +87,11 @@ final readonly class PartiesParser
         $crawler = new Crawler($html);
         $table = $this->firstMatching($crawler, $rules->parties?->customerSectionSelectors, 'section.organizations-block table.parties-table');
 
+        // The lot layout contains its own tables for goods and purchasing requirements.
+        if ($table->matches('.lots-block')) {
+            return $this->parseReal($crawler);
+        }
+
         if ($table->count() > 0 && ($table->nodeName() === 'table' || $table->filter('tbody tr')->count() > 0)) {
             $rows = $table->filter('tbody tr');
             $parties = array_values(array_filter($rows->each(fn (Crawler $row): ?PartyData => $this->parseRow($row))));

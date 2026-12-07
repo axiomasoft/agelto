@@ -24,11 +24,11 @@ final class OperationLogResource extends Resource
 
     protected static ?string $model = Transition::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Система';
+    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
 
-    protected static ?int $navigationSort = 10;
+    protected static ?int $navigationSort = 60;
 
-    protected static ?string $navigationLabel = 'Журнал процессов';
+    protected static ?string $navigationLabel = 'Журнал обработки';
 
     protected static ?string $modelLabel = 'запись журнала процессов';
 

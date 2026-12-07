@@ -67,5 +67,5 @@ test('страница объясняет расхождение манифес�
 
     Livewire::test(ViewFixtureGold::class, ['record' => $fixture->getKey()])
         ->assertSuccessful()
-        ->assertSee('Манифест обещает gold-файл');
+        ->assertSee('Файл с проверенным ответом указан в наборе тестов');
 });

@@ -11,10 +11,21 @@ use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Auth\Access\Response;
+use Illuminate\Contracts\Support\Htmlable;
 
 final class ListExecutionTargets extends ListRecords
 {
     protected static string $resource = ExecutionTargetResource::class;
+
+    public function getTitle(): string|Htmlable
+    {
+        return ExecutionTargetResource::getNavigationLabel();
+    }
+
+    public function getSubheading(): string
+    {
+        return 'Модели из AgentHub, которые можно разрешить для новых запусков.';
+    }
 
     protected function getHeaderActions(): array
     {

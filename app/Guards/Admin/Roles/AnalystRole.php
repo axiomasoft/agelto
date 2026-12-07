@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Guards\Admin\Roles;
 
 use App\Guards\Admin\Permissions\AnalysisPermission;
+use App\Guards\Admin\Permissions\DocumentPermission;
 use App\Guards\Admin\Permissions\EstimatePermission;
 use App\Guards\Admin\Permissions\FixturePermission;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
@@ -46,6 +47,8 @@ final class AnalystRole extends BaseRole
         return [
             ProcurementPermission::ViewAny,
             ProcurementPermission::View,
+            DocumentPermission::ViewAny,
+            DocumentPermission::View,
             ProcessRunPermission::ViewAny,
             ProcessRunPermission::View,
             AnalysisPermission::ViewAny,

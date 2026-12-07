@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Procurement\Procurements;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Filament\Resources\Procurement\Procurements\Pages\ListProcurements;
 use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
+use App\Filament\Resources\Procurement\Procurements\Related\DocumentsRelationManager;
 use App\Filament\Resources\Procurement\Procurements\RelationManagers\EventsRelationManager;
 use App\Filament\Resources\Procurement\Procurements\RelationManagers\RevisionsRelationManager;
 use App\Filament\Resources\Procurement\Procurements\Schemas\ProcurementInfolist;
@@ -24,8 +25,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Реестр закупок — read-only (index + view). Продукт пайплайна: оператор
- * ревизует, не редактирует. Карточка с таб-ами (события/редакции/позиции/
- * протоколы/результаты) — фаза 2.
+ * просматривает сведения, документы и историю.
  */
 class ProcurementResource extends Resource
 {
@@ -41,7 +41,9 @@ class ProcurementResource extends Resource
 
     protected static ?int $navigationSort = 10;
 
-    protected static ?string $navigationLabel = 'Закупки';
+    protected static ?string $navigationLabel = 'Реестр закупок';
+
+    protected static ?string $recordTitleAttribute = 'title';
 
     protected static ?string $modelLabel = 'закупка';
 
@@ -88,7 +90,7 @@ class ProcurementResource extends Resource
             ->addSelect(['prc_procurements.*', 'detail_work.*', 'published_snapshot.detail_fetched_at'])
             ->leftJoinLateral(query: $latestDetailWork, as: 'detail_work')
             ->leftJoinLateral(query: $latestPublishedSnapshot, as: 'published_snapshot')
-            ->withCasts(['detail_fetched_at' => 'datetime']);
+            ->withCasts(['detail_fetched_at' => 'datetime', 'detail_work_due_at' => 'datetime']);
 
         return $query;
     }
@@ -105,6 +107,7 @@ class ProcurementResource extends Resource
     public static function getRelations(): array
     {
         return [
+            DocumentsRelationManager::class,
             EventsRelationManager::class,
             RevisionsRelationManager::class,
         ];

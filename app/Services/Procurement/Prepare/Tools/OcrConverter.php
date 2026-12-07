@@ -72,7 +72,14 @@ final readonly class OcrConverter
                 }
                 $this->tools->copyOutput(source: $pdf, target: $outputPdfPath);
             });
-        } catch (ToolFailed|ToolUnavailable $exception) {
+        } catch (ToolUnavailable $exception) {
+            throw $exception;
+        } catch (ToolFailed $exception) {
+            if ($exception->reason === 'page_timeout'
+                && $deadlineAt !== null && $deadlineAt - microtime(true) - $this->persistenceReserveSeconds() < 1) {
+                throw OperationBudgetExceeded::forOperation(operation: 'OCR', availableSeconds: 0, requiredSeconds: 1);
+            }
+
             throw new RuntimeException('OCR провалился: '.$exception->getMessage(), previous: $exception);
         }
     }
@@ -179,7 +186,9 @@ final readonly class OcrConverter
                     inputPath: $source,
                 ),
             );
-        } catch (ToolFailed|ToolUnavailable) {
+        } catch (ToolUnavailable $exception) {
+            throw $exception;
+        } catch (ToolFailed) {
             return null;
         }
     }

@@ -23,6 +23,7 @@ use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Health\PlatformCertificateCheck;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Cron\CronExpression;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +33,8 @@ final readonly class AcquisitionScheduler
 {
     public function __construct(private ProcessTransaction $transactions, private RunStoreRepository $runs,
         private CrawlStoreRepository $crawl, private ListingStoreRepository $listing,
-        private WorkStoreRepository $works, private TransitionRepository $transitions) {}
+        private WorkStoreRepository $works, private TransitionRepository $transitions,
+        private PlatformCertificateCheck $certificates) {}
 
     public function configure(int $profileId, AcquisitionKind $kind, string $cron, string $timezone,
         int $profileVersion): void
@@ -131,8 +133,9 @@ final readonly class AcquisitionScheduler
 
             return new ProcessUuid($existing->string('id'));
         }
-        $profile = LedgerRow::one('SELECT c.registry_id,c.profile_version,c.is_active,r.platform_id,r.code FROM prc_crawlers c
-            JOIN prc_registries r ON r.id=c.registry_id WHERE c.id=? FOR SHARE OF c', [$launch->profileId]);
+        $profile = LedgerRow::one('SELECT c.registry_id,c.profile_version,c.is_active,r.platform_id,r.code,p.code AS platform_code
+            FROM prc_crawlers c JOIN prc_registries r ON r.id=c.registry_id JOIN prc_platforms p ON p.id=r.platform_id
+            WHERE c.id=? FOR SHARE OF c', [$launch->profileId]);
         if ($profile === null || $profile->int('registry_id') !== $launch->registryId
             || $profile->int('platform_id') !== $launch->platformId || $profile->string('code') !== $launch->registry) {
             throw new \InvalidArgumentException('Acquisition profile/registry/platform mismatch.');
@@ -140,6 +143,7 @@ final readonly class AcquisitionScheduler
         if (! $profile->bool('is_active') || $profile->int('profile_version') !== $launch->profileVersion) {
             throw new \InvalidArgumentException('Acquisition profile changed during preparation.');
         }
+        $this->certificates->check($profile->string('platform_code'));
         $this->runs->storeRun($id, $kind, $trigger, $launch->profileId, $launch->configuration, $actor,
             ListingStoreRepository::id('run-event:'.$trigger), ListingStoreRepository::id('run-project:'.$trigger));
         $this->crawl->storeCrawlRun($crawlId, $id, $launch->kind,
@@ -153,7 +157,7 @@ final readonly class AcquisitionScheduler
                 input: $input,
                 inputRevision: 1,
                 intentId: null,
-                cohortKey: 'platform:'.$launch->platformId,
+                cohortKey: 'platform:'.$profile->string('platform_code'),
                 platformId: $launch->platformId,
                 originRunId: $id,
                 priority: 100,

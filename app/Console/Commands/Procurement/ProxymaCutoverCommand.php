@@ -22,30 +22,67 @@ final class ProxymaCutoverCommand extends Command
 
     public function handle(): int
     {
+        // Validate CLI inputs before entering cutover logic so argument typos never trigger false-alarm cutover errors.
+        $action = (string) $this->argument('action');
+        if (! in_array($action, ['inventory', 'run', 'resume', 'rollback'], true)) {
+            $this->error("Unsupported cutover action '{$action}'. Allowed: inventory, run, resume, rollback.");
+
+            return self::INVALID;
+        }
+        $keyFile = (string) $this->option('key-file');
+        if ($keyFile === '' || ! is_file($keyFile) || ! is_readable($keyFile)) {
+            $this->error('--key-file is required and must point to a readable file.');
+
+            return self::INVALID;
+        }
+        $key = @file_get_contents($keyFile);
+        if ($key === false || $key === '') {
+            $this->error('Unable to read non-empty HMAC key from --key-file.');
+
+            return self::INVALID;
+        }
+
+        $generation = false;
+        $wait = 0;
+        $endpointMap = [];
+        if ($action !== 'inventory') {
+            $generation = filter_var($this->option('generation'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $wait = filter_var($this->option('wait-ms'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 60000]]);
+            if ($generation === false) {
+                $this->error('--generation must be an integer >= 1.');
+
+                return self::INVALID;
+            }
+            if ($wait === false) {
+                $this->error('--wait-ms must be an integer between 0 and 60000.');
+
+                return self::INVALID;
+            }
+            if ($action === 'run') {
+                try {
+                    $endpointMap = $this->endpointMap();
+                } catch (\DomainException|\JsonException $exception) {
+                    $this->error('Invalid --map file: '.$exception->getMessage());
+
+                    return self::INVALID;
+                }
+            }
+        }
+
         // Files are read before entering SQL; no credentials or source rows are printed.
         try {
-            $key = file_get_contents((string) $this->option('key-file'));
-            if ($key === false) {
-                throw new \DomainException;
-            }
             $inventory = new Inventory(DB::connection(), $key);
-            if ($this->argument('action') === 'inventory') {
+            if ($action === 'inventory') {
                 $this->line(json_encode($inventory->dryRun(), JSON_THROW_ON_ERROR));
 
                 return self::SUCCESS;
             }
-            $generation = filter_var($this->option('generation'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            $wait = filter_var($this->option('wait-ms'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 60000]]);
-            if ($generation === false || $wait === false) {
-                throw new \DomainException;
-            }
             $cutover = new Cutover(new CutoverJournal($inventory));
             $id = (string) $this->argument('id');
-            $result = match ($this->argument('action')) {
-                'run' => $cutover->run($id, $this->endpointMap(), $generation, $wait),
+            $result = match ($action) {
+                'run' => $cutover->run($id, $endpointMap, $generation, $wait),
                 'resume' => $cutover->resume($id, $generation),
                 'rollback' => $cutover->rollback($id, $generation, $wait),
-                default => throw new \DomainException,
             };
             $this->line($result);
 
@@ -60,7 +97,11 @@ final class ProxymaCutoverCommand extends Command
     /** @return array<int, array{endpoint_id: string, protocol: string}> */
     private function endpointMap(): array
     {
-        $json = file_get_contents((string) $this->option('map'));
+        $mapFile = (string) $this->option('map');
+        if ($mapFile === '' || ! is_file($mapFile) || ! is_readable($mapFile)) {
+            throw new \DomainException('Endpoint mapping file is missing or unreadable.');
+        }
+        $json = @file_get_contents($mapFile);
         if ($json === false) {
             throw new \DomainException('Endpoint mapping file is unreadable.');
         }

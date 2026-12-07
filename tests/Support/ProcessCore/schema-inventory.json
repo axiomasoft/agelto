@@ -1016,6 +1016,13 @@
       "action": "create and alter",
       "owner_item": "AgentHub bridge",
       "reason": "Cache catalog targets, track asynchronous calls and commit immutable attached document results."
+    },
+    {
+      "path": "database/migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php",
+      "sha256": "14bf8d2ef09cf164f2f78c975a70618f915574289f9659550f44cd1c5c74ed8c",
+      "action": "create",
+      "owner_item": "Desktop workstation sync",
+      "reason": "Create desktop workstation registrations, 1:1 Proxyma profile bindings and idempotent capture inbox."
     }
   ],
   "baseline": {
@@ -10893,6 +10900,522 @@
         ],
         "owner": "Procurement",
         "retention": "business"
+      },
+      "prc_desktop_captures": {
+        "owner": "Desktop workstation sync",
+        "retention": "runtime",
+        "definition": "CREATE TABLE public.prc_desktop_captures (\n    id uuid NOT NULL,\n    workstation_id uuid NOT NULL,\n    work_uuid uuid NOT NULL,\n    work_revision bigint NOT NULL,\n    profile_name character varying(48) NOT NULL,\n    route_id uuid,\n    applied_generation character varying(128),\n    schema_name character varying(64) NOT NULL,\n    reg_number character varying(32) NOT NULL,\n    event_kind character varying(32) NOT NULL,\n    payload jsonb NOT NULL,\n    accepted_at timestamp(0) with time zone NOT NULL\n);",
+        "columns": [
+          {
+            "column_default": null,
+            "column_name": "id",
+            "data_type": "uuid",
+            "is_nullable": "NO",
+            "ordinal_position": 1,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "uuid"
+          },
+          {
+            "column_default": null,
+            "column_name": "workstation_id",
+            "data_type": "uuid",
+            "is_nullable": "NO",
+            "ordinal_position": 2,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "uuid"
+          },
+          {
+            "column_default": null,
+            "column_name": "work_uuid",
+            "data_type": "uuid",
+            "is_nullable": "NO",
+            "ordinal_position": 3,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "uuid"
+          },
+          {
+            "column_default": null,
+            "column_name": "work_revision",
+            "data_type": "bigint",
+            "is_nullable": "NO",
+            "ordinal_position": 4,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "int8"
+          },
+          {
+            "column_default": null,
+            "column_name": "profile_name",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 5,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "route_id",
+            "data_type": "uuid",
+            "is_nullable": "YES",
+            "ordinal_position": 6,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "uuid"
+          },
+          {
+            "column_default": null,
+            "column_name": "applied_generation",
+            "data_type": "character varying",
+            "is_nullable": "YES",
+            "ordinal_position": 7,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "schema_name",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 8,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "reg_number",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 9,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "event_kind",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 10,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "payload",
+            "data_type": "jsonb",
+            "is_nullable": "NO",
+            "ordinal_position": 11,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "jsonb"
+          },
+          {
+            "column_default": null,
+            "column_name": "accepted_at",
+            "data_type": "timestamp with time zone",
+            "is_nullable": "NO",
+            "ordinal_position": 12,
+            "table_name": "prc_desktop_captures",
+            "table_schema": "public",
+            "udt_name": "timestamptz"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "prc_desktop_captures_pkey",
+            "schema": "public",
+            "table_name": "prc_desktop_captures",
+            "type": "p"
+          },
+          {
+            "definition": "UNIQUE (work_uuid, work_revision)",
+            "name": "prc_desktop_captures_work_uuid_work_revision_unique",
+            "schema": "public",
+            "table_name": "prc_desktop_captures",
+            "type": "u"
+          },
+          {
+            "definition": "FOREIGN KEY (workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE CASCADE",
+            "name": "prc_desktop_captures_workstation_id_foreign",
+            "schema": "public",
+            "table_name": "prc_desktop_captures",
+            "type": "f"
+          }
+        ],
+        "indexes": [
+          {
+            "indexdef": "CREATE UNIQUE INDEX prc_desktop_captures_pkey ON public.prc_desktop_captures USING btree (id)",
+            "indexname": "prc_desktop_captures_pkey",
+            "schemaname": "public",
+            "tablename": "prc_desktop_captures"
+          },
+          {
+            "indexdef": "CREATE UNIQUE INDEX prc_desktop_captures_work_uuid_work_revision_unique ON public.prc_desktop_captures USING btree (work_uuid, work_revision)",
+            "indexname": "prc_desktop_captures_work_uuid_work_revision_unique",
+            "schemaname": "public",
+            "tablename": "prc_desktop_captures"
+          },
+          {
+            "indexdef": "CREATE INDEX prc_desktop_captures_workstation_id_profile_name_index ON public.prc_desktop_captures USING btree (workstation_id, profile_name)",
+            "indexname": "prc_desktop_captures_workstation_id_profile_name_index",
+            "schemaname": "public",
+            "tablename": "prc_desktop_captures"
+          }
+        ]
+      },
+      "prc_desktop_profile_bindings": {
+        "owner": "Desktop workstation sync",
+        "retention": "runtime",
+        "definition": "CREATE TABLE public.prc_desktop_profile_bindings (\n    id uuid NOT NULL,\n    workstation_id uuid NOT NULL,\n    platform_code character varying(32) DEFAULT 'default'::character varying NOT NULL,\n    profile_name character varying(48) NOT NULL,\n    route_id uuid,\n    metadata jsonb,\n    auto_managed boolean DEFAULT false NOT NULL,\n    binding_revision bigint DEFAULT '1'::bigint NOT NULL,\n    desired_generation character varying(128),\n    applied_generation character varying(128),\n    apply_status character varying(32) DEFAULT 'pending_sync'::character varying NOT NULL,\n    apply_error character varying(255),\n    applied_at timestamp(0) with time zone,\n    last_seen_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone,\n    updated_at timestamp(0) with time zone\n);",
+        "columns": [
+          {
+            "column_default": null,
+            "column_name": "id",
+            "data_type": "uuid",
+            "is_nullable": "NO",
+            "ordinal_position": 1,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "uuid"
+          },
+          {
+            "column_default": null,
+            "column_name": "workstation_id",
+            "data_type": "uuid",
+            "is_nullable": "NO",
+            "ordinal_position": 2,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "uuid"
+          },
+          {
+            "column_default": "'default'::character varying",
+            "column_name": "platform_code",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 3,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "profile_name",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 4,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "route_id",
+            "data_type": "uuid",
+            "is_nullable": "YES",
+            "ordinal_position": 5,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "uuid"
+          },
+          {
+            "column_default": null,
+            "column_name": "metadata",
+            "data_type": "jsonb",
+            "is_nullable": "YES",
+            "ordinal_position": 6,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "jsonb"
+          },
+          {
+            "column_default": "false",
+            "column_name": "auto_managed",
+            "data_type": "boolean",
+            "is_nullable": "NO",
+            "ordinal_position": 7,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "bool"
+          },
+          {
+            "column_default": "'1'::bigint",
+            "column_name": "binding_revision",
+            "data_type": "bigint",
+            "is_nullable": "NO",
+            "ordinal_position": 8,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "int8"
+          },
+          {
+            "column_default": null,
+            "column_name": "desired_generation",
+            "data_type": "character varying",
+            "is_nullable": "YES",
+            "ordinal_position": 9,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "applied_generation",
+            "data_type": "character varying",
+            "is_nullable": "YES",
+            "ordinal_position": 10,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": "'pending_sync'::character varying",
+            "column_name": "apply_status",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 11,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "apply_error",
+            "data_type": "character varying",
+            "is_nullable": "YES",
+            "ordinal_position": 12,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "applied_at",
+            "data_type": "timestamp with time zone",
+            "is_nullable": "YES",
+            "ordinal_position": 13,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "timestamptz"
+          },
+          {
+            "column_default": null,
+            "column_name": "last_seen_at",
+            "data_type": "timestamp with time zone",
+            "is_nullable": "YES",
+            "ordinal_position": 14,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "timestamptz"
+          },
+          {
+            "column_default": null,
+            "column_name": "created_at",
+            "data_type": "timestamp with time zone",
+            "is_nullable": "YES",
+            "ordinal_position": 15,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "timestamptz"
+          },
+          {
+            "column_default": null,
+            "column_name": "updated_at",
+            "data_type": "timestamp with time zone",
+            "is_nullable": "YES",
+            "ordinal_position": 16,
+            "table_name": "prc_desktop_profile_bindings",
+            "table_schema": "public",
+            "udt_name": "timestamptz"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "prc_desktop_profile_bindings_pkey",
+            "schema": "public",
+            "table_name": "prc_desktop_profile_bindings",
+            "type": "p"
+          },
+          {
+            "definition": "FOREIGN KEY (workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE CASCADE",
+            "name": "prc_desktop_profile_bindings_workstation_id_foreign",
+            "schema": "public",
+            "table_name": "prc_desktop_profile_bindings",
+            "type": "f"
+          },
+          {
+            "definition": "UNIQUE (workstation_id, profile_name)",
+            "name": "prc_desktop_profile_bindings_workstation_id_profile_name_unique",
+            "schema": "public",
+            "table_name": "prc_desktop_profile_bindings",
+            "type": "u"
+          }
+        ],
+        "indexes": [
+          {
+            "indexdef": "CREATE UNIQUE INDEX prc_desktop_profile_bindings_pkey ON public.prc_desktop_profile_bindings USING btree (id)",
+            "indexname": "prc_desktop_profile_bindings_pkey",
+            "schemaname": "public",
+            "tablename": "prc_desktop_profile_bindings"
+          },
+          {
+            "indexdef": "CREATE INDEX prc_desktop_profile_bindings_route_id_index ON public.prc_desktop_profile_bindings USING btree (route_id)",
+            "indexname": "prc_desktop_profile_bindings_route_id_index",
+            "schemaname": "public",
+            "tablename": "prc_desktop_profile_bindings"
+          },
+          {
+            "indexdef": "CREATE UNIQUE INDEX prc_desktop_profile_bindings_workstation_id_profile_name_unique ON public.prc_desktop_profile_bindings USING btree (workstation_id, profile_name)",
+            "indexname": "prc_desktop_profile_bindings_workstation_id_profile_name_unique",
+            "schemaname": "public",
+            "tablename": "prc_desktop_profile_bindings"
+          },
+          {
+            "indexdef": "CREATE UNIQUE INDEX prc_desktop_profile_bindings_ws_route_unique ON public.prc_desktop_profile_bindings USING btree (workstation_id, route_id) WHERE (route_id IS NOT NULL)",
+            "indexname": "prc_desktop_profile_bindings_ws_route_unique",
+            "schemaname": "public",
+            "tablename": "prc_desktop_profile_bindings"
+          }
+        ]
+      },
+      "prc_desktop_workstations": {
+        "owner": "Desktop workstation sync",
+        "retention": "runtime",
+        "definition": "CREATE TABLE public.prc_desktop_workstations (\n    id uuid NOT NULL,\n    name character varying(128) NOT NULL,\n    route_profile_key character varying(128),\n    token_hash character varying(64) NOT NULL,\n    enabled boolean DEFAULT true NOT NULL,\n    last_seen_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone,\n    updated_at timestamp(0) with time zone\n);",
+        "columns": [
+          {
+            "column_default": null,
+            "column_name": "id",
+            "data_type": "uuid",
+            "is_nullable": "NO",
+            "ordinal_position": 1,
+            "table_name": "prc_desktop_workstations",
+            "table_schema": "public",
+            "udt_name": "uuid"
+          },
+          {
+            "column_default": null,
+            "column_name": "name",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 2,
+            "table_name": "prc_desktop_workstations",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "route_profile_key",
+            "data_type": "character varying",
+            "is_nullable": "YES",
+            "ordinal_position": 3,
+            "table_name": "prc_desktop_workstations",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": null,
+            "column_name": "token_hash",
+            "data_type": "character varying",
+            "is_nullable": "NO",
+            "ordinal_position": 4,
+            "table_name": "prc_desktop_workstations",
+            "table_schema": "public",
+            "udt_name": "varchar"
+          },
+          {
+            "column_default": "true",
+            "column_name": "enabled",
+            "data_type": "boolean",
+            "is_nullable": "NO",
+            "ordinal_position": 5,
+            "table_name": "prc_desktop_workstations",
+            "table_schema": "public",
+            "udt_name": "bool"
+          },
+          {
+            "column_default": null,
+            "column_name": "last_seen_at",
+            "data_type": "timestamp with time zone",
+            "is_nullable": "YES",
+            "ordinal_position": 6,
+            "table_name": "prc_desktop_workstations",
+            "table_schema": "public",
+            "udt_name": "timestamptz"
+          },
+          {
+            "column_default": null,
+            "column_name": "created_at",
+            "data_type": "timestamp with time zone",
+            "is_nullable": "YES",
+            "ordinal_position": 7,
+            "table_name": "prc_desktop_workstations",
+            "table_schema": "public",
+            "udt_name": "timestamptz"
+          },
+          {
+            "column_default": null,
+            "column_name": "updated_at",
+            "data_type": "timestamp with time zone",
+            "is_nullable": "YES",
+            "ordinal_position": 8,
+            "table_name": "prc_desktop_workstations",
+            "table_schema": "public",
+            "udt_name": "timestamptz"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (name)",
+            "name": "prc_desktop_workstations_name_unique",
+            "schema": "public",
+            "table_name": "prc_desktop_workstations",
+            "type": "u"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "prc_desktop_workstations_pkey",
+            "schema": "public",
+            "table_name": "prc_desktop_workstations",
+            "type": "p"
+          },
+          {
+            "definition": "UNIQUE (token_hash)",
+            "name": "prc_desktop_workstations_token_hash_unique",
+            "schema": "public",
+            "table_name": "prc_desktop_workstations",
+            "type": "u"
+          }
+        ],
+        "indexes": [
+          {
+            "indexdef": "CREATE UNIQUE INDEX prc_desktop_workstations_name_unique ON public.prc_desktop_workstations USING btree (name)",
+            "indexname": "prc_desktop_workstations_name_unique",
+            "schemaname": "public",
+            "tablename": "prc_desktop_workstations"
+          },
+          {
+            "indexdef": "CREATE UNIQUE INDEX prc_desktop_workstations_pkey ON public.prc_desktop_workstations USING btree (id)",
+            "indexname": "prc_desktop_workstations_pkey",
+            "schemaname": "public",
+            "tablename": "prc_desktop_workstations"
+          },
+          {
+            "indexdef": "CREATE UNIQUE INDEX prc_desktop_workstations_token_hash_unique ON public.prc_desktop_workstations USING btree (token_hash)",
+            "indexname": "prc_desktop_workstations_token_hash_unique",
+            "schemaname": "public",
+            "tablename": "prc_desktop_workstations"
+          }
+        ]
       },
       "prc_detail_snapshots": {
         "columns": [
@@ -26549,7 +27072,7 @@
             "type": "c"
           },
           {
-            "definition": "CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text])))",
+            "definition": "CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'profile_health'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text])))",
             "name": "pxm_audit_events_entity_type_check",
             "schema": "public",
             "table_name": "pxm_audit_events",
@@ -26619,7 +27142,7 @@
             "type": "u"
           }
         ],
-        "definition": "CREATE TABLE public.pxm_audit_events (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    actor_type text NOT NULL,\n    actor_id text NOT NULL,\n    reason text NOT NULL,\n    ability text NOT NULL,\n    entity_type text NOT NULL,\n    entity_id uuid NOT NULL,\n    previous_revision bigint NOT NULL,\n    revision bigint NOT NULL,\n    idempotency_key text NOT NULL COLLATE pg_catalog.\"C\",\n    command_hash text NOT NULL,\n    result jsonb NOT NULL,\n    event_kind text DEFAULT 'mutation'::text NOT NULL,\n    CONSTRAINT pxm_audit_events_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 128))),\n    CONSTRAINT pxm_audit_events_actor_type_check CHECK ((actor_type ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text)),\n    CONSTRAINT pxm_audit_events_check CHECK ((((event_kind = 'mutation'::text) AND (revision = (previous_revision + 1))) OR ((event_kind = 'read'::text) AND (revision = previous_revision) AND (revision >= 0)))),\n    CONSTRAINT pxm_audit_events_command_hash_check CHECK ((command_hash ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_audit_events_entity_type_check CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text]))),\n    CONSTRAINT pxm_audit_events_event_kind_check CHECK ((event_kind = ANY (ARRAY['mutation'::text, 'read'::text]))),\n    CONSTRAINT pxm_audit_events_idempotency_key_check CHECK ((idempotency_key ~ '^[!-~]{1,128}$'::text)),\n    CONSTRAINT pxm_audit_events_previous_revision_check CHECK ((previous_revision >= 0)),\n    CONSTRAINT pxm_audit_events_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 512))),\n    CONSTRAINT pxm_audit_events_result_check CHECK ((jsonb_typeof(result) = 'object'::text)),\n    CONSTRAINT pxm_audit_events_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+        "definition": "CREATE TABLE public.pxm_audit_events (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    actor_type text NOT NULL,\n    actor_id text NOT NULL,\n    reason text NOT NULL,\n    ability text NOT NULL,\n    entity_type text NOT NULL,\n    entity_id uuid NOT NULL,\n    previous_revision bigint NOT NULL,\n    revision bigint NOT NULL,\n    idempotency_key text NOT NULL COLLATE pg_catalog.\"C\",\n    command_hash text NOT NULL,\n    result jsonb NOT NULL,\n    event_kind text DEFAULT 'mutation'::text NOT NULL,\n    CONSTRAINT pxm_audit_events_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 128))),\n    CONSTRAINT pxm_audit_events_actor_type_check CHECK ((actor_type ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text)),\n    CONSTRAINT pxm_audit_events_check CHECK ((((event_kind = 'mutation'::text) AND (revision = (previous_revision + 1))) OR ((event_kind = 'read'::text) AND (revision = previous_revision) AND (revision >= 0)))),\n    CONSTRAINT pxm_audit_events_command_hash_check CHECK ((command_hash ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_audit_events_entity_type_check CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'profile_health'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text]))),\n    CONSTRAINT pxm_audit_events_event_kind_check CHECK ((event_kind = ANY (ARRAY['mutation'::text, 'read'::text]))),\n    CONSTRAINT pxm_audit_events_idempotency_key_check CHECK ((idempotency_key ~ '^[!-~]{1,128}$'::text)),\n    CONSTRAINT pxm_audit_events_previous_revision_check CHECK ((previous_revision >= 0)),\n    CONSTRAINT pxm_audit_events_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 512))),\n    CONSTRAINT pxm_audit_events_result_check CHECK ((jsonb_typeof(result) = 'object'::text)),\n    CONSTRAINT pxm_audit_events_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
         "indexes": [
           {
             "indexdef": "CREATE INDEX pxm_audit_entity_idx ON public.pxm_audit_events USING btree (tenant_key, entity_type, entity_id, revision)",

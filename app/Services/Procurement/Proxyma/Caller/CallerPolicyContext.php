@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Proxyma\Caller;
 
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
+use App\Dto\Procurement\Network\Control\OutboundOperationHandle;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -26,6 +27,7 @@ final readonly class CallerPolicyContext
             ?? throw new AdmissionRejected('target_missing');
         [$panel, $slot] = match ($source->string('capability')) {
             'listing' => ['agelto.acquisition', 'listing'],
+            'diagnostic' => ['agelto.acquisition', 'diagnostic'],
             'detail' => ['agelto.acquisition', $plan->trafficClass->value === 'status_refresh' ? 'status_refresh' : 'detail'],
             'download' => ['agelto.document', 'download'],
             'reference_sync' => ['agelto.reference', 'reference'],
@@ -41,6 +43,10 @@ final readonly class CallerPolicyContext
             $leaf = new SubjectRef($tenant, 'provider', $provider);
         }
         $lease = $context->lease();
+        if ($slot === 'diagnostic' && $lease instanceof OutboundOperationHandle
+            && LedgerRow::one("SELECT id FROM prc_outbound_operations WHERE id=? AND caller_code='platform.readiness'", [$lease->id->value]) !== null) {
+            $slot = 'direct_health';
+        }
         $workId = $lease instanceof ExecutionLease ? $lease->workId->value->value
             : LedgerRow::one('SELECT a.work_id FROM prc_outbound_operations o JOIN prc_process_attempts a ON a.id=o.parent_attempt_id WHERE o.id=?', [$lease->id->value])?->string('work_id');
         if ($workId !== null && $platform !== null) {

@@ -6,6 +6,8 @@ namespace App\Console\Commands\Process;
 
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Enums\Procurement\Health\PlatformCheckKind;
+use App\Enums\Procurement\Health\PlatformCheckVerdict;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Platform\Platform;
 use App\Services\Procurement\Acquisition\Diagnostics\AdapterDiagnosticRunner;
 use App\Services\Procurement\Health\PlatformHealthChecker;
@@ -14,6 +16,7 @@ use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Symfony\Component\Console\Attribute\AsCommand;
 
@@ -67,14 +70,31 @@ final class ProcessDiagnoseCommand extends Command
             return $report['ok'] ? self::SUCCESS : self::FAILURE;
         }
 
-        try {
-            $platformOption = $this->argument('platform');
-            if ($platformOption === '') {
-                throw new \InvalidArgumentException('Код площадки должен быть непустой строкой.');
+        $platformOption = (string) $this->argument('platform');
+        if ($platformOption === '') {
+            $this->error('Код площадки должен быть непустой строкой.');
+
+            return self::INVALID;
+        }
+        $kind = $this->option('kind');
+        $checkKind = null;
+        if (is_string($kind) && $kind !== '') {
+            $checkKind = PlatformCheckKind::tryFrom($kind);
+            if ($checkKind === null) {
+                $allowed = implode(', ', array_map(static fn (PlatformCheckKind $k): string => $k->value, PlatformCheckKind::cases()));
+                $this->error("Неизвестный --kind={$kind}. Допустимо: {$allowed}.");
+
+                return self::INVALID;
             }
-            $kind = $this->option('kind');
-            $checkKind = is_string($kind) && $kind !== '' ? PlatformCheckKind::from($kind) : null;
-            $platform = Platform::query()->where('code', $platformOption)->firstOrFail();
+        }
+
+        try {
+            $platform = Platform::query()->where('code', $platformOption)->first();
+            if ($platform === null) {
+                $this->error("Площадка '{$platformOption}' не найдена в prc_platforms.");
+
+                return self::FAILURE;
+            }
             $to = now();
             $windowHours = config('process.diagnostics.window_hours');
             if (! is_int($windowHours) || $windowHours <= 0) {
@@ -87,18 +107,26 @@ final class ProcessDiagnoseCommand extends Command
             return self::FAILURE;
         }
 
+        $hasBroken = false;
         foreach ($results as $result) {
             $line = "{$result->kind->value}: {$result->verdict->value}; {$result->message}";
-            $result->verdict->value === 'ok' ? $this->info($line) : $this->warn($line);
+            if ($result->verdict === PlatformCheckVerdict::Broken) {
+                $hasBroken = true;
+                $this->error($line);
+            } elseif ($result->verdict === PlatformCheckVerdict::Ok) {
+                $this->info($line);
+            } else {
+                $this->warn($line);
+            }
         }
 
-        return self::SUCCESS;
+        return $hasBroken ? self::FAILURE : self::SUCCESS;
     }
 
     private function diagnoseProxyBudgets(string $platformCode): int
     {
         try {
-            app(PlatformRegistry::class)->get(new PlatformCode($platformCode));
+            $definition = app(PlatformRegistry::class)->get(new PlatformCode($platformCode));
         } catch (\Throwable $exception) {
             $this->error('Не удалось загрузить конфигурацию площадки: '.$exception->getMessage());
 
@@ -106,10 +134,87 @@ final class ProcessDiagnoseCommand extends Command
         }
 
         $tables = PackageSchema::tables();
-        $rows = DB::table($tables['budgets'] ?? throw new \LogicException('Proxyma budgets table is not declared.'))->where('tenant_key', 'system')
+        if (! Schema::hasTable($tables['budgets'])) {
+            $this->error('Таблицы Proxyma не инициализированы.');
+
+            return self::FAILURE;
+        }
+
+        $rows = DB::table($tables['budgets'])->where('tenant_key', 'system')
             ->orderBy('scope_key')->limit(100)->get(['scope_key', 'emission_interval_us', 'burst', 'max_inflight', 'cooldown_until']);
         $this->table(['Scope', 'Interval µs', 'Burst', 'Max inflight', 'Cooldown'],
             $rows->map(static fn ($row): array => array_values((array) $row))->all());
+
+        if (Schema::hasTable($tables['route_profiles']) && Schema::hasTable($tables['route_profile_members']) && Schema::hasTable($tables['routes'])) {
+            $profileKeys = array_values(array_unique(array_filter(array_map(
+                static fn (StageCode $stage): ?string => $definition->stageRouteProfileKey($stage),
+                [StageCode::Listing, StageCode::Detail, StageCode::StatusRefresh],
+            ))));
+            if ($profileKeys !== []) {
+                $profileRows = [];
+                foreach ($profileKeys as $key) {
+                    $profileId = DB::table($tables['route_profiles'])
+                        ->where('tenant_key', 'system')
+                        ->where('profile_key', $key)
+                        ->whereNull('retired_at')
+                        ->value('id');
+                    $activeMembers = is_string($profileId)
+                        ? DB::table($tables['route_profile_members'].' as m')
+                            ->join($tables['routes'].' as r', 'r.id', '=', 'm.route_id')
+                            ->where('m.tenant_key', 'system')
+                            ->where('m.profile_id', $profileId)
+                            ->whereNull('r.retired_at')
+                            ->where('r.enabled', true)
+                            ->count()
+                        : 0;
+                    $profileRows[] = [$key, is_string($profileId) ? 'present' : 'missing', $activeMembers];
+                }
+                $this->table(['Stage profile', 'Status', 'Active routes'], $profileRows);
+            }
+        }
+
+        if (Schema::hasTable($tables['route_health'])) {
+            $unhealthy = DB::table($tables['route_health'])
+                ->where('tenant_key', 'system')
+                ->whereIn('state', ['open', 'half_open'])
+                ->orderBy('route_id')
+                ->limit(50)
+                ->get(['route_id', 'state', 'reason_code', 'open_until']);
+            if ($unhealthy->isNotEmpty()) {
+                $this->table(
+                    ['Route ID', 'Health', 'Reason', 'Open until'],
+                    $unhealthy->map(static fn ($row): array => [$row->route_id, $row->state, $row->reason_code ?? '—', $row->open_until ?? '—'])->all(),
+                );
+            }
+        }
+
+        if (Schema::hasTable($tables['attempts'])) {
+            $load = DB::selectOne("
+                SELECT
+                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '5 minutes') AS req_5m,
+                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '5 minutes' AND http_status = 403) AS http_403_5m,
+                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '5 minutes' AND http_status = 429) AS http_429_5m,
+                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '60 minutes') AS req_60m,
+                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '60 minutes' AND http_status = 403) AS http_403_60m,
+                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '60 minutes' AND http_status = 429) AS http_429_60m
+                FROM {$tables['attempts']}
+                WHERE tenant_key = 'system'
+                  AND finished_at >= clock_timestamp() - interval '60 minutes'
+            ");
+            if (is_object($load)) {
+                $toInt = static fn (mixed $v): int => is_numeric($v) ? (int) $v : 0;
+                $this->line(sprintf(
+                    'Traffic load: 5m=%d (403=%d, 429=%d) | 60m=%d (403=%d, 429=%d)',
+                    $toInt($load->req_5m ?? 0),
+                    $toInt($load->http_403_5m ?? 0),
+                    $toInt($load->http_429_5m ?? 0),
+                    $toInt($load->req_60m ?? 0),
+                    $toInt($load->http_403_60m ?? 0),
+                    $toInt($load->http_429_60m ?? 0),
+                ));
+            }
+        }
+
         $this->info('Network authority: Proxyma. Archive: explicit historical request reader.');
 
         return self::SUCCESS;

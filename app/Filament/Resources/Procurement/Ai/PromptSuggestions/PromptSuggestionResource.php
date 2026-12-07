@@ -36,12 +36,12 @@ class PromptSuggestionResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedInboxStack;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка AI';
+    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
 
     // Сразу после PromptResource (30): очередь — про те же промты.
     protected static ?int $navigationSort = 50;
 
-    protected static ?string $navigationLabel = 'Предложения по улучшению';
+    protected static ?string $navigationLabel = 'Правки инструкций';
 
     protected static ?string $modelLabel = 'предложение по улучшению';
 

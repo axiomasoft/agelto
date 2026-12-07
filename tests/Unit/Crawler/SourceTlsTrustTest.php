@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\Health\PlatformCertificateCheck;
 use App\Services\Procurement\SourceTlsTrust;
 use Symfony\Component\Finder\Finder;
 
@@ -27,6 +28,15 @@ test('пустая карта — системный трест для любо�
     $options = (new SourceTlsTrust)->optionsFor('zakupki.gov.ru');
 
     expect($options)->toBe([]);
+});
+
+test('проверка площадки принимает точный набор сертификатов и обнаруживает лишний отпечаток', function (): void {
+    $health = app(PlatformCertificateCheck::class);
+    $pins = config()->array('platforms.eis.readiness.certificates')['zakupki.gov.ru'];
+    expect($health->check('eis'))->toHaveCount(count($pins));
+    config(['platforms.example.readiness.certificates' => ['zakupki.gov.ru' => [$pins[0]]]]);
+    expect(fn () => $health->check('example'))->toThrow(InvalidArgumentException::class, 'fingerprints differ')
+        ->and($health->check('eis'))->toHaveCount(count($pins));
 });
 
 test('в app/ нет verify со значением false ни в одном файле', function (): void {

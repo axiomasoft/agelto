@@ -20,6 +20,7 @@ enum ProcessControlPermission: string
     case ResumeScope = 'process_control.resume_scope';
     case ValidateAdapter = 'process_control.validate_adapter';
     case LaunchRun = 'process_control.launch_run';
+    case ReleaseReviewedListing = 'process_control.release_reviewed_listing';
     case CancelWork = 'process_control.cancel_work';
     case CancelRun = 'process_control.cancel_run';
     case RetryHandlerFault = 'process_control.retry_handler_fault';

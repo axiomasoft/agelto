@@ -13,7 +13,9 @@ use App\Models\Procurement\Document\Document;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
@@ -35,9 +37,12 @@ final class PipelineStatus extends Command
         $this->newLine();
         $this->printAnalysesStatus();
         $this->newLine();
+        $this->printBlockedAndDeferredBreakdown();
+        $this->newLine();
         $this->printUnprocessableBreakdown();
         $this->newLine();
         $this->printBorderlineCount();
+        $this->printRuntimeBlockers();
 
         return self::SUCCESS;
     }
@@ -75,14 +80,16 @@ final class PipelineStatus extends Command
 
     private function printAnalysesStatus(): void
     {
-        $this->line('<fg=yellow>AI work (prc_process_work)</>');
+        $this->line('<fg=yellow>Документы и AI work (prc_process_work)</>');
 
-        $rows = DB::table('prc_process_work')->whereIn('stage', ['screening', 'extraction', 'publication'])
+        $rows = DB::table('prc_process_work')->whereIn('stage', ['download', 'prepare', 'screening', 'extraction', 'publication'])
             ->selectRaw('stage, state, count(*) as total')
             ->groupBy('stage', 'state')
             ->get();
 
         $groups = [
+            'download' => 'Download',
+            'prepare' => 'Prepare',
             AnalysisStep::Screening->value => 'Screening',
             AnalysisStep::Extraction->value => 'Extraction',
             'publication' => 'Publication',
@@ -142,5 +149,58 @@ final class PipelineStatus extends Command
             ->count();
 
         $this->line("Borderline-скринингов (ждут оператора): {$count}");
+    }
+
+    private function printBlockedAndDeferredBreakdown(): void
+    {
+        $rows = DB::table('prc_process_work')
+            ->whereIn('stage', ['download', 'prepare', 'screening', 'extraction', 'publication'])
+            ->whereIn('state', ['blocked', 'deferred'])
+            ->selectRaw("stage, state, COALESCE(reason_code, 'none') as reason_code, count(*) as total")
+            ->groupBy('stage', 'state', 'reason_code')
+            ->orderByDesc('total')
+            ->limit(15)
+            ->get();
+
+        if ($rows->isEmpty()) {
+            return;
+        }
+
+        $this->line('<fg=yellow>Заблокированные и отложенные работы по причине</>');
+        $this->table(
+            ['Стадия', 'Состояние', 'Причина', 'Количество'],
+            $rows->map(static fn (object $row): array => [$row->stage, $row->state, $row->reason_code, $row->total])->all(),
+        );
+    }
+
+    private function printRuntimeBlockers(): void
+    {
+        if (Schema::hasTable('prc_control_scopes')) {
+            $paused = DB::table('prc_control_scopes')
+                ->where('desired_mode', 'paused')
+                ->where(static function (Builder $query): void {
+                    $query->where('scope_key', 'system')
+                        ->orWhere('scope_key', 'documents')
+                        ->orWhere('scope_key', 'like', 'documents:%');
+                })
+                ->orderBy('scope_key')
+                ->pluck('scope_key')
+                ->filter(static fn (mixed $v): bool => is_string($v))
+                ->values()
+                ->all();
+            if ($paused !== []) {
+                $this->warn('Приостановленные scopes: '.implode(', ', $paused));
+            }
+        }
+
+        if (Schema::hasTable('llm_budget_periods')) {
+            $openPeriods = DB::table('llm_budget_periods')
+                ->whereRaw('period_start <= clock_timestamp() AND period_end > clock_timestamp()')
+                ->count();
+            $availablePeriods = DB::table('llm_budget_periods')
+                ->whereRaw('period_start <= clock_timestamp() AND period_end > clock_timestamp() AND (spent + reserved) < cap')
+                ->count();
+            $this->line("Активных LLM-бюджетных периодов: {$openPeriods} (с остатком лимита: {$availablePeriods})");
+        }
     }
 }

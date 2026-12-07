@@ -35,7 +35,7 @@ final class StatusMappingResource extends Resource
 
     protected static ?int $navigationSort = 30;
 
-    protected static ?string $navigationLabel = 'Соответствие статусов';
+    protected static ?string $navigationLabel = 'Статусы площадок';
 
     protected static ?string $modelLabel = 'соответствие статуса';
 

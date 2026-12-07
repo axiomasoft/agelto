@@ -115,7 +115,7 @@ test('подготовленные bytes двух площадок и manual п�
     $representation = DocumentRepresentation::query()->where('range_key', 'complete')->sole();
     $text = "[page:1]\ncontent 1\n[page:2]\ncontent 2\n";
     $coverage = json_decode($representation->coverage_manifest, associative: true, flags: JSON_THROW_ON_ERROR);
-    $cohort = $origin === 'manual' ? 'manual' : 'platform:'.$platform->id;
+    $cohort = $origin === 'manual' ? 'manual' : 'platform:'.$platform->code;
     expect(ExecutionFixtures::work($prepareId)->state)->toBe('succeeded')
         ->and($prepare->cohort_key)->toBe($cohort)
         ->and($representation->document_version_id)->toBe($revision->id)

@@ -48,8 +48,10 @@ final readonly class LibreOfficeConverter
 
                 return $outputPath;
             });
-        } catch (ToolFailed|ToolUnavailable $exception) {
-            if ($exception instanceof ToolFailed && $exception->reason === 'page_timeout'
+        } catch (ToolUnavailable $exception) {
+            throw $exception;
+        } catch (ToolFailed $exception) {
+            if ($exception->reason === 'page_timeout'
                 && $deadlineAt !== null && $deadlineAt - microtime(true) < 1) {
                 throw OperationBudgetExceeded::forOperation(operation: 'LibreOffice', availableSeconds: 0, requiredSeconds: 1);
             }

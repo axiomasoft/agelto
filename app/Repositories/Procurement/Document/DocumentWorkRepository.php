@@ -76,6 +76,23 @@ final readonly class DocumentWorkRepository
         ));
     }
 
+    /** @return list<LedgerRow> */
+    public function preparationStorageWaits(): array
+    {
+        return LedgerRow::all("SELECT w.id, d.id AS document_id, d.head_generation, b.disk, b.object_key
+            FROM prc_process_work w
+            JOIN prc_document_versions v ON v.id=w.document_version_id
+            JOIN prc_documents d ON d.id=v.document_id AND d.current_version_id=v.id
+            JOIN prc_document_blobs b ON b.id=v.blob_id
+            WHERE w.stage='prepare' AND w.state='deferred' AND w.reason_code='storage_unavailable'
+              AND d.removed_at IS NULL AND d.source_document_key IS NOT NULL
+              AND w.input_payload->>'preparation_recipe_hash'=?
+              AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.stage='download'
+                  AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text
+                  AND i.state IN ('active', 'pending'))
+            ORDER BY w.updated_at,w.id LIMIT 50", [$this->prepare->hash->hex]);
+    }
+
     /** Revalidate due/head/policy under the document lock in the caller's transaction. */
     public function allocateRevalidationLocked(int $documentId, ProcessUuid $intentId): ?ProcessUuid
     {
@@ -87,9 +104,48 @@ final readonly class DocumentWorkRepository
                 AND subject_kind='prc_documents' AND subject_id=? AND state IN ('active','pending')", [(string) $documentId]) !== null) {
             return null;
         }
+
+        return $this->scheduleDownloadLocked($head, $documentId, $intentId)
+            ?? throw new \LogicException('Missing initial acquisition policy.');
+    }
+
+    /** Join an existing download or schedule one recovery cycle per request. */
+    public function ensureAnalysisDownloadLocked(int $documentId, ProcessUuid $requestId, int $headGeneration): bool
+    {
+        CallerTransaction::require('Analysis source recovery');
+        $head = LedgerRow::one('SELECT head_generation, acquisition_cycle_seq FROM prc_documents
+            WHERE id=? AND source_document_key IS NOT NULL AND removed_at IS NULL FOR UPDATE', [$documentId]);
+        if ($head === null || $head->int('head_generation') !== $headGeneration) {
+            return false;
+        }
+        if (LedgerRow::one("SELECT id FROM prc_operation_intents WHERE stage='download'
+            AND subject_kind='prc_documents' AND subject_id=? AND state IN ('active','pending')", [(string) $documentId]) !== null) {
+            return true;
+        }
+
+        $intentId = ProcessUuid::derived('analysis-download:'.$requestId->value);
+
+        // A terminal cycle must not be replayed automatically for the same request.
+        return LedgerRow::one('SELECT id FROM prc_operation_intents WHERE id=?', [$intentId->value]) === null
+            && $this->scheduleDownloadLocked($head, $documentId, $intentId) !== null;
+    }
+
+    public function preparationEnded(int $versionId): bool
+    {
+        $latest = LedgerRow::one("SELECT state FROM prc_process_work WHERE stage='prepare' AND document_version_id=?
+            AND input_payload->>'preparation_recipe_hash'=? ORDER BY created_at DESC,id DESC LIMIT 1", [$versionId, $this->prepare->hash->hex]);
+
+        return in_array($latest?->string('state'), ['succeeded', 'failed_item', 'cancelled', 'superseded'], true);
+    }
+
+    private function scheduleDownloadLocked(LedgerRow $head, int $documentId, ProcessUuid $intentId): ?ProcessUuid
+    {
         $prior = LedgerRow::one("SELECT encode(semantic_policy_hash,'hex') AS semantic,encode(access_policy_hash,'hex') AS access
                 FROM prc_operation_intents WHERE stage='download' AND subject_kind='prc_documents' AND subject_id=?
-                ORDER BY cycle_seq DESC LIMIT 1", [(string) $documentId]) ?? throw new \LogicException('Missing initial acquisition policy.');
+                ORDER BY cycle_seq DESC LIMIT 1", [(string) $documentId]);
+        if ($prior === null) {
+            return null;
+        }
         $cycle = $head->int('acquisition_cycle_seq') + 1;
         $this->works->storeIntent(
             id: $intentId,
@@ -158,7 +214,8 @@ final readonly class DocumentWorkRepository
             ? LedgerRow::one('SELECT procurement_id FROM prc_documents WHERE id=?', [$input->documentId])
             : LedgerRow::one('SELECT d.procurement_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=?',
                 [$input instanceof PrepareInput ? $input->documentVersionId : throw new \LogicException('Unsupported producer input.')]);
-        $cohort = $document?->nullableInt('procurement_id') === null ? 'manual' : 'platform:'.$platformId;
+        $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId;
+        $cohort = $document?->nullableInt('procurement_id') === null ? 'manual' : 'platform:'.$platformCode;
         $key = (new WorkIdentity($input))->key()->hex;
         if (LedgerRow::one("SELECT id FROM prc_process_work WHERE work_key=decode(?,'hex')", [$key]) !== null) {
             return false;

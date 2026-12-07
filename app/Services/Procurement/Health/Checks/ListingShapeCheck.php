@@ -35,7 +35,7 @@ final readonly class ListingShapeCheck implements PassiveHealthCheck
                 FROM prc_observations WHERE kind='adapter_validation' AND stale=false
                 AND details->'contract'->>'platform_code'=? AND details->'contract'->>'capability'='listing'
                 AND occurred_at BETWEEN ? AND ? ORDER BY input_hash,occurred_at DESC,observation_id DESC
-            ) observations", [$code, $from->toDateTimeString(), $to->toDateTimeString()])
+            ) observations", [$code, $from->format('Y-m-d H:i:s.uP'), $to->format('Y-m-d H:i:s.uP')])
             ?? throw new \LogicException('Missing diagnostic aggregate.');
         $sample = $row->int('sample');
         $bad = $row->int('bad');

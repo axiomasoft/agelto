@@ -39,6 +39,7 @@ use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Streams\BoundedStreamException;
 use App\Support\Streams\BoundedStreamHasher;
 use Illuminate\Support\Facades\Storage;
@@ -105,8 +106,18 @@ final readonly class PrepareHandler implements StageHandler
             $this->stageSourcePdf($source, $r->workspace, $path, $execution, $setupDeadline);
             try {
                 $count = $this->tools->pageCount($path, $directory, $execution, $setupDeadline);
-            } catch (ToolFailed) {
-                return new StageBlocked($this->clock->monotonicNs() / 1e9 >= $setupDeadline ? BlockedReason::ConverterPolicyIncompatible : BlockedReason::PolicyReview);
+            } catch (ToolFailed $failure) {
+                $reason = $this->clock->monotonicNs() / 1e9 >= $setupDeadline
+                    ? BlockedReason::ConverterPolicyIncompatible
+                    : BlockedReason::PolicyReview;
+                ProcessLog::deliveryWarning('prepare_page_count_failed', [
+                    'stage' => 'prepare',
+                    'document_version_id' => $input->documentVersionId,
+                    'reason' => $reason->value,
+                    'tool_reason' => $failure->reason,
+                ]);
+
+                return new StageBlocked($reason);
             }
             if ($this->clock->monotonicNs() / 1e9 + $this->policy->batchSeconds + $this->policy->persistenceSeconds > $deadline) {
                 return new StageBlocked(BlockedReason::ConverterPolicyIncompatible);
@@ -127,21 +138,51 @@ final readonly class PrepareHandler implements StageHandler
             }
 
             return $this->assembleFinalDocument($source, $progress, $r, $execution, $deadline, $keepOutput);
-        } catch (ToolCleanupUnconfirmed) {
+        } catch (ToolCleanupUnconfirmed $failure) {
+            ProcessLog::deliveryWarning('prepare_blocked', [
+                'stage' => 'prepare',
+                'document_version_id' => $input->documentVersionId,
+                'reason' => BlockedReason::ConverterPolicyIncompatible->value,
+                'exception' => $failure::class,
+            ]);
+
             return new StageBlocked(BlockedReason::ConverterPolicyIncompatible);
-        } catch (PreparationRecipeMismatch) {
+        } catch (PreparationRecipeMismatch $failure) {
+            ProcessLog::deliveryWarning('prepare_blocked', [
+                'stage' => 'prepare',
+                'document_version_id' => $input->documentVersionId,
+                'reason' => BlockedReason::PreparationRecipeMismatch->value,
+                'exception' => $failure::class,
+            ]);
+
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);
-        } catch (ArtifactUnavailable) {
+        } catch (ArtifactUnavailable $failure) {
+            ProcessLog::dependencyUnavailable('storage', $failure);
+
             return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
-        } catch (ToolUnavailable) {
+        } catch (ToolUnavailable $failure) {
+            ProcessLog::dependencyUnavailable('converter', $failure);
+
             return new StageDeferred(DeferralReason::ConverterUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } finally {
             if ($directory !== null) {
-                $this->workspace->finish($r->workspace);
+                try {
+                    $this->workspace->finish($r->workspace);
+                } catch (\Throwable $cleanupFailure) {
+                    ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
+                }
             }
-            $this->gc->cleanup($r->spool);
+            try {
+                $this->gc->cleanup($r->spool);
+            } catch (\Throwable $cleanupFailure) {
+                ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
+            }
             if (! $keepOutput) {
-                $this->gc->cleanup($r->output);
+                try {
+                    $this->gc->cleanup($r->output);
+                } catch (\Throwable $cleanupFailure) {
+                    ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
+                }
             }
         }
     }
@@ -151,6 +192,12 @@ final readonly class PrepareHandler implements StageHandler
         $in = Storage::disk($source->blob->disk)->readStream($source->blob->objectKey);
         $out = fopen($path, 'xb');
         if (! is_resource($in) || ! is_resource($out)) {
+            if (is_resource($in)) {
+                fclose($in);
+            }
+            if (is_resource($out)) {
+                fclose($out);
+            }
             throw new ArtifactUnavailable('Preparation source unreadable.');
         }
         try {
@@ -202,6 +249,7 @@ final readonly class PrepareHandler implements StageHandler
         $batches = $progress->batches;
         $failed = $progress->failed;
         $next = $progress->nextBatchSize;
+        $batchPersisted = false;
         try {
             $batch = $this->tools->batch($path, $directory, $range, $execution, min($deadline - $this->policy->persistenceSeconds, $this->clock->monotonicNs() / 1e9 + $this->policy->batchSeconds));
             if (count($batch->pages) !== $range->length() || $batch->pages[0]->page !== $range->start + 1) {
@@ -210,7 +258,7 @@ final readonly class PrepareHandler implements StageHandler
             $artifact = $this->persist($batch->anchoredText, $r, $execution, $deadline);
             $batches[] = new PreparedBatch($artifact, $batch->pages);
             $next = max(1, min(20, (int) floor(150 / (max(0.001, $batch->seconds) / $range->length()))));
-            $keepOutput = true;
+            $batchPersisted = true;
         } catch (ToolFailed $e) {
             if ($range->length() > 1) {
                 $mid = $range->start + intdiv($range->length(), 2);
@@ -223,6 +271,9 @@ final readonly class PrepareHandler implements StageHandler
         }
         $progress = new PrepareOcrCheckpoint($progress->sourceHash, $progress->recipeHash, $progress->originalPages, $progress->pageLimit, $pending, $batches, $failed, $next);
         $execution->checkpoint($progress);
+        if ($batchPersisted) {
+            $keepOutput = true;
+        }
 
         // Final representation is built on another delivery; the accepted batch is already durable.
         return new StagePartial($progress, new MissingParts(['prepare_manifest']));

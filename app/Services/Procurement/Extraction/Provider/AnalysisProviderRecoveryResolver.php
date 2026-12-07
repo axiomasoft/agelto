@@ -29,6 +29,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryPolicy;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 
 /** Verify evidence outside locks and reconcile the original financial reservation under the process prefix. */
 final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, ProviderRecoveryResolver
@@ -80,8 +81,24 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
             }
         } catch (ReceiptUnavailable $failure) {
             throw new DependencyUnavailable(Dependency::Storage, previous: $failure);
-        } catch (OutboundUnavailable|OperationDenied|\InvalidArgumentException|\JsonException $failure) {
+        } catch (OutboundUnavailable $failure) {
             throw new DependencyUnavailable(Dependency::AgentHub, previous: $failure);
+        } catch (OperationDenied $failure) {
+            if ($failure->getMessage() === 'provider_unavailable') {
+                throw new DependencyUnavailable(Dependency::AgentHub, previous: $failure);
+            }
+            ProcessLog::daemonError('reconcile', 'agenthub_recovery_permanent_denial', $failure, [
+                'work_id' => $workId->value->value,
+                'physical_call_id' => $call->authorization->physicalCallId,
+                'reason' => $failure->getMessage(),
+            ]);
+            $receipt = null;
+        } catch (\InvalidArgumentException|\JsonException $failure) {
+            ProcessLog::daemonError('reconcile', 'agenthub_recovery_invalid_payload', $failure, [
+                'work_id' => $workId->value->value,
+                'physical_call_id' => $call->authorization->physicalCallId,
+            ]);
+            $receipt = null;
         }
         $mode = ProviderRecoveryMode::BlockedUnknown;
         if (! $call->claimed || $call->outcome === 'not_sent') {
@@ -119,6 +136,10 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
                 throw new \LogicException('Provider settlement receipt drift.');
             }
             $this->requests->acceptReceiptLocked($receipt);
+            if ($receipt->assessment->outcome === ReceiptOutcome::BilledError
+                && $this->mapping->active($mapping->workId)?->physicalCallId === $call->authorization->physicalCallId) {
+                $this->mapping->consumeLocked($mapping->workId, $call->authorization->physicalCallId);
+            }
         } elseif ($plan->mode === ProviderRecoveryMode::KnownRetryEligible && ! $call->claimed) {
             $this->requests->interruptLocked($call);
         } elseif ($plan->mode !== ProviderRecoveryMode::ResumeAsyncOperation && $call->outcome !== 'not_sent') {
@@ -136,6 +157,10 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
         $receipt = $this->verified[$call->authorization->physicalCallId] ?? null;
         if ($receipt !== null) {
             $this->requests->acceptReceiptLocked($receipt);
+            if ($receipt->assessment->outcome === ReceiptOutcome::BilledError
+                && $this->mapping->active($mapping->workId)?->physicalCallId === $call->authorization->physicalCallId) {
+                $this->mapping->consumeLocked($mapping->workId, $call->authorization->physicalCallId);
+            }
         } else {
             $this->requests->interruptLocked($call);
         }

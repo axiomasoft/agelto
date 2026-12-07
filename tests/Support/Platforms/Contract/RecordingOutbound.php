@@ -6,6 +6,7 @@ namespace Tests\Support\Platforms\Contract;
 
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
+use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
@@ -19,7 +20,8 @@ final class RecordingOutbound implements PlatformOutbound
     /** @param list<TransportOutcome> $outcomes */
     public function __construct(private array $outcomes = []) {}
 
-    public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context): TransportOutcome
+    public function execute(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
+        HttpRequestPayload $payload = new HttpRequestPayload): TransportOutcome
     {
         $this->plans[] = $plan;
 

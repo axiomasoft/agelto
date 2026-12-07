@@ -48,7 +48,7 @@ final readonly class EisPolicy
     public function __construct(Repository $config)
     {
         $root = $config->get('platforms.eis');
-        $this->keys($root, ['block_size', 'source_timezone', 'endpoints', 'listing_bounds', 'document_access_resolver', 'okpd2', 'documents_allowed_hosts'], 'platforms.eis', ['budgets', 'stage_route_profiles']);
+        $this->keys($root, ['block_size', 'source_timezone', 'endpoints', 'listing_bounds', 'document_access_resolver', 'okpd2', 'documents_allowed_hosts'], 'platforms.eis', ['budgets', 'stage_route_profiles', 'readiness']);
         $reference = $root['okpd2'];
         $this->keys($reference, ['children_endpoint', 'root_external_id', 'root_level', 'max_requests'], 'platforms.eis.okpd2');
         foreach (['children_endpoint', 'root_external_id'] as $key) {

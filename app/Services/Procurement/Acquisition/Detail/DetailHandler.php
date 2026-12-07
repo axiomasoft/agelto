@@ -73,10 +73,11 @@ final readonly class DetailHandler implements StageHandler
                 throw new \LogicException('Detail identity mismatch.');
             }
             if (! $snapshot->complete()) {
-                $progress = new DetailProgress($progress->parts, $progress->pass, $progress->failures + 1, rulesHash: $this->activeRulesHash ?? $progress->rulesHash);
+                $nextFailures = min(3, $progress->failures + 1);
+                $progress = new DetailProgress($progress->parts, $progress->pass, $nextFailures, rulesHash: $this->activeRulesHash ?? $progress->rulesHash);
                 $execution->checkpoint($progress);
 
-                return $progress->failures === 3 ? new StageBlocked(BlockedReason::PolicyReview)
+                return $nextFailures >= 3 ? new StageBlocked(BlockedReason::PolicyReview)
                     : new StagePartial($progress, new MissingParts([$part]));
             }
             $ref = $this->artifacts->put($snapshot);

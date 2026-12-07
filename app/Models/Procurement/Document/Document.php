@@ -6,8 +6,11 @@ namespace App\Models\Procurement\Document;
 
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\UnprocessableReason;
+use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Ai\Fixture;
+use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Platform\Platform;
+use App\Models\Procurement\Procurement;
 use App\Models\Scopes\PublicPlatformScope;
 use Database\Factories\Procurement\Document\DocumentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -17,6 +20,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -28,6 +32,7 @@ use Illuminate\Support\Str;
  * @property int|null $procurement_id
  * @property int $platform_id
  * @property string|null $external_id
+ * @property int $id
  * @property string $title
  * @property string|null $source_url
  * @property DocumentStatus $status
@@ -113,10 +118,52 @@ final class Document extends Model
         return PublicPlatformScope::apply($query, 'platform');
     }
 
+    /**
+     * @param  Builder<Document>  $query
+     * @return Builder<Document>
+     */
+    public function scopeProcurementCatalog(Builder $query): Builder
+    {
+        return $query->publicPlatform()
+            ->whereHas('procurement', function (Builder $procurement): void {
+                /** @var Builder<Procurement> $procurement */
+                $procurement->publicPlatform();
+            });
+    }
+
+    /** @return BelongsTo<Procurement, $this> */
+    public function procurement(): BelongsTo
+    {
+        return $this->belongsTo(related: Procurement::class);
+    }
+
+    /** @return HasManyThrough<AnalysisRun, DocumentVersion, $this> */
+    public function analysisRuns(): HasManyThrough
+    {
+        return $this->hasManyThrough(AnalysisRun::class, DocumentVersion::class);
+    }
+
+    /** @return HasManyThrough<Estimate, DocumentVersion, $this> */
+    public function estimates(): HasManyThrough
+    {
+        return $this->hasManyThrough(Estimate::class, DocumentVersion::class);
+    }
+
+    public function downloadableVersion(): ?DocumentVersion
+    {
+        return $this->currentVersion ?? $this->latestVersion;
+    }
+
     /** @return BelongsTo<Platform, $this> */
     public function platform(): BelongsTo
     {
         return $this->belongsTo(related: Platform::class);
+    }
+
+    /** @return BelongsTo<DocumentVersion, $this> */
+    public function currentVersion(): BelongsTo
+    {
+        return $this->belongsTo(related: DocumentVersion::class, foreignKey: 'current_version_id');
     }
 
     /** @return HasOne<DocumentVersion, $this> */

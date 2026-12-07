@@ -78,7 +78,8 @@ test('доказанный бесплатный ответ освобождае�
     '404 для отсутствующего cachedContent' => [OperationPurpose::Generate, 404, '{"error":{"code":404,"message":"CachedContent not found"}}', ReceiptOutcome::NonbillableCacheMiss],
     '429 при ограничении частоты' => [OperationPurpose::Generate, 429, '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}', ReceiptOutcome::NonbillableRetry],
     '503 при недоступности' => [OperationPurpose::Generate, 503, '{"error":{"code":503,"status":"UNAVAILABLE"}}', ReceiptOutcome::NonbillableRetry],
-    '400 при ошибке запроса' => [OperationPurpose::Generate, 400, '{"error":{"code":400,"status":"INVALID_ARGUMENT"}}', ReceiptOutcome::NonbillableRetry],
+    '400 при постоянной ошибке запроса освобождает резерв без повтора' => [OperationPurpose::Generate, 400, '{"error":{"code":400,"status":"INVALID_ARGUMENT"}}', ReceiptOutcome::BilledError],
+    '401 при ошибке авторизации освобождает резерв без повтора' => [OperationPurpose::Generate, 401, '{"error":{"code":401,"status":"UNAUTHENTICATED"}}', ReceiptOutcome::BilledError],
 ]);
 
 test('отказ Gemini сохраняет подтверждённый расход и не превращает неполную квитанцию в бесплатный повтор', function (): void {

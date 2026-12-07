@@ -33,11 +33,11 @@ class PromptResource extends Resource
 
     protected static ?string $model = Prompt::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка AI';
+    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
 
     protected static ?int $navigationSort = 30;
 
-    protected static ?string $navigationLabel = 'Инструкции для AI';
+    protected static ?string $navigationLabel = 'Инструкции';
 
     protected static ?string $modelLabel = 'инструкция для AI';
 

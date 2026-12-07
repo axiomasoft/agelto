@@ -180,7 +180,7 @@ test('late raw после cancel сохраняет financial facts без busin
     Http::assertNothingSent();
 });
 
-test('verified error без proof не generation resume а known nonbillable выбирает retry', function (string $outcome, ?string $cost, string $state, string $mode): void {
+test('verified error без proof не generation resume а known nonbillable выбирает retry', function (string $outcome, ?string $cost, string $state, ?string $mode): void {
     [$work, , , , $operation] = FinancialFixtures::authorized($this->period);
     FinancialFixtures::claim($operation);
     app(RequestLedger::class)->capture(app(RequestRepository::class)->get($operation->physicalCallId), 404, FinancialFixtures::body($outcome, $cost));
@@ -188,11 +188,16 @@ test('verified error без proof не generation resume а known nonbillable в
     expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(1)
         ->and(ExecutionFixtures::work($work)->state)->toBe($state);
     $payload = json_decode(ExecutionFixtures::work($work)->checkpoint, true, flags: JSON_THROW_ON_ERROR);
-    expect($payload['provider_recovery_plan']['mode'])->toBe($mode);
+    if ($mode === null) {
+        expect($payload['provider_recovery_plan'])->toBe(['variant' => 'none'])
+            ->and(DB::table('prc_analysis_llm_requests')->where('work_id', $work->value->value)->where('recovery_active', true)->count())->toBe(0);
+    } else {
+        expect($payload['provider_recovery_plan']['mode'])->toBe($mode);
+    }
 })->with([
     ['unknown', null, 'blocked', 'blocked_unknown'],
     ['known_nonbillable_cache_miss', '0', 'ready', 'known_retry_eligible'],
-    ['billed_error', '0.00200001', 'blocked', 'blocked_unknown'],
+    ['billed_error', '0.00200001', 'blocked', null],
 ]);
 
 test('pause сохраняет оплаченный receipt pinned и не делает work eligible до resume', function (): void {

@@ -1,0 +1,71 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Filament\Resources\Procurement\Procurements\Related;
+
+use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Filament\Concerns\AuthorizesReadOnlyRelation;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
+use App\Filament\Support\AdminPresentation;
+use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Procurement;
+use AzGuard\Filament\Authorization\FilamentGate;
+use Filament\Resources\RelationManagers\RelationManager;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+
+final class DocumentsRelationManager extends RelationManager
+{
+    use AuthorizesReadOnlyRelation;
+
+    protected static ?string $azguardResource = ProcurementDocumentResource::class;
+
+    protected static string $relationship = 'documents';
+
+    protected static ?string $title = 'Документы';
+
+    public static function getBadge(Model $ownerRecord, string $pageClass): string
+    {
+        assert($ownerRecord instanceof Procurement);
+
+        $documents = $ownerRecord->documents()->getQuery()->procurementCatalog();
+
+        return (string) FilamentGate::visible(ProcurementDocumentResource::class, $documents)->count();
+    }
+
+    public function table(Table $table): Table
+    {
+        return $table
+            ->modifyQueryUsing(static function (Builder $query): Builder {
+                /** @var Builder<Document> $query */
+                return $query->procurementCatalog()->with(['latestVersion', 'currentVersion.currentAnalysisRun']);
+            })
+            ->recordTitleAttribute('title')
+            ->columns([
+                TextColumn::make('title')
+                    ->label('Название документа')
+                    ->searchable()
+                    ->wrap()
+                    ->placeholder('Без названия'),
+                DocumentResource::downloadColumn(),
+                TextColumn::make('currentVersion.currentAnalysisRun.screening_disposition')
+                    ->label('Решение')
+                    ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
+                    ->placeholder('-')
+                    ->badge(),
+                TextColumn::make('latestVersion.filename')
+                    ->label('Имя скачанного файла')
+                    ->wrap()
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
+            ])
+            ->recordUrl(fn (Document $record): ?string => DocumentResource::canView($record)
+                ? DocumentResource::getUrl('view', ['record' => $record]) : null)
+            ->defaultSort('id', 'desc')
+            ->emptyStateHeading('Документы пока не найдены')
+            ->emptyStateDescription('Здесь появятся приложения к закупке, полученные вместе с её карточкой.');
+    }
+}

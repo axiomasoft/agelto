@@ -300,6 +300,7 @@ final class RecoveryReconciler
                 if ($snapshot !== AuthorityGap::WorkMissing) {
                     // Нет handler registration/authority/scopes в этом процессе: это конфигурационный дефект.
                     ProcessLog::daemonError('reconcile', 'recovery_authority_gap', null, ['work_id' => $workId->value->value, 'gap' => $snapshot->value]);
+                    $this->workFailure ??= new \RuntimeException('recovery_authority_gap:'.$snapshot->value);
                 }
 
                 return 0;

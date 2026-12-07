@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Procurements\Schemas;
 
+use App\Contracts\Procurement\Platform\PlatformUiExtension;
 use App\Dto\Procurement\History\ProcurementDurations;
+use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\ProcurementStatus;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Procurement;
 use App\Services\Procurement\History\ProcurementTimelineBuilder;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Platform\PlatformUiResolver;
 use Carbon\CarbonInterval;
 use Filament\Infolists\Components\TextEntry;
-use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Carbon;
@@ -19,173 +22,121 @@ use WeakMap;
 
 class ProcurementInfolist
 {
-    /** @return list<Component> */
-    private static function platformSections(Procurement $record): array
+    private static function platformUi(Procurement $record): ?PlatformUiExtension
     {
         $code = $record->registry?->platform?->getAttribute('code');
         if (! is_string($code)) {
-            return [];
+            return null;
         }
         $registry = app(PlatformRegistry::class);
         foreach ($registry->all() as $definition) {
             if ($definition->code->value === $code) {
-                return app(PlatformUiResolver::class)
-                    ->resolve($definition->code)?->procurementInfolistSections($record) ?? [];
+                return app(PlatformUiResolver::class)->resolve($definition->code);
             }
         }
 
-        return [];
+        return null;
     }
 
     public static function configure(Schema $schema): Schema
     {
         return $schema
-            ->components(fn (Procurement $record): array => [
-                ...self::platformSections($record),
-                Section::make('Наблюдаемая длительность')
-                    ->columns(2)
-                    ->schema([
-                        TextEntry::make('history.discovered_at')
-                            ->label('Обнаружена')
-                            ->state(fn (Procurement $record): ?string => self::durations($record)->discoveredAt?->format('d.m.Y H:i'))
-                            ->placeholder('—'),
-                        TextEntry::make('history.published_at')
-                            ->label('Опубликована')
-                            ->state(fn (Procurement $record): string => self::durations($record)->publishedAt->format('d.m.Y H:i')),
-                        TextEntry::make('history.current_status')
-                            ->label('Текущий статус')
-                            ->state(fn (Procurement $record): string => $record->status->value),
-                        TextEntry::make('history.terminal_status')
-                            ->label('Терминальный статус')
-                            ->state(fn (Procurement $record): ?string => self::durations($record)->terminalStatus?->value)
-                            ->placeholder('идёт'),
-                        TextEntry::make('history.total_duration')
-                            ->label('Наблюдаемая длительность')
-                            ->state(fn (Procurement $record): string => self::durationLabel(self::durations($record)->totalDuration)),
-                        TextEntry::make('history.by_status')
-                            ->label('Время в статусах')
-                            ->state(fn (Procurement $record): array => collect(self::durations($record)->byStatus)
-                                ->map(fn (int $seconds, string $status): string => "{$status}: ".self::durationLabel($seconds))
-                                ->values()
-                                ->all())
-                            ->listWithLineBreaks()
-                            ->placeholder('—'),
-                    ]),
-                TextEntry::make('uuid')
-                    ->label('UUID'),
-                TextEntry::make('registry.name')
-                    ->label('Реестр'),
-                TextEntry::make('source_identity_value')
-                    ->label('Идентификатор источника')
-                    ->columnSpanFull(),
-                TextEntry::make('title')
-                    ->label('Название')
-                    ->columnSpanFull(),
-                TextEntry::make('status')
-                    ->label('Статус')
-                    ->badge()
-                    ->columnSpanFull(),
-                TextEntry::make('source_stage')
-                    ->label('Этап источника')
-                    ->columnSpanFull(),
-                TextEntry::make('procedure_type')
-                    ->label('Тип процедуры')
-                    ->placeholder('-')
-                    ->columnSpanFull(),
-                TextEntry::make('procedure_type_raw')
-                    ->label('Исходный тип процедуры')
-                    ->placeholder('-')
-                    ->columnSpanFull(),
-                TextEntry::make('customer_org_id')
-                    ->label('Заказчик')
-                    ->numeric()
-                    ->placeholder('-'),
-                TextEntry::make('initial_price')
-                    ->label('Начальная цена')
-                    ->money()
-                    ->placeholder('-'),
-                TextEntry::make('currency')
-                    ->label('Валюта')
-                    ->placeholder('-'),
-                TextEntry::make('advance_percent')
-                    ->label('Аванс, %')
-                    ->numeric()
-                    ->placeholder('-'),
-                TextEntry::make('okved_code')
-                    ->label('Код ОКВЭД')
-                    ->placeholder('-')
-                    ->columnSpanFull(),
-                TextEntry::make('okved_additional')
-                    ->label('Дополнительные ОКВЭД')
-                    ->placeholder('-')
-                    ->columnSpanFull(),
-                TextEntry::make('region_code')
-                    ->label('Код региона')
-                    ->placeholder('-')
-                    ->columnSpanFull(),
-                TextEntry::make('published_at')
-                    ->label('Опубликована')
-                    ->dateTime(),
-                TextEntry::make('source_updated_at')
-                    ->label('Обновлена в источнике')
-                    ->dateTime(),
-                TextEntry::make('bidding_starts_at')
-                    ->label('Начало подачи заявок')
-                    ->dateTime()
-                    ->placeholder('-'),
-                TextEntry::make('bidding_ends_at')
-                    ->label('Окончание подачи заявок')
-                    ->dateTime()
-                    ->placeholder('-'),
-                TextEntry::make('summary_at')
-                    ->label('Подведение итогов')
-                    ->dateTime()
-                    ->placeholder('-'),
-                TextEntry::make('detail_url')
-                    ->label('Ссылка на карточку')
-                    ->placeholder('-')
-                    ->columnSpanFull(),
-                TextEntry::make('detail_fetched_at')
-                    ->label('Карточка получена')
-                    ->dateTime()
-                    ->placeholder('-'),
-                TextEntry::make('detail_work_state')->label('Состояние получения')->placeholder('Не запланировано'),
-                TextEntry::make('detail_work_reason_code')->label('Причина ожидания или ошибки')->placeholder('-'),
-                TextEntry::make('detail_work_due_at')->label('Следующая попытка')->dateTime()->placeholder('-'),
-                TextEntry::make('current_revision_id')
-                    ->label('Текущая редакция')
-                    ->numeric()
-                    ->placeholder('-'),
-                TextEntry::make('current_revision_detected_at')
-                    ->label('Текущая редакция обнаружена')
-                    ->dateTime()
-                    ->placeholder('-'),
-                TextEntry::make('revision_count')
-                    ->label('Количество редакций')
-                    ->numeric(),
-                TextEntry::make('ignored_at')
-                    ->label('Исключена')
-                    ->dateTime()
-                    ->placeholder('-'),
-                TextEntry::make('ignore_reason')
-                    ->label('Причина исключения')
-                    ->placeholder('-')
-                    ->columnSpanFull(),
-                TextEntry::make('first_seen_at')
-                    ->label('Впервые обнаружена')
-                    ->dateTime(),
-                TextEntry::make('last_seen_at')
-                    ->label('Последний раз обнаружена')
-                    ->dateTime(),
-                TextEntry::make('created_at')
-                    ->label('Создана')
-                    ->dateTime()
-                    ->placeholder('-'),
-                TextEntry::make('updated_at')
-                    ->label('Обновлена')
-                    ->dateTime()
-                    ->placeholder('-'),
-            ]);
+            ->components(function (Procurement $record): array {
+                $platformUi = self::platformUi($record);
+
+                return [
+                    Section::make('Основные сведения')
+                        ->columns(3)
+                        ->columnSpanFull()
+                        ->schema([
+                            TextEntry::make('status')->label('Статус закупки')->badge(),
+                            TextEntry::make('initial_price')->label('Начальная цена')
+                                ->money(fn (Procurement $record): ?string => $record->currency)->placeholder('—'),
+                            TextEntry::make('published_at')->label('Опубликована')->date('d.m.Y'),
+                            TextEntry::make('customer.full_name')->label('Заказчик')->placeholder('—'),
+                            TextEntry::make('procedure_type')->label('Способ закупки')
+                                ->state(fn (Procurement $record): ?string => $platformUi?->procurementProcedureLabel($record)
+                                    ?? ($record->procedure_type_raw ?: $record->procedure_type))
+                                ->tooltip(fn (Procurement $record, ?string $state): ?string => $state === $record->procedure_type_raw
+                                    ? null
+                                    : $record->procedure_type_raw)
+                                ->placeholder('—'),
+                            TextEntry::make('region_code')->label('Код региона')->placeholder('—'),
+                            TextEntry::make('advance_percent')->label('Аванс, %')->numeric()->placeholder('—'),
+                            TextEntry::make('okved_code')->label('Основной код ОКВЭД')->placeholder('—'),
+                            TextEntry::make('okved_additional')->label('Дополнительные коды ОКВЭД')->placeholder('—'),
+                        ]),
+                    Section::make('Сроки закупки')
+                        ->columns(3)
+                        ->columnSpanFull()
+                        ->schema([
+                            TextEntry::make('bidding_starts_at')->label('Начало подачи заявок')->dateTime()->placeholder('—'),
+                            TextEntry::make('bidding_ends_at')->label('Окончание подачи заявок')->dateTime()->placeholder('—'),
+                            TextEntry::make('summary_at')->label('Подведение итогов')->dateTime()->placeholder('—'),
+                        ]),
+                    Section::make('Карточка на площадке')
+                        ->columns(3)
+                        ->columnSpanFull()
+                        ->schema([
+                            TextEntry::make('registry.name')->label('Реестр площадки'),
+                            TextEntry::make('source_identity_value')->label('Номер закупки в реестре')->copyable(),
+                            TextEntry::make('source_stage')->label('Статус на площадке')->placeholder('—'),
+                            TextEntry::make('detail_url')->label('Адрес карточки')->copyable()->placeholder('—')->columnSpanFull(),
+                            TextEntry::make('source_updated_at')->label('Обновлена на площадке')->dateTime()->placeholder('—'),
+                            TextEntry::make('detail_fetched_at')->label('Карточка получена')->dateTime()->placeholder('—'),
+                            TextEntry::make('detail_work_state')->label('Получение карточки')->badge()
+                                ->formatStateUsing(fn (string $state): string => AdminPresentation::label(WorkState::class, $state))
+                                ->placeholder('Не запланировано'),
+                            TextEntry::make('detail_work_due_at')->label('Следующая попытка')->dateTime()->placeholder('—'),
+                            TextEntry::make('detail_work_reason_code')->label('Причина ожидания или ошибки')
+                                ->formatStateUsing(fn (string $state): string => AdminPresentation::workReason($state))
+                                ->tooltip(fn (?string $state): ?string => $state)->placeholder('—'),
+                        ]),
+                    ...($platformUi?->procurementInfolistSections($record) ?? []),
+                    Section::make('История статусов')
+                        ->columns(3)
+                        ->columnSpanFull()
+                        ->collapsible()
+                        ->schema([
+                            TextEntry::make('history.discovered_at')
+                                ->label('Закупка найдена')
+                                ->state(fn (Procurement $record): ?string => self::durations($record)->discoveredAt?->format('d.m.Y H:i'))
+                                ->placeholder('—'),
+                            TextEntry::make('history.terminal_status')
+                                ->label('Итог закупки')
+                                ->hintIcon('heroicon-m-information-circle', 'Статус, в котором закупка завершилась, была отменена или признана несостоявшейся')
+                                ->state(fn (Procurement $record): ?string => self::durations($record)->terminalStatus?->getLabel())
+                                ->placeholder('Итог пока неизвестен'),
+                            TextEntry::make('history.total_duration')
+                                ->label('Наблюдаемая длительность')
+                                ->hintIcon('heroicon-m-information-circle', 'Время от первого наблюдения до зафиксированного итога')
+                                ->state(fn (Procurement $record): string => self::durationLabel(self::durations($record)->totalDuration)),
+                            TextEntry::make('history.by_status')
+                                ->label('Время в каждом статусе')
+                                ->state(fn (Procurement $record): array => collect(self::durations($record)->byStatus)
+                                    ->map(fn (int $seconds, string $status): string => AdminPresentation::label(ProcurementStatus::class, $status)
+                                        .' · '.self::durationLabel($seconds))
+                                    ->values()
+                                    ->all())
+                                ->listWithLineBreaks()
+                                ->columnSpanFull()
+                                ->placeholder('—'),
+                        ]),
+                    Section::make('Служебные сведения')
+                        ->columns(3)
+                        ->columnSpanFull()
+                        ->collapsible()
+                        ->collapsed()
+                        ->schema([
+                            TextEntry::make('uuid')->label('Внутренний идентификатор')->copyable(),
+                            TextEntry::make('revision_count')->label('Количество редакций')->numeric(),
+                            TextEntry::make('current_revision_detected_at')->label('Когда найдена последняя редакция')->dateTime()->placeholder('—'),
+                            TextEntry::make('last_seen_at')->label('Последнее наблюдение')->dateTime()->placeholder('—'),
+                            TextEntry::make('ignored_at')->label('Исключена из обработки')->dateTime()->placeholder('—'),
+                            TextEntry::make('ignore_reason')->label('Причина исключения')->placeholder('—'),
+                        ]),
+                ];
+            });
     }
 
     private static function durations(Procurement $record): ProcurementDurations
