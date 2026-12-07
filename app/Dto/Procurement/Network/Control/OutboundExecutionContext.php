@@ -68,7 +68,11 @@ final class OutboundExecutionContext
         int $deadlineSeconds,
         private readonly int $renewIntervalSeconds,
         private readonly ProcessClock $clock = new SystemProcessClock,
+        private readonly int $headroomSeconds = 15,
     ) {
+        if ($headroomSeconds < 0) {
+            throw new \InvalidArgumentException('Outbound context headroom must not be negative.');
+        }
         $this->lastRenewedNs = Monotonic::nanoseconds();
         $this->deadlineNs = $this->lastRenewedNs + $deadlineSeconds * 1_000_000_000;
     }
@@ -90,7 +94,7 @@ final class OutboundExecutionContext
 
     public function canStart(Duration $needed): bool
     {
-        return ! $this->lost && Monotonic::nanoseconds() + $needed->nanos() + 15_000_000_000 <= $this->deadlineNs;
+        return ! $this->lost && Monotonic::nanoseconds() + $needed->nanos() + $this->headroomSeconds * 1_000_000_000 <= $this->deadlineNs;
     }
 
     /** @throws OutboundOwnershipLost */

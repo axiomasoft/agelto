@@ -236,16 +236,27 @@ final readonly class PlatformCertificateCheck
     private function resolveIssuingIntermediate(mixed $chain, \OpenSSLCertificate $leafCert, array $leafInfo, mixed $caFile): array
     {
         $issuerCert = null;
-        if (is_array($chain) && isset($chain[1]) && $chain[1] instanceof \OpenSSLCertificate) {
-            $issuerCert = $chain[1];
-        } elseif (is_string($caFile) && is_file($caFile)) {
+        if (is_array($chain)) {
+            foreach ($chain as $index => $candidate) {
+                if ($index === 0 || ! $candidate instanceof \OpenSSLCertificate) {
+                    continue;
+                }
+                if ($this->verifiesLeafSignature($leafCert, $candidate)) {
+                    $issuerCert = $candidate;
+                    break;
+                }
+            }
+        }
+
+        if ($issuerCert === null && is_string($caFile) && is_file($caFile)) {
             $pem = @file_get_contents($caFile, length: 1_048_576);
             if (is_string($pem) && preg_match_all('~-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----~', $pem, $matches)) {
                 foreach ($matches[0] as $block) {
                     $candidate = openssl_x509_read($block);
                     $candidateInfo = $candidate === false ? false : openssl_x509_parse($candidate);
                     if ($candidate !== false && is_array($candidateInfo)
-                        && ($candidateInfo['subject'] ?? null) === ($leafInfo['issuer'] ?? null)) {
+                        && ($candidateInfo['subject'] ?? null) === ($leafInfo['issuer'] ?? null)
+                        && $this->verifiesLeafSignature($leafCert, $candidate)) {
                         $issuerCert = $candidate;
                         break;
                     }
@@ -253,7 +264,8 @@ final readonly class PlatformCertificateCheck
             }
         }
 
-        if ($issuerCert === null && ($leafInfo['subject'] ?? null) === ($leafInfo['issuer'] ?? null)) {
+        if ($issuerCert === null && ($leafInfo['subject'] ?? null) === ($leafInfo['issuer'] ?? null)
+            && $this->verifiesLeafSignature($leafCert, $leafCert)) {
             $issuerCert = $leafCert;
         }
 
@@ -269,6 +281,13 @@ final readonly class PlatformCertificateCheck
             $serial !== '' ? $serial : null,
             is_string($fingerprint) && $fingerprint !== '' ? $fingerprint : null,
         ];
+    }
+
+    private function verifiesLeafSignature(\OpenSSLCertificate $leafCert, \OpenSSLCertificate $candidateIssuer): bool
+    {
+        $publicKey = @openssl_pkey_get_public($candidateIssuer);
+
+        return $publicKey !== false && @openssl_x509_verify($leafCert, $publicKey) === 1;
     }
 
     /** @param array<mixed, mixed> $info */

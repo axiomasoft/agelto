@@ -26,6 +26,7 @@ use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
@@ -129,6 +130,7 @@ final readonly class DownloadHandler implements StageHandler
         $rangeEtag = null;
         $rangeRetries = 0;
         $sessionCookies = [];
+        $usedRequestIds = [];
 
         try {
             $initialSends = $this->storage->sends($execution->lease());
@@ -139,7 +141,11 @@ final readonly class DownloadHandler implements StageHandler
                     return $this->defer(DeferralReason::TargetCooldown);
                 }
                 $request = $plan->request;
-                $bounded = new OutboundRequestPlan($request->physicalRequestId, $request->targetId, $request->method, $request->url,
+                $physicalRequestId = isset($usedRequestIds[$request->physicalRequestId->value])
+                    ? ProcessUuid::random()
+                    : $request->physicalRequestId;
+                $usedRequestIds[$physicalRequestId->value] = true;
+                $bounded = new OutboundRequestPlan($physicalRequestId, $request->targetId, $request->method, $request->url,
                     $request->profile, $request->trafficClass, $request->idempotency, $request->bodyHash,
                     min($remaining, $request->sendLimit ?? $remaining), $request->adapterClaim, $progress->excludedEgressIds);
                 $payload = $this->buildRequestPayload($plan, $rangeOffset, $rangeEtag, $sessionCookies);
@@ -234,7 +240,7 @@ final readonly class DownloadHandler implements StageHandler
                     return $this->defer(DeferralReason::TargetCooldown);
                 }
 
-                if ($rangeOffset !== null && $rangeTotal !== null && is_resource($stagingStream)) {
+                if ($rangeOffset !== null && $rangeOffset > 0 && is_resource($stagingStream)) {
                     $resumeStep = $this->handleResumedChunk(
                         $plan,
                         $response,
@@ -268,6 +274,18 @@ final readonly class DownloadHandler implements StageHandler
                     if ($rangeRetries < self::MAX_RANGE_RESUME_ATTEMPTS && $binary->bytes < $this->policy->maxBytes) {
                         $expectedTotal = (int) $response->header('Content-Length');
                         if ($expectedTotal <= $this->policy->maxBytes) {
+                            if (! $this->canResumeWithRange($plan, $response)) {
+                                $rangeOffset = null;
+                                $rangeTotal = null;
+                                $rangeEtag = null;
+                                $rangeRetries++;
+                                if (! $this->removeBinary($binary)) {
+                                    throw new ArtifactUnavailable('Cannot clean truncated response chunk.');
+                                }
+                                $binary = null;
+
+                                continue;
+                            }
                             if (! is_resource($stagingStream)) {
                                 $stagingStream = fopen('php://temp/maxmemory:2097152', 'r+b');
                                 if (! is_resource($stagingStream)) {
@@ -288,7 +306,7 @@ final readonly class DownloadHandler implements StageHandler
                             }
                             $rangeOffset = $binary->bytes;
                             $rangeTotal = $expectedTotal;
-                            $rangeEtag = $response->header('ETag');
+                            $rangeEtag = $this->strongEtag($response->header('ETag'));
                             $rangeRetries++;
                             if (! $this->removeBinary($binary)) {
                                 throw new ArtifactUnavailable('Cannot clean truncated response chunk.');
@@ -597,6 +615,7 @@ final readonly class DownloadHandler implements StageHandler
         bool &$published,
     ): ?StageOutcome {
         $partial = $outcome->partialResponse;
+        $partialStatus = $partial?->status;
         if ($partial !== null && $partial->body instanceof BinaryBodyArtifact) {
             $partialBinary = $partial->body;
             $binary = $partialBinary;
@@ -618,6 +637,18 @@ final readonly class DownloadHandler implements StageHandler
                     $length = $partial->header('Content-Length');
                     $expectedTotal = ($length !== null && ctype_digit($length)) ? (int) $length : null;
                     if (($expectedTotal === null || ($partialBinary->bytes < $expectedTotal && $expectedTotal <= $this->policy->maxBytes))) {
+                        if (! $this->canResumeWithRange($plan, $partial)) {
+                            $rangeOffset = null;
+                            $rangeTotal = null;
+                            $rangeEtag = null;
+                            $rangeRetries++;
+                            if (! $this->removeBinary($partialBinary)) {
+                                throw new ArtifactUnavailable('Cannot clean truncated response chunk.');
+                            }
+                            $binary = null;
+
+                            return null;
+                        }
                         if (! is_resource($stagingStream)) {
                             $openedStream = fopen('php://temp/maxmemory:2097152', 'r+b');
                             if (! is_resource($openedStream)) {
@@ -639,7 +670,7 @@ final readonly class DownloadHandler implements StageHandler
                         }
                         $rangeOffset = $partialBinary->bytes;
                         $rangeTotal = $expectedTotal;
-                        $rangeEtag = $partial->header('ETag');
+                        $rangeEtag = $this->strongEtag($partial->header('ETag'));
                         $rangeRetries++;
                         if (! $this->removeBinary($partialBinary)) {
                             throw new ArtifactUnavailable('Cannot clean truncated response chunk.');
@@ -648,7 +679,7 @@ final readonly class DownloadHandler implements StageHandler
 
                         return null;
                     }
-                } elseif ($canRange && $rangeOffset !== null && is_resource($stagingStream) && $partial->status === 206) {
+                } elseif ($canRange && $rangeOffset !== null && $rangeOffset > 0 && is_resource($stagingStream) && $partial->status === 206) {
                     $resumeStep = $this->handleResumedChunk(
                         $plan,
                         $partial,
@@ -687,8 +718,9 @@ final readonly class DownloadHandler implements StageHandler
             return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
         }
 
-        if ($outcome->reason === NetworkDeferralReason::RateLimit || in_array($outcome->finalResponse?->status, [403, 429, 434], true)) {
-            $statusCode = $outcome->finalResponse !== null ? $outcome->finalResponse->status : 429;
+        $deferredStatus = $outcome->finalResponse !== null ? $outcome->finalResponse->status : $partialStatus;
+        if ($outcome->reason === NetworkDeferralReason::RateLimit || in_array($deferredStatus, [403, 429, 434], true)) {
+            $statusCode = $deferredStatus ?? 429;
 
             return $this->handleWafStatus($input, $plan, $statusCode, $progress, $execution, $settings, $outcome->retryAt);
         }
@@ -798,37 +830,41 @@ final readonly class DownloadHandler implements StageHandler
         ExecutionContext $execution,
     ): string|StageOutcome {
         if ($response->status === 200) {
-            ftruncate($stagingStream, 0);
-            rewind($stagingStream);
-            $rangeOffset = null;
-            $rangeTotal = null;
-            $rangeEtag = null;
+            $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
 
             return 'full_200';
         }
 
-        if ($response->status !== 206 || $binary->bytes < 1) {
-            ftruncate($stagingStream, 0);
-            rewind($stagingStream);
-            $rangeOffset = null;
+        if ($response->status !== 206 || $binary->bytes < 1 || $rangeOffset === null || $rangeOffset < 1) {
+            $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
 
             return $this->defer(DeferralReason::TargetCooldown);
         }
 
-        $contentRange = $this->parseContentRange($response->header('Content-Range'));
-        if ($contentRange === null
-            || $contentRange['start'] !== $rangeOffset
-            || ($rangeTotal !== null && $contentRange['total'] !== $rangeTotal)
-            || $contentRange['total'] > $this->policy->maxBytes
-            || $contentRange['end'] !== $rangeOffset + $binary->bytes - 1
-            || $contentRange['end'] >= $contentRange['total']) {
-            ftruncate($stagingStream, 0);
-            rewind($stagingStream);
-            $rangeOffset = null;
+        $encoding = $response->header('Content-Encoding');
+        if ($encoding !== null && $encoding !== 'identity') {
+            $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
 
             return $this->defer(DeferralReason::TargetCooldown);
         }
-        $rangeTotal ??= $contentRange['total'];
+
+        if ($rangeEtag !== null) {
+            $responseEtag = $response->header('ETag');
+            $strongResponseEtag = $this->strongEtag($responseEtag);
+            if ($strongResponseEtag !== $rangeEtag && ($responseEtag !== null || $plan->expectedHash === null)) {
+                $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
+
+                return $this->defer(DeferralReason::TargetCooldown);
+            }
+        }
+
+        $resolvedTotal = $this->resolveResumedRangeTotal($plan, $response, $binary, $rangeOffset, $rangeTotal);
+        if ($resolvedTotal === null) {
+            $this->resetRangeStaging($stagingStream, $rangeOffset, $rangeTotal, $rangeEtag);
+
+            return $this->defer(DeferralReason::TargetCooldown);
+        }
+        $rangeTotal = $resolvedTotal;
 
         $chunkStream = Storage::disk($binary->artifact->disk)->readStream($binary->artifact->key);
         if (! is_resource($chunkStream)) {
@@ -877,6 +913,91 @@ final readonly class DownloadHandler implements StageHandler
         }
 
         return null;
+    }
+
+    /**
+     * @param  resource  $stagingStream
+     *
+     * @param-out null  $rangeOffset
+     * @param-out null  $rangeTotal
+     * @param-out null  $rangeEtag
+     */
+    private function resetRangeStaging($stagingStream, ?int &$rangeOffset, ?int &$rangeTotal, ?string &$rangeEtag): void
+    {
+        ftruncate($stagingStream, 0);
+        rewind($stagingStream);
+        $rangeOffset = null;
+        $rangeTotal = null;
+        $rangeEtag = null;
+    }
+
+    private function resolveResumedRangeTotal(
+        DocumentFetchPlan $plan,
+        ResponseEnvelope $response,
+        BinaryBodyArtifact $binary,
+        int $rangeOffset,
+        ?int $rangeTotal,
+    ): ?int {
+        $rawContentRange = $response->header('Content-Range');
+        if ($rawContentRange !== null) {
+            $contentRange = $this->parseContentRange($rawContentRange);
+            if ($contentRange === null
+                || $contentRange['start'] !== $rangeOffset
+                || ($rangeTotal !== null && $contentRange['total'] !== $rangeTotal)
+                || $contentRange['total'] > $this->policy->maxBytes
+                || $contentRange['end'] !== $rangeOffset + $binary->bytes - 1
+                || $contentRange['end'] >= $contentRange['total']) {
+                return null;
+            }
+
+            return $rangeTotal ?? $contentRange['total'];
+        }
+
+        // Proxyma's CurlTransferState strips Content-Range; validate 206 bounds via Content-Length and/or known total.
+        $partLengthHeader = $response->header('Content-Length');
+        if ($partLengthHeader !== null && ! ctype_digit($partLengthHeader)) {
+            return null;
+        }
+        $partLength = $partLengthHeader !== null ? (int) $partLengthHeader : null;
+        if ($partLength !== null) {
+            if ($binary->bytes > $partLength) {
+                return null;
+            }
+            if ($rangeTotal !== null && $rangeOffset + $partLength > $rangeTotal) {
+                return null;
+            }
+            $resolvedTotal = $rangeTotal ?? ($rangeOffset + $partLength);
+        } elseif ($rangeTotal !== null) {
+            $resolvedTotal = $rangeTotal;
+        } elseif ($plan->expectedBytes !== null && $rangeOffset + $binary->bytes === $plan->expectedBytes) {
+            $resolvedTotal = $plan->expectedBytes;
+        } else {
+            return null;
+        }
+
+        if ($resolvedTotal > $this->policy->maxBytes || $rangeOffset + $binary->bytes > $resolvedTotal) {
+            return null;
+        }
+
+        return $resolvedTotal;
+    }
+
+    private function canResumeWithRange(DocumentFetchPlan $plan, ResponseEnvelope $response): bool
+    {
+        return $this->strongEtag($response->header('ETag')) !== null || $plan->expectedHash !== null;
+    }
+
+    private function strongEtag(?string $etag): ?string
+    {
+        if ($etag === null) {
+            return null;
+        }
+        $trimmed = trim($etag);
+        if ($trimmed === '' || str_starts_with($trimmed, 'W/') || str_starts_with($trimmed, 'w/')) {
+            return null;
+        }
+
+        return $trimmed;
     }
 
     /** @return array{start: int, end: int, total: int}|null */

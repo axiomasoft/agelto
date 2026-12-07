@@ -224,6 +224,115 @@ test('ProcessDiagnosticsInspector::caCertificates возвращает пред�
     }
 });
 
+test('verifyLiveIssuerAndCrl криптографически выбирает Sub CA 2024 при leaf-only цепочке и общем Subject DN с Sub CA 2022', function (): void {
+    Http::fake([
+        PlatformCertificateCheck::DEFAULT_CRL_URL => Http::response('crl-der-bytes', 200),
+    ]);
+
+    $caCnf = tempnam(sys_get_temp_dir(), 'subca-cnf-');
+    assert(is_string($caCnf));
+    file_put_contents($caCnf, "[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\n[dn]\nCN=Shared Sub CA\n[v3_ca]\nbasicConstraints=critical,CA:TRUE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always,issuer\nkeyUsage=critical,keyCertSign,cRLSign\n[v3_leaf]\nbasicConstraints=CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\nsubjectAltName=DNS:localhost\n");
+
+    $makeKey = static function (): OpenSSLAsymmetricKey {
+        $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        assert($key !== false);
+
+        return $key;
+    };
+
+    $rootKey = $makeKey();
+    $rootCsr = openssl_csr_new(['commonName' => 'Test Root CA'], $rootKey, ['config' => $caCnf]);
+    assert($rootCsr !== false);
+    $rootCert = openssl_csr_sign($rootCsr, null, $rootKey, 365, ['digest_alg' => 'sha256', 'config' => $caCnf, 'x509_extensions' => 'v3_ca'], 100);
+    assert($rootCert !== false);
+
+    $sub2022Key = $makeKey();
+    $sub2022Csr = openssl_csr_new(['commonName' => 'Shared Sub CA'], $sub2022Key, ['config' => $caCnf]);
+    assert($sub2022Csr !== false);
+    $sub2022Cert = openssl_csr_sign($sub2022Csr, $rootCert, $rootKey, 60, ['digest_alg' => 'sha256', 'config' => $caCnf, 'x509_extensions' => 'v3_ca'], 2022);
+    assert($sub2022Cert !== false);
+
+    $sub2024Key = $makeKey();
+    $sub2024Csr = openssl_csr_new(['commonName' => 'Shared Sub CA'], $sub2024Key, ['config' => $caCnf]);
+    assert($sub2024Csr !== false);
+    $sub2024Cert = openssl_csr_sign($sub2024Csr, $rootCert, $rootKey, 365, ['digest_alg' => 'sha256', 'config' => $caCnf, 'x509_extensions' => 'v3_ca'], 2024);
+    assert($sub2024Cert !== false);
+
+    $leafKey = $makeKey();
+    $leafCsr = openssl_csr_new(['commonName' => 'localhost'], $leafKey, ['config' => $caCnf]);
+    assert($leafCsr !== false);
+    $leafCert = openssl_csr_sign($leafCsr, $sub2024Cert, $sub2024Key, 30, ['digest_alg' => 'sha256', 'config' => $caCnf, 'x509_extensions' => 'v3_leaf'], 9999);
+    assert($leafCert !== false);
+
+    openssl_x509_export($rootCert, $rootPem);
+    openssl_x509_export($sub2022Cert, $sub2022Pem);
+    openssl_x509_export($sub2024Cert, $sub2024Pem);
+    openssl_x509_export($leafCert, $leafPem);
+    openssl_pkey_export($leafKey, $leafKeyPem);
+
+    $sub2024Info = openssl_x509_parse($sub2024Cert);
+    assert(is_array($sub2024Info));
+    $expected2024Serial = strtolower((string) $sub2024Info['serialNumberHex']);
+    $expected2024Fp = openssl_x509_fingerprint($sub2024Cert, 'sha256');
+    assert(is_string($expected2024Fp));
+
+    // Bundle puts 2022 BEFORE 2024; server sends ONLY the leaf cert (no intermediate in TLS chain).
+    $pemFile = tempnam(sys_get_temp_dir(), 'leaf-only-srv-');
+    $caFile = tempnam(sys_get_temp_dir(), 'shared-dn-ca-');
+    $portFile = tempnam(sys_get_temp_dir(), 'tls-port-');
+    assert(is_string($pemFile) && is_string($caFile) && is_string($portFile));
+    file_put_contents($pemFile, $leafPem.$leafKeyPem);
+    file_put_contents($caFile, $rootPem.$sub2022Pem.$sub2024Pem);
+    @unlink($portFile);
+
+    $serverScript = <<<'PHP'
+        $pemFile = $argv[1];
+        $portFile = $argv[2];
+        $ctx = stream_context_create(['ssl' => ['local_cert' => $pemFile, 'passphrase' => '', 'verify_peer' => false]]);
+        $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $ctx);
+        $name = stream_socket_get_name($server, false);
+        file_put_contents($portFile, substr($name, strrpos($name, ':') + 1));
+        $conn = @stream_socket_accept($server, 5);
+        if (is_resource($conn)) {
+            @stream_socket_enable_crypto($conn, true, STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | STREAM_CRYPTO_METHOD_TLSv1_3_SERVER);
+            @fclose($conn);
+        }
+        @fclose($server);
+        PHP;
+    $proc = proc_open(['php', '-r', $serverScript, $pemFile, $portFile], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    assert(is_resource($proc));
+    fclose($pipes[0]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    $port = 0;
+    for ($i = 0; $i < 50; $i++) {
+        if (is_file($portFile)) {
+            $rawPort = trim((string) file_get_contents($portFile));
+            if ($rawPort !== '' && ctype_digit($rawPort)) {
+                $port = (int) $rawPort;
+                break;
+            }
+        }
+        usleep(20_000);
+    }
+    expect($port)->toBeGreaterThan(0);
+
+    try {
+        config(['outbound.http.tls_bundles' => ['localhost' => $caFile]]);
+        $result = app(PlatformCertificateCheck::class)->verifyLiveIssuerAndCrl('localhost', $port);
+        expect($result['issuer_cn'])->toBe('Shared Sub CA')
+            ->and($result['issuer_serial'])->toBe($expected2024Serial)
+            ->and($result['issuer_fingerprint_sha256'])->toBe($expected2024Fp);
+    } finally {
+        proc_close($proc);
+        @unlink($portFile);
+        @unlink($pemFile);
+        @unlink($caFile);
+        @unlink($caCnf);
+    }
+});
+
 test('routes/console.php планирует еженедельную live-проверку process:platform-readiness eis', function (): void {
     $console = file_get_contents(base_path('routes/console.php'));
     expect($console)->toContain("Schedule::command('process:platform-readiness eis')")

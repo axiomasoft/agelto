@@ -17,6 +17,7 @@ use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Platforms\Eis\Card\EisCardCatalog;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use Illuminate\Support\Str;
 
@@ -29,8 +30,13 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
     {
         $row = LedgerRow::one("SELECT d.title,d.platform_id,d.access_descriptor::text AS descriptor,d.access_schema_version,
             p.detail_url AS procurement_detail_url,
+            p.source_identity_value AS procurement_identity_value,
+            p.procedure_type AS procurement_procedure_type,
+            p.procedure_type_raw AS procurement_procedure_type_raw,
+            pl.code AS platform_code,
             encode(i.access_policy_hash,'hex') AS access_hash FROM prc_documents d
             LEFT JOIN prc_procurements p ON p.id=d.procurement_id
+            LEFT JOIN prc_platforms pl ON pl.id=d.platform_id
             JOIN prc_operation_intents i ON i.id=?
             WHERE d.id=? AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text AND i.stage='download'",
             [$input->acquisitionIntentId->value, $input->documentId]);
@@ -75,6 +81,16 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
             $refererUrl = trim($refererUrl);
             if ($refererUrl === '' || preg_match('/[\r\n\x00]/', $refererUrl) === 1 || ! filter_var($refererUrl, FILTER_VALIDATE_URL)) {
                 $refererUrl = null;
+            }
+        }
+        if ($refererUrl === null && $row->nullableString('platform_code') === 'eis') {
+            $regNumber = $row->nullableString('procurement_identity_value');
+            if ($regNumber !== null && trim($regNumber) !== '') {
+                $refererUrl = (new EisCardCatalog)->canonicalCardUrl(
+                    trim($regNumber),
+                    $row->nullableString('procurement_procedure_type'),
+                    $row->nullableString('procurement_procedure_type_raw'),
+                );
             }
         }
 

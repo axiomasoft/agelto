@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Platforms\Eis\Card;
 
 use App\Dto\Platforms\Eis\EisCardRoutes;
+use App\Enums\Platforms\Eis\EisProcedureType;
 
 /** Pure adapter route catalog, shared by bootstrap and deterministic reference seeds. */
 final readonly class EisCardCatalog
@@ -67,6 +68,36 @@ final readonly class EisCardCatalog
         }
 
         return $templates;
+    }
+
+    public function canonicalCardUrl(string $regNumber, ?string $procedureType = null, ?string $procedureTypeRaw = null, string $tab = 'common-info'): string
+    {
+        $encoded = rawurlencode($regNumber);
+        $procedureKey = null;
+        if ($procedureTypeRaw !== null && $procedureTypeRaw !== '') {
+            $procedureKey = $this->procedureUrlTypes()[$procedureTypeRaw] ?? null;
+        }
+        if ($procedureKey === null && $procedureType !== null && $procedureType !== '') {
+            $procedureKey = match (EisProcedureType::tryFrom($procedureType)) {
+                EisProcedureType::ElectronicAuction => 'ea20',
+                EisProcedureType::OpenCompetition,
+                EisProcedureType::LimitedParticipationCompetition,
+                EisProcedureType::TwoStageCompetition => 'ok20',
+                EisProcedureType::QuotationRequest,
+                EisProcedureType::ProposalRequest => 'zk20',
+                EisProcedureType::CapitalRepairAuction => 'ea615',
+                EisProcedureType::Part12Article93Purchase => 'ezt20',
+                EisProcedureType::PreliminarySelection => 'po615',
+                default => null,
+            };
+        }
+
+        $template = $procedureKey === null ? null : ($this->cardUrlTemplates()[$procedureKey][$tab] ?? null);
+        if ($template !== null) {
+            return str_replace('{regNumber}', $encoded, $template);
+        }
+
+        return 'https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString='.$encoded;
     }
 
     private function cardUrl(string $type, string $tab): string

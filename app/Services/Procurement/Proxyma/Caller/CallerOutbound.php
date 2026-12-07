@@ -206,6 +206,7 @@ final readonly class CallerOutbound
         }
         if ($result instanceof X\ExecutionDeferred) {
             $partialResponse = null;
+            $evidence = null;
             if ($result->lastDeliveredResponse !== null && $result->lastDeliveredResponse->body instanceof X\BinaryBodyArtifact) {
                 if ($last !== null && $result->lastDeliveredResponse->decodedBytes > 0) {
                     try {
@@ -215,6 +216,13 @@ final readonly class CallerOutbound
                     }
                 } else {
                     $result->lastDeliveredResponse->body->close();
+                    if ($last !== null && $result->lastDeliveredResponse->statusCode >= 400) {
+                        $evidence = new FinalHttpResponseEvidence(
+                            $last,
+                            $result->lastDeliveredResponse->statusCode,
+                            new DecodedTextBody('', 'UTF-8'),
+                        );
+                    }
                 }
                 $response = null;
             } else {
@@ -224,7 +232,7 @@ final readonly class CallerOutbound
                     $response = null;
                 }
             }
-            $evidence = $response !== null && $last !== null && $response->status >= 400 && $response->body instanceof DecodedTextBody
+            $evidence ??= $response !== null && $last !== null && $response->status >= 400 && $response->body instanceof DecodedTextBody
                 ? new FinalHttpResponseEvidence($last, $response->status, $response->body) : null;
 
             return new TransportDeferred(E\NetworkDeferralReason::tryFrom($result->reason->value) ?? E\NetworkDeferralReason::NoRoute,

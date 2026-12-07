@@ -63,7 +63,8 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
         if (! $selection instanceof TransportDeferred) {
             return $this->executor->execute($plan, $context, $this->gate, $this->urls, $this->budget, $payload);
         }
-        $seconds = min(300, (int) floor($context->remainingSlice()->milliseconds / 1000) - 15);
+        $policy = app(OutboundPolicy::class);
+        $seconds = min($policy->standaloneMaxDeadlineSeconds, (int) floor($context->remainingSlice()->milliseconds / 1000) - 15);
         if ($seconds < 1) {
             return new TransportDeferred(NetworkDeferralReason::SliceExhausted, new RetryAt(new \DateTimeImmutable('+1 second')));
         }
@@ -72,15 +73,15 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
         $controls = array_values(array_unique([...array_map(fn (ControlSnapshot $c): string => $c->scopeKey, $authority->controls), 'monitoring']));
         $tx = app(ProcessTransaction::class);
         $operations = app(OutboundOperationRepository::class);
-        $policy = app(OutboundPolicy::class);
-        $deadline = max($seconds, $plan->profile->totalSeconds + 60);
+        $deadline = min($policy->standaloneMaxDeadlineSeconds, max($seconds, $plan->profile->totalSeconds + 60));
         foreach ($routes->bindings as $binding) {
             $token = new ProcessUuid((string) Str::uuid());
             $probe = $tx->run(fn () => $operations->open(new ProcessUuid((string) Str::uuid()), $token,
                 OutboundOperationKind::Probe, $this->platformId, 'document.download_canary', $context->lease()->inputHash,
                 $controls, $seconds, $deadline, probeToken: $token, parentAttemptId: $context->lease()->attemptId));
             $owner = new OutboundExecutionContext($probe,
-                fn ($handle) => $tx->run(fn () => $operations->renew($handle, $seconds)), $context->tick(...), $seconds, 15);
+                fn ($handle) => $tx->run(fn () => $operations->renew($handle, $seconds)), $context->tick(...), $seconds, 15,
+                headroomSeconds: 0);
             try {
                 $single = new OutboundRequestPlan($plan->physicalRequestId, $plan->targetId, $plan->method,
                     $plan->url, $plan->profile, $plan->trafficClass, $plan->idempotency, $plan->bodyHash, 1, $plan->adapterClaim, $plan->excludedEgressIds);

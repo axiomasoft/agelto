@@ -395,3 +395,39 @@ test('CommonInfoParser поддерживает fallback-метку финанс
         ->and($snapshot->commonInfo->financingRows[3]->fiscalYear)->toBe(2027)
         ->and($snapshot->commonInfo->financingRows[3]->amount)->toBe('75.00');
 });
+
+test('CommonInfoParser поддерживает голые заголовки лет 2026/2027 и не возвращает Complete при нераспознанных заголовках', function (): void {
+    $bareYearHtml = <<<'HTML'
+        <section class="blockInfo__section"><span class="section__title">Финансовое обеспечение закупки (всего)</span>
+          <table class="tableBlock">
+            <tr class="tableBlock__row"><th>2026</th><th>2027</th></tr>
+            <tr><td>100,00</td><td>200,00</td></tr>
+            <tr><td>50,00</td><td>75,00</td></tr>
+          </table>
+        </section>
+        <div id="positionKTRU">
+          <table class="tableBlock"><thead><tr><th>№</th><th>Код</th><th>Название</th><th>Количество</th><th>Сумма</th></tr></thead>
+            <tbody><tr><td>1</td><td>41.20</td><td>Работы</td><td>1</td><td>425,00</td></tr></tbody>
+            <tfoot><tr><td><span class="tableBlock__resultTitle">Итого (1 запись):</span></td></tr></tfoot></table>
+        </div>
+        HTML;
+
+    $bareSnapshot = (new CommonInfoParser)->parse(html: $bareYearHtml, strict: true);
+    expect($bareSnapshot->status)->toBe(DetailSnapshotStatus::Complete)
+        ->and($bareSnapshot->commonInfo->financingRows)->toHaveCount(4)
+        ->and($bareSnapshot->commonInfo->financingRows[0]->fiscalYear)->toBe(2026)
+        ->and($bareSnapshot->commonInfo->financingRows[0]->amount)->toBe('100.00')
+        ->and($bareSnapshot->commonInfo->financingRows[1]->fiscalYear)->toBe(2027)
+        ->and($bareSnapshot->commonInfo->financingRows[1]->amount)->toBe('200.00')
+        ->and($bareSnapshot->commonInfo->financingRows[2]->fiscalYear)->toBe(2026)
+        ->and($bareSnapshot->commonInfo->financingRows[2]->amount)->toBe('50.00')
+        ->and($bareSnapshot->commonInfo->financingRows[3]->fiscalYear)->toBe(2027)
+        ->and($bareSnapshot->commonInfo->financingRows[3]->amount)->toBe('75.00');
+
+    $unmappedYearHtml = str_replace(['<th>2026</th>', '<th>2027</th>'], ['<th>Первый этап</th>', '<th>Второй этап</th>'], $bareYearHtml);
+    $unmappedSnapshot = (new CommonInfoParser)->parse(html: $unmappedYearHtml, strict: true);
+    expect($unmappedSnapshot->status)->not->toBe(DetailSnapshotStatus::Complete)
+        ->and($unmappedSnapshot->status)->toBe(DetailSnapshotStatus::Incomplete)
+        ->and($unmappedSnapshot->authorizesCommonInfoReconciliation())->toBeFalse()
+        ->and($unmappedSnapshot->commonInfo->financingRows)->toBe([]);
+});

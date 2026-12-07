@@ -140,7 +140,15 @@ final readonly class CardDomHelper
 
     public static function parseFiscalYear(string $header): ?int
     {
-        return preg_match('/(\d{4})\s*год/u', $header, $matches) === 1 ? (int) $matches[1] : null;
+        $normalized = self::normalizeWhitespace($header);
+        if (preg_match('/(\d{4})\s*год/u', $normalized, $matches) === 1) {
+            return (int) $matches[1];
+        }
+        if (preg_match('/^(20\d{2})$/', $normalized, $matches) === 1) {
+            return (int) $matches[1];
+        }
+
+        return null;
     }
 
     public static function itemTables(Crawler $crawler): Crawler
@@ -242,7 +250,9 @@ final readonly class CardDomHelper
             || $expectedItems === null
             || $expectedItems !== $parsedItems
             || $financingTable === null
+            || $financingTable->count() === 0
             || $financingDataRows < 1
+            || $yearIndices === []
             || $expectedFinancingRows !== $parsedFinancingRows) {
             self::logWarning('Вкладка common-info не подтверждает полный snapshot', [
                 'block_sections' => $crawler->filter('section.blockInfo__section')->count(),
@@ -252,6 +262,7 @@ final readonly class CardDomHelper
                 'expected_items' => $expectedItems,
                 'financing_tables' => $financingTable?->count() ?? 0,
                 'financing_data_rows' => $financingDataRows,
+                'financing_year_columns' => count($yearIndices),
                 'expected_financing_rows' => $expectedFinancingRows,
                 'parsed_financing_rows' => $parsedFinancingRows,
             ]);
