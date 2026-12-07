@@ -35,9 +35,9 @@
         "kind": "isolated_initial_schema_catalog",
         "source_candidate": [],
         "source_command": "core-test-install",
-        "source_run": "20261129T072028.865365Z-1078554",
-        "catalog_sha256": "7571fadafbf60049360c02a2f377e7d526ba55db8987c1899662831c70cdc52c",
-        "schema_sha256": "2c8ef7e19780c3569fa00fd0d0740d1ef326697b4143fd3aac12f310bec2f45c",
+        "source_run": "20261207T192143.000000Z-p03-round2",
+        "catalog_sha256": "1f06b8c794928f1720c78da45815c299e1534793644a818cf13e3cb29db86065",
+        "schema_sha256": "85df0c021a1c034792b9fc058bf915aae517379d8ec3ba34d493f97696a35205",
         "schema_inputs": {
             "app/Models/Llm/ExecutionTarget.php": "fd72e6eb7413856dc68a0c383d60ae804d28fa5f83adc3ef3eb0b410233de916",
             "app/Models/Llm/LlmCall.php": "190313be1db88f8b4068c054397108b5a305c86cc484fd92e0a5f2a758efca24",
@@ -111,7 +111,7 @@
             "database/migrations/2026_07_04_100015_create_prc_items_table.php": "79955876697bab0a83a1b1a3ac2b3e225db7039ce29ecc1eb6bf5162d190b133",
             "database/migrations/2026_07_04_100016_create_prc_financing_table.php": "d5e572d5715b4a448abadba51ba8a26caed8714e052587ce5c261f5b7f604101",
             "database/migrations/2026_07_04_100017_create_prc_eis_details_table.php": "fe351def8b711a81f2d3aee45583760624eb7aaf7ba0cba1b1c9e8fa6c763169",
-            "database/migrations/2026_07_04_100018_create_prc_documents_table.php": "c8f0cc1a47f5fd0e9e9c18d6f46fe23e05d718be59ca71c189442787d99d32fd",
+            "database/migrations/2026_07_04_100018_create_prc_documents_table.php": "96f8a57668c22706744b4549eac3b430e3945d315c0411a51edc8818c7387e18",
             "database/migrations/2026_07_04_100019_create_prc_document_versions_table.php": "ea8efdd47a7cde55035670868c2353b44b30900ca968f008d59b3985fdc369cb",
             "database/migrations/2026_07_04_100020_create_prc_protocols_table.php": "a38ac95a1e953cba9af8c0ba143db01d59204ac443d620ac19c784e24c0858b9",
             "database/migrations/2026_07_04_100021_create_prc_bids_table.php": "b5bb4354deccace52bf0f1f1e0f9878beebfc063d16ca4b5b080f01ef1c81564",
@@ -159,7 +159,7 @@
             "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php": "60bc99444dad006e92b6ba161214a0a9bc7b37492537fbc60b8b7d22a13e4787",
             "database/migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php": "14bf8d2ef09cf164f2f78c975a70618f915574289f9659550f44cd1c5c74ed8c"
         },
-        "note": "P4.3 evidence, not a P1.1 pass. All migration/model/partition-config input hashes matched before capture.",
+        "note": "P0.3 Round-2 live PostgreSQL 19.0 clean-install capture with pinned proxyma-core 9daa56a552b21971c1e692411892cd279bf0291f (12 migrations) and all 68 app migrations.",
         "amendments": [
             {
                 "item": "P1.6",
@@ -281,6 +281,30 @@
                 "catalog_sha256": "56a9d08c24dd7f158ff7e4424408eceb6aba423711ff238da61c2122a56546f5",
                 "schema_sha256": "b972f0bdcf80dc6cd1605f62282269d3fb910092604edd979b199fb0bc312094",
                 "note": "Remove staging NULL tuple/partial uniqueness; mandatory canonical artifact metadata and bytea version hash. Diagnostic capture is not an accepted install."
+            },
+            {
+                "item": "P0.3",
+                "kind": "live_pg19_clean_install_capture",
+                "source": "isolated clean install + MinimalSeeder on PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1)",
+                "postgres_version": "PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1)",
+                "proxyma_commit": "9daa56a552b21971c1e692411892cd279bf0291f",
+                "proxyma_migrations": [
+                    "2026_11_09_000001_create_pxm_authority_tables",
+                    "2026_11_10_000002_add_tenant_authorization",
+                    "2026_11_10_000004_add_panel_slot_bindings",
+                    "2026_11_10_000005_add_bounded_demand_queue",
+                    "2026_11_10_000006_add_atomic_reservations",
+                    "2026_11_10_000007_add_dispatch_refusal_evidence",
+                    "2026_11_10_000008_add_fixed_window_quotas",
+                    "2026_11_10_000009_add_recovery",
+                    "2026_11_10_000010_add_encrypted_secrets",
+                    "2026_11_10_000011_add_origin_cooldown",
+                    "2026_11_10_000012_protect_health_facts",
+                    "2026_11_10_000013_pin_health_claims"
+                ],
+                "catalog_sha256": "1f06b8c794928f1720c78da45815c299e1534793644a818cf13e3cb29db86065",
+                "schema_sha256": "85df0c021a1c034792b9fc058bf915aae517379d8ec3ba34d493f97696a35205",
+                "note": "Round-2 live PostgreSQL 19.0 capture after replacing prc_documents BEFORE DELETE trigger with BEFORE UPDATE trigger (fixing bulk DELETE 27000) and applying pinned proxyma-core 9daa56a552b21971c1e692411892cd279bf0291f (12 migrations)."
             }
         ],
         "p21_catalog": [],
@@ -448,7 +472,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100018_create_prc_documents_table.php",
-            "sha256": "c8f0cc1a47f5fd0e9e9c18d6f46fe23e05d718be59ca71c189442787d99d32fd",
+            "sha256": "96f8a57668c22706744b4549eac3b430e3945d315c0411a51edc8818c7387e18",
             "action": "adapt_baseline",
             "owner_item": "P2.18",
             "reason": "Atomic acquisition cutover; versioned source document reference descriptor.",

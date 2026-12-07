@@ -111,23 +111,26 @@ return new class extends Migration
             .'ON prc_documents (procurement_id, external_id) WHERE external_id IS NOT NULL',
         );
 
-        // Очищаем оба поля пары дедупликации до срабатывания FK ON DELETE SET NULL,
-        // иначе prc_documents_dedup_pair_check отклонит удаление (23514).
+        // При FK ON DELETE SET NULL на целевом документе сбрасываем и deduplication_reason,
+        // чтобы prc_documents_dedup_pair_check не падал (23514), а массовый DELETE не ловил 27000.
         DB::unprepared(<<<'SQL'
-CREATE OR REPLACE FUNCTION prc_documents_clear_dedup_on_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION prc_documents_clear_dedup_on_target_delete() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE prc_documents
-    SET deduplicated_by_document_id = NULL,
-        deduplication_reason = NULL
-    WHERE deduplicated_by_document_id = OLD.id;
+    IF OLD.deduplicated_by_document_id IS NOT NULL
+        AND NEW.deduplicated_by_document_id IS NULL
+        AND NEW.deduplication_reason IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM prc_documents WHERE id = OLD.deduplicated_by_document_id)
+    THEN
+        NEW.deduplication_reason := NULL;
+    END IF;
 
-    RETURN OLD;
+    RETURN NEW;
 END
 $$;
 
-CREATE TRIGGER prc_documents_clear_dedup_before_delete
-    BEFORE DELETE ON prc_documents
-    FOR EACH ROW EXECUTE FUNCTION prc_documents_clear_dedup_on_delete();
+CREATE TRIGGER prc_documents_clear_dedup_before_update
+    BEFORE UPDATE ON prc_documents
+    FOR EACH ROW EXECUTE FUNCTION prc_documents_clear_dedup_on_target_delete();
 SQL);
     }
 
@@ -136,8 +139,8 @@ SQL);
         Schema::dropIfExists('prc_procurement_documents');
         DB::statement('DROP INDEX IF EXISTS prc_documents_procurement_external_id_unique');
         DB::unprepared(<<<'SQL'
-DROP TRIGGER IF EXISTS prc_documents_clear_dedup_before_delete ON prc_documents;
-DROP FUNCTION IF EXISTS prc_documents_clear_dedup_on_delete();
+DROP TRIGGER IF EXISTS prc_documents_clear_dedup_before_update ON prc_documents;
+DROP FUNCTION IF EXISTS prc_documents_clear_dedup_on_target_delete();
 SQL);
         Schema::dropIfExists($this->table());
     }

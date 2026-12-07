@@ -54,12 +54,60 @@ test('prc_documents поддерживает иерархию архивов, д
         'deduplication_reason' => null,
     ])))->toBe('23514');
 
-    // Удаление целевого документа должно атомарно обнулять оба поля дедупликации без 23514.
+    // (a) Некорректный INSERT (NULL, 'reason') запрещён CHECK (23514).
+    expect(LedgerFixtures::sqlState(fn () => Document::factory()->create([
+        'platform_id' => $procurement->platform_id,
+        'procurement_id' => $procurement->id,
+        'deduplicated_by_document_id' => null,
+        'deduplication_reason' => 'orphan_reason_without_target',
+    ])))->toBe('23514');
+
+    // (b) Некорректный UPDATE, обнуляющий только deduplicated_by_document_id при живом родителе, запрещён CHECK (23514).
+    expect(LedgerFixtures::sqlState(fn () => DB::table('prc_documents')
+        ->where('id', $duplicate->id)
+        ->update(['deduplicated_by_document_id' => null])))->toBe('23514');
+
+    // (c) Удаление только целевого документа должно атомарно обнулять оба поля дедупликации без 23514.
     $child->delete();
     $duplicate->refresh();
 
     expect($duplicate->deduplicated_by_document_id)->toBeNull()
         ->and($duplicate->deduplication_reason)->toBeNull();
+
+    // (d) Массовое удаление цели и дубликата одним DELETE (при обоих порядках id/строк) не вызывает 27000/23514.
+    $targetFirst = Document::factory()->create([
+        'platform_id' => $procurement->platform_id,
+        'procurement_id' => $procurement->id,
+        'title' => 'target-first.xlsx',
+    ]);
+    $dupAfterTarget = Document::factory()->create([
+        'platform_id' => $procurement->platform_id,
+        'procurement_id' => $procurement->id,
+        'deduplicated_by_document_id' => $targetFirst->id,
+        'deduplication_reason' => 'higher_fidelity_format_sibling',
+        'title' => 'dup-after-target.pdf',
+    ]);
+
+    expect(DB::delete('DELETE FROM prc_documents WHERE id IN (?, ?)', [$targetFirst->id, $dupAfterTarget->id]))->toBe(2)
+        ->and(DB::table('prc_documents')->whereIn('id', [$targetFirst->id, $dupAfterTarget->id])->count())->toBe(0);
+
+    $dupFirst = Document::factory()->create([
+        'platform_id' => $procurement->platform_id,
+        'procurement_id' => $procurement->id,
+        'title' => 'dup-first.pdf',
+    ]);
+    $targetAfterDup = Document::factory()->create([
+        'platform_id' => $procurement->platform_id,
+        'procurement_id' => $procurement->id,
+        'title' => 'target-after-dup.xlsx',
+    ]);
+    DB::table('prc_documents')->where('id', $dupFirst->id)->update([
+        'deduplicated_by_document_id' => $targetAfterDup->id,
+        'deduplication_reason' => 'higher_fidelity_format_sibling',
+    ]);
+
+    expect(DB::delete('DELETE FROM prc_documents WHERE id IN (?, ?)', [$dupFirst->id, $targetAfterDup->id]))->toBe(2)
+        ->and(DB::table('prc_documents')->whereIn('id', [$dupFirst->id, $targetAfterDup->id])->count())->toBe(0);
 });
 
 test('llm каталог (providers, models, accounts, quota_snapshots, targets, policies, async) создаётся без PG ENUM и держит инварианты', function (): void {
