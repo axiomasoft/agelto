@@ -47,6 +47,12 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
         if ($checkpoint->excludedEgressIds !== []) {
             $payload['excluded_egress_ids'] = $checkpoint->excludedEgressIds;
         }
+        if ($checkpoint->desktopUploadRetries > 0) {
+            $payload['desktop_upload_retries'] = $checkpoint->desktopUploadRetries;
+        }
+        if ($checkpoint->ignoredFailedDesktopTaskId !== null) {
+            $payload['ignored_failed_desktop_task_id'] = $checkpoint->ignoredFailedDesktopTaskId;
+        }
 
         return new VersionedPayload(json_encode($payload, JSON_THROW_ON_ERROR), 1);
     }
@@ -57,9 +63,9 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
         if ($d === []) {
             return new DownloadProgress;
         }
-        $required = ['http_waf_failures', 'varnish_empty_retries', 'desktop_task_id'];
-        $allowed = [...$required, 'excluded_egress_ids'];
-        if (array_diff($required, array_keys($d)) !== [] || array_diff(array_keys($d), $allowed) !== []) {
+        $requiredKeys = ['http_waf_failures', 'varnish_empty_retries', 'desktop_task_id'];
+        $allowedKeys = [...$requiredKeys, 'excluded_egress_ids', 'desktop_upload_retries', 'ignored_failed_desktop_task_id'];
+        if (array_diff($requiredKeys, array_keys($d)) !== [] || array_diff(array_keys($d), $allowedKeys) !== []) {
             throw new \InvalidArgumentException('Unknown download progress.');
         }
 
@@ -68,6 +74,12 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
             varnishEmptyRetries: $this->integer($d['varnish_empty_retries']),
             desktopTaskId: $this->nullableText($d['desktop_task_id']),
             excludedEgressIds: array_key_exists('excluded_egress_ids', $d) ? $this->textList($d['excluded_egress_ids']) : [],
+            desktopUploadRetries: array_key_exists('desktop_upload_retries', $d)
+                ? $this->integer($d['desktop_upload_retries'])
+                : 0,
+            ignoredFailedDesktopTaskId: array_key_exists('ignored_failed_desktop_task_id', $d)
+                ? $this->nullableText($d['ignored_failed_desktop_task_id'])
+                : null,
         );
     }
 

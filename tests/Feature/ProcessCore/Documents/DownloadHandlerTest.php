@@ -325,6 +325,15 @@ test('DownloadStageCodec сохраняет detectedExtension, DownloadProgress 
     $progress = new DownloadProgress(httpWafFailures: 2, varnishEmptyRetries: 1, desktopTaskId: '01900000-0000-7000-8000-000000000001');
     expect($codec->decodeCheckpoint($codec->encodeCheckpoint($progress)))->toEqual($progress);
 
+    $retryProgress = new DownloadProgress(
+        httpWafFailures: 1,
+        varnishEmptyRetries: 2,
+        desktopTaskId: '01900000-0000-7000-8000-000000000002',
+        desktopUploadRetries: 2,
+        ignoredFailedDesktopTaskId: '01900000-0000-7000-8000-000000000001',
+    );
+    expect($codec->decodeCheckpoint($codec->encodeCheckpoint($retryProgress)))->toEqual($retryProgress);
+
     $blob = new BlobReference(
         LedgerFixtures::uuid(),
         LedgerFixtures::uuid(),

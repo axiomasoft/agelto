@@ -37,6 +37,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
+use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
@@ -66,6 +67,8 @@ final readonly class DownloadHandler implements StageHandler
     private const int MAX_VARNISH_EMPTY_RETRIES = 3;
 
     private const int MAX_RANGE_RESUME_ATTEMPTS = 3;
+
+    private const int MAX_DESKTOP_UPLOAD_RETRIES = 2;
 
     public function __construct(private DocumentAccessResolver $access, private PlatformOutbound $outbound,
         private DownloadStorageRepository $storage, private DocumentVersionRepository $versions,
@@ -100,7 +103,7 @@ final readonly class DownloadHandler implements StageHandler
         $progress = $rawProgress instanceof DownloadProgress ? $rawProgress : new DownloadProgress;
         $settings = $this->acquisitionSettings();
 
-        $desktopOutcome = $this->handleDesktopTaskIfPresent($head, $plan, $progress, $execution);
+        $desktopOutcome = $this->handleDesktopTaskIfPresent($input, $head, $plan, $progress, $execution, $settings);
         if ($desktopOutcome !== null) {
             return $desktopOutcome;
         }
@@ -115,10 +118,12 @@ final readonly class DownloadHandler implements StageHandler
                 return $pending;
             }
             $progress = new DownloadProgress(
-                $progress->httpWafFailures,
-                $progress->varnishEmptyRetries,
-                null,
-                $progress->excludedEgressIds,
+                httpWafFailures: $progress->httpWafFailures,
+                varnishEmptyRetries: $progress->varnishEmptyRetries,
+                desktopTaskId: null,
+                excludedEgressIds: $progress->excludedEgressIds,
+                desktopUploadRetries: $progress->desktopUploadRetries,
+                ignoredFailedDesktopTaskId: $progress->ignoredFailedDesktopTaskId,
             );
             $execution->checkpoint($progress);
         }
@@ -447,7 +452,14 @@ final readonly class DownloadHandler implements StageHandler
             $excludedEgressIds[] = $failedEgressId;
         }
         $nextRetries = $progress->varnishEmptyRetries + 1;
-        $nextProgress = new DownloadProgress($progress->httpWafFailures, $nextRetries, $progress->desktopTaskId, $excludedEgressIds);
+        $nextProgress = new DownloadProgress(
+            httpWafFailures: $progress->httpWafFailures,
+            varnishEmptyRetries: $nextRetries,
+            desktopTaskId: $progress->desktopTaskId,
+            excludedEgressIds: $excludedEgressIds,
+            desktopUploadRetries: $progress->desktopUploadRetries,
+            ignoredFailedDesktopTaskId: $progress->ignoredFailedDesktopTaskId,
+        );
         $execution->checkpoint($nextProgress);
 
         if ($nextRetries <= self::MAX_VARNISH_EMPTY_RETRIES) {
@@ -517,7 +529,14 @@ final readonly class DownloadHandler implements StageHandler
         ?RetryAt $minimumRetryAt = null,
     ): StageOutcome {
         $nextFailures = $progress->httpWafFailures + 1;
-        $nextProgress = new DownloadProgress($nextFailures, $progress->varnishEmptyRetries, $progress->desktopTaskId, $progress->excludedEgressIds);
+        $nextProgress = new DownloadProgress(
+            httpWafFailures: $nextFailures,
+            varnishEmptyRetries: $progress->varnishEmptyRetries,
+            desktopTaskId: $progress->desktopTaskId,
+            excludedEgressIds: $progress->excludedEgressIds,
+            desktopUploadRetries: $progress->desktopUploadRetries,
+            ignoredFailedDesktopTaskId: $progress->ignoredFailedDesktopTaskId,
+        );
         $execution->checkpoint($nextProgress);
 
         if ($nextFailures >= $settings['maxHttpFailures']) {
@@ -595,11 +614,14 @@ final readonly class DownloadHandler implements StageHandler
         return null;
     }
 
+    /** @param array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string} $settings */
     private function handleDesktopTaskIfPresent(
+        DownloadInput $input,
         DocumentHead $head,
         DocumentFetchPlan $plan,
         DownloadProgress $progress,
         ExecutionContext $execution,
+        array $settings,
     ): ?StageOutcome {
         if (! Schema::hasTable('prc_desktop_download_tasks')) {
             return null;
@@ -607,11 +629,13 @@ final readonly class DownloadHandler implements StageHandler
 
         $workId = $execution->lease()->workId->value->value;
         $task = LedgerRow::one(
-            "SELECT id, status, uploaded_blob_id, uploaded_filename, uploaded_mime,
+            "SELECT id, status, route_profile_key, uploaded_blob_id, uploaded_filename, uploaded_mime,
                     uploaded_size_bytes, encode(uploaded_sha256, 'hex') AS uploaded_sha256_hex, error_code
              FROM prc_desktop_download_tasks
              WHERE work_id = ?
-             ORDER BY created_at DESC, id DESC
+             ORDER BY CASE WHEN status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                      created_at DESC,
+                      id DESC
              LIMIT 1",
             [$workId],
         );
@@ -621,18 +645,20 @@ final readonly class DownloadHandler implements StageHandler
         }
 
         $status = $task->string('status');
+        $taskId = $task->string('id');
         if ($status === 'uploaded') {
-            return $this->consumeDesktopUploadedTask($head, $plan, $task, $execution);
+            return $this->consumeDesktopUploadedTask($input, $head, $plan, $progress, $task, $execution, $settings);
         }
 
         if (in_array($status, ['pending', 'leased'], true)) {
-            $taskId = $task->string('id');
             if ($progress->desktopTaskId !== $taskId) {
                 $execution->checkpoint(new DownloadProgress(
-                    $progress->httpWafFailures,
-                    $progress->varnishEmptyRetries,
-                    $taskId,
-                    $progress->excludedEgressIds,
+                    httpWafFailures: $progress->httpWafFailures,
+                    varnishEmptyRetries: $progress->varnishEmptyRetries,
+                    desktopTaskId: $taskId,
+                    excludedEgressIds: $progress->excludedEgressIds,
+                    desktopUploadRetries: $progress->desktopUploadRetries,
+                    ignoredFailedDesktopTaskId: $progress->ignoredFailedDesktopTaskId,
                 ));
             }
 
@@ -643,6 +669,19 @@ final readonly class DownloadHandler implements StageHandler
         }
 
         if ($status === 'failed') {
+            if ($progress->ignoredFailedDesktopTaskId === $taskId) {
+                return null;
+            }
+
+            $execution->checkpoint(new DownloadProgress(
+                httpWafFailures: $progress->httpWafFailures,
+                varnishEmptyRetries: $progress->varnishEmptyRetries,
+                desktopTaskId: null,
+                excludedEgressIds: $progress->excludedEgressIds,
+                desktopUploadRetries: 0,
+                ignoredFailedDesktopTaskId: $taskId,
+            ));
+
             ProcessLog::deliveryWarning('download_blocked', [
                 'stage' => 'download',
                 'reason' => 'desktop_download_failed',
@@ -655,11 +694,15 @@ final readonly class DownloadHandler implements StageHandler
         return null;
     }
 
+    /** @param array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string} $settings */
     private function consumeDesktopUploadedTask(
+        DownloadInput $input,
         DocumentHead $head,
         DocumentFetchPlan $plan,
+        DownloadProgress $progress,
         LedgerRow $task,
         ExecutionContext $execution,
+        array $settings,
     ): StageOutcome {
         $blobId = $task->nullableString('uploaded_blob_id');
         if ($blobId === null) {
@@ -679,6 +722,7 @@ final readonly class DownloadHandler implements StageHandler
         }
 
         $taskId = $task->string('id');
+        $routeProfileKey = $task->nullableString('route_profile_key') ?? $settings['routeProfileKey'];
         $blob = ArtifactRepository::reference($blobRow);
         $recordedSize = $task->nullableInt('uploaded_size_bytes');
         $recordedSha = $task->nullableString('uploaded_sha256_hex');
@@ -690,30 +734,47 @@ final readonly class DownloadHandler implements StageHandler
             || $blob->sizeBytes < 1
             || $blob->sizeBytes > $this->policy->maxBytes
         ) {
-            app(DesktopDownloadTaskRepository::class)->markUploadedRejected(
+            return $this->rejectUploadedDesktopTask(
+                $input,
+                $plan,
+                $progress,
+                $execution,
                 $taskId,
+                $routeProfileKey,
                 'uploaded_blob_integrity_mismatch',
                 'Uploaded blob metadata disagreed with task record or policy max_bytes.',
             );
-
-            return new StageBlocked(BlockedReason::PolicyReview);
         }
 
         if (
             ($plan->expectedBytes !== null && $plan->expectedBytes !== $blob->sizeBytes)
             || ($plan->expectedHash !== null && $plan->expectedHash->hex !== $blob->hash->hex)
         ) {
-            app(DesktopDownloadTaskRepository::class)->markUploadedRejected(
+            return $this->rejectUploadedDesktopTask(
+                $input,
+                $plan,
+                $progress,
+                $execution,
                 $taskId,
+                $routeProfileKey,
                 'expected_digest_or_size_mismatch',
                 'Uploaded blob disagreed with fetch plan expected size or SHA-256.',
             );
-
-            return new StageBlocked(BlockedReason::PolicyReview);
         }
 
         try {
             $prefix = $this->blobs->verifyBlobReference($blob, $execution);
+        } catch (BlobIntegrityMismatchException $mismatch) {
+            return $this->rejectUploadedDesktopTask(
+                $input,
+                $plan,
+                $progress,
+                $execution,
+                $taskId,
+                $routeProfileKey,
+                'stored_blob_integrity_mismatch',
+                $mismatch->getMessage(),
+            );
         } catch (ArtifactUnavailable|FilesystemException $failure) {
             ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
@@ -727,13 +788,16 @@ final readonly class DownloadHandler implements StageHandler
             || EisDefaultParsingRules::isAnubisHtml($prefix)
             || EisDefaultParsingRules::isTransientErrorHtml($prefix)
         ) {
-            app(DesktopDownloadTaskRepository::class)->markUploadedRejected(
+            return $this->rejectUploadedDesktopTask(
+                $input,
+                $plan,
+                $progress,
+                $execution,
                 $taskId,
+                $routeProfileKey,
                 'anubis_or_html_payload',
                 'Uploaded blob failed HTML/Anubis content inspection.',
             );
-
-            return new StageBlocked(BlockedReason::PolicyReview);
         }
 
         $resolvedFilename = $this->sanitizeFilename($task->nullableString('uploaded_filename') ?? $plan->filename) ?? 'document';
@@ -768,6 +832,69 @@ final readonly class DownloadHandler implements StageHandler
             ),
             preCataloguedBlob: $blob,
         ));
+    }
+
+    private function rejectUploadedDesktopTask(
+        DownloadInput $input,
+        DocumentFetchPlan $plan,
+        DownloadProgress $progress,
+        ExecutionContext $execution,
+        string $taskId,
+        string $routeProfileKey,
+        string $errorCode,
+        string $detail,
+    ): StageOutcome {
+        app(DesktopDownloadTaskRepository::class)->markUploadedRejected($taskId, $errorCode, $detail);
+
+        $nextRetries = $progress->desktopUploadRetries + 1;
+        if ($nextRetries > self::MAX_DESKTOP_UPLOAD_RETRIES) {
+            $execution->checkpoint(new DownloadProgress(
+                httpWafFailures: $progress->httpWafFailures,
+                varnishEmptyRetries: $progress->varnishEmptyRetries,
+                desktopTaskId: null,
+                excludedEgressIds: $progress->excludedEgressIds,
+                desktopUploadRetries: 0,
+                ignoredFailedDesktopTaskId: $taskId,
+            ));
+
+            ProcessLog::deliveryWarning('download_blocked', [
+                'stage' => 'download',
+                'reason' => 'desktop_upload_rejected_retries_exhausted',
+                'error_code' => $errorCode,
+                'retries' => $progress->desktopUploadRetries,
+            ]);
+
+            return new StageBlocked(BlockedReason::PolicyReview);
+        }
+
+        $retryTaskId = $this->enqueueDesktopTask(
+            $input,
+            $plan,
+            $execution,
+            $routeProfileKey,
+            (string) Str::uuid(),
+        );
+
+        $execution->checkpoint(new DownloadProgress(
+            httpWafFailures: $progress->httpWafFailures,
+            varnishEmptyRetries: $progress->varnishEmptyRetries,
+            desktopTaskId: $retryTaskId,
+            excludedEgressIds: $progress->excludedEgressIds,
+            desktopUploadRetries: $nextRetries,
+            ignoredFailedDesktopTaskId: $taskId,
+        ));
+
+        ProcessLog::deliveryWarning('download_deferred', [
+            'stage' => 'download',
+            'reason' => 'desktop_upload_rejected_retrying',
+            'error_code' => $errorCode,
+            'retry' => $nextRetries,
+        ]);
+
+        return new StageDeferred(
+            DeferralReason::WaitingRemoteJob,
+            new RetryAt($this->clock->dbNow()->value->modify('+60 seconds')),
+        );
     }
 
     /**
@@ -959,7 +1086,33 @@ final readonly class DownloadHandler implements StageHandler
         ExecutionContext $execution,
         string $routeProfileKey,
     ): StageDeferred {
-        $taskId = $progress->desktopTaskId ?? (string) Str::uuid();
+        $candidateTaskId = $progress->desktopTaskId !== null && $progress->desktopTaskId !== $progress->ignoredFailedDesktopTaskId
+            ? $progress->desktopTaskId
+            : (string) Str::uuid();
+        $taskId = $this->enqueueDesktopTask($input, $plan, $execution, $routeProfileKey, $candidateTaskId);
+
+        $execution->checkpoint(new DownloadProgress(
+            httpWafFailures: $progress->httpWafFailures,
+            varnishEmptyRetries: $progress->varnishEmptyRetries,
+            desktopTaskId: $taskId,
+            excludedEgressIds: $progress->excludedEgressIds,
+            desktopUploadRetries: $progress->desktopUploadRetries,
+            ignoredFailedDesktopTaskId: $progress->ignoredFailedDesktopTaskId,
+        ));
+
+        return new StageDeferred(
+            DeferralReason::WaitingRemoteJob,
+            new RetryAt($this->clock->dbNow()->value->modify('+60 seconds')),
+        );
+    }
+
+    private function enqueueDesktopTask(
+        DownloadInput $input,
+        DocumentFetchPlan $plan,
+        ExecutionContext $execution,
+        string $routeProfileKey,
+        string $taskId,
+    ): string {
         $workId = $execution->lease()->workId->value->value;
 
         if (Schema::hasTable('prc_desktop_download_tasks')
@@ -974,20 +1127,11 @@ final readonly class DownloadHandler implements StageHandler
                 maxBytes: $plan->request->profile->maxEntityBytes,
                 taskId: $taskId,
             );
-            $taskId = $task->id;
+
+            return $task->id;
         }
 
-        $execution->checkpoint(new DownloadProgress(
-            $progress->httpWafFailures,
-            $progress->varnishEmptyRetries,
-            $taskId,
-            $progress->excludedEgressIds,
-        ));
-
-        return new StageDeferred(
-            DeferralReason::WaitingRemoteJob,
-            new RetryAt($this->clock->dbNow()->value->modify('+60 seconds')),
-        );
+        return $taskId;
     }
 
     /**

@@ -13,6 +13,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
+use App\Exceptions\Procurement\Document\BlobIntegrityMismatchException;
 use App\Repositories\Procurement\Document\ArtifactRepairRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -260,7 +261,7 @@ final readonly class BlobStore
                 $length = strlen($chunk);
                 $bytes += $length;
                 if ($bytes > $blob->sizeBytes) {
-                    throw new ArtifactUnavailable('Pre-catalogued blob exceeds recorded size.');
+                    throw new BlobIntegrityMismatchException('Pre-catalogued blob exceeds recorded size.');
                 }
                 hash_update($context, $chunk);
                 if (strlen($prefix) < 8192) {
@@ -268,8 +269,11 @@ final readonly class BlobStore
                 }
             }
             $actualHash = hash_final($context);
-            if ($bytes !== $blob->sizeBytes || ! hash_equals($blob->hash->hex, $actualHash)) {
-                throw new ArtifactUnavailable('Pre-catalogued blob verification failed.');
+            if ($bytes !== $blob->sizeBytes) {
+                throw new BlobIntegrityMismatchException('Pre-catalogued blob size mismatch (truncated object).');
+            }
+            if (! hash_equals($blob->hash->hex, $actualHash)) {
+                throw new BlobIntegrityMismatchException('Pre-catalogued blob SHA-256 mismatch.');
             }
 
             return $prefix;

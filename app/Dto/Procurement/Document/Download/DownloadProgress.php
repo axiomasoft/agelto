@@ -17,8 +17,10 @@ final readonly class DownloadProgress implements StageCheckpoint
         public int $varnishEmptyRetries = 0,
         public ?string $desktopTaskId = null,
         public array $excludedEgressIds = [],
+        public int $desktopUploadRetries = 0,
+        public ?string $ignoredFailedDesktopTaskId = null,
     ) {
-        if ($httpWafFailures < 0 || $varnishEmptyRetries < 0) {
+        if ($httpWafFailures < 0 || $varnishEmptyRetries < 0 || $desktopUploadRetries < 0) {
             throw new \InvalidArgumentException('Download progress counters cannot be negative.');
         }
         if ($desktopTaskId !== null && $desktopTaskId === '') {
@@ -28,6 +30,9 @@ final readonly class DownloadProgress implements StageCheckpoint
             if ($egressId === '') {
                 throw new \InvalidArgumentException('Excluded egress IDs must be non-empty strings.');
             }
+        }
+        if ($ignoredFailedDesktopTaskId !== null && $ignoredFailedDesktopTaskId === '') {
+            throw new \InvalidArgumentException('Ignored failed desktop task ID cannot be empty.');
         }
     }
 

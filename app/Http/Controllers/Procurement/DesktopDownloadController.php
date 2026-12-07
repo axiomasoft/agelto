@@ -64,9 +64,7 @@ final readonly class DesktopDownloadController
 
         $profileName = is_string($validated['profile_name'] ?? null) ? $validated['profile_name'] : '';
         $routeProfileKey = is_string($validated['route_profile_key'] ?? null) ? $validated['route_profile_key'] : '';
-        $leaseSeconds = is_int($validated['lease_seconds'] ?? null)
-            ? $validated['lease_seconds']
-            : $this->defaultLeaseSeconds();
+        $leaseSeconds = self::nullableInt($validated['lease_seconds'] ?? null) ?? $this->defaultLeaseSeconds();
 
         try {
             $claimed = $this->tasks->claimNext($workstation['id'], $profileName, $routeProfileKey, $leaseSeconds);
@@ -111,21 +109,20 @@ final readonly class DesktopDownloadController
             'lease_seconds' => ['nullable', 'integer', 'min:60', 'max:600'],
         ]);
 
+        $canonicalTaskId = strtolower(trim($task));
         $profileName = is_string($validated['profile_name'] ?? null) ? $validated['profile_name'] : '';
-        $leaseAttempt = is_int($validated['lease_attempt'] ?? null) ? $validated['lease_attempt'] : 0;
-        $bytesTransferred = is_int($validated['bytes_transferred'] ?? null) ? $validated['bytes_transferred'] : null;
-        $leaseSeconds = is_int($validated['lease_seconds'] ?? null)
-            ? $validated['lease_seconds']
-            : $this->defaultLeaseSeconds();
+        $leaseAttempt = self::nullableInt($validated['lease_attempt'] ?? null) ?? 0;
+        $bytesTransferred = self::nullableInt($validated['bytes_transferred'] ?? null);
+        $leaseSeconds = self::nullableInt($validated['lease_seconds'] ?? null) ?? $this->defaultLeaseSeconds();
 
-        $result = $this->tasks->renewLease($task, $workstation['id'], $profileName, $leaseAttempt, $leaseSeconds, $bytesTransferred);
+        $result = $this->tasks->renewLease($canonicalTaskId, $workstation['id'], $profileName, $leaseAttempt, $leaseSeconds, $bytesTransferred);
 
         return match ($result['outcome']) {
             'not_found' => $this->jsonError('Download task not found.', 404),
             'forbidden' => $this->jsonError('Download task belongs to another workstation or profile.', 403),
             'conflict' => $this->jsonError('Download task lease is inactive or expired.', 409),
             'renewed' => response()->json([
-                'task_id' => $task,
+                'task_id' => $canonicalTaskId,
                 'lease_until' => $result['lease_until'] ?? null,
             ], 200, self::NO_STORE),
         };
@@ -176,10 +173,12 @@ final readonly class DesktopDownloadController
             $decodedFilename = $this->sanitizeFilename($decoded);
         }
 
-        // Атомарная сериализация upload по task_id до чтения потока и S3 PUT (исключает двойной S3 PUT при перекрытии запросов).
+        $canonicalTaskId = strtolower(trim($task));
+
+        // Атомарная сериализация upload по каноническому task_id до чтения потока и S3 PUT (исключает двойной S3 PUT при перекрытии запросов).
         $lockAcquired = LedgerRow::one(
             "SELECT pg_try_advisory_lock(hashtextextended('agelto.desktop_upload:' || ?, 0)) AS acquired",
-            [$task],
+            [$canonicalTaskId],
         )?->bool('acquired') === true;
         if (! $lockAcquired) {
             return $this->jsonError('Another upload is already in progress for this task.', 409, 'upload_in_progress');
@@ -189,7 +188,7 @@ final readonly class DesktopDownloadController
         $spool = null;
         $reservation = null;
         try {
-            $preCheck = $this->tasks->checkUploadOwnership($task, $workstation['id'], $profileName, $leaseAttempt);
+            $preCheck = $this->tasks->checkUploadOwnership($canonicalTaskId, $workstation['id'], $profileName, $leaseAttempt);
             if ($preCheck['outcome'] !== 'ok') {
                 return match ($preCheck['outcome']) {
                     'not_found' => $this->jsonError('Download task not found.', 404),
@@ -287,7 +286,7 @@ final readonly class DesktopDownloadController
             $detectedExtension = DocumentExtensionDetector::fromContent($detectedMime, $prefix, $resolvedFilename);
 
             $persisted = $this->tasks->markUploadedAndWakeWork(
-                taskId: $task,
+                taskId: $canonicalTaskId,
                 workstationId: $workstation['id'],
                 profileName: $profileName,
                 leaseAttempt: $leaseAttempt,
@@ -308,7 +307,7 @@ final readonly class DesktopDownloadController
             $blob = $persisted['blob'];
 
             return response()->json([
-                'task_id' => $task,
+                'task_id' => $canonicalTaskId,
                 'blob_id' => $blob->id->value,
                 'size_bytes' => $blob->sizeBytes,
                 'sha256' => $blob->hash->hex,
@@ -328,7 +327,7 @@ final readonly class DesktopDownloadController
                     ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
                 }
             }
-            DB::select("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))", [$task]);
+            DB::select("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))", [$canonicalTaskId]);
         }
     }
 
@@ -349,14 +348,15 @@ final readonly class DesktopDownloadController
             'lease_attempt' => ['required', 'integer', 'min:1'],
         ]);
 
+        $canonicalTaskId = strtolower(trim($task));
         $errorCode = is_string($validated['error_code'] ?? null) ? $validated['error_code'] : '';
         $detail = is_string($validated['detail'] ?? null) ? $validated['detail'] : null;
         $retryable = (bool) ($validated['retryable'] ?? false);
         $profileName = is_string($validated['profile_name'] ?? null) ? $validated['profile_name'] : '';
-        $leaseAttempt = is_int($validated['lease_attempt'] ?? null) ? $validated['lease_attempt'] : 0;
+        $leaseAttempt = self::nullableInt($validated['lease_attempt'] ?? null) ?? 0;
 
         $result = $this->tasks->markFailOrRequeue(
-            taskId: $task,
+            taskId: $canonicalTaskId,
             workstationId: $workstation['id'],
             profileName: $profileName,
             leaseAttempt: $leaseAttempt,
@@ -370,7 +370,7 @@ final readonly class DesktopDownloadController
             'forbidden' => $this->jsonError('Download task belongs to another workstation or profile.', 403),
             'conflict' => $this->jsonError('Download task lease is inactive or expired.', 409),
             'requeued', 'failed' => response()->json([
-                'task_id' => $task,
+                'task_id' => $canonicalTaskId,
                 'status' => $result['status'] ?? null,
                 'attempts' => $result['attempts'] ?? null,
             ], 200, self::NO_STORE),
@@ -478,5 +478,17 @@ final readonly class DesktopDownloadController
         }
 
         return $candidate;
+    }
+
+    private static function nullableInt(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/^-?\d+$/', trim($value)) === 1) {
+            return (int) trim($value);
+        }
+
+        return null;
     }
 }

@@ -268,6 +268,7 @@ final readonly class DesktopWorkstationSyncService
                 'b.route_id',
                 'b.auto_managed',
                 'b.binding_revision',
+                'b.applied_generation',
                 'b.apply_status',
                 'w.route_profile_key',
             ]);
@@ -303,7 +304,15 @@ final readonly class DesktopWorkstationSyncService
             $removedFromProfile,
         );
 
-        return $descriptor['mode'] === 'proxy' ? 'eligible' : 'blocked';
+        if ($descriptor['mode'] !== 'proxy') {
+            return 'blocked';
+        }
+
+        if (self::nullableStr($binding->applied_generation) !== $descriptor['generation']) {
+            return 'not_applied';
+        }
+
+        return 'eligible';
     }
 
     /** @return array{workstation_id: string, route_profile_key: ?string, profiles: list<array<string, mixed>>} */
