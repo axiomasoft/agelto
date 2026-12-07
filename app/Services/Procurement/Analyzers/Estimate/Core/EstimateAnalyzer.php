@@ -55,6 +55,9 @@ final readonly class EstimateAnalyzer implements DocumentAnalyzer, SupportsResul
             EstimatePromptStep::ExtractionPassport,
             EstimatePromptStep::ExtractionRows,
             EstimatePromptStep::ExtractionTotals,
+            EstimatePromptStep::ExtractionColumnMapper,
+            EstimatePromptStep::ExtractionAttachedFull,
+            EstimatePromptStep::ExtractionRepair,
         ];
     }
 

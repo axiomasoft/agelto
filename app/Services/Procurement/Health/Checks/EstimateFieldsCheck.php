@@ -38,7 +38,11 @@ final readonly class EstimateFieldsCheck implements PassiveHealthCheck
         $sample = $estimates->count();
         $badEstimates = $estimates->filter(fn (Estimate $estimate): bool => in_array(
             $estimate->validation_status,
-            [EstimateValidationStatus::Suspicious->value, EstimateValidationStatus::Invalid->value],
+            [
+                EstimateValidationStatus::Suspicious->value,
+                EstimateValidationStatus::Invalid->value,
+                EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
+            ],
             strict: true,
         ))->count();
         $items = Item::query()

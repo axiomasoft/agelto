@@ -73,3 +73,24 @@ test('проверка полей смет анализирует только �
         ->and($result->sampleSize)->toBe(1)
         ->and($result->measured['validation_bad'])->toBe(1);
 });
+
+test('проверка полей смет учитывает arithmetic_discrepancy_flagged в validation_bad даже при полностью заполненной строке', function (): void {
+    $platform = Platform::factory()->create(['code' => 'eis']);
+    $estimate = Estimate::factory()->create([
+        'platform_id' => $platform->id,
+        'validation_status' => EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
+    ]);
+    Item::factory()->create([
+        'estimate_id' => $estimate->id,
+        'code' => 'ФЕР01-01-001-01',
+        'name' => 'Разработка грунта',
+        'unit' => 'м3',
+        'quantity' => '10.000000',
+    ]);
+
+    $result = app(EstimateFieldsCheck::class)->run($platform, app(HealthBaselineReader::class)->read(), now()->subDay(), now());
+
+    expect($result->verdict)->toBe(PlatformCheckVerdict::Broken)
+        ->and($result->measured['validation_bad'])->toBe(1)
+        ->and($result->measured['items_bad'])->toBe(0);
+});

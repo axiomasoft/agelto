@@ -17,7 +17,7 @@ use UnexpectedValueException;
 final readonly class PostgresBulkInserter
 {
     /**
-     * @param  array<string, 'int2'|'int4'|'int8'|'text'|'numeric'|'jsonb'>  $columns
+     * @param  array<string, 'int2'|'int4'|'int8'|'text'|'numeric'|'jsonb'|'bool'>  $columns
      * @param  list<array<string, mixed>>  $rows
      * @return list<object>
      */
@@ -36,6 +36,7 @@ final readonly class PostgresBulkInserter
                 'text' => self::pgTextArray($values),
                 'numeric' => self::pgNumericArray($values),
                 'jsonb' => self::pgJsonbArray($values),
+                'bool' => self::pgBoolArray($values),
             };
             $arrays[] = "?::{$type}[]";
         }
@@ -74,6 +75,25 @@ final readonly class PostgresBulkInserter
                 throw new InvalidArgumentException('Expected integer array value.');
             }
             $encoded[] = (string) $value;
+        }
+
+        return '{'.implode(',', $encoded).'}';
+    }
+
+    /** @param list<mixed> $values */
+    public static function pgBoolArray(array $values): string
+    {
+        $encoded = [];
+        foreach ($values as $value) {
+            if ($value === null) {
+                $encoded[] = 'NULL';
+
+                continue;
+            }
+            if (! is_bool($value)) {
+                throw new InvalidArgumentException('Expected boolean array value.');
+            }
+            $encoded[] = $value ? 'true' : 'false';
         }
 
         return '{'.implode(',', $encoded).'}';

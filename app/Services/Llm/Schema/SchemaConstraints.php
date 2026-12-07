@@ -10,6 +10,6 @@ use Attribute;
 #[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
 final readonly class SchemaConstraints
 {
-    /** @param array<string, int|string|bool> $keywords */
+    /** @param array<string, int|string|bool|list<int|string>> $keywords */
     public function __construct(public array $keywords) {}
 }

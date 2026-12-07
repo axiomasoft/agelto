@@ -165,3 +165,52 @@ test('strictify логирует warning при превышении порог�
 
     Log::shouldHaveReceived('warning')->once();
 });
+
+test('audit и strictify учитывают union-контейнеры ["array", "null"] и ["object", "null"] в лимите глубины 10', function (): void {
+    $compiler = new OpenAiStrictSchemaCompiler;
+
+    $wrapArrays = static function (int $levels): array {
+        $node = ['type' => 'string'];
+        for ($i = 0; $i < $levels; $i++) {
+            $node = ['type' => ['array', 'null'], 'items' => $node];
+        }
+
+        return [
+            'type' => 'object',
+            'properties' => ['nested' => $node],
+            'required' => ['nested'],
+            'additionalProperties' => false,
+        ];
+    };
+
+    // Корень (1) + 9 вложенных ["array", "null"] = глубина 10 (принимается).
+    $depth10 = $wrapArrays(9);
+    $strict10 = $compiler->strictify($depth10);
+    expect($compiler->audit($strict10)['depth'])->toBe(10);
+
+    // Корень (1) + 10 вложенных ["array", "null"] = глубина 11 (отклоняется > 10).
+    $depth11 = $wrapArrays(10);
+    expect(fn () => $compiler->audit($depth11))
+        ->toThrow(InvalidSchemaException::class, 'nesting depth 11 exceeds OpenAI limit of 10')
+        ->and(fn () => $compiler->strictify($depth11))
+        ->toThrow(InvalidSchemaException::class, 'nesting depth 11 exceeds OpenAI limit of 10');
+
+    // То же для union ["object", "null"]: 10 уровней внутри корня = глубина 11 (отклоняется).
+    $nullableObj = ['type' => 'string'];
+    for ($i = 0; $i < 10; $i++) {
+        $nullableObj = [
+            'type' => ['object', 'null'],
+            'properties' => ['child' => $nullableObj],
+            'required' => ['child'],
+            'additionalProperties' => false,
+        ];
+    }
+    $rootWithNullableObj = [
+        'type' => 'object',
+        'properties' => ['nested' => $nullableObj],
+        'required' => ['nested'],
+        'additionalProperties' => false,
+    ];
+    expect(fn () => $compiler->audit($rootWithNullableObj))
+        ->toThrow(InvalidSchemaException::class, 'nesting depth 11 exceeds OpenAI limit of 10');
+});

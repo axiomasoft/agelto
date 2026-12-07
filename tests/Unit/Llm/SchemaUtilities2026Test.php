@@ -94,13 +94,28 @@ test('все live wrapper DTO в Ai/Output имеют #[Description] на каж
     FlatTotalNode::class,
 ]);
 
-test('CanonicalJson::decodeObject принимает строковые числовые ключи и сохраняет пустые объекты {}', function (): void {
-    $numericKeys = CanonicalJson::decodeObject('{"0":"a","10":"b"}');
-    expect($numericKeys)->toBe([0 => 'a', 10 => 'b']);
+test('CanonicalJson::decodeObject сохраняет stdClass для объектов и array для списков на всех уровнях', function (): void {
+    $emptyObject = CanonicalJson::decodeObject('{}');
+    expect($emptyObject)->toBeInstanceOf(stdClass::class)
+        ->and(CanonicalJson::encode($emptyObject))->toBe('{}')
+        ->and(CanonicalJson::encode([]))->toBe('[]');
 
-    $withEmptyObject = CanonicalJson::decodeObject('{"empty":{},"list":[],"nested":{"k":"v"}}');
-    expect($withEmptyObject['empty'])->toBeInstanceOf(stdClass::class)
-        ->and($withEmptyObject['list'])->toBe([])
-        ->and($withEmptyObject['nested'])->toBe(['k' => 'v'])
-        ->and(CanonicalJson::encode($withEmptyObject))->toBe('{"empty":{},"list":[],"nested":{"k":"v"}}');
+    $singleNumericKey = CanonicalJson::decodeObject('{"0":"a"}');
+    expect($singleNumericKey)->toBeInstanceOf(stdClass::class)
+        ->and($singleNumericKey->{'0'})->toBe('a')
+        ->and(CanonicalJson::encode($singleNumericKey))->toBe('{"0":"a"}')
+        ->and(CanonicalJson::encode(['a']))->toBe('["a"]');
+
+    $numericKeys = CanonicalJson::decodeObject('{"10":"b","0":"a"}');
+    expect($numericKeys)->toBeInstanceOf(stdClass::class)
+        ->and(CanonicalJson::encode($numericKeys))->toBe('{"0":"a","10":"b"}');
+
+    $nested = CanonicalJson::decodeObject('{"z":{"0":"a"},"a":[],"b":{},"c":["a"],"0":"root0"}');
+    expect($nested)->toBeInstanceOf(stdClass::class)
+        ->and($nested->z)->toBeInstanceOf(stdClass::class)
+        ->and($nested->z->{'0'})->toBe('a')
+        ->and($nested->a)->toBe([])
+        ->and($nested->b)->toBeInstanceOf(stdClass::class)
+        ->and($nested->c)->toBe(['a'])
+        ->and(CanonicalJson::encode($nested))->toBe('{"0":"root0","a":[],"b":{},"c":["a"],"z":{"0":"a"}}');
 });

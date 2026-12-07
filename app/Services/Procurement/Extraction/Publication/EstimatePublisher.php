@@ -78,7 +78,7 @@ final readonly class EstimatePublisher
         }
         $document = $this->documents->get($run);
         /** @var AttachedResult $payload The immutable v1 result was validated before finalization. */
-        $payload = CanonicalJson::decodeObject($document->string('canonical_payload'));
+        $payload = CanonicalJson::decodeAssocObject($document->string('canonical_payload'));
         $source = ['source_blob_sha256' => $document->string('source_hash'),
             'remote_job_id' => $document->string('remote_job_id'), 'output_hash' => $document->string('output_hash')];
 

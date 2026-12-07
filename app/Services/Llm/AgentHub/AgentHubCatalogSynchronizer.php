@@ -28,13 +28,13 @@ final readonly class AgentHubCatalogSynchronizer
             throw new \RuntimeException('Каталог AgentHub недоступен (HTTP '.$response->status().').');
         }
         $definition = CanonicalJson::decodeObject(File::get(resource_path('ai/schemas/agenthub_catalog.v1.schema.json')));
-        unset($definition['$id']);
+        unset($definition->{'$id'});
         $validated = (new CanonicalSchemaValidator)->validate($response->body(), new CanonicalSchema($definition));
         if (! $validated->valid()) {
             throw new \RuntimeException('AgentHub вернул каталог с нарушением схемы.');
         }
         /** @var array{revision: int|float, observed_at: string, targets: list<CatalogTarget>} $catalog */
-        $catalog = CanonicalJson::decodeObject($response->body());
+        $catalog = CanonicalJson::decodeAssocObject($response->body());
         $revision = $catalog['revision'];
         if (! is_int($revision)) {
             throw new \RuntimeException('Версия каталога AgentHub должна быть целым числом.');

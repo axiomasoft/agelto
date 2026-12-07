@@ -9,15 +9,24 @@ use stdClass;
 /** Version 1: sorted object keys, ordered lists, exact strings, no float coercion. */
 final class CanonicalJson
 {
-    /** @return array<string, mixed> */
-    public static function decodeObject(string $json): array
+    public static function decodeObject(string $json): stdClass
     {
         $decoded = json_decode($json, false, flags: JSON_THROW_ON_ERROR);
         if (! $decoded instanceof stdClass) {
             throw new \JsonException('Expected a JSON object.');
         }
 
-        return self::objectToArray($decoded);
+        return $decoded;
+    }
+
+    /** @return array<string, mixed> */
+    public static function decodeAssocObject(string $json): array
+    {
+        self::decodeObject($json);
+        /** @var array<string, mixed> $decoded */
+        $decoded = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+
+        return $decoded;
     }
 
     public static function encode(mixed $value, bool $unescapedLineTerminators = false): string
@@ -33,29 +42,6 @@ final class CanonicalJson
     public static function hash(mixed $value, bool $unescapedLineTerminators = false): string
     {
         return hash('sha256', self::encode($value, $unescapedLineTerminators));
-    }
-
-    /** @return array<string, mixed> */
-    private static function objectToArray(stdClass $object): array
-    {
-        $fields = [];
-        foreach (get_object_vars($object) as $key => $value) {
-            $fields[(string) $key] = self::normalizeDecoded($value);
-        }
-
-        return $fields;
-    }
-
-    private static function normalizeDecoded(mixed $value): mixed
-    {
-        if ($value instanceof stdClass) {
-            return get_object_vars($value) === [] ? new stdClass : self::objectToArray($value);
-        }
-        if (is_array($value)) {
-            return array_map(self::normalizeDecoded(...), $value);
-        }
-
-        return $value;
     }
 
     private static function sort(mixed $value): mixed

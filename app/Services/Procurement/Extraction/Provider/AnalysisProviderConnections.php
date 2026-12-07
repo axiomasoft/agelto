@@ -73,7 +73,7 @@ final class AnalysisProviderConnections
                 $pricing = match ($context->options['billing_mode'] ?? null) {
                     'subscription_quota' => new PricingSnapshot('USD', 'agenthub/1', OperationPurpose::Generate, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, 0,
                         'agenthub:subscription_quota:strict', '9999-12-31T00:00:00Z'),
-                    'metered_api' => AgentHubPricing::metered(CanonicalJson::decodeObject(is_string($pinnedPricing) ? $pinnedPricing : '')),
+                    'metered_api' => AgentHubPricing::metered(CanonicalJson::decodeAssocObject(is_string($pinnedPricing) ? $pinnedPricing : '')),
                     default => throw new OperationDenied('provider_configuration_hold'),
                 };
             } catch (\InvalidArgumentException|\JsonException) {

@@ -150,7 +150,7 @@ final readonly class AgentHubAsyncGeneration
         $error = $response->failure?->value;
         if ($response->status === 202) {
             try {
-                $metadata = CanonicalJson::decodeObject($body ?? '');
+                $metadata = CanonicalJson::decodeAssocObject($body ?? '');
                 if (isset($metadata['request_sha256']) && $metadata['request_sha256'] !== $hash) {
                     $error = 'ack_request_hash_mismatch';
                 } else {
@@ -195,7 +195,7 @@ final readonly class AgentHubAsyncGeneration
             if ($response->status() !== 200) {
                 $this->reschedule($operation, $hub, $response->status(), 'metadata_unavailable');
             }
-            $metadata = CanonicalJson::decodeObject($response->body());
+            $metadata = CanonicalJson::decodeAssocObject($response->body());
             $ack = AsyncOperationAck::fromMetadata($metadata);
             if (($job !== null && $job !== $ack->jobId) || ($metadata['request_sha256'] ?? null) !== $operation->string('request_hash')) {
                 throw new OperationDenied('provider_result_unknown');
@@ -223,7 +223,7 @@ final readonly class AgentHubAsyncGeneration
             }
             $raw = $response->body();
         }
-        $receipt = CanonicalJson::decodeObject($raw);
+        $receipt = CanonicalJson::decodeAssocObject($raw);
         $this->assertTerminalIdentity($call, $operation, $receipt, $job, $status);
         $result = null;
         $resultRetriesExpired = $operation->bool('evidence_expired') && $operation->nullableString('last_error_code') === 'result_unavailable';
@@ -287,7 +287,7 @@ final readonly class AgentHubAsyncGeneration
                     $this->operations->recordRegistrationPending($physical);
                 }
                 if ($response->status() === 200) {
-                    $metadata = CanonicalJson::decodeObject($response->body());
+                    $metadata = CanonicalJson::decodeAssocObject($response->body());
                     if (($metadata['request_sha256'] ?? null) === $operation->string('request_hash')) {
                         $this->operations->observe($physical, AsyncOperationAck::fromMetadata($metadata), 200, $hub->pollInterval);
                     }
@@ -301,7 +301,7 @@ final readonly class AgentHubAsyncGeneration
             }
             $raw = $response->body();
         }
-        $receipt = CanonicalJson::decodeObject($raw);
+        $receipt = CanonicalJson::decodeAssocObject($raw);
         $status = AsyncOperationStatus::fromHub($receipt['status'] ?? null);
         $observedStatus = AsyncOperationStatus::from($operation->string('remote_status'));
         if ($job === null || $status === null || ! $status->isTerminal()

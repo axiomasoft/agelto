@@ -14,8 +14,10 @@ use App\Dto\Procurement\Ai\Output\FlatTotalNode;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Analyzers\Estimate\EstimatePassport;
 use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
+use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowAttributes;
 use App\Dto\Procurement\Analyzers\Estimate\RowResource;
+use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\ComplexityTier;
@@ -34,7 +36,9 @@ use App\Enums\Procurement\Estimate\TotalKind;
 use App\Filament\Support\AdminPresentation;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
+use App\Services\Llm\Schema\JsonSchemaGenerator;
 use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
+use Illuminate\Validation\ValidationException;
 
 test('обновлённые и новые PHP Enums 2026 содержат все ожидаемые кейсы и подписи', function (): void {
     expect(array_column(CalcMethod::cases(), 'value'))->toBe([
@@ -366,7 +370,7 @@ test('agelto_attached_estimate_result.v2.schema.json проходит авто-�
     $raw = file_get_contents(resource_path('ai/schemas/agelto_attached_estimate_result.v2.schema.json'));
     expect($raw)->toBeString();
 
-    $definition = CanonicalJson::decodeObject($raw);
+    $definition = CanonicalJson::decodeAssocObject($raw);
     $canonical = new CanonicalSchema($definition);
     $validator = new CanonicalSchemaValidator;
     $validator->assertSchema($canonical);
@@ -485,4 +489,31 @@ test('agelto_attached_estimate_result.v2.schema.json проходит авто-�
 
     $validation = $validator->validate($samplePayload, $canonical);
     expect($validation->errors)->toBe([]);
+});
+
+test('unit_scale_rub строго ограничен {1, 1000} в DTO и JSON Schema, а TotalKind::Total исключён только из provider-схем', function (): void {
+    expect(fn () => EstimatePassport::validateAndCreate(['unit_scale_rub' => 500]))
+        ->toThrow(ValidationException::class)
+        ->and(fn () => PassportResponse::validateAndCreate(['passport' => ['unit_scale_rub' => 500]]))
+        ->toThrow(ValidationException::class)
+        ->and(fn () => EstimatePassport::from(['unit_scale_rub' => 500]))
+        ->toThrow(InvalidArgumentException::class);
+
+    $generator = new JsonSchemaGenerator;
+    $validator = new CanonicalSchemaValidator;
+
+    foreach ([false, true] as $canonicalFlag) {
+        $passportSchema = $generator->generate(EstimatePassport::class, canonical: $canonicalFlag);
+        expect($passportSchema['properties']['unit_scale_rub']['enum'])->toBe([1, 1000]);
+
+        $schemaObj = new CanonicalSchema($passportSchema);
+        expect($validator->validate('{"unit_scale_rub":1}', $schemaObj)->valid())->toBeTrue()
+            ->and($validator->validate('{"unit_scale_rub":1000}', $schemaObj)->valid())->toBeTrue()
+            ->and($validator->validate('{"unit_scale_rub":500}', $schemaObj)->valid())->toBeFalse();
+    }
+
+    $totalsSchema = $generator->generate(TotalsResponse::class, canonical: true);
+    $nodeDef = $totalsSchema['$defs']['App_Dto_Procurement_Analyzers_Estimate_TotalLine'];
+    expect($nodeDef['properties']['kind']['anyOf'][0]['enum'])->not->toContain('total')
+        ->and(TotalKind::tryFrom('total'))->toBe(TotalKind::Total);
 });

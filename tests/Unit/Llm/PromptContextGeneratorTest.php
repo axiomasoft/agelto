@@ -30,11 +30,12 @@ test('синонимы #[Alias] замыкания доезжают до бло�
     expect($block)->toContain('EstimateHeaderMap:')
         ->and($block)->toContain('- row_index: «№ п/п», «№», «поз», «Номер», «по порядку», «Номер п/п», «№№ п/п»');
 
-    // Замыкание обёртки ответа: свойства позиции — единственное содержимое
+    // Замыкание обёртки ответа: свойства позиции и кейсы enum'а — единственное содержимое
     // печатавшегося исходника, которого исходящая схема не переносит.
     expect($block)->toContain('EstimateRow:')
         ->and($block)->toContain('- index_code: «Индекс», «Ин»')
-        ->and($block)->not->toContain('ResourceType:');
+        ->and($block)->toContain('ResourceType:')
+        ->and($block)->toContain('- labor: «ЗП», «ОТ», «ЗПМ», «Трудозатраты», «чел.час», «ОТ(ЗТ)», «ОТм(ЗТм)»');
 });
 
 test('контракт без единого #[Alias] даёт пустой блок, а не заголовок без содержимого', function (): void {

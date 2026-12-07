@@ -101,6 +101,7 @@ final readonly class EstimateWriter
         $resourceColumns = ['item_id' => 'int8', 'resource_type' => 'text', 'code' => 'text', 'name' => 'text',
             'unit' => 'text', 'unit_base' => 'text', 'unit_multiplier' => 'numeric', 'quantity' => 'numeric',
             'price_base' => 'numeric', 'price_curr' => 'numeric', 'index_code' => 'text', 'index_value' => 'numeric',
+            'is_deductible' => 'bool', 'transport_cost' => 'numeric', 'zsr_cost' => 'numeric',
             'analysis_provenance' => 'jsonb', 'analysis_provenance_schema_version' => 'int2'];
         $resourceRows = [];
         foreach ($estimate->resources as $row) {
@@ -118,7 +119,8 @@ final readonly class EstimateWriter
     {
         $nodes = [];
         foreach (PostgresBulkInserter::bulkInsert('prc_estimate_totals', ['estimate_id' => 'int8', 'position' => 'int4', 'label' => 'text',
-            'amount' => 'numeric', 'source_node_id' => 'text', 'source_parent_node_id' => 'text',
+            'kind' => 'text', 'rate' => 'numeric', 'amount' => 'numeric', 'chapter_number' => 'int2',
+            'source_node_id' => 'text', 'source_parent_node_id' => 'text',
             'analysis_provenance' => 'jsonb', 'analysis_provenance_schema_version' => 'int2'], self::withEstimate($estimateId, $totalRows), 'source_node_id, id') as $inserted) {
             $nodes[$this->returnedString($inserted, 'source_node_id')] = $this->returnedInt($inserted, 'id');
         }

@@ -115,6 +115,96 @@ function agentHubDialogueExtract(AnalysisRunSnapshot $run, ExecutionLease $lease
 }
 
 /** @return array<string, mixed> */
+function agentHubV2Passport(): array
+{
+    return [
+        'estimate_type' => 'local_estimate',
+        'form_variant' => null,
+        'calc_method' => null,
+        'tax_regime' => null,
+        'vat_rate' => null,
+        'input_vat_compensation_amount' => null,
+        'base_year' => null,
+        'price_level' => null,
+        'regulatory_base' => null,
+        'regulatory_amendments' => null,
+        'frsn_date' => null,
+        'index_letter' => null,
+        'estimate_guid' => null,
+        'object_name' => null,
+        'address' => null,
+        'software' => null,
+        'document_number' => null,
+        'document_date' => null,
+        'period_start' => null,
+        'period_end' => null,
+        'contract_number' => null,
+        'contract_date' => null,
+        'labor_hours_workers' => null,
+        'labor_hours_machinists' => null,
+        'unit_scale_rub' => 1,
+        'rows_expected' => null,
+    ];
+}
+
+/**
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function agentHubV2Row(array $overrides): array
+{
+    return [
+        'row_index' => 1,
+        'row_type' => 'item',
+        'source_position_number' => null,
+        'code' => null,
+        'name' => 'Монтаж',
+        'unit' => null,
+        'quantity' => null,
+        'is_deductible' => false,
+        'unit_price_base' => null,
+        'unit_price_curr' => null,
+        'index_code' => null,
+        'index_value' => null,
+        'total_price_base' => null,
+        'total_price_curr' => null,
+        'work_type_name' => null,
+        'vor_formula' => null,
+        'vor_project_link' => null,
+        'equipment_costs' => null,
+        'modifiers' => [],
+        'ks3_amounts' => null,
+        'quality' => null,
+        'source_location' => 'A1',
+        'resources' => [],
+        ...$overrides,
+    ];
+}
+
+/**
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function agentHubV2Estimate(array $overrides = []): array
+{
+    return [
+        'ordinal' => 1,
+        'estimate_number' => null,
+        'currency' => 'RUB',
+        'source_sheet_name' => null,
+        'source_row_start' => null,
+        'source_row_end' => null,
+        'source_page_start' => null,
+        'source_page_end' => null,
+        'total_amount' => null,
+        'passport' => agentHubV2Passport(),
+        'rows' => [agentHubV2Row([])],
+        'totals' => [],
+        ...$overrides,
+    ];
+}
+
+/** @return array<string, mixed> */
 function agentHubDialogueReceipt(string $physical, string $requestHash, string $raw): array
 {
     return [
@@ -185,17 +275,47 @@ test('разбор вложения восстанавливает потеря�
         $lookup = '/v1/jobs/by-idempotency/'.$physical;
         AgentHubFixtures::json($wire, $lookup, $meta);
         AgentHubFixtures::json($wire, '/v1/jobs/'.$job, $meta);
-        $raw = $case !== 'json' ? json_encode(['estimates' => [[
-            'ordinal' => 1, 'currency' => 'RUB', 'total_amount' => $case === 'grand' ? '999.00' : '200.00', 'source_sheet_name' => 'Смета',
+        $raw = $case !== 'json' ? json_encode(['estimates' => [agentHubV2Estimate([
+            'total_amount' => $case === 'grand' ? '999.00' : '200.00',
+            'source_sheet_name' => 'Смета',
             'rows' => [
-                ['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел', 'source_location' => 'Смета!A1'],
-                ['row_index' => 2, 'row_type' => 'item', 'name' => 'Монтаж', 'source_location' => 'Смета!A2', 'quantity' => '2',
-                    'unit' => '100 м2', 'unit_price_curr' => '100.00', 'total_price_curr' => $case === 'item' ? '999.00' : '200.00',
-                    'resources' => [['resource_type' => 'equipment', 'name' => 'Оборудование', 'unit' => '100 м2']]],
+                agentHubV2Row(['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел', 'source_location' => 'Смета!A1']),
+                agentHubV2Row([
+                    'row_index' => 2,
+                    'row_type' => 'item',
+                    'name' => 'Монтаж',
+                    'source_location' => 'Смета!A2',
+                    'quantity' => '2',
+                    'unit' => '100 м2',
+                    'unit_price_curr' => '100.00',
+                    'total_price_curr' => $case === 'item' ? '999.00' : '200.00',
+                    'resources' => [[
+                        'resource_type' => 'equipment',
+                        'code' => null,
+                        'name' => 'Оборудование',
+                        'unit' => '100 м2',
+                        'quantity' => null,
+                        'is_deductible' => false,
+                        'price_base' => null,
+                        'price_curr' => null,
+                        'index_code' => null,
+                        'index_value' => null,
+                        'transport_cost' => null,
+                        'zsr_cost' => null,
+                    ]],
+                ]),
             ],
-            'totals' => [['node_id' => 'total', 'parent_id' => null, 'label' => $case === 'subtotal' ? 'Итого по позициям' : 'Итого',
-                'value' => $case === 'subtotal' ? '999.00' : '200.00', 'source_location' => 'Смета!F3']],
-        ]]], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) : '{"estimates":[';
+            'totals' => [[
+                'node_id' => 'total',
+                'parent_id' => null,
+                'label' => $case === 'subtotal' ? 'Итого по позициям' : 'Итого',
+                'kind' => null,
+                'rate' => null,
+                'value' => $case === 'subtotal' ? '999.00' : '200.00',
+                'chapter_number' => null,
+                'source_location' => 'Смета!F3',
+            ]],
+        ])]], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) : '{"estimates":[';
         $output = $raw;
         if ($case !== 'json') {
             $parsed = CanonicalJson::encode(json_decode($raw, flags: JSON_THROW_ON_ERROR));
@@ -549,7 +669,7 @@ test('поздний COMPLETED закрывает исходный резерв 
                 ->and($reservation->soleValue('state'))->toBe('reserved');
         }
         $receiptPath = '/v1/jobs/'.AgentHubFixtures::JOB.'/receipt';
-        $raw = "{\n  \"estimates\": [{\"ordinal\":1,\"currency\":\"RUB\",\"rows\":[{\"row_index\":1,\"row_type\":\"item\",\"name\":\"Монтаж\",\"source_location\":\"A1\"}],\"totals\":[]}]\n}";
+        $raw = json_encode(['estimates' => [agentHubV2Estimate()]], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
         AgentHubFixtures::json($wire, $receiptPath, agentHubDialogueReceipt($physical, $operation->request_hash, $raw));
         $resultPath = '/v1/jobs/'.AgentHubFixtures::JOB.'/result';
         AgentHubFixtures::json($wire, $resultPath, ['job_id' => AgentHubFixtures::JOB, 'status' => 'COMPLETED',
@@ -636,7 +756,7 @@ test('финансовое восстановление сохраняет сы�
         $call = app(RequestRepository::class)->get($physical);
         $receipt = app(ReceiptStore::class)->inspect($call);
         expect($receipt)->not->toBeNull()
-            ->and(CanonicalJson::decodeObject($receipt->body)['receipt'])->toBe($raw)
+            ->and(CanonicalJson::decodeAssocObject($receipt->body)['receipt'])->toBe($raw)
             ->and($call->receiptHash)->toBe($receipt->hash)
             ->and($call->outcome)->toBe('unknown')
             ->and($call->requestState)->toBe('unknown')
@@ -666,7 +786,7 @@ test('потеря lease после записи квитанции позвол
             ->and(DB::table('llm_async_operations')->soleValue('remote_status'))->toBe('completed');
 
         $call = app(RequestRepository::class)->get($operation->physical_call_id);
-        $result = '{"estimates":[{"ordinal":1,"currency":"RUB","rows":[{"row_index":1,"row_type":"item","name":"Монтаж","source_location":"A1"}],"totals":[]}]}';
+        $result = json_encode(['estimates' => [agentHubV2Estimate()]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $receipt = app(ReceiptStore::class)->put($call, 200, CanonicalJson::encode([
             'receipt' => CanonicalJson::encode(agentHubDialogueReceipt($operation->physical_call_id, $operation->request_hash, $result)),
             'result' => $result, 'failover_policy' => 'none',
@@ -820,19 +940,20 @@ test('проверка результата принимает точные ба
 test('дробное представление номера страницы отклоняется в контракте вложенной сметы', function (string $field): void {
     $contract = new AttachedEstimateContract;
     $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
-    $raw = '{"estimates":[{"ordinal":1,"currency":"RUB","'.$field.'":1.0,"rows":[{"row_index":1,"row_type":"item","name":"Монтаж","source_location":"A1"}],"totals":[]}]}';
+    $raw = json_encode(['estimates' => [agentHubV2Estimate([$field => 1.0])]], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE);
     expect(fn () => $contract->validate($raw, $schema))->toThrow(InvalidArgumentException::class, 'Некорректный диапазон страниц.');
 })->with(['source_page_start', 'source_page_end']);
 
 test('арифметика вложенной сметы использует допуск округления рецепта', function (): void {
     $contract = new AttachedEstimateContract;
     $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
-    $raw = CanonicalJson::encode(['estimates' => [[
-        'ordinal' => 1, 'currency' => 'RUB', 'rows' => [
-            ['row_index' => 1, 'row_type' => 'item', 'name' => 'Монтаж', 'source_location' => 'A1',
-                'quantity' => '2', 'unit_price_base' => '100.00', 'total_price_base' => '200.01'],
-        ], 'totals' => [],
-    ]]]);
+    $raw = CanonicalJson::encode(['estimates' => [agentHubV2Estimate([
+        'rows' => [agentHubV2Row([
+            'quantity' => '2',
+            'unit_price_base' => '100.00',
+            'total_price_base' => '200.01',
+        ])],
+    ])]]);
 
     expect($contract->validate($raw, $schema, new ExtractionArithmeticPolicy('0.01', '0.00'))['estimates'])->toHaveCount(1)
         ->and(fn () => $contract->validate($raw, $schema, new ExtractionArithmeticPolicy('0.00', '0.01')))

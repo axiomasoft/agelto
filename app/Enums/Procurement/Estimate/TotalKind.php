@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Estimate;
 
+use App\Attributes\Ai\ExcludeFromProviderSchema;
+
 /**
  * Тип строки концевика в `prc_estimate_totals.kind`.
  * Полный набор видов итогов 2026 (вкл. legacy compat `Total`).
@@ -26,6 +28,7 @@ enum TotalKind: string
     case Vat = 'vat';
     case GrandTotal = 'grand_total';
     case ReturnableInformational = 'returnable_informational';
+    #[ExcludeFromProviderSchema]
     case Total = 'total';
     case Additional = 'additional';
     case Other = 'other';

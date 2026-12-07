@@ -12,20 +12,47 @@ use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use Illuminate\Support\Facades\File;
 
 /**
+ * @phpstan-type AttachedPassport array{
+ *     estimate_type: ?string, form_variant: ?string, calc_method: ?string, tax_regime: ?string,
+ *     vat_rate: ?string, input_vat_compensation_amount: ?string,
+ *     base_year: int|float|null, price_level: ?string, regulatory_base: ?string, regulatory_amendments: ?string,
+ *     frsn_date: ?string, index_letter: ?string, estimate_guid: ?string,
+ *     object_name: ?string, address: ?string, software: ?string,
+ *     document_number: ?string, document_date: ?string, period_start: ?string, period_end: ?string,
+ *     contract_number: ?string, contract_date: ?string,
+ *     labor_hours_workers: ?string, labor_hours_machinists: ?string,
+ *     unit_scale_rub: int|float, rows_expected: int|float|null
+ * }
  * @phpstan-type AttachedResource array{
  *     resource_type: string, name: string, code?: ?string, unit?: ?string, quantity?: ?string,
- *     price_base?: ?string, price_curr?: ?string
+ *     is_deductible?: bool, price_base?: ?string, price_curr?: ?string,
+ *     index_code?: ?string, index_value?: ?string, transport_cost?: ?string, zsr_cost?: ?string
  * }
+ * @phpstan-type AttachedModifier array{code: ?string, value: string, kind: ?string}
+ * @phpstan-type AttachedEquipmentCosts array{transport_cost: ?string, zsr_cost: ?string}
+ * @phpstan-type AttachedKs3Amounts array{since_start: ?string, since_year_start: ?string, reporting_period: ?string}
+ * @phpstan-type AttachedQuality array{reason: string, fields: list<string>}
  * @phpstan-type AttachedRow array{
  *     row_index: int|float, row_type: string, name: string, source_location: string,
- *     code?: ?string, unit?: ?string, quantity?: ?string, unit_price_base?: ?string, unit_price_curr?: ?string,
- *     total_price_base?: ?string, total_price_curr?: ?string, source_position_number?: ?string,
+ *     code?: ?string, unit?: ?string, quantity?: ?string, is_deductible?: bool,
+ *     unit_price_base?: ?string, unit_price_curr?: ?string,
+ *     index_code?: ?string, index_value?: ?string,
+ *     total_price_base?: ?string, total_price_curr?: ?string,
+ *     source_position_number?: ?string, work_type_name?: ?string,
+ *     vor_formula?: ?string, vor_project_link?: ?string,
+ *     equipment_costs?: ?AttachedEquipmentCosts, modifiers?: list<AttachedModifier>,
+ *     ks3_amounts?: ?AttachedKs3Amounts, quality?: ?AttachedQuality,
  *     resources?: list<AttachedResource>
  * }
- * @phpstan-type AttachedTotal array{node_id: string, parent_id: ?string, label: string, value: string, source_location: string}
+ * @phpstan-type AttachedTotal array{
+ *     node_id: string, parent_id: ?string, label: string, value: ?string, source_location: string,
+ *     kind?: ?string, rate?: ?string, chapter_number?: int|float|null
+ * }
  * @phpstan-type AttachedEstimate array{
  *     ordinal: int|float, currency: string, estimate_number?: ?string, source_sheet_name?: ?string,
- *     source_page_start?: int|float|null, source_page_end?: int|float|null, total_amount?: ?string,
+ *     source_row_start?: int|float|null, source_row_end?: int|float|null,
+ *     source_page_start?: int|float|null, source_page_end?: int|float|null,
+ *     total_amount?: ?string, passport?: AttachedPassport,
  *     rows: list<AttachedRow>, totals: list<AttachedTotal>
  * }
  * @phpstan-type AttachedResult array{estimates: non-empty-list<AttachedEstimate>}
@@ -37,8 +64,8 @@ final class AttachedEstimateContract
     /** @return array{attached_schema:string,attached_system:string,attached_user:string} */
     public static function snapshot(): array
     {
-        $definition = CanonicalJson::decodeObject(File::get(resource_path('ai/schemas/agelto_attached_estimate_result.v1.schema.json')));
-        unset($definition['$id']);
+        $definition = CanonicalJson::decodeObject(File::get(resource_path('ai/schemas/agelto_attached_estimate_result.v2.schema.json')));
+        unset($definition->{'$id'});
         $schema = new CanonicalSchema($definition);
         (new CanonicalSchemaValidator)->assertSchema($schema);
 
@@ -55,29 +82,46 @@ final class AttachedEstimateContract
         if (! (new CanonicalSchemaValidator)->validate($raw, $schema)->valid()) {
             throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
         }
+        $decoded = CanonicalJson::decodeAssocObject($raw);
+        $this->assertStorableStrings($decoded);
+        if (! isset($decoded['estimates']) || ! is_array($decoded['estimates']) || $decoded['estimates'] === []) {
+            throw new \InvalidArgumentException('Список смет не может быть пустым.');
+        }
         /** @var AttachedResult $data Validated against the pinned attached estimate schema above. */
-        $data = CanonicalJson::decodeObject($raw);
-        $this->assertStorableStrings($data);
+        $data = $decoded;
         $ordinals = [];
         foreach ($data['estimates'] as &$estimate) {
             $ordinal = $estimate['ordinal'];
-            if (! is_int($ordinal) || $ordinal > 32_767 || isset($ordinals[$ordinal])) {
+            if (! is_int($ordinal) || $ordinal < 1 || $ordinal > 32_767 || isset($ordinals[$ordinal])) {
                 throw new \InvalidArgumentException('Некорректный порядковый номер сметы.');
             }
             $ordinals[$ordinal] = true;
+            if (preg_match('/^[A-Z]{3}$/D', $estimate['currency']) !== 1) {
+                throw new \InvalidArgumentException('Некорректный код валюты ISO 4217.');
+            }
+            $rowStart = $estimate['source_row_start'] ?? null;
+            $rowEnd = $estimate['source_row_end'] ?? null;
+            if (($rowStart !== null && (! is_int($rowStart) || $rowStart < 1 || $rowStart > 2_147_483_647))
+                || ($rowEnd !== null && (! is_int($rowEnd) || $rowEnd < 1 || $rowEnd > 2_147_483_647))
+                || ($rowStart !== null && $rowEnd !== null && $rowEnd < $rowStart)) {
+                throw new \InvalidArgumentException('Некорректный диапазон строк.');
+            }
             $first = $estimate['source_page_start'] ?? null;
             $last = $estimate['source_page_end'] ?? null;
-            if (($first !== null && (! is_int($first) || $first > 32_767))
-                || ($last !== null && (! is_int($last) || $last > 32_767))
+            if (($first !== null && (! is_int($first) || $first < 1 || $first > 32_767))
+                || ($last !== null && (! is_int($last) || $last < 1 || $last > 32_767))
                 || ($first !== null && $last !== null && $last < $first)) {
                 throw new \InvalidArgumentException('Некорректный диапазон страниц.');
             }
             $this->decimal($estimate['total_amount'] ?? null, 2);
+            if (isset($estimate['passport'])) {
+                $this->validatePassport($estimate['passport']);
+            }
             usort($estimate['rows'], static fn ($a, $b): int => $a['row_index'] <=> $b['row_index']);
             $previous = 0;
             foreach ($estimate['rows'] as $row) {
                 $index = $row['row_index'];
-                if (! is_int($index) || $index > 2_147_483_647 || $index === $previous || trim($row['source_location']) === '' || trim($row['name']) === ''
+                if (! is_int($index) || $index < 1 || $index > 2_147_483_647 || $index === $previous || trim($row['source_location']) === '' || trim($row['name']) === ''
                     || ($row['row_type'] !== 'item' && ($row['resources'] ?? []) !== [])) {
                     throw new \InvalidArgumentException('Некорректная строка сметы.');
                 }
@@ -86,6 +130,29 @@ final class AttachedEstimateContract
                 foreach (['unit_price_base', 'unit_price_curr', 'total_price_base', 'total_price_curr'] as $field) {
                     $this->decimal($row[$field] ?? null, 2);
                 }
+                $this->decimal($row['index_value'] ?? null, 6);
+                if (isset($row['equipment_costs'])) {
+                    $this->decimal($row['equipment_costs']['transport_cost'], 2);
+                    $this->decimal($row['equipment_costs']['zsr_cost'], 2);
+                }
+                foreach ($row['modifiers'] ?? [] as $modifier) {
+                    $this->decimal($modifier['value'], 6);
+                }
+                if (isset($row['ks3_amounts'])) {
+                    $this->decimal($row['ks3_amounts']['since_start'], 2);
+                    $this->decimal($row['ks3_amounts']['since_year_start'], 2);
+                    $this->decimal($row['ks3_amounts']['reporting_period'], 2);
+                }
+                if (isset($row['quality'])) {
+                    if ($row['quality']['fields'] === []) {
+                        throw new \InvalidArgumentException('Список нечитаемых полей не может быть пустым.');
+                    }
+                    foreach ($row['quality']['fields'] as $qualityField) {
+                        if (trim($qualityField) === '') {
+                            throw new \InvalidArgumentException('Имя нечитаемого поля не может быть пустым.');
+                        }
+                    }
+                }
                 foreach ($row['resources'] ?? [] as $resource) {
                     if (trim($resource['name']) === '') {
                         throw new \InvalidArgumentException('Пустое имя ресурса.');
@@ -93,6 +160,9 @@ final class AttachedEstimateContract
                     $this->decimal($resource['quantity'] ?? null, 6);
                     $this->decimal($resource['price_base'] ?? null, 2);
                     $this->decimal($resource['price_curr'] ?? null, 2);
+                    $this->decimal($resource['index_value'] ?? null, 6);
+                    $this->decimal($resource['transport_cost'] ?? null, 2);
+                    $this->decimal($resource['zsr_cost'] ?? null, 2);
                 }
             }
             $this->validateTotals($estimate['totals']);
@@ -101,6 +171,50 @@ final class AttachedEstimateContract
         unset($estimate);
 
         return $data;
+    }
+
+    /** @param AttachedPassport $passport */
+    private function validatePassport(array $passport): void
+    {
+        $unitScale = $passport['unit_scale_rub'];
+        if (! is_int($unitScale) || ! in_array($unitScale, [1, 1000], true)) {
+            throw new \InvalidArgumentException('Масштаб рублей должен быть 1 или 1000.');
+        }
+        $baseYear = $passport['base_year'];
+        if ($baseYear !== null && (! is_int($baseYear) || $baseYear < 1900 || $baseYear > 2100)) {
+            throw new \InvalidArgumentException('Некорректный базовый год цен.');
+        }
+        $rowsExpected = $passport['rows_expected'];
+        if ($rowsExpected !== null && (! is_int($rowsExpected) || $rowsExpected < 0 || $rowsExpected > 2_147_483_647)) {
+            throw new \InvalidArgumentException('Некорректное ожидаемое количество строк.');
+        }
+        $vatRate = $passport['vat_rate'];
+        if ($vatRate !== null) {
+            $this->decimal($vatRate, 2);
+            if (! is_numeric($vatRate) || bccomp($vatRate, '0', 2) < 0 || bccomp($vatRate, '100', 2) > 0) {
+                throw new \InvalidArgumentException('Ставка НДС должна быть в диапазоне 0..100.');
+            }
+        }
+        $this->decimal($passport['input_vat_compensation_amount'], 2);
+        $this->decimal($passport['labor_hours_workers'], 6);
+        $this->decimal($passport['labor_hours_machinists'], 6);
+        foreach (['frsn_date', 'document_date', 'period_start', 'period_end', 'contract_date'] as $dateField) {
+            $dateValue = $passport[$dateField];
+            if ($dateValue !== null) {
+                $this->assertIsoDate($dateValue);
+            }
+        }
+    }
+
+    private function assertIsoDate(string $value): void
+    {
+        if (preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', $value) !== 1) {
+            throw new \InvalidArgumentException('Дата паспорта должна быть в формате YYYY-MM-DD.');
+        }
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        if ($parsed === false || $parsed->format('Y-m-d') !== $value) {
+            throw new \InvalidArgumentException('Некорректная календарная дата в паспорте.');
+        }
     }
 
     /**
@@ -164,6 +278,11 @@ final class AttachedEstimateContract
             }
             $parents[$id] = $node['parent_id'];
             $this->decimal($node['value'], 2);
+            $this->decimal($node['rate'] ?? null, 6);
+            $chapter = $node['chapter_number'] ?? null;
+            if ($chapter !== null && (! is_int($chapter) || $chapter < 1 || $chapter > 32_767)) {
+                throw new \InvalidArgumentException('Некорректный номер главы в итогах.');
+            }
         }
         $verified = [];
         foreach (array_keys($parents) as $id) {

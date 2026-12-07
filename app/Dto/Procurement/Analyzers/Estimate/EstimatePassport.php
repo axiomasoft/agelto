@@ -11,6 +11,8 @@ use App\Enums\Procurement\Estimate\EstimateTarget;
 use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Services\Llm\Schema\SchemaConstraints;
+use InvalidArgumentException;
+use Spatie\LaravelData\Attributes\Validation\In;
 use Spatie\LaravelData\Data;
 
 /**
@@ -53,7 +55,12 @@ final class EstimatePassport extends Data
         #[Description('GUID сметы из шапки или ГГЭ/ГСФХ-файла, если указан.')]
         public ?string $estimate_guid = null,
         #[Description('масштаб рублей: 1 (руб.) или 1000 (тыс. руб.).')]
-        #[SchemaConstraints(['minimum' => 1, 'maximum' => 1000])]
+        #[In([1, 1000])]
+        #[SchemaConstraints(['enum' => [1, 1000]])]
         public int $unit_scale_rub = 1,
-    ) {}
+    ) {
+        if (! in_array($this->unit_scale_rub, [1, 1000], true)) {
+            throw new InvalidArgumentException("Поле unit_scale_rub допускает только 1 или 1000, получено: {$this->unit_scale_rub}.");
+        }
+    }
 }

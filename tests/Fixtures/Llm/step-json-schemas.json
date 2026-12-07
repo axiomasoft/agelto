@@ -214,7 +214,11 @@
                     },
                     "unit_scale_rub": {
                         "description": "масштаб рублей: 1 (руб.) или 1000 (тыс. руб.).",
-                        "type": "integer"
+                        "type": "integer",
+                        "enum": [
+                            1,
+                            1000
+                        ]
                     }
                 },
                 "required": [],
@@ -332,7 +336,6 @@
                                     "vat",
                                     "grand_total",
                                     "returnable_informational",
-                                    "total",
                                     "additional",
                                     "other"
                                 ]
@@ -1069,7 +1072,6 @@
                                     "vat",
                                     "grand_total",
                                     "returnable_informational",
-                                    "total",
                                     "additional",
                                     "other"
                                 ]

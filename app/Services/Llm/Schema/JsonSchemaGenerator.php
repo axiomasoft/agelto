@@ -74,9 +74,13 @@ final readonly class JsonSchemaGenerator
             $name = $parameter->getName();
             $schema = $this->parameterSchema($parameter, $constructor, $defs, $canonical);
 
-            if ($canonical) {
-                foreach ($parameter->getAttributes(SchemaConstraints::class) as $attribute) {
-                    $schema = [...$schema, ...$attribute->newInstance()->keywords];
+            foreach ($parameter->getAttributes(SchemaConstraints::class) as $attribute) {
+                $keywords = $attribute->newInstance()->keywords;
+
+                if ($canonical) {
+                    $schema = [...$schema, ...$keywords];
+                } elseif (array_key_exists('enum', $keywords)) {
+                    $schema = [...$schema, 'enum' => $keywords['enum']];
                 }
             }
 

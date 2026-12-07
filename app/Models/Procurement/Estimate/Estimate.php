@@ -6,6 +6,7 @@ namespace App\Models\Procurement\Estimate;
 
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateSourceKind;
+use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\DocumentVersion;
@@ -80,6 +81,7 @@ use Illuminate\Support\Str;
     'price_level',
     'regulatory_base',
     'calc_method',
+    'tax_regime',
     'labor_hours_workers',
     'labor_hours_machinists',
     'document_number',
@@ -115,6 +117,7 @@ final class Estimate extends Model
             'total_amount' => 'decimal:2',
             'base_year' => 'integer',
             'calc_method' => CalcMethod::class,
+            'tax_regime' => TaxRegime::class,
             'labor_hours_workers' => 'decimal:6',
             'labor_hours_machinists' => 'decimal:6',
             'document_date' => 'date',

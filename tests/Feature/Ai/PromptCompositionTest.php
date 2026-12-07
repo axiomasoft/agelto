@@ -110,7 +110,10 @@ test('каждое свойство схемы шага строк несёт de
     // Пара к тесту выше: печать исходника снята, и единственный носитель семантики поля —
     // `description` исходящей схемы. Пустое покрытие здесь означало бы, что модель получила имена
     // полей без единого пояснения.
-    foreach ($schema['$defs']['EstimateRow']['properties'] as $property => $node) {
+    $rowRef = $schema['properties']['rows']['items']['$ref'];
+    $rowDef = substr($rowRef, strlen('#/$defs/'));
+
+    foreach ($schema['$defs'][$rowDef]['properties'] as $property => $node) {
         expect([$property, isset($node['description']) || isset($node['$ref']) || isset($node['anyOf'])])->toBe([$property, true]);
     }
 });

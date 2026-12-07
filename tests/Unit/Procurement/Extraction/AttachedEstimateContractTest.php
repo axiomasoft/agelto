@@ -1,0 +1,265 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Dto\Llm\Schema\CanonicalSchema;
+use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+
+/**
+ * @param  array<string, mixed>  $estimateOverrides
+ * @param  array<string, mixed>  $passportOverrides
+ * @param  array<string, mixed>  $rowOverrides
+ * @param  array<string, mixed>  $totalOverrides
+ * @return array<string, mixed>
+ */
+function validV2AttachedPayload(
+    array $estimateOverrides = [],
+    array $passportOverrides = [],
+    array $rowOverrides = [],
+    array $totalOverrides = [],
+): array {
+    return [
+        'estimates' => [[
+            'ordinal' => 1,
+            'estimate_number' => 'ЛСР-02-01-01',
+            'currency' => 'RUB',
+            'source_sheet_name' => 'ЛСР',
+            'source_row_start' => 1,
+            'source_row_end' => 45,
+            'source_page_start' => 1,
+            'source_page_end' => 3,
+            'total_amount' => '1000.00',
+            'passport' => [
+                'estimate_type' => 'local_estimate',
+                'form_variant' => 'rim_421_12col',
+                'calc_method' => 'resource_index',
+                'tax_regime' => 'usn_vat_5',
+                'vat_rate' => '5',
+                'input_vat_compensation_amount' => '626331.20',
+                'base_year' => 2022,
+                'price_level' => 'I кв. 2026 г.',
+                'regulatory_base' => 'ФСНБ-2022',
+                'regulatory_amendments' => 'Приказ № 55/пр',
+                'frsn_date' => '2026-01-10',
+                'index_letter' => 'Письмо Минстроя № 100',
+                'estimate_guid' => 'a1b2c3d4-0000-4000-8000-000000000001',
+                'object_name' => 'Школа № 1',
+                'address' => 'г. Москва',
+                'software' => 'Гранд-Смета',
+                'document_number' => 'КС-2-1',
+                'document_date' => '2026-02-01',
+                'period_start' => '2026-01-01',
+                'period_end' => '2026-01-31',
+                'contract_number' => '17-СМ-0042',
+                'contract_date' => '2026-01-15',
+                'labor_hours_workers' => '120.5',
+                'labor_hours_machinists' => '15.0',
+                'unit_scale_rub' => 1000,
+                'rows_expected' => 1,
+                ...$passportOverrides,
+            ],
+            'rows' => [[
+                'row_index' => 1,
+                'row_type' => 'item',
+                'source_position_number' => '1',
+                'code' => 'ГЭСН01-01-001-01',
+                'name' => 'Монтаж оборудования',
+                'unit' => 'шт',
+                'quantity' => '1.000',
+                'is_deductible' => true,
+                'unit_price_base' => null,
+                'unit_price_curr' => '1000.00',
+                'index_code' => 'ИПР-1',
+                'index_value' => '1.150000',
+                'total_price_base' => null,
+                'total_price_curr' => '1000.00',
+                'work_type_name' => 'Монтаж',
+                'vor_formula' => '2*0.5',
+                'vor_project_link' => 'Лист ЭМ-3',
+                'equipment_costs' => ['transport_cost' => '50.00', 'zsr_cost' => '20.00'],
+                'modifiers' => [['code' => 'К=1.15', 'value' => '1.15', 'kind' => 'winter']],
+                'ks3_amounts' => null,
+                'quality' => ['reason' => 'unreadable', 'fields' => ['code']],
+                'source_location' => 'ЛСР!A12',
+                'resources' => [[
+                    'resource_type' => 'equipment',
+                    'code' => 'ФССЦ-01',
+                    'name' => 'Насос',
+                    'unit' => 'шт',
+                    'quantity' => '1.000',
+                    'is_deductible' => true,
+                    'price_base' => null,
+                    'price_curr' => '1000.00',
+                    'index_code' => null,
+                    'index_value' => null,
+                    'transport_cost' => '50.00',
+                    'zsr_cost' => '20.00',
+                ]],
+                ...$rowOverrides,
+            ]],
+            'totals' => [[
+                'node_id' => 't1',
+                'parent_id' => null,
+                'label' => 'Итого',
+                'kind' => 'input_vat_compensation',
+                'rate' => '22.00',
+                'value' => '1000.00',
+                'chapter_number' => 2,
+                'source_location' => 'ЛСР!F40',
+                ...$totalOverrides,
+            ]],
+            ...$estimateOverrides,
+        ]],
+    ];
+}
+
+test('AttachedEstimateContract::snapshot закрепляет v2-схему и принимает валидный 2026 payload', function (): void {
+    $snapshot = AttachedEstimateContract::snapshot();
+    $schema = new CanonicalSchema(CanonicalJson::decodeObject($snapshot['attached_schema']));
+    $schemaArr = CanonicalJson::decodeAssocObject($snapshot['attached_schema']);
+
+    expect($schemaArr['title'])->toBe('Agelto Attached Estimate Extraction Output v2')
+        ->and($schemaArr['properties']['estimates']['items']['required'])->toContain('passport')
+        ->and($schemaArr['properties']['estimates']['items']['properties']['rows']['items']['required'])->toContain('is_deductible', 'vor_formula', 'equipment_costs');
+
+    $payload = validV2AttachedPayload();
+    $validated = (new AttachedEstimateContract)->validate(CanonicalJson::encode($payload), $schema);
+
+    expect($validated['estimates'])->toHaveCount(1)
+        ->and($validated['estimates'][0]['passport']['unit_scale_rub'])->toBe(1000)
+        ->and($validated['estimates'][0]['rows'][0]['is_deductible'])->toBeTrue()
+        ->and($validated['estimates'][0]['totals'][0]['kind'])->toBe('input_vat_compensation');
+});
+
+test('AttachedEstimateContract::validate отклоняет все некорректные значения локальных ограничений v2', function (Closure $mutator, string $expectedMessage): void {
+    $contract = new AttachedEstimateContract;
+    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+    $payload = validV2AttachedPayload();
+    $mutator($payload);
+
+    expect(fn () => $contract->validate(CanonicalJson::encode($payload), $schema))
+        ->toThrow(InvalidArgumentException::class, $expectedMessage);
+})->with([
+    'пустой список estimates' => [
+        static function (array &$p): void {
+            $p['estimates'] = [];
+        },
+        'Список смет не может быть пустым.',
+    ],
+    'нулевой ordinal' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['ordinal'] = 0;
+        },
+        'Некорректный порядковый номер сметы.',
+    ],
+    'отрицательный ordinal' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['ordinal'] = -2;
+        },
+        'Некорректный порядковый номер сметы.',
+    ],
+    'дубликат ordinal' => [
+        static function (array &$p): void {
+            $p['estimates'][] = $p['estimates'][0];
+        },
+        'Некорректный порядковый номер сметы.',
+    ],
+    'валюта не в формате ISO-4217 (строчные)' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['currency'] = 'rub';
+        },
+        'Некорректный код валюты ISO 4217.',
+    ],
+    'валюта не из 3 букв' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['currency'] = 'RUBB';
+        },
+        'Некорректный код валюты ISO 4217.',
+    ],
+    'неверный формат frsn_date' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['frsn_date'] = '15.01.2026';
+        },
+        'Дата паспорта должна быть в формате YYYY-MM-DD.',
+    ],
+    'несуществующая календарная frsn_date' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['frsn_date'] = '2026-02-30';
+        },
+        'Некорректная календарная дата в паспорте.',
+    ],
+    'неверный формат document_date' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['document_date'] = '2026/02/01';
+        },
+        'Дата паспорта должна быть в формате YYYY-MM-DD.',
+    ],
+    'неверный формат contract_date' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['contract_date'] = 'not-a-date';
+        },
+        'Дата паспорта должна быть в формате YYYY-MM-DD.',
+    ],
+    'unit_scale_rub вне {1, 1000}' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['unit_scale_rub'] = 500;
+        },
+        'Структура ответа не соответствует схеме сметы.',
+    ],
+    'некорректный vat_rate' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['vat_rate'] = '150';
+        },
+        'Ставка НДС должна быть в диапазоне 0..100.',
+    ],
+    'некорректный base_year' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['base_year'] = 1800;
+        },
+        'Некорректный базовый год цен.',
+    ],
+    'отрицательный rows_expected' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['rows_expected'] = -1;
+        },
+        'Некорректное ожидаемое количество строк.',
+    ],
+    'неположительный row_index' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['rows'][0]['row_index'] = 0;
+        },
+        'Некорректная строка сметы.',
+    ],
+    'неположительный source_page_start' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['source_page_start'] = 0;
+        },
+        'Некорректный диапазон страниц.',
+    ],
+    'source_row_end < source_row_start' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['source_row_start'] = 10;
+            $p['estimates'][0]['source_row_end'] = 5;
+        },
+        'Некорректный диапазон строк.',
+    ],
+    'неположительный chapter_number' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['totals'][0]['chapter_number'] = 0;
+        },
+        'Некорректный номер главы в итогах.',
+    ],
+    'некорректный rate в totals' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['totals'][0]['rate'] = 'abc';
+        },
+        'Число сметы выходит за пределы допустимой точности.',
+    ],
+    'пустой quality.fields' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['rows'][0]['quality']['fields'] = [];
+        },
+        'Список нечитаемых полей не может быть пустым.',
+    ],
+]);

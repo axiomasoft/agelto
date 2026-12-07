@@ -82,6 +82,9 @@ test('анализатор сметы объявляет только СВОИ �
             EstimatePromptStep::ExtractionPassport,
             EstimatePromptStep::ExtractionRows,
             EstimatePromptStep::ExtractionTotals,
+            EstimatePromptStep::ExtractionColumnMapper,
+            EstimatePromptStep::ExtractionAttachedFull,
+            EstimatePromptStep::ExtractionRepair,
         ])
         ->and($analyzer->purposes())->toBe([
             EstimateLlmPurpose::Discovery,
@@ -96,6 +99,14 @@ test('шаг чужого типа отвергается на записи — 
 
     expect(fn () => $registry->promptStepFor(AiDocumentType::Estimate, 'screening:classify'))
         ->not->toThrow(InvalidArgumentException::class);
+
+    foreach ([
+        'extraction:column_mapper' => EstimatePromptStep::ExtractionColumnMapper,
+        'extraction:attached_full' => EstimatePromptStep::ExtractionAttachedFull,
+        'extraction:repair' => EstimatePromptStep::ExtractionRepair,
+    ] as $stepValue => $expectedStep) {
+        expect($registry->promptStepFor(AiDocumentType::Estimate, $stepValue))->toBe($expectedStep);
+    }
 
     expect(fn () => $registry->promptStepFor(DocumentTypeScope::Any, EstimatePromptStep::ExtractionRows->value))
         ->toThrow(InvalidArgumentException::class);

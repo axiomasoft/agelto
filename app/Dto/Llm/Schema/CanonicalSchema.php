@@ -13,13 +13,20 @@ final readonly class CanonicalSchema
 
     public string $hash;
 
-    /** @param array<string, mixed> $definition */
-    public function __construct(array $definition)
+    /** @param array<string, mixed>|stdClass $definition */
+    public function __construct(array|stdClass $definition)
     {
-        if (isset($definition['$schema']) && $definition['$schema'] !== 'https://json-schema.org/draft/2020-12/schema') {
+        $schemaVersion = is_array($definition) ? ($definition['$schema'] ?? null) : ($definition->{'$schema'} ?? null);
+        if ($schemaVersion !== null && $schemaVersion !== 'https://json-schema.org/draft/2020-12/schema') {
             throw new \InvalidArgumentException('Only JSON Schema draft 2020-12 is canonical.');
         }
-        $this->json = CanonicalJson::encode([...$definition, '$schema' => 'https://json-schema.org/draft/2020-12/schema']);
+        if (is_array($definition)) {
+            $payload = [...$definition, '$schema' => 'https://json-schema.org/draft/2020-12/schema'];
+        } else {
+            $payload = clone $definition;
+            $payload->{'$schema'} = 'https://json-schema.org/draft/2020-12/schema';
+        }
+        $this->json = CanonicalJson::encode($payload);
         if (strlen($this->json) > 262144) {
             throw new \InvalidArgumentException('Canonical schema size limit.');
         }

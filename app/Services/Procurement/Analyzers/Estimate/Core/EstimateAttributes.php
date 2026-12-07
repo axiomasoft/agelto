@@ -87,7 +87,7 @@ final readonly class EstimateAttributes
      *
      * @return array<string, mixed>|null
      */
-    private static function rowAttributes(?RowAttributes $attributes): ?array
+    public static function rowAttributes(?RowAttributes $attributes): ?array
     {
         if ($attributes === null) {
             return null;
@@ -99,10 +99,18 @@ final readonly class EstimateAttributes
             $values['modifiers'] = array_map(static fn (RowModifier $modifier): array => $modifier->toArray(), $attributes->modifiers);
         }
 
+        if ($attributes->is_deductible) {
+            $values['is_deductible'] = true;
+        }
+
         foreach ([
             'amount_since_start' => $attributes->amount_since_start,
             'amount_since_year_start' => $attributes->amount_since_year_start,
             'amount_reporting_period' => $attributes->amount_reporting_period,
+            'vor_formula' => $attributes->vor_formula,
+            'vor_project_link' => $attributes->vor_project_link,
+            'equipment_transport_cost' => $attributes->equipment_transport_cost,
+            'equipment_zsr_cost' => $attributes->equipment_zsr_cost,
         ] as $key => $value) {
             if ($value !== null) {
                 $values[$key] = $value;

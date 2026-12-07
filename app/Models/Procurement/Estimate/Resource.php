@@ -25,6 +25,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $price_curr
  * @property string|null $index_code
  * @property string|null $index_value
+ * @property bool $is_deductible
+ * @property string|null $transport_cost
+ * @property string|null $zsr_cost
  */
 #[UseFactory(ResourceFactory::class)]
 #[Fillable([
@@ -40,6 +43,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'price_curr',
     'index_code',
     'index_value',
+    'is_deductible',
+    'transport_cost',
+    'zsr_cost',
 ])]
 #[Table(name: 'prc_estimate_resources')]
 final class Resource extends Model
@@ -56,6 +62,9 @@ final class Resource extends Model
             'price_base' => 'decimal:2',
             'price_curr' => 'decimal:2',
             'index_value' => 'decimal:6',
+            'is_deductible' => 'boolean',
+            'transport_cost' => 'decimal:4',
+            'zsr_cost' => 'decimal:4',
         ];
     }
 

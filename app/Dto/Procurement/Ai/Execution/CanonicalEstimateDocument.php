@@ -6,9 +6,13 @@ namespace App\Dto\Procurement\Ai\Execution;
 
 use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
 use App\Dto\Procurement\Ai\Planning\RowRange;
+use App\Dto\Procurement\Analyzers\Estimate\RowAttributes;
+use App\Dto\Procurement\Analyzers\Estimate\RowModifier;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Estimate\ModifierKind;
 use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\RowType;
+use App\Enums\Procurement\Estimate\TotalKind;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
 use App\Services\Procurement\Analyzers\Estimate\Core\UnitNormalizer;
@@ -86,7 +90,9 @@ final readonly class CanonicalEstimateDocument
                     'code' => $resource->code, 'name' => $resource->name, 'unit' => $resource->unit,
                     ...UnitNormalizer::normalize($resource->unit), 'quantity' => $resource->quantity,
                     'price_base' => $resource->price_base, 'price_curr' => $resource->price_curr,
-                    'index_code' => $resource->index_code, 'index_value' => $resource->index_value, ...$provenance];
+                    'index_code' => $resource->index_code, 'index_value' => $resource->index_value,
+                    'is_deductible' => $resource->is_deductible,
+                    'transport_cost' => $resource->transport_cost, 'zsr_cost' => $resource->zsr_cost, ...$provenance];
             }
             if ($row->work_type_name !== null && $row->work_type_name !== '' && ! isset($workTypeRows[$row->work_type_name])) {
                 $workTypeRows[$row->work_type_name] = ['position' => $row->row_index, 'title' => $row->work_type_name];
@@ -95,7 +101,9 @@ final readonly class CanonicalEstimateDocument
 
         $totalRows = [];
         foreach ($estimate->totals as $position => $node) {
-            $totalRows[] = ['position' => $position, 'label' => $node->label, 'amount' => $node->value, 'source_node_id' => $node->node_id, 'source_parent_node_id' => $node->parent_id,
+            $totalRows[] = ['position' => $position, 'label' => $node->label, 'kind' => $node->kind?->value,
+                'rate' => $node->rate, 'amount' => $node->value, 'chapter_number' => $node->chapter_number,
+                'source_node_id' => $node->node_id, 'source_parent_node_id' => $node->parent_id,
                 ...self::provenance($estimate, array_map(static fn ($id): string => $id->value, $estimate->totalChunks[$node->node_id]), $node->source_anchor)];
         }
 
@@ -115,7 +123,7 @@ final readonly class CanonicalEstimateDocument
             ]),
             'analysis_provenance_schema_version' => 2,
         ];
-        $sections = $subsections = $items = $resources = $totals = [];
+        $sections = $subsections = $workTypeRows = $items = $resources = $totals = [];
         $section = $subsection = null;
         foreach ($estimate['rows'] as $row) {
             $index = $row['row_index'];
@@ -136,13 +144,46 @@ final readonly class CanonicalEstimateDocument
 
                 continue;
             }
-            $items[] = ['row_index' => $index, 'section_position' => $subsection ?? $section, 'work_type_name' => null, 'columns' => [
+            if ($row['row_type'] !== 'item') {
+                continue;
+            }
+            $equipment = $row['equipment_costs'] ?? null;
+            $ks3 = $row['ks3_amounts'] ?? null;
+            $modifiers = array_map(
+                static fn (array $modifier): RowModifier => new RowModifier(
+                    name: $modifier['code'] ?? $modifier['value'],
+                    kind: $modifier['kind'] !== null ? ModifierKind::tryFrom($modifier['kind']) : null,
+                    code: $modifier['code'],
+                    value: $modifier['value'],
+                ),
+                $row['modifiers'] ?? [],
+            );
+            $attributesArray = EstimateAttributes::rowAttributes(new RowAttributes(
+                modifiers: $modifiers,
+                amount_since_start: $ks3['since_start'] ?? null,
+                amount_since_year_start: $ks3['since_year_start'] ?? null,
+                amount_reporting_period: $ks3['reporting_period'] ?? null,
+                is_deductible: $row['is_deductible'] ?? false,
+                vor_formula: $row['vor_formula'] ?? null,
+                vor_project_link: $row['vor_project_link'] ?? null,
+                equipment_transport_cost: $equipment['transport_cost'] ?? null,
+                equipment_zsr_cost: $equipment['zsr_cost'] ?? null,
+            ));
+            $workTypeName = isset($row['work_type_name']) && trim($row['work_type_name']) !== '' ? $row['work_type_name'] : null;
+            if ($workTypeName !== null && ! isset($workTypeRows[$workTypeName])) {
+                $workTypeRows[$workTypeName] = ['position' => $index, 'title' => $workTypeName];
+            }
+            $items[] = ['row_index' => $index, 'section_position' => $subsection ?? $section, 'work_type_name' => $workTypeName, 'columns' => [
                 'name' => $row['name'], 'code' => $row['code'] ?? null, 'unit' => $row['unit'] ?? null,
                 ...UnitNormalizer::normalize($row['unit'] ?? null),
                 'quantity' => $row['quantity'] ?? null,
                 'unit_price_base' => $row['unit_price_base'] ?? null, 'unit_price_curr' => $row['unit_price_curr'] ?? null,
                 'total_price_base' => $row['total_price_base'] ?? null, 'total_price_curr' => $row['total_price_curr'] ?? null,
-                'source_position_number' => $row['source_position_number'] ?? null, ...$evidence,
+                'index_code' => $row['index_code'] ?? null, 'index_value' => $row['index_value'] ?? null,
+                'source_position_number' => $row['source_position_number'] ?? null,
+                'attributes' => $attributesArray === null ? null : CanonicalJson::encode($attributesArray),
+                'quality' => isset($row['quality']) ? CanonicalJson::encode(['model' => $row['quality']]) : null,
+                ...$evidence,
             ]];
             foreach ($row['resources'] ?? [] as $resource) {
                 $resourceType = ResourceType::tryFrom($resource['resource_type'])
@@ -151,12 +192,51 @@ final readonly class CanonicalEstimateDocument
                     'name' => $resource['name'], 'code' => $resource['code'] ?? null, 'unit' => $resource['unit'] ?? null,
                     ...UnitNormalizer::normalize($resource['unit'] ?? null),
                     'quantity' => $resource['quantity'] ?? null,
-                    'price_base' => $resource['price_base'] ?? null, 'price_curr' => $resource['price_curr'] ?? null, ...$evidence];
+                    'price_base' => $resource['price_base'] ?? null, 'price_curr' => $resource['price_curr'] ?? null,
+                    'index_code' => $resource['index_code'] ?? null, 'index_value' => $resource['index_value'] ?? null,
+                    'is_deductible' => $resource['is_deductible'] ?? false,
+                    'transport_cost' => $resource['transport_cost'] ?? null, 'zsr_cost' => $resource['zsr_cost'] ?? null, ...$evidence];
             }
         }
         foreach ($estimate['totals'] as $position => $node) {
-            $totals[] = ['position' => $position, 'label' => $node['label'], 'amount' => $node['value'],
+            $rawKind = $node['kind'] ?? null;
+            $kind = $rawKind !== null ? (TotalKind::tryFrom($rawKind)
+                ?? throw new \InvalidArgumentException('Unsupported total kind: '.$rawKind))->value : null;
+            $totals[] = ['position' => $position, 'label' => $node['label'], 'kind' => $kind,
+                'rate' => $node['rate'] ?? null, 'amount' => $node['value'], 'chapter_number' => $node['chapter_number'] ?? null,
                 'source_node_id' => $node['node_id'], 'source_parent_node_id' => $node['parent_id'], ...$provenance($node['source_location'])];
+        }
+        $passport = $estimate['passport'] ?? null;
+        $passportJson = null;
+        if ($passport !== null) {
+            $passportJson = CanonicalJson::encode(array_filter([
+                'type' => $passport['estimate_type'],
+                'form_variant' => $passport['form_variant'],
+                'calc_method' => $passport['calc_method'],
+                'tax_regime' => $passport['tax_regime'],
+                'vat_rate' => $passport['vat_rate'],
+                'input_vat_compensation_amount' => $passport['input_vat_compensation_amount'],
+                'base_year' => $passport['base_year'],
+                'price_level' => $passport['price_level'],
+                'regulatory_base' => $passport['regulatory_base'],
+                'regulatory_amendments' => $passport['regulatory_amendments'],
+                'frsn_date' => $passport['frsn_date'],
+                'index_letter' => $passport['index_letter'],
+                'estimate_guid' => $passport['estimate_guid'],
+                'object_name' => $passport['object_name'],
+                'address' => $passport['address'],
+                'generator' => $passport['software'],
+                'document_number' => $passport['document_number'],
+                'document_date' => $passport['document_date'],
+                'period_start' => $passport['period_start'],
+                'period_end' => $passport['period_end'],
+                'contract_number' => $passport['contract_number'],
+                'contract_date' => $passport['contract_date'],
+                'labor_hours_workers' => $passport['labor_hours_workers'],
+                'labor_hours_machinists' => $passport['labor_hours_machinists'],
+                'unit_scale_rub' => $passport['unit_scale_rub'],
+                'rows_expected' => $passport['rows_expected'],
+            ], static fn (mixed $value): bool => $value !== null));
         }
         $header = [
             'uuid' => ProcessUuid::derived('published-estimate:'.$run->id->value.':'.$estimate['ordinal'])->value,
@@ -164,14 +244,27 @@ final readonly class CanonicalEstimateDocument
             'procurement_id' => $procurement, 'platform_id' => $platform,
             'ordinal' => $estimate['ordinal'], 'currency' => $estimate['currency'],
             'estimate_number' => $estimate['estimate_number'] ?? null, 'total_amount' => $estimate['total_amount'] ?? null,
+            'base_year' => $passport['base_year'] ?? null,
+            'price_level' => $passport['price_level'] ?? null,
+            'regulatory_base' => $passport['regulatory_base'] ?? null,
+            'calc_method' => $passport['calc_method'] ?? null,
+            'tax_regime' => $passport['tax_regime'] ?? null,
+            'labor_hours_workers' => $passport['labor_hours_workers'] ?? null,
+            'labor_hours_machinists' => $passport['labor_hours_machinists'] ?? null,
+            'document_number' => $passport['document_number'] ?? null,
+            'document_date' => $passport['document_date'] ?? null,
+            'period_start' => $passport['period_start'] ?? null,
+            'period_end' => $passport['period_end'] ?? null,
+            'passport' => $passportJson,
             'source_sheet_name' => $estimate['source_sheet_name'] ?? null,
+            'source_row_start' => $estimate['source_row_start'] ?? null, 'source_row_end' => $estimate['source_row_end'] ?? null,
             'source_page_start' => $estimate['source_page_start'] ?? null, 'source_page_end' => $estimate['source_page_end'] ?? null,
             'rows_expected' => null, 'rows_extracted' => count($items), 'validation_status' => 'valid_unverified_coverage',
             'validation_notes' => CanonicalJson::encode([AttachedEstimateContract::COVERAGE_NOTE]),
             ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null),
         ];
 
-        return new self($header, $sections, $subsections, [], $items, $resources, $totals);
+        return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals);
     }
 
     /**

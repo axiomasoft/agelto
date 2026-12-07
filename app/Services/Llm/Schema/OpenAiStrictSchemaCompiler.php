@@ -146,7 +146,7 @@ final class OpenAiStrictSchemaCompiler
      */
     private function applyStrictObjectRules(array $node): array
     {
-        $isObject = ($node['type'] ?? null) === 'object' || array_key_exists('properties', $node);
+        $isObject = $this->nodeHasType($node, 'object') || array_key_exists('properties', $node);
         if (! $isObject) {
             return $node;
         }
@@ -228,8 +228,8 @@ final class OpenAiStrictSchemaCompiler
             }
         }
 
-        $isContainer = ($node['type'] ?? null) === 'object'
-            || ($node['type'] ?? null) === 'array'
+        $isContainer = $this->nodeHasType($node, 'object')
+            || $this->nodeHasType($node, 'array')
             || isset($node['properties']);
 
         $currentDepth = $isContainer ? $containerDepth + 1 : $containerDepth;
@@ -251,7 +251,7 @@ final class OpenAiStrictSchemaCompiler
             }
         }
 
-        if (($node['type'] ?? null) === 'object' || isset($node['properties'])) {
+        if ($this->nodeHasType($node, 'object') || isset($node['properties'])) {
             if (($node['additionalProperties'] ?? null) !== false) {
                 throw new InvalidSchemaException("Object at {$path} must set additionalProperties=false.");
             }
@@ -315,6 +315,22 @@ final class OpenAiStrictSchemaCompiler
                 }
             }
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $node
+     */
+    private function nodeHasType(array $node, string $expected): bool
+    {
+        $type = $node['type'] ?? null;
+        if (is_string($type)) {
+            return $type === $expected;
+        }
+        if (is_array($type)) {
+            return in_array($expected, $type, true);
+        }
+
+        return false;
     }
 
     private function warnOversizedWireSchema(int $bytes): void

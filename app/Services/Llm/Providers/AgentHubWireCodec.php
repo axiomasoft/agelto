@@ -78,7 +78,7 @@ final class AgentHubWireCodec implements ProviderWireCodec
 
     public function decodeGeneration(VerifiedReceipt $receipt): GenerationResponse
     {
-        $envelope = CanonicalJson::decodeObject($receipt->body);
+        $envelope = CanonicalJson::decodeAssocObject($receipt->body);
         $result = $envelope['result'] ?? null;
         if (! is_string($result)) {
             throw new \JsonException('Missing AgentHub result.');
@@ -90,13 +90,13 @@ final class AgentHubWireCodec implements ProviderWireCodec
     /** @return array<string, mixed> */
     public function remoteReceipt(VerifiedReceipt $receipt): array
     {
-        $envelope = CanonicalJson::decodeObject($receipt->body);
+        $envelope = CanonicalJson::decodeAssocObject($receipt->body);
         $remote = $envelope['receipt'] ?? null;
         if (! is_string($remote)) {
             throw new \JsonException('Missing AgentHub receipt.');
         }
 
-        return CanonicalJson::decodeObject($remote);
+        return CanonicalJson::decodeAssocObject($remote);
     }
 
     public function isUncachedGenerationBody(string $body): bool

@@ -74,9 +74,9 @@
             "adapter_version": "analysis/1",
             "provenance": "P3.14 current contract/prompt/schema/test hashes and legacy eval inventory. No paid model calls; unverified legacy labels are explicitly not canonical quality proof.",
             "captured_at": "2026-11-03",
-            "contract_hashes_refreshed_at": "2026-12-03",
-            "previous_accepted_sha256": "46c4d1b91989e4d5fcfa6769c19e4ccbbbe62d4587db32d519bd344b09afa035",
-            "sha256": "6b93241ac3a7635f61a2c727059724b7d555f50837e2d40ef368da86d366d0df",
+            "contract_hashes_refreshed_at": "2026-12-08",
+            "previous_accepted_sha256": "6b93241ac3a7635f61a2c727059724b7d555f50837e2d40ef368da86d366d0df",
+            "sha256": "773a8da5fcfdf6aee54384b07d3430f6ad6bf6aa1ea5b4f604d4f502b36feaa2",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -92,7 +92,7 @@
             "coverage": "deterministic_contract_inventory_not_live_quality",
             "original_path": "tests/Fixtures/ProcessCore/Llm/acceptance-v1.json",
             "original_sha256": "331d6298fd76a918783a6bec1103697554935bf02d95462a78207480eeebd303",
-            "current_change_reason": "Refresh reviewed recovery inputs and the test rig after removing the local agent mounts.",
+            "current_change_reason": "Sync P4.1 schema/DTO contract hashes and remove deleted GeminiResponseSchemaAdapter.",
             "before_polish_sha256": "8f476821f0017d7879426625018ad6da8540f0f7e83540ecd4a44d739b34e5a0",
             "before_proxyma_ui_correction_sha256": "320c03715ac58d5b55d4d0c6d7d643e3b1747c1eec44a6fb0c53c24d45861e06",
             "accepted_change_item": "Proxyma:P10.2",
@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "cd142ccd5e1f3510eb4b620b21c8fb375675bc5317249e05bf8b4ec1edb6f7f1",
+            "sha256": "f69e3afb3005add8f4e7c191c7b712a83cc4ffa3447565ea0c99baf234b0db2e",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -4465,20 +4465,6 @@
                 "andThen() докладывает следующий исход для сценариев re-ask",
                 "complete() требует LlmResponse в очереди, не LlmStructuredResponse",
                 "очередь пуста → исключение вместо тихого null"
-            ]
-        },
-        {
-            "path": "tests/Unit/Llm/GeminiResponseSchemaAdapterTest.php",
-            "scenarios": [
-                "адаптер разворачивает $defs/$ref в плоскую inline-структуру",
-                "адаптер конвертирует type:[X,null] в nullable:true",
-                "адаптер отбрасывает additionalProperties на всех уровнях",
-                "адаптер не эмитирует propertyOrdering",
-                "адаптер проносит description на узле объекта (вложенный $ref-контракт)",
-                "адаптер проносит description на узле массива",
-                "адаптер проносит description на ветке anyOf (nullable $ref-контракт)",
-                "адаптер обрывает рекурсивный TotalLine.children на заданной глубине без бесконечного цикла",
-                "адаптер отклоняет ссылку на отсутствующее определение"
             ]
         },
         {
@@ -8740,6 +8726,23 @@
             "retired_in": "Proxyma:P10.3",
             "reason": "Replaced generic runtime/implementation fixture removed; original provenance retained and actual consumer replay required.",
             "historical_sha256": "8e97ca21499da046f11669f7c6c58ce3b324fd53143b2ce5077cec764ac65fd5"
+        },
+        {
+            "path": "tests/Unit/Llm/GeminiResponseSchemaAdapterTest.php",
+            "scenarios": [
+                "адаптер разворачивает $defs/$ref в плоскую inline-структуру",
+                "адаптер конвертирует type:[X,null] в nullable:true",
+                "адаптер отбрасывает additionalProperties на всех уровнях",
+                "адаптер не эмитирует propertyOrdering",
+                "адаптер проносит description на узле объекта (вложенный $ref-контракт)",
+                "адаптер проносит description на узле массива",
+                "адаптер проносит description на ветке anyOf (nullable $ref-контракт)",
+                "адаптер обрывает рекурсивный TotalLine.children на заданной глубине без бесконечного цикла",
+                "адаптер отклоняет ссылку на отсутствующее определение"
+            ],
+            "retired_in": "P4.1",
+            "reason": "GeminiResponseSchemaAdapter removed; unified OpenAiStrictSchemaCompiler and ProviderSchemaCompiler replace Gemini inline adapter.",
+            "historical_sha256": "b4ab79d4ec46ffd733f041c3c546f70800a336617a05d89614bf8c5e2185c0de"
         }
     ],
     "contract_references": [
