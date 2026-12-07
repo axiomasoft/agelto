@@ -19,7 +19,9 @@ use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\PageTextStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Process\Core\StageCode;
@@ -60,6 +62,15 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
                 'head' => [$result->head->documentId, $result->head->generation, $result->head->versionId],
                 'manifest' => $this->progress($result->manifest),
                 'text' => $this->artifact($result->text),
+                'kind' => $result->kind->value,
+                'mime' => $result->mime,
+                'meta' => $result->meta === [] ? new \stdClass : $result->meta,
+                'coverage_unit' => $result->coverageUnit->value,
+                'coverage_total' => $result->coverageTotal,
+                'page_count' => $result->pageCount,
+                'token_estimate' => $result->tokenEstimate,
+                'tool_version' => $result->toolVersion,
+                'expanded_child_document_ids' => $result->expandedChildDocumentIds,
             ]);
         }
 
@@ -118,9 +129,78 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
             throw new \InvalidArgumentException('Unknown prepare result variant.');
         }
 
+        if (property_exists($r->object, 'kind')) {
+            $r->keys([
+                'head', 'manifest', 'text', 'kind', 'mime', 'meta',
+                'coverage_unit', 'coverage_total', 'page_count', 'token_estimate',
+                'tool_version', 'expanded_child_document_ids',
+            ]);
+
+            $childIds = [];
+            foreach ($this->list($r, 'expanded_child_document_ids') as $id) {
+                if (! is_int($id) || $id < 1) {
+                    throw new \InvalidArgumentException('Invalid expanded child document id.');
+                }
+                $childIds[] = $id;
+            }
+
+            return new PreparedDocument(
+                head: $this->readHead($r),
+                manifest: $this->checkpoint($r->object('manifest')),
+                text: $this->readArtifact($r->object('text')),
+                kind: RepresentationKind::from($r->string('kind')),
+                mime: $r->string('mime'),
+                meta: $this->decodePlainObject($r->object('meta')->object),
+                coverageUnit: CoverageUnit::from($r->string('coverage_unit')),
+                expandedChildDocumentIds: $childIds,
+                coverageTotal: $r->isNull('coverage_total') ? null : $r->integer('coverage_total'),
+                pageCount: $r->isNull('page_count') ? null : $r->integer('page_count'),
+                tokenEstimate: $r->isNull('token_estimate') ? null : $r->integer('token_estimate'),
+                toolVersion: $r->isNull('tool_version') ? null : $r->string('tool_version'),
+            );
+        }
+
         $r->keys(['head', 'manifest', 'text']);
 
         return new PreparedDocument($this->readHead($r), $this->checkpoint($r->object('manifest')), $this->readArtifact($r->object('text')));
+    }
+
+    /** @return array<string, mixed> */
+    private function decodePlainObject(\stdClass $object, int $depth = 0): array
+    {
+        if ($depth > 16) {
+            throw new \InvalidArgumentException('Prepared meta nesting exceeds limit.');
+        }
+
+        $result = [];
+        foreach (get_object_vars($object) as $key => $value) {
+            $result[(string) $key] = $this->decodePlainValue($value, $depth + 1);
+        }
+
+        return $result;
+    }
+
+    private function decodePlainValue(mixed $value, int $depth): mixed
+    {
+        if ($depth > 16) {
+            throw new \InvalidArgumentException('Prepared meta nesting exceeds limit.');
+        }
+        if ($value === null || is_scalar($value)) {
+            return $value;
+        }
+        if ($value instanceof \stdClass) {
+            return $this->decodePlainObject($value, $depth);
+        }
+        if (is_array($value)) {
+            $items = [];
+            foreach ($value as $k => $v) {
+                $items[$k] = $this->decodePlainValue($v, $depth + 1);
+            }
+
+            return $items;
+        }
+
+        throw new \InvalidArgumentException('Unsupported meta value.');
     }
 
     private function readHead(PayloadReader $r): DocumentHead

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support\ProcessCore;
 
 use App\Dto\Procurement\Document\Download\DocumentHead;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
@@ -28,7 +29,7 @@ final class PrepareFixtures
 
     public readonly WorkId $work;
 
-    public function __construct(string $bytes = '%PDF-fixture', ?PreparePolicy $policy = null)
+    public function __construct(string $bytes = '%PDF-fixture', ?PreparePolicy $policy = null, ?SourceDocumentMetadata $metadata = null)
     {
         $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
         $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
@@ -38,7 +39,7 @@ final class PrepareFixtures
         ExecutionFixtures::authority([StageCode::Prepare]);
         app(StageRegistry::class)->bindFinalization(StageCode::Prepare, new PrepareStageCodec, app(PrepareFinalizer::class));
         $document = DocumentStorageFixtures::document();
-        $revision = DocumentStorageFixtures::observe(new DocumentHead($document->id, 1, null), DocumentStorageFixtures::upload($bytes, $domain));
+        $revision = DocumentStorageFixtures::observe(new DocumentHead($document->id, 1, null), DocumentStorageFixtures::upload($bytes, $domain), $metadata);
         $this->input = new PrepareInput($revision->id, $policy->hash);
         $this->work = new WorkId(LedgerFixtures::uuid());
         DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(

@@ -21,11 +21,15 @@ final readonly class ToolchainProbe
         'soffice_bin' => ['--version'],
         'sevenzip_bin' => ['i'],
         'unar_bin' => ['-v'],
+        'lsar_bin' => ['-v'],
         'tesseract_bin' => ['--version'],
         'ocrmypdf_bin' => ['--version'],
         'pdftotext_bin' => ['-v'],
         'pdfinfo_bin' => ['-v'],
+        'pdftoppm_bin' => ['-v'],
+        'qpdf_bin' => ['--version'],
         'gs_bin' => ['--version'],
+        'python3_bin' => ['--version'],
     ];
 
     /**

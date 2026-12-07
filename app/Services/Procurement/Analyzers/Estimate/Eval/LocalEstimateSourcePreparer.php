@@ -137,7 +137,7 @@ final readonly class LocalEstimateSourcePreparer
         ], JSON_THROW_ON_ERROR);
 
         $manifest = $this->representation->source($rawText, $hash, $coverageJson);
-        $anchored = $this->representation->anchored($rawText, new PageRange(0, $manifest->pageCount));
+        $anchored = $this->representation->anchored($rawText, new PageRange(0, $manifest->pageCount), coverage: $coverageJson);
 
         return [
             'anchored' => $anchored,

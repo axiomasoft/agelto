@@ -76,7 +76,7 @@ test('xlsx guard отклоняет DOCTYPE и ENTITY объявления в xm
 ]);
 
 test('проверка XML отклоняет запись больше лимита и принимает запись ровно на границе', function (): void {
-    config(['ai.prepare.xlsx_max_decoded_mb' => 1]);
+    config(['ai.prepare.xlsx_max_decoded_mb' => 1, 'ai.prepare.xlsx_max_compression_ratio' => 10_000]);
     $limit = 1024 * 1024;
     $maximalXml = '<xml>'.str_repeat(' ', $limit - strlen('<xml></xml>')).'</xml>';
     $valid = hostileXlsx(['content.xml' => $maximalXml]);

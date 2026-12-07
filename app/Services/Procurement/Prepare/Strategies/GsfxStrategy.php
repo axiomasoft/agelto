@@ -8,6 +8,7 @@ use App\Actions\Procurement\Document\ExpandArchiveEntryAction;
 use App\Actions\Procurement\Document\MarkDocumentUnprocessableAction;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Dto\Procurement\Prepare\Gsfx\GsfxChapter;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxDocument as GsfxDocumentDto;
 use App\Enums\Procurement\Document\PreparationResult;
 use App\Enums\Procurement\Document\RepresentationKind;
@@ -132,13 +133,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
     private function readCore(string $archivePath, array $entries, ArchiveBudget $budget, ?float $deadlineAt = null): GsfxDocumentDto
     {
         ArchiveWorkspaceHelper::assertWithinDeadline($deadlineAt);
-        $byPath = [];
-
-        foreach ($entries as $entry) {
-            $byPath[$entry->path] = $entry;
-        }
-
-        $dataEntry = $byPath['Data.xml'] ?? null;
+        $dataEntry = $this->findArchiveEntryCaseInsensitive($entries, 'data.xml');
 
         if (! $dataEntry instanceof ArchiveEntry || $dataEntry->isDirectory) {
             throw new GsfxUnreadableException('в контейнере отсутствует Data.xml');
@@ -166,7 +161,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
             );
 
             $propertiesPath = $workspace.'/Properties.txt';
-            $propertiesEntry = $byPath['Properties.txt'] ?? null;
+            $propertiesEntry = $this->findArchiveEntryCaseInsensitive($entries, 'properties.txt');
 
             if ($propertiesEntry instanceof ArchiveEntry && ! $propertiesEntry->isDirectory) {
                 $this->extractor->extractEntry(
@@ -213,9 +208,9 @@ final readonly class GsfxStrategy implements PreparationStrategy
                     roDirs: [base_path('app'), base_path('vendor')],
                     reportStderr: true,
                 );
-            } catch (ToolCleanupUnconfirmed $exception) {
+            } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {
                 throw $exception;
-            } catch (ToolFailed|ToolUnavailable $exception) {
+            } catch (ToolFailed $exception) {
                 throw new GsfxUnreadableException('изолированный GSFX parser завершился с ошибкой: '.$exception->getMessage(), previous: $exception);
             }
 
@@ -278,10 +273,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
         $structuredXml = json_encode($gsfxDocument, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
         $text = $this->renderText($gsfxDocument);
 
-        $positionsCount = array_sum(array_map(
-            static fn ($chapter) => count($chapter->positions),
-            $gsfxDocument->chapters,
-        ));
+        $positionsCount = $this->countPositions($gsfxDocument->chapters);
 
         $meta = [
             'tool' => 'gsfx-reader',
@@ -323,24 +315,45 @@ final readonly class GsfxStrategy implements PreparationStrategy
         $lines[] = '';
 
         foreach ($gsfxDocument->chapters as $chapter) {
-            $lines[] = '## '.$chapter->caption;
-
-            foreach ($chapter->positions as $position) {
-                $unitPrice = $position->price_curr ?? $position->price_base;
-                $lines[] = sprintf(
-                    '%s. %s [%s] — %s %s x %s = %s',
-                    $position->number ?? '—',
-                    $position->name,
-                    $position->code ?? '—',
-                    $position->quantity ?? '—',
-                    $position->unit ?? '',
-                    $unitPrice ?? '—',
-                    $this->calculatePositionTotal($position->quantity, $unitPrice) ?? '—',
-                );
-            }
+            $this->renderChapterLines($chapter, $lines, 2);
         }
 
         return implode("\n", $lines);
+    }
+
+    /** @param list<GsfxChapter> $chapters */
+    private function countPositions(array $chapters): int
+    {
+        $count = 0;
+        foreach ($chapters as $chapter) {
+            $count += count($chapter->positions) + $this->countPositions($chapter->chapters);
+        }
+
+        return $count;
+    }
+
+    /** @param list<string> $lines */
+    private function renderChapterLines(GsfxChapter $chapter, array &$lines, int $headingLevel): void
+    {
+        $lines[] = str_repeat('#', min(6, $headingLevel)).' '.$chapter->caption;
+
+        foreach ($chapter->positions as $position) {
+            $unitPrice = $position->price_curr ?? $position->price_base;
+            $lines[] = sprintf(
+                '%s. %s [%s] — %s %s x %s = %s',
+                $position->number ?? '—',
+                $position->name,
+                $position->code ?? '—',
+                $position->quantity ?? '—',
+                $position->unit ?? '',
+                $unitPrice ?? '—',
+                $this->calculatePositionTotal($position->quantity, $unitPrice) ?? '—',
+            );
+        }
+
+        foreach ($chapter->chapters as $subChapter) {
+            $this->renderChapterLines($subChapter, $lines, $headingLevel + 1);
+        }
     }
 
     private function calculatePositionTotal(?string $quantity, ?string $unitPrice): ?string
@@ -353,6 +366,26 @@ final readonly class GsfxStrategy implements PreparationStrategy
         }
 
         return bcround(bcmul($normalizedQuantity, $normalizedUnitPrice, scale: 3), precision: 2);
+    }
+
+    /** @param list<ArchiveEntry> $entries */
+    private function findArchiveEntryCaseInsensitive(array $entries, string $targetLowerName): ?ArchiveEntry
+    {
+        $fallback = null;
+        foreach ($entries as $entry) {
+            if ($entry->isDirectory) {
+                continue;
+            }
+            $normalizedPath = strtolower(str_replace('\\', '/', ltrim($entry->path, '/')));
+            if ($normalizedPath === $targetLowerName) {
+                return $entry;
+            }
+            if ($fallback === null && strtolower(basename($normalizedPath)) === $targetLowerName) {
+                $fallback = $entry;
+            }
+        }
+
+        return $fallback;
     }
 
     /** @param list<ArchiveEntry> $entries */

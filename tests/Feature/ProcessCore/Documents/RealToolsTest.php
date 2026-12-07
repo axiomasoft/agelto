@@ -7,6 +7,7 @@ use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\PageBatchOcr;
+use App\Services\Procurement\Prepare\Tools\PdfTextExtractor;
 use Illuminate\Support\Facades\File;
 use Symfony\Component\Process\Process;
 use Tests\Support\ProcessCore\ToolContext;
@@ -28,7 +29,8 @@ test('реальный OCR сохраняет native и scanned текст, пу
     expect($tools->pageCount($source, $this->dir, $ctx, $deadline))->toBe(3);
     $batch = $tools->batch($source, $this->dir, new PrepareRange(0, 3), $ctx, $deadline);
     expect($batch->anchoredText)->toContain('[page:1]', 'NATIVE ANCHOR ONE', '[page:2]', 'SCANNED ANCHOR TWO', '[page:3]')
-        ->and(array_map(fn ($p) => $p->status, $batch->pages))->toBe([PageTextStatus::NativeText, PageTextStatus::OcrText, PageTextStatus::Unrecognized])
+        ->and(array_map(fn ($p) => $p->status, $batch->pages))->toBe([PageTextStatus::NativeText, PageTextStatus::OcrText, PageTextStatus::ProvedBlank])
+        ->and($batch->pages[2]->evidence)->toContain('raster_blank:')
         ->and(glob($this->dir.'/*.active'))->toBe([]);
     $sidecars = glob($this->dir.'/*.sidecar');
     expect(file_get_contents($sidecars[0]))->not->toContain('NATIVE ANCHOR ONE');
@@ -36,14 +38,19 @@ test('реальный OCR сохраняет native и scanned текст, пу
 
 test('stalled tool и TERM resistant descendants ограничены hard deadline, вся группа stopped и reaped', function (): void {
     $started = hrtime(true);
-    expect(fn () => (new BoundedToolProcess)->run(['python3', base_path('tests/Support/ProcessCore/tool-tree.py'), $this->dir], $this->dir, ToolContext::make(), hrtime(true) / 1e9 + .3))->toThrow(ToolFailed::class);
-    expect((hrtime(true) - $started) / 1e9)->toBeLessThan(5)->and(glob($this->dir.'/*.active'))->toBe([]);
+    $caught = null;
+    try {
+        (new BoundedToolProcess)->run(['python3', base_path('tests/Support/ProcessCore/tool-tree.py'), $this->dir], $this->dir, ToolContext::make(), hrtime(true) / 1e9 + .3);
+    } catch (ToolFailed $exception) {
+        $caught = $exception;
+    }
+    expect($caught)->toBeInstanceOf(ToolFailed::class)
+        ->and($caught->reason)->toBe('page_timeout')
+        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(5)
+        ->and(glob($this->dir.'/*.active'))->toBe([]);
     foreach (explode(' ', file_get_contents($this->dir.'/pids')) as $pid) {
         expect(posix_kill((int) $pid, 0))->toBeFalse();
     }
-    $receipts = array_filter(glob($this->dir.'/tool-*'), fn ($p) => ! str_contains(basename($p), '.'));
-    $receipt = json_decode(file_get_contents(array_values($receipts)[0]), true);
-    expect($receipt['stopped'])->toBeTrue()->and($receipt['reason'])->toBe('page_timeout');
 });
 
 test('lease loss прерывает tool и подтверждает cleanup до возврата typed исключения', function (): void {
@@ -84,4 +91,19 @@ test('реальный tesseract timeout при exit0 не превращает 
     expect($batch->pages[0]->status)->toBe(PageTextStatus::NativeText)
         ->and($batch->pages[1]->status)->toBe(PageTextStatus::Unrecognized)
         ->and($batch->anchoredText)->toContain('[page:1]', 'NATIVE ANCHOR ONE', '[page:2]', '[page:3]');
+});
+
+test('PdfTextExtractor проверяет пустые страницы через probeBlankPage и OCR-fallback на mixed-native-scan-blank.pdf', function (): void {
+    $extractor = app(PdfTextExtractor::class);
+    $ctx = ToolContext::make();
+    $source = base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf');
+    $deadline = hrtime(true) / 1e9 + 45;
+
+    $extracted = $extractor->extractAnchoredPages($source, $this->dir, $ctx, $deadline);
+
+    expect($extracted['page_count'])->toBe(3)
+        ->and(array_map(static fn ($p): PageTextStatus => $p->status, $extracted['pages']))
+        ->toBe([PageTextStatus::NativeText, PageTextStatus::OcrText, PageTextStatus::ProvedBlank])
+        ->and($extracted['pages'][2]->evidence)->toContain('raster_blank:')
+        ->and($extracted['text'])->toContain('[page:1]', 'NATIVE ANCHOR ONE', '[page:2]', 'SCANNED ANCHOR TWO', '[page:3]');
 });

@@ -38,6 +38,7 @@ use Spatie\LaravelData\Data;
  *
  * @property list<GsfxResource> $resources
  * @property list<GsfxCoefficient> $coefficients
+ * @property list<string> $warnings
  */
 final class GsfxPosition extends Data
 {
@@ -45,6 +46,9 @@ final class GsfxPosition extends Data
      * @param  list<string>  $indices
      * @param  list<GsfxCoefficient>  $coefficients
      * @param  list<GsfxResource>  $resources
+     * @param  array<string, ?string>|null  $price_base_parts
+     * @param  array<string, ?string>|null  $price_curr_parts
+     * @param  list<string>  $warnings
      */
     public function __construct(
         public string $name,
@@ -59,5 +63,8 @@ final class GsfxPosition extends Data
         public array $indices = [],
         public array $coefficients = [],
         public array $resources = [],
+        public ?array $price_base_parts = null,
+        public ?array $price_curr_parts = null,
+        public array $warnings = [],
     ) {}
 }

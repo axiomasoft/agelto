@@ -88,7 +88,7 @@ test('ToolchainProbe разбирает первую строку версии �
 
     $rows = app(ToolchainProbe::class)->probeAll();
 
-    expect($rows)->toHaveKeys(['soffice_bin', 'sevenzip_bin', 'unar_bin', 'tesseract_bin', 'ocrmypdf_bin', 'pdftotext_bin', 'pdfinfo_bin', 'gs_bin'])
+    expect($rows)->toHaveKeys(['soffice_bin', 'sevenzip_bin', 'unar_bin', 'lsar_bin', 'tesseract_bin', 'ocrmypdf_bin', 'pdftotext_bin', 'pdfinfo_bin', 'pdftoppm_bin', 'qpdf_bin', 'gs_bin', 'python3_bin'])
         ->and($rows['soffice_bin']['found'])->toBeTrue()
         ->and($rows['soffice_bin']['version'])->toBe('Tool v1.2.3');
 });

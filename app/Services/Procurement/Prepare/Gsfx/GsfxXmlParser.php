@@ -11,6 +11,7 @@ use App\Dto\Procurement\Prepare\Gsfx\GsfxIndexCatalog;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxPosition;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxResource;
 use App\Dto\Procurement\Prepare\Gsfx\GsfxTzm2022;
+use App\Support\Numbers\DecimalNormalizer;
 use SimpleXMLElement;
 
 final readonly class GsfxXmlParser
@@ -28,30 +29,53 @@ final readonly class GsfxXmlParser
         }
 
         foreach ($xml->Chapters->Chapter ?? [] as $chapterNode) {
-            $this->tallyUnreadAttributes($chapterNode, 'Chapter', ['Caption', 'SysID'], $unmapped);
-
-            $positions = [];
-
-            foreach ($chapterNode->children() ?? [] as $child) {
-                $name = $child->getName();
-
-                if ($name === 'Position') {
-                    $positions[] = $this->parsePosition($child, $unmapped);
-
-                    continue;
-                }
-
-                $this->tally($unmapped, $name);
-            }
-
-            $chapters[] = new GsfxChapter(
-                caption: (string) $chapterNode['Caption'],
-                sys_id: $this->attr($chapterNode, 'SysID'),
-                positions: $positions,
-            );
+            $chapters[] = $this->parseChapter($chapterNode, $unmapped);
         }
 
         return $chapters;
+    }
+
+    /**
+     * @param  array<string, int>  $unmapped
+     */
+    private function parseChapter(SimpleXMLElement $chapterNode, array &$unmapped): GsfxChapter
+    {
+        $this->tallyUnreadAttributes($chapterNode, 'Chapter', ['Caption', 'SysID'], $unmapped);
+
+        $positions = [];
+        $subChapters = [];
+
+        foreach ($chapterNode->children() ?? [] as $child) {
+            $name = $child->getName();
+
+            if ($name === 'Position') {
+                $positions[] = $this->parsePosition($child, $unmapped);
+
+                continue;
+            }
+            if ($name === 'Chapter') {
+                $subChapters[] = $this->parseChapter($child, $unmapped);
+
+                continue;
+            }
+            if ($name === 'Chapters') {
+                $this->tallyUnreadAttributes($child, 'Chapters', [], $unmapped);
+                foreach ($child->Chapter ?? [] as $nested) {
+                    $subChapters[] = $this->parseChapter($nested, $unmapped);
+                }
+
+                continue;
+            }
+
+            $this->tally($unmapped, $name);
+        }
+
+        return new GsfxChapter(
+            caption: (string) $chapterNode['Caption'],
+            sys_id: $this->attr($chapterNode, 'SysID'),
+            positions: $positions,
+            chapters: $subChapters,
+        );
     }
 
     /**
@@ -187,6 +211,9 @@ final readonly class GsfxXmlParser
         $coefficients = [];
         $priceBase = null;
         $priceCurr = null;
+        $priceBaseParts = null;
+        $priceCurrParts = null;
+        $warnings = [];
         $quantity = $this->attr($positionNode, 'Quantity');
 
         foreach ($positionNode->children() ?? [] as $child) {
@@ -207,12 +234,15 @@ final readonly class GsfxXmlParser
                 continue;
             }
 
-            match ($name) {
-                'Quantity' => $quantity = $this->readQuantityResult($child, $quantity, $unmapped),
-                'PriceBase' => $priceBase = $this->priceValue($child, $unmapped),
-                'PriceCurr' => $priceCurr = $this->priceValue($child, $unmapped),
-                default => $this->tally($unmapped, $name),
-            };
+            if ($name === 'Quantity') {
+                $quantity = $this->readQuantityResult($child, $quantity, $unmapped);
+            } elseif ($name === 'PriceBase') {
+                [$priceBase, $priceBaseParts] = $this->priceDetails($child, $unmapped, $warnings);
+            } elseif ($name === 'PriceCurr') {
+                [$priceCurr, $priceCurrParts] = $this->priceDetails($child, $unmapped, $warnings);
+            } else {
+                $this->tally($unmapped, $name);
+            }
         }
 
         $indices = [];
@@ -235,6 +265,9 @@ final readonly class GsfxXmlParser
             indices: $indices,
             coefficients: $coefficients,
             resources: $resources,
+            price_base_parts: $priceBaseParts,
+            price_curr_parts: $priceCurrParts,
+            warnings: array_values(array_unique($warnings)),
         );
     }
 
@@ -257,7 +290,7 @@ final readonly class GsfxXmlParser
         $this->tallyUnreadAttributes($resourcesNode, 'Resources', [], $unmapped);
 
         $resources = [];
-        $knownTypes = ['Mat', 'Mch', 'Work', 'Tzr', 'Tzm'];
+        $knownTypes = ['Mat', 'Mch', 'Equipment', 'Work', 'Tzr', 'Tzm'];
 
         foreach ($resourcesNode->children() ?? [] as $child) {
             $name = $child->getName();
@@ -319,11 +352,80 @@ final readonly class GsfxXmlParser
 
     /**
      * @param  array<string, int>  $unmapped
+     * @param  list<string>  $warnings
+     * @return array{0: ?string, 1: array<string, ?string>|null}
      */
-    private function priceValue(SimpleXMLElement $priceNode, array &$unmapped): ?string
+    private function priceDetails(SimpleXMLElement $priceNode, array &$unmapped, array &$warnings): array
     {
-        $this->tallyUnreadAttributes($priceNode, $priceNode->getName(), ['Value', 'MT', 'PZ'], $unmapped);
+        $value = $this->priceValue($priceNode, $unmapped, $warnings);
+        $parts = [
+            'pz' => $this->nonEmptyAttr($priceNode, 'PZ'),
+            'oz' => $this->nonEmptyAttr($priceNode, 'OZ'),
+            'em' => $this->nonEmptyAttr($priceNode, 'EM'),
+            'zm' => $this->nonEmptyAttr($priceNode, 'ZM'),
+            'mt' => $this->nonEmptyAttr($priceNode, 'MT'),
+        ];
 
-        return $this->attr($priceNode, 'Value') ?? $this->attr($priceNode, 'MT') ?? $this->attr($priceNode, 'PZ');
+        $hasParts = array_filter($parts, static fn (?string $item): bool => $item !== null) !== [];
+
+        return [$value, $hasParts ? $parts : null];
+    }
+
+    /**
+     * @param  array<string, int>  $unmapped
+     * @param  list<string>  $warnings
+     */
+    private function priceValue(SimpleXMLElement $priceNode, array &$unmapped, array &$warnings = []): ?string
+    {
+        $this->tallyUnreadAttributes($priceNode, $priceNode->getName(), ['Value', 'PZ', 'OZ', 'EM', 'ZM', 'MT'], $unmapped);
+
+        $value = $this->nonEmptyAttr($priceNode, 'Value');
+        if ($value !== null) {
+            return $value;
+        }
+
+        $pz = $this->nonEmptyAttr($priceNode, 'PZ');
+        if ($pz !== null) {
+            return $pz;
+        }
+
+        $ozRaw = $this->nonEmptyAttr($priceNode, 'OZ');
+        $emRaw = $this->nonEmptyAttr($priceNode, 'EM');
+        $mtRaw = $this->nonEmptyAttr($priceNode, 'MT');
+
+        if ($ozRaw !== null || $emRaw !== null) {
+            $oz = $ozRaw === null ? '0' : DecimalNormalizer::normalize($ozRaw, allowLeadingDot: true);
+            $em = $emRaw === null ? '0' : DecimalNormalizer::normalize($emRaw, allowLeadingDot: true);
+            $mt = $mtRaw === null ? '0' : DecimalNormalizer::normalize($mtRaw, allowLeadingDot: true);
+
+            if ($oz === null || $em === null || $mt === null) {
+                $this->tally($unmapped, "{$priceNode->getName()}@UnparsableComponent");
+                $warnings[] = "{$priceNode->getName()}:unparsable_cost_component";
+
+                return null;
+            }
+
+            return bcround(bcadd(bcadd($oz, $em, 10), $mt, 10), 2);
+        }
+
+        if ($mtRaw !== null && DecimalNormalizer::normalize($mtRaw, allowLeadingDot: true) === null) {
+            $this->tally($unmapped, "{$priceNode->getName()}@UnparsableComponent");
+            $warnings[] = "{$priceNode->getName()}:unparsable_cost_component";
+
+            return null;
+        }
+
+        return $mtRaw;
+    }
+
+    private function nonEmptyAttr(SimpleXMLElement $node, string $name): ?string
+    {
+        if (! isset($node[$name])) {
+            return null;
+        }
+
+        $value = trim((string) $node[$name]);
+
+        return $value !== '' ? $value : null;
     }
 }

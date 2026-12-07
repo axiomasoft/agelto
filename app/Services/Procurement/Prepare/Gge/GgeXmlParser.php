@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Gge;
 
+use DOMDocument;
 use Generator;
 use RuntimeException;
 use SimpleXMLElement;
@@ -12,6 +13,12 @@ use XMLReader;
 final class GgeXmlParser
 {
     private const int XML_OPTIONS = LIBXML_NONET | LIBXML_NSCLEAN | LIBXML_COMPACT;
+
+    private const array CYRILLIC_TAG_HOMOGLYPHS = [
+        'А' => 'A', 'В' => 'B', 'Е' => 'E', 'К' => 'K', 'М' => 'M',
+        'Н' => 'H', 'О' => 'O', 'Р' => 'P', 'С' => 'C', 'Т' => 'T', 'Х' => 'X',
+        'а' => 'a', 'е' => 'e', 'о' => 'o', 'р' => 'p', 'с' => 'c', 'у' => 'y', 'х' => 'x',
+    ];
 
     /** @return Generator<int, array<string, mixed>> */
     public function streamItems(string $xmlFilePath): Generator
@@ -23,15 +30,33 @@ final class GgeXmlParser
         }
     }
 
-    /** @return array{schema_family: string, sections: list<array{num: ?string, name: ?string}>, items: list<array<string, mixed>>} */
+    /**
+     * @return array{
+     *     schema_family: string,
+     *     schema_version: ?string,
+     *     guid: ?string,
+     *     sections: list<array<string, mixed>>,
+     *     items: list<array<string, mixed>>
+     * }
+     */
     public function parse(string $xmlFilePath): array
     {
-        $result = ['schema_family' => 'gge_unknown', 'sections' => [], 'items' => []];
+        $result = [
+            'schema_family' => 'gge_unknown',
+            'schema_version' => null,
+            'guid' => null,
+            'sections' => [],
+            'items' => [],
+        ];
 
         foreach ($this->streamNodes($xmlFilePath) as $node) {
             if ($node['kind'] === 'schema') {
                 $family = $node['schema_family'] ?? null;
+                $version = $node['schema_version'] ?? null;
                 $result['schema_family'] = is_string($family) ? $family : 'gge_unknown';
+                $result['schema_version'] = is_string($version) ? $version : null;
+            } elseif ($node['kind'] === 'guid') {
+                $result['guid'] ??= is_string($node['guid'] ?? null) ? $node['guid'] : null;
             } elseif ($node['kind'] === 'section') {
                 $num = $node['num'] ?? null;
                 $name = $node['name'] ?? null;
@@ -44,10 +69,14 @@ final class GgeXmlParser
                 if ($last >= 0) {
                     $num = $node['num'] ?? null;
                     $name = $node['name'] ?? null;
-                    $result['sections'][$last] = [
+                    $sectionEntry = [
                         'num' => is_string($num) ? $num : null,
                         'name' => is_string($name) ? $name : null,
                     ];
+                    if (isset($node['section_price'])) {
+                        $sectionEntry['section_price'] = $node['section_price'];
+                    }
+                    $result['sections'][$last] = $sectionEntry;
                 }
             } else {
                 $result['items'][] = $node;
@@ -57,27 +86,93 @@ final class GgeXmlParser
         return $result;
     }
 
+    public static function schemaFamily(?string $schema): string
+    {
+        if ($schema === null || $schema === '') {
+            return 'gge_unknown';
+        }
+
+        return match (true) {
+            stripos($schema, 'LocalEstimateBaseIndexMethod') !== false => 'gge_bim',
+            stripos($schema, 'LocalEstimateResourceIndexMethod') !== false => 'gge_rim',
+            stripos($schema, 'QuantityTakeoff') !== false => 'gge_vor',
+            stripos($schema, 'MarketAnalysis') !== false => 'gge_market_analysis',
+            stripos($schema, 'ObjectEstimate') !== false => 'gge_object_estimate',
+            stripos($schema, 'SummaryEstimate') !== false => 'gge_summary_estimate',
+            stripos($schema, 'CostsSummary') !== false => 'gge_costs_summary',
+            stripos($schema, 'ExplanatoryNote') !== false => 'gge_explanatory_note',
+            default => 'gge_unknown',
+        };
+    }
+
+    public static function schemaVersion(?string $schema): ?string
+    {
+        if ($schema === null || $schema === '') {
+            return null;
+        }
+
+        if (preg_match('/-(\d+(?:[_.-]\d+)*)(?:\.xsd)?$/i', $schema, $matches) === 1) {
+            return $matches[1];
+        }
+
+        return null;
+    }
+
+    public static function normalizeTagHomoglyphs(string $xml): string
+    {
+        $normalized = preg_replace_callback(
+            '/<!\[CDATA\[.*?\]\]>|<!--.*?-->|<\?.*?\?>|<\/?[A-Za-zА-Яа-яЁё0-9_:-]+/su',
+            static function (array $match): string {
+                if (str_starts_with($match[0], '<![CDATA[')
+                    || str_starts_with($match[0], '<!--')
+                    || str_starts_with($match[0], '<?')) {
+                    return $match[0];
+                }
+
+                return strtr($match[0], self::CYRILLIC_TAG_HOMOGLYPHS);
+            },
+            $xml,
+        );
+
+        return $normalized ?? $xml;
+    }
+
     /** @return Generator<int, array<string, mixed>> */
     private function streamNodes(string $xmlFilePath): Generator
     {
         $realPath = $this->localFile($xmlFilePath);
         $this->assertSafeProlog($realPath);
+        $preparedPath = $this->preprocessXmlToTempFile($realPath);
 
         $reader = new XMLReader;
         $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
 
         try {
-            if (! $reader->open($realPath, null, self::XML_OPTIONS)) {
+            if (! $reader->open($preparedPath, 'UTF-8', self::XML_OPTIONS)) {
                 throw new RuntimeException('Cannot open GGE XML.');
             }
 
             $section = ['num' => null, 'name' => null];
             $sectionDepth = -1;
+            $schemaFamily = 'gge_unknown';
             $hasNode = $reader->read();
+
             while ($hasNode) {
                 if ($reader->nodeType === XMLReader::DOC_TYPE) {
                     throw new RuntimeException('DOCTYPE is forbidden in GGE XML.');
                 }
+
+                if ($reader->nodeType === XMLReader::END_ELEMENT) {
+                    if ($reader->localName === 'Section' && $reader->depth === $sectionDepth) {
+                        $section = ['num' => null, 'name' => null];
+                        $sectionDepth = -1;
+                    }
+                    $hasNode = $reader->read();
+
+                    continue;
+                }
+
                 if ($reader->nodeType !== XMLReader::ELEMENT) {
                     $hasNode = $reader->read();
 
@@ -85,26 +180,77 @@ final class GgeXmlParser
                 }
 
                 $name = $reader->localName;
-                if ($name === 'Construction') {
+                if ($name === 'Construction' || $name === 'ExplanatoryNote') {
                     $schema = $reader->getAttributeNs('noNamespaceSchemaLocation', 'http://www.w3.org/2001/XMLSchema-instance')
                         ?? $reader->getAttribute('xsi:noNamespaceSchemaLocation');
-                    yield ['kind' => 'schema', 'schema_family' => self::schemaFamily($schema)];
+                    $schemaFamily = $name === 'ExplanatoryNote' && ($schema === null || $schema === '')
+                        ? 'gge_explanatory_note'
+                        : self::schemaFamily($schema);
+                    if ($name === 'ExplanatoryNote' && $schemaFamily === 'gge_unknown') {
+                        $schemaFamily = 'gge_explanatory_note';
+                    }
+
+                    yield [
+                        'kind' => 'schema',
+                        'schema_family' => $schemaFamily,
+                        'schema_version' => self::schemaVersion($schema),
+                    ];
+                } elseif (($name === 'GUID' || $name === 'ID') && $sectionDepth === -1) {
+                    $guidVal = trim($reader->readString());
+                    if ($guidVal !== '') {
+                        yield ['kind' => 'guid', 'guid' => $guidVal];
+                    }
                 } elseif ($name === 'Section') {
                     $section = ['num' => $reader->getAttribute('Num'), 'name' => $reader->getAttribute('Name')];
                     $sectionDepth = $reader->depth;
                     yield ['kind' => 'section', ...$section];
+                    if ($reader->isEmptyElement) {
+                        $section = ['num' => null, 'name' => null];
+                        $sectionDepth = -1;
+                    }
                 } elseif (($name === 'Num' || $name === 'Name') && $reader->depth === $sectionDepth + 1) {
                     $key = strtolower($name);
                     $section[$key] = trim($reader->readString());
                     yield ['kind' => 'section_update', ...$section];
+                } elseif ($name === 'SectionPrice' && $reader->depth === $sectionDepth + 1) {
+                    $element = $this->expandSimpleXml($reader);
+                    yield [
+                        'kind' => 'section_update',
+                        ...$section,
+                        'section_price' => $this->extractSectionPrice($element),
+                    ];
+                    $hasNode = $reader->next();
+
+                    continue;
                 } elseif ($name === 'Item' || $name === 'Work') {
-                    $outer = $reader->readOuterXml();
-                    $element = simplexml_load_string($outer, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NSCLEAN);
-                    if ($element === false) {
-                        throw new RuntimeException('Invalid GGE item XML.');
-                    }
+                    $element = $this->expandSimpleXml($reader);
                     yield $name === 'Item' ? $this->item($element, $section) : $this->work($element, $section);
                     $hasNode = $reader->next();
+
+                    continue;
+                } elseif ($schemaFamily === 'gge_market_analysis' && in_array($name, ['ItemFSBC', 'Resource', 'Offer'], true)) {
+                    $element = $this->expandSimpleXml($reader);
+                    yield $this->marketEntry($element, $section);
+                    $hasNode = $reader->next();
+
+                    continue;
+                } elseif (in_array($schemaFamily, ['gge_object_estimate', 'gge_summary_estimate', 'gge_costs_summary'], true)
+                    && in_array($name, ['Estimate', 'ObjectEstimate', 'Cost', 'Chapter', 'Summary'], true)) {
+                    $element = $this->expandSimpleXml($reader);
+                    $isContainer = in_array($name, ['Chapter', 'ObjectEstimate', 'Summary', 'Estimate'], true);
+                    $row = $this->summaryOrObjectRow($element, $name, $section, allowCostFallback: ! $isContainer);
+                    if (! $isContainer || $this->hasSummaryRowData($row)) {
+                        yield $row;
+                    }
+                    $hasNode = $isContainer ? $reader->read() : $reader->next();
+
+                    continue;
+                } elseif ($schemaFamily === 'gge_explanatory_note'
+                    && in_array($name, ['GeneralInfo', 'ObjectDescription', 'ProjectDocumentation', 'ProjectDocumentationContent', 'EstimateDocumentation', 'ExplanatoryNoteEstimate'], true)) {
+                    $element = $this->expandSimpleXml($reader);
+                    yield $this->explanatoryNoteBlock($element, $name);
+                    $isContainer = in_array($name, ['ProjectDocumentation', 'ProjectDocumentationContent', 'EstimateDocumentation'], true);
+                    $hasNode = $isContainer ? $reader->read() : $reader->next();
 
                     continue;
                 }
@@ -119,7 +265,24 @@ final class GgeXmlParser
             $reader->close();
             libxml_clear_errors();
             libxml_use_internal_errors($previous);
+            @unlink($preparedPath);
         }
+    }
+
+    private function expandSimpleXml(XMLReader $reader): SimpleXMLElement
+    {
+        $dom = new DOMDocument;
+        $domNode = $reader->expand($dom);
+        if ($domNode === false) {
+            throw new RuntimeException('Invalid GGE item XML.');
+        }
+
+        $element = simplexml_import_dom($domNode);
+        if (! $element instanceof SimpleXMLElement) {
+            throw new RuntimeException('Invalid GGE item XML.');
+        }
+
+        return $element;
     }
 
     private function localFile(string $path): string
@@ -138,7 +301,7 @@ final class GgeXmlParser
             throw new RuntimeException('Cannot read GGE XML.');
         }
         try {
-            $prefix = fread($handle, 512);
+            $prefix = fread($handle, 1024);
         } finally {
             fclose($handle);
         }
@@ -146,18 +309,12 @@ final class GgeXmlParser
             throw new RuntimeException('Unsafe GGE XML encoding.');
         }
 
-        $encoding = 'UTF-8';
-        if (str_starts_with($prefix, "\xFF\xFE")) {
-            $encoding = 'UTF-16LE';
-        } elseif (str_starts_with($prefix, "\xFE\xFF")) {
-            $encoding = 'UTF-16BE';
-        } elseif (str_starts_with($prefix, "<\x00?\x00")) {
-            $encoding = 'UTF-16LE';
-        } elseif (str_starts_with($prefix, "\x00<\x00?")) {
-            $encoding = 'UTF-16BE';
-        }
+        $encoding = $this->detectBomEncoding($prefix);
         if ($encoding !== 'UTF-8') {
             $prefix = mb_convert_encoding($prefix, 'UTF-8', $encoding);
+            if (! is_string($prefix)) {
+                throw new RuntimeException('Cannot decode GGE XML.');
+            }
         }
         if (str_contains($prefix, "\x1B") || stripos($prefix, '+ADw-') !== false) {
             throw new RuntimeException('Unsafe GGE XML encoding.');
@@ -168,51 +325,385 @@ final class GgeXmlParser
         }
     }
 
-    public static function schemaFamily(?string $schema): string
+    private function preprocessXmlToTempFile(string $realPath): string
     {
-        if ($schema === null) {
-            return 'gge_unknown';
+        $raw = file_get_contents($realPath);
+        if ($raw === false) {
+            throw new RuntimeException('Cannot read GGE XML.');
         }
 
-        return match (true) {
-            stripos($schema, 'LocalEstimateBaseIndexMethod') !== false => 'gge_bim',
-            stripos($schema, 'LocalEstimateResourceIndexMethod') !== false => 'gge_rim',
-            stripos($schema, 'QuantityTakeoff') !== false => 'gge_vor',
-            default => 'gge_unknown',
-        };
+        if (stripos($raw, '<!DOCTYPE') !== false || stripos($raw, '<!ENTITY') !== false) {
+            throw new RuntimeException('DOCTYPE is forbidden in GGE XML.');
+        }
+
+        $utf8 = $this->decodeToUtf8($raw);
+        // Normalize encoding declaration to UTF-8 after converting Windows-1251/UTF-16 to UTF-8.
+        $utf8 = (string) preg_replace(
+            '/^(\s*(?:<\?xml\b[^>]*?)\bencoding\s*=\s*)(["\'])[^"\']+\2/i',
+            '$1"UTF-8"',
+            $utf8,
+            limit: 1,
+        );
+        $utf8 = self::normalizeTagHomoglyphs($utf8);
+
+        $tmp = tempnam(sys_get_temp_dir(), 'gge_xml_');
+        if ($tmp === false || file_put_contents($tmp, $utf8) === false) {
+            if ($tmp !== false) {
+                @unlink($tmp);
+            }
+            throw new RuntimeException('Cannot write preprocessed GGE XML.');
+        }
+
+        return $tmp;
     }
 
-    /** @param array{num: ?string, name: ?string} $section
+    private function decodeToUtf8(string $raw): string
+    {
+        $bomEncoding = $this->detectBomEncoding($raw);
+        if ($bomEncoding === 'UTF-16LE') {
+            $stripped = str_starts_with($raw, "\xFF\xFE") ? substr($raw, 2) : $raw;
+
+            return mb_convert_encoding($stripped, 'UTF-8', 'UTF-16LE');
+        }
+        if ($bomEncoding === 'UTF-16BE') {
+            $stripped = str_starts_with($raw, "\xFE\xFF") ? substr($raw, 2) : $raw;
+
+            return mb_convert_encoding($stripped, 'UTF-8', 'UTF-16BE');
+        }
+
+        $utf8 = str_starts_with($raw, "\xEF\xBB\xBF") ? substr($raw, 3) : $raw;
+        if (preg_match('/^\s*<\?xml\b[^>]*\bencoding\s*=\s*(["\'])([^"\']+)\1/is', $utf8, $match) === 1
+            && in_array(strtoupper($match[2]), ['WINDOWS-1251', 'CP1251'], true)) {
+            return mb_convert_encoding($utf8, 'UTF-8', 'Windows-1251');
+        }
+
+        if (! mb_check_encoding($utf8, 'UTF-8')) {
+            return mb_convert_encoding($utf8, 'UTF-8', 'Windows-1251');
+        }
+
+        return $utf8;
+    }
+
+    private function detectBomEncoding(string $bytes): string
+    {
+        if (str_starts_with($bytes, "\xFF\xFE") || str_starts_with($bytes, "<\x00?\x00")) {
+            return 'UTF-16LE';
+        }
+        if (str_starts_with($bytes, "\xFE\xFF") || str_starts_with($bytes, "\x00<\x00?")) {
+            return 'UTF-16BE';
+        }
+
+        return 'UTF-8';
+    }
+
+    /**
+     * @param  array{num: ?string, name: ?string}  $section
      * @return array<string, mixed>
      */
     private function item(SimpleXMLElement $node, array $section): array
     {
+        $isDeductible = $this->boolField($node, ['isReturn', 'IsReturnMat', 'isReturnMat', 'IsDeductible', 'is_deductible', 'Cost/isReturn', 'Cost/IsReturnMat', 'Cost/IsDeductible']);
+
         return [
-            'kind' => 'item', 'section_num' => $section['num'], 'section_name' => $section['name'],
-            'num' => $this->field($node, 'Cost/Num') ?? $this->field($node, 'Num'),
-            'prefix' => $this->field($node, 'Prefix'), 'code' => $this->field($node, 'Code'),
-            'name' => $this->field($node, 'Name'), 'unit' => $this->field($node, 'Unit'),
-            'quantity' => $this->field($node, 'Quantity'), 'quantity_formula' => $this->field($node, 'QuantityFormula'),
-            'quantity_total' => $this->field($node, 'QuantityTotal'),
-            'price_cur' => $this->field($node, 'Totals/PriceCur'), 'price_base' => $this->field($node, 'Totals/PriceBase'),
-            'overheads_price_cur' => $this->field($node, 'Overheads/PriceCur'),
-            'profits_price_cur' => $this->field($node, 'Profits/PriceCur'),
-            'resources' => $this->children($node, 'Resources/Resource'),
+            'kind' => 'item',
+            'section_num' => $section['num'],
+            'section_name' => $section['name'],
+            'num' => $this->nonEmptyField($node, 'Cost/Num') ?? $this->nonEmptyField($node, 'Num'),
+            'prefix' => $this->nonEmptyField($node, 'Cost/Prefix') ?? $this->nonEmptyField($node, 'Prefix'),
+            'code' => $this->nonEmptyField($node, 'Cost/Code') ?? $this->nonEmptyField($node, 'Code'),
+            'name' => $this->nonEmptyField($node, 'Cost/Name') ?? $this->nonEmptyField($node, 'Name'),
+            'unit' => $this->nonEmptyField($node, 'Cost/Unit') ?? $this->nonEmptyField($node, 'Unit'),
+            'quantity' => $this->nonEmptyField($node, 'Cost/Quantity') ?? $this->nonEmptyField($node, 'Quantity'),
+            'quantity_formula' => $this->nonEmptyField($node, 'Cost/QuantityFormula') ?? $this->nonEmptyField($node, 'QuantityFormula'),
+            'quantity_total' => $this->nonEmptyField($node, 'Cost/QuantityTotal') ?? $this->nonEmptyField($node, 'QuantityTotal'),
+            'price_cur' => $this->nonEmptyField($node, 'Cost/Totals/PriceCur') ?? $this->nonEmptyField($node, 'Totals/PriceCur'),
+            'price_base' => $this->nonEmptyField($node, 'Cost/Totals/PriceBase') ?? $this->nonEmptyField($node, 'Totals/PriceBase'),
+            'overheads_price_cur' => $this->nonEmptyField($node, 'Overheads/PriceCur'),
+            'profits_price_cur' => $this->nonEmptyField($node, 'Profits/PriceCur'),
+            'labor_costs' => $this->nonEmptyField($node, 'Natural/LaborCosts'),
+            'machinist_labor_costs' => $this->nonEmptyField($node, 'Natural/MachinistLaborCosts'),
+            'is_deductible' => $isDeductible,
+            'resources' => $this->extractTypedResources($node),
         ];
     }
 
-    /** @param array{num: ?string, name: ?string} $section
+    /**
+     * @param  array{num: ?string, name: ?string}  $section
      * @return array<string, mixed>
      */
     private function work(SimpleXMLElement $node, array $section): array
     {
         return [
-            'kind' => 'work', 'section_num' => $section['num'], 'section_name' => $section['name'],
-            'num' => $this->field($node, 'Num'), 'work_type' => $this->field($node, 'Type'),
-            'name' => $this->field($node, 'Name'), 'unit' => $this->field($node, 'Unit'),
-            'quantity' => $this->field($node, 'Quantity'), 'quantity_formula' => $this->field($node, 'QuantityFormula'),
-            'links' => $this->children($node, 'Links/Link'), 'resources' => $this->children($node, 'Resources/Resource'),
+            'kind' => 'work',
+            'section_num' => $section['num'],
+            'section_name' => $section['name'],
+            'num' => $this->nonEmptyField($node, 'Num'),
+            'work_type' => $this->nonEmptyField($node, 'Type'),
+            'name' => $this->nonEmptyField($node, 'Name'),
+            'unit' => $this->nonEmptyField($node, 'Unit'),
+            'quantity' => $this->nonEmptyField($node, 'Quantity'),
+            'quantity_formula' => $this->nonEmptyField($node, 'QuantityFormula'),
+            'comment' => $this->nonEmptyField($node, 'Comment'),
+            'links' => $this->children($node, 'Links/Link'),
+            'resources' => $this->extractTypedResources($node),
         ];
+    }
+
+    /**
+     * @param  array{num: ?string, name: ?string}  $section
+     * @return array<string, mixed>
+     */
+    private function marketEntry(SimpleXMLElement $node, array $section): array
+    {
+        $offers = $this->extractMarketOffers($node);
+        $firstOffer = $offers[0] ?? null;
+
+        return [
+            'kind' => 'market_resource',
+            'section_num' => $section['num'],
+            'section_name' => $section['name'],
+            'num' => $this->nonEmptyField($node, 'Num'),
+            'code' => $this->nonEmptyField($node, 'Code') ?? $this->nonEmptyField($node, 'FSBCCode'),
+            'name' => $this->nonEmptyField($node, 'Name'),
+            'unit' => $this->nonEmptyField($node, 'Unit') ?? $this->nonEmptyField($node, 'Measure'),
+            'quantity' => $this->nonEmptyField($node, 'Quantity'),
+            'price_cur' => $this->nonEmptyField($node, 'PriceCur')
+                ?? $this->nonEmptyField($node, 'Price')
+                ?? $this->nonEmptyField($node, 'Cost')
+                ?? ($firstOffer['price_cur'] ?? null),
+            'price_base' => $this->nonEmptyField($node, 'PriceBase')
+                ?? ($firstOffer['price_base'] ?? null),
+            'transport_cost' => $this->nonEmptyField($node, 'Transport/PriceTotalCur')
+                ?? $this->nonEmptyField($node, 'Transport/PriceCur')
+                ?? $this->nonEmptyField($node, 'TransportCur')
+                ?? $this->nonEmptyField($node, 'Transport')
+                ?? ($firstOffer['transport_cost'] ?? null),
+            'zsr_cost' => $this->nonEmptyField($node, 'WarehouseCur')
+                ?? $this->nonEmptyField($node, 'ZsrCost')
+                ?? ($firstOffer['zsr_cost'] ?? null),
+            'offers' => $offers,
+        ];
+    }
+
+    /** @return list<array<string, ?string>> */
+    private function extractMarketOffers(SimpleXMLElement $node): array
+    {
+        $offerNodes = [];
+        if (isset($node->Offers->Offer)) {
+            foreach ($node->Offers->Offer as $offerNode) {
+                $offerNodes[] = $offerNode;
+            }
+        }
+        if (isset($node->Offer)) {
+            foreach ($node->Offer as $offerNode) {
+                $offerNodes[] = $offerNode;
+            }
+        }
+
+        $offers = [];
+        foreach ($offerNodes as $offer) {
+            $offers[] = [
+                'supplier_name' => $this->nonEmptyField($offer, 'SupplierName')
+                    ?? $this->nonEmptyField($offer, 'Supplier/Name')
+                    ?? $this->nonEmptyField($offer, 'Organization/Name')
+                    ?? $this->nonEmptyField($offer, 'Name'),
+                'inn' => $this->nonEmptyField($offer, 'INN') ?? $this->nonEmptyField($offer, 'Supplier/INN'),
+                'price_cur' => $this->nonEmptyField($offer, 'PriceCur')
+                    ?? $this->nonEmptyField($offer, 'Price')
+                    ?? $this->nonEmptyField($offer, 'Cost'),
+                'price_base' => $this->nonEmptyField($offer, 'PriceBase'),
+                'transport_cost' => $this->nonEmptyField($offer, 'Transport/PriceTotalCur')
+                    ?? $this->nonEmptyField($offer, 'Transport/PriceCur')
+                    ?? $this->nonEmptyField($offer, 'TransportCur')
+                    ?? $this->nonEmptyField($offer, 'Transport'),
+                'zsr_cost' => $this->nonEmptyField($offer, 'WarehouseCur') ?? $this->nonEmptyField($offer, 'ZsrCost'),
+            ];
+        }
+
+        return $offers;
+    }
+
+    /**
+     * @param  array{num: ?string, name: ?string}  $section
+     * @return array<string, mixed>
+     */
+    private function summaryOrObjectRow(SimpleXMLElement $node, string $tag, array $section, bool $allowCostFallback = true): array
+    {
+        $num = $this->nonEmptyField($node, 'Num') ?? $this->nonEmptyField($node, 'Number');
+        $code = $this->nonEmptyField($node, 'Code');
+        $name = $this->nonEmptyField($node, 'Name') ?? $this->nonEmptyField($node, 'Caption') ?? $this->nonEmptyField($node, 'Title');
+        $priceCur = $this->nonEmptyField($node, 'PriceCur')
+            ?? $this->nonEmptyField($node, 'Total')
+            ?? $this->nonEmptyField($node, 'Totals/PriceCur')
+            ?? $this->nonEmptyField($node, 'Totals/Total')
+            ?? $this->nonEmptyField($node, 'EstimatePrice/Total')
+            ?? $this->nonEmptyField($node, 'ObjectPrice/Total')
+            ?? $this->nonEmptyField($node, 'SummaryPrice/Total')
+            ?? $this->nonEmptyField($node, 'ChapterPrice/Total');
+        $priceBase = $this->nonEmptyField($node, 'PriceBase')
+            ?? $this->nonEmptyField($node, 'Totals/PriceBase');
+
+        if ($allowCostFallback) {
+            $num ??= $this->nonEmptyField($node, 'Cost/Num');
+            $code ??= $this->nonEmptyField($node, 'Cost/Code');
+            $name ??= $this->nonEmptyField($node, 'Cost/Name');
+            $priceCur ??= $this->nonEmptyField($node, 'Cost/Totals/PriceCur') ?? $this->nonEmptyField($node, 'Cost/PriceCur');
+            $priceBase ??= $this->nonEmptyField($node, 'Cost/Totals/PriceBase') ?? $this->nonEmptyField($node, 'Cost/PriceBase');
+        }
+
+        return [
+            'kind' => strtolower($tag),
+            'section_num' => $section['num'],
+            'section_name' => $section['name'],
+            'num' => $num,
+            'code' => $code,
+            'name' => $name,
+            'price_cur' => $priceCur,
+            'price_base' => $priceBase,
+        ];
+    }
+
+    /** @param array<string, mixed> $row */
+    private function hasSummaryRowData(array $row): bool
+    {
+        return $row['num'] !== null
+            || $row['code'] !== null
+            || $row['name'] !== null
+            || $row['price_cur'] !== null
+            || $row['price_base'] !== null;
+    }
+
+    /** @return array<string, mixed> */
+    private function explanatoryNoteBlock(SimpleXMLElement $node, string $tag): array
+    {
+        return [
+            'kind' => 'explanatory_note',
+            'block' => $tag,
+            'name' => $this->nonEmptyField($node, 'Name')
+                ?? $this->nonEmptyField($node, 'ObjectName')
+                ?? $this->nonEmptyField($node, 'ConstructionName')
+                ?? $this->nonEmptyField($node, 'ProjectName')
+                ?? $this->nonEmptyField($node, 'DocName')
+                ?? $this->nonEmptyField($node, 'Title')
+                ?? $this->nonEmptyField($node, 'Description'),
+            'code' => $this->nonEmptyField($node, 'Code')
+                ?? $this->nonEmptyField($node, 'Cipher')
+                ?? $this->nonEmptyField($node, 'DocNumber')
+                ?? $this->nonEmptyField($node, 'ObjectID'),
+            'price_cur' => $this->nonEmptyField($node, 'EstimatedCost')
+                ?? $this->nonEmptyField($node, 'TotalCost')
+                ?? $this->nonEmptyField($node, 'Cost')
+                ?? $this->nonEmptyField($node, 'PriceCur'),
+        ];
+    }
+
+    /** @return array<string, ?string> */
+    private function extractSectionPrice(SimpleXMLElement $node): array
+    {
+        $fields = [
+            'direct' => 'Direct',
+            'workers_salary' => 'WorkersSalary',
+            'machinist_salary' => 'MachinistSalary',
+            'salary' => 'Salary',
+            'machines' => 'Machines',
+            'materials' => 'Materials',
+            'equipment' => 'Equipment',
+            'equipment_ext' => 'EquipmentExt',
+            'equipment_transport' => 'EquipmentTransport',
+            'overhead' => 'Overhead',
+            'profit' => 'Profit',
+            'building' => 'Building',
+            'mounting' => 'Mounting',
+            'restoration' => 'Restoration',
+            'commissioning' => 'Commissioning',
+            'transport' => 'Transport',
+            'other' => 'Other',
+            'total' => 'Total',
+        ];
+
+        $result = [];
+        foreach ($fields as $key => $xmlTag) {
+            $value = $this->field($node, $xmlTag);
+            if ($value !== null) {
+                $result[$key] = $value;
+            }
+        }
+
+        return $result;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function extractTypedResources(SimpleXMLElement $node): array
+    {
+        $resourceTags = ['Resource', 'Material', 'Machine', 'Equipment', 'Transport', 'Worker'];
+        $result = [];
+
+        if (isset($node->Resources)) {
+            foreach ($node->Resources->children() ?? [] as $child) {
+                $tag = $child->getName();
+                if (in_array($tag, $resourceTags, true)) {
+                    $result[] = $this->mapResourceElement($child, strtolower($tag));
+                }
+            }
+        }
+
+        if (isset($node->Cost->Resources)) {
+            foreach ($node->Cost->Resources->children() ?? [] as $child) {
+                $tag = $child->getName();
+                if (in_array($tag, $resourceTags, true)) {
+                    $result[] = $this->mapResourceElement($child, strtolower($tag));
+                }
+            }
+        }
+
+        foreach ($node->children() ?? [] as $child) {
+            $tag = $child->getName();
+            if (in_array($tag, ['Material', 'Machine', 'Equipment', 'Transport', 'Worker'], true)) {
+                $result[] = $this->mapResourceElement($child, strtolower($tag));
+            }
+        }
+
+        return $result;
+    }
+
+    /** @return array<string, mixed> */
+    private function mapResourceElement(SimpleXMLElement $child, string $resourceType): array
+    {
+        $isDeductible = $this->boolField($child, ['isReturn', 'IsReturnMat', 'isReturnMat', 'IsDeductible', 'is_deductible']);
+
+        return [
+            'resource_type' => $resourceType,
+            'num' => $this->nonEmptyField($child, 'Num'),
+            'type' => $this->nonEmptyField($child, 'Type'),
+            'code' => $this->nonEmptyField($child, 'Code'),
+            'name' => $this->nonEmptyField($child, 'Name'),
+            'unit' => $this->nonEmptyField($child, 'Unit'),
+            'quantity' => $this->nonEmptyField($child, 'Quantity'),
+            'quantity_formula' => $this->nonEmptyField($child, 'QuantityFormula'),
+            'quantity_total' => $this->nonEmptyField($child, 'QuantityTotal'),
+            'is_deductible' => $isDeductible,
+            'price_cur' => $this->nonEmptyField($child, 'PriceCur') ?? $this->nonEmptyField($child, 'PriceTotalCur'),
+            'price_base' => $this->nonEmptyField($child, 'PriceBase') ?? $this->nonEmptyField($child, 'PriceTotalBase'),
+            'price_per_unit_cur' => $this->nonEmptyField($child, 'PricePerUnitCur'),
+            'price_per_unit_base' => $this->nonEmptyField($child, 'PricePerUnitBase'),
+            'transport_cost' => $this->nonEmptyField($child, 'Transport/PriceTotalCur')
+                ?? $this->nonEmptyField($child, 'Transport/PriceCur')
+                ?? $this->nonEmptyField($child, 'Transport/PriceTotalBase')
+                ?? $this->nonEmptyField($child, 'Transport/PriceBase')
+                ?? $this->nonEmptyField($child, 'TResourceExt/Transport/PriceTotalCur')
+                ?? $this->nonEmptyField($child, 'TResourceExt/Transport/PriceCur')
+                ?? $this->nonEmptyField($child, 'TResourceExt/Transport')
+                ?? $this->nonEmptyField($child, 'TransportCur')
+                ?? $this->nonEmptyField($child, 'Transport'),
+            'zsr_cost' => $this->nonEmptyField($child, 'WarehouseCur') ?? $this->nonEmptyField($child, 'WarehouseBase') ?? $this->nonEmptyField($child, 'TResourceExt/WarehouseCur') ?? $this->nonEmptyField($child, 'ZsrCost'),
+        ];
+    }
+
+    private function nonEmptyField(SimpleXMLElement $node, string $path): ?string
+    {
+        $value = $this->field($node, $path);
+
+        return ($value !== null && $value !== '') ? $value : null;
     }
 
     private function field(SimpleXMLElement $node, string $path): ?string
@@ -239,7 +730,25 @@ final class GgeXmlParser
             return (string) $value;
         }
 
-        return trim((string) $node);
+        $text = trim((string) $node);
+        if ($text === '' && $node->count() > 0) {
+            return null;
+        }
+
+        return $text;
+    }
+
+    /** @param list<string> $paths */
+    private function boolField(SimpleXMLElement $node, array $paths): bool
+    {
+        foreach ($paths as $path) {
+            $val = $this->field($node, $path);
+            if ($val !== null && $val !== '') {
+                return in_array(strtolower(trim($val)), ['1', 'true', 'yes', 'да'], true);
+            }
+        }
+
+        return false;
     }
 
     /** @return list<array<string, ?string>> */
@@ -260,10 +769,17 @@ final class GgeXmlParser
         }
         foreach ($children as $child) {
             $result[] = [
-                'num' => $this->field($child, 'Num'), 'type' => $this->field($child, 'Type'),
-                'code' => $this->field($child, 'Code'), 'name' => $this->field($child, 'Name'),
-                'unit' => $this->field($child, 'Unit'), 'quantity' => $this->field($child, 'Quantity'),
-                'price_cur' => $this->field($child, 'PriceCur'), 'price_base' => $this->field($child, 'PriceBase'),
+                'num' => $this->nonEmptyField($child, 'Num'),
+                'type' => $this->nonEmptyField($child, 'Type'),
+                'code' => $this->nonEmptyField($child, 'Code'),
+                'name' => $this->nonEmptyField($child, 'Name'),
+                'unit' => $this->nonEmptyField($child, 'Unit'),
+                'quantity' => $this->nonEmptyField($child, 'Quantity'),
+                'price_cur' => $this->nonEmptyField($child, 'PriceCur'),
+                'price_base' => $this->nonEmptyField($child, 'PriceBase'),
+                'file_id' => $this->nonEmptyField($child, 'FileID') ?? $this->nonEmptyField($child, 'FileId'),
+                'page_number' => $this->nonEmptyField($child, 'PageNumber'),
+                'property_value' => $this->nonEmptyField($child, 'propertyValue') ?? $this->nonEmptyField($child, 'PropertyValue'),
             ];
         }
 

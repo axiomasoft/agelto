@@ -30,8 +30,10 @@ final readonly class GsfxReader
     public function parse(string $propertiesRaw, string $dataXmlRaw): GsfxDocument
     {
         $this->guardAgainstXxe($dataXmlRaw);
+        $decodedXml = $this->decode(raw: $dataXmlRaw, xml: true);
+        $this->guardAgainstXxe($decodedXml);
 
-        $xml = $this->loadXml($this->decode(raw: $dataXmlRaw, xml: true));
+        $xml = $this->loadXml($decodedXml);
 
         $unmapped = [];
 
@@ -72,6 +74,18 @@ final readonly class GsfxReader
         if (str_starts_with($raw, "\xEF\xBB\xBF")) {
             return $this->requireUtf8(substr($raw, 3));
         }
+        if (str_starts_with($raw, "\xFF\xFE")) {
+            return mb_convert_encoding(substr($raw, 2), 'UTF-8', 'UTF-16LE');
+        }
+        if (str_starts_with($raw, "\xFE\xFF")) {
+            return mb_convert_encoding(substr($raw, 2), 'UTF-8', 'UTF-16BE');
+        }
+        if (str_starts_with($raw, "<\x00?\x00")) {
+            return mb_convert_encoding($raw, 'UTF-8', 'UTF-16LE');
+        }
+        if (str_starts_with($raw, "\x00<\x00?")) {
+            return mb_convert_encoding($raw, 'UTF-8', 'UTF-16BE');
+        }
 
         if ($xml && preg_match('/^\s*<\?xml\b[^>]*\bencoding\s*=\s*(["\'])([\w-]+)\1[^>]*\?>/i', $raw, $matches) === 1) {
             $encoding = strtolower($matches[2]);
@@ -100,6 +114,7 @@ final readonly class GsfxReader
         $withoutProlog = (string) preg_replace('/^\s*(?:\xEF\xBB\xBF)?<\?xml[^>]*\?>/i', '', $utf8Xml, limit: 1);
 
         $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
 
         try {
             $xml = simplexml_load_string($withoutProlog, options: LIBXML_NONET);

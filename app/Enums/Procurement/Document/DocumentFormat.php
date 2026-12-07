@@ -20,6 +20,10 @@ enum DocumentFormat: string
     case Bmp = 'bmp';
     case Webp = 'webp';
     case Gsfx = 'gsfx';
+    case Gge = 'gge';
+    case Xml = 'xml';
+    case Arps = 'arps';
+    case Xlsb = 'xlsb';
     case Zip = 'zip';
     case SevenZip = '7z';
     case Rar = 'rar';

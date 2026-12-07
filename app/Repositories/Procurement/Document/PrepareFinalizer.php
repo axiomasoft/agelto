@@ -88,26 +88,77 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             [$owner->workId->value, $input->documentVersionId, $owner->generation, $owner->ownerToken->value]) === null) {
             throw new \LogicException('Preparation artifact owner mismatch.');
         }
-        foreach ($result->manifest->batches as $batch) {
-            if ($batch->artifact->reservation->workId != $owner->workId) {
-                throw new \LogicException('Batch belongs to another work.');
+        $toolVersion = $result->toolVersion ?? $this->policy->toolsVersion;
+
+        if ($result->coverageTotal === null && $result->kind === RepresentationKind::Text && $result->coverageUnit === CoverageUnit::Page) {
+            foreach ($result->manifest->batches as $batch) {
+                if ($batch->artifact->reservation->workId != $owner->workId) {
+                    throw new \LogicException('Batch belongs to another work.');
+                }
+                if ($batch->artifact->reservation->id == $result->text->reservation->id) {
+                    continue;
+                }
+                $start = $batch->pages[0]->page - 1;
+                $end = $start + count($batch->pages);
+                $missing = [];
+                if ($start > 0) {
+                    $missing[] = new DocumentRange(0, $start);
+                }
+                if ($end < $result->manifest->originalPages) {
+                    $missing[] = new DocumentRange($end, $result->manifest->originalPages);
+                }
+                $this->representations->storeLocked($result->head, $batch->artifact, $input->preparationRecipeHash, RepresentationKind::Text,
+                    'pages:'.$start.':'.$end, $toolVersion, 'text/plain', new RepresentationCoverage(CoverageUnit::Page, $result->manifest->originalPages, [new DocumentRange($start, $end)], $missing));
             }
-            $start = $batch->pages[0]->page - 1;
-            $end = $start + count($batch->pages);
-            $missing = [];
-            if ($start > 0) {
-                $missing[] = new DocumentRange(0, $start);
-            }
-            if ($end < $result->manifest->originalPages) {
-                $missing[] = new DocumentRange($end, $result->manifest->originalPages);
-            }
-            $this->representations->storeLocked($result->head, $batch->artifact, $input->preparationRecipeHash, RepresentationKind::Text,
-                'pages:'.$start.':'.$end, $this->policy->toolsVersion, 'text/plain', new RepresentationCoverage(CoverageUnit::Page, $result->manifest->originalPages, [new DocumentRange($start, $end)], $missing));
+            $this->representations->storeLocked(
+                head: $result->head,
+                artifact: $result->text,
+                recipe: $input->preparationRecipeHash,
+                kind: RepresentationKind::Text,
+                rangeKey: 'complete',
+                toolVersion: $toolVersion,
+                mime: $result->mime,
+                coverage: new RepresentationCoverage(
+                    CoverageUnit::Page,
+                    $result->manifest->originalPages,
+                    $result->manifest->coverage()->covered,
+                    [],
+                    $result->manifest->pages(),
+                    $result->manifest->qualityLabel($this->policy->qualityThreshold),
+                ),
+                meta: $result->meta,
+                pageCount: $result->pageCount,
+                tokenEstimate: $result->tokenEstimate,
+            );
+        } else {
+            $units = max(1, $result->coverageTotal ?? $result->manifest->originalPages);
+            $this->representations->storeLocked(
+                head: $result->head,
+                artifact: $result->text,
+                recipe: $input->preparationRecipeHash,
+                kind: $result->kind,
+                rangeKey: 'complete',
+                toolVersion: $toolVersion,
+                mime: $result->mime,
+                coverage: new RepresentationCoverage(
+                    $result->coverageUnit,
+                    $units,
+                    [new DocumentRange(0, $units)],
+                    [],
+                ),
+                meta: $result->meta,
+                pageCount: $result->pageCount,
+                tokenEstimate: $result->tokenEstimate,
+            );
         }
-        $this->representations->storeLocked($result->head, $result->text, $input->preparationRecipeHash, RepresentationKind::Text,
-            'complete', $this->policy->toolsVersion, 'text/plain', new RepresentationCoverage(CoverageUnit::Page,
-                $result->manifest->originalPages, $result->manifest->coverage()->covered, [], $result->manifest->pages(),
-                $result->manifest->qualityLabel($this->policy->qualityThreshold)));
+
+        if ($result->expandedChildDocumentIds !== []) {
+            $this->scheduleChildrenPrepareLocked(
+                parentDocumentId: $result->head->documentId,
+                parentVersionId: $result->head->versionId,
+                expandedChildDocumentIds: $result->expandedChildDocumentIds,
+            );
+        }
 
         $key = ContentHash::of('screening-pending:'.$input->documentVersionId.':'.$input->preparationRecipeHash->hex.':'.$result->text->hash->hex);
         $id = ProcessUuid::derived('screening-intent:'.$key->hex);
@@ -145,9 +196,26 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
 
         DB::update("UPDATE prc_documents SET status='expanded', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
 
+        $this->scheduleChildrenPrepareLocked(
+            parentDocumentId: $result->head->documentId,
+            parentVersionId: $input->documentVersionId,
+            expandedChildDocumentIds: $result->expandedChildDocumentIds,
+            fallbackProcurementId: $parent->nullableInt('procurement_id'),
+        );
+
+        return [];
+    }
+
+    /** @param list<int> $expandedChildDocumentIds */
+    private function scheduleChildrenPrepareLocked(
+        int $parentDocumentId,
+        int $parentVersionId,
+        array $expandedChildDocumentIds,
+        ?int $fallbackProcurementId = null,
+    ): void {
         $membershipRows = LedgerRow::all(
             'SELECT procurement_id, removed_at FROM prc_procurement_documents WHERE document_id = ? ORDER BY procurement_id FOR SHARE',
-            [$result->head->documentId],
+            [$parentDocumentId],
         );
         $activeProcurementIds = [];
         foreach ($membershipRows as $membership) {
@@ -155,19 +223,25 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
                 $activeProcurementIds[] = $membership->int('procurement_id');
             }
         }
-        if ($membershipRows === [] && $parent->nullableInt('procurement_id') !== null) {
-            $activeProcurementIds[] = $parent->int('procurement_id');
+        if ($membershipRows === []) {
+            if ($fallbackProcurementId === null) {
+                $parentRow = LedgerRow::one('SELECT procurement_id FROM prc_documents WHERE id = ?', [$parentDocumentId]);
+                $fallbackProcurementId = $parentRow?->nullableInt('procurement_id');
+            }
+            if ($fallbackProcurementId !== null) {
+                $activeProcurementIds[] = $fallbackProcurementId;
+            }
         }
 
         $persistedChildIds = array_map(
             static fn (LedgerRow $row): int => $row->int('document_id'),
-            LedgerRow::all('SELECT DISTINCT document_id FROM prc_document_versions WHERE parent_version_id=?', [$input->documentVersionId]),
+            LedgerRow::all('SELECT DISTINCT document_id FROM prc_document_versions WHERE parent_version_id=?', [$parentVersionId]),
         );
-        $childIds = array_values(array_unique([...$result->expandedChildDocumentIds, ...$persistedChildIds]));
+        $childIds = array_values(array_unique([...$expandedChildDocumentIds, ...$persistedChildIds]));
         sort($childIds, SORT_NUMERIC);
 
         foreach ($childIds as $childId) {
-            if ($childId === $result->head->documentId) {
+            if ($childId === $parentDocumentId) {
                 continue;
             }
             $child = LedgerRow::one(
@@ -176,7 +250,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
                  JOIN prc_document_versions v ON v.id = d.current_version_id
                  WHERE d.id=? AND d.parent_document_id=? AND v.parent_version_id=?
                  FOR NO KEY UPDATE OF d',
-                [$childId, $result->head->documentId, $input->documentVersionId],
+                [$childId, $parentDocumentId, $parentVersionId],
             );
             if ($child === null || $child->nullableInt('current_version_id') === null) {
                 continue;
@@ -203,8 +277,6 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
                 platformId: $child->int('platform_id'),
             );
         }
-
-        return [];
     }
 
     /** @return list<WorkInput> */

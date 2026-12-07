@@ -145,7 +145,7 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
 
             try {
                 $this->convert(input: $localInput, output: $localOutput, deadlineAt: $deadlineAt);
-            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed $exception) {
+            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed|ToolUnavailable $exception) {
                 throw $exception;
             } catch (RuntimeException) {
                 return false;
@@ -177,7 +177,7 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
         try {
             try {
                 $localOutput = $this->converter->toPdf(inputPath: $localInput, outputDir: $outputDir, deadlineAt: $deadlineAt);
-            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed $exception) {
+            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed|ToolUnavailable $exception) {
                 throw $exception;
             } catch (RuntimeException) {
                 return false;
@@ -265,6 +265,9 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
                 'tool' => 'phpspreadsheet',
                 'sheets' => $rendered['sheets'],
                 'rows' => $rendered['rows'],
+                'hidden_structured_sheets' => $rendered['hidden_structured_sheets'],
+                'has_smeta_ru_source_sheets' => $rendered['hidden_structured_sheets'] !== [],
+                'workbook_manifest' => $rendered['workbook_manifest'],
             ],
             'generated_at' => now(),
         ]);
@@ -308,9 +311,9 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
                 );
                 $tools->copyOutput(source: $workOutput, target: $output);
             });
-        } catch (ToolCleanupUnconfirmed $exception) {
+        } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {
             throw $exception;
-        } catch (ToolFailed|ToolUnavailable $exception) {
+        } catch (ToolFailed $exception) {
             throw new RuntimeException('Конвертация Excel→PDF провалилась.', previous: $exception);
         }
 

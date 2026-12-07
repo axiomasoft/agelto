@@ -55,8 +55,10 @@ final class AnalysisRepository
              FROM prc_documents d JOIN prc_document_versions v ON v.id=d.current_version_id
              JOIN prc_document_blobs b ON b.id=v.blob_id
              JOIN prc_document_representations r ON r.document_version_id=v.id
-             WHERE d.removed_at IS NULL AND v.current_analysis_run_id IS NULL AND r.range_key='complete' AND r.kind='text'
-               AND r.id=(SELECT max(s.id) FROM prc_document_representations s WHERE s.document_version_id=v.id AND s.range_key='complete' AND s.kind='text')
+             WHERE d.removed_at IS NULL AND v.current_analysis_run_id IS NULL AND r.range_key='complete' AND r.kind IN ('text','text_grid','structured_xml')
+               AND r.coverage_manifest_schema_version=1
+               AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete')='boolean' THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
+               AND r.id=(SELECT s.id FROM prc_document_representations s WHERE s.document_version_id=v.id AND s.range_key='complete' AND s.kind IN ('text','text_grid','structured_xml') AND s.coverage_manifest_schema_version=1 AND CASE WHEN jsonb_typeof(s.coverage_manifest->'complete')='boolean' THEN (s.coverage_manifest->>'complete')::boolean ELSE false END ORDER BY CASE s.kind WHEN 'text' THEN 0 WHEN 'text_grid' THEN 1 WHEN 'structured_xml' THEN 2 ELSE 3 END, s.id DESC LIMIT 1)
                {$versionFilter}
              ORDER BY v.id LIMIT 50",
             [$versionId ?? DocumentAnalysisRequestRepository::TRIGGER_PREFIX],

@@ -10,6 +10,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
@@ -77,7 +78,7 @@ final readonly class WordStrategy implements PreparationStrategy
 
             try {
                 $localOutput = $this->converter->toPdf(inputPath: $localInput, outputDir: $outputDir, deadlineAt: $deadlineAt);
-            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed $exception) {
+            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed|ToolUnavailable $exception) {
                 throw $exception;
             } catch (RuntimeException $e) {
                 PreparedRepresentationHelper::markUnprocessable($this->markUnprocessable, $document, UnprocessableReason::ConversionFailed, $e->getMessage());

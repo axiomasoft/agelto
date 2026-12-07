@@ -145,6 +145,7 @@ final readonly class AnalysisGeneration
             $text = $this->representation->anchored(
                 text: $text,
                 range: $range === null ? null : new PageRange(start: $range['start'], end: $range['end']),
+                coverage: $this->representation->coverage(run: $run),
             );
         }
         $token = substr(hash('sha256', $run->recipe->hash->hex.':'.$run->representationHash->hex), 0, 12);

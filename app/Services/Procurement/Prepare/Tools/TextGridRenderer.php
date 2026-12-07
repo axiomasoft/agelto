@@ -4,17 +4,25 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Tools;
 
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
+use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Gold\WorksheetCellReader;
+use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
+use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
+use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Config\TypedConfig;
 use App\Support\Time\Monotonic;
+use Illuminate\Database\QueryException;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
+use PhpOffice\PhpSpreadsheet\Reader\Ods as OdsReader;
 use PhpOffice\PhpSpreadsheet\Reader\Xls as XlsReader;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
  * Компактная текстовая сетка таблицы — третий кандидат входа в LLM наряду с PDF и
@@ -61,19 +69,35 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
  */
 final readonly class TextGridRenderer
 {
-    private const int MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+    private const int DEFAULT_MAX_OUTPUT_BYTES = PreparedArtifactPublisher::DEFAULT_ARTIFACT_MAX_BYTES;
+
+    private const int JSON_ENVELOPE_HEADROOM_BYTES = 4 * 1024 * 1024;
+
+    private const int MANIFEST_PREVIEW_SHEETS = 3;
+
+    private const int MANIFEST_HEAD_ROWS = 30;
+
+    private const int MANIFEST_TAIL_ROWS = 25;
 
     public function __construct(
         private XlsxResourceGuard $xlsxResourceGuard,
         private ?BoundedToolProcess $tools = null,
+        private ?SpreadsheetSheetFilter $sheetFilter = null,
+        private ?PreparePolicy $policy = null,
     ) {}
 
     /**
-     * @return array{text: string, sheets: int, rows: int}|false
+     * @return array{
+     *     text: string,
+     *     sheets: int,
+     *     rows: int,
+     *     hidden_structured_sheets: list<string>,
+     *     workbook_manifest: array<string, mixed>
+     * }|false
      */
-    public function render(string $localPath, string $extension, ?float $deadlineAt = null): array|false
+    public function render(string $localPath, string $extension, ?float $deadlineAt = null, ?ExecutionContext $execution = null): array|false
     {
-        if (! in_array($extension, ['xls', 'xlsx'], true) || str_contains($localPath, '://')) {
+        if (! in_array($extension, ['xls', 'xlsx', 'ods'], true) || str_contains($localPath, '://')) {
             return false;
         }
 
@@ -99,16 +123,27 @@ final readonly class TextGridRenderer
             return false;
         }
 
+        $filterRules = ($this->sheetFilter ?? new SpreadsheetSheetFilter)->exportRules();
+        $artifactMaxBytes = max(1, $this->resolveArtifactMaxBytes());
+        $maxJsonBytes = $artifactMaxBytes + self::JSON_ENVELOPE_HEADROOM_BYTES;
+
         try {
             $tools = $this->tools ?? new BoundedToolProcess;
             $source = $tools->inputPath($realPath);
             $deadline = Monotonic::seconds() + min($timeout, $remaining);
-            $rawOutput = $tools->inWorkspace(prefix: 'text_grid_work_', operation: function (string $workDir) use ($tools, $source, $extension, $maxRows, $maxCells, $memoryLimit, $deadline): string|false {
+            $rawOutput = $tools->inWorkspace(prefix: 'text_grid_work_', operation: function (string $workDir) use ($tools, $source, $extension, $maxRows, $maxCells, $memoryLimit, $deadline, $filterRules, $maxJsonBytes, $execution): string|false {
                 $outputPath = $workDir.'/output.json';
-                $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\TextGridRenderer::runSubprocess($argv[2], $argv[3], (int) $argv[4], (int) $argv[5], $argv[6]));';
+                $filterPath = $workDir.'/sheet_filter.json';
+                $filterJson = json_encode($filterRules, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                if (@file_put_contents($filterPath, $filterJson) !== strlen($filterJson)) {
+                    return false;
+                }
+                @chmod($filterPath, 0444);
+
+                $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\TextGridRenderer::runSubprocess($argv[2], $argv[3], (int) $argv[4], (int) $argv[5], $argv[6], $argv[7] ?? null, (int) ($argv[8] ?? 0)));';
                 $tools->run(
                     command: [
-                        PHP_BINARY,
+                        TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
                         '-d', 'allow_url_fopen=0',
                         '-d', "memory_limit={$memoryLimit}",
                         '-r', $script,
@@ -119,23 +154,28 @@ final readonly class TextGridRenderer
                         (string) $maxRows,
                         (string) $maxCells,
                         $outputPath,
+                        $filterPath,
+                        (string) $maxJsonBytes,
                     ],
                     directory: $workDir,
-                    execution: null,
+                    execution: $execution,
                     deadline: $deadline,
                     inputPath: $source,
+                    maxOutputBytes: $maxJsonBytes,
                     roDirs: array_values(array_filter([base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')], 'is_dir')),
                 );
                 if (is_link($outputPath) || ! is_file($outputPath)) {
                     return false;
                 }
 
-                return @file_get_contents(filename: $outputPath, length: self::MAX_OUTPUT_BYTES + 1);
+                return @file_get_contents(filename: $outputPath, length: $maxJsonBytes + 1);
             });
-            if ($rawOutput === false || strlen($rawOutput) > self::MAX_OUTPUT_BYTES) {
+            if ($rawOutput === false || strlen($rawOutput) > $maxJsonBytes) {
                 return false;
             }
-        } catch (ToolCleanupUnconfirmed|ToolFailed|ToolUnavailable) {
+        } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {
+            throw $exception;
+        } catch (ToolFailed) {
             return false;
         }
 
@@ -144,20 +184,59 @@ final readonly class TextGridRenderer
             || ! isset($decoded['text'], $decoded['sheets'], $decoded['rows'])
             || ! is_string($decoded['text'])
             || ! is_int($decoded['sheets'])
-            || ! is_int($decoded['rows'])) {
+            || ! is_int($decoded['rows'])
+            || strlen($decoded['text']) > $artifactMaxBytes) {
             return false;
+        }
+
+        $hiddenStructured = [];
+        if (is_array($decoded['hidden_structured_sheets'] ?? null)) {
+            foreach ($decoded['hidden_structured_sheets'] as $sheetName) {
+                if (is_string($sheetName)) {
+                    $hiddenStructured[] = $sheetName;
+                }
+            }
+        }
+
+        $manifest = [];
+        if (is_array($decoded['workbook_manifest'] ?? null)) {
+            foreach ($decoded['workbook_manifest'] as $manifestKey => $manifestValue) {
+                if (is_string($manifestKey)) {
+                    $manifest[$manifestKey] = $manifestValue;
+                }
+            }
         }
 
         return [
             'text' => $decoded['text'],
             'sheets' => $decoded['sheets'],
             'rows' => $decoded['rows'],
+            'hidden_structured_sheets' => $hiddenStructured,
+            'workbook_manifest' => $manifest,
         ];
     }
 
-    public static function runSubprocess(string $localPath, string $extension, int $maxRows, int $maxCells, string $outputPath): int
-    {
-        $renderer = new self(new XlsxResourceGuard);
+    public static function runSubprocess(
+        string $localPath,
+        string $extension,
+        int $maxRows,
+        int $maxCells,
+        string $outputPath,
+        ?string $filterConfigPath = null,
+        int $maxOutputBytes = 0,
+    ): int {
+        $sheetFilter = null;
+        if (is_string($filterConfigPath) && $filterConfigPath !== '' && ! str_contains($filterConfigPath, '://') && is_file($filterConfigPath)) {
+            $rawFilter = @file_get_contents($filterConfigPath);
+            if (is_string($rawFilter)) {
+                $decodedFilter = json_decode($rawFilter, true);
+                if (is_array($decodedFilter)) {
+                    $sheetFilter = SpreadsheetSheetFilter::fromRulesArray($decodedFilter);
+                }
+            }
+        }
+
+        $renderer = new self(new XlsxResourceGuard, sheetFilter: $sheetFilter);
         $rendered = $renderer->renderInProcess(
             localPath: $localPath,
             extension: $extension,
@@ -169,16 +248,43 @@ final readonly class TextGridRenderer
             return 1;
         }
 
+        $ceiling = $maxOutputBytes > 0
+            ? $maxOutputBytes
+            : self::DEFAULT_MAX_OUTPUT_BYTES + self::JSON_ENVELOPE_HEADROOM_BYTES;
         $json = json_encode($rendered, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-        if (strlen($json) > self::MAX_OUTPUT_BYTES) {
+        if (strlen($json) > $ceiling) {
             return 1;
         }
 
         return @file_put_contents($outputPath, $json) === strlen($json) ? 0 : 1;
     }
 
+    private function resolveArtifactMaxBytes(): int
+    {
+        try {
+            return PreparedArtifactPublisher::resolveArtifactMaxBytes($this->policy ?? app(PreparePolicy::class));
+        } catch (\Throwable) {
+        }
+
+        try {
+            $settings = app(DocumentAcquisitionSettings::class);
+            if ($settings->prepare_artifact_max_bytes > 0) {
+                return $settings->prepare_artifact_max_bytes;
+            }
+        } catch (MissingSettings|QueryException) {
+        }
+
+        return self::DEFAULT_MAX_OUTPUT_BYTES;
+    }
+
     /**
-     * @return array{text: string, sheets: int, rows: int}|false
+     * @return array{
+     *     text: string,
+     *     sheets: int,
+     *     rows: int,
+     *     hidden_structured_sheets: list<string>,
+     *     workbook_manifest: array<string, mixed>
+     * }|false
      */
     private function renderInProcess(string $localPath, string $extension, int $maxRows, int $maxCells): array|false
     {
@@ -201,23 +307,77 @@ final readonly class TextGridRenderer
         }
 
         try {
-            $sheets = $spreadsheet->getAllSheets();
+            $allSheets = array_values($spreadsheet->getAllSheets());
 
-            if ($this->cellBudget($sheets) > $maxCells) {
+            if ($this->cellBudget($allSheets) > $maxCells) {
                 return false;
             }
 
+            /** @var array<int, array{values: array<int, array<int, string>>, columns: list<int>}> $sheetCache */
+            $sheetCache = [];
+            $extractSheet = function (Worksheet $sheet) use (&$sheetCache): array {
+                $key = spl_object_id($sheet);
+                if (! isset($sheetCache[$key])) {
+                    $values = $this->collectValues($sheet);
+                    $this->applyMerges($sheet->getMergeCells(), $values);
+                    ksort($values, SORT_NUMERIC);
+                    $values = array_filter($values, static fn (array $rowValues): bool => $rowValues !== []);
+                    $columns = $this->distinctColumns($values);
+                    $sheetCache[$key] = ['values' => $values, 'columns' => $columns];
+                }
+
+                return $sheetCache[$key];
+            };
+
+            $filter = $this->sheetFilter ?? new SpreadsheetSheetFilter;
+            $filtered = $filter->filter($allSheets, static fn (Worksheet $sheet): bool => $extractSheet($sheet)['values'] !== []);
+
             $lines = [];
             $totalRows = 0;
+            $visibleSheetsMeta = [];
+            $previews = [];
 
-            foreach ($sheets as $sheet) {
-                $this->renderSheet($sheet, $lines, $totalRows);
+            foreach ($filtered['sheets'] as $index => $sheet) {
+                $cached = $extractSheet($sheet);
+                $renderedLines = $this->renderSheetFromCache($sheet, $index + 1, $cached['values'], $cached['columns'], $lines, $totalRows);
+
+                $rowCount = count($cached['values']);
+                $colCount = count($cached['columns']);
+                $visibleSheetsMeta[] = [
+                    'name' => $sheet->getTitle(),
+                    'rows' => $rowCount,
+                    'cols' => $colCount,
+                    'sheet_state' => $sheet->getSheetState(),
+                ];
+
+                if ($index < self::MANIFEST_PREVIEW_SHEETS) {
+                    $previews[] = [
+                        'sheet' => $sheet->getTitle(),
+                        'rows' => $rowCount,
+                        'cols' => $colCount,
+                        'head_rows' => array_slice($renderedLines, 0, self::MANIFEST_HEAD_ROWS),
+                        'tail_rows' => $rowCount > self::MANIFEST_HEAD_ROWS
+                            ? array_slice($renderedLines, max(self::MANIFEST_HEAD_ROWS, $rowCount - self::MANIFEST_TAIL_ROWS))
+                            : [],
+                    ];
+                }
             }
+
+            $workbookManifest = [
+                'visible_sheets' => $visibleSheetsMeta,
+                'hidden_structured_sheets' => $filtered['hidden_structured_sheets'],
+                'filtered_service_sheets' => $filtered['filtered_service_sheets'],
+                'has_smeta_ru_source_sheets' => $filtered['has_smeta_ru_source_sheets'],
+                'preserved_smeta_ru_fallback' => $filtered['preserved_smeta_ru_fallback'],
+                'previews' => $previews,
+            ];
 
             return [
                 'text' => implode("\n", $lines),
-                'sheets' => count($sheets),
+                'sheets' => count($filtered['sheets']),
                 'rows' => $totalRows,
+                'hidden_structured_sheets' => $filtered['hidden_structured_sheets'],
+                'workbook_manifest' => $workbookManifest,
             ];
         } finally {
             $spreadsheet->disconnectWorksheets();
@@ -225,9 +385,13 @@ final readonly class TextGridRenderer
         }
     }
 
-    private function createReader(string $extension, int $maxRows, int $maxCells): XlsReader|XlsxReader
+    private function createReader(string $extension, int $maxRows, int $maxCells): XlsReader|XlsxReader|OdsReader
     {
-        $reader = $extension === 'xls' ? new XlsReader : new XlsxReader;
+        $reader = match ($extension) {
+            'xls' => new XlsReader,
+            'ods' => new OdsReader,
+            default => new XlsxReader,
+        };
         $reader->setReadEmptyCells(false);
         $reader->setReadFilter(new class($maxRows, $maxCells) implements IReadFilter
         {
@@ -256,17 +420,15 @@ final readonly class TextGridRenderer
     }
 
     /**
+     * @param  array<int, array<int, string>>  $values
+     * @param  list<int>  $columns
      * @param  list<string>  $lines
+     * @return list<string>
      */
-    private function renderSheet(Worksheet $sheet, array &$lines, int &$totalRows): void
+    private function renderSheetFromCache(Worksheet $sheet, int $sheetNumber, array $values, array $columns, array &$lines, int &$totalRows): array
     {
         $lines[] = '## SHEET: '.$sheet->getTitle();
-
-        $values = $this->collectValues($sheet);
-        $this->applyMerges($sheet->getMergeCells(), $values);
-        ksort($values, SORT_NUMERIC);
-
-        $columns = $this->distinctColumns($values);
+        $sheetRowLines = [];
 
         foreach ($values as $row => $rowValues) {
             if ($rowValues === []) {
@@ -278,9 +440,14 @@ final readonly class TextGridRenderer
                 $cells[] = $rowValues[$column] ?? '';
             }
 
-            $lines[] = $row."\t".implode("\t", $cells);
+            $rowLine = $row."\t".implode("\t", $cells);
+            $lines[] = "[sheet:{$sheetNumber}:row:{$row}]";
+            $lines[] = $rowLine;
+            $sheetRowLines[] = $rowLine;
             $totalRows++;
         }
+
+        return $sheetRowLines;
     }
 
     /**
@@ -328,7 +495,7 @@ final readonly class TextGridRenderer
             try {
                 $rawValue = $cell->getCalculatedValue();
             } catch (\Throwable) {
-                $rawValue = $cell->getValue();
+                $rawValue = $cell->getOldCalculatedValue() ?? $cell->getValue();
             }
 
             $value = WorksheetCellReader::stringify($rawValue);
@@ -369,7 +536,7 @@ final readonly class TextGridRenderer
 
     /**
      * @param  array<int, array<int, string>>  $values
-     * @return array<int, int> отсортированные по возрастанию номера непустых колонок
+     * @return list<int> отсортированные по возрастанию номера непустых колонок
      */
     private function distinctColumns(array $values): array
     {
@@ -388,7 +555,11 @@ final readonly class TextGridRenderer
 
     private function countRows(string $path, string $extension): int
     {
-        $reader = $extension === 'xls' ? new XlsReader : new XlsxReader;
+        $reader = match ($extension) {
+            'xls' => new XlsReader,
+            'ods' => new OdsReader,
+            default => new XlsxReader,
+        };
 
         try {
             $info = $reader->listWorksheetInfo($path);

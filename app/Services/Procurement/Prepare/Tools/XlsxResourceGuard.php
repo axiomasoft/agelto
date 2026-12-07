@@ -48,9 +48,24 @@ final class XlsxResourceGuard
         }
 
         try {
-            $maxDecoded = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
+            $maxEntries = TypedConfig::positiveInt('ai.prepare.xlsx_max_zip_entries', 10_000);
+            if ($zip->numFiles > $maxEntries) {
+                throw new RuntimeException('Количество записей в ZIP-контейнере офисного документа превышает лимит.');
+            }
 
-            $this->iterateZipEntries($zip, function (array $stat) use ($zip, $maxDecoded): bool {
+            $maxDecoded = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
+            $maxRatio = TypedConfig::positiveInt('ai.prepare.xlsx_max_compression_ratio', 100);
+            $decoded = 0;
+            $compressed = 0;
+
+            $this->iterateZipEntries($zip, function (array $stat) use ($zip, $maxDecoded, &$decoded, &$compressed): bool {
+                $decoded += (int) $stat['size'];
+                $compressed += (int) $stat['comp_size'];
+
+                if ($decoded > $maxDecoded) {
+                    throw new RuntimeException('Суммарный распакованный объём офисного документа превышает лимит размера.');
+                }
+
                 $name = (string) $stat['name'];
                 if ($this->isXmlOrRels($name)
                     && ((int) $stat['size'] > $maxDecoded || $this->entryContainsProhibitedXml($zip, $name, $maxDecoded))) {
@@ -59,6 +74,10 @@ final class XlsxResourceGuard
 
                 return true;
             }, throwOnStatFailure: true);
+
+            if ($decoded > 0 && ($compressed <= 0 || $decoded / $compressed > $maxRatio)) {
+                throw new RuntimeException('Коэффициент сжатия ZIP-контейнера офисного документа превышает допустимый лимит.');
+            }
         } finally {
             $zip->close();
         }
@@ -106,6 +125,11 @@ final class XlsxResourceGuard
                 return false;
             }
 
+            if ($name === 'content.xml'
+                && ! $this->countOdsCells($realPath, $name, $cells, $maxCells)) {
+                return false;
+            }
+
             return true;
         });
 
@@ -150,6 +174,63 @@ final class XlsxResourceGuard
 
                 if ($reader->nodeType === XMLReader::ELEMENT && $reader->localName === 'c' && ++$cells > $maxCells) {
                     return false;
+                }
+            }
+
+            return true;
+        } finally {
+            $reader->close();
+        }
+    }
+
+    private function countOdsCells(string $realPath, string $name, int &$cells, int $maxCells): bool
+    {
+        $reader = new XMLReader;
+        if (! $reader->open('zip://'.$realPath.'#'.$name, null, LIBXML_NONET | LIBXML_COMPACT)) {
+            return false;
+        }
+
+        $rowRepeat = 1;
+        $tableNs = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
+
+        try {
+            while ($reader->read()) {
+                if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                    return false;
+                }
+
+                if ($reader->nodeType === XMLReader::END_ELEMENT && $reader->localName === 'table-row') {
+                    $rowRepeat = 1;
+
+                    continue;
+                }
+
+                if ($reader->nodeType !== XMLReader::ELEMENT) {
+                    continue;
+                }
+
+                if ($reader->localName === 'table-row') {
+                    $attr = $reader->getAttribute('table:number-rows-repeated')
+                        ?? $reader->getAttributeNs('number-rows-repeated', $tableNs);
+                    $rowRepeat = $reader->isEmptyElement ? 1 : max(1, (int) ($attr ?? 1));
+
+                    continue;
+                }
+
+                if ($reader->localName === 'table-cell' || $reader->localName === 'covered-table-cell') {
+                    $attr = $reader->getAttribute('table:number-columns-repeated')
+                        ?? $reader->getAttributeNs('number-columns-repeated', $tableNs);
+                    $colRepeat = max(1, (int) ($attr ?? 1));
+
+                    if ($rowRepeat > $maxCells || $colRepeat > $maxCells) {
+                        return false;
+                    }
+
+                    $delta = $rowRepeat * $colRepeat;
+                    if ($delta > $maxCells - $cells) {
+                        return false;
+                    }
+                    $cells += $delta;
                 }
             }
 

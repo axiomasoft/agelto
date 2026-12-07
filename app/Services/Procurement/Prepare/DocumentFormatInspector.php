@@ -238,7 +238,9 @@ final readonly class DocumentFormatInspector
             '7z' => str_starts_with($content, "7z\xbc\xaf'\x1c"),
             'rar' => str_starts_with($content, "Rar!\x1a\x07\0") || str_starts_with($content, "Rar!\x1a\x07\x01\0"),
             'xls', 'doc' => str_starts_with($content, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
-            'xlsx', 'docx', 'odt', 'ods', 'gsfx', 'zip' => str_starts_with($content, 'PK'),
+            'xlsx', 'xlsb', 'docx', 'odt', 'ods', 'gsfx', 'zip' => str_starts_with($content, 'PK'),
+            'gge', 'xml' => DocumentExtensionDetector::looksLikeXml($content),
+            'arps' => DocumentExtensionDetector::looksLikeArps($content),
             default => true,
         };
     }

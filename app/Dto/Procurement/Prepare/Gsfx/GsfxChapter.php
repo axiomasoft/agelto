@@ -17,10 +17,12 @@ final class GsfxChapter extends Data
 {
     /**
      * @param  list<GsfxPosition>  $positions
+     * @param  list<GsfxChapter>  $chapters
      */
     public function __construct(
         public string $caption,
         public ?string $sys_id = null,
         public array $positions = [],
+        public array $chapters = [],
     ) {}
 }

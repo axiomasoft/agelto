@@ -156,6 +156,76 @@ final class DocumentExtensionDetector
         };
     }
 
+    public static function looksLikeArps(string $contentHead): bool
+    {
+        $clean = str_starts_with($contentHead, "\xEF\xBB\xBF") ? substr($contentHead, 3) : $contentHead;
+        $signatures = [
+            '1#АРПС 1.10#',
+            mb_convert_encoding('1#АРПС 1.10#', 'Windows-1251', 'UTF-8'),
+            mb_convert_encoding('1#АРПС 1.10#', 'CP866', 'UTF-8'),
+        ];
+
+        $lines = preg_split('/\r\n|\r|\n/', $clean);
+        if ($lines === false) {
+            return false;
+        }
+
+        $checked = 0;
+        foreach ($lines as $line) {
+            $trimmed = ltrim($line);
+            if ($trimmed === '') {
+                continue;
+            }
+            foreach ($signatures as $sig) {
+                if (str_starts_with($trimmed, $sig)) {
+                    return true;
+                }
+            }
+            if (str_starts_with($trimmed, '0#') && $checked < 20) {
+                $checked++;
+
+                continue;
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    public static function looksLikeXml(string $contentHead): bool
+    {
+        $sample = self::decodeXmlHead($contentHead);
+        if ($sample === '') {
+            return false;
+        }
+
+        return preg_match('/^\s*(?:<\?xml\b[^>]*\?>\s*)?(?:(?:<!--.*?-->|<\?[A-Za-z_][A-Za-z0-9_.-]*\b[^>]*\?>)\s*)*<[A-Za-zА-Яа-яЁё_]/us', $sample) === 1;
+    }
+
+    private static function decodeXmlHead(string $contentHead): string
+    {
+        if ($contentHead === '') {
+            return '';
+        }
+        $sample = $contentHead;
+        if (str_starts_with($sample, "\xFF\xFE") || str_starts_with($sample, "<\x00?\x00") || str_starts_with($sample, "<\x00")) {
+            $sample = mb_convert_encoding(str_starts_with($sample, "\xFF\xFE") ? substr($sample, 2) : $sample, 'UTF-8', 'UTF-16LE');
+        } elseif (str_starts_with($sample, "\xFE\xFF") || str_starts_with($sample, "\x00<\x00?") || str_starts_with($sample, "\x00<")) {
+            $sample = mb_convert_encoding(str_starts_with($sample, "\xFE\xFF") ? substr($sample, 2) : $sample, 'UTF-8', 'UTF-16BE');
+        }
+
+        if (str_starts_with((string) $sample, "\xEF\xBB\xBF")) {
+            $sample = substr((string) $sample, 3);
+        }
+
+        if (! mb_check_encoding((string) $sample, 'UTF-8')) {
+            $sample = mb_convert_encoding((string) $sample, 'UTF-8', 'Windows-1251');
+        }
+
+        return (string) $sample;
+    }
+
     private static function detectBySignature(
         string $contentHead,
         string $normalizedMime,
@@ -178,6 +248,23 @@ final class DocumentExtensionDetector
         };
     }
 
+    private static function resolveXmlExtension(string $contentHead, ?string $nameExtension): string
+    {
+        if ($nameExtension === 'gge' || $nameExtension === 'xml') {
+            return $nameExtension;
+        }
+
+        $sample = self::decodeXmlHead($contentHead);
+        $stripped = self::stripXmlProlog($sample);
+        if (preg_match('/^<(?:LocalEstimate|QuantityTakeoff|ObjectEstimate|SummaryEstimate|ExplanatoryNote|Construction)\b/i', $stripped) === 1
+            || preg_match('/<Construction\b[^>]*noNamespaceSchemaLocation\s*=/is', $sample) === 1
+            || preg_match('/<(?:ExplanatoryNote|Construction)\b/is', $sample) === 1) {
+            return 'gge';
+        }
+
+        return 'xml';
+    }
+
     private static function resolveOle2Extension(string $contentHead, string $normalizedMime, ?string $nameExtension, ?string $localPath = null): string
     {
         $byStream = self::inspectOle2Streams($contentHead);
@@ -190,7 +277,6 @@ final class DocumentExtensionDetector
         if ($byStream !== null) {
             return $byStream;
         }
-
         $byMime = match ($normalizedMime) {
             'application/vnd.ms-excel' => 'xls',
             'application/vnd.ms-powerpoint' => 'ppt',
@@ -430,46 +516,23 @@ final class DocumentExtensionDetector
             return $nameExtension === 'p7s' ? 'p7s' : 'sig';
         }
 
-        if (str_contains($contentHead, '1#АРПС 1.10#')
-            || str_contains($contentHead, "1#\xc0\xd0\xcf\xd1 1.10#")
-            || str_contains($contentHead, "1#\x80\x90\x8f\x91 1.10#")) {
+        if (self::looksLikeArps($contentHead)) {
             return 'arps';
         }
 
-        $text = self::normalizeXmlPrefix($contentHead);
-        if ($text !== null) {
-            if (preg_match('/^<(LocalEstimate|QuantityTakeoff|ObjectEstimate|SummaryEstimate)\b/i', $text) === 1) {
-                return 'gge';
-            }
-            if (preg_match('/^<Construction\b/i', $text) === 1 && str_contains($text, 'noNamespaceSchemaLocation')) {
-                return 'gge';
-            }
-            if (preg_match('/^<(Document|Chapters)\b/i', $text) === 1 || str_starts_with(ltrim($contentHead), '<?xml') || str_starts_with(ltrim($text), '<')) {
-                if (preg_match('/^<[A-Za-z_][A-Za-z0-9:_-]*\b/', $text) === 1 && ! preg_match('/^<(?:!doctype|html|head|body|form)\b/i', $text)) {
-                    return 'xml';
-                }
+        if (self::looksLikeXml($contentHead)) {
+            $stripped = self::stripXmlProlog(self::decodeXmlHead($contentHead));
+            if (preg_match('/^<(?:!doctype|html|head|body|form)\b/i', $stripped) !== 1) {
+                return self::resolveXmlExtension($contentHead, $nameExtension);
             }
         }
 
         return null;
     }
 
-    private static function normalizeXmlPrefix(string $contentHead): ?string
+    private static function stripXmlProlog(string $decoded): string
     {
-        $text = $contentHead;
-        if (str_starts_with($text, "\xEF\xBB\xBF")) {
-            $text = substr($text, 3);
-        } elseif (str_starts_with($text, "\xFF\xFE")) {
-            $text = @mb_convert_encoding(substr($text, 2), 'UTF-8', 'UTF-16LE');
-        } elseif (str_starts_with($text, "\xFE\xFF")) {
-            $text = @mb_convert_encoding(substr($text, 2), 'UTF-8', 'UTF-16BE');
-        }
-
-        $trimmed = ltrim($text);
-        if (! str_starts_with($trimmed, '<')) {
-            return null;
-        }
-
+        $trimmed = ltrim($decoded);
         // Strip XML declarations, processing instructions, comments and DOCTYPE.
         $stripped = preg_replace('/^(?:<\?.*?\?>|<!--.*?-->|<!DOCTYPE[^>]*>|\s)+/is', '', $trimmed);
 

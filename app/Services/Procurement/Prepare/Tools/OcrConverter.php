@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Tools;
 
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
@@ -36,36 +37,59 @@ final readonly class OcrConverter
      * pdf` — без принудительной PDF/A-нормализации Ghostscript'ом (она удваивает время и
      * переписывает страницы, а нам нужен текстовый слой, а не архивный формат).
      */
-    public function run(string $inputPath, string $outputPdfPath, string $sidecarTxtPath, ?float $deadlineAt = null): void
-    {
+    public function run(
+        string $inputPath,
+        string $outputPdfPath,
+        string $sidecarTxtPath,
+        ?float $deadlineAt = null,
+        bool $requirePdfChainTail = true,
+        ?ExecutionContext $execution = null,
+    ): void {
+        $remainingChainSeconds = $requirePdfChainTail
+            ? $this->operationTimeoutSeconds('tesseract_version') + $this->operationTimeoutSeconds('pdf_page_count')
+            : 0;
+        $reserveSeconds = $requirePdfChainTail
+            ? $this->persistenceReserveSeconds()
+            : TypedConfig::positiveInt('documents.prepare.persistence_seconds', 20);
         $timeout = $this->admittedTimeout(
             operation: 'OCR',
             maximumSeconds: $this->timeoutSeconds(),
-            remainingChainSeconds: $this->operationTimeoutSeconds('tesseract_version') + $this->operationTimeoutSeconds('pdf_page_count'),
+            remainingChainSeconds: $remainingChainSeconds,
             deadlineAt: $deadlineAt,
+            reserveSeconds: $reserveSeconds,
         );
         $deadline = Monotonic::seconds() + $timeout;
 
         try {
             $source = $this->tools->inputPath($inputPath);
-            $this->tools->inWorkspace(prefix: 'ocr_tool_', operation: function (string $directory) use ($source, $outputPdfPath, $sidecarTxtPath, $deadline): void {
+            $extension = strtolower(pathinfo($source, PATHINFO_EXTENSION));
+            $isImageInput = ! $requirePdfChainTail
+                || in_array($extension, ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'webp'], true);
+
+            $this->tools->inWorkspace(prefix: 'ocr_tool_', operation: function (string $directory) use ($source, $outputPdfPath, $sidecarTxtPath, $deadline, $isImageInput, $execution): void {
                 $pdf = $directory.'/output.pdf';
                 $sidecar = $directory.'/output.txt';
+                $command = [
+                    TypedConfig::nonEmptyString('ai.tools.ocrmypdf_bin'),
+                    '--jobs', '1',
+                    '--max-image-mpixels', '250',
+                    '--tesseract-timeout', (string) TypedConfig::positiveInt('documents.prepare.tesseract_timeout_seconds', 60),
+                    '--language', $this->languages(),
+                    '--sidecar', $sidecar,
+                    '--output-type', 'pdf',
+                    '--skip-text',
+                ];
+                if ($isImageInput) {
+                    $command[] = '--image-dpi';
+                    $command[] = '300';
+                }
+                $command[] = $source;
+                $command[] = $pdf;
+
                 $this->tools->run(
-                    command: [
-                        TypedConfig::nonEmptyString('ai.tools.ocrmypdf_bin'),
-                        '--jobs', '1',
-                        '--max-image-mpixels', '250',
-                        '--tesseract-timeout', (string) TypedConfig::positiveInt('documents.prepare.tesseract_timeout_seconds', 60),
-                        '--language', $this->languages(),
-                        '--sidecar', $sidecar,
-                        '--output-type', 'pdf',
-                        '--skip-text',
-                        $source,
-                        $pdf,
-                    ],
+                    command: $command,
                     directory: $directory,
-                    execution: null,
+                    execution: $execution,
                     deadline: $deadline,
                     inputPath: $source,
                     reportStderr: true,
@@ -93,7 +117,7 @@ final readonly class OcrConverter
      * xref, вообще не PDF): это не «текста нет», а «неизвестно», и инвентарь корпуса в такой
      * ситуации оставлял `text_layer` пустым, а не писал `none`.
      */
-    public function textCharsPerPage(string $pdfPath, ?float $deadlineAt = null): ?float
+    public function textCharsPerPage(string $pdfPath, ?float $deadlineAt = null, ?ExecutionContext $execution = null): ?float
     {
         $timeout = $this->admittedTimeout(
             operation: 'pdftotext text-layer probe',
@@ -108,18 +132,23 @@ final readonly class OcrConverter
             timeout: $timeout,
             input: $pdfPath,
             argsAfterInput: ['-'],
+            execution: $execution,
         );
 
         if ($output === null) {
             return null;
         }
 
-        $chars = strlen((string) preg_replace('/\s+/u', '', $output));
+        $chars = mb_strlen((string) preg_replace('/\s+/u', '', $output), 'UTF-8');
+        $totalPages = $this->pageCount(pdfPath: $pdfPath, deadlineAt: $deadlineAt, execution: $execution);
+        $samplePages = $totalPages !== null && $totalPages > 0
+            ? min($totalPages, self::TEXT_LAYER_SAMPLE_PAGES)
+            : self::TEXT_LAYER_SAMPLE_PAGES;
 
-        return $chars / self::TEXT_LAYER_SAMPLE_PAGES;
+        return $chars / $samplePages;
     }
 
-    public function pageCount(string $pdfPath, ?float $deadlineAt = null): ?int
+    public function pageCount(string $pdfPath, ?float $deadlineAt = null, ?ExecutionContext $execution = null): ?int
     {
         $timeout = $this->admittedTimeout(
             operation: 'pdfinfo page-count probe',
@@ -127,7 +156,7 @@ final readonly class OcrConverter
             remainingChainSeconds: 0,
             deadlineAt: $deadlineAt,
         );
-        $output = $this->probe(command: [TypedConfig::nonEmptyString('ai.tools.pdfinfo_bin')], timeout: $timeout, input: $pdfPath);
+        $output = $this->probe(command: [TypedConfig::nonEmptyString('ai.tools.pdfinfo_bin')], timeout: $timeout, input: $pdfPath, execution: $execution);
 
         if ($output === null) {
             return null;
@@ -142,7 +171,7 @@ final readonly class OcrConverter
         return null;
     }
 
-    public function tesseractVersion(?float $deadlineAt = null): ?string
+    public function tesseractVersion(?float $deadlineAt = null, ?ExecutionContext $execution = null): ?string
     {
         $timeout = $this->admittedTimeout(
             operation: 'Tesseract version probe',
@@ -150,7 +179,7 @@ final readonly class OcrConverter
             remainingChainSeconds: $this->operationTimeoutSeconds('pdf_page_count'),
             deadlineAt: $deadlineAt,
         );
-        $output = $this->probe(command: [TypedConfig::nonEmptyString('ai.tools.tesseract_bin'), '--version'], timeout: $timeout);
+        $output = $this->probe(command: [TypedConfig::nonEmptyString('ai.tools.tesseract_bin'), '--version'], timeout: $timeout, execution: $execution);
 
         if ($output === null) {
             return null;
@@ -170,7 +199,7 @@ final readonly class OcrConverter
      * @param  non-empty-list<string>  $command
      * @param  list<string>  $argsAfterInput
      */
-    private function probe(array $command, int $timeout, ?string $input = null, array $argsAfterInput = []): ?string
+    private function probe(array $command, int $timeout, ?string $input = null, array $argsAfterInput = [], ?ExecutionContext $execution = null): ?string
     {
         $deadline = Monotonic::seconds() + $timeout;
         try {
@@ -184,7 +213,7 @@ final readonly class OcrConverter
                 operation: fn (string $directory): string => $this->tools->run(
                     command: $command,
                     directory: $directory,
-                    execution: null,
+                    execution: $execution,
                     deadline: $deadline,
                     inputPath: $source,
                 ),
@@ -206,13 +235,13 @@ final readonly class OcrConverter
      * and the persistence/release reserve still fit before the job deadline. This prevents a
      * successful probe from leaving an OCR process that Horizon must kill partway through.
      */
-    private function admittedTimeout(string $operation, int $maximumSeconds, int $remainingChainSeconds, ?float $deadlineAt): int
+    private function admittedTimeout(string $operation, int $maximumSeconds, int $remainingChainSeconds, ?float $deadlineAt, ?int $reserveSeconds = null): int
     {
         if ($deadlineAt === null) {
             return $maximumSeconds;
         }
 
-        $requiredSeconds = $maximumSeconds + $remainingChainSeconds + $this->persistenceReserveSeconds();
+        $requiredSeconds = $maximumSeconds + $remainingChainSeconds + ($reserveSeconds ?? $this->persistenceReserveSeconds());
         $availableSeconds = (int) floor($deadlineAt - microtime(as_float: true));
 
         if ($availableSeconds < $requiredSeconds) {

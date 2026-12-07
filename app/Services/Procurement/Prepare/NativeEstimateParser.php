@@ -1,0 +1,403 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Procurement\Prepare;
+
+use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
+use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Dto\Procurement\Prepare\Gsfx\GsfxChapter;
+use App\Dto\Procurement\Prepare\Gsfx\GsfxDocument;
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
+use App\Services\Procurement\Prepare\Archive\ArchiveEntryValidator;
+use App\Services\Procurement\Prepare\Archive\ArchiveExtractor;
+use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
+use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
+use App\Services\Procurement\Prepare\Arps\Arps110Parser;
+use App\Services\Procurement\Prepare\Gge\GgeXmlParser;
+use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
+use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
+use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Support\Config\TypedConfig;
+use App\Support\Files\PipelineTemporaryFile;
+use App\Support\Numbers\DecimalNormalizer;
+use App\Support\Time\Monotonic;
+use BackedEnum;
+use RuntimeException;
+use UnitEnum;
+
+/**
+ * Shared deterministic native estimate parser for `.gsfx`, `.gge`, `.xml` (ГГЭ/ГрандСмета), and `.arps`.
+ */
+final readonly class NativeEstimateParser
+{
+    public function __construct(
+        private ArchiveExtractor $extractor,
+        private ArchiveEntryValidator $entryValidator,
+        private NativeEstimateFormatDetector $detector = new NativeEstimateFormatDetector,
+        private GgeXmlParser $ggeParser = new GgeXmlParser,
+        private Arps110Parser $arpsParser = new Arps110Parser,
+        private GsfxReader $gsfxReader = new GsfxReader,
+        private ?BoundedToolProcess $tools = null,
+    ) {}
+
+    /**
+     * @return array{
+     *     tool: string,
+     *     json: string,
+     *     text: string,
+     *     sections: int,
+     *     positions: int,
+     *     meta: array<string, mixed>,
+     *     entries: list<ArchiveEntry>,
+     *     budget: ?ArchiveBudget
+     * }
+     */
+    public function parseLocal(string $localPath, string $extension, ?ArchiveBudget $budget = null, ?float $deadlineAt = null, ?ExecutionContext $execution = null): array
+    {
+        if ($extension === 'gsfx') {
+            return $this->parseGsfx($localPath, $budget, $deadlineAt, $execution);
+        }
+
+        $detected = $this->detector->detect($localPath);
+        if ($detected === null) {
+            throw new RuntimeException('Неизвестный или неподдерживаемый нативный формат сметы.');
+        }
+
+        if ($detected === 'arps_1_10') {
+            $parsed = $this->arpsParser->parse($localPath);
+            $json = json_encode($parsed, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+
+            return [
+                'tool' => 'arps-110-parser',
+                'json' => $json,
+                'text' => $this->renderArpsPreview($parsed),
+                'sections' => count($parsed['sections']),
+                'positions' => count($parsed['items']),
+                'meta' => [
+                    'tool' => 'arps-110-parser',
+                    'sections' => count($parsed['sections']),
+                    'positions' => count($parsed['items']),
+                    'warnings' => $parsed['warnings'],
+                ],
+                'entries' => [],
+                'budget' => null,
+            ];
+        }
+
+        if ($detected === 'grand_smeta_xml') {
+            $maxBytes = TypedConfig::positiveInt('ai.prepare.gsfx_max_core_xml_mb', 16) * 1024 * 1024;
+            $size = @filesize($localPath);
+            if (! is_int($size) || $size > $maxBytes) {
+                throw new ArchiveValidationException('XML-смета превышает допустимый размер.');
+            }
+            $xmlBytes = (string) file_get_contents($localPath);
+            $dto = $this->gsfxReader->parse('', $xmlBytes);
+            $json = json_encode(self::encodePlain($dto), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+            $positions = $this->countGsfxPositions($dto->chapters);
+
+            return [
+                'tool' => 'gsfx-reader',
+                'json' => $json,
+                'text' => $this->renderGsfxPreview($dto),
+                'sections' => count($dto->chapters),
+                'positions' => $positions,
+                'meta' => [
+                    'tool' => 'gsfx-reader',
+                    'program_version' => $dto->passport->program_version,
+                    'sections' => count($dto->chapters),
+                    'positions' => $positions,
+                    'unmapped' => $dto->unmapped,
+                ],
+                'entries' => [],
+                'budget' => null,
+            ];
+        }
+
+        $parsed = $this->ggeParser->parse($localPath);
+        $json = json_encode($parsed, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+
+        return [
+            'tool' => 'gge-xml-parser',
+            'json' => $json,
+            'text' => $this->renderGgePreview($parsed),
+            'sections' => count($parsed['sections']),
+            'positions' => count($parsed['items']),
+            'meta' => [
+                'tool' => 'gge-xml-parser',
+                'schema_family' => $parsed['schema_family'],
+                'schema_version' => $parsed['schema_version'],
+                'guid' => $parsed['guid'],
+                'sections' => count($parsed['sections']),
+                'positions' => count($parsed['items']),
+            ],
+            'entries' => [],
+            'budget' => null,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     tool: string,
+     *     json: string,
+     *     text: string,
+     *     sections: int,
+     *     positions: int,
+     *     meta: array<string, mixed>,
+     *     entries: list<ArchiveEntry>,
+     *     budget: ArchiveBudget
+     * }
+     */
+    private function parseGsfx(string $localZip, ?ArchiveBudget $budget, ?float $deadlineAt, ?ExecutionContext $execution = null): array
+    {
+        $budget ??= ArchiveBudget::fromConfig();
+        $entries = $this->entryValidator->validate(
+            entries: $this->extractor->listEntries(archivePath: $localZip, format: 'zip', deadlineAt: $deadlineAt),
+            budget: $budget,
+        );
+
+        $dataEntry = $this->findArchiveEntryCaseInsensitive($entries, 'data.xml');
+        if (! $dataEntry instanceof ArchiveEntry || $dataEntry->isDirectory) {
+            throw new GsfxUnreadableException('в контейнере отсутствует Data.xml');
+        }
+
+        $maxCoreBytes = TypedConfig::positiveInt('ai.prepare.gsfx_max_core_xml_mb', 16) * 1024 * 1024;
+        if ($dataEntry->declaredSize > $maxCoreBytes) {
+            throw new ArchiveValidationException('GSFX Data.xml превышает отдельный decoded-byte лимит');
+        }
+
+        $workspace = PipelineTemporaryFile::createDirectory(prefix: 'gsfx_core_');
+
+        try {
+            $totalBytes = 0;
+            $dataPath = $workspace.'/Data.xml';
+            $this->extractor->extractEntry($localZip, 'zip', $dataEntry, $dataPath, $budget, $totalBytes, $deadlineAt);
+
+            $propertiesPath = $workspace.'/Properties.txt';
+            $propertiesEntry = $this->findArchiveEntryCaseInsensitive($entries, 'properties.txt');
+            if ($propertiesEntry instanceof ArchiveEntry && ! $propertiesEntry->isDirectory) {
+                $this->extractor->extractEntry($localZip, 'zip', $propertiesEntry, $propertiesPath, $budget, $totalBytes, $deadlineAt);
+            } else {
+                file_put_contents($propertiesPath, '');
+            }
+
+            $outputPath = $workspace.'/parsed.json';
+            $memoryLimit = config('ai.prepare.gsfx_parse_memory_limit', '256M');
+            $timeout = TypedConfig::positiveInt('ai.prepare.gsfx_parse_timeout_seconds', 60);
+            if (! is_string($memoryLimit) || $memoryLimit === '') {
+                throw new \UnexpectedValueException('ai.prepare.gsfx_parse_memory_limit must be a non-empty string.');
+            }
+
+            $tools = $this->tools ?? new BoundedToolProcess;
+            $deadline = Monotonic::seconds() + ArchiveWorkspaceHelper::boundedTimeout($timeout, $deadlineAt);
+            $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Strategies\GsfxStrategy::runSubprocess($argv[2], $argv[3], $argv[4]));';
+
+            try {
+                $tools->run(
+                    command: [
+                        TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
+                        '-d', 'allow_url_fopen=0',
+                        '-d', "memory_limit={$memoryLimit}",
+                        '-r', $script,
+                        '--',
+                        base_path('vendor/autoload.php'),
+                        $propertiesPath,
+                        $dataPath,
+                        $outputPath,
+                    ],
+                    directory: $workspace,
+                    execution: $execution,
+                    deadline: $deadline,
+                    roDirs: [base_path('app'), base_path('vendor')],
+                    reportStderr: true,
+                );
+            } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {
+                throw $exception;
+            } catch (ToolFailed $exception) {
+                throw new GsfxUnreadableException('изолированный GSFX parser завершился с ошибкой: '.$exception->getMessage(), previous: $exception);
+            }
+
+            if (! is_file($outputPath)) {
+                throw new GsfxUnreadableException('изолированный GSFX parser не создал выходной файл.');
+            }
+
+            $payload = json_decode((string) file_get_contents($outputPath), true, flags: JSON_THROW_ON_ERROR);
+            $dto = GsfxDocument::from($payload);
+            $json = json_encode($dto, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+            $positions = $this->countGsfxPositions($dto->chapters);
+
+            return [
+                'tool' => 'gsfx-reader',
+                'json' => $json,
+                'text' => $this->renderGsfxPreview($dto),
+                'sections' => count($dto->chapters),
+                'positions' => $positions,
+                'meta' => [
+                    'tool' => 'gsfx-reader',
+                    'program_version' => $dto->passport->program_version,
+                    'sections' => count($dto->chapters),
+                    'positions' => $positions,
+                    'unmapped' => $dto->unmapped,
+                ],
+                'entries' => $entries,
+                'budget' => $budget,
+            ];
+        } finally {
+            PipelineTemporaryFile::deleteDirectory($workspace);
+        }
+    }
+
+    /** @param list<ArchiveEntry> $entries */
+    private function findArchiveEntryCaseInsensitive(array $entries, string $targetLowerName): ?ArchiveEntry
+    {
+        $fallback = null;
+        foreach ($entries as $entry) {
+            if ($entry->isDirectory) {
+                continue;
+            }
+            $normalizedPath = strtolower(str_replace('\\', '/', ltrim($entry->path, '/')));
+            if ($normalizedPath === $targetLowerName) {
+                return $entry;
+            }
+            if ($fallback === null && strtolower(basename($normalizedPath)) === $targetLowerName) {
+                $fallback = $entry;
+            }
+        }
+
+        return $fallback;
+    }
+
+    /** @param list<GsfxChapter> $chapters */
+    private function countGsfxPositions(array $chapters): int
+    {
+        $count = 0;
+        foreach ($chapters as $chapter) {
+            $count += count($chapter->positions) + $this->countGsfxPositions($chapter->chapters);
+        }
+
+        return $count;
+    }
+
+    private function renderGsfxPreview(GsfxDocument $doc): string
+    {
+        $lines = [
+            trim(($doc->passport->object_name ?? '').' ('.($doc->passport->loc_num ?? '—').')'),
+            'Нормативная база: '.($doc->passport->normative_base ?? '—'),
+            'Метод расчёта: '.($doc->passport->calc_method ?? '—'),
+            'Итого: '.($doc->passport->total ?? '—'),
+            '',
+        ];
+        foreach ($doc->chapters as $chapter) {
+            $this->appendGsfxChapterPreview($chapter, $lines, 2);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /** @param list<string> $lines */
+    private function appendGsfxChapterPreview(GsfxChapter $chapter, array &$lines, int $level): void
+    {
+        $lines[] = str_repeat('#', min(6, $level)).' '.$chapter->caption;
+        foreach ($chapter->positions as $pos) {
+            $price = $pos->price_curr ?? $pos->price_base;
+            $q = DecimalNormalizer::normalize($pos->quantity);
+            $p = DecimalNormalizer::normalize($price);
+            $total = ($q !== null && $p !== null) ? bcround(bcmul($q, $p, 3), 2) : '—';
+            $lines[] = sprintf('%s. %s [%s] — %s %s x %s = %s', $pos->number ?? '—', $pos->name, $pos->code ?? '—', $pos->quantity ?? '—', $pos->unit ?? '', $price ?? '—', $total);
+        }
+        foreach ($chapter->chapters as $sub) {
+            $this->appendGsfxChapterPreview($sub, $lines, $level + 1);
+        }
+    }
+
+    /** @param array<string, mixed> $parsed */
+    private function renderGgePreview(array $parsed): string
+    {
+        $lines = [
+            'Схема ГГЭ: '.self::scalarString($parsed['schema_family'] ?? 'gge_unknown').' '.self::scalarString($parsed['schema_version'] ?? ''),
+            'GUID: '.self::scalarString($parsed['guid'] ?? '—'),
+            '',
+        ];
+        $items = is_array($parsed['items'] ?? null) ? $parsed['items'] : [];
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $lines[] = sprintf(
+                '%s. %s [%s] — %s %s = %s',
+                self::scalarString($item['num'] ?? '—'),
+                self::scalarString($item['name'] ?? ''),
+                self::scalarString($item['code'] ?? '—'),
+                self::scalarString($item['quantity'] ?? '—'),
+                self::scalarString($item['unit'] ?? ''),
+                self::scalarString($item['price_cur'] ?? $item['price_base'] ?? '—'),
+            );
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /** @param array<string, mixed> $parsed */
+    private function renderArpsPreview(array $parsed): string
+    {
+        $passport = is_array($parsed['passport'] ?? null) ? $parsed['passport'] : [];
+        $lines = [
+            'АРПС 1.10: '.self::scalarString($passport['doc_name'] ?? $passport['doc_num'] ?? '—'),
+            'Итого: '.self::scalarString($passport['total_cost'] ?? '—'),
+            '',
+        ];
+        $items = is_array($parsed['items'] ?? null) ? $parsed['items'] : [];
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $lines[] = sprintf(
+                '%s. %s [%s] — %s %s = %s',
+                self::scalarString($item['line_num'] ?? '—'),
+                self::scalarString($item['name'] ?? ''),
+                self::scalarString($item['code'] ?? '—'),
+                self::scalarString($item['quantity'] ?? '—'),
+                self::scalarString($item['unit'] ?? ''),
+                self::scalarString($item['total_direct_cost'] ?? $item['direct_cost'] ?? '—'),
+            );
+        }
+
+        return implode("\n", $lines);
+    }
+
+    private static function scalarString(mixed $value): string
+    {
+        return is_scalar($value) ? (string) $value : '';
+    }
+
+    private static function encodePlain(mixed $value): mixed
+    {
+        if ($value instanceof BackedEnum) {
+            return $value->value;
+        }
+        if ($value instanceof UnitEnum) {
+            return $value->name;
+        }
+        if (is_object($value)) {
+            $result = [];
+            foreach (get_object_vars($value) as $key => $prop) {
+                $result[$key] = self::encodePlain($prop);
+            }
+
+            return $result;
+        }
+        if (is_array($value)) {
+            $result = [];
+            foreach ($value as $key => $item) {
+                $result[$key] = self::encodePlain($item);
+            }
+
+            return $result;
+        }
+
+        return $value;
+    }
+}

@@ -13,17 +13,27 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
+use App\Settings\DocumentAcquisitionSettings;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 final class AnalysisRepresentation
 {
+    private const int DEFAULT_ARTIFACT_MAX_BYTES = 8_388_608;
+
+    private const int LOGICAL_PAGE_LINES = 500;
+
     public function text(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): string
     {
+        $maxBytes = $this->maxArtifactBytes();
         $r = LedgerRow::one("SELECT disk,storage_path,encode(content_hash,'hex') AS hash,size_bytes FROM prc_document_representations WHERE id=?", [$run->representationId])
             ?? throw new OperationDenied('representation_missing');
-        if ($r->int('size_bytes') > 8_000_000 || $r->string('hash') !== $run->representationHash->hex) {
+        if ($r->int('size_bytes') > $maxBytes || $r->string('hash') !== $run->representationHash->hex) {
             throw new OperationDenied('representation_bounds');
         }
         try {
@@ -40,7 +50,7 @@ final class AnalysisRepresentation
                         throw new DependencyUnavailable(Dependency::Storage);
                     }
                     $text .= $chunk;
-                    if (strlen($text) > 8_000_000) {
+                    if (strlen($text) > $maxBytes) {
                         throw new OperationDenied('representation_bounds');
                     }
                 }
@@ -50,17 +60,30 @@ final class AnalysisRepresentation
         } catch (FilesystemException $failure) {
             throw new DependencyUnavailable(Dependency::Storage, previous: $failure);
         }
-        if (strlen($text) > 8_000_000 || hash('sha256', $text) !== $run->representationHash->hex) {
+        if (strlen($text) > $maxBytes || hash('sha256', $text) !== $run->representationHash->hex) {
             throw new OperationDenied('representation_hash_drift');
         }
 
         return $text;
     }
 
+    public function coverage(AnalysisRunSnapshot $run): string
+    {
+        $row = LedgerRow::one(
+            'SELECT coverage_manifest::text AS coverage,coverage_manifest_schema_version AS version FROM prc_document_representations WHERE id=?',
+            [$run->representationId],
+        );
+        if ($row === null || $row->int('version') !== 1) {
+            throw new OperationDenied('representation_missing');
+        }
+
+        return $row->string('coverage');
+    }
+
     /** @return list<string> */
     public function pages(string $text): array
     {
-        if (strlen($text) > 8_000_000 || ! mb_check_encoding($text, 'UTF-8')) {
+        if (strlen($text) > $this->maxArtifactBytes() || ! mb_check_encoding($text, 'UTF-8')) {
             throw new \InvalidArgumentException('Invalid bounded prepared text.');
         }
         preg_match_all('/^\[page:([0-9]+)\]\r?$/m', $text, $matches, PREG_OFFSET_CAPTURE);
@@ -85,9 +108,13 @@ final class AnalysisRepresentation
         if (ContentHash::of($text) != $hash) {
             throw new \InvalidArgumentException('Prepared source hash drift.');
         }
+        if (strlen($text) > $this->maxArtifactBytes() || ! mb_check_encoding($text, 'UTF-8')) {
+            throw new \InvalidArgumentException('Invalid bounded prepared text.');
+        }
         $r = PayloadReader::json($coverage);
-        $pages = $this->pages($text);
-        if ($r->string('unit') !== 'page' || $r->integer('source_units') !== count($pages) || $r->list('missing') !== []) {
+        $unit = $r->string('unit');
+        $sourceUnits = $r->integer('source_units');
+        if ($sourceUnits < 1 || $r->list('missing') !== []) {
             throw new \InvalidArgumentException('Complete independent preparation coverage required.');
         }
         $cursor = 0;
@@ -97,8 +124,30 @@ final class AnalysisRepresentation
             }
             $cursor = $range[1];
         }
-        if ($cursor !== count($pages)) {
+        if ($cursor !== $sourceUnits) {
             throw new \InvalidArgumentException('Preparation omitted original pages.');
+        }
+
+        if (in_array($unit, ['row', 'section'], true)) {
+            $logicalPages = $unit === 'section'
+                ? $this->structuredSectionPages($text)
+                : $this->logicalPages($text);
+            $anchors = [];
+            foreach ($logicalPages as $page => $content) {
+                $anchors['page:'.$page] = $page;
+                foreach (explode("\n", $content) as $line => $value) {
+                    if (trim($value) !== '') {
+                        $anchors['page:'.$page.':line:'.$line] = $page;
+                    }
+                }
+            }
+
+            return new PageSourceManifest($hash, count($logicalPages), $anchors, []);
+        }
+
+        $pages = $this->pages($text);
+        if ($unit !== 'page' || $sourceUnits !== count($pages)) {
+            throw new \InvalidArgumentException('Complete independent preparation coverage required.');
         }
         $proof = [];
         foreach ($r->list('pages') as $entry) {
@@ -142,10 +191,16 @@ final class AnalysisRepresentation
         return new PageSourceManifest($hash, count($pages), $anchors, $blank);
     }
 
-    public function anchored(string $text, ?PageRange $range = null): string
+    public function anchored(string $text, ?PageRange $range = null, ?string $coverage = null): string
     {
+        if (strlen($text) > $this->maxArtifactBytes() || ! mb_check_encoding($text, 'UTF-8')) {
+            throw new \InvalidArgumentException('Invalid bounded prepared text.');
+        }
+
+        $pages = $this->resolvePagesForAnchoring($text, $coverage);
+
         $result = '';
-        foreach ($this->pages($text) as $page => $content) {
+        foreach ($pages as $page => $content) {
             if ($range !== null && ($page < $range->start || $page >= $range->end)) {
                 continue;
             }
@@ -156,5 +211,199 @@ final class AnalysisRepresentation
         }
 
         return $result;
+    }
+
+    /** @return list<string> */
+    private function resolvePagesForAnchoring(string $text, ?string $coverage): array
+    {
+        if ($coverage !== null) {
+            $unit = PayloadReader::json($coverage)->string('unit');
+
+            return match ($unit) {
+                'page' => $this->pages($text),
+                'section' => $this->structuredSectionPages($text),
+                'row' => $this->logicalPages($text),
+                default => throw new \InvalidArgumentException('Unsupported preparation coverage unit.'),
+            };
+        }
+
+        if ($this->isPagedText($text)) {
+            return $this->pages($text);
+        }
+
+        return $this->logicalPages($text);
+    }
+
+    private function isPagedText(string $text): bool
+    {
+        return preg_match('/^\[page:([0-9]+)\]\r?$/m', $text, $match, PREG_OFFSET_CAPTURE) === 1
+            && $match[1][0] === '1'
+            && trim(substr($text, 0, $match[0][1])) === '';
+    }
+
+    /** @return non-empty-list<string> */
+    private function structuredSectionPages(string $text): array
+    {
+        if (trim($text) === '') {
+            throw new \InvalidArgumentException('Independent page anchors required.');
+        }
+
+        $decoded = json_decode($text, true);
+        if (! is_array($decoded) || $decoded === []) {
+            return $this->logicalPages($text);
+        }
+
+        $lines = $this->structuredJsonLines($decoded);
+        if ($lines === []) {
+            return $this->logicalPages($text);
+        }
+
+        $chunks = array_chunk($lines, self::LOGICAL_PAGE_LINES);
+        if (count($chunks) > 4096) {
+            throw new \InvalidArgumentException('Source exceeds logical page bound.');
+        }
+
+        return array_map(static fn (array $chunk): string => implode("\n", $chunk), $chunks);
+    }
+
+    /**
+     * Flattens native structured estimate JSON (`gge`, `gsfx`, `arps`) into compact
+     * single-line JSON records so large estimates stay bounded under the 65,536 anchor cap.
+     *
+     * @param  array<mixed, mixed>  $decoded
+     * @return list<string>
+     */
+    private function structuredJsonLines(array $decoded): array
+    {
+        $lines = [];
+        $header = [];
+        $recordLists = [];
+
+        foreach ($decoded as $key => $value) {
+            if ($key === 'chapters' && is_array($value)) {
+                $recordLists['chapters'] = $value;
+            } elseif ($key === 'index_catalog' && is_array($value)) {
+                $recordLists['index_catalog'] = $value;
+            } elseif (is_array($value) && array_is_list($value) && in_array($key, ['sections', 'items', 'limited_costs', 'warnings', 'work_type_groups', 'add_zatr_glavas', 'coefficients'], true)) {
+                $recordLists[$key] = $value;
+            } else {
+                $header[$key] = $value;
+            }
+        }
+
+        if ($header !== []) {
+            $lines[] = json_encode(['record_type' => 'header', 'data' => $header], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        }
+
+        foreach ($recordLists as $key => $entries) {
+            if ($key === 'chapters') {
+                $this->appendGsfxChapterLines($entries, [], $lines);
+
+                continue;
+            }
+            if ($key === 'index_catalog') {
+                foreach ($entries as $catalogType => $catalogItems) {
+                    if (! is_array($catalogItems)) {
+                        continue;
+                    }
+                    foreach ($catalogItems as $code => $entry) {
+                        $lines[] = json_encode([
+                            'record_type' => 'index',
+                            'catalog' => $catalogType,
+                            'code' => $code,
+                            'data' => $entry,
+                        ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    }
+                }
+
+                continue;
+            }
+
+            $singular = rtrim((string) $key, 's');
+            foreach ($entries as $index => $entry) {
+                $lines[] = json_encode([
+                    'record_type' => $singular,
+                    'index' => $index,
+                    'data' => $entry,
+                ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            }
+        }
+
+        if ($lines === []) {
+            foreach ($decoded as $key => $entry) {
+                $lines[] = json_encode([$key => $entry], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $chapters
+     * @param  list<string>  $path
+     * @param  list<string>  $lines
+     */
+    private function appendGsfxChapterLines(array $chapters, array $path, array &$lines): void
+    {
+        foreach ($chapters as $chapter) {
+            if (! is_array($chapter)) {
+                continue;
+            }
+            $caption = is_string($chapter['caption'] ?? null) ? $chapter['caption'] : '';
+            $chapterPath = [...$path, $caption];
+            $lines[] = json_encode([
+                'record_type' => 'chapter',
+                'path' => $chapterPath,
+                'sys_id' => $chapter['sys_id'] ?? null,
+            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+            if (is_array($chapter['positions'] ?? null)) {
+                foreach ($chapter['positions'] as $index => $position) {
+                    $lines[] = json_encode([
+                        'record_type' => 'position',
+                        'chapter' => $chapterPath,
+                        'index' => $index,
+                        'data' => $position,
+                    ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                }
+            }
+
+            if (is_array($chapter['chapters'] ?? null) && $chapter['chapters'] !== []) {
+                $this->appendGsfxChapterLines($chapter['chapters'], $chapterPath, $lines);
+            }
+        }
+    }
+
+    /** @return non-empty-list<string> */
+    private function logicalPages(string $text): array
+    {
+        if (trim($text) === '') {
+            throw new \InvalidArgumentException('Independent page anchors required.');
+        }
+        $lines = explode("\n", str_replace("\r\n", "\n", $text));
+        $chunks = array_chunk($lines, self::LOGICAL_PAGE_LINES);
+        if (count($chunks) > 4096) {
+            throw new \InvalidArgumentException('Source exceeds logical page bound.');
+        }
+
+        return array_map(static fn (array $chunk): string => implode("\n", $chunk), $chunks);
+    }
+
+    private function maxArtifactBytes(): int
+    {
+        try {
+            return PreparedArtifactPublisher::resolveArtifactMaxBytes(app(PreparePolicy::class));
+        } catch (\Throwable) {
+        }
+
+        try {
+            $settings = app(DocumentAcquisitionSettings::class);
+            if ($settings->prepare_artifact_max_bytes > 0) {
+                return $settings->prepare_artifact_max_bytes;
+            }
+        } catch (MissingSettings|QueryException) {
+        }
+
+        return self::DEFAULT_ARTIFACT_MAX_BYTES;
     }
 }

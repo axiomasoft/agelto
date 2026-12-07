@@ -21,9 +21,14 @@ final readonly class DocumentRepresentationRepository
 {
     public function __construct(private ArtifactRepository $artifacts, private DocumentVersionRepository $versions) {}
 
-    /** Caller holds full early capacity and subject/work prefix. No converter or storage I/O. */
+    /**
+     * Caller holds full early capacity and subject/work prefix. No converter or storage I/O.
+     *
+     * @param  array<string, mixed>  $meta
+     */
     public function storeLocked(DocumentHead $head, VerifiedArtifact $artifact, ContentHash $recipe, RepresentationKind $kind,
-        string $rangeKey, string $toolVersion, string $mime, RepresentationCoverage $coverage): int
+        string $rangeKey, string $toolVersion, string $mime, RepresentationCoverage $coverage,
+        array $meta = [], ?int $pageCount = null, ?int $tokenEstimate = null): int
     {
         CallerTransaction::require('Immutable representation publication');
         DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$head->documentId]);
@@ -45,10 +50,11 @@ final readonly class DocumentRepresentationRepository
             return $existing->int('id');
         }
         $this->artifacts->referenceLocked($blob);
+        $metaJson = json_encode($meta === [] ? new \stdClass : $meta, JSON_THROW_ON_ERROR);
         $row = LedgerRow::one("INSERT INTO prc_document_representations(document_version_id,kind,blob_id,preparation_recipe_hash,content_hash,range_key,tool_version,coverage_manifest,
-            coverage_manifest_schema_version,storage_path,disk,size_bytes,mime,generated_at,created_at,updated_at)
-            VALUES (?,?,?,decode(?,'hex'),decode(?,'hex'),?,?,?::jsonb,1,?,?,?,?,clock_timestamp(),clock_timestamp(),clock_timestamp()) RETURNING id",
-            [$head->versionId, $kind->value, $blob->id->value, $recipe->hex, $blob->hash->hex, $rangeKey, $toolVersion, $coverage->json(), $blob->objectKey, $blob->disk, $blob->sizeBytes, $mime]) ?? throw new \LogicException('Representation insert failed.');
+            coverage_manifest_schema_version,storage_path,disk,size_bytes,page_count,token_estimate,mime,meta,generated_at,created_at,updated_at)
+            VALUES (?,?,?,decode(?,'hex'),decode(?,'hex'),?,?,?::jsonb,1,?,?,?,?,?,?,?::jsonb,clock_timestamp(),clock_timestamp(),clock_timestamp()) RETURNING id",
+            [$head->versionId, $kind->value, $blob->id->value, $recipe->hex, $blob->hash->hex, $rangeKey, $toolVersion, $coverage->json(), $blob->objectKey, $blob->disk, $blob->sizeBytes, $pageCount, $tokenEstimate, $mime, $metaJson]) ?? throw new \LogicException('Representation insert failed.');
 
         return $row->int('id');
     }

@@ -9,4 +9,5 @@ enum CoverageUnit: string
     case Page = 'page';
     case Sheet = 'sheet';
     case Row = 'row';
+    case Section = 'section';
 }

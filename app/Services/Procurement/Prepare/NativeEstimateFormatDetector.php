@@ -28,6 +28,8 @@ final class NativeEstimateFormatDetector
             throw new RuntimeException('Cannot read native estimate.');
         }
 
+        $rawLength = strlen($prefix);
+
         $arps = '1#АРПС 1.10#';
         if (str_contains($prefix, $arps)
             || str_contains($prefix, mb_convert_encoding($arps, 'Windows-1251', 'UTF-8'))
@@ -35,16 +37,40 @@ final class NativeEstimateFormatDetector
             return 'arps_1_10';
         }
 
-        if (str_starts_with($prefix, "\xFF\xFE")) {
-            $prefix = mb_convert_encoding($prefix, 'UTF-8', 'UTF-16LE');
-        } elseif (str_starts_with($prefix, "\xFE\xFF")) {
-            $prefix = mb_convert_encoding($prefix, 'UTF-8', 'UTF-16BE');
+        if (str_starts_with($prefix, "\xFF\xFE") || str_starts_with($prefix, "<\x00?\x00")) {
+            $prefix = mb_convert_encoding(str_starts_with($prefix, "\xFF\xFE") ? substr($prefix, 2) : $prefix, 'UTF-8', 'UTF-16LE');
+        } elseif (str_starts_with($prefix, "\xFE\xFF") || str_starts_with($prefix, "\x00<\x00?")) {
+            $prefix = mb_convert_encoding(str_starts_with($prefix, "\xFE\xFF") ? substr($prefix, 2) : $prefix, 'UTF-8', 'UTF-16BE');
+        } elseif (str_starts_with($prefix, "\xEF\xBB\xBF")) {
+            $prefix = substr($prefix, 3);
         }
 
-        $withoutComments = preg_replace('/<!--.*?-->/s', '', $prefix);
-        if ($withoutComments === null
-            || preg_match('/^(?:\xEF\xBB\xBF)?\s*(?:<\?xml\b[^>]*\?>\s*)?<(Construction|Document)\b[^>]*>/is', $withoutComments, $root) !== 1) {
+        if (str_starts_with((string) $prefix, "\xEF\xBB\xBF")) {
+            $prefix = substr((string) $prefix, 3);
+        }
+
+        $candidate = $rawLength === 4096
+            ? $this->trimIncompleteTrailingUtf8((string) $prefix)
+            : (string) $prefix;
+
+        if (preg_match('/^\s*<\?xml\b[^>]*\bencoding\s*=\s*(["\'])(windows-1251|cp1251)\1/i', (string) $prefix) === 1
+            || ! mb_check_encoding($candidate, 'UTF-8')) {
+            $prefix = mb_convert_encoding((string) $prefix, 'UTF-8', 'Windows-1251');
+        } else {
+            $prefix = $candidate;
+        }
+
+        $withoutComments = preg_replace('/<!--.*?-->/s', '', (string) $prefix);
+        if ($withoutComments === null) {
             return null;
+        }
+        $withoutComments = GgeXmlParser::normalizeTagHomoglyphs($withoutComments);
+        if (preg_match('/^\s*(?:<\?xml\b[^>]*\?>\s*)?(?:(?:<\?[A-Za-z_][A-Za-z0-9_.-]*\b[^>]*\?>|<!--.*?-->)\s*)*<(Construction|ExplanatoryNote|Document)\b[^>]*>/is', $withoutComments, $root) !== 1) {
+            return null;
+        }
+
+        if ($root[1] === 'ExplanatoryNote') {
+            return 'gge_explanatory_note';
         }
 
         if ($root[1] === 'Construction'
@@ -61,5 +87,35 @@ final class NativeEstimateFormatDetector
         }
 
         return null;
+    }
+
+    private function trimIncompleteTrailingUtf8(string $bytes): string
+    {
+        $len = strlen($bytes);
+        if ($len === 0) {
+            return '';
+        }
+
+        $i = $len - 1;
+        $contBytes = 0;
+        while ($i >= 0 && $contBytes < 3 && (ord($bytes[$i]) & 0xC0) === 0x80) {
+            $i--;
+            $contBytes++;
+        }
+
+        if ($i >= 0 && (ord($bytes[$i]) & 0x80) !== 0) {
+            $lead = ord($bytes[$i]);
+            $expectedLen = match (true) {
+                ($lead & 0xE0) === 0xC0 => 2,
+                ($lead & 0xF0) === 0xE0 => 3,
+                ($lead & 0xF8) === 0xF0 => 4,
+                default => 1,
+            };
+            if ($expectedLen > 1 && ($len - $i) < $expectedLen) {
+                return substr($bytes, 0, $i);
+            }
+        }
+
+        return $bytes;
     }
 }
