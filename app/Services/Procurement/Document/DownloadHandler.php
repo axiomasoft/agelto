@@ -141,7 +141,7 @@ final readonly class DownloadHandler implements StageHandler
                 return $this->persistVerifiedDownload($head, $plan, $reservations, $response, $binary, $stream, $mime, $execution, $published);
             }
         } catch (ArtifactUnavailable|FilesystemException $failure) {
-            ProcessLog::dependencyUnavailable('storage', $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
             return $this->defer(DeferralReason::StorageUnavailable);
         } finally {
@@ -259,19 +259,30 @@ final readonly class DownloadHandler implements StageHandler
 
     private function filename(string $fallback, ?string $disposition): string
     {
+        $safeFallback = $this->sanitizeFilename($fallback) ?? 'document';
         if ($disposition === null || $disposition === '') {
-            return $fallback;
+            return $safeFallback;
         }
         $raw = preg_match('/filename\*\s*=\s*UTF-8\'\'([^;\r\n]+)/i', $disposition, $m) === 1
             ? rawurldecode(trim($m[1], " \t\"'"))
             : (preg_match('/filename\s*=\s*"([^"\r\n]+)"/i', $disposition, $m) === 1
                 || preg_match('/filename\s*=\s*([^;\s\r\n]+)/i', $disposition, $m) === 1
                 ? rawurldecode(trim($m[1], " \t\"'")) : '');
-        $candidate = basename(str_replace('\\', '/', trim($raw)));
+        $candidate = $this->sanitizeFilename($raw);
 
-        return $candidate !== '' && ! str_contains($candidate, "\0") && strlen($candidate) <= 255
-            && mb_check_encoding($candidate, 'UTF-8') && pathinfo($candidate, PATHINFO_EXTENSION) !== ''
-            ? $candidate : $fallback;
+        return $candidate !== null && pathinfo($candidate, PATHINFO_EXTENSION) !== ''
+            ? $candidate : $safeFallback;
+    }
+
+    private function sanitizeFilename(string $raw): ?string
+    {
+        $cleaned = preg_replace('/[\x00-\x1F\x7F]+/', '', trim($raw)) ?? '';
+        $candidate = basename(str_replace('\\', '/', $cleaned));
+        if ($candidate === '' || $candidate === '.' || $candidate === '..' || strlen($candidate) > 255 || ! mb_check_encoding($candidate, 'UTF-8')) {
+            return null;
+        }
+
+        return $candidate;
     }
 
     private function removeBinary(BinaryBodyArtifact $body): bool

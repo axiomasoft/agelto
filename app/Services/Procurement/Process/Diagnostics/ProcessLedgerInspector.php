@@ -151,7 +151,7 @@ final readonly class ProcessLedgerInspector
         }
 
         // На пустой тестовой БД без записей heartbeats не генерируем ложный шум.
-        if (! DB::table('prc_process_daemon_heartbeats')->exists()) {
+        if (app()->environment('testing') && ! DB::table('prc_process_daemon_heartbeats')->exists()) {
             return [];
         }
 

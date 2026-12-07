@@ -128,15 +128,18 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
         } while ($running);
     }
 
-    private function classifyFailure(CurlTransferState $state, SealedWire $wire, ?HttpResponseHead $head, int $error, int $proxyStatus): ?TransportFailure
+    private function classifyFailure(CurlTransferState $state, SealedWire $wire, ?HttpResponseHead $head, int $error, int $proxyStatus, int $verifyResult): ?TransportFailure
     {
         return $state->failure ?? match (true) {
             $state->limit => TransportFailure::ByteLimit,
             $state->readerError !== null => TransportFailure::Protocol,
             $wire->proxy !== null && ($state->status === 407 || $proxyStatus === 407 || $error === self::CurlLoginDenied) => TransportFailure::ProxyAuth,
-            in_array($error, [CURLE_SSL_CACERT, CURLE_SSL_CONNECT_ERROR, CURLE_SSL_CACERT_BADFILE, CURLE_SSL_PINNEDPUBKEYNOTMATCH], true) => TransportFailure::Tls,
+            in_array($error, [CURLE_SSL_CACERT, CURLE_SSL_CACERT_BADFILE, CURLE_SSL_PINNEDPUBKEYNOTMATCH, CURLE_SSL_CERTPROBLEM, CURLE_SSL_CIPHER, 83, 91], true)
+                || ($error === CURLE_SSL_CONNECT_ERROR && $verifyResult !== 0) => TransportFailure::Tls,
+            $error === CURLE_SSL_CONNECT_ERROR => TransportFailure::Connect,
             $error === CURLE_OPERATION_TIMEDOUT => TransportFailure::Timeout,
             $error === CURLE_PARTIAL_FILE || ($error !== 0 && $state->status > 0) => TransportFailure::Truncated,
+            $error !== 0 && $wire->proxy !== null && in_array($proxyStatus, [200, 502, 503, 504], true) => TransportFailure::Connect,
             $error !== 0 && $wire->proxy !== null => TransportFailure::ProxyConnect,
             $error !== 0 => TransportFailure::Connect,
             $head === null => TransportFailure::Protocol,
@@ -153,10 +156,11 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
             ['namelookup_time', 'connect_time', 'appconnect_time', 'starttransfer_time', 'total_time']));
         $head = $state->status >= 100 && $state->status <= 599 ? new HttpResponseHead($state->status, $state->headers) : null;
         $proxyStatus = (int) curl_getinfo($curl, CURLINFO_HTTP_CONNECTCODE);
-        $failure = $this->classifyFailure($state, $wire, $head, $error, $proxyStatus);
+        $verifyResult = (int) curl_getinfo($curl, CURLINFO_SSL_VERIFYRESULT);
+        $failure = $this->classifyFailure($state, $wire, $head, $error, $proxyStatus, $verifyResult);
         $bytes = max($state->reader?->wireBytes() ?? 0, $stats === false ? 0 : (int) $stats['size_download']);
         if ($failure !== null) {
-            if ($failure === TransportFailure::Tls || $failure === TransportFailure::Timeout) {
+            if ($failure === TransportFailure::Tls || $failure === TransportFailure::Timeout || $error === CURLE_SSL_CONNECT_ERROR) {
                 $detail = curl_error($curl);
                 $opensslCode = preg_match('/error:([0-9a-f]{8}):/i', $detail, $match) === 1 ? $match[1] : null;
                 Log::channel('network')->warning('Outbound handshake or transfer failed', [
@@ -166,7 +170,7 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
                     'openssl_error_code' => $opensslCode,
                     'peer_reset' => stripos($detail, 'connection reset') !== false,
                     'tls_syscall_error' => str_contains($detail, 'SSL_ERROR_SYSCALL'),
-                    'verify_result' => curl_getinfo($curl, CURLINFO_SSL_VERIFYRESULT),
+                    'verify_result' => $verifyResult,
                     'connect_ms' => $metrics->connectMs,
                     'tls_ms' => $metrics->tlsHandshakeMs,
                     'first_byte_ms' => $metrics->firstByteMs,
@@ -178,7 +182,9 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
         }
 
         try {
-            $reader = $state->ensureReader();
+            $allowEmptyEncoded = $state->reader === null
+                && ($wire->request->method === 'HEAD' || in_array($state->status, [204, 304], true));
+            $reader = $state->ensureReader($allowEmptyEncoded);
             $body = $reader->finish();
             if ($wire->request->responseProfile->kind === 'text' && $body instanceof RawResponseBody) {
                 $body = (new ResponseDecoder)->decode($body->bytes(), $state->headers['content-type'][0] ?? null, $wire->request->responseProfile);

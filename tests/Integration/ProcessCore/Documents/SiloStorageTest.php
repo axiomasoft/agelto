@@ -9,7 +9,7 @@ use Tests\Support\TestEnvironmentGuard;
 pest()->group('document-storage-and-references');
 
 test('изолированный Silo сохраняет, читает и удаляет объект через S3', function (): void {
-    TestEnvironmentGuard::assertBootstrapTestDatabase(app());
+    TestEnvironmentGuard::assertActiveTestDatabase(app());
     $config = config('filesystems.disks.s3');
     if (getenv('PROCESS_CORE_TEST') !== '1' || ! is_array($config)
         || ($config['endpoint'] ?? null) !== 'http://object-storage:9000'

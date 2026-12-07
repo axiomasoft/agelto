@@ -8,7 +8,12 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteRow, SqliteSynchronous};
 use sqlx::{Connection, Row, SqliteConnection};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
-use std::{io::Read, path::PathBuf, time::Duration};
+use std::{
+    io::Read,
+    path::PathBuf,
+    process::Stdio,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 #[derive(Parser)]
@@ -140,6 +145,13 @@ CREATE TABLE IF NOT EXISTS desktop_result_files (
     work TEXT PRIMARY KEY,
     revision INTEGER NOT NULL,
     FOREIGN KEY(work, revision) REFERENCES desktop_events(work, revision)
+);
+CREATE TABLE IF NOT EXISTS desktop_capture_provenance (
+    work TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    route_id TEXT,
+    applied_generation TEXT,
+    PRIMARY KEY(work, revision)
 );
 CREATE TABLE IF NOT EXISTS desktop_profile_proxies (
     profile TEXT PRIMARY KEY,
@@ -319,6 +331,7 @@ async fn main() -> Result<()> {
     let options = SqliteConnectOptions::new()
         .filename(&path)
         .create_if_missing(registering)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
         .busy_timeout(Duration::from_secs(10))
         .synchronous(SqliteSynchronous::Full);
     let mut db = SqliteConnection::connect_with(&options).await?;
@@ -364,17 +377,67 @@ async fn main() -> Result<()> {
             browser::enqueue(&mut db, work, &procedure, &number, profile.as_deref()).await?
         }
         Command::ImportCard { work, file } => {
-            let parsed = std::process::Command::new("php")
+            const MAX_STDOUT: u64 = 8 * 1024 * 1024;
+            const MAX_STDERR: u64 = 64 * 1024;
+            const TIMEOUT: Duration = Duration::from_secs(15);
+
+            let mut child = std::process::Command::new("php")
                 .arg(resolve_asset("import-card.php"))
                 .arg(file)
-                .output()
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
                 .context("launch offline HTML parser")?;
+
+            let mut stdout_pipe = child.stdout.take().context("capture parser stdout")?;
+            let mut stderr_pipe = child.stderr.take().context("capture parser stderr")?;
+
+            let stdout_handle = std::thread::spawn(move || -> std::io::Result<(Vec<u8>, bool)> {
+                let mut buf = Vec::new();
+                let mut truncated = false;
+                (&mut stdout_pipe).take(MAX_STDOUT + 1).read_to_end(&mut buf)?;
+                if buf.len() as u64 > MAX_STDOUT {
+                    truncated = true;
+                    buf.truncate(MAX_STDOUT as usize);
+                }
+                Ok((buf, truncated))
+            });
+            let stderr_handle = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+                let mut buf = Vec::new();
+                (&mut stderr_pipe).take(MAX_STDERR).read_to_end(&mut buf)?;
+                Ok(buf)
+            });
+
+            let deadline = Instant::now() + TIMEOUT;
+            let status = loop {
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    let _ = stderr_handle.join();
+                    bail!("offline HTML parser timed out after {}s", TIMEOUT.as_secs());
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            };
+
+            let (stdout, stdout_exceeded) = stdout_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("parser stdout reader panicked"))??;
+            let stderr = stderr_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("parser stderr reader panicked"))??;
+
+            ensure!(!stdout_exceeded, "offline HTML parser output exceeded 8 MiB");
             ensure!(
-                parsed.status.success(),
+                status.success(),
                 "{}",
-                String::from_utf8_lossy(&parsed.stderr).trim()
+                String::from_utf8_lossy(&stderr).trim()
             );
-            let card: Value = serde_json::from_slice(&parsed.stdout)?;
+            let card: Value = serde_json::from_slice(&stdout)?;
             browser::request(
                 &mut db,
                 json!({"method":"import","work":work.to_string(),"card":card}),
@@ -465,12 +528,33 @@ async fn main() -> Result<()> {
             Value::Array(work)
         }
         Command::Next => {
-            sqlx::query("SELECT * FROM desktop_events WHERE delivered=0 ORDER BY seq LIMIT 1")
+            let next_row = sqlx::query("SELECT * FROM desktop_events WHERE delivered=0 ORDER BY seq LIMIT 1")
                 .fetch_optional(&mut db)
-                .await?
-                .map(event)
-                .transpose()?
-                .unwrap_or(Value::Null)
+                .await?;
+            match next_row {
+                Some(row) => {
+                    let mut val = event(row)?;
+                    if let (Some(w), Some(rev)) = (val["work"].as_str(), val["revision"].as_i64())
+                        && let Ok(Some(prov)) = sqlx::query(
+                            "SELECT route_id, applied_generation FROM desktop_capture_provenance WHERE work=? AND revision=?",
+                        )
+                        .bind(w)
+                        .bind(rev)
+                        .fetch_optional(&mut db)
+                        .await
+                        && let Some(obj) = val.as_object_mut()
+                    {
+                        if let Ok(Some(rid)) = prov.try_get::<Option<String>, _>("route_id") {
+                            obj.insert("capture_route_id".to_string(), json!(rid));
+                        }
+                        if let Ok(Some(gen_val)) = prov.try_get::<Option<String>, _>("applied_generation") {
+                            obj.insert("capture_applied_generation".to_string(), json!(gen_val));
+                        }
+                    }
+                    val
+                }
+                None => Value::Null,
+            }
         }
         Command::Ack { work, revision } => {
             let changed = sqlx::query("UPDATE desktop_events SET delivered=1 WHERE work=? AND revision=? AND (delivered=1 OR seq=(SELECT min(seq) FROM desktop_events WHERE delivered=0))")

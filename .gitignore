@@ -130,4 +130,4 @@ project_context.txt
 .grok/config.toml
 
 # Локальные материалы аудитов и артефакты прогонов
-/audits/local/
+/audits/

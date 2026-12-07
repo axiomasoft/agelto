@@ -45,7 +45,7 @@ final class CurlTransferState
     {
         $this->lastActivity = Monotonic::nanoseconds();
         try {
-            $this->reader ??= new ResponseReader($this->responseProfile, $this->scope, $this->headers['content-encoding'][0] ?? '');
+            $this->reader ??= new ResponseReader($this->responseProfile, $this->scope, $this->normalizedEncoding());
             $this->reader->write($chunk);
             if ($this->reader->wireBytes() > $this->maxResponseBytes) {
                 throw new \LengthException('Physical response byte limit exceeded.');
@@ -93,8 +93,17 @@ final class CurlTransferState
         return 0;
     }
 
-    public function ensureReader(): ResponseReader
+    public function ensureReader(bool $allowEmptyEncoded = false): ResponseReader
     {
-        return $this->reader ??= new ResponseReader($this->responseProfile, $this->scope, $this->headers['content-encoding'][0] ?? '');
+        $encoding = $allowEmptyEncoded ? '' : $this->normalizedEncoding();
+
+        return $this->reader ??= new ResponseReader($this->responseProfile, $this->scope, $encoding);
+    }
+
+    private function normalizedEncoding(): string
+    {
+        $encoding = strtolower(trim($this->headers['content-encoding'][0] ?? ''));
+
+        return $encoding === 'x-gzip' ? 'gzip' : $encoding;
     }
 }

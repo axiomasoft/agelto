@@ -84,7 +84,7 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
                 deadlineAt: $deadlineAt,
             );
 
-            if ($version->extension === 'xlsx') {
+            if (in_array($version->extension, ['xlsx', 'ods'], true)) {
                 try {
                     $this->xlsxResourceGuard->assertSafeXmlEntries($localInput);
                 } catch (RuntimeException $exception) {
@@ -277,6 +277,7 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
         }
 
         $result = Process::path(base_path())
+            ->env($this->scrubbedSubprocessEnv())
             ->timeout(min($timeout, $remaining))
             ->quietly()
             ->run([PHP_BINARY, '-d', "memory_limit={$memoryLimit}", 'artisan', 'procurement:convert-xlsx-to-pdf', $input, $output, "--max-rows={$maxRows}"]);
@@ -284,6 +285,25 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
         if ($result->failed() || ! file_exists($output)) {
             throw new RuntimeException('Конвертация Excel→PDF провалилась.');
         }
+    }
+
+    /** @return array<string, false> */
+    private function scrubbedSubprocessEnv(): array
+    {
+        return [
+            'GEMINI_API_KEY' => false,
+            'OPENAI_API_KEY' => false,
+            'OPENAI_COMPATIBLE_API_KEY' => false,
+            'AGENTHUB_CLIENT_TOKEN' => false,
+            'AWS_SECRET_ACCESS_KEY' => false,
+            'AWS_SECRET_ACCESS_KEY_FILE' => false,
+            'AWS_ACCESS_KEY_ID' => false,
+            'SENTRY_LARAVEL_DSN' => false,
+            'DB_PASSWORD' => false,
+            'DB_PASSWORD_FILE' => false,
+            'REDIS_PASSWORD' => false,
+            'REDIS_PASSWORD_FILE' => false,
+        ];
     }
 
     private function floatConfig(string $key, float|int $default): float

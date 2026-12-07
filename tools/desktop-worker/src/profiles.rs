@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ORIGIN: &str = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
 const HOST: &str = "ru.agelto.desktop";
@@ -190,6 +190,27 @@ fn parse_gen_tuple(gen_str: Option<&str>) -> Option<(i64, i64, i64, i64)> {
     Some((b, r, e, c))
 }
 
+fn is_blocked_generation(gen_str: &str) -> bool {
+    gen_str.rsplit(':').next().is_some_and(|suffix| {
+        matches!(
+            suffix,
+            "disabled"
+                | "removed_from_profile"
+                | "endpoint_retired"
+                | "unbound"
+                | "route_missing"
+                | "direct_forbidden"
+                | "unsupported_protocol"
+                | "unhealthy"
+                | "secret_unavailable"
+                | "secret_missing"
+                | "binding_deleted"
+                | "workstation_unauthorized"
+                | "sync_agent_unavailable"
+        )
+    })
+}
+
 fn validate_no_secrets(payload: &Value) -> Result<()> {
     ensure!(
         payload.get("username").is_none()
@@ -309,13 +330,22 @@ pub async fn set_proxy_desired_sync(db: &mut SqliteConnection, payload: Value) -
 
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     if revoke_all {
-        let rows = sqlx::query("SELECT profile, desired_generation FROM desktop_profile_proxies")
-            .fetch_all(&mut *tx)
-            .await?;
+        let rows = sqlx::query(
+            "SELECT profile, desired_generation, mode, force_revoke, apply_error FROM desktop_profile_proxies",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
         let mut revoked = Vec::new();
         for row in rows {
             let prof: String = row.try_get("profile")?;
             let prev_gen: Option<String> = row.try_get("desired_generation")?;
+            let mode: String = row.try_get("mode")?;
+            let force_revoke: i64 = row.try_get("force_revoke")?;
+            let apply_error: Option<String> = row.try_get("apply_error")?;
+            if mode == "blocked" && force_revoke == 1 && apply_error.as_deref() == Some(block_reason) {
+                revoked.push(prof);
+                continue;
+            }
             let next_rev = parse_gen_tuple(prev_gen.as_deref())
                 .map(|(b, _, _, _)| b + 1)
                 .unwrap_or(1);
@@ -774,10 +804,27 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                     } else {
                         match fetch_live_proxy_from_agent(path, name) {
                             Ok(Some(mut live)) => {
-                                if needs_ram_rehydrate && let Some(obj) = live.as_object_mut() {
-                                    obj.insert("force_reapply".to_string(), json!(true));
+                                let live_gen_matches = desired_gen.is_some()
+                                    && live["generation"].as_str() == desired_gen.as_deref();
+                                if live_gen_matches {
+                                    if needs_ram_rehydrate && let Some(obj) = live.as_object_mut() {
+                                        obj.insert("force_reapply".to_string(), json!(true));
+                                    }
+                                    desired_proxy = live;
+                                } else if mode_str == "blocked" {
+                                    desired_proxy = json!({
+                                        "generation": desired_gen,
+                                        "mode": "blocked",
+                                        "block_reason": error_str.clone().unwrap_or_else(|| "route_blocked".to_string()),
+                                        "force_revoke": true
+                                    });
+                                } else {
+                                    error_str = Some(format!(
+                                        "sync-agent вернул устаревшую ревизию прокси для профиля '{name}' (ожидается {:?}, получено {:?})",
+                                        desired_gen.as_deref(),
+                                        live["generation"].as_str()
+                                    ));
                                 }
-                                desired_proxy = live;
                             }
                             Ok(None) => {
                                 if mode_str == "blocked" {
@@ -802,6 +849,14 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                                         "force_revoke": true
                                     });
                                 } else {
+                                    if applied_gen != desired_gen || needs_ram_rehydrate {
+                                        desired_proxy = json!({
+                                            "generation": desired_gen,
+                                            "mode": "blocked",
+                                            "block_reason": "sync_agent_unavailable",
+                                            "force_revoke": true
+                                        });
+                                    }
                                     error_str = Some(sock_err);
                                 }
                             }
@@ -855,22 +910,44 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                 "invalid proxy_ack status {status_str:?} for profile '{name}'"
             );
             let incoming_gen = msg["generation"].as_str();
-            let err_str = msg["error"].as_str();
+            let err_str: Option<String> = msg["error"].as_str().map(|s| {
+                if s.chars().count() > 255 {
+                    s.chars().take(255).collect()
+                } else {
+                    s.to_string()
+                }
+            });
             let current = sqlx::query(
-                "SELECT applied_generation, apply_status FROM desktop_profile_proxies WHERE profile=?",
+                "SELECT desired_generation, applied_generation, apply_status FROM desktop_profile_proxies WHERE profile=?",
             )
             .bind(name)
             .fetch_optional(&mut *db)
             .await?;
 
             if let Some(row) = current {
+                let desired_gen: Option<String> = row.try_get("desired_generation")?;
                 let prev_gen: Option<String> = row.try_get("applied_generation")?;
-                if let (Some(inc), Some(prev)) = (
-                    parse_gen_tuple(incoming_gen),
-                    parse_gen_tuple(prev_gen.as_deref()),
-                ) && inc < prev
-                {
-                    return Ok(json!({"stale": true, "applied_generation": prev_gen}));
+                let matches_blocked_desired = incoming_gen.is_some()
+                    && desired_gen.as_deref().is_some_and(is_blocked_generation)
+                    && incoming_gen == desired_gen.as_deref();
+                if !matches_blocked_desired {
+                    if let Some(dg) = desired_gen.as_deref()
+                        && is_blocked_generation(dg)
+                        && status_str == "applied"
+                    {
+                        return Ok(json!({
+                            "stale": true,
+                            "applied_generation": prev_gen,
+                            "status": row.try_get::<String, _>("apply_status")?,
+                        }));
+                    }
+                    if let (Some(inc), Some(prev)) = (
+                        parse_gen_tuple(incoming_gen),
+                        parse_gen_tuple(prev_gen.as_deref()),
+                    ) && inc < prev
+                    {
+                        return Ok(json!({"stale": true, "applied_generation": prev_gen}));
+                    }
                 }
             }
 
@@ -885,7 +962,7 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
             )
             .bind(incoming_gen)
             .bind(status_str)
-            .bind(err_str)
+            .bind(err_str.as_deref())
             .bind(status_str)
             .bind(name)
             .execute(&mut *db)
@@ -906,6 +983,12 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                 desc["job"]["url"] == msg["url"],
                 "unexpected card address for work {id} on profile '{name}'"
             );
+            let snapshot_provenance = sqlx::query(
+                "SELECT route_id, applied_generation FROM desktop_profile_proxies WHERE profile=?",
+            )
+            .bind(name)
+            .fetch_optional(&mut *db)
+            .await?;
             if msg["method"] == "problem" {
                 ensure!(
                     matches!(
@@ -915,7 +998,20 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                     "work {id} is no longer active (current state: {:?})",
                     desc["kind"].as_str()
                 );
-                return browser::request(db,json!({"work":id,"method":"source_error","revision":desc["revision"],"reason":msg["reason"]}),&dir).await;
+                let out = browser::request(db,json!({"work":id,"method":"source_error","revision":desc["revision"],"reason":msg["reason"]}),&dir).await?;
+                if let (Some(pr), Some(rev)) = (snapshot_provenance, out["revision"].as_i64()) {
+                    let _ = sqlx::query(
+                        "INSERT INTO desktop_capture_provenance(work, revision, route_id, applied_generation)
+                         VALUES(?,?,?,?) ON CONFLICT(work, revision) DO NOTHING",
+                    )
+                    .bind(id)
+                    .bind(rev)
+                    .bind(pr.try_get::<Option<String>, _>("route_id").ok().flatten())
+                    .bind(pr.try_get::<Option<String>, _>("applied_generation").ok().flatten())
+                    .execute(&mut *db)
+                    .await;
+                }
+                return Ok(out);
             }
             ensure!(
                 desc["kind"] == "finished"
@@ -923,12 +1019,25 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                         .is_null(),
                 "ЕИС на техническом обслуживании"
             );
-            browser::request(
+            let out = browser::request(
                 db,
                 json!({"work":id,"method":"complete","card":msg["card"]}),
                 &dir,
             )
-            .await
+            .await?;
+            if let (Some(pr), Some(rev)) = (snapshot_provenance, out["revision"].as_i64()) {
+                let _ = sqlx::query(
+                    "INSERT INTO desktop_capture_provenance(work, revision, route_id, applied_generation)
+                     VALUES(?,?,?,?) ON CONFLICT(work, revision) DO NOTHING",
+                )
+                .bind(id)
+                .bind(rev)
+                .bind(pr.try_get::<Option<String>, _>("route_id").ok().flatten())
+                .bind(pr.try_get::<Option<String>, _>("applied_generation").ok().flatten())
+                .execute(&mut *db)
+                .await;
+            }
+            Ok(out)
         }
         other => bail!("unknown bridge operation {other:?} on profile '{name}'"),
     }
@@ -951,19 +1060,37 @@ pub async fn serve(db: &mut SqliteConnection, path: &Path, name: &str, origin: &
         .await?;
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
+    let mut last_seen_update: Option<Instant> = Some(Instant::now());
     let result: Result<()> = async {
         while let Some(msg) = read_message(&mut input)? {
-            let alive = sqlx::query(
-                "UPDATE desktop_profiles SET seen=unixepoch() WHERE name=? AND session=?",
-            )
-            .bind(name)
-            .bind(&session)
-            .execute(&mut *db)
-            .await?;
-            ensure!(
-                alive.rows_affected() == 1,
-                "native-host connection for profile '{name}' was replaced by a newer browser session"
-            );
+            let should_bump_seen = last_seen_update
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(10));
+            if should_bump_seen {
+                let alive = sqlx::query(
+                    "UPDATE desktop_profiles SET seen=unixepoch() WHERE name=? AND session=?",
+                )
+                .bind(name)
+                .bind(&session)
+                .execute(&mut *db)
+                .await?;
+                ensure!(
+                    alive.rows_affected() == 1,
+                    "native-host connection for profile '{name}' was replaced by a newer browser session"
+                );
+                last_seen_update = Some(Instant::now());
+            } else {
+                let owns_session: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM desktop_profiles WHERE name=? AND session=?)",
+                )
+                .bind(name)
+                .bind(&session)
+                .fetch_one(&mut *db)
+                .await?;
+                ensure!(
+                    owns_session,
+                    "native-host connection for profile '{name}' was replaced by a newer browser session"
+                );
+            }
             let reply = match handle(db, path, name, &msg).await {
                 Ok(data) => json!({"id":msg["id"],"data":data}),
                 Err(error) => json!({"id":msg["id"],"error":error.to_string()}),

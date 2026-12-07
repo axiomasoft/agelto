@@ -18,6 +18,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\ProviderSendDenial;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\JointProviderSendRejected;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
@@ -258,7 +259,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                         app(ReservationService::class)->cancel(TenantKey::system(), $prepared->input->operation->operationId, $prepared->permit->permitId);
                     }
                 } catch (\Throwable $cleanupFailure) {
-                    ProcessLog::dependencyUnavailable('database', $cleanupFailure);
+                    ProcessLog::dependencyUnavailable(Dependency::Database, $cleanupFailure);
                 }
             }
         }

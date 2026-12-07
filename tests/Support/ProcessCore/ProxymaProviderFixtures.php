@@ -44,6 +44,7 @@ use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Http\DnsResolver;
 use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
+use Tests\Support\TestEnvironmentGuard;
 
 /** Только isolated fixture: реальные package schema, ledger, cURL и отдельные worker sessions. */
 final class ProxymaProviderFixtures
@@ -174,8 +175,10 @@ final class ProxymaProviderFixtures
 
     private static function guard(): void
     {
+        TestEnvironmentGuard::assertActiveTestDatabase(app());
+        $expectedDb = config('database.connections.pgsql.database');
         if (! app()->environment('testing') || getenv('PROCESS_CORE_TEST') !== '1'
-            || DB::selectOne('SELECT current_database() AS db')->db !== 'agelto_test') {
+            || DB::selectOne('SELECT current_database() AS db')->db !== $expectedDb) {
             throw new \RuntimeException('Package provider fixtures require the isolated agelto_test rig.');
         }
     }

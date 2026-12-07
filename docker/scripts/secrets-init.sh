@@ -88,7 +88,11 @@ generate() {
 if [ -n "$rotate" ]; then
     [ -n "${declared_names[$rotate]:-}" ] || { echo "unknown secret name" >&2; exit 2; }
     [ "$rotate" != "redis_acl" ] || { echo "redis_acl is derived" >&2; exit 2; }
-    value="$(random_value)"
+    if [ "$rotate" = "app_key" ]; then
+        value="base64:$(openssl rand -base64 32 | tr -d '\n')"
+    else
+        value="$(random_value)"
+    fi
     target="$secrets_dir/$rotate.next"
     [ ! -e "$target" ] || { echo "staged secret already exists" >&2; exit 1; }
     write_new "$rotate.next" "$value" "$target"

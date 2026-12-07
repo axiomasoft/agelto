@@ -62,9 +62,15 @@ final class UniversalCsvReader implements TabularReader
 
             $allRows = [];
             $records = 0;
+            $rawLines = 0;
+            $maxRawLines = max(50_000, $maxRecords * 20);
 
             foreach ($this->records($stream, $dialect->delimiter, $dialect->enclosure, $deadlineAt, $maxFieldBytes, $tick) as $cells) {
                 self::assertTime($deadlineAt);
+                $rawLines++;
+                if ($rawLines > $maxRawLines) {
+                    throw new SourceResponseLimitExceeded('CSV raw line count exceeds the configured limit.');
+                }
 
                 if (count($cells) > 256) {
                     throw new SourceResponseLimitExceeded('CSV column count exceeds the resource limit.');

@@ -10,12 +10,48 @@ let applyingProxy = false;
 let proxyApplyChain = Promise.resolve();
 let heartbeatInFlight = null;
 let syncTimer = null;
+let reconnectTimer = null;
+let reconnectDelayMs = 500;
 const authAttempts = new Map();
 
 // Tracks works already opened in a managed tab inside the operator's real browser
 // so we never spam duplicate tabs or touch operator-owned tabs.
-const managedTabs = new Map(); // workId -> { tabId, openedAt }
+const managedTabs = new Map(); // workId -> { tabId, openedAt, ownedByExtension }
 const operatorClosedWorks = new Set(); // workId closed explicitly by operator
+
+function trackManagedTab(workId, entry) {
+    if (!managedTabs.has(workId) && managedTabs.size >= 200) {
+        const oldest = managedTabs.keys().next().value;
+        if (oldest !== undefined) managedTabs.delete(oldest);
+    }
+    managedTabs.set(workId, entry);
+}
+
+function trackOperatorClosedWork(workId) {
+    if (!operatorClosedWorks.has(workId) && operatorClosedWorks.size >= 200) {
+        const oldest = operatorClosedWorks.keys().next().value;
+        if (oldest !== undefined) operatorClosedWorks.delete(oldest);
+    }
+    operatorClosedWorks.add(workId);
+}
+
+function failAllPending(error) {
+    const callbacks = [...pending.values()];
+    pending.clear();
+    for (const done of callbacks) {
+        done({ error });
+    }
+}
+
+function scheduleReconnect() {
+    if (reconnectTimer) return;
+    const delay = reconnectDelayMs;
+    reconnectDelayMs = Math.min(5000, reconnectDelayMs * 2);
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        heartbeat().catch(() => {});
+    }, delay);
+}
 
 function normalizeHost(host) {
     return typeof host === 'string' ? host.toLowerCase().replace(/^\[|\]$/g, '') : '';
@@ -41,11 +77,15 @@ function connect() {
     if (port) return port;
     const channel = chrome.runtime.connectNative('ru.agelto.desktop');
     port = channel;
-    channel.onMessage.addListener(reply => pending.get(reply.id)?.(reply));
+    channel.onMessage.addListener(reply => {
+        reconnectDelayMs = 500;
+        pending.get(reply.id)?.(reply);
+    });
     channel.onDisconnect.addListener(() => {
         const error = chrome.runtime.lastError?.message || 'Соединение с Agelto закрыто';
         port = undefined;
-        for (const done of pending.values()) done({error});
+        failAllPending(error);
+        scheduleReconnect();
     });
     return channel;
 }
@@ -59,11 +99,13 @@ function request(message) {
             resolve(reply);
         };
         const timer = setTimeout(() => {
-            if (port) {
-                try { port.disconnect(); } catch {}
-                port = undefined;
+            const stalePort = port;
+            port = undefined;
+            if (stalePort) {
+                try { stalePort.disconnect(); } catch {}
             }
             finish({error:'Agelto не ответил за 15 секунд'});
+            failAllPending('Соединение с Agelto переподключается после таймаута');
         }, 15000);
         pending.set(id, finish);
         try {
@@ -212,57 +254,67 @@ if (chrome.proxy?.settings?.onChange) {
 if (chrome.webRequest?.onAuthRequired) {
     chrome.webRequest.onAuthRequired.addListener(
         (details, callback) => {
+            const handleAuth = () => {
+                if (!activeProxy) {
+                    callback({cancel: true});
+                    return;
+                }
+                if (!activeProxy.username || !activeProxy.password) {
+                    request({
+                        method: 'proxy_ack',
+                        generation: activeProxy.generation,
+                        status: 'proxy_auth_failed',
+                        error: 'HTTP 407: прокси требует авторизацию, но учётные данные не настроены'
+                    }).catch(() => {});
+                    callback({cancel: true});
+                    return;
+                }
+                const sameHost = normalizeHost(details.challenger?.host) === normalizeHost(activeProxy.host);
+                const samePort = details.challenger?.port === activeProxy.port;
+                if (!sameHost || !samePort) {
+                    callback({cancel: true});
+                    return;
+                }
+                const key = details.requestId + ':' + activeProxy.generation;
+                const count = authAttempts.get(key) || 0;
+                if (count >= 1) {
+                    authAttempts.delete(key);
+                    request({
+                        method: 'proxy_ack',
+                        generation: activeProxy.generation,
+                        status: 'proxy_auth_failed',
+                        error: 'HTTP 407 proxy authentication rejected'
+                    }).catch(() => {});
+                    callback({cancel: true});
+                    return;
+                }
+                authAttempts.set(key, count + 1);
+                if (authAttempts.size > 200) {
+                    const oldestKey = authAttempts.keys().next().value;
+                    if (oldestKey !== undefined) authAttempts.delete(oldestKey);
+                }
+                callback({
+                    authCredentials: {
+                        username: activeProxy.username,
+                        password: activeProxy.password
+                    }
+                });
+            };
+
             // Do not cancel non-proxy (origin) HTTP auth challenges.
             if (!details.isProxy) {
                 callback({});
                 return;
             }
             if (!activeProxy) {
-                // Service worker may have just restarted and lost RAM credentials; trigger immediate re-hydration.
-                heartbeat().catch(() => {});
-                callback({cancel: true});
+                // Service worker may have just restarted and lost RAM credentials; await bounded re-hydration once.
+                Promise.race([
+                    heartbeat().catch(() => {}),
+                    new Promise(resolve => setTimeout(resolve, 3000)),
+                ]).then(handleAuth, () => callback({cancel: true}));
                 return;
             }
-            if (!activeProxy.username || !activeProxy.password) {
-                request({
-                    method: 'proxy_ack',
-                    generation: activeProxy.generation,
-                    status: 'proxy_auth_failed',
-                    error: 'HTTP 407: прокси требует авторизацию, но учётные данные не настроены'
-                }).catch(() => {});
-                callback({cancel: true});
-                return;
-            }
-            const sameHost = normalizeHost(details.challenger?.host) === normalizeHost(activeProxy.host);
-            const samePort = details.challenger?.port === activeProxy.port;
-            if (!sameHost || !samePort) {
-                callback({cancel: true});
-                return;
-            }
-            const key = details.requestId + ':' + activeProxy.generation;
-            const count = authAttempts.get(key) || 0;
-            if (count >= 1) {
-                authAttempts.delete(key);
-                request({
-                    method: 'proxy_ack',
-                    generation: activeProxy.generation,
-                    status: 'proxy_auth_failed',
-                    error: 'HTTP 407 proxy authentication rejected'
-                }).catch(() => {});
-                callback({cancel: true});
-                return;
-            }
-            authAttempts.set(key, count + 1);
-            if (authAttempts.size > 200) {
-                const oldestKey = authAttempts.keys().next().value;
-                if (oldestKey !== undefined) authAttempts.delete(oldestKey);
-            }
-            callback({
-                authCredentials: {
-                    username: activeProxy.username,
-                    password: activeProxy.password
-                }
-            });
+            handleAuth();
         },
         {urls: ['<all_urls>']},
         ['asyncBlocking']
@@ -289,7 +341,9 @@ async function tryProcessManagedTab(work, entry) {
             }
             managedTabs.delete(work.id);
             operatorClosedWorks.delete(work.id);
-            await chrome.tabs.remove(tabId).catch(() => {});
+            if (entry.ownedByExtension) {
+                await chrome.tabs.remove(tabId).catch(() => {});
+            }
             return true;
         }
         if (!onExpectedUrl) return false;
@@ -305,7 +359,9 @@ async function tryProcessManagedTab(work, entry) {
             }
             managedTabs.delete(work.id);
             operatorClosedWorks.delete(work.id);
-            await chrome.tabs.remove(tabId).catch(() => {});
+            if (entry.ownedByExtension) {
+                await chrome.tabs.remove(tabId).catch(() => {});
+            }
             return true;
         }
         // If neither valid card nor terminal problem (e.g. manual verification needed),
@@ -329,19 +385,19 @@ async function ensureWorkTab(work) {
             return await tryProcessManagedTab(work, entry);
         }
         managedTabs.delete(work.id);
-        operatorClosedWorks.add(work.id);
+        trackOperatorClosedWork(work.id);
         return false; // Operator closed the tab; do not spam-reopen automatically.
     }
     // Check if operator already has this card URL open in a tab.
     const matching = await chrome.tabs.query({ url: work.url }).catch(() => []);
     if (matching.length > 0) {
-        const entry = { tabId: matching[0].id, openedAt: Date.now() };
-        managedTabs.set(work.id, entry);
+        const entry = { tabId: matching[0].id, openedAt: Date.now(), ownedByExtension: false };
+        trackManagedTab(work.id, entry);
         return await tryProcessManagedTab(work, entry);
     }
     const created = await chrome.tabs.create({ url: work.url, active: false }).catch(() => null);
     if (created?.id) {
-        managedTabs.set(work.id, { tabId: created.id, openedAt: Date.now() });
+        trackManagedTab(work.id, { tabId: created.id, openedAt: Date.now(), ownedByExtension: true });
     }
     return false;
 }
@@ -349,9 +405,10 @@ async function ensureWorkTab(work) {
 function heartbeat() {
     if (heartbeatInFlight) return heartbeatInFlight;
     heartbeatInFlight = (async () => {
-        const reply = await request(statusRequestPayload());
+        let reply = await request(statusRequestPayload());
         if (!reply.error && reply.data?.desiredProxy) {
             await applyDesiredProxy(reply.data.desiredProxy);
+            reply = await request(statusRequestPayload());
         }
         const proxyOk = !reply.data?.proxy?.status
             || ['applied', 'unmanaged', 'pending_drain'].includes(reply.data.proxy.status);
@@ -392,6 +449,10 @@ ensureAlarm();
 if (!port) heartbeat();
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.url !== chrome.runtime.getURL('popup.html')) return false;
+    if (!message || typeof message !== 'object' || !['status', 'capture', 'problem'].includes(message.method)) {
+        respond({ error: 'Недопустимая команда расширения.' });
+        return false;
+    }
     const outboundMessage = message.method === 'status' ? statusRequestPayload() : message;
     request(outboundMessage).then(async reply => {
         if (!reply.error && message.method === 'status' && reply.data?.desiredProxy) {

@@ -97,8 +97,18 @@ final readonly class TextGridRenderer
         $outputPath = PipelineTemporaryFile::create(prefix: 'text_grid_', extension: 'json');
 
         try {
+            $env = [];
+            foreach (array_keys(getenv() + $_ENV + $_SERVER) as $key) {
+                if (is_string($key) && $key !== '') {
+                    $env[$key] = false;
+                }
+            }
+            $env['PATH'] = getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin';
+            $env['TMPDIR'] = sys_get_temp_dir();
+
             $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\TextGridRenderer::runSubprocess($argv[2], $argv[3], (int) $argv[4], (int) $argv[5], $argv[6]));';
             $result = Process::path(base_path())
+                ->env($env)
                 ->timeout(min($timeout, $remaining))
                 ->quietly()
                 ->run([

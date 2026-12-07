@@ -31,10 +31,10 @@ final class AcquisitionAssessment
 
     public function observe(ListingFetchResult|DetailFetchResult $result): void
     {
-        if ($result instanceof FetchItemRejected && $result->assessment->failureScope !== FailureScope::Item) {
+        if ($result instanceof FetchItemRejected && $result->assessment->failureScope === FailureScope::Adapter) {
             $this->rejected = $result->assessment;
         } elseif ($result instanceof ListingFetched && ! $result->page->assessment->usable()
-            && $result->page->assessment->failureScope !== FailureScope::Item) {
+            && $result->page->assessment->failureScope === FailureScope::Adapter) {
             $this->rejected = $result->page->assessment;
         }
     }

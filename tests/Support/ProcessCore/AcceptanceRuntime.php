@@ -43,7 +43,7 @@ final readonly class AcceptanceRuntime implements StageHandler
 
     public static function boot(string $path): void
     {
-        TestEnvironmentGuard::assertBootstrapTestDatabase(app());
+        TestEnvironmentGuard::assertActiveTestDatabase(app());
         $root = realpath(dirname($path));
         if (getenv('PROCESS_CORE_TEST') !== '1' || ! app()->environment('testing')
             || $root === false || ! str_starts_with($root, '/var/www/html/storage/app/testing/')

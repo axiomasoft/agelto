@@ -281,9 +281,22 @@ final readonly class BlobStore
         $remote = ! $disk->getAdapter() instanceof LocalFilesystemAdapter
             && config("filesystems.disks.{$blob->disk}.driver") === 's3';
         $claim = null;
+        $spooled = null;
         try {
             $execution?->tick();
-            $options = $remote ? $this->remoteWriteOptions($blob->disk, $artifact->reservation, $source, $artifact->sizeBytes) : [];
+            $uploadStream = $source;
+            if ($remote) {
+                $spooled = tmpfile();
+                if (! is_resource($spooled)) {
+                    throw new ArtifactUnavailable('Unable to open local spool for S3 repair.');
+                }
+                $copied = stream_copy_to_stream($source, $spooled, $artifact->sizeBytes + 1);
+                if ($copied !== $artifact->sizeBytes || ! rewind($spooled)) {
+                    throw new ArtifactUnavailable('Repair source size mismatch while spooling for S3.');
+                }
+                $uploadStream = $spooled;
+            }
+            $options = $remote ? $this->remoteWriteOptions($blob->disk, $artifact->reservation, $uploadStream, $artifact->sizeBytes) : [];
             // Re-read and pin under the capacity authority before touching the older immutable key.
             // A completed GC means the caller will acquire its own fresh staging object instead.
             if ($remote) {
@@ -295,11 +308,14 @@ final readonly class BlobStore
                 return;
             }
             $this->workspace->recordRepairWriter($blob);
-            $confirmed = $remote ? $disk->put($key, $source, $options) : $disk->put($key, $source);
+            $confirmed = $remote ? $disk->put($key, $uploadStream, $options) : $disk->put($key, $uploadStream);
             if (! $confirmed || ! $this->matches($disk, $key, $artifact, $execution)) {
                 throw new ArtifactUnavailable('Immutable duplicate repair unconfirmed.');
             }
         } finally {
+            if (is_resource($spooled)) {
+                fclose($spooled);
+            }
             fclose($source);
             if ($confirmed) {
                 $this->workspace->clearRepairWriter($blob);

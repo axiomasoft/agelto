@@ -199,12 +199,16 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         if (! $outcome instanceof TransportSucceeded) {
             throw new \LogicException('Unknown transport outcome.');
         }
-        if (in_array($outcome->response->status, EisDefaultParsingRules::WAF_HTTP_STATUSES, true)) {
-            CardDomHelper::logWarning('Карточка ЕИС временно недоступна из-за ограничения частоты запросов (WAF)', [
+        $body = $outcome->response->body instanceof DecodedTextBody ? $outcome->response->body->utf8 : '';
+        $isWaf = in_array($outcome->response->status, EisDefaultParsingRules::WAF_HTTP_STATUSES, true)
+            || EisDefaultParsingRules::isAnubisHtml($body);
+        if ($isWaf || in_array($outcome->response->status, EisDefaultParsingRules::TRANSIENT_HTTP_STATUSES, true)
+            || EisDefaultParsingRules::isTransientErrorHtml($body)) {
+            CardDomHelper::logWarning('Карточка ЕИС временно недоступна (WAF, техническое окно или сбой шлюза)', [
                 'reg_number' => $request->identity->value->value, 'tab' => $tab, 'http_status' => $outcome->response->status,
             ]);
 
-            return new FetchDeferred(reason: NetworkDeferralReason::RateLimit,
+            return new FetchDeferred(reason: $isWaf ? NetworkDeferralReason::RateLimit : NetworkDeferralReason::DependencyUnavailable,
                 retryAt: new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.EisDefaultParsingRules::WAF_RETRY_DELAY_SECONDS.'S'))));
         }
 
@@ -261,6 +265,11 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
 
                 continue;
             }
+            $notFoundMarkers = $rules->envelope !== null ? $rules->envelope->notFoundMarkers : [];
+            if (EisDefaultParsingRules::matchesNotFoundMarkers($body, $notFoundMarkers)) {
+                return new FetchItemRejected(ItemFailureReason::ContractRejected,
+                    new ResponseAssessment(Completeness::Unavailable, AssessmentReason::InvalidResponse, $hash, failureScope: FailureScope::Item));
+            }
             $dom = new Crawler($body);
             $identity = $this->firstMatching($dom, $rules->envelope?->numberSelectors, '.cardMainInfo__purchaseLink');
             if ($identity->count() !== 1) {
@@ -297,9 +306,12 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                     'line' => $failure->getLine(),
                     'error_message' => $failure->getMessage(),
                 ]);
+                $scope = $tab === 'documents' && $failure instanceof \InvalidArgumentException
+                    ? FailureScope::Item
+                    : FailureScope::Adapter;
 
                 return new FetchItemRejected(ItemFailureReason::ContractRejected,
-                    new ResponseAssessment(Completeness::Unavailable, AssessmentReason::SchemaMismatch, $hash));
+                    new ResponseAssessment(Completeness::Unavailable, AssessmentReason::SchemaMismatch, $hash, failureScope: $scope));
             }
             if (! $complete || ($tab === 'common-info' && ! $partiesComplete)) {
                 CardDomHelper::logWarning('Вкладка карточки ЕИС разобрана частично (partial)', [

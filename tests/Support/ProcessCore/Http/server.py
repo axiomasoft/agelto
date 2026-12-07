@@ -4,7 +4,9 @@ import base64
 import hashlib
 import http.server
 import json
+import os
 import select
+import signal
 import socket
 import socketserver
 import ssl
@@ -13,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
+
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 
 root = Path(sys.argv[1])
 lock = threading.Lock()

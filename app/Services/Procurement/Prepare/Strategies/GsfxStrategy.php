@@ -182,16 +182,32 @@ final readonly class GsfxStrategy implements PreparationStrategy
                 throw new \UnexpectedValueException('ai.prepare.gsfx_parse_memory_limit must be a non-empty string.');
             }
 
-            $result = Process::path(base_path())->timeout(ArchiveWorkspaceHelper::boundedTimeout($timeout, $deadlineAt))->run([
-                PHP_BINARY,
-                '-d',
-                "memory_limit={$memoryLimit}",
-                'artisan',
-                'procurement:parse-gsfx',
-                $propertiesPath,
-                $dataPath,
-                $outputPath,
-            ]);
+            $result = Process::path(base_path())
+                ->env([
+                    'GEMINI_API_KEY' => false,
+                    'OPENAI_API_KEY' => false,
+                    'OPENAI_COMPATIBLE_API_KEY' => false,
+                    'AGENTHUB_CLIENT_TOKEN' => false,
+                    'AWS_SECRET_ACCESS_KEY' => false,
+                    'AWS_SECRET_ACCESS_KEY_FILE' => false,
+                    'AWS_ACCESS_KEY_ID' => false,
+                    'SENTRY_LARAVEL_DSN' => false,
+                    'DB_PASSWORD' => false,
+                    'DB_PASSWORD_FILE' => false,
+                    'REDIS_PASSWORD' => false,
+                    'REDIS_PASSWORD_FILE' => false,
+                ])
+                ->timeout(ArchiveWorkspaceHelper::boundedTimeout($timeout, $deadlineAt))
+                ->run([
+                    PHP_BINARY,
+                    '-d',
+                    "memory_limit={$memoryLimit}",
+                    'artisan',
+                    'procurement:parse-gsfx',
+                    $propertiesPath,
+                    $dataPath,
+                    $outputPath,
+                ]);
 
             if ($result->failed() || ! is_file($outputPath)) {
                 throw new GsfxUnreadableException('изолированный GSFX parser завершился с ошибкой: '.$result->errorOutput());

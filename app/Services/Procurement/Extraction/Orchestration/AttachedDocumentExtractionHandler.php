@@ -22,6 +22,7 @@ use App\Enums\Llm\OperationPurpose;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
@@ -157,7 +158,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         if ($row === null) {
             ProcessLog::deliveryWarning('attached_blob_missing', ['document_version_id' => $version]);
 
-            throw new DependencyUnavailable('storage');
+            throw new DependencyUnavailable(Dependency::Storage);
         }
 
         return $row;
@@ -172,7 +173,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         try {
             $stream = Storage::disk($blob->string('disk'))->readStream($blob->string('object_key'));
         } catch (FilesystemException $failure) {
-            throw new DependencyUnavailable('storage', previous: $failure);
+            throw new DependencyUnavailable(Dependency::Storage, previous: $failure);
         }
         if (! is_resource($stream)) {
             throw $this->temporaryUploadFailure($execution);
@@ -188,7 +189,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 'expected_bytes' => $blob->int('size_bytes'),
             ]);
 
-            throw new DependencyUnavailable('storage');
+            throw new DependencyUnavailable(Dependency::Storage);
         }
 
         try {

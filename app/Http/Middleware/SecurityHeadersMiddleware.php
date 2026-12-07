@@ -26,7 +26,7 @@ final class SecurityHeadersMiddleware
             $defaults['Strict-Transport-Security'] = 'max-age=31536000';
         }
 
-        if ($request->is('admin', 'admin/*')) {
+        if ($request->is('admin', 'admin/*', 'horizon', 'horizon/*', 'pulse', 'pulse/*')) {
             $defaults['Content-Security-Policy'] = "base-uri 'self'; frame-ancestors 'none'; object-src 'none'";
         }
 

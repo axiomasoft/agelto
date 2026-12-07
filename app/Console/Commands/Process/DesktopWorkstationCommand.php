@@ -16,10 +16,10 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class DesktopWorkstationCommand extends Command
 {
     protected $signature = 'desktop:workstation
-        {action : register|bind|unbind|status}
+        {action : register|bind|unbind|status|disable|enable|rotate-token}
         {--name= : Workstation name (for register)}
         {--route-profile= : Proxyma route profile key for dynamic auto-sync, e.g. stage-detail (for register)}
-        {--workstation= : Workstation UUID (for bind/unbind/status)}
+        {--workstation= : Workstation UUID (for bind/unbind/status/disable/enable/rotate-token)}
         {--profile= : Local browser profile name (for bind/unbind)}
         {--platform=default : Platform code for this binding (for bind)}
         {--metadata= : Optional JSON object with custom platform/profile metadata (for bind)}
@@ -37,7 +37,10 @@ final class DesktopWorkstationCommand extends Command
                 'bind' => $this->handleBind($sync),
                 'unbind' => $this->handleUnbind($sync),
                 'status' => $this->handleStatus($sync),
-                default => $this->failWith("Unsupported action: {$action}. Allowed: register, bind, unbind, status.", self::INVALID),
+                'disable' => $this->handleDisable($sync),
+                'enable' => $this->handleEnable($sync),
+                'rotate-token' => $this->handleRotateToken($sync),
+                default => $this->failWith("Unsupported action: {$action}. Allowed: register, bind, unbind, status, disable, enable, rotate-token.", self::INVALID),
             };
         } catch (\InvalidArgumentException|\JsonException $e) {
             return $this->failWith($e->getMessage(), self::INVALID);
@@ -157,6 +160,62 @@ final class DesktopWorkstationCommand extends Command
         $this->line(json_encode($report, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
         return self::SUCCESS;
+    }
+
+    private function handleDisable(DesktopWorkstationSyncService $sync): int
+    {
+        $workstationId = $this->requireWorkstationUuid('disable');
+        if ($workstationId === null) {
+            return self::INVALID;
+        }
+
+        $sync->disableWorkstation($workstationId);
+        $this->line(json_encode(['workstation_id' => $workstationId, 'enabled' => false], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        return self::SUCCESS;
+    }
+
+    private function handleEnable(DesktopWorkstationSyncService $sync): int
+    {
+        $workstationId = $this->requireWorkstationUuid('enable');
+        if ($workstationId === null) {
+            return self::INVALID;
+        }
+
+        $sync->enableWorkstation($workstationId);
+        $this->line(json_encode(['workstation_id' => $workstationId, 'enabled' => true], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        return self::SUCCESS;
+    }
+
+    private function handleRotateToken(DesktopWorkstationSyncService $sync): int
+    {
+        $workstationId = $this->requireWorkstationUuid('rotate-token');
+        if ($workstationId === null) {
+            return self::INVALID;
+        }
+
+        $rotated = $sync->rotateWorkstationToken($workstationId);
+        $this->line(json_encode($rotated, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        return self::SUCCESS;
+    }
+
+    private function requireWorkstationUuid(string $action): ?string
+    {
+        $workstation = trim((string) $this->option('workstation'));
+        if ($workstation === '') {
+            $this->error("--workstation is required for {$action}.");
+
+            return null;
+        }
+        if (! Str::isUuid($workstation)) {
+            $this->error("--workstation must be a valid UUID (got: {$workstation}).");
+
+            return null;
+        }
+
+        return $workstation;
     }
 
     private function failWith(string $message, int $code = self::FAILURE): int

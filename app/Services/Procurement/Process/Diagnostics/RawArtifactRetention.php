@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Diagnostics;
 
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Support\Facades\DB;
@@ -63,7 +64,7 @@ final readonly class RawArtifactRetention
             usleep(self::ADVISORY_LOCK_WAIT_US);
         }
         if (! $locked) {
-            throw new DependencyUnavailable('database');
+            throw new DependencyUnavailable(Dependency::Database);
         }
         try {
             return $operation();
@@ -71,7 +72,7 @@ final readonly class RawArtifactRetention
             try {
                 DB::select('SELECT pg_advisory_unlock(317, hashtext(?))', [$key]);
             } catch (\Throwable $failure) {
-                ProcessLog::dependencyUnavailable('database', $failure);
+                ProcessLog::dependencyUnavailable(Dependency::Database, $failure);
             }
         }
     }

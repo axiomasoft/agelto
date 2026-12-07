@@ -15,27 +15,42 @@ POLICY_DIR="/etc/opt/yandex/browser/policies/managed"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --update-url) UPDATE_URL="$2"; shift 2 ;;
-        --policy-dir) POLICY_DIR="$2"; shift 2 ;;
+        --update-url)
+            [[ $# -ge 2 ]] || { echo "Для --update-url требуется значение." >&2; exit 2; }
+            UPDATE_URL="$2"
+            shift 2
+            ;;
+        --policy-dir)
+            [[ $# -ge 2 ]] || { echo "Для --policy-dir требуется значение." >&2; exit 2; }
+            POLICY_DIR="$2"
+            shift 2
+            ;;
         *) echo "Неизвестный параметр: $1" >&2; exit 2 ;;
     esac
 done
 
 if [[ -z "$UPDATE_URL" ]]; then
-    echo "Укажите --update-url (HTTP/HTTPS URL файла updates.xml для подписанного .crx)." >&2
+    echo "Укажите --update-url (HTTPS или локальный http://127.0.0.1|localhost URL файла updates.xml для подписанного .crx)." >&2
+    exit 2
+fi
+
+if [[ "$UPDATE_URL" =~ [[:space:]\'\"\\[:cntrl:]] ]] || ! [[ "$UPDATE_URL" =~ ^(https://[^/]+/|http://(127\.0\.0\.1|localhost)(:[0-9]+)?/).+ ]]; then
+    echo "Недопустимый --update-url: разрешены только https:// или локальный http://127.0.0.1|localhost без пробелов, кавычек и спецсимволов." >&2
     exit 2
 fi
 
 mkdir -p "$POLICY_DIR"
-cat > "$POLICY_DIR/agelto-extension.json" <<EOF
-{
-  "ExtensionInstallForcelist": [
-    "${EXT_ID};${UPDATE_URL}"
-  ],
-  "NativeMessagingAllowlist": [
-    "ru.agelto.desktop"
-  ]
-}
-EOF
-chmod 0644 "$POLICY_DIR/agelto-extension.json"
+tmp_policy=$(mktemp "$POLICY_DIR/.agelto-extension.json.XXXXXX")
+trap 'rm -f "$tmp_policy"' EXIT
+python3 -c '
+import json, sys
+ext_id, url = sys.argv[1], sys.argv[2]
+print(json.dumps({
+    "ExtensionInstallForcelist": [f"{ext_id};{url}"],
+    "NativeMessagingAllowlist": ["ru.agelto.desktop"],
+}, ensure_ascii=False, indent=2))
+' "$EXT_ID" "$UPDATE_URL" > "$tmp_policy"
+chmod 0644 "$tmp_policy"
+mv -f "$tmp_policy" "$POLICY_DIR/agelto-extension.json"
+trap - EXIT
 echo "Установлена политика: $POLICY_DIR/agelto-extension.json"

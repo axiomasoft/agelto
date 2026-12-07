@@ -36,7 +36,8 @@ final readonly class PdfPageSlicer
         $outputPath = PipelineTemporaryFile::create(prefix: 'screening_slice_', extension: 'pdf');
 
         try {
-            $result = Process::timeout($this->timeout(deadlineAt: $deadlineAt))->run(['qpdf', $inputPath, '--pages', '.', "1-{$pages}", '--', $outputPath]);
+            $result = Process::env($this->scrubbedEnv())->timeout($this->timeout(deadlineAt: $deadlineAt))
+                ->run(['qpdf', '--', $inputPath, '--pages', '.', "1-{$pages}", '--', $outputPath]);
 
             if ($result->failed()) {
                 throw new RuntimeException("qpdf: не удалось вырезать первые {$pages} стр.: ".trim($result->errorOutput()));
@@ -56,7 +57,7 @@ final readonly class PdfPageSlicer
      */
     public function pageCount(string $path, ?float $deadlineAt = null): int
     {
-        $result = Process::timeout($this->timeout(deadlineAt: $deadlineAt))->run(['qpdf', '--show-npages', $path]);
+        $result = Process::env($this->scrubbedEnv())->timeout($this->timeout(deadlineAt: $deadlineAt))->run(['qpdf', '--show-npages', '--', $path]);
 
         if ($result->failed()) {
             throw new RuntimeException('qpdf: не удалось прочитать документ: '.trim($result->errorOutput()));
@@ -78,7 +79,8 @@ final readonly class PdfPageSlicer
         $outputPath = PipelineTemporaryFile::create(prefix: 'extraction_window_', extension: 'pdf');
 
         try {
-            $result = Process::timeout($this->timeout(deadlineAt: $deadlineAt))->run(['qpdf', $inputPath, '--pages', '.', "{$pageStart}-{$pageEnd}", '--', $outputPath]);
+            $result = Process::env($this->scrubbedEnv())->timeout($this->timeout(deadlineAt: $deadlineAt))
+                ->run(['qpdf', '--', $inputPath, '--pages', '.', "{$pageStart}-{$pageEnd}", '--', $outputPath]);
 
             if ($result->failed()) {
                 throw new RuntimeException("qpdf: не удалось вырезать страницы {$pageStart}-{$pageEnd}: ".trim($result->errorOutput()));
@@ -90,6 +92,21 @@ final readonly class PdfPageSlicer
 
             throw $e;
         }
+    }
+
+    /** @return array<string, string|false> */
+    private function scrubbedEnv(): array
+    {
+        $env = [];
+        foreach (array_keys(getenv() + $_ENV + $_SERVER) as $key) {
+            if (is_string($key) && $key !== '') {
+                $env[$key] = false;
+            }
+        }
+        $env['PATH'] = getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin';
+        $env['TMPDIR'] = sys_get_temp_dir();
+
+        return $env;
     }
 
     private function timeout(?float $deadlineAt): int

@@ -134,7 +134,7 @@ final readonly class EisCsvParser
             throw new SourceResponseLimitExceeded('CSV separator count exceeds the resource limit.');
         }
 
-        $parsed = $this->reader?->read($body, $dialect) ?? ['headers' => [], 'rows' => []];
+        $parsed = $this->reader?->read($body, $dialect, $deadlineAt, $maxRecords, $maxFieldBytes, $tick) ?? ['headers' => [], 'rows' => []];
         $headers = $parsed['headers'];
 
         if ($headers === []) {

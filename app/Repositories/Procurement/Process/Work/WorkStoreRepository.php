@@ -51,7 +51,6 @@ use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -117,7 +116,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
             });
         } catch (AttemptHeartbeatClosed) {
             return LeaseRenewal::lost();
-        } catch (QueryException $exception) {
+        } catch (\PDOException $exception) {
             throw DatabaseFailureClassifier::isTransient($exception) ? new DependencyUnavailable(Dependency::Database, $exception) : $exception;
         }
     }
@@ -138,7 +137,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
             }
         } catch (AttemptCheckpointClosed) {
             return CheckpointResult::refused(CheckpointStatus::LostOwnership);
-        } catch (QueryException $exception) {
+        } catch (\PDOException $exception) {
             throw DatabaseFailureClassifier::isTransient($exception) ? new DependencyUnavailable(Dependency::Database, $exception) : $exception;
         }
 

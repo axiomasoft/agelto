@@ -19,11 +19,14 @@ test('валидатор отвергает некорректные и небе
     ['/abc)/', 'unbalanced closing'],
     ['/a/b/', 'unescaped delimiter'],
     ['/(a+)+/', 'nested quantifiers'],
+    ['/((a+))+/', 'nested quantifiers'],
     ['/(?:a|b)+/', 'quantified alternation'],
+    ['/((?:a|aa))+/', 'quantified alternation'],
     ['/a.*b.*/', 'unbounded wildcards'],
     ['/(*ACCEPT)/', 'control verbs'],
     ['/(a)\\1/', 'backreferences'],
     ['/(?R)/', 'recursive subpattern'],
+    ['/(a(?1)?)/', 'recursive subpattern'],
 ]);
 
 test('подсчёт захватывающих групп различает именованные группы и проверки вперёд', function (): void {

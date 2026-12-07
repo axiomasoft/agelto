@@ -15,6 +15,7 @@ use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
+use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
@@ -34,6 +35,8 @@ final class FeederDaemon implements ProcessDaemon
 {
     private ?int $nextFullTickNs = null;
 
+    private bool $baselineEnsured = false;
+
     /** @var array<string, ReconcileCategory> */
     private array $producers = [];
 
@@ -51,6 +54,7 @@ final class FeederDaemon implements ProcessDaemon
         private readonly DaemonPolicy $policy,
         private readonly ProcessClock $clock,
         private readonly ProcessTransaction $transaction,
+        private readonly ?ProcessAuthoritySync $authoritySync = null,
     ) {}
 
     public function kind(): DaemonKind
@@ -60,6 +64,10 @@ final class FeederDaemon implements ProcessDaemon
 
     public function tick(?Closure $heartbeat = null): DaemonTick
     {
+        if (! $this->baselineEnsured && $this->authoritySync !== null) {
+            $this->authoritySync->ensureBaseline();
+            $this->baselineEnsured = true;
+        }
         $token = ProcessUuid::random();
         /** @var list<ClaimedOutboxMessage> $wakes */
         $wakes = $this->transaction->run(fn (): array => $this->outbox->claim(OutboxKind::FeederWake, $token, $this->policy->feedWakeBatch, $this->policy->feedClaimSeconds));

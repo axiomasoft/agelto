@@ -256,7 +256,7 @@ final class ParsingRuleAutoHealer
         // candidate and stops, and a candidate built on a baseline that is no longer
         // active is kept for review instead of overriding the newer version.
         return DB::transaction(function () use ($ruleSet, $baselineVersion, $validation, $canonicalRules, $rulesHash,
-            $changeSummary, $validationReport, $actorType, $actorId, $report, $allowModeAutoActivate, $explicitActivation): ?ParsingRuleVersion {
+            $changeSummary, $validationReport, $actorType, $actorId, $report, $allowModeAutoActivate, $explicitActivation, $regressionFixtures): ?ParsingRuleVersion {
             $locked = $this->storeRepository->lockRuleSet($ruleSet->id);
             if ($locked->auto_heal_mode === AutoHealMode::Disabled) {
                 return null;
@@ -301,7 +301,9 @@ final class ParsingRuleAutoHealer
                 metadata: $report->toArray(),
             );
 
-            $automaticActivation = $allowModeAutoActivate && $locked->auto_heal_mode === AutoHealMode::AutoPromoteFallback;
+            $automaticActivation = $allowModeAutoActivate
+                && $regressionFixtures !== []
+                && $locked->auto_heal_mode === AutoHealMode::AutoPromoteFallback;
             if (($explicitActivation || $automaticActivation) && $report->improved && $report->regressions === []
                 && $locked->active_version_id === $baselineVersion->id) {
                 return $this->storeRepository->activateVersion(

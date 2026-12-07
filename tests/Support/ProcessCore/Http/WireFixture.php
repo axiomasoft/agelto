@@ -21,6 +21,9 @@ final class WireFixture
     /** @var array<string, list<array{status: int, headers: array<string, string>, body_base64: string, drop: bool, record_body: bool}>> */
     private array $responses = [];
 
+    /** @var ?array{key: string, cert: string} */
+    private static ?array $cachedCertificate = null;
+
     public function __construct(int $tlsPort = 0, bool $authenticatedSocks = false)
     {
         if (getenv('PROCESS_CORE_TEST') !== '1' || ! app()->environment('testing')) {
@@ -28,10 +31,10 @@ final class WireFixture
         }
         $this->root = sys_get_temp_dir().'/wire-'.bin2hex(random_bytes(8));
         mkdir($this->root, 0700);
-        $certificate = new Process(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-            '-subj', '/CN=fixture.test', '-addext', 'subjectAltName=DNS:fixture.test',
-            '-keyout', $this->root.'/key.pem', '-out', $this->root.'/cert.pem']);
-        $certificate->mustRun();
+        $certPair = self::certificatePair();
+        file_put_contents($this->root.'/key.pem', $certPair['key']);
+        chmod($this->root.'/key.pem', 0600);
+        file_put_contents($this->root.'/cert.pem', $certPair['cert']);
         $this->process = new Process(['python3', base_path('tests/Support/ProcessCore/Http/server.py'), $this->root, (string) $tlsPort, $authenticatedSocks ? 'socks' : 'http']);
         $this->process->setTimeout(null)->start();
         $until = hrtime(true) + 5_000_000_000;
@@ -40,9 +43,37 @@ final class WireFixture
                 $this->stop();
                 throw new \RuntimeException('Local wire fixture failed to start: '.$this->process->getErrorOutput());
             }
-            usleep(10_000);
+            usleep(2_000);
         }
         $this->ports = json_decode(trim($this->process->getOutput()), true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /** @return array{key: string, cert: string} */
+    private static function certificatePair(): array
+    {
+        if (self::$cachedCertificate !== null) {
+            return self::$cachedCertificate;
+        }
+
+        $tmpDir = sys_get_temp_dir().'/wire-cert-'.bin2hex(random_bytes(8));
+        mkdir($tmpDir, 0700);
+        try {
+            $certificate = new Process(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                '-subj', '/CN=fixture.test', '-addext', 'subjectAltName=DNS:fixture.test',
+                '-keyout', $tmpDir.'/key.pem', '-out', $tmpDir.'/cert.pem']);
+            $certificate->mustRun();
+            $key = file_get_contents($tmpDir.'/key.pem');
+            $cert = file_get_contents($tmpDir.'/cert.pem');
+            if ($key === false || $cert === false) {
+                throw new \RuntimeException('Failed to read generated fixture TLS keypair.');
+            }
+
+            return self::$cachedCertificate = ['key' => $key, 'cert' => $cert];
+        } finally {
+            @unlink($tmpDir.'/key.pem');
+            @unlink($tmpDir.'/cert.pem');
+            @rmdir($tmpDir);
+        }
     }
 
     public function url(string $path, bool $tls = false, string $host = 'fixture.test'): SafeUrl

@@ -60,7 +60,7 @@ final readonly class DesktopWorkstationSyncController
             return response()->json(['error' => $e->getMessage()], 404);
         }
 
-        return response()->json($result);
+        return response()->json($result, 200, ['Cache-Control' => 'no-store']);
     }
 
     public function capture(Request $request): JsonResponse
@@ -91,6 +91,6 @@ final readonly class DesktopWorkstationSyncController
             return response()->json(['error' => $e->getMessage()], 422);
         }
 
-        return response()->json($result);
+        return response()->json($result, 200, ['Cache-Control' => 'no-store']);
     }
 }

@@ -6,6 +6,7 @@ namespace App\Services\Llm\AgentHub;
 
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Exceptions\Llm\OperationDenied;
+use App\Repositories\Llm\Request\RequestRepository;
 use App\Services\Llm\Execution\ProviderSendGate;
 use App\Services\Llm\Execution\ProviderTransportOutcome;
 use App\Services\Llm\Execution\ProviderWireRequest;
@@ -13,10 +14,13 @@ use App\Services\Llm\Execution\SendClaimResult;
 use App\Support\Database\TransactionGuard;
 use GuzzleHttp\Psr7\MultipartStream;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 final readonly class AgentHubJobClient
 {
+    public function __construct(private ?RequestRepository $requests = null) {}
+
     /** @param \Closure(string, string, ?string=, ?string=): Response $exchange */
     public function uploadFile(\Closure $exchange, string $name, string $bytes): string
     {
@@ -51,7 +55,14 @@ final readonly class AgentHubJobClient
         if ($claim->transport === null) {
             return $claim;
         }
-        $response = $claim->transport->sendOnce($wire);
+        try {
+            $response = $claim->transport->sendOnce($wire);
+        } catch (\Throwable $failure) {
+            $requests = $this->requests ?? app(RequestRepository::class);
+            DB::transaction(fn () => $requests->interruptLocked($requests->get($operation->physicalCallId)));
+
+            throw $failure;
+        }
         try {
             $gate->recordTransportOutcome($operation->physicalCallId, $response);
         } catch (\Throwable $failure) {

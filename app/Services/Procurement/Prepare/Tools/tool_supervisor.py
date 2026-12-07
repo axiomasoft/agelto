@@ -213,8 +213,10 @@ def main():
         try:
             for rw_path in (real_cwd, '/dev/null', '/dev/zero', '/dev/urandom', '/dev/random', '/dev/shm'):
                 add_landlock_path(rw_path, fs_mask)
-            for sys_path in ('/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/etc', '/proc', '/sys', '/var/cache', '/var/lib'):
+            for sys_path in ('/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/etc', '/proc/self', '/sys', '/var/cache', '/var/lib'):
                 add_landlock_path(sys_path, ro_dir_mask)
+            for proc_file in ('/proc/cpuinfo', '/proc/meminfo', '/proc/stat', '/proc/version', '/proc/filesystems', '/proc/sys/vm/overcommit_memory'):
+                add_landlock_path(proc_file, ro_file_mask)
             for ro_file in ro_input_files:
                 add_landlock_path(ro_file, ro_file_mask)
             if input_file is not None:
@@ -223,12 +225,18 @@ def main():
                 raise OSError('landlock_restrict_failed')
         finally:
             os.close(ruleset_fd)
-        insns = (SockFilter * 11)(
+        insns = (SockFilter * 17)(
             SockFilter(0x20, 0, 0, 4),
-            SockFilter(0x15, 0, 7, 0xc000003e),
+            SockFilter(0x15, 0, 13, 0xc000003e),
             SockFilter(0x20, 0, 0, 0),
-            SockFilter(0x15, 5, 0, 42),
-            SockFilter(0x15, 4, 0, 49),
+            SockFilter(0x15, 11, 0, 42),
+            SockFilter(0x15, 10, 0, 49),
+            SockFilter(0x15, 9, 0, 101),
+            SockFilter(0x15, 8, 0, 310),
+            SockFilter(0x15, 7, 0, 311),
+            SockFilter(0x15, 6, 0, 425),
+            SockFilter(0x15, 5, 0, 426),
+            SockFilter(0x15, 4, 0, 427),
             SockFilter(0x15, 0, 4, 41),
             SockFilter(0x20, 0, 0, 16),
             SockFilter(0x15, 1, 0, 2),
@@ -389,7 +397,7 @@ def main():
                 if max_output_bytes is not None and os.fstat(out.fileno()).st_size > max_output_bytes:
                     reason = 'tool_output_limit'
                     break
-                time.sleep(.05)
+                time.sleep(.02)
         finally:
             if reason is None and max_procs > 0 and len(descendants()) > max_procs:
                 reason = 'nproc_limit'

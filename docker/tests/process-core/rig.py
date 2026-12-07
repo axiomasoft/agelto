@@ -738,6 +738,15 @@ def shard_selection():
     return shard
 
 
+def parallel_processes():
+    raw = os.environ.get("CORE_TEST_PARALLEL", "").strip()
+    if not raw:
+        return None
+    require(re.fullmatch(r"\d+", raw) is not None and 2 <= int(raw) <= 16,
+            "CORE_TEST_PARALLEL must be an integer between 2 and 16")
+    return int(raw)
+
+
 def validate_load_report(report, width):
     spec = importlib.util.spec_from_file_location("core_load_report", Path(__file__).with_name("load_report.py"))
     module = importlib.util.module_from_spec(spec)
@@ -825,6 +834,9 @@ def suite(folder, name):
     verify_composer_install()
     selected = [single_test_path()] if name == "file" else None
     shard = shard_selection() if name == "shard" else None
+    parallel = parallel_processes()
+    require(parallel is None or name in {"unit", "regression"},
+            "CORE_TEST_PARALLEL is supported only for unit and regression suites")
     if name == "unit":
         # Pure tests need the isolated runtime identity, not a migrated domain schema.
         identity()
@@ -836,14 +848,15 @@ def suite(folder, name):
         fixture_proof(folder)
     prepare_runtime()
     junit = f"storage/app/testing/process-core/{folder.name}-{name}.xml"
-    # The full retained project corpus rebuilds Laravel/Filament thousands of times. Keep the
-    # isolated regression runner finite without inheriting the app worker's 256 MiB CLI default.
-    command = ["php", "-d", "memory_limit=1G"] if name in {"regression", "shard", "tia"} else []
+    # Keep the isolated runner bounded cleanly without inheriting a low 256 MiB CLI limit.
+    command = ["php", "-d", "memory_limit=1G"]
     if name == "tia":
         # Pest restarts with just pcov.directory unless it already matches the project root.
         command += ["-d", "pcov.enabled=1", "-d", "pcov.directory=/var/www/html",
                     "-d", "pcov.exclude=~(vendor|storage|node_modules)~"]
     command += ["./vendor/bin/pest", "--compact", "--log-junit=" + junit]
+    if parallel is not None:
+        command += ["--parallel", f"--processes={parallel}"]
     command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
     if shard is not None:
         command += ["--ci", "--shard=" + shard]

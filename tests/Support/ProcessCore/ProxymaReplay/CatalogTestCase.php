@@ -60,8 +60,9 @@ trait NativePackageReplay
 
     protected function setUpNativePackageReplay(): void
     {
-        TestEnvironmentGuard::assertBootstrapTestDatabase($this->app);
-        if (getenv('PROCESS_CORE_TEST') !== '1' || DB::selectOne('SELECT current_database() AS db')->db !== 'agelto_test') {
+        TestEnvironmentGuard::assertActiveTestDatabase($this->app);
+        $db = DB::selectOne('SELECT current_database() AS db')->db;
+        if (getenv('PROCESS_CORE_TEST') !== '1' || ($db !== 'agelto_test' && ! str_starts_with((string) $db, 'agelto_test_test_'))) {
             throw new RuntimeException('Package replay requires the isolated agelto_test rig.');
         }
         $this->replayOriginalConnection = DB::getDefaultConnection();

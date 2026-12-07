@@ -21,7 +21,6 @@ use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Closure;
-use Illuminate\Database\QueryException;
 
 /**
  * Outbox relay: claim-ит ТОЛЬКО kind work_wake по token CAS в короткой tx, публикует
@@ -165,7 +164,7 @@ final class RelayDaemon implements ProcessDaemon
     {
         try {
             $this->outbox->releaseClaims($messages, $code);
-        } catch (QueryException $exception) {
+        } catch (\PDOException $exception) {
             // Claim истечёт сам; transient DB здесь не должна маскировать исходную причину publish.
             if (! DatabaseFailureClassifier::isTransient($exception)) {
                 throw $exception;

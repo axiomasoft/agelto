@@ -43,9 +43,12 @@ async function refresh() {
                 : 'Нет ожидающих заданий.') + proxyNote;
     open.hidden = !work;
     capture.disabled = !work;
-    if (work) {
+    if (work && typeof work.url === 'string' && work.url.startsWith('https://zakupki.gov.ru/')) {
         open.href = work.url;
         open.textContent = 'Открыть закупку № ' + work.number;
+    } else if (work) {
+        open.hidden = true;
+        open.removeAttribute('href');
     }
 }
 

@@ -52,7 +52,8 @@ final readonly class BoundedToolProcess
         if ($seconds <= 0) {
             throw new ToolFailed('page_timeout', reason: 'page_timeout');
         }
-        $receipt = $directory.'/tool-'.bin2hex(random_bytes(8));
+        $controlDir = PipelineTemporaryFile::createDirectory('tool_ctl_');
+        $receipt = $controlDir.'/tool-'.bin2hex(random_bytes(8));
         $proofToken = bin2hex(random_bytes(32));
         file_put_contents($receipt.'.active', 'supervised');
         $options = $inputPath === null ? [] : ["--input-file={$inputPath}"];
@@ -66,79 +67,90 @@ final readonly class BoundedToolProcess
             $this->supervisorEnv($directory, $proofToken),
         );
         $process->setTimeout(null);
+        $cleanupControl = true;
         try {
-            $process->start();
-            while ($this->running($process)) {
-                $execution?->tick();
-                usleep(100000);
-            }
-        } finally {
-            // Signal supervisor only: it stops the entire tool group and reaps before acknowledging.
-            if ($this->running($process)) {
-                $process->signal(SIGTERM);
-                $until = Monotonic::nanoseconds() + 4_000_000_000;
-                while (Monotonic::nanoseconds() < $until) {
-                    if (! $this->running($process)) {
-                        break;
+            try {
+                $process->start();
+                while ($this->running($process)) {
+                    $execution?->tick();
+                    usleep(100000);
+                }
+            } finally {
+                // Signal supervisor only: it stops the entire tool group and reaps before acknowledging.
+                if ($this->running($process)) {
+                    $process->signal(SIGTERM);
+                    $until = Monotonic::nanoseconds() + 4_000_000_000;
+                    while (Monotonic::nanoseconds() < $until) {
+                        if (! $this->running($process)) {
+                            break;
+                        }
+                        usleep(20000);
                     }
-                    usleep(20000);
+                }
+                if ($this->running($process) || ! is_file($receipt)) {
+                    $cleanupControl = false;
+
+                    throw new ToolCleanupUnconfirmed('Converter group stop/reap is unconfirmed; retain tmp reservation.');
+                }
+                try {
+                    $process->wait();
+                } catch (\Throwable) {
+                }
+                try {
+                    $status = json_decode((string) file_get_contents($receipt), true, flags: JSON_THROW_ON_ERROR);
+                } catch (\JsonException) {
+                    $status = null;
+                }
+                if (! is_array($status)
+                    || ($status['stopped'] ?? null) !== true
+                    || ! is_string($status['token'] ?? null)
+                    || ! hash_equals($proofToken, $status['token'])
+                    || is_file($receipt.'.active')) {
+                    $cleanupControl = false;
+
+                    throw new ToolCleanupUnconfirmed('Converter group is not confirmed stopped.');
                 }
             }
-            if ($this->running($process) || ! is_file($receipt)) {
-                throw new ToolCleanupUnconfirmed('Converter stop/reap is unconfirmed; retain tmp reservation.');
+            if (($status['exit'] ?? null) === 127) {
+                throw new ToolUnavailable('converter_unavailable');
             }
-            try {
-                $process->wait();
-            } catch (\Throwable) {
-            }
-            try {
-                $status = json_decode((string) file_get_contents($receipt), true, flags: JSON_THROW_ON_ERROR);
-            } catch (\JsonException) {
-                $status = null;
-            }
-            if (! is_array($status)
-                || ($status['stopped'] ?? null) !== true
-                || ! is_string($status['token'] ?? null)
-                || ! hash_equals($proofToken, $status['token'])
-                || is_file($receipt.'.active')) {
-                throw new ToolCleanupUnconfirmed('Converter group is not confirmed stopped.');
-            }
-        }
-        if (($status['exit'] ?? null) === 127) {
-            throw new ToolUnavailable('converter_unavailable');
-        }
-        $reason = is_string($status['reason'] ?? null) ? $status['reason'] : null;
-        $exit = is_int($status['exit'] ?? null) ? $status['exit'] : null;
-        if ($exit !== 0 || $reason !== null) {
-            $detail = $reportStderr ? $this->errorDetail($receipt.'.err') : '';
-            $message = ($reason === 'page_timeout' || $reportStderr) ? ($reason ?? 'page_ocr_error') : 'page_ocr_error';
+            $reason = is_string($status['reason'] ?? null) ? $status['reason'] : null;
+            $exit = is_int($status['exit'] ?? null) ? $status['exit'] : null;
+            if ($exit !== 0 || $reason !== null) {
+                $detail = $reportStderr ? $this->errorDetail($receipt.'.err') : '';
+                $message = ($reason === 'page_timeout' || $reportStderr) ? ($reason ?? 'page_ocr_error') : 'page_ocr_error';
 
-            throw new ToolFailed($detail !== '' ? $detail : $message, reason: $reason, exitCode: $exit);
-        }
-        $stdout = $receipt.'.out';
-        $stderr = $receipt.'.err';
-        if (is_link($stdout) || ! is_file($stdout) || ($includeStderr && (is_link($stderr) || ! is_file($stderr)))) {
-            throw new ToolFailed('page_ocr_error', reason: 'invalid_output', exitCode: 0);
-        }
-        $size = filesize($stdout);
-        if ($size === false || $size + ($includeStderr ? (filesize($stderr) ?: 0) : 0) > $maxOutputBytes) {
-            throw new ToolFailed('tool_output_limit', reason: 'tool_output_limit', exitCode: 0);
-        }
-        if ($consumeOutput !== null) {
-            $stream = fopen($stdout, 'rb');
-            if ($stream === false) {
-                throw new RuntimeException('Unable to open converter output.');
+                throw new ToolFailed($detail !== '' ? $detail : $message, reason: $reason, exitCode: $exit);
             }
-            try {
-                $consumeOutput($stream);
-            } finally {
-                fclose($stream);
+            $stdout = $receipt.'.out';
+            $stderr = $receipt.'.err';
+            if (is_link($stdout) || ! is_file($stdout) || ($includeStderr && (is_link($stderr) || ! is_file($stderr)))) {
+                throw new ToolFailed('page_ocr_error', reason: 'invalid_output', exitCode: 0);
+            }
+            $size = filesize($stdout);
+            if ($size === false || $size + ($includeStderr ? (filesize($stderr) ?: 0) : 0) > $maxOutputBytes) {
+                throw new ToolFailed('tool_output_limit', reason: 'tool_output_limit', exitCode: 0);
+            }
+            if ($consumeOutput !== null) {
+                $stream = fopen($stdout, 'rb');
+                if ($stream === false) {
+                    throw new RuntimeException('Unable to open converter output.');
+                }
+                try {
+                    $consumeOutput($stream);
+                } finally {
+                    fclose($stream);
+                }
+
+                return '';
             }
 
-            return '';
+            return (string) file_get_contents($stdout).($includeStderr ? (string) file_get_contents($stderr) : '');
+        } finally {
+            if ($cleanupControl) {
+                PipelineTemporaryFile::deleteDirectory($controlDir);
+            }
         }
-
-        return (string) file_get_contents($stdout).($includeStderr ? (string) file_get_contents($stderr) : '');
     }
 
     /**

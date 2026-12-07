@@ -99,7 +99,7 @@ final class FallbackPromotion
         $pathMatches = $targetPath !== '' && ($currentPath === $targetPath || str_ends_with($currentPath, '.'.$targetPath));
         $expectedMatches = $expected !== null && $chain[0] === $expected;
 
-        if (! $pathMatches && ! $expectedMatches) {
+        if ($targetPath !== '' ? ! $pathMatches : ! $expectedMatches) {
             return null;
         }
 

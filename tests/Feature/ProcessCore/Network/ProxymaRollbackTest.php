@@ -170,7 +170,15 @@ test('чистая установка с каталогом ЕИС перено�
                 new CatalogMutationActor((string) $operator->id, 'fixture route', 0, 'single-'.$index, 'proxyma:2')));
             Auth::forgetGuards();
             if ($index > 0) {
-                sleep(31);
+                DB::table('pxm_budgets')->update([
+                    'tat' => DB::raw("CASE WHEN tat > '-infinity'::timestamptz THEN tat - interval '31 seconds' ELSE tat END"),
+                    'send_tat' => DB::raw("CASE WHEN send_tat > '-infinity'::timestamptz THEN send_tat - interval '31 seconds' ELSE send_tat END"),
+                    'cooldown_until' => DB::raw("CASE WHEN cooldown_until > '-infinity'::timestamptz THEN cooldown_until - interval '31 seconds' ELSE cooldown_until END"),
+                ]);
+                DB::table('pxm_probe_claims')->update([
+                    'created_at' => DB::raw("created_at - interval '31 seconds'"),
+                    'expires_at' => DB::raw("expires_at - interval '31 seconds'"),
+                ]);
             }
             $result = app(AcquisitionDiagnostic::class)->fetch(
                 $definition, $target->platform_id, $request, app(ProfileResolver::class)

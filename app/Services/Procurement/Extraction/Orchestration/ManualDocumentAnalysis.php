@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
@@ -64,7 +65,7 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
             try {
                 $hasFile = $this->hasFile($request);
             } catch (FilesystemException $failure) {
-                ProcessLog::dependencyUnavailable('storage', $failure);
+                ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
                 continue;
             }

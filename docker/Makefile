@@ -53,7 +53,7 @@ help:
 	@echo "  make test:coverage | test:tia-refresh       Full no-TIA coverage or explicit local TIA refresh"
 	@echo "  make test:release                            Collect and validate no-TIA release-quality evidence"
 	@echo "  make test:shard SHARD=1/2                   One full no-TIA time-balanced shard"
-	@echo "  make test:parallel PROCESSES=2|4            Guarded isolated parallel Pest proof"
+	@echo "  make test:parallel [PROCESSES=8]        Guarded isolated parallel Pest proof (2..16)"
 	@echo "  make test:tia-reset                         Remove only the project TIA graph"
 	@echo "  make quality                                Run the deterministic local release-quality gate"
 	@echo "  make core-manifest-sync                     Refresh immutable contract and gold fixture hashes"
@@ -195,9 +195,11 @@ test\:shard: test-preflight
 	@test -n "$(SHARD)" || (echo 'SHARD=1/2 is required' >&2; exit 2)
 	$(DEV_TEST_APP) php artisan test --ci --no-tia --compact --shard=$(SHARD)
 
+PROCESSES ?= 8
+
 test\:parallel: test-preflight
-	@test "$(PROCESSES)" = 2 || test "$(PROCESSES)" = 4 || (echo 'PROCESSES must be 2 or 4' >&2; exit 2)
-	$(DEV_TEST_APP) ./vendor/bin/pest --parallel --processes=$(PROCESSES) --no-tia --compact
+	@echo "$(PROCESSES)" | grep -Eq '^[0-9]+$$' && [ "$(PROCESSES)" -ge 2 ] && [ "$(PROCESSES)" -le 16 ] || (echo 'PROCESSES must be an integer between 2 and 16' >&2; exit 2)
+	$(DEV_TEST_APP) php -d memory_limit=1G ./vendor/bin/pest --parallel --processes=$(PROCESSES) --no-tia --compact
 
 quality:
 	python3 $(ROOT_DIR)/docker/tests/process-core/rig.py core-quality

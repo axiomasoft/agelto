@@ -32,7 +32,6 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use Illuminate\Database\QueryException;
 
 /**
  * Единственная точка исполнения одной queue delivery: envelope → claim →
@@ -124,9 +123,6 @@ final readonly class WorkRunner
                 ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
 
                 return DeliveryOutcome::DependencyUnavailable;
-            }
-            if ($reason === null) {
-                return $this->finishFault($context, $unavailable);
             }
             ProcessLog::dependencyUnavailable($unavailable->dependency, $unavailable);
             $outcome = new StageDeferred($reason, $this->retryAt());
@@ -232,7 +228,7 @@ final readonly class WorkRunner
                 eventId: $ids[1],
                 projectionMessageId: $ids[2],
             ));
-        } catch (QueryException $exception) {
+        } catch (\PDOException $exception) {
             if (! DatabaseFailureClassifier::isTransient($exception)) {
                 throw $exception;
             }

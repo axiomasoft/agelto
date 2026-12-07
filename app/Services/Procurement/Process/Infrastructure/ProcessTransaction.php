@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Infrastructure;
 
 use Closure;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -37,7 +36,21 @@ final readonly class ProcessTransaction
 
                     return $operation();
                 }, attempts: 1);
-            } catch (QueryException $exception) {
+            } catch (\PDOException $exception) {
+                if (! $nested) {
+                    try {
+                        $inTx = false;
+                        try {
+                            $inTx = DB::connection()->getPdo()->inTransaction();
+                        } catch (\Throwable) {
+                            $inTx = true;
+                        }
+                        if ($inTx) {
+                            DB::purge();
+                        }
+                    } catch (\Throwable) {
+                    }
+                }
                 if ($nested || $attempt >= $maxAttempts || ! DatabaseFailureClassifier::isContention($exception)) {
                     throw $exception;
                 }

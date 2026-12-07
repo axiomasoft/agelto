@@ -17,9 +17,33 @@ try {
         throw new RuntimeException('Нужен непустой HTML-файл размером до 8 МиБ.');
     }
 
-    $document = HTMLDocument::createFromString($html, LIBXML_NOERROR, mb_check_encoding($html, 'UTF-8') ? 'UTF-8' : null);
+    if (! mb_check_encoding($html, 'UTF-8')) {
+        $converted = mb_convert_encoding($html, 'UTF-8', 'Windows-1251');
+        if (is_string($converted) && $converted !== '') {
+            $html = $converted;
+        }
+    }
+
+    $extractVisibleText = static function (Dom\Node $node) use (&$extractVisibleText): string {
+        if ($node instanceof Dom\Element) {
+            $tag = strtolower($node->localName);
+            if ($tag === 'script' || $tag === 'style' || $tag === 'noscript') {
+                return '';
+            }
+            $buf = '';
+            foreach ($node->childNodes as $child) {
+                $buf .= $extractVisibleText($child);
+            }
+
+            return $buf;
+        }
+
+        return $node->textContent ?? '';
+    };
+
+    $document = HTMLDocument::createFromString($html, LIBXML_NOERROR, 'UTF-8');
     $numbers = $document->querySelectorAll('.cardMainInfo__purchaseLink');
-    if ($numbers->length !== 1 || ! preg_match('/^\s*№?\s*(\d{19})\s*$/uD', $numbers->item(0)->textContent, $match)) {
+    if ($numbers->length !== 1 || ! preg_match('/^\s*№?\s*(\d{19})\s*$/uD', $extractVisibleText($numbers->item(0)), $match)) {
         throw new RuntimeException('В сохранённой странице отсутствует однозначный номер закупки.');
     }
 
@@ -31,11 +55,11 @@ try {
             if (! $child instanceof Dom\Element) {
                 continue;
             }
-            $classes = preg_split('/\s+/', trim($child->getAttribute('class') ?? ''));
-            if (in_array('section__title', $classes, true)) {
-                $label = trim($child->textContent);
-            } elseif (in_array('section__info', $classes, true)) {
-                $value = trim($child->textContent);
+            $classes = preg_split('/\s+/', trim($child->getAttribute('class') ?? '')) ?: [];
+            if ($label === '' && in_array('section__title', $classes, true)) {
+                $label = trim($extractVisibleText($child));
+            } elseif ($value === '' && in_array('section__info', $classes, true)) {
+                $value = trim($extractVisibleText($child));
             }
         }
         if ($label !== '' && $value !== '') {

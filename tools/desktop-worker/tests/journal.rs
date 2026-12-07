@@ -601,3 +601,94 @@ fn doctor_не_выдаёт_ложный_ready_при_рассинхроне_п�
     assert!(!missing_out.status.success());
     assert!(String::from_utf8_lossy(&missing_out.stderr).contains("profile-create"));
 }
+
+#[test]
+fn proxy_ack_отзыва_сходится_при_совпадении_с_desired_а_revoke_all_идемпотентен() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("jobs.sqlite");
+    ok(run(&db, &["profile-create", "p1"], ""));
+    ok(run(
+        &db,
+        &["proxy-desired"],
+        &json!({
+            "profile": "p1",
+            "route_id": "11111111-2222-3333-4444-555555555555",
+            "generation": "b1:r2:e3:c1",
+            "mode": "proxy",
+            "scheme": "http",
+            "host": "10.0.0.1",
+            "port": 3128
+        })
+        .to_string(),
+    ));
+
+    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let mut host = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
+        .arg("--db")
+        .arg(&db)
+        .args(["native-host", "p1", origin])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    send_native(
+        host.stdin.as_mut().unwrap(),
+        &json!({"id":"1","method":"proxy_ack","generation":"b1:r2:e3:c1","status":"applied","error":null}),
+    );
+    let r1 = read_native(host.stdout.as_mut().unwrap());
+    assert_eq!(r1["data"]["stale"], false);
+
+    // Move desired generation to a fail-closed revocation generation.
+    ok(run(
+        &db,
+        &["proxy-desired"],
+        &json!({
+            "profile": "p1",
+            "generation": "b1:r2:disabled",
+            "mode": "blocked",
+            "block_reason": "route_disabled",
+            "force_revoke": true
+        })
+        .to_string(),
+    ));
+
+    // Delayed active `applied` ACK is rejected as stale while revoked.
+    send_native(
+        host.stdin.as_mut().unwrap(),
+        &json!({"id":"2","method":"proxy_ack","generation":"b1:r2:e4:c1","status":"applied","error":null}),
+    );
+    let r2 = read_native(host.stdout.as_mut().unwrap());
+    assert_eq!(r2["data"]["stale"], true);
+
+    // Revocation ACK matching desired_generation must converge (stale=false).
+    send_native(
+        host.stdin.as_mut().unwrap(),
+        &json!({"id":"3","method":"proxy_ack","generation":"b1:r2:disabled","status":"blocked","error":"route_disabled"}),
+    );
+    let r3 = read_native(host.stdout.as_mut().unwrap());
+    assert_eq!(r3["data"]["stale"], false);
+    assert_eq!(r3["data"]["status"], "blocked");
+
+    drop(host.stdin.take());
+    host.wait().unwrap();
+
+    // Idempotent revoke_all must not bump b{N} on repeated offline calls.
+    ok(run(
+        &db,
+        &["proxy-desired-sync"],
+        &json!({"revoke_all": true, "block_reason": "workstation_unauthorized"}).to_string(),
+    ));
+    let first_status = ok(run(&db, &["proxy-status"], ""));
+    let gen_after_first = first_status[0]["desired_generation"].as_str().unwrap().to_string();
+    assert!(gen_after_first.ends_with(":workstation_unauthorized"));
+
+    ok(run(
+        &db,
+        &["proxy-desired-sync"],
+        &json!({"revoke_all": true, "block_reason": "workstation_unauthorized"}).to_string(),
+    ));
+    let second_status = ok(run(&db, &["proxy-status"], ""));
+    assert_eq!(second_status[0]["desired_generation"], gen_after_first);
+}

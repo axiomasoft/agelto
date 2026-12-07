@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -65,6 +65,18 @@ function acquireLock(lockPath) {
     throw new Error(`Could not acquire sync-agent lock at ${lockPath}.`);
 }
 
+function parseRetryAfterMs(res) {
+    const raw = res.headers?.get?.('retry-after');
+    if (!raw) return null;
+    const secs = Number(raw);
+    if (Number.isFinite(secs) && secs > 0) {
+        return Math.min(60000, Math.ceil(secs * 1000));
+    }
+    return null;
+}
+
+const MAX_SOCKETS = 32;
+
 async function readSafeErrorHint(res) {
     try {
         const text = (await res.text()).slice(0, 200);
@@ -102,6 +114,7 @@ export function startSyncAgent({
     const base = validateServerUrl(serverUrl, allowInsecureHttp);
     const sockPath = db.replace(/\.[^.\/]+$/, '') + '.sync.sock';
     const lockPath = db.replace(/\.[^.\/]+$/, '') + '.sync.lock';
+    const deadLetterPath = db.replace(/\.[^.\/]+$/, '') + '.deadletter.jsonl';
     acquireLock(lockPath);
 
     const liveConfigs = new Map();
@@ -150,6 +163,10 @@ export function startSyncAgent({
 
     if (existsSync(sockPath)) unlinkSync(sockPath);
     const socketServer = createServer(conn => {
+        if (activeSockets.size >= MAX_SOCKETS) {
+            conn.destroy();
+            return;
+        }
         activeSockets.add(conn);
         conn.on('close', () => activeSockets.delete(conn));
         conn.setTimeout(2000, () => conn.destroy());
@@ -200,11 +217,15 @@ export function startSyncAgent({
             } catch (revokeErr) {
                 console.error('[sync-agent] Не удалось перевести профили в fail-closed после HTTP ' + cfgRes.status + ':', formatError(revokeErr));
             }
-            throw new Error(`Сервер отклонил рабочую станцию (HTTP ${cfgRes.status}): проверьте AGELTO_SYNC_TOKEN и статус enabled в desktop:workstation.`);
+            const err = new Error(`Сервер отклонил рабочую станцию (HTTP ${cfgRes.status}): проверьте AGELTO_SYNC_TOKEN и статус enabled в desktop:workstation.`);
+            err.retryAfterMs = parseRetryAfterMs(cfgRes);
+            throw err;
         }
         if (!cfgRes.ok) {
             const hint = await readSafeErrorHint(cfgRes);
-            throw new Error(`config fetch failed: HTTP ${cfgRes.status}${hint ? ` (${hint})` : ''}`);
+            const err = new Error(`config fetch failed: HTTP ${cfgRes.status}${hint ? ` (${hint})` : ''}`);
+            err.retryAfterMs = parseRetryAfterMs(cfgRes);
+            throw err;
         }
         const cfg = await cfgRes.json();
         const incomingProfiles = Array.isArray(cfg.profiles) ? cfg.profiles : [];
@@ -310,25 +331,43 @@ export function startSyncAgent({
                 const schemaName = startEv?.payload?.schema || 'eis.common_info_fields.v1';
                 if (profileName && regNumber) {
                     const st = statusByProfile.get(profileName);
+                    const captureBody = {
+                        work_uuid: ev.work,
+                        work_revision: ev.revision,
+                        profile_name: profileName,
+                        route_id: ev.capture_route_id ?? st?.route_id ?? null,
+                        applied_generation: ev.capture_applied_generation ?? st?.applied_generation ?? null,
+                        schema_name: schemaName,
+                        reg_number: regNumber,
+                        event_kind: ev.kind,
+                        payload: ev.payload,
+                    };
                     const capRes = await fetchWithTimeout(base + '/api/desktop/v1/captures', {
                         method: 'POST',
                         headers: headers(),
-                        body: JSON.stringify({
-                            work_uuid: ev.work,
-                            work_revision: ev.revision,
-                            profile_name: profileName,
-                            route_id: st?.route_id ?? null,
-                            applied_generation: st?.applied_generation ?? null,
-                            schema_name: schemaName,
-                            reg_number: regNumber,
-                            event_kind: ev.kind,
-                            payload: ev.payload,
-                        }),
+                        body: JSON.stringify(captureBody),
                     });
                     if (!capRes.ok) {
                         const hint = await readSafeErrorHint(capRes);
                         if (capRes.status === 409 || capRes.status === 422) {
-                            console.error(`[sync-agent] Сервер окончательно отклонил событие capture work=${ev.work} rev=${ev.revision} profile=${profileName} (HTTP ${capRes.status}${hint ? `: ${hint}` : ''}); локальная очередь продвинута, чтобы не блокировать следующие карточки.`);
+                            try {
+                                mkdirSync(path.dirname(deadLetterPath), { recursive: true, mode: 0o700 });
+                                appendFileSync(
+                                    deadLetterPath,
+                                    JSON.stringify({
+                                        recorded_at: new Date().toISOString(),
+                                        http_status: capRes.status,
+                                        hint,
+                                        ...captureBody,
+                                    }) + '\n',
+                                    { mode: 0o600 },
+                                );
+                                chmodSync(deadLetterPath, 0o600);
+                            } catch (dlErr) {
+                                console.error(`[sync-agent] Не удалось записать dead-letter для work=${ev.work}:`, formatError(dlErr));
+                                break;
+                            }
+                            console.error(`[sync-agent] Сервер окончательно отклонил событие capture work=${ev.work} rev=${ev.revision} profile=${profileName} (HTTP ${capRes.status}${hint ? `: ${hint}` : ''}); запись сохранена в dead-letter (${deadLetterPath}) и локальная очередь продвинута.`);
                         } else {
                             console.error(`[sync-agent] Временная ошибка отправки capture work=${ev.work} rev=${ev.revision} profile=${profileName} (HTTP ${capRes.status}${hint ? `: ${hint}` : ''}); повтор на следующем тике.`);
                             break;
@@ -363,17 +402,26 @@ export function startSyncAgent({
         });
     });
 
+    let currentDelayMs = Math.max(100, intervalMs);
     const loop = async () => {
         if (stopped) return;
+        let nextDelayMs = intervalMs;
         try {
             await syncOnce();
+            currentDelayMs = Math.max(100, intervalMs);
+            nextDelayMs = intervalMs;
         } catch (error) {
             if (!stopped) {
                 console.error('[sync-agent]', formatError(error));
             }
+            const doubled = Math.min(60000, Math.max(intervalMs, currentDelayMs * 2));
+            currentDelayMs = Number.isFinite(error?.retryAfterMs) && error.retryAfterMs > 0
+                ? Math.min(60000, Math.max(doubled, error.retryAfterMs))
+                : doubled;
+            nextDelayMs = currentDelayMs;
         }
         if (!stopped && intervalMs > 0) {
-            timer = setTimeout(loop, intervalMs);
+            timer = setTimeout(loop, nextDelayMs);
         }
     };
 

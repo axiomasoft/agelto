@@ -35,7 +35,7 @@
 
         @if (filled($state['url'] ?? null))
             <p class="mt-2 text-sm">
-                <a href="{{ $state['url'] }}" target="_blank" class="fi-link">Открыть разбор целиком</a>
+                <a href="{{ $state['url'] }}" target="_blank" rel="noopener noreferrer" class="fi-link">Открыть разбор целиком</a>
             </p>
         @endif
     @endif

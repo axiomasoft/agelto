@@ -19,6 +19,7 @@ use Illuminate\Contracts\Filesystem\Factory as FilesystemFactory;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Redis;
 use Laravel\Horizon\Contracts\MasterSupervisorRepository;
 use RuntimeException;
 use Throwable;
@@ -162,6 +163,14 @@ final readonly class ApplicationReadiness
                 if (! is_string($storedValue) || ! hash_equals($value, $storedValue)) {
                     throw new RuntimeException('cache round-trip mismatch');
                 }
+                if (config('session.driver') === 'redis') {
+                    $sessionConn = config('session.connection');
+                    $connectionName = is_string($sessionConn) && $sessionConn !== '' ? $sessionConn : 'session';
+                    Redis::connection($connectionName)->ping();
+                    if (Monotonic::nanoseconds() >= $deadlineNs) {
+                        throw new RuntimeException('session redis readiness deadline exceeded');
+                    }
+                }
             } finally {
                 if ($written && Monotonic::nanoseconds() < $deadlineNs) {
                     try {
@@ -199,6 +208,33 @@ final readonly class ApplicationReadiness
                     try {
                         $filesystem->delete(paths: $path);
                     } catch (Throwable) {
+                    }
+                }
+            }
+
+            if ($disk !== 'local'
+                && $disk !== 'estimates_s3'
+                && is_string(config('filesystems.disks.estimates_s3.bucket'))
+                && config('filesystems.disks.estimates_s3.bucket') !== '') {
+                $estimatesDisk = $this->filesystem->disk(name: 'estimates_s3');
+                $estimatesWritten = false;
+                try {
+                    if (Monotonic::nanoseconds() >= $deadlineNs) {
+                        throw new RuntimeException('estimates storage readiness deadline exceeded');
+                    }
+                    if (! $estimatesDisk->put(path: $path, contents: $value)) {
+                        throw new RuntimeException('estimates storage round-trip mismatch');
+                    }
+                    $estimatesWritten = true;
+                    if (Monotonic::nanoseconds() >= $deadlineNs || ! hash_equals($value, (string) $estimatesDisk->get(path: $path))) {
+                        throw new RuntimeException('estimates storage round-trip mismatch');
+                    }
+                } finally {
+                    if ($estimatesWritten && Monotonic::nanoseconds() < $deadlineNs) {
+                        try {
+                            $estimatesDisk->delete(paths: $path);
+                        } catch (Throwable) {
+                        }
                     }
                 }
             }

@@ -13,6 +13,7 @@ use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Closure;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Цикл долгоживущего daemon: tick → heartbeat → пауза. Heartbeat каждые
@@ -63,6 +64,7 @@ final class DaemonLoop
         $reportedError = null;
         $failures = 0;
         $ticks = 0;
+        $baselineTxLevel = $this->currentTransactionLevel();
         try {
             $this->heartbeats->register($instance, $daemon->kind());
         } catch (\Throwable $failure) {
@@ -81,12 +83,18 @@ final class DaemonLoop
                 if ($stop !== null) {
                     return $stop;
                 }
+                if ($this->currentTransactionLevel() > $baselineTxLevel) {
+                    $this->purgeConnection();
+                }
                 try {
                     $tick = $daemon->tick(heartbeat: $heartbeat);
                     $failures = 0;
                     $delayMs = $daemon->delayMs($tick);
                 } catch (\Throwable $failure) {
                     $failures++;
+                    if ($this->currentTransactionLevel() > $baselineTxLevel || DatabaseFailureClassifier::isTransient($failure)) {
+                        $this->purgeConnection();
+                    }
                     $tick = new DaemonTick(0, self::errorCode($failure));
                     ProcessLog::daemonError($daemon->kind()->value, (string) $tick->errorCode, $failure);
                     $delayMs = $this->policy->backoffMs($failures);
@@ -160,6 +168,23 @@ final class DaemonLoop
             $this->heartbeats->retire($instance);
         } catch (\Throwable $failure) {
             ProcessLog::daemonError($daemon->kind()->value, 'heartbeat_retire_failed', $failure);
+        }
+    }
+
+    private function currentTransactionLevel(): int
+    {
+        try {
+            return DB::connection()->transactionLevel();
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    private function purgeConnection(): void
+    {
+        try {
+            DB::purge();
+        } catch (\Throwable) {
         }
     }
 

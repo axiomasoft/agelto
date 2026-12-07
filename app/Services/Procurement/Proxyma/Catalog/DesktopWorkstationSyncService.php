@@ -80,16 +80,17 @@ final readonly class DesktopWorkstationSyncService
     /** @return ?array{id: string, name: string, route_profile_key: ?string} */
     public function authenticateWorkstation(#[\SensitiveParameter] string $bearerToken): ?array
     {
-        if ($bearerToken === '') {
+        if (preg_match('/^[0-9a-f]{64}$/', $bearerToken) !== 1) {
             return null;
         }
 
+        $hash = hash('sha256', $bearerToken);
         $row = DB::table('prc_desktop_workstations')
-            ->where('token_hash', hash('sha256', $bearerToken))
+            ->where('token_hash', $hash)
             ->where('enabled', true)
-            ->first(['id', 'name', 'route_profile_key']);
+            ->first(['id', 'name', 'route_profile_key', 'token_hash']);
 
-        if ($row === null) {
+        if ($row === null || ! is_string($row->token_hash) || ! hash_equals($row->token_hash, $hash)) {
             return null;
         }
 
@@ -97,6 +98,55 @@ final readonly class DesktopWorkstationSyncService
             'id' => self::str($row->id),
             'name' => self::str($row->name),
             'route_profile_key' => self::nullableStr($row->route_profile_key),
+        ];
+    }
+
+    public function disableWorkstation(string $workstationId): void
+    {
+        $updated = DB::table('prc_desktop_workstations')
+            ->where('id', $workstationId)
+            ->update([
+                'enabled' => false,
+                'updated_at' => now(),
+            ]);
+
+        if ($updated === 0) {
+            throw new \DomainException("Workstation not found: {$workstationId}");
+        }
+    }
+
+    public function enableWorkstation(string $workstationId): void
+    {
+        $updated = DB::table('prc_desktop_workstations')
+            ->where('id', $workstationId)
+            ->update([
+                'enabled' => true,
+                'updated_at' => now(),
+            ]);
+
+        if ($updated === 0) {
+            throw new \DomainException("Workstation not found: {$workstationId}");
+        }
+    }
+
+    /** @return array{workstation_id: string, token: string} */
+    public function rotateWorkstationToken(string $workstationId): array
+    {
+        $token = bin2hex(random_bytes(32));
+        $updated = DB::table('prc_desktop_workstations')
+            ->where('id', $workstationId)
+            ->update([
+                'token_hash' => hash('sha256', $token),
+                'updated_at' => now(),
+            ]);
+
+        if ($updated === 0) {
+            throw new \DomainException("Workstation not found: {$workstationId}");
+        }
+
+        return [
+            'workstation_id' => $workstationId,
+            'token' => $token,
         ];
     }
 
@@ -355,6 +405,9 @@ final readonly class DesktopWorkstationSyncService
         if (! in_array($status, self::ALLOWED_APPLY_STATUSES, true)) {
             throw new \InvalidArgumentException("Invalid apply status: {$status}");
         }
+        if ($appliedGeneration !== null && preg_match('/^b\d+(?::[a-z0-9_-]+)*$/', $appliedGeneration) !== 1) {
+            throw new \InvalidArgumentException('Invalid applied_generation format.');
+        }
 
         return DB::transaction(function () use ($workstationId, $profileName, $appliedGeneration, $status, $error): array {
             $binding = DB::table('prc_desktop_profile_bindings')
@@ -367,15 +420,32 @@ final readonly class DesktopWorkstationSyncService
                 throw new \DomainException("Profile binding not found: {$profileName}");
             }
 
-            // Отбрасываем устаревший ACK, если уже подтверждена более новая ревизия (b, r, e, c).
+            $desiredGeneration = self::nullableStr($binding->desired_generation);
             $currentApplied = is_string($binding->applied_generation) ? $binding->applied_generation : null;
-            if ($appliedGeneration !== null && $currentApplied !== null && $this->compareGenerations($appliedGeneration, $currentApplied) < 0) {
-                return [
-                    'profile_name' => $profileName,
-                    'applied_generation' => $currentApplied,
-                    'apply_status' => self::str($binding->apply_status),
-                    'stale' => true,
-                ];
+            $matchesBlockedDesired = $appliedGeneration !== null
+                && $desiredGeneration !== null
+                && $this->isBlockedGeneration($desiredGeneration)
+                && $appliedGeneration === $desiredGeneration;
+
+            if (! $matchesBlockedDesired) {
+                if ($desiredGeneration !== null && $this->isBlockedGeneration($desiredGeneration) && $status === 'applied') {
+                    return [
+                        'profile_name' => $profileName,
+                        'applied_generation' => $currentApplied,
+                        'apply_status' => self::str($binding->apply_status),
+                        'stale' => true,
+                    ];
+                }
+
+                // Отбрасываем устаревший ACK, если уже подтверждена более новая ревизия (b, r, e, c).
+                if ($appliedGeneration !== null && $currentApplied !== null && $this->compareGenerations($appliedGeneration, $currentApplied) < 0) {
+                    return [
+                        'profile_name' => $profileName,
+                        'applied_generation' => $currentApplied,
+                        'apply_status' => self::str($binding->apply_status),
+                        'stale' => true,
+                    ];
+                }
             }
 
             $nextAppliedGen = $appliedGeneration ?? $currentApplied;
@@ -429,6 +499,15 @@ final readonly class DesktopWorkstationSyncService
         }
 
         $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        if (strlen($encoded) > 1_048_576) {
+            throw new \InvalidArgumentException('Desktop capture payload exceeds maximum size of 1 MiB.');
+        }
+
+        $rawRouteId = $data['route_id'] ?? null;
+        if ($rawRouteId !== null && (! is_string($rawRouteId) || ! Str::isUuid($rawRouteId))) {
+            throw new \InvalidArgumentException('Invalid route_id.');
+        }
+        $routeId = $rawRouteId;
 
         return DB::transaction(function () use (
             $workstationId,
@@ -436,28 +515,47 @@ final readonly class DesktopWorkstationSyncService
             $workRevision,
             $profileName,
             $data,
+            $routeId,
             $schemaName,
             $regNumber,
             $eventKind,
             $encoded
         ): array {
-            $assertMatch = static function (\stdClass $existing) use ($workstationId, $workUuid, $workRevision, $eventKind, $encoded): array {
+            $assertMatch = static function (\stdClass $existing) use ($workstationId, $eventKind, $encoded): array {
                 if (self::str($existing->workstation_id) !== $workstationId) {
                     throw new \DomainException('Desktop capture already recorded by another workstation.');
                 }
-                $existingPayload = json_decode(self::str($existing->payload), true, 512, JSON_THROW_ON_ERROR);
-                $incomingPayload = json_decode($encoded, true, 512, JSON_THROW_ON_ERROR);
-                if (self::str($existing->event_kind) !== $eventKind || $existingPayload != $incomingPayload) {
+                $existingPayload = self::canonicalizeJson(json_decode(self::str($existing->payload), true, 512, JSON_THROW_ON_ERROR));
+                $incomingPayload = self::canonicalizeJson(json_decode($encoded, true, 512, JSON_THROW_ON_ERROR));
+                $existingJson = json_encode($existingPayload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                $incomingJson = json_encode($incomingPayload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                if (self::str($existing->event_kind) !== $eventKind || $existingJson !== $incomingJson) {
                     throw new \DomainException('Conflicting desktop capture for the same work_uuid and work_revision.');
                 }
 
                 return [
-                    'work_uuid' => $workUuid,
-                    'work_revision' => $workRevision,
+                    'work_uuid' => self::str($existing->work_uuid),
+                    'work_revision' => self::intVal($existing->work_revision),
                     'accepted' => true,
                     'duplicate' => true,
                 ];
             };
+
+            $workstation = DB::table('prc_desktop_workstations')
+                ->where('id', $workstationId)
+                ->first(['route_profile_key']);
+            $binding = DB::table('prc_desktop_profile_bindings')
+                ->where('workstation_id', $workstationId)
+                ->where('profile_name', $profileName)
+                ->first(['route_id']);
+
+            if ($routeId !== null) {
+                if ($binding === null || self::nullableStr($binding->route_id) !== $routeId) {
+                    throw new \DomainException('Desktop capture route_id does not match workstation profile binding.');
+                }
+            } elseif ($workstation !== null && self::nullableStr($workstation->route_profile_key) !== null && $binding === null) {
+                throw new \DomainException('Desktop capture profile is not bound to this workstation.');
+            }
 
             $existing = DB::table('prc_desktop_captures')
                 ->where('work_uuid', $workUuid)
@@ -469,9 +567,6 @@ final readonly class DesktopWorkstationSyncService
                 return $assertMatch($existing);
             }
 
-            $routeId = isset($data['route_id']) && is_string($data['route_id']) && Str::isUuid($data['route_id'])
-                ? $data['route_id']
-                : null;
             $appliedGen = isset($data['applied_generation']) && is_string($data['applied_generation'])
                 ? Str::limit($data['applied_generation'], 128, '')
                 : null;
@@ -877,6 +972,30 @@ final readonly class DesktopWorkstationSyncService
             isset($m[3]) ? (int) $m[3] : 0,
             isset($m[4]) ? (int) $m[4] : 0,
         ];
+    }
+
+    private function isBlockedGeneration(string $generation): bool
+    {
+        return preg_match(
+            '/^b\d+(?::r\d+)?(?::e\d+)?(?::c\d+)?:(?:disabled|removed_from_profile|endpoint_retired|unbound|route_missing|direct_forbidden|unsupported_protocol|unhealthy|secret_unavailable|secret_missing)$/',
+            $generation,
+        ) === 1;
+    }
+
+    private static function canonicalizeJson(mixed $value): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+        if (array_is_list($value)) {
+            return array_map(self::canonicalizeJson(...), $value);
+        }
+        ksort($value);
+        foreach ($value as $k => $v) {
+            $value[$k] = self::canonicalizeJson($v);
+        }
+
+        return $value;
     }
 
     private function assertValidProfileName(string $profileName): void

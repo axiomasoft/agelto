@@ -23,6 +23,8 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Network as E;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
+use App\Exceptions\Procurement\Network\ResponseDecodeFailed;
+use App\Exceptions\Procurement\Network\ResponseLimitExceeded;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Models\Procurement\Proxyma\NetworkAuthority;
 use App\Models\Procurement\Proxyma\TargetLink;
@@ -74,10 +76,10 @@ final readonly class CallerOutbound
                 ]);
             }
             if (in_array($denied->reason, ['probe_expired_backoff', 'probe_not_due', 'probe_already_owned', 'probe_route_missing'], true)) {
-                $retry = $this->targetCooldown($plan);
-                if ($retry !== null) {
-                    return new TransportDeferred(E\NetworkDeferralReason::TargetCooldown, $retry);
-                }
+                $retry = $this->targetCooldown($plan)
+                    ?? new RetryAt(DatabaseClock::now(DB::connection())->modify('+5 seconds'));
+
+                return new TransportDeferred(E\NetworkDeferralReason::TargetCooldown, $retry);
             }
             if ($denied->reason === 'owner_paused') {
                 return new TransportBlocked(E\NetworkBlockedReason::Paused);
@@ -92,18 +94,68 @@ final readonly class CallerOutbound
 
     private function targetCooldown(OutboundRequestPlan $plan): ?RetryAt
     {
-        $health = PackageSchema::tables()['target_health'];
-        $deadline = DB::table((new TargetLink)->getTable().' as link')
-            ->join($health.' as h', function (JoinClause $join): void {
-                $join->on('h.target_id', '=', 'link.target_id')->on('h.tenant_key', '=', 'link.tenant_key');
-            })
-            ->where('link.tenant_key', TenantKey::SYSTEM)->where('link.source_target_id', $plan->targetId->value)
-            ->whereRaw("((h.state = 'open' AND h.open_until > clock_timestamp())
-                OR (h.state = 'half_open' AND h.probe_until > clock_timestamp()))")
-            ->selectRaw("CASE WHEN h.state = 'open' THEN h.open_until ELSE h.probe_until END AS retry_at")
-            ->first()?->retry_at;
+        $tables = PackageSchema::tables();
+        $targetId = DB::table((new TargetLink)->getTable())
+            ->where('tenant_key', TenantKey::SYSTEM)
+            ->where('source_target_id', $plan->targetId->value)
+            ->value('target_id');
+        if (! is_string($targetId)) {
+            return null;
+        }
 
-        return is_string($deadline) ? new RetryAt(new \DateTimeImmutable($deadline)) : null;
+        $deadlines = [];
+        $targetDeadline = DB::table($tables['target_health'])
+            ->where('tenant_key', TenantKey::SYSTEM)
+            ->where('target_id', $targetId)
+            ->whereRaw("((state = 'open' AND open_until > clock_timestamp()) OR (state = 'half_open' AND probe_until > clock_timestamp()))")
+            ->selectRaw("MIN(CASE WHEN state = 'open' THEN open_until ELSE probe_until END) AS retry_at")
+            ->value('retry_at');
+        if (is_string($targetDeadline)) {
+            $deadlines[] = new \DateTimeImmutable($targetDeadline);
+        }
+
+        $routeTargetDeadline = DB::table($tables['route_target_health'])
+            ->where('tenant_key', TenantKey::SYSTEM)
+            ->where('target_id', $targetId)
+            ->whereRaw("((state = 'open' AND open_until > clock_timestamp()) OR (state = 'half_open' AND probe_until > clock_timestamp()))")
+            ->selectRaw("MIN(CASE WHEN state = 'open' THEN open_until ELSE probe_until END) AS retry_at")
+            ->value('retry_at');
+        if (is_string($routeTargetDeadline)) {
+            $deadlines[] = new \DateTimeImmutable($routeTargetDeadline);
+        }
+
+        $routeDeadline = DB::table($tables['route_health'].' as rh')
+            ->join($tables['route_target_health'].' as rth', static function (JoinClause $join): void {
+                $join->on('rth.route_id', '=', 'rh.route_id')->on('rth.tenant_key', '=', 'rh.tenant_key');
+            })
+            ->where('rh.tenant_key', TenantKey::SYSTEM)
+            ->where('rth.target_id', $targetId)
+            ->whereRaw("((rh.state = 'open' AND rh.open_until > clock_timestamp()) OR (rh.state = 'half_open' AND rh.probe_until > clock_timestamp()))")
+            ->selectRaw("MIN(CASE WHEN rh.state = 'open' THEN rh.open_until ELSE rh.probe_until END) AS retry_at")
+            ->value('retry_at');
+        if (is_string($routeDeadline)) {
+            $deadlines[] = new \DateTimeImmutable($routeDeadline);
+        }
+
+        $profileDeadline = DB::table($tables['profile_health'].' as ph')
+            ->join($tables['operations'].' as o', static function (JoinClause $join): void {
+                $join->on('o.profile_id', '=', 'ph.profile_id')->on('o.tenant_key', '=', 'ph.tenant_key');
+            })
+            ->where('o.tenant_key', TenantKey::SYSTEM)
+            ->where('o.id', $plan->physicalRequestId->value)
+            ->whereRaw("((ph.state = 'open' AND ph.open_until > clock_timestamp()) OR (ph.state = 'half_open' AND ph.probe_until > clock_timestamp()))")
+            ->selectRaw("MIN(CASE WHEN ph.state = 'open' THEN ph.open_until ELSE ph.probe_until END) AS retry_at")
+            ->value('retry_at');
+        if (is_string($profileDeadline)) {
+            $deadlines[] = new \DateTimeImmutable($profileDeadline);
+        }
+
+        if ($deadlines === []) {
+            return null;
+        }
+        usort($deadlines, static fn (\DateTimeImmutable $a, \DateTimeImmutable $b): int => $a <=> $b);
+
+        return new RetryAt($deadlines[0]);
     }
 
     private function send(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
@@ -145,10 +197,30 @@ final readonly class CallerOutbound
         };
         $last = $ids === [] ? null : new ProcessUuid($ids[array_key_last($ids)]->value);
         if ($result instanceof X\ExecutionSucceeded) {
-            return new TransportSucceeded($this->response($result->response, $plan, $budget, $last), $last);
+            try {
+                return new TransportSucceeded($this->response($result->response, $plan, $budget, $last), $last);
+            } catch (ResponseDecodeFailed) {
+                return new TransportDeferred(
+                    E\NetworkDeferralReason::AttemptsExhausted,
+                    new RetryAt(DatabaseClock::now(DB::connection())->modify('+30 seconds')),
+                    null,
+                    $last,
+                );
+            } catch (ResponseLimitExceeded) {
+                return new TransportBlocked(E\NetworkBlockedReason::PolicyReview, $last);
+            }
         }
         if ($result instanceof X\ExecutionDeferred) {
-            $response = $result->lastDeliveredResponse === null ? null : $this->response($result->lastDeliveredResponse, $plan, $budget, $last);
+            if ($result->lastDeliveredResponse !== null && $result->lastDeliveredResponse->body instanceof X\BinaryBodyArtifact) {
+                $result->lastDeliveredResponse->body->close();
+                $response = null;
+            } else {
+                try {
+                    $response = $result->lastDeliveredResponse === null ? null : $this->response($result->lastDeliveredResponse, $plan, $budget, $last);
+                } catch (ResponseDecodeFailed|ResponseLimitExceeded) {
+                    $response = null;
+                }
+            }
             $evidence = $response !== null && $last !== null && $response->status >= 400 && $response->body instanceof DecodedTextBody
                 ? new FinalHttpResponseEvidence($last, $response->status, $response->body) : null;
 

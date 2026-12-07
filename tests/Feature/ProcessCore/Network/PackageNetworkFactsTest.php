@@ -8,7 +8,7 @@ use Tests\Support\ProcessCore\PackageNetworkFacts;
 use Tests\Support\TestEnvironmentGuard;
 
 test('до установки package read projections возвращают типизированный пустой результат', function (): void {
-    TestEnvironmentGuard::assertBootstrapTestDatabase(app());
+    TestEnvironmentGuard::assertActiveTestDatabase(app());
     expect(DB::transactionLevel())->toBeGreaterThan(0);
     DB::statement('DROP TABLE IF EXISTS pxm_attempts, pxm_permits, pxm_demands CASCADE');
     expect(PackageNetworkFacts::attempts()->count())->toBe(0)

@@ -171,7 +171,7 @@ final class SafeRegex
             throw new InvalidArgumentException('Regex pattern must not contain backreferences.');
         }
 
-        if (preg_match('/(?:^|[^\\\\])(?:\\\\\\\\)*\(\?(?:R|0|&)/', $body) === 1) {
+        if (preg_match('/(?:^|[^\\\\])(?:\\\\\\\\)*\(\?(?:R|0|[+-]?\d+|&|P>)/', $body) === 1) {
             throw new InvalidArgumentException('Regex pattern must not contain recursive subpattern calls.');
         }
 
@@ -185,8 +185,9 @@ final class SafeRegex
 
         $length = strlen($body);
         $inClass = false;
+        $classStart = false;
         $captureGroups = 0;
-        /** @var list<array{hasQuantifier: bool, isCapturing: bool}> $groupStack */
+        /** @var list<array{hasQuantifier: bool, hasAlternation: bool, isCapturing: bool}> $groupStack */
         $groupStack = [];
 
         for ($i = 0; $i < $length; $i++) {
@@ -194,11 +195,21 @@ final class SafeRegex
 
             if ($char === '\\') {
                 $i++;
+                $classStart = false;
 
                 continue;
             }
 
             if ($inClass) {
+                if ($classStart && $char === '^') {
+                    continue;
+                }
+                if ($classStart && $char === ']') {
+                    $classStart = false;
+
+                    continue;
+                }
+                $classStart = false;
                 if ($char === ']') {
                     $inClass = false;
                 }
@@ -212,6 +223,7 @@ final class SafeRegex
 
             if ($char === '[') {
                 $inClass = true;
+                $classStart = true;
 
                 continue;
             }
@@ -225,7 +237,16 @@ final class SafeRegex
                 if ($isCapturing) {
                     $captureGroups++;
                 }
-                $groupStack[] = ['hasQuantifier' => false, 'isCapturing' => $isCapturing];
+                $groupStack[] = ['hasQuantifier' => false, 'hasAlternation' => false, 'isCapturing' => $isCapturing];
+
+                continue;
+            }
+
+            if ($char === '|') {
+                if ($groupStack !== []) {
+                    $topIndex = count($groupStack) - 1;
+                    $groupStack[$topIndex]['hasAlternation'] = true;
+                }
 
                 continue;
             }
@@ -242,9 +263,18 @@ final class SafeRegex
                     throw new InvalidArgumentException('Regex pattern must not contain nested quantifiers.');
                 }
 
-                if ($groupQuantified && $groupStack !== []) {
+                if ($groupQuantified && $closed['hasAlternation']) {
+                    throw new InvalidArgumentException('Regex pattern contains quantified alternation group.');
+                }
+
+                if ($groupStack !== []) {
                     $topIndex = count($groupStack) - 1;
-                    $groupStack[$topIndex]['hasQuantifier'] = true;
+                    if ($groupQuantified || $closed['hasQuantifier']) {
+                        $groupStack[$topIndex]['hasQuantifier'] = true;
+                    }
+                    if ($closed['hasAlternation']) {
+                        $groupStack[$topIndex]['hasAlternation'] = true;
+                    }
                 }
 
                 continue;

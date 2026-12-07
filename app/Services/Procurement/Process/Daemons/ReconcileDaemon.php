@@ -8,6 +8,8 @@ use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
+use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
+use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Closure;
 
@@ -24,7 +26,12 @@ final class ReconcileDaemon implements ProcessDaemon
     /** @var list<ReconcileCategory> */
     private array $categories = [];
 
-    public function __construct(private readonly DaemonPolicy $policy) {}
+    private bool $baselineEnsured = false;
+
+    public function __construct(
+        private readonly DaemonPolicy $policy,
+        private readonly ?ProcessAuthoritySync $authoritySync = null,
+    ) {}
 
     public function register(ReconcileCategory $category): void
     {
@@ -49,6 +56,10 @@ final class ReconcileDaemon implements ProcessDaemon
 
     public function tick(?Closure $heartbeat = null): DaemonTick
     {
+        if (! $this->baselineEnsured && $this->authoritySync !== null) {
+            $this->authoritySync->ensureBaseline();
+            $this->baselineEnsured = true;
+        }
         $processed = 0;
         $error = null;
         foreach ($this->categories as $category) {
@@ -56,6 +67,9 @@ final class ReconcileDaemon implements ProcessDaemon
             try {
                 $processed += $category->reconcile();
             } catch (\Throwable $failure) {
+                if (DatabaseFailureClassifier::isTransient($failure)) {
+                    throw $failure;
+                }
                 ProcessLog::daemonError('reconcile', 'reconcile_category_failed', $failure, ['category' => $category->name()]);
                 $error = 'reconcile_category_failed';
             }

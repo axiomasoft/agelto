@@ -68,6 +68,7 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Http\DnsResolver;
 use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Tests\Support\ProcessCore\Http\WireFixture;
+use Tests\Support\TestEnvironmentGuard;
 
 final class ProxymaCallerFixtures implements ExtensionProvider
 {
@@ -81,7 +82,9 @@ final class ProxymaCallerFixtures implements ExtensionProvider
 
     public static function install(WireFixture $wire, string $routeStrategy = 'uniform_random', bool $copyLegacyBudgetConstraints = false): void
     {
-        if (getenv('PROCESS_CORE_TEST') !== '1' || DB::selectOne('SELECT current_database() AS db')->db !== 'agelto_test') {
+        TestEnvironmentGuard::assertActiveTestDatabase(app());
+        $expectedDb = config('database.connections.pgsql.database');
+        if (getenv('PROCESS_CORE_TEST') !== '1' || DB::selectOne('SELECT current_database() AS db')->db !== $expectedDb) {
             throw new \LogicException('Caller fixtures require isolated agelto_test.');
         }
         ProxymaFixtures::resetAuthority();
@@ -242,7 +245,9 @@ final class ProxymaCallerFixtures implements ExtensionProvider
 
     public static function configure(): void
     {
-        if (getenv('PROCESS_CORE_TEST') !== '1' || DB::selectOne('SELECT current_database() AS db')->db !== 'agelto_test') {
+        TestEnvironmentGuard::assertActiveTestDatabase(app());
+        $expectedDb = config('database.connections.pgsql.database');
+        if (getenv('PROCESS_CORE_TEST') !== '1' || DB::selectOne('SELECT current_database() AS db')->db !== $expectedDb) {
             throw new \LogicException('Caller runtime requires isolated agelto_test.');
         }
         app()->forgetScopedInstances();

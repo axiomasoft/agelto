@@ -1379,6 +1379,41 @@ class VendorDeliveryTest(unittest.TestCase):
             self.assertFalse((output / "local/vendors" / key / "unrelated.txt").exists())
             self.assertFalse((output / "local/vendors" / key / "auth.json").exists())
 
+    def test_parallel_processes_option_validates_bounds_and_forwards_for_unit(self):
+        for bad in ("1", "17", "abc"):
+            with patch.dict(os.environ, {"CORE_TEST_PARALLEL": bad}, clear=False):
+                with self.assertRaisesRegex(rig.GuardError, "CORE_TEST_PARALLEL"):
+                    rig.parallel_processes()
+
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.dict(os.environ, {"CORE_TEST_PARALLEL": "8"}, clear=False), \
+                patch.object(rig, "verify_composer_install"), \
+                patch.object(rig, "identity"), patch.object(rig, "stop_workers"), \
+                patch.object(rig, "verify_fixture_inputs"), patch.object(rig, "fixture_proof"), \
+                patch.object(rig, "prepare_runtime"), patch.object(rig, "compose") as compose:
+            folder = Path(temp)
+            commands = []
+
+            def execute(*args, **kwargs):
+                commands.append(args)
+                if args[0] == "cp":
+                    suite = rig.ET.Element("testsuite")
+                    el = rig.ET.SubElement(suite, "testcase", name="parallel unit", assertions="1")
+                    _ = el
+                    rig.ET.ElementTree(suite).write(folder / "junit.xml")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            compose.side_effect = execute
+            self.assertEqual(rig.suite(folder, "unit"), {"executed": 1, "exit": 0})
+            pest = next(command for command in commands if command[0] == "exec")
+            self.assertIn("--parallel", pest)
+            self.assertIn("--processes=8", pest)
+
+        with patch.dict(os.environ, {"CORE_TEST_PARALLEL": "8"}, clear=False), \
+                patch.object(rig, "verify_composer_install"), \
+                self.assertRaisesRegex(rig.GuardError, "CORE_TEST_PARALLEL"):
+            rig.suite(Path("/tmp"), "execution")
+
 
 if __name__ == "__main__":
     unittest.main()

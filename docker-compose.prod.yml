@@ -85,7 +85,7 @@ services:
       APP_URL: ${APP_URL}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       DB_CONNECTION: pgsql
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_DATABASE: ${DB_DATABASE}
@@ -200,9 +200,9 @@ services:
       - redis_password
       - minio_app_password
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -f '[a]rtisan schedule:work' >/dev/null && php artisan app:readiness --only=scheduler >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "pgrep -f '[a]rtisan schedule:work' >/dev/null && php artisan app:readiness --only=scheduler --isolated >/dev/null || exit 1"]
       interval: 30s
-      timeout: 5s
+      timeout: 15s
       retries: 3
       start_period: 30s
     environment: *prod_env

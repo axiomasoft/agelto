@@ -25,9 +25,13 @@ final class AsyncOperationRepository
 
     public function get(string $physical): ?ProviderRow
     {
+        $maxHours = config('llm.agenthub.recovery_max_hours', 24);
+        $hours = is_int($maxHours) && $maxHours > 0 ? $maxHours : 24;
+
         return ProviderRow::one("SELECT *, encode(request_sha256,'hex') AS request_hash, deadline_at <= clock_timestamp() AS expired,
             deadline_at + interval '5 minutes' <= clock_timestamp() AS evidence_expired,
-            next_poll_at > clock_timestamp() AS waiting FROM llm_async_operations WHERE physical_call_id=?", [$physical]);
+            created_at + make_interval(hours => ?) <= clock_timestamp() AS recovery_expired,
+            next_poll_at > clock_timestamp() AS waiting FROM llm_async_operations WHERE physical_call_id=?", [$hours, $physical]);
     }
 
     public function canRecoverInWork(ProviderRow $operation): bool
@@ -50,6 +54,13 @@ final class AsyncOperationRepository
     {
         DB::update("UPDATE llm_async_operations SET last_http_status=404,last_error_code='registration_pending',updated_at=clock_timestamp()
             WHERE physical_call_id=? AND remote_job_id IS NULL", [$physical]);
+    }
+
+    public function markRecoveryTtlExpired(string $physical): void
+    {
+        DB::update("UPDATE llm_async_operations SET last_error_code='recovery_ttl_expired',
+            next_poll_at=clock_timestamp()+interval '1 day',updated_at=clock_timestamp()
+            WHERE physical_call_id=?", [$physical]);
     }
 
     public function rememberTerminalReceipt(string $physical, string $bytes): void

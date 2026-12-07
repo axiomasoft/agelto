@@ -30,7 +30,9 @@ use App\Dto\Procurement\Platform\Diagnostics\ResponseAssessment;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Enums\Procurement\Network\IdempotencyClass;
+use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Platform\AssessmentReason;
 use App\Enums\Procurement\Platform\Completeness;
@@ -110,12 +112,32 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         ]);
         $outcome = $this->outbound->execute($plan, $context, $payload);
 
-        return match (true) {
-            $outcome instanceof TransportDeferred => new FetchDeferred($outcome->reason, $outcome->retryAt),
-            $outcome instanceof TransportBlocked => new FetchBlocked($outcome->reason),
-            $outcome instanceof TransportSucceeded => new ListingFetched($this->parse($request, $outcome->response, $context)),
-            default => throw new \LogicException('Unknown transport outcome.'),
-        };
+        if ($outcome instanceof TransportDeferred) {
+            return new FetchDeferred($outcome->reason, $outcome->retryAt);
+        }
+        if ($outcome instanceof TransportBlocked) {
+            return new FetchBlocked($outcome->reason);
+        }
+        if (! $outcome instanceof TransportSucceeded) {
+            throw new \LogicException('Unknown transport outcome.');
+        }
+
+        $response = $outcome->response;
+        $body = $response->body instanceof DecodedTextBody ? $response->body->utf8 : '';
+        $isCsvContent = preg_match(EisDefaultParsingRules::LISTING_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '') === 1;
+        $isWaf = in_array($response->status, EisDefaultParsingRules::WAF_HTTP_STATUSES, true)
+            || EisDefaultParsingRules::isAnubisHtml($body);
+        if ($isWaf || in_array($response->status, EisDefaultParsingRules::TRANSIENT_HTTP_STATUSES, true)
+            || (! $isCsvContent && EisDefaultParsingRules::isTransientErrorHtml($body))) {
+            $reason = $isWaf ? NetworkDeferralReason::RateLimit : NetworkDeferralReason::DependencyUnavailable;
+
+            return new FetchDeferred(
+                $reason,
+                new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.EisDefaultParsingRules::WAF_RETRY_DELAY_SECONDS.'S'))),
+            );
+        }
+
+        return new ListingFetched($this->parse($request, $response, $context));
     }
 
     public function parse(ListingRequest $request, ResponseEnvelope $response, ExecutionContext|OutboundExecutionContext|null $context = null): ListingPage
@@ -141,8 +163,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             $context?->tick();
             $batch = (new EisCsvParser($this->csvReader, $rules->csvDialect))->parseBatch($body, microtime(true) + $this->policy->listing->parserSeconds, tick: $context === null ? null : $context->tick(...));
             $count = $batch['records'];
-            $requiredHeaders = $this->requiredHeaders($rules);
-            if ($batch['header'] === null || array_diff($requiredHeaders, $batch['header']) !== []) {
+            if ($batch['header'] === null || ! $this->hasRequiredHeaders($rules, $batch['header'])) {
                 return $invalid(AssessmentReason::SchemaMismatch, $count);
             }
             $rows = $batch['rows'];
@@ -152,7 +173,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             $timezone = $rules->dateParsing->timezone !== '' ? $rules->dateParsing->timezone : $this->policy->sourceTimezone->getName();
             $parser = new EisSummaryParser(new EisSourceClock($timezone), $rules, $this->summaryMapper);
             $day = (new \DateTimeImmutable($cursor->day))->format('d.m.Y');
-            $dateColumn = $this->dateColumnForField($rules, $cursor->dateField);
+            $dateColumn = $this->dateColumnForField($rules, $cursor->dateField, $batch['header']);
             $summaries = [];
             foreach ($rows as $row) {
                 $context?->tick();
@@ -210,29 +231,40 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         return $cursor;
     }
 
-    /** @return list<string> */
-    private function requiredHeaders(ListingRuleSetDto $rules): array
+    /** @param list<string> $headers */
+    private function hasRequiredHeaders(ListingRuleSetDto $rules, array $headers): bool
     {
         if ($rules->columns === null) {
-            return EisDefaultParsingRules::LISTING_REQUIRED_HEADERS;
+            return array_diff(EisDefaultParsingRules::LISTING_REQUIRED_HEADERS, $headers) === [];
         }
 
-        $headers = [];
+        $matchedAnyRequired = false;
         foreach ($rules->columns->columns as $column) {
-            if ($column->required && isset($column->headerAliases[0])) {
-                $headers[] = $column->headerAliases[0];
+            if (! $column->required || $column->headerAliases === []) {
+                continue;
+            }
+            $matchedAnyRequired = true;
+            if (array_intersect($column->headerAliases, $headers) === []) {
+                return false;
             }
         }
 
-        return $headers !== [] ? $headers : EisDefaultParsingRules::LISTING_REQUIRED_HEADERS;
+        return $matchedAnyRequired || array_diff(EisDefaultParsingRules::LISTING_REQUIRED_HEADERS, $headers) === [];
     }
 
-    private function dateColumnForField(ListingRuleSetDto $rules, string $dateField): string
+    /** @param list<string> $headers */
+    private function dateColumnForField(ListingRuleSetDto $rules, string $dateField, array $headers = []): string
     {
         $target = $dateField === 'publish' ? 'publishedAt' : 'updatedAt';
         if ($rules->columns !== null) {
             foreach ($rules->columns->columns as $column) {
-                if ($column->targetField === $target && isset($column->headerAliases[0])) {
+                if ($column->targetField === $target && $column->headerAliases !== []) {
+                    foreach ($column->headerAliases as $alias) {
+                        if (in_array($alias, $headers, true)) {
+                            return $alias;
+                        }
+                    }
+
                     return $column->headerAliases[0];
                 }
             }

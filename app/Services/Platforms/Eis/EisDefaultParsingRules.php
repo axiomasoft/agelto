@@ -43,7 +43,66 @@ final readonly class EisDefaultParsingRules
     /** @var list<int> */
     public const array WAF_HTTP_STATUSES = [403, 429];
 
+    /** @var list<int> */
+    public const array TRANSIENT_HTTP_STATUSES = [403, 429, 502, 503, 504];
+
     public const int WAF_RETRY_DELAY_SECONDS = 60;
+
+    public static function isAnubisHtml(string $body): bool
+    {
+        if ($body === '') {
+            return false;
+        }
+
+        return str_contains($body, 'id="anubis_challenge"')
+            || str_contains($body, "id='anubis_challenge'")
+            || str_contains($body, '/.within.website/x/')
+            || mb_stripos($body, 'Не удалось подтвердить, что запрос выполнен пользователем') !== false;
+    }
+
+    public static function isTransientErrorHtml(string $body): bool
+    {
+        if ($body === '' || str_contains($body, 'cardMainInfo__purchaseLink')) {
+            return false;
+        }
+        if (stripos($body, '<html') === false && stripos($body, '<!doctype') === false && stripos($body, '<body') === false) {
+            return false;
+        }
+
+        $markers = [
+            'Произошла ошибка при обработке',
+            '<h1>Произошла ошибка',
+            '<title>Ошибка',
+            'Произошла непредвиденная ошибка',
+            'ведутся технические работы',
+            'проводятся технические работы',
+            'Регламентные работы',
+            'Портал временно недоступен',
+            'Сервис временно недоступен',
+        ];
+        foreach ($markers as $marker) {
+            if (mb_stripos($body, $marker) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param list<string> $markers */
+    public static function matchesNotFoundMarkers(string $body, array $markers): bool
+    {
+        if ($body === '' || $markers === []) {
+            return false;
+        }
+        foreach ($markers as $marker) {
+            if ($marker !== '' && mb_stripos($body, $marker) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /** @var array<string, string> */
     public const array LISTING_QUERY_FLAGS = [

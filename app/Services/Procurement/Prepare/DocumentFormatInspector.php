@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Prepare;
 
 use App\Dto\Procurement\Prepare\DocumentFormatEvidence;
 use App\Enums\Procurement\Document\UnprocessableReason;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -45,13 +46,13 @@ final readonly class DocumentFormatInspector
             }
             $stream = $disk->readStream($location->path);
         } catch (FilesystemException $failure) {
-            ProcessLog::dependencyUnavailable('storage', $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
-            throw new DependencyUnavailable('storage', previous: $failure);
+            throw new DependencyUnavailable(Dependency::Storage, previous: $failure);
         }
 
         if (! is_resource($stream)) {
-            throw new DependencyUnavailable('storage');
+            throw new DependencyUnavailable(Dependency::Storage);
         }
 
         try {
@@ -86,7 +87,7 @@ final readonly class DocumentFormatInspector
             '7z' => str_starts_with($content, "7z\xbc\xaf'\x1c"),
             'rar' => str_starts_with($content, "Rar!\x1a\x07\0") || str_starts_with($content, "Rar!\x1a\x07\x01\0"),
             'xls', 'doc' => str_starts_with($content, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
-            'xlsx', 'docx', 'odt', 'gsfx', 'zip' => str_starts_with($content, 'PK'),
+            'xlsx', 'docx', 'odt', 'ods', 'gsfx', 'zip' => str_starts_with($content, 'PK'),
             default => true,
         };
     }

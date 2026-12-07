@@ -15,7 +15,6 @@ use App\Services\Procurement\Process\Daemons\ProjectorDaemon;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Daemons\RelayDaemon;
-use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageQueueMap;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -73,11 +72,6 @@ final class ProcessDaemonCommand extends Command
         // Fail fast: несогласованная карта очередей/Horizon не должна молча публиковать wake.
         app(StageQueueMap::class);
         $daemon = $this->daemon($kind);
-        if ($kind === DaemonKind::Feed || $kind === DaemonKind::Reconcile) {
-            // Control scopes и lanes существуют до первого admission; recovery и
-            // fault detector берут тот же prefix и не создают отсутствующие authority rows молча.
-            app(ProcessAuthoritySync::class)->ensureBaseline();
-        }
         $this->trapSignals();
         $instance = new ProcessUuid(Str::lower((string) Str::uuid()));
         $this->info("Process daemon {$kind->value} запущен: instance {$instance->value}.");

@@ -20,7 +20,7 @@ Artisan::command('guard:sync-roles', function () {
     $this->comment('Roles are code-defined in AzGuard 2.0.');
 })->purpose('No-op compatibility alias for AzGuard 2.0 code-defined roles');
 
-Schedule::command('partitions:maintain')->daily()->withoutOverlapping();
+Schedule::command('partitions:maintain')->daily()->withoutOverlapping(60);
 Schedule::call(ApplicationReadiness::recordSchedulerHeartbeat(...))->everyMinute();
 
 // `$hasTable` — ленивый schema-guard внутри `when()`, который не обращается к БД при загрузке
@@ -62,23 +62,23 @@ $hasTable = (static function (): Closure {
 
 Schedule::command('process:schedule-acquisition')
     ->everyMinute()
-    ->withoutOverlapping()
+    ->withoutOverlapping(5)
     ->when(static fn (): bool => $hasTable('prc_acquisition_schedules'));
 
 // Delivery, recovery and document due production belong to durable daemons.
-Schedule::command('process:retention')
+Schedule::command('process:retention --batches=20')
     ->hourly()
-    ->withoutOverlapping()
+    ->withoutOverlapping(30)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
 Schedule::command('proxyma:prune')
     ->hourly()
-    ->withoutOverlapping()
+    ->withoutOverlapping(30)
     ->when(static fn (): bool => $hasTable(table: PackageSchema::tables()['operations'], connection: Config::string('proxyma.connection')));
 Schedule::command('process:health-report')
     ->everyFiveMinutes()
-    ->withoutOverlapping()
+    ->withoutOverlapping(5)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
 Schedule::command('process:diagnostics')
     ->everyFiveMinutes()
-    ->withoutOverlapping()
+    ->withoutOverlapping(5)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));

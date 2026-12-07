@@ -17,6 +17,7 @@ use App\Enums\Llm\AsyncOperationStatus;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
@@ -259,7 +260,21 @@ final readonly class AgentHubAsyncGeneration
         $job = $operation->nullableString('remote_job_id');
         $raw = $operation->nullableString('terminal_receipt_body');
         if ($raw === null) {
-            if (! $this->operations->scheduleFinancialPoll($physical, max(30, $hub->pollInterval))) {
+            if ($operation->bool('recovery_expired')) {
+                if ($operation->nullableString('last_error_code') !== 'recovery_ttl_expired') {
+                    LogChannel::Process->warning('process.agenthub_recovery_ttl_expired', [
+                        'physical_call_id' => $physical,
+                        'connection_id' => $connectionId,
+                        'remote_job_id' => $job,
+                        'poll_attempts' => $operation->int('poll_attempts'),
+                    ]);
+                }
+                $this->operations->markRecoveryTtlExpired($physical);
+
+                return null;
+            }
+            $backoffDelay = min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts')))));
+            if (! $this->operations->scheduleFinancialPoll($physical, $backoffDelay)) {
                 return null;
             }
             $exchange = $this->network->forFinancialRecovery($hub, $physical, $job);

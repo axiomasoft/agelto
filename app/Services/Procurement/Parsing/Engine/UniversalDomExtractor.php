@@ -31,7 +31,7 @@ final class UniversalDomExtractor implements DomExtractor
         $previous = libxml_use_internal_errors(true);
 
         try {
-            $dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOWARNING | LIBXML_NOERROR);
+            $dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOWARNING | LIBXML_NOERROR | LIBXML_NONET | LIBXML_COMPACT);
             libxml_clear_errors();
         } finally {
             libxml_use_internal_errors($previous);

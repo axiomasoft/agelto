@@ -3,6 +3,9 @@
 namespace Tests;
 
 use App\Services\Procurement\Process\Execution\StageRegistry;
+use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
+use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
+use AzGuard\Storage\Internal\StorageRegistry;
 use AzGuard\Testing\InteractsWithAzGuard;
 use Database\Seeders\NetworkAuthoritySeeder;
 use Illuminate\Database\Events\MigrationsStarted;
@@ -10,6 +13,8 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Proxyma\Application\Extensions\DefinitionRegistry;
+use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\TestEnvironmentGuard;
 use Tests\Support\TestFilesystemIsolation;
@@ -21,6 +26,26 @@ abstract class TestCase extends BaseTestCase
     protected bool $dropTypes = true;
 
     protected string $seeder = NetworkAuthoritySeeder::class;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        if (! $this->setUpHasRun) {
+            return;
+        }
+
+        // AzGuard StorageRegistry and Proxyma scoped DB participants resolve DB::connection()
+        // during application bootstrap, before ParallelTesting::setUpTestCase switches to
+        // agelto_test_test_{token} via DB::purge() and before RefreshDatabase installs its
+        // wrapping db.transactions manager. Rebind them to the active connection.
+        $this->app->forgetInstance(StorageRegistry::class);
+        $this->app->forgetInstance(ConnectionScope::class);
+        $this->app->forgetInstance(ProcessOwnerAuthority::class);
+        $this->app->forgetInstance(AdapterSendGuard::class);
+        $this->app->forgetInstance(DefinitionRegistry::class);
+        $this->setUpInteractsWithAzGuard();
+    }
 
     /**
      * Падает сразу, если тесты подключились к dev-БД (RefreshDatabase выполняет

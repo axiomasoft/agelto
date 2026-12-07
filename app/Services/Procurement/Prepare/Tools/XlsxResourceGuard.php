@@ -19,7 +19,7 @@ final class XlsxResourceGuard
             return false;
         }
 
-        if ($extension !== 'xlsx') {
+        if (! in_array($extension, ['xlsx', 'ods'], true)) {
             return true;
         }
 

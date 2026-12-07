@@ -447,3 +447,131 @@ test('нездоровый маршрут в pxm_route_health блокирует
         '--workstation' => (string) Str::uuid(),
     ])->assertExitCode(1);
 });
+
+test('ack отзыва сходится, >1 MiB и чужой route_id отклоняются, канонический JSON сравнивается строго, disable/enable/rotate работают', function (): void {
+    P::activate();
+    Artisan::call('guard:sync-roles');
+    $user = User::factory()->create();
+    $user->assignRole(OperatorRole::class);
+    $this->actingAs($user);
+
+    $commands = app(CatalogCommands::class);
+    $sync = app(DesktopWorkstationSyncService::class);
+    $tenant = TenantKey::system();
+
+    $ep = Uuid::random();
+    $route1 = Uuid::random();
+    $route2 = Uuid::random();
+    $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $ep,
+        $tenant,
+        ProxyProtocol::Http,
+        '10.40.0.1',
+        8080,
+        null,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route1,
+        $tenant,
+        'eis-rev-route-1',
+        RouteKind::Proxy,
+        $ep,
+        true,
+        new EgressIdentity('egress-rev-1'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route2,
+        $tenant,
+        'eis-rev-route-2',
+        RouteKind::Proxy,
+        $ep,
+        true,
+        new EgressIdentity('egress-rev-2'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+
+    $ws = $sync->registerWorkstation('ws-hardening-1');
+    $sync->bindProfile($ws['workstation_id'], 'eis-1', $route1->value);
+
+    // 1. Revocation ACK convergence (b1:r1:disabled after b1:r2:e3:c1 must not be treated as stale when desired is b1:r1:disabled).
+    DB::table('prc_desktop_profile_bindings')
+        ->where('workstation_id', $ws['workstation_id'])
+        ->where('profile_name', 'eis-1')
+        ->update([
+            'desired_generation' => 'b1:r1:disabled',
+            'applied_generation' => 'b1:r2:e3:c1',
+            'apply_status' => 'applied',
+        ]);
+
+    // Delayed active `applied` ACK is rejected while desired is blocked.
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => 'eis-1',
+        'applied_generation' => 'b1:r9:e9:c9',
+        'status' => 'applied',
+    ])->assertOk()->assertJson(['stale' => true]);
+
+    // Revocation ACK matching desired_generation converges cleanly with no-store header.
+    $ackResp = $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [
+        'profile' => 'eis-1',
+        'applied_generation' => 'b1:r1:disabled',
+        'status' => 'blocked',
+        'error' => 'route_disabled',
+    ])->assertOk()->assertJson(['stale' => false, 'apply_status' => 'blocked']);
+    expect($ackResp->headers->get('Cache-Control'))->toContain('no-store');
+
+    // 2. Capture size cap (> 1 MiB -> 422), route_id ownership mismatch (-> 409), strict canonical JSON equality.
+    $huge = [
+        'work_uuid' => (string) Str::uuid(),
+        'work_revision' => 2,
+        'profile_name' => 'eis-1',
+        'route_id' => $route1->value,
+        'schema_name' => 'eis.common_info_fields.v1',
+        'reg_number' => '0338200009125000002',
+        'event_kind' => 'finished',
+        'payload' => ['blob' => str_repeat('x', 1_100_000)],
+    ];
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $huge)->assertStatus(422);
+
+    $wrongRoute = $huge;
+    $wrongRoute['route_id'] = $route2->value;
+    $wrongRoute['payload'] = ['fields' => [['label' => 'ИКЗ', 'value' => '1']]];
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $wrongRoute)->assertStatus(409);
+
+    $workUuid = (string) Str::uuid();
+    $first = [
+        'work_uuid' => $workUuid,
+        'work_revision' => 2,
+        'profile_name' => 'eis-1',
+        'route_id' => $route1->value,
+        'schema_name' => 'eis.common_info_fields.v1',
+        'reg_number' => '0338200009125000003',
+        'event_kind' => 'finished',
+        'payload' => ['a' => 1, 'b' => 2],
+    ];
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $first)->assertOk()->assertJson(['duplicate' => false]);
+
+    $reordered = $first;
+    $reordered['payload'] = ['b' => 2, 'a' => 1];
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $reordered)->assertOk()->assertJson(['duplicate' => true]);
+
+    $strictDiff = $first;
+    $strictDiff['payload'] = ['a' => '1', 'b' => 2];
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/captures', $strictDiff)->assertStatus(409);
+
+    // 3. disable / enable / rotate-token lifecycle via CLI & service.
+    $this->artisan('desktop:workstation', ['action' => 'disable', '--workstation' => $ws['workstation_id']])->assertExitCode(0);
+    $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertUnauthorized();
+
+    $this->artisan('desktop:workstation', ['action' => 'enable', '--workstation' => $ws['workstation_id']])->assertExitCode(0);
+    $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk();
+
+    $rotated = $sync->rotateWorkstationToken($ws['workstation_id']);
+    $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertUnauthorized();
+    $this->withToken($rotated['token'])->getJson('/api/desktop/v1/config')->assertOk();
+});

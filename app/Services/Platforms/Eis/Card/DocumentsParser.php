@@ -60,7 +60,7 @@ final readonly class DocumentsParser
 
             if ($this->extractor !== null && $docRule !== null && $docRule->itemSelectors !== null) {
                 $dom = new \DOMDocument;
-                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOERROR | LIBXML_NOWARNING);
+                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET | LIBXML_COMPACT);
                 $extracted = $this->extractor->extract(new \DOMXPath($dom), $docRule);
                 $expectedItemsCount = $this->firstMatching($block, $docRule->itemSelectors, 'div.attachment')->count();
                 if (count($extracted) < $expectedItemsCount) {

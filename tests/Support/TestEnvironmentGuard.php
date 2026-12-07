@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\ParallelTesting;
 use RuntimeException;
 
 /**
@@ -22,6 +23,30 @@ final class TestEnvironmentGuard
      *
      * RefreshDatabase выполняет migrate:fresh — запуск по dev-БД уничтожит данные.
      */
+    public static function assertActiveTestDatabase(Application $app): void
+    {
+        $token = ParallelTesting::token();
+        if (is_string($token) && $token !== '') {
+            $config = $app->make('config');
+            $default = (string) $config->get('database.default');
+            $database = $config->get("database.connections.{$default}.database");
+            if ($database !== 'agelto_test') {
+                if ($app->environment() !== 'testing' || $default !== 'pgsql'
+                    || filled($config->get("database.connections.{$default}.url"))) {
+                    throw new RuntimeException('ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: нужны APP_ENV=testing, pgsql и пустой DB_URL. Проверьте phpunit.xml/tests/bootstrap.php.');
+                }
+                if (getenv('PROCESS_CORE_TEST') === '1') {
+                    self::assertProcessCoreIdentity(app: $app);
+                }
+                self::assertParallelTestDatabase($app, is_string($database) ? $database : '', $token);
+
+                return;
+            }
+        }
+
+        self::assertBootstrapTestDatabase($app);
+    }
+
     public static function assertBootstrapTestDatabase(Application $app): void
     {
         $config = $app->make('config');

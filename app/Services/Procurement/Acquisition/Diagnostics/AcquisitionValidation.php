@@ -30,6 +30,7 @@ use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Repositories\Procurement\Network\AdapterHealthRepository;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
@@ -136,13 +137,13 @@ final readonly class AcquisitionValidation
             try {
                 $this->tx->run(fn () => $this->adapters->release($owner));
             } catch (\Throwable $cleanupFailure) {
-                ProcessLog::dependencyUnavailable('database', $cleanupFailure);
+                ProcessLog::dependencyUnavailable(Dependency::Database, $cleanupFailure);
             }
             if ($probe !== null) {
                 try {
                     $this->tx->run(fn () => $this->operations->close($probe));
                 } catch (\Throwable $cleanupFailure) {
-                    ProcessLog::dependencyUnavailable('database', $cleanupFailure);
+                    ProcessLog::dependencyUnavailable(Dependency::Database, $cleanupFailure);
                 }
             }
         }

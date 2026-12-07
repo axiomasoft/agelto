@@ -47,7 +47,7 @@ final readonly class EventJournalParser
 
             if ($this->extractor !== null && $journalRule !== null && $journalRule->rowSelectors !== null && $journalRule->descriptionSelectors !== null) {
                 $dom = new \DOMDocument;
-                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOERROR | LIBXML_NOWARNING);
+                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET | LIBXML_COMPACT);
                 $extracted = $this->extractor->extract(new \DOMXPath($dom), $journalRule);
                 foreach ($extracted as $item) {
                     $occurredAt = $item['date'] !== null ? $this->parseDate($item['date']) : null;

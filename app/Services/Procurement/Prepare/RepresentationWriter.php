@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Prepare;
 
 use App\Actions\Procurement\Document\FinalizeRepresentationAction;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -101,7 +102,7 @@ final readonly class RepresentationWriter
                     $disk->delete($stagingPath);
                 }
             } catch (\Throwable $cleanupFailure) {
-                ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
+                ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
             }
         }
 

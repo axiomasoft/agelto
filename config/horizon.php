@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Str;
 
 return [
@@ -85,7 +86,10 @@ return [
     |
     */
 
-    'middleware' => ['web'],
+    'middleware' => [
+        'web',
+        AuthenticateSession::class,
+    ],
 
     /*
     |--------------------------------------------------------------------------

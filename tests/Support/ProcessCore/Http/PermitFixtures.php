@@ -68,7 +68,7 @@ final class PermitFixtures
 
     public static function clean(): void
     {
-        TestEnvironmentGuard::assertBootstrapTestDatabase(app());
+        TestEnvironmentGuard::assertActiveTestDatabase(app());
         if (getenv('PROCESS_CORE_TEST') !== '1') {
             throw new \LogicException('Permit fixtures require isolated core rig.');
         }

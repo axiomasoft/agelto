@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Laravel\Pulse\Http\Middleware\Authorize;
 use Laravel\Pulse\Pulse;
 use Laravel\Pulse\Recorders;
@@ -124,6 +125,7 @@ return [
 
     'middleware' => [
         'web',
+        AuthenticateSession::class,
         Authorize::class,
     ],
 
@@ -190,6 +192,7 @@ return [
                 // '#^http://127\.0\.0\.1:13714#', // Inertia SSR...
             ],
             'groups' => [
+                '#^([^?]+)\?.*$#' => '\1?[redacted]',
                 // '#^https://api\.github\.com/repos/.*$#' => 'api.github.com/repos/*',
                 // '#^https?://([^/]*).*$#' => '\1',
                 // '#/\d+#' => '/*',

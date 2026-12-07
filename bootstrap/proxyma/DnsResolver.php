@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use RuntimeException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 final readonly class DnsResolver
@@ -36,13 +37,20 @@ echo json_encode($addresses, JSON_THROW_ON_ERROR);
 PHP;
         $process = new Process([PHP_BINARY, '-d', 'display_errors=0', '-r', $script, '--', $host]);
         $process->setTimeout($timeoutMs / 1000);
-        $process->run();
+        try {
+            $process->run();
+        } catch (ProcessTimedOutException) {
+            throw new RuntimeException('DNS resolution timed out.');
+        }
         if (! $process->isSuccessful()) {
             throw new RuntimeException('DNS resolution failed.');
         }
         $result = json_decode($process->getOutput(), true, 8, JSON_THROW_ON_ERROR);
         if (! is_array($result) || ! array_is_list($result)) {
             throw new RuntimeException('Invalid DNS response.');
+        }
+        if ($result === []) {
+            throw new RuntimeException('DNS resolution returned no addresses.');
         }
 
         return $result;

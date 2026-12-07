@@ -157,11 +157,11 @@ final readonly class PrepareHandler implements StageHandler
 
             return new StageBlocked(BlockedReason::PreparationRecipeMismatch);
         } catch (ArtifactUnavailable $failure) {
-            ProcessLog::dependencyUnavailable('storage', $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
             return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } catch (ToolUnavailable $failure) {
-            ProcessLog::dependencyUnavailable('converter', $failure);
+            ProcessLog::dependencyUnavailable(Dependency::Converter, $failure);
 
             return new StageDeferred(DeferralReason::ConverterUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } finally {
@@ -169,19 +169,19 @@ final readonly class PrepareHandler implements StageHandler
                 try {
                     $this->workspace->finish($r->workspace);
                 } catch (\Throwable $cleanupFailure) {
-                    ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
                 }
             }
             try {
                 $this->gc->cleanup($r->spool);
             } catch (\Throwable $cleanupFailure) {
-                ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
+                ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
             }
             if (! $keepOutput) {
                 try {
                     $this->gc->cleanup($r->output);
                 } catch (\Throwable $cleanupFailure) {
-                    ProcessLog::dependencyUnavailable('storage', $cleanupFailure);
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
                 }
             }
         }

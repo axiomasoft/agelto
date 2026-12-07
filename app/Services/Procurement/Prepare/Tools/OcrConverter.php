@@ -54,6 +54,8 @@ final readonly class OcrConverter
                 $this->tools->run(
                     command: [
                         TypedConfig::nonEmptyString('ai.tools.ocrmypdf_bin'),
+                        '--jobs', '1',
+                        '--tesseract-timeout', (string) TypedConfig::positiveInt('documents.prepare.tesseract_timeout_seconds', 60),
                         '--language', $this->languages(),
                         '--sidecar', $sidecar,
                         '--output-type', 'pdf',

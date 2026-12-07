@@ -23,6 +23,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
@@ -65,7 +66,7 @@ final readonly class AnalysisFeeder implements ReconcileCategory
                 $context = $this->selector->selectForDocument($candidate);
                 $hasFile = Storage::disk($candidate->fileDisk)->fileExists($candidate->fileKey);
             } catch (FilesystemException $failure) {
-                ProcessLog::dependencyUnavailable('storage', $failure);
+                ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
                 continue;
             } catch (OperationDenied $denied) {

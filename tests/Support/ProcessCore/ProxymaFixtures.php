@@ -37,7 +37,7 @@ final class ProxymaFixtures
 
     public static function resetAuthority(): void
     {
-        TestEnvironmentGuard::assertBootstrapTestDatabase(app());
+        TestEnvironmentGuard::assertActiveTestDatabase(app());
         if (getenv('PROCESS_CORE_TEST') !== '1') {
             throw new \LogicException('Authority cleanup requires the isolated rig.');
         }

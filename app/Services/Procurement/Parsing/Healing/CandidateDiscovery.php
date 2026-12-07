@@ -94,6 +94,9 @@ final class CandidateDiscovery
 
         $containerSelector = $containerNode !== null ? $this->buildElementSelector($containerNode) : null;
         $itemSelector = $this->buildElementSelector($itemNode);
+        if ($itemSelector === '') {
+            return false;
+        }
         $titleSelector = $firstLink->parentNode instanceof DOMElement && strtolower($firstLink->parentNode->tagName) === 'span'
             ? 'span > a[href*="filestore"]'
             : 'a[href*="filestore"]';
@@ -146,12 +149,15 @@ final class CandidateDiscovery
         }
 
         $tableSelector = $this->buildElementSelector($tableNode);
+        if ($tableSelector === '') {
+            return false;
+        }
         $rowSelector = $tableSelector.' tbody tr';
 
         $tdNode = $this->findAncestorByTag($tzSpan, 'td');
         $trNode = $this->findAncestorByTag($tzSpan, 'tr');
 
-        $dateSelector = 'td:has(span.timeZoneName)';
+        $dateSelector = 'td span.timeZoneName';
         $descriptionSelector = 'td:nth-child(2)';
 
         if ($trNode !== null && $tdNode !== null) {
@@ -363,6 +369,9 @@ final class CandidateDiscovery
      */
     private function prependSelector(array &$container, string $key, string $selector): bool
     {
+        if ($selector === '') {
+            return false;
+        }
         $existing = $container[$key] ?? [];
         if (! is_array($existing)) {
             $existing = [];
@@ -398,7 +407,7 @@ final class CandidateDiscovery
                             $sameTagCount++;
                         }
                     }
-                    if ($sameTagCount >= 1) {
+                    if ($sameTagCount >= 2 || ($current->hasAttribute('class') && trim($current->getAttribute('class')) !== '')) {
                         return $current;
                     }
                 }
@@ -440,7 +449,7 @@ final class CandidateDiscovery
     {
         $tag = strtolower($element->tagName);
         $id = trim($element->getAttribute('id'));
-        if ($id !== '' && preg_match('/^[A-Za-z_-][A-Za-z0-9_-]*$/', $id) === 1) {
+        if ($id !== '' && preg_match('/^[A-Za-z_-][A-Za-z0-9_-]*$/', $id) === 1 && preg_match('/\d{4,}$/', $id) !== 1) {
             return $tag.'#'.$id;
         }
 
@@ -457,6 +466,6 @@ final class CandidateDiscovery
             }
         }
 
-        return $tag;
+        return '';
     }
 }

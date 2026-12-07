@@ -56,7 +56,7 @@ final readonly class SecretRedactor
         if (is_string($value)) {
             $value = preg_replace('~(/bot)\d+:[A-Za-z0-9_-]+~i', '$1[redacted]', $value) ?? '[redacted]';
             $value = str_replace($this->tokens, '[redacted]', $value);
-            $value = preg_replace('~(https?://)[^/\s@]+@~i', '$1[redacted]@', $value);
+            $value = preg_replace('~([a-z][a-z0-9+.-]*://)[^/\s@]+@~i', '$1[redacted]@', $value) ?? '[redacted]';
 
             return preg_replace('~(https?://[^\s?#]+)[?#][^\s]*~i', '$1?[redacted]', $value);
         }
