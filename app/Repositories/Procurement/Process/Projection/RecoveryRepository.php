@@ -262,13 +262,19 @@ final readonly class RecoveryRepository
 
             return RecoveryOutcome::Recovered;
         }
-        if (! $work->bool('claim_expired')) {
+        $claimVisibility = $this->policy->claimVisibilitySeconds($stage);
+        $maxClaimWindow = $claimVisibility * 2;
+        $groupDeadlineExpired = LedgerRow::one(
+            "SELECT g.admitted_at + make_interval(secs => ?) <= clock_timestamp() AS expired
+             FROM prc_admission_groups g
+             WHERE g.id = ? AND g.state = 'admitted' AND g.dispatch_generation = ?",
+            [$maxClaimWindow, $group->string('id'), $dispatch],
+        )?->bool('expired') ?? false;
+        if (! $work->bool('claim_expired') && ! $groupDeadlineExpired) {
             return RecoveryOutcome::Skipped;
         }
 
-        $claimVisibility = $this->policy->claimVisibilitySeconds($stage);
-        $maxClaimWindow = $claimVisibility * 2;
-        $row = LedgerRow::one(
+        $row = $groupDeadlineExpired ? null : LedgerRow::one(
             "UPDATE prc_process_work w
              SET dispatch_generation = w.dispatch_generation + 1,
                  dispatch_claim_until = LEAST(
@@ -285,12 +291,15 @@ final readonly class RecoveryRepository
         );
         if ($row === null) {
             $released = LedgerRow::one(
-                "UPDATE prc_process_work
+                "UPDATE prc_process_work w
                  SET state = 'ready', reason_code = NULL, dispatch_claim_until = NULL,
-                     transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-                 WHERE id = ? AND state = 'admitted' AND dispatch_generation = ? AND dispatch_claim_until <= clock_timestamp()
-                 RETURNING transition_seq",
-                [$snapshot->workId->value->value, $dispatch],
+                     transition_seq = w.transition_seq + 1, updated_at = clock_timestamp()
+                 FROM prc_admission_groups g
+                 WHERE w.id = ? AND w.state = 'admitted' AND w.dispatch_generation = ?
+                   AND g.id = ? AND g.state = 'admitted' AND g.dispatch_generation = ?
+                   AND (w.dispatch_claim_until <= clock_timestamp() OR g.admitted_at + make_interval(secs => ?) <= clock_timestamp())
+                 RETURNING w.transition_seq",
+                [$snapshot->workId->value->value, $dispatch, $group->string('id'), $dispatch, $maxClaimWindow],
             ) ?? throw new \LogicException('Admitted deadline release fence did not match the locked work.');
             $this->works->releaseGroupLocked($group, count($prefix->members), 'claim_expired');
             $this->transitions->recordWork(new TransitionData(

@@ -46,6 +46,8 @@ use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Document\ArtifactRepairRepository;
+use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Document\DownloadCapacityLocks;
@@ -54,6 +56,7 @@ use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\DaemonHeartbeatRepository;
 use App\Repositories\Procurement\Process\Projection\PlatformMetricsReadRepository;
+use App\Repositories\Procurement\Process\Projection\RecoveryRepository;
 use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -1015,9 +1018,12 @@ test('PC-5 / 06 §1.3: когорта с исключительно capped-до�
 
         // Cohort A has ONLY capped work queued, so Cohort B must be allowed to fill the remaining 3 slots (5 -> 8, total 10)!
         expect(app(WorkFeeder::class)->tick('analysis'))->toBe(3)
-            ->and(ExecutionFixtures::laneCounts('analysis'))->toBe(['outstanding' => 10, 'running' => 0])
-            ->and($admissions->activeByCohort(DB::table('prc_process_lanes')->where('lane_key', 'analysis')->value('id')))
-            ->toBe(['manual' => 8, 'platform:eis' => 2]);
+            ->and(ExecutionFixtures::laneCounts('analysis'))->toBe(['outstanding' => 10, 'running' => 0]);
+
+        $activeByCohort = $admissions->activeByCohort(DB::table('prc_process_lanes')->where('lane_key', 'analysis')->value('id'));
+        expect($activeByCohort)->toHaveCount(2)
+            ->and($activeByCohort['manual'] ?? null)->toBe(8)
+            ->and($activeByCohort['platform:eis'] ?? null)->toBe(2);
 
         foreach ([...$cohortBEligible1['works'], ...$cohortBEligible2['works']] as $grantedB) {
             expect(ExecutionFixtures::work($grantedB)->state)->toBe('admitted');
@@ -1043,7 +1049,13 @@ test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и об
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
     $originalS3 = config('filesystems.disks.s3');
+    $originalLiveSeconds = config('process.daemons.live_seconds');
+    $originalHeartbeatSeconds = config('process.daemons.heartbeat_seconds');
     try {
+        // Tight liveness window (20s TTL, 10s heartbeat throttle): S3 timeout must leave room for worst-case throttle < 20s!
+        config()->set('process.daemons.live_seconds', 20);
+        config()->set('process.daemons.heartbeat_seconds', 10);
+
         $domain = DocumentStorageFixtures::domain(100_000, 'pc6-s3-hb');
         $policy = new DaemonPolicy(app('config'), maxTicks: 1);
         $clock = new class implements ProcessClock
@@ -1064,8 +1076,7 @@ test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и об
         };
 
         $observedTimeouts = [];
-        $stepSeconds = $policy->heartbeatSeconds + 6; // 16s per S3 request: 2 requests (DELETE+HEAD) = 32s > 30s liveSeconds!
-        $configureSlowS3 = static function () use ($clock, &$stepSeconds, &$observedTimeouts): void {
+        $configureSlowS3 = static function () use ($clock, &$observedTimeouts): void {
             Storage::forgetDisk('s3');
             config()->set('filesystems.disks.s3', [
                 'driver' => 's3',
@@ -1079,9 +1090,10 @@ test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и об
                 'throw' => true,
                 'report' => false,
                 'http' => ['connect_timeout' => 5, 'timeout' => 60],
-                'http_handler' => static function ($request, array $options) use ($clock, &$stepSeconds, &$observedTimeouts) {
-                    $observedTimeouts[] = $options['timeout'] ?? null;
-                    $clock->seconds += $stepSeconds;
+                'http_handler' => static function ($request, array $options) use ($clock, &$observedTimeouts) {
+                    $timeout = (float) ($options['timeout'] ?? 0);
+                    $observedTimeouts[] = $timeout;
+                    $clock->seconds += (int) ceil($timeout);
                     if ($request->getMethod() === 'HEAD') {
                         $res = new Response(404);
 
@@ -1110,7 +1122,30 @@ test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и об
             DB::update('UPDATE prc_storage_domains SET accounted_durable_bytes = accounted_durable_bytes + 128 WHERE id = ?', [$domain->value]);
         };
 
-        // 1. Single slow candidate: DELETE (16s) + HEAD (16s) = 32s > 30s liveSeconds, yet intermediate heartbeats keep daemon alive!
+        $assertMaxBeatGapBelowLiveness = static function (array $beatTimestamps, int $livenessTtl): void {
+            expect(count($beatTimestamps))->toBeGreaterThanOrEqual(2);
+            $maxGap = 0;
+            for ($i = 1; $i < count($beatTimestamps); $i++) {
+                $maxGap = max($maxGap, $beatTimestamps[$i] - $beatTimestamps[$i - 1]);
+            }
+            expect($maxGap)->toBeLessThan($livenessTtl);
+        };
+
+        $beatTimestamps = [];
+        $advancedPreIoThrottle = false;
+        DB::listen(static function (QueryExecuted $query) use ($clock, $policy, &$beatTimestamps, &$advancedPreIoThrottle): void {
+            if (str_starts_with($query->sql, 'UPDATE prc_process_daemon_heartbeats SET last_tick_at')
+                || str_starts_with($query->sql, 'INSERT INTO prc_process_daemon_heartbeats')) {
+                $beatTimestamps[] = $clock->seconds;
+            }
+            if (! $advancedPreIoThrottle && str_contains($query->sql, 'FROM prc_document_blobs')) {
+                // Simulate 9s already elapsed since last DB heartbeat so pre-I/O heartbeat is throttled (< 10s).
+                $advancedPreIoThrottle = true;
+                $clock->seconds = $policy->heartbeatSeconds - 1;
+            }
+        });
+
+        // 1. Single slow candidate starting just before heartbeat throttle boundary (9s < 10s).
         $seedMarkedBlob('single-slow');
 
         $heartbeats = app(DaemonHeartbeatRepository::class);
@@ -1118,31 +1153,28 @@ test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и об
         $daemon = new ReconcileDaemon($policy);
         $daemon->register($reconciler);
 
-        $beatSqlCount = 0;
-        DB::listen(static function (QueryExecuted $query) use (&$beatSqlCount): void {
-            if (str_starts_with($query->sql, 'UPDATE prc_process_daemon_heartbeats SET last_tick_at')) {
-                $beatSqlCount++;
-            }
-        });
-
         $instance = LedgerFixtures::uuid();
         $loop = new DaemonLoop(clock: $clock, heartbeats: $heartbeats, policy: $policy, memoryUsage: static fn (): int => 0);
         expect($loop->run(daemon: $daemon, instance: $instance, shouldStop: static fn (): bool => false))
             ->toBe(DaemonLoop::STOP_MAX_TICKS)
-            ->and(DB::table('prc_document_blobs')->where('object_key', 'blobs/pc6-single-slow')->exists())->toBeFalse()
-            ->and($beatSqlCount)->toBeGreaterThanOrEqual(2);
+            ->and(DB::table('prc_document_blobs')->where('object_key', 'blobs/pc6-single-slow')->exists())->toBeFalse();
 
+        $assertMaxBeatGapBelowLiveness($beatTimestamps, $policy->liveSeconds);
+
+        $maxExpectedBudget = max(2, intdiv(max(2, $policy->liveSeconds - $policy->heartbeatSeconds), 2));
         expect($observedTimeouts)->not->toBeEmpty();
         foreach ($observedTimeouts as $timeout) {
-            expect($timeout)->toBeFloat()->toBeLessThanOrEqual(10.0)->toBeLessThan((float) $policy->liveSeconds);
+            expect($timeout)->toBeFloat()
+                ->toBeLessThanOrEqual((float) $maxExpectedBudget)
+                ->toBeLessThan((float) ($policy->liveSeconds - $policy->heartbeatSeconds - 1));
         }
 
         // 2. Long batch (> BLOB_BATCH = 25): 30 slow candidates across 2 daemon ticks.
-        $stepSeconds = $policy->heartbeatSeconds + 1;
         for ($i = 0; $i < 30; $i++) {
             $seedMarkedBlob('batch-'.$i);
         }
-        $beatSqlCount = 0;
+        $beatTimestamps = [];
+        $clock->seconds = 0;
         $longPolicy = new DaemonPolicy(app('config'), maxTicks: 2);
         $longDaemon = new ReconcileDaemon($longPolicy);
         $longDaemon->register(app(DocumentStorageReconciler::class));
@@ -1151,10 +1183,194 @@ test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и об
         expect($longLoop->run(daemon: $longDaemon, instance: LedgerFixtures::uuid(), shouldStop: static fn (): bool => false))
             ->toBe(DaemonLoop::STOP_MAX_TICKS)
             ->and(DB::table('prc_document_blobs')->where('storage_domain_id', $domain->value)->count())->toBe(0)
-            ->and($beatSqlCount)->toBeGreaterThanOrEqual(30);
+            ->and(count($beatTimestamps))->toBeGreaterThanOrEqual(30);
+
+        $assertMaxBeatGapBelowLiveness($beatTimestamps, $longPolicy->liveSeconds);
     } finally {
         Storage::forgetDisk('s3');
         config()->set('filesystems.disks.s3', $originalS3);
+        config()->set('process.daemons.live_seconds', $originalLiveSeconds);
+        config()->set('process.daemons.heartbeat_seconds', $originalHeartbeatSeconds);
+        ExecutionFixtures::truncateLedger();
+        DocumentStorageFixtures::reset();
+        DB::beginTransaction();
+    }
+});
+
+test('PC-4: RecoveryRepository выбирает и освобождает admitted work с истёкшим абсолютным deadline группы даже при будущем dispatch_claim_until', function (): void {
+    FinalizeFixtures::authority([StageCode::Listing], lanes: [
+        'acquisition' => ['max_outstanding' => 4, 'max_running' => 1, 'low_watermark' => 3, 'refill_max' => 4],
+        'acquisition.listing' => ['max_outstanding' => 4, 'max_running' => 1, 'low_watermark' => 3, 'refill_max' => 4],
+    ]);
+    $holder = ExecutionFixtures::listingWork('manual');
+    $waiting = ExecutionFixtures::listingWork('manual');
+    expect(app(WorkFeeder::class)->tick('acquisition'))->toBe(2);
+
+    $works = app(WorkStoreRepository::class);
+    expect($works->claim($holder, ExecutionFixtures::delivery($holder))->status)->toBe(ClaimStatus::Claimed)
+        ->and($works->claim($waiting, ExecutionFixtures::delivery($waiting))->status)->toBe(ClaimStatus::CapacityWait);
+
+    // Group absolute capacity-wait deadline (admitted_at + 600s) expired, while dispatch_claim_until is still in the future.
+    DB::update("UPDATE prc_admission_groups SET admitted_at = clock_timestamp() - interval '620 seconds' WHERE work_id = ? AND state <> 'released'", [$waiting->value->value]);
+    DB::update("UPDATE prc_process_work SET dispatch_claim_until = clock_timestamp() + interval '180 seconds' WHERE id = ?", [$waiting->value->value]);
+
+    $selected = array_map(static fn (WorkId $id): string => $id->value->value, app(RecoveryRepository::class)->admittedCandidates(10));
+    expect($selected)->toContain($waiting->value->value)
+        ->and(app(RecoveryReconciler::class)->recoverAdmitted())->toBe(1);
+
+    $releasedRow = ExecutionFixtures::work($waiting);
+    $releasedGroup = DB::table('prc_admission_groups')->where('work_id', $waiting->value->value)->sole();
+    expect([$releasedRow->state, $releasedRow->reason_code, $releasedRow->dispatch_claim_until])->toBe(['ready', null, null])
+        ->and([$releasedGroup->state, $releasedGroup->release_reason])->toBe(['released', 'claim_expired'])
+        ->and(DB::table('prc_process_reservations')->where('work_id', $waiting->value->value)->count())->toBe(0)
+        ->and(ExecutionFixtures::laneCounts('acquisition'))->toBe(['outstanding' => 1, 'running' => 1])
+        ->and(app(WorkFeeder::class)->tick('acquisition'))->toBe(1)
+        ->and(ExecutionFixtures::work($waiting)->state)->toBe('admitted');
+});
+
+test('PC-5: WorkFeeder сбрасывает continuation cursor к голове после continuation grant, не допуская голодания разблокированной головы под хвостом', function (): void {
+    config()->set('process.admission.candidate_limit', 5);
+    ExecutionFixtures::authority([StageCode::Listing], lanes: [
+        'acquisition' => ['max_outstanding' => 25, 'max_running' => 25, 'low_watermark' => 24, 'refill_max' => 4],
+        'acquisition.listing' => ['max_outstanding' => 25, 'max_running' => 25, 'low_watermark' => 24, 'refill_max' => 4],
+    ]);
+
+    // 100 skipped head rows (pages 1..20 at candidate_limit=5).
+    $headWorks = [];
+    $headIds = [];
+    for ($i = 0; $i < 100; $i++) {
+        $w = ExecutionFixtures::listingWork('manual');
+        ExecutionFixtures::age($w, 500 - $i);
+        DB::insert(
+            "INSERT INTO prc_admission_groups (id, work_id, dispatch_generation, required_lane_set_hash, state, admitted_at)
+             VALUES (?, ?, 1, decode(?, 'hex'), 'admitted', clock_timestamp())",
+            [LedgerFixtures::uuid()->value, $w->value->value, ExecutionFixtures::hash('head-revisit-'.$i)->hex],
+        );
+        $headWorks[] = $w;
+        $headIds[] = $w->value->value;
+    }
+
+    $tail101 = ExecutionFixtures::listingWork('manual');
+    ExecutionFixtures::age($tail101, 200);
+
+    $feeder = app(WorkFeeder::class);
+    // Tick 1 scans pages 1..20 (all skipped) and advances cursor past #100; Tick 2 grants #101.
+    expect($feeder->tick('acquisition'))->toBe(0)
+        ->and($feeder->tick('acquisition'))->toBe(1)
+        ->and(ExecutionFixtures::work($tail101)->state)->toBe('admitted');
+
+    // Unlock rows 1..100 while adding new tail candidates #102..#120.
+    DB::table('prc_admission_groups')->whereIn('work_id', $headIds)->delete();
+    $newTail = [];
+    for ($j = 0; $j < 19; $j++) {
+        $t = ExecutionFixtures::listingWork('manual');
+        ExecutionFixtures::age($t, 150 - $j);
+        $newTail[] = $t;
+    }
+
+    // Run 4 ticks (refill_max = 4 -> 16 grants): older head rows must be admitted instead of admitting only #102..#120.
+    $totalGranted = 0;
+    for ($tick = 0; $tick < 4; $tick++) {
+        $totalGranted += $feeder->tick('acquisition');
+    }
+    expect($totalGranted)->toBe(16);
+
+    $admittedHeadCount = 0;
+    foreach ($headWorks as $w) {
+        if (ExecutionFixtures::work($w)->state === 'admitted') {
+            $admittedHeadCount++;
+        }
+    }
+    $admittedNewTailCount = 0;
+    foreach ($newTail as $t) {
+        if (ExecutionFixtures::work($t)->state === 'admitted') {
+            $admittedNewTailCount++;
+        }
+    }
+
+    expect($admittedHeadCount)->toBeGreaterThanOrEqual(15)
+        ->and($admittedNewTailCount)->toBeLessThanOrEqual(1);
+});
+
+test('PC-6: DocumentStorageReconciler пробрасывает heartbeat в BlobStore::recoverStoppedRepair и chunk-hashing цикл', function (): void {
+    DB::commit();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    try {
+        $domain = DocumentStorageFixtures::domain(1_000_000, 'pc6-repair-hb');
+        $payload = str_repeat('R', 8192 * 10); // 10 chunks of 8192 bytes.
+        $artifact = DocumentStorageFixtures::upload($payload, $domain);
+        $blob = app(ProcessTransaction::class)->run(function () use ($domain, $artifact) {
+            app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+            return app(ArtifactRepository::class)->acquireLocked($artifact);
+        });
+
+        $writeStoppedOwner = static function () use ($blob): void {
+            $disk = Storage::disk($blob->disk);
+            $ownerPath = $disk->path($blob->objectKey).'.repair-owner';
+            file_put_contents($ownerPath, json_encode([
+                'blob' => $blob->id->value,
+                'key' => $blob->objectKey,
+                'pid' => 999999999,
+                'start' => 'dead-start',
+            ], JSON_THROW_ON_ERROR));
+        };
+
+        // 1. Direct reconcile() verifies heartbeat callback fires per 8KB chunk during hashing.
+        expect(app(ArtifactRepairRepository::class)->beginRepair($blob))->toBeTrue();
+        $writeStoppedOwner();
+
+        $reconciler = app(DocumentStorageReconciler::class);
+        $callbackInvocations = 0;
+        $cleaned = $reconciler->reconcile(static function () use (&$callbackInvocations): void {
+            $callbackInvocations++;
+        });
+        expect($cleaned)->toBe(1)
+            ->and($callbackInvocations)->toBeGreaterThanOrEqual(10)
+            ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred')
+            ->and(is_file(Storage::disk($blob->disk)->path($blob->objectKey).'.repair-owner'))->toBeFalse();
+
+        // 2. DaemonLoop + ReconcileDaemon with slow clock advancing across chunk hashing triggers multiple DB heartbeats.
+        expect(app(ArtifactRepairRepository::class)->beginRepair($blob))->toBeTrue();
+        $writeStoppedOwner();
+
+        $policy = new DaemonPolicy(app('config'), maxTicks: 1);
+        $clock = new class implements ProcessClock
+        {
+            public int $seconds = 0;
+
+            public function dbNow(): DbInstant
+            {
+                return app(SystemProcessClock::class)->dbNow();
+            }
+
+            public function monotonicNs(): int
+            {
+                $this->seconds += 4;
+
+                return $this->seconds * 1_000_000_000;
+            }
+
+            public function sleep(Duration $duration): void {}
+        };
+
+        $beatSqlCount = 0;
+        DB::listen(static function (QueryExecuted $query) use (&$beatSqlCount): void {
+            if (str_starts_with($query->sql, 'UPDATE prc_process_daemon_heartbeats SET last_tick_at')) {
+                $beatSqlCount++;
+            }
+        });
+
+        $daemon = new ReconcileDaemon($policy);
+        $daemon->register($reconciler);
+        $loop = new DaemonLoop(clock: $clock, heartbeats: app(DaemonHeartbeatRepository::class), policy: $policy, memoryUsage: static fn (): int => 0);
+
+        expect($loop->run(daemon: $daemon, instance: LedgerFixtures::uuid(), shouldStop: static fn (): bool => false))
+            ->toBe(DaemonLoop::STOP_MAX_TICKS)
+            ->and($beatSqlCount)->toBeGreaterThanOrEqual(3)
+            ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');
+    } finally {
         ExecutionFixtures::truncateLedger();
         DocumentStorageFixtures::reset();
         DB::beginTransaction();

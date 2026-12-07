@@ -54,12 +54,13 @@ final readonly class RecoveryQueryRepository
      */
     public function admittedCandidates(int $limit, ?array &$cursor = null): array
     {
-        [$control, $bindings] = $this->controlPredicate();
+        [$control, $controlBindings] = $this->controlPredicate();
+        [$groupDeadline, $deadlineBindings] = $this->groupDeadlineExpiredPredicate();
 
         return $this->selectWorkIds(
-            where: "state = 'admitted' AND (dispatch_claim_until <= clock_timestamp() OR {$control})",
+            where: "state = 'admitted' AND (dispatch_claim_until <= clock_timestamp() OR {$groupDeadline} OR {$control})",
             sortColumn: 'dispatch_claim_until',
-            bindings: $bindings,
+            bindings: [...$deadlineBindings, ...$controlBindings],
             limit: $limit,
             cursor: $cursor,
         );
@@ -365,7 +366,30 @@ final readonly class RecoveryQueryRepository
     }
 
     /**
-     * @param  list<string>  $bindings
+     * SQL-предикат admitted work, чей абсолютный capacity-wait deadline admission group
+     * (admitted_at + 2 * claim_visibility_seconds) истёк, даже если dispatch_claim_until ещё в будущем.
+     *
+     * @return array{string, list<int|string>}
+     */
+    private function groupDeadlineExpiredPredicate(): array
+    {
+        $cases = [];
+        $bindings = [];
+        foreach (StageCode::cases() as $code) {
+            $cases[] = 'WHEN ? THEN ?::int';
+            $bindings[] = $code->value;
+            $bindings[] = $this->policy->claimVisibilitySeconds($code) * 2;
+        }
+        $caseSql = 'CASE prc_process_work.stage '.implode(' ', $cases).' END';
+
+        return [
+            "EXISTS (SELECT 1 FROM prc_admission_groups g WHERE g.work_id = prc_process_work.id AND g.state = 'admitted' AND g.admitted_at + make_interval(secs => {$caseSql}) <= clock_timestamp())",
+            $bindings,
+        ];
+    }
+
+    /**
+     * @param  list<int|string>  $bindings
      * @param  array{sort: string, id: string}|null  $cursor
      * @return list<WorkId>
      */
@@ -387,7 +411,7 @@ final readonly class RecoveryQueryRepository
      * строк, в этом же вызове добирается начало очереди до $limit (без дублирования строк), чтобы
      * ни неразрешимый префикс не блокировал хвост, ни короткий хвост не скрывал ошибки префикса.
      *
-     * @param  list<string>  $bindings
+     * @param  list<int|string>  $bindings
      * @param  array{sort: string, id: string}|null  $cursor
      * @return list<LedgerRow>
      */

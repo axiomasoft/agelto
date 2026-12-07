@@ -83,7 +83,8 @@ final class DocumentStorageReconciler implements ReconcileCategory
             $heartbeat?->__invoke();
             $this->repairCursor = $blob->id;
             try {
-                $cleaned += (int) $this->blobs->recoverStoppedRepair($blob);
+                $cleaned += (int) $this->blobs->recoverStoppedRepair($blob, $heartbeat);
+                $heartbeat?->__invoke();
             } catch (\LogicException $invariant) {
                 throw $invariant;
             } catch (\Throwable $failure) {

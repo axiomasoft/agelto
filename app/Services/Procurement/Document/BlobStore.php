@@ -372,12 +372,15 @@ final readonly class BlobStore
         }
     }
 
-    public function recoverStoppedRepair(BlobReference $blob): bool
+    /** @param  (\Closure(): void)|null  $heartbeat */
+    public function recoverStoppedRepair(BlobReference $blob, ?\Closure $heartbeat = null): bool
     {
         TransactionGuard::forbidActive('Object I/O');
+        $heartbeat?->__invoke();
         $disk = Storage::disk($blob->disk);
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter && config("filesystems.disks.{$blob->disk}.driver") === 's3') {
             $claim = $this->artifacts->remoteRepairClaim($blob);
+            $heartbeat?->__invoke();
             $claimedAt = $claim?->nullableString('repair_claimed_at');
             $attempt = $claim?->nullableString('repair_attempt_id');
             if ($claimedAt === null || $attempt === null) {
@@ -385,15 +388,19 @@ final readonly class BlobStore
             }
 
             // A subsequent writer can retry a missing or incomplete repair; the canonical key remains catalogued.
-            return $this->workspace->remoteWriterStopped($blob->disk, new ProcessUuid($attempt))
-                && $this->artifacts->finishRemoteRepair($blob, claim: $claimedAt);
+            $stopped = $this->workspace->remoteWriterStopped($blob->disk, new ProcessUuid($attempt));
+            $heartbeat?->__invoke();
+
+            return $stopped && $this->artifacts->finishRemoteRepair($blob, claim: $claimedAt);
         }
         if (! $this->workspace->repairWriterStopped($blob)) {
             return false;
         }
-        if (! $this->matchesBlob($disk, $blob->objectKey, $blob->hash, $blob->sizeBytes, null)) {
+        $heartbeat?->__invoke();
+        if (! $this->matchesBlob($disk, $blob->objectKey, $blob->hash, $blob->sizeBytes, null, $heartbeat)) {
             return false;
         }
+        $heartbeat?->__invoke();
         $this->workspace->clearRepairWriter($blob);
         $this->artifacts->finishRepair($blob);
 
@@ -405,8 +412,15 @@ final readonly class BlobStore
         return $this->matchesBlob($disk, $key, $artifact->hash, $artifact->sizeBytes, $execution);
     }
 
-    private function matchesBlob(Filesystem $disk, string $key, ContentHash $expectedHash, int $expectedSize, ?ExecutionContext $execution): bool
-    {
+    /** @param  (\Closure(): void)|null  $onTick */
+    private function matchesBlob(
+        Filesystem $disk,
+        string $key,
+        ContentHash $expectedHash,
+        int $expectedSize,
+        ?ExecutionContext $execution,
+        ?\Closure $onTick = null,
+    ): bool {
         if (! $disk->exists($key)) {
             return false;
         }
@@ -414,12 +428,20 @@ final readonly class BlobStore
         if (! is_resource($stream)) {
             return false;
         }
+        $tick = match (true) {
+            $execution !== null && $onTick !== null => static function () use ($execution, $onTick): void {
+                $execution->tick();
+                $onTick();
+            },
+            $execution !== null => static fn () => $execution->tick(),
+            default => $onTick,
+        };
         try {
             $hashed = BoundedStreamHasher::process(
                 source: $stream,
                 maxBytes: $expectedSize,
                 chunkSize: 8192,
-                onTick: $execution === null ? null : static fn () => $execution->tick(),
+                onTick: $tick,
             );
 
             return $hashed->bytes === $expectedSize && $hashed->sha256 === $expectedHash->hex;

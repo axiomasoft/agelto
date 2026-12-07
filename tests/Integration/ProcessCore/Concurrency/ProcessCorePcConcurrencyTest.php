@@ -409,14 +409,16 @@ test('PC-5 / 06 §1.3 real PG: конкурентное снижение max_con
 
         $barrier = pcConcurrencyBarrierCode();
         $settingsLower = $barrier.<<<'PHP'
-        \Illuminate\Support\Facades\Event::listen(\Spatie\LaravelSettings\Events\SettingsSaved::class, static function (\Spatie\LaravelSettings\Events\SettingsSaved $event): void {
+        \Illuminate\Support\Facades\Event::listen(\Spatie\LaravelSettings\Events\SettingsSaved::class, static function (\Spatie\LaravelSettings\Events\SettingsSaved $event) use ($await): void {
             if (! $event->settings instanceof \App\Settings\PipelineConcurrencySettings) {
                 return;
             }
             // ProcessLaneSettingsSynchronizer already holds prc_process_lanes FOR UPDATE inside this open transaction;
-            // hold before commit while admit_second blocks on the lane lock so it must read committed 1 after commit!
+            // hold before commit until pg_locks confirms admit_second is actively waiting on our lock!
             \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(831021)');
-            usleep(250_000);
+            $await(static fn (): bool => (int) \Illuminate\Support\Facades\DB::selectOne(
+                'SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))',
+            )->n > 0);
             \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_unlock(831021)');
         });
 

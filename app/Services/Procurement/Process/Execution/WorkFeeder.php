@@ -156,7 +156,9 @@ final class WorkFeeder
                     AdmissionStatus::Paused,
                     AdmissionStatus::HandlerUnavailable,
                 ], true)) {
-                    $this->candidateCursors[$key] = $batchStartCursor;
+                    $this->candidateCursors[$key] = $result->status === AdmissionStatus::Admitted
+                        ? null
+                        : $batchStartCursor;
 
                     return $result->status;
                 }

@@ -38,14 +38,15 @@ final readonly class ArtifactGarbageCollector
         $blob = $deletion->blob;
         $disk = $this->boundedDisk($blob->disk);
         $heartbeat?->__invoke();
-        $deleted = $disk->delete($blob->objectKey);
-        $heartbeat?->__invoke();
-        if (! $deleted || $disk->exists($blob->objectKey)) {
+        try {
+            $deleted = $disk->delete($blob->objectKey);
             $heartbeat?->__invoke();
-
-            return false;
+            if (! $deleted || $disk->exists($blob->objectKey)) {
+                return false;
+            }
+        } finally {
+            $heartbeat?->__invoke();
         }
-        $heartbeat?->__invoke();
 
         return $this->artifacts->finishDeletion($deletion);
     }
@@ -88,27 +89,29 @@ final readonly class ArtifactGarbageCollector
     private function deleteReservation(Filesystem $disk, StorageReservationRequest $reservation, bool $local, ?\Closure $heartbeat = null): bool
     {
         $heartbeat?->__invoke();
-        if ($local && $reservation->phase === StoragePhase::Prepare && is_dir($disk->path($reservation->objectKey()))
-            && ! $disk->deleteDirectory($reservation->objectKey())) {
-            return false;
-        }
-        $deleted = $disk->delete($reservation->objectKey());
-        $heartbeat?->__invoke();
-        if (! $deleted || $disk->exists($reservation->objectKey())) {
-            $heartbeat?->__invoke();
-
-            return false;
-        }
-        $heartbeat?->__invoke();
-        if ($reservation->phase === StoragePhase::Prepare) {
-            $proof = $reservation->objectKey().'.cleanup';
-            $proofDeleted = $disk->delete($proof);
-            $heartbeat?->__invoke();
-            if (! $proofDeleted || $disk->exists($proof)) {
+        try {
+            if ($local && $reservation->phase === StoragePhase::Prepare && is_dir($disk->path($reservation->objectKey()))) {
+                $dirDeleted = $disk->deleteDirectory($reservation->objectKey());
                 $heartbeat?->__invoke();
-
+                if (! $dirDeleted) {
+                    return false;
+                }
+            }
+            $deleted = $disk->delete($reservation->objectKey());
+            $heartbeat?->__invoke();
+            if (! $deleted || $disk->exists($reservation->objectKey())) {
                 return false;
             }
+            $heartbeat?->__invoke();
+            if ($reservation->phase === StoragePhase::Prepare) {
+                $proof = $reservation->objectKey().'.cleanup';
+                $proofDeleted = $disk->delete($proof);
+                $heartbeat?->__invoke();
+                if (! $proofDeleted || $disk->exists($proof)) {
+                    return false;
+                }
+            }
+        } finally {
             $heartbeat?->__invoke();
         }
         if ($local) {
@@ -133,8 +136,12 @@ final readonly class ArtifactGarbageCollector
         }
         $config = $disk->getConfig();
         $rawLive = config('process.daemons.live_seconds', 30);
-        $liveSeconds = is_numeric($rawLive) ? (int) $rawLive : 30;
-        $maxTimeout = max(1, min(self::MAX_RECONCILE_S3_TIMEOUT_SECONDS, $liveSeconds - 1));
+        $liveSeconds = is_numeric($rawLive) ? max(1, (int) $rawLive) : 30;
+        $rawHeartbeat = config('process.daemons.heartbeat_seconds', 10);
+        $heartbeatSeconds = is_numeric($rawHeartbeat) ? max(1, (int) $rawHeartbeat) : 10;
+        $remainingBudget = max(1, $liveSeconds - $heartbeatSeconds - 1);
+        $halfBudget = max(2, intdiv(max(2, $liveSeconds - $heartbeatSeconds), 2));
+        $maxTimeout = max(1, min(self::MAX_RECONCILE_S3_TIMEOUT_SECONDS, $remainingBudget, $halfBudget));
         $http = is_array($config['http'] ?? null) ? $config['http'] : [];
         $currentTimeout = $http['timeout'] ?? null;
         $timeout = is_numeric($currentTimeout) && (float) $currentTimeout > 0
