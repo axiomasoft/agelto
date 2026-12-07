@@ -541,11 +541,11 @@ final class LlmCatalogSeeder extends Seeder
                         'document_type' => $policy['document_type'],
                         'purpose' => $policy['purpose'],
                         'complexity_tier' => $policy['complexity_tier'],
-                        'priority' => $policy['priority'],
-                    ],
-                    [
                         'model_id' => $modelIdsByKey[$policy['model_key']],
                         'preferred_execution_via' => $policy['preferred_execution_via'],
+                    ],
+                    [
+                        'priority' => $policy['priority'],
                         'pinned_account_id' => null,
                         'input_mode' => $policy['input_mode'],
                         'service_tier' => 'standard',

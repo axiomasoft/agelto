@@ -18,7 +18,7 @@ use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use Illuminate\Container\Attributes\Singleton;
 use Illuminate\Container\Container;
 
-/** Pure boot boundary. No database, budget or provider session is opened here. */
+/** Resolves explicit JSON profiles and catalog-backed presets (`llm_models` / `llm_accounts` / `llm_providers`). */
 #[Singleton]
 final readonly class AnalysisConfiguration
 {
@@ -51,7 +51,7 @@ final readonly class AnalysisConfiguration
         }
 
         if ($selected !== null && ! isset($connections[$selected])) {
-            $presetConnection = $this->resolveBuiltInPreset($selected, $codecs, $credentials);
+            $presetConnection = $this->resolveCatalogProfile($selected, $codecs, $credentials);
             if ($presetConnection !== null) {
                 $connections[$selected] = $presetConnection;
             }
@@ -84,6 +84,7 @@ final readonly class AnalysisConfiguration
         if ($context->provider === 'agenthub' || ! $codecs->has($context->provider)) {
             throw new \InvalidArgumentException('llm.profiles_json: provider has no activated owning transport.');
         }
+        CatalogProfileBuilder::assertAllowedForNewWork($context->model);
         $price = $p->object('pricing');
         $this->assertAllowedKeys(
             $price->object,
@@ -136,79 +137,22 @@ final readonly class AnalysisConfiguration
     }
 
     /** @param array<array-key, mixed> $credentials */
-    private function resolveBuiltInPreset(string $selected, ProviderCodecs $codecs, array $credentials): ?AnalysisProviderConnection
+    private function resolveCatalogProfile(string $selected, ProviderCodecs $codecs, array $credentials): ?AnalysisProviderConnection
     {
-        $presets = config('llm.profiles', []);
-        $catalog = config('llm.model_pricing', []);
-        if (! is_array($presets) || ! is_array($catalog) || ! isset($presets[$selected]) || ! is_array($presets[$selected])) {
+        $resolved = CatalogProfileBuilder::resolve($selected, $codecs, 'catalog/2');
+        if ($resolved === null) {
             return null;
         }
-        $preset = $presets[$selected];
-        $credentialKey = is_string($preset['credential_key'] ?? null) ? $preset['credential_key'] : '';
-        $secret = $credentials[$credentialKey] ?? null;
-        // Zero-spend invariant: never activate a built-in preset when its credential is empty.
+
+        $secret = $credentials[$resolved['credential_key']] ?? null;
+        // Zero-spend invariant: never activate a catalog profile when its credential reference is empty.
         if (! is_string($secret) || $secret === '') {
             return null;
         }
-        $provider = is_string($preset['provider'] ?? null) ? $preset['provider'] : '';
-        if ($provider === 'agenthub' || ! $codecs->has($provider)) {
-            throw new \InvalidArgumentException('llm.profiles: provider has no activated owning transport.');
-        }
-        $origin = is_string($preset['origin'] ?? null) ? $preset['origin'] : '';
-        if ($origin === '') {
-            throw new \InvalidArgumentException('llm.profiles: origin is required for selected profile '.$selected);
-        }
-        $model = is_string($preset['model'] ?? null) ? $preset['model'] : '';
-        $modelPricing = $catalog[$model] ?? null;
-        if (! is_array($modelPricing)) {
-            throw new \InvalidArgumentException('llm.model_pricing: missing pricing catalog entry for model '.$model);
-        }
-        $maxOutputTokens = is_int($preset['max_output_tokens'] ?? null) ? $preset['max_output_tokens'] : 16384;
-        $inputMaxTokens = is_int($preset['input_max_tokens'] ?? null) ? $preset['input_max_tokens'] : 128000;
-        $thinkingMaxTokens = is_int($preset['thinking_max_tokens'] ?? null) ? $preset['thinking_max_tokens'] : 16384;
-        $thinking = [];
-        if (is_string($preset['reasoning_effort'] ?? null) && $preset['reasoning_effort'] !== '') {
-            $thinking['effort'] = $preset['reasoning_effort'];
-        } elseif (is_string($preset['thinking_level'] ?? null) && $preset['thinking_level'] !== '') {
-            $thinking['level'] = $preset['thinking_level'];
-        }
-        $context = new PinnedLlmContext(
-            provider: $provider,
-            account: is_string($preset['account'] ?? null) ? $preset['account'] : $provider.'-primary',
-            apiVersion: is_string($preset['api_version'] ?? null) ? $preset['api_version'] : 'v1',
-            model: $model,
-            routePolicyVersion: 'config/1',
-            options: ['max_output_tokens' => $maxOutputTokens],
-            thinking: $thinking,
-        );
-        $pricing = new PricingSnapshot(
-            currency: is_string($modelPricing['currency'] ?? null) ? $modelPricing['currency'] : 'USD',
-            version: 'catalog/1',
-            purpose: OperationPurpose::Generate,
-            inputMaxTokens: $inputMaxTokens,
-            outputMaxTokens: $maxOutputTokens,
-            thinkingMaxTokens: $thinkingMaxTokens,
-            thinkingIncludedInOutput: (bool) ($modelPricing['thinking_included_in_output'] ?? true),
-            inputPerMillion: is_int($modelPricing['input_per_million'] ?? null) ? $modelPricing['input_per_million'] : 0,
-            outputPerMillion: is_int($modelPricing['output_per_million'] ?? null) ? $modelPricing['output_per_million'] : 0,
-            thinkingPerMillion: is_int($modelPricing['thinking_per_million'] ?? null) ? $modelPricing['thinking_per_million'] : 0,
-            fixedCharge: 0,
-            cacheCreateCharge: 0,
-            storageTokenHoursMax: 0,
-            storagePerTokenHour: 0,
-            boundEvidence: 'config:llm.model_pricing:'.$model,
-            validUntil: is_string($preset['pricing_valid_until'] ?? null) ? $preset['pricing_valid_until'] : '2027-12-31T23:59:59Z',
-            cachedInputPerMillion: is_int($modelPricing['cached_input_per_million'] ?? null) ? $modelPricing['cached_input_per_million'] : null,
-        );
-        $period = is_string($preset['period_id'] ?? null) ? $preset['period_id'] : '';
-        if ($period !== '') {
-            new ProcessUuid($period);
-        }
-        $lowSpeedSeconds = is_int($preset['low_speed_seconds'] ?? null) ? $preset['low_speed_seconds'] : 180;
-        $timeoutSeconds = is_int($preset['request_timeout_seconds'] ?? null) ? $preset['request_timeout_seconds'] : 240;
-        $profile = new RequestProfile('provider.analysis', 5, $lowSpeedSeconds, $timeoutSeconds, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
 
-        return new AnalysisProviderConnection($context, $origin, $pricing, $period, $profile, $secret);
+        $profile = new RequestProfile('provider.analysis', 5, 180, 240, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+
+        return new AnalysisProviderConnection($resolved['context'], $resolved['origin'], $resolved['pricing'], '', $profile, $secret);
     }
 
     /**

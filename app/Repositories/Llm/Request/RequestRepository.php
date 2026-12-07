@@ -89,7 +89,7 @@ final readonly class RequestRepository
             $epoch, $attempt, $generation, $token, $plan->pricing->upperBound, $ids->receiptId, 'llm/receipts/'.$physical.'/response', $reservation, $wire?->fingerprint,
         ]);
         DB::insert("INSERT INTO llm_budget_reservations(id,operation_id,period_id,upper_bound,state,pricing_snapshot,pricing_snapshot_schema_version)
-            VALUES (?,?,?,?,'reserved',?::jsonb,1)", [$reservation, $physical, $periodId, $plan->pricing->upperBound, $plan->pricing->json]);
+            VALUES (?,?,?,?,'reserved',?::jsonb,?)", [$reservation, $physical, $periodId, $plan->pricing->upperBound, $plan->pricing->json, $plan->pricing->schemaVersion]);
         DB::update('UPDATE llm_budget_periods SET reserved=reserved+? WHERE id=?', [$plan->pricing->upperBound, $periodId]);
         DB::update("UPDATE llm_provider_requests SET state='sending',request_epoch=?,reservation_amount=? WHERE logical_request_id=?", [$epoch, $plan->pricing->upperBound, $requestId]);
 

@@ -70,7 +70,7 @@ function launchAgentHubDialogue(WireFixture $wire, AnalysisRunSnapshot $basis, b
     $catalog = AgentHubFixtures::catalog();
     if ($metered) {
         $catalog['targets'][0] = array_replace($catalog['targets'][0], [
-            'kind' => 'api', 'provider' => 'gemini', 'billing_mode' => 'metered_api',
+            'kind' => 'api', 'provider' => 'gemini', 'billing_mode' => 'metered_api', 'billing_tier' => 'paid_standard',
             'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true, 'enforces_output_token_cap' => true],
             'pricing' => ['currency' => 'USD', 'input_per_million_usd' => '1.00', 'output_per_million_usd' => '8.00',
                 'cached_input_per_million_usd' => '0.20', 'max_cost_usd' => '1.250000'],

@@ -7,10 +7,12 @@ use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmModel;
+use App\Models\Llm\Provider;
 use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use App\Services\Llm\AgentHub\AgentHubCatalogSynchronizer;
 use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
@@ -116,4 +118,160 @@ test('сбой каталога сохраняет кэш, исчезнувша�
     } finally {
         $wire->stop();
     }
+});
+
+test('неизвестный metered Gemini аккаунт при sync помечается unknown_unverified и не включается автоматически', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $repo = app(ExecutionTargetRepository::class);
+
+    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+        'account_id' => '22222222-2222-4222-8222-222222222222',
+        'model_id' => 'gemini-4-hydrogen',
+        'kind' => 'api',
+        'provider' => 'gemini',
+        'label' => 'gemini-unverified-1',
+        'display_name' => 'Gemini 4 Hydrogen',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+        'pricing' => ['currency' => 'USD', 'input_per_million_usd' => '1.50', 'output_per_million_usd' => '7.50', 'max_cost_usd' => '1.00'],
+        'quota_group' => 'gemini',
+        'billing_mode' => 'metered_api',
+        'availability' => 'ready',
+        'cooldown_until' => null,
+    ]]);
+
+    $account = LlmAccount::query()->where('label', 'gemini-unverified-1')->sole();
+    $target = ExecutionTarget::query()->where('account_id', $account->id)->sole();
+
+    expect($account->billing_tier)->toBe('unknown_unverified')
+        ->and($account->locally_enabled)->toBeFalse()
+        ->and($target->locally_enabled)->toBeFalse()
+        ->and(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse()
+        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeFalse();
+});
+
+test('sync сохраняет фактический vendor (grok/claude), не активирует неизвестные модели и нормализует тарифные ключи шлюза', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $repo = app(ExecutionTargetRepository::class);
+
+    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [
+        [
+            'account_id' => '33333333-3333-4333-8333-333333333333',
+            'model_id' => 'grok-4.7',
+            'kind' => 'cli',
+            'provider' => 'grok',
+            'label' => 'grok-cli-1',
+            'display_name' => 'Grok 4.7',
+            'allowed_efforts' => ['low', 'medium'],
+            'default_effort' => 'medium',
+            'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+            'pricing' => null,
+            'quota_group' => 'grok',
+            'billing_mode' => 'subscription_quota',
+            'availability' => 'ready',
+            'cooldown_until' => null,
+        ],
+        [
+            'account_id' => '44444444-4444-4444-8444-444444444444',
+            'model_id' => 'claude-4.5-sonnet',
+            'kind' => 'api',
+            'provider' => 'claude',
+            'label' => 'claude-api-1',
+            'display_name' => 'Claude 4.5 Sonnet',
+            'allowed_efforts' => ['low', 'high'],
+            'default_effort' => 'low',
+            'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+            'pricing' => [
+                'currency' => 'USD',
+                'input_per_million_usd' => '3.00',
+                'cached_input_per_million_usd' => '0.30',
+                'output_per_million_usd' => '15.00',
+                'max_cost_usd' => '2.00',
+            ],
+            'quota_group' => 'claude',
+            'billing_mode' => 'metered_api',
+            'billing_tier' => 'paid_standard',
+            'availability' => 'ready',
+            'cooldown_until' => null,
+        ],
+    ]);
+
+    $grok = LlmModel::query()->where('model_key', 'grok-4.7')->sole();
+    $claude = LlmModel::query()->where('model_key', 'claude-4.5-sonnet')->sole();
+
+    expect($grok->vendor)->toBe('grok')
+        ->and($grok->is_active)->toBeFalse()
+        ->and($grok->pricing['pricing_status'] ?? null)->toBe('unverified')
+        ->and($grok->pricing)->not->toHaveKey('input_per_1m')
+        ->and($claude->vendor)->toBe('claude')
+        ->and($claude->is_active)->toBeFalse()
+        ->and($claude->inputPer1mMicros())->toBe(3_000_000)
+        ->and($claude->cachedInputPer1mMicros())->toBe(300_000)
+        ->and($claude->outputPer1mMicros())->toBe(15_000_000)
+        ->and(ExecutionTarget::query()->selectable()->whereIn('remote_model_id', ['grok-4.7', 'claude-4.5-sonnet'])->exists())->toBeFalse();
+});
+
+test('AgentHub picker/launch исключает direct_api цели и требует непустые remote_connection_id и remote_account_id', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $openai = Provider::query()->where('code', 'openai')->sole();
+    $agenthub = Provider::query()->where('code', 'agenthub')->sole();
+    $model = LlmModel::query()->where('model_key', 'gpt-6-luna')->sole();
+
+    $directAccount = LlmAccount::query()->create([
+        'provider_id' => $openai->id,
+        'execution_via' => 'direct_api',
+        'label' => 'openai-direct-only',
+        'credential_key' => 'openai',
+        'budget_account_id' => 'openai-direct-only',
+        'billing_mode' => 'metered_api',
+        'billing_tier' => 'paid_standard',
+        'status' => 'active',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+    $directTarget = ExecutionTarget::query()->create([
+        'account_id' => $directAccount->id,
+        'model_id' => $model->id,
+        'remote_model_id' => 'gpt-6-luna',
+        'quota_group' => 'api',
+        'allowed_efforts' => ['none', 'low'],
+        'default_effort' => 'low',
+        'pricing_override' => ['currency' => 'USD', 'input_per_million_usd' => '0.10', 'output_per_million_usd' => '0.50', 'max_cost_usd' => '1.00'],
+        'availability' => 'ready',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+
+    expect(ExecutionTarget::query()->agentHubSelectable()->whereKey($directTarget->id)->exists())->toBeFalse()
+        ->and(fn () => DB::transaction(fn () => app(ExecutionTargetRepository::class)->selectable($directTarget->id)))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => ExecutionTargetSnapshot::select($directTarget->load(['account', 'model']), 'low', false))->toThrow(InvalidArgumentException::class, 'agenthub_cli');
+
+    $missingRemoteAccount = LlmAccount::query()->create([
+        'provider_id' => $agenthub->id,
+        'execution_via' => 'agenthub_cli',
+        'remote_connection_id' => null,
+        'remote_account_id' => null,
+        'label' => 'agenthub-missing-remote-ids',
+        'budget_account_id' => 'agenthub-missing-remote-ids',
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
+        'status' => 'active',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+    $missingRemoteTarget = ExecutionTarget::query()->create([
+        'account_id' => $missingRemoteAccount->id,
+        'model_id' => $model->id,
+        'remote_model_id' => 'gpt-6-luna',
+        'quota_group' => 'codex',
+        'allowed_efforts' => ['none', 'low'],
+        'default_effort' => 'low',
+        'availability' => 'ready',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+
+    expect(ExecutionTarget::query()->agentHubSelectable()->whereKey($missingRemoteTarget->id)->exists())->toBeFalse()
+        ->and(fn () => ExecutionTargetSnapshot::select($missingRemoteTarget->load(['account', 'model']), 'low', false))->toThrow(InvalidArgumentException::class, 'remote_connection_id');
 });

@@ -6,6 +6,7 @@ use App\Enums\Llm\CoreLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Services\Llm\LlmSpendReporter;
 use Carbon\CarbonImmutable;
+use Database\Seeders\LlmCatalogSeeder;
 use Tests\Support\ProcessCore\ProviderReportFixtures;
 
 beforeEach(fn () => ProviderReportFixtures::reset());
@@ -62,24 +63,17 @@ test('пустое окно — сообщение без падения и бе
 });
 
 test('историческая экономия кэша остаётся unknown без pinned counterfactual pricing', function (): void {
-    config(['ai.capabilities' => array_merge((array) config('ai.capabilities', []), [
-        'gemini-2.5-flash' => [
-            'input_per_1m' => 0.30,
-            'output_per_1m' => 2.50,
-            'cached_per_1m' => 0.03,
-        ],
-    ])]);
+    $this->seed(LlmCatalogSeeder::class);
 
     ProviderReportFixtures::store([
         'provider' => 'gemini',
-        'model' => 'gemini-2.5-flash',
+        'model' => 'gemini-4-hydrogen',
         'purpose' => EstimateLlmPurpose::ExtractRows->value,
         'cached_tokens' => 1_000_000,
         'cost_micros' => 300_000,
         'called_at' => CarbonImmutable::now(),
     ]);
 
-    // экономия = 1_000_000 × (0.30 − 0.03) = 270_000 микро-долларов = $0.2700.
     $this->artisan('ai:cost-report', ['--days' => 1])
         ->assertSuccessful();
     expect(app(LlmSpendReporter::class)->report(CarbonImmutable::now()->subDay(), CarbonImmutable::now()->addMinute())->totalSavingsMicros)->toBeNull();

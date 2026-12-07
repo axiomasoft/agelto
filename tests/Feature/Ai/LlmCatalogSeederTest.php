@@ -123,3 +123,34 @@ test('каталог отклоняет gemini-4-argon, суффиксы *-lates
         'billing_tier' => 'free_noncommercial',
     ]))->toThrow(InvalidArgumentException::class);
 });
+
+test('LlmCatalogSeeder сохраняет изменённый оператором priority политики без дублирования правил', function (): void {
+    (new LlmCatalogSeeder)->run();
+
+    $policy = LlmRoutingPolicy::query()
+        ->where('document_type', 'any')
+        ->where('purpose', 'screening')
+        ->where('complexity_tier', 'triage')
+        ->where('priority', 0)
+        ->sole();
+
+    $policy->update(['priority' => 10]);
+
+    (new LlmCatalogSeeder)->run();
+
+    expect(LlmRoutingPolicy::query()->count())->toBe(24)
+        ->and(LlmRoutingPolicy::query()->whereKey($policy->id)->sole()->priority)->toBe(10);
+});
+
+test('ReleaseStateReadiness остаётся ready при отключении A/B-резерва gpt-6.1-sol и fallback-политики', function (): void {
+    $this->seed(BaseSeeder::class);
+
+    LlmModel::query()->where('model_key', 'gpt-6.1-sol')->update(['is_active' => false]);
+    LlmRoutingPolicy::query()
+        ->where('document_type', 'estimate')
+        ->where('purpose', 'repair')
+        ->where('priority', 2)
+        ->update(['is_active' => false]);
+
+    expect(app(ReleaseStateReadiness::class)->baseDataIsReady())->toBeTrue();
+});

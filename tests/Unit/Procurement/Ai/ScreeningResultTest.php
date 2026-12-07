@@ -12,7 +12,6 @@ use App\Services\Llm\Schema\CanonicalSchemaValidator;
 use App\Services\Llm\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Screening\ScreeningContract;
 use Illuminate\Validation\ValidationException;
-use InvalidArgumentException;
 
 /** @return array<string, mixed> */
 function validScreeningResultPayload(array $overrides = []): array

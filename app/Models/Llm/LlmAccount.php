@@ -163,8 +163,16 @@ final class LlmAccount extends Model
     {
         $query->where('locally_enabled', true)
             ->where('is_available_remote', true)
-            ->where('billing_tier', '<>', self::BANNED_BILLING_TIER)
-            ->whereNotIn('status', self::BLOCKED_STATUSES);
+            ->where('status', 'active')
+            ->whereNotIn('billing_tier', [self::BANNED_BILLING_TIER, 'unknown_unverified'])
+            ->where(static function (Builder $cooldownQuery): void {
+                $cooldownQuery->whereNull('cooldown_until')
+                    ->orWhereRaw('cooldown_until <= clock_timestamp()');
+            })
+            ->whereHas('provider', static function (Builder $providerQuery): void {
+                /** @var Builder<Provider> $providerQuery */
+                $providerQuery->where('is_active', true);
+            });
     }
 
     protected function casts(): array

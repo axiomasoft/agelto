@@ -32,7 +32,11 @@ final readonly class ExecutionTargetSnapshot
         $allowedEfforts = $target->effectiveAllowedEfforts();
         $effort ??= $target->effectiveDefaultEffort();
         $billingMode = $account->billing_mode;
-        $remoteKind = $account->execution_via === 'agenthub_cli' ? 'cli' : 'api';
+        $remoteKind = match ($account->execution_via) {
+            'agenthub_cli' => 'cli',
+            'agenthub_api' => 'api',
+            default => throw new \InvalidArgumentException('Цель AgentHub поддерживает только execution_via agenthub_cli или agenthub_api.'),
+        };
         $metered = $billingMode === 'metered_api';
         $capabilities = $target->effectiveCapabilities();
 
@@ -44,6 +48,12 @@ final readonly class ExecutionTargetSnapshot
             throw new \InvalidArgumentException('Цель AgentHub не поддерживает этот режим, усилие или условия тарификации.');
         }
 
+        $connectionId = $account->remote_connection_id;
+        $remoteAccountId = $account->remote_account_id;
+        if (! is_string($connectionId) || $connectionId === '' || ! is_string($remoteAccountId) || $remoteAccountId === '') {
+            throw new \InvalidArgumentException('Цель AgentHub требует непустых remote_connection_id и remote_account_id.');
+        }
+
         $pricing = null;
         if ($metered) {
             $catalogPricing = $target->effectivePricing();
@@ -52,8 +62,8 @@ final readonly class ExecutionTargetSnapshot
         }
 
         return new self(
-            $account->remote_connection_id ?? 'default',
-            $account->remote_account_id ?? $account->id,
+            $connectionId,
+            $remoteAccountId,
             $account->remote_provider ?? 'agenthub',
             $target->remote_model_id,
             $billingMode,

@@ -8,6 +8,7 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
+use App\Models\Llm\LlmModel;
 use App\Models\Llm\Provider;
 use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
@@ -32,6 +33,22 @@ final class AgentHubFixtures
             'llm.agenthub.connections.default.poll_interval_seconds' => 1, 'llm.credentials.agenthub_default' => 'fixture-only-token']);
         DB::table('llm_execution_targets')->truncate();
         Provider::query()->updateOrCreate(['code' => 'agenthub'], ['driver' => 'agenthub', 'transport_kind' => 'agenthub_gateway', 'is_active' => true, 'connection_config' => []]);
+        LlmModel::query()->updateOrCreate(
+            ['model_key' => 'fixture-model'],
+            [
+                'vendor' => 'gemini',
+                'display_name' => 'Модель стенда',
+                'complexity_tier' => 'medium',
+                'context_window_tokens' => 1_048_576,
+                'max_output_tokens' => 65_536,
+                'allowed_efforts' => ['low', 'high'],
+                'default_effort' => 'high',
+                'capabilities' => ['schema_mode' => 'native_file', 'normalized_files' => true, 'supports_attachments' => true],
+                'pricing' => ['schema_version' => 2, 'currency' => 'USD', 'input_per_1m' => 1_000_000, 'output_per_1m' => 8_000_000],
+                'is_active' => true,
+                'sort_order' => 100,
+            ],
+        );
         $connection = AgentHubConnection::configured('default');
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('agenthub'), [
             new SourceTargetDefinition('provider:agenthub:fixture', 'provider', $origin,

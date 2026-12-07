@@ -165,3 +165,101 @@ test('DI-контейнер чисто резолвит все репозито�
         ->and(app(PipelineDiagnosticsInspector::class))->toBeInstanceOf(PipelineDiagnosticsInspector::class)
         ->and(app(ReleaseStateReadiness::class))->toBeInstanceOf(ReleaseStateReadiness::class);
 });
+
+test('LlmAccountQuotaSnapshot обновляет, перечитывает и удаляет строго по составному ключу (account_id, quota_group)', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $agenthub = Provider::query()->where('code', 'agenthub')->sole();
+
+    $account = LlmAccount::query()->create([
+        'provider_id' => $agenthub->id,
+        'execution_via' => 'agenthub_cli',
+        'label' => 'agy-multi-group',
+        'budget_account_id' => 'agy-multi-group',
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
+    ]);
+
+    $geminiQuota = LlmAccountQuotaSnapshot::query()->create([
+        'account_id' => $account->id,
+        'quota_group' => 'gemini',
+        'window_5h_state' => 'healthy',
+        'window_5h_used_fraction' => 0.15,
+    ]);
+    $claudeQuota = LlmAccountQuotaSnapshot::query()->create([
+        'account_id' => $account->id,
+        'quota_group' => 'claude_gpt',
+        'window_5h_state' => 'healthy',
+        'window_5h_used_fraction' => 0.25,
+    ]);
+
+    $geminiQuota->window_5h_used_fraction = 0.85;
+    $geminiQuota->save();
+
+    expect($geminiQuota->fresh()->window_5h_used_fraction)->toBe(0.85)
+        ->and($claudeQuota->refresh()->window_5h_used_fraction)->toBe(0.25);
+
+    $geminiQuota->delete();
+
+    expect(LlmAccountQuotaSnapshot::query()->where('account_id', $account->id)->where('quota_group', 'gemini')->exists())->toBeFalse()
+        ->and(LlmAccountQuotaSnapshot::query()->where('account_id', $account->id)->where('quota_group', 'claude_gpt')->sole()->window_5h_used_fraction)->toBe(0.25);
+});
+
+test('ExecutionTarget::selectable отсекает выключенную модель, выключенного провайдера, paused-аккаунт и активный cooldown', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $agenthub = Provider::query()->where('code', 'agenthub')->sole();
+    $model = LlmModel::query()->where('model_key', 'gemini-4-hydrogen')->sole();
+
+    $account = LlmAccount::query()->create([
+        'provider_id' => $agenthub->id,
+        'execution_via' => 'agenthub_cli',
+        'remote_connection_id' => 'default',
+        'remote_account_id' => '11111111-1111-4111-8111-111111111112',
+        'remote_provider' => 'agy',
+        'label' => 'agy-selectable-guard',
+        'budget_account_id' => 'agy-selectable-guard',
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
+        'status' => 'active',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+
+    $target = ExecutionTarget::query()->create([
+        'account_id' => $account->id,
+        'model_id' => $model->id,
+        'remote_model_id' => 'gemini-4-hydrogen',
+        'quota_group' => 'gemini',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'availability' => 'ready',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+
+    expect(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeTrue();
+
+    // 1) Выключенная модель
+    $model->update(['is_active' => false]);
+    expect(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse()
+        ->and(fn () => DB::transaction(fn () => app(ExecutionTargetRepository::class)->selectable($target->id)))->toThrow(InvalidArgumentException::class);
+    $model->update(['is_active' => true]);
+
+    // 2) Выключенный провайдер
+    $agenthub->update(['is_active' => false]);
+    expect(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse();
+    $agenthub->update(['is_active' => true]);
+
+    // 3) Paused-аккаунт и аккаунт в cooldown
+    $account->update(['status' => 'paused']);
+    expect(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse();
+    $account->update(['status' => 'active', 'cooldown_until' => CarbonImmutable::now()->addMinutes(5)]);
+    expect(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse();
+    $account->update(['cooldown_until' => CarbonImmutable::now()->subMinute()]);
+    expect(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeTrue();
+
+    // 4) Цель в cooldown (активный) vs истёкший cooldown
+    $target->update(['availability' => 'cooldown', 'cooldown_until' => CarbonImmutable::now()->addMinutes(5)]);
+    expect(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse();
+    $target->update(['availability' => 'ready', 'cooldown_until' => CarbonImmutable::now()->subMinute()]);
+    expect(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeTrue();
+});

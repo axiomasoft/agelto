@@ -12,6 +12,8 @@ use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
@@ -19,9 +21,8 @@ use App\Enums\Llm\AuthHeaderScheme;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Network\ResponseKind;
 use App\Exceptions\Llm\OperationDenied;
-use App\Models\Llm\LlmModel;
-use App\Models\Llm\Provider;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
@@ -40,6 +41,7 @@ use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;
 use App\Services\Procurement\Analyzers\Estimate\Eval\LocalEstimateSourcePreparer;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
+use App\Services\Procurement\Extraction\Orchestration\CatalogProfileBuilder;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
@@ -300,7 +302,7 @@ final class ParseEstimateCommand extends Command
             platformId: null,
             providerKey: $connection->context->provider,
             capability: 'provider',
-            origin: $connection->origin,
+            origin: CanonicalOrigin::fromUrl($connection->origin)->value(),
         );
         if ($targetRow === null) {
             $this->error('Не зарегистрирован target в prc_source_targets для выбранного провайдера/origin.');
@@ -491,7 +493,7 @@ final class ParseEstimateCommand extends Command
 
                 return ['context' => $preferred->context, 'pricing' => $preferred->pricing, 'origin' => $preferred->origin];
             } catch (OperationDenied) {
-                // Fall back to config('llm.analysis_profile') or first configured preset below.
+                // Fall back to config('llm.analysis_profile') or unified DB catalog below.
             }
         }
 
@@ -503,145 +505,58 @@ final class ParseEstimateCommand extends Command
             return ['context' => $conn->context, 'pricing' => $conn->pricing, 'origin' => $conn->origin];
         }
 
-        $presets = config('llm.profiles', []);
-        $catalog = config('llm.model_pricing', []);
-        if (! is_array($presets) || ! is_array($presets[$selectedName] ?? null)) {
-            return $this->resolveCatalogDryRunProfile($selectedName);
-        }
-        /** @var array<string, mixed> $preset */
-        $preset = $presets[$selectedName];
-        $provider = is_string($preset['provider'] ?? null) ? $preset['provider'] : $selectedName;
-        if (! ProviderCodecs::default()->has($provider)) {
-            throw new \InvalidArgumentException("Provider has no wire codec: {$provider}");
-        }
-        $model = is_string($preset['model'] ?? null) ? $preset['model'] : '';
-        $modelPricing = is_array($catalog) && is_array($catalog[$model] ?? null) ? $catalog[$model] : null;
-        if ($modelPricing === null) {
-            throw new \InvalidArgumentException("Missing model_pricing entry for {$model}");
-        }
-        $origin = is_string($preset['origin'] ?? null) && $preset['origin'] !== ''
-            ? $preset['origin']
-            : 'https://api.openai.com';
-
-        $maxOutput = is_int($preset['max_output_tokens'] ?? null) ? $preset['max_output_tokens'] : 16384;
-        $inputMax = is_int($preset['input_max_tokens'] ?? null) ? $preset['input_max_tokens'] : 128000;
-        $thinkingMax = is_int($preset['thinking_max_tokens'] ?? null) ? $preset['thinking_max_tokens'] : 16384;
-        $thinking = [];
-        if (is_string($preset['reasoning_effort'] ?? null) && $preset['reasoning_effort'] !== '') {
-            $thinking['effort'] = $preset['reasoning_effort'];
-        } elseif (is_string($preset['thinking_level'] ?? null) && $preset['thinking_level'] !== '') {
-            $thinking['level'] = $preset['thinking_level'];
-        }
-
-        $context = new PinnedLlmContext(
-            provider: $provider,
-            account: is_string($preset['account'] ?? null) ? $preset['account'] : $provider.'-dry-run',
-            apiVersion: is_string($preset['api_version'] ?? null) ? $preset['api_version'] : 'v1',
-            model: $model,
-            routePolicyVersion: 'dry-run/1',
-            options: ['max_output_tokens' => $maxOutput],
-            thinking: $thinking,
-        );
-
-        $pricing = new PricingSnapshot(
-            currency: is_string($modelPricing['currency'] ?? null) ? $modelPricing['currency'] : 'USD',
-            version: 'catalog/1',
-            purpose: OperationPurpose::Generate,
-            inputMaxTokens: $inputMax,
-            outputMaxTokens: $maxOutput,
-            thinkingMaxTokens: $thinkingMax,
-            thinkingIncludedInOutput: (bool) ($modelPricing['thinking_included_in_output'] ?? true),
-            inputPerMillion: is_int($modelPricing['input_per_million'] ?? null) ? $modelPricing['input_per_million'] : 0,
-            outputPerMillion: is_int($modelPricing['output_per_million'] ?? null) ? $modelPricing['output_per_million'] : 0,
-            thinkingPerMillion: is_int($modelPricing['thinking_per_million'] ?? null) ? $modelPricing['thinking_per_million'] : 0,
-            fixedCharge: 0,
-            cacheCreateCharge: 0,
-            storageTokenHoursMax: 0,
-            storagePerTokenHour: 0,
-            boundEvidence: 'config:llm.model_pricing:'.$model,
-            validUntil: is_string($preset['pricing_valid_until'] ?? null) ? $preset['pricing_valid_until'] : '2027-12-31T23:59:59Z',
-            cachedInputPerMillion: is_int($modelPricing['cached_input_per_million'] ?? null) ? $modelPricing['cached_input_per_million'] : null,
-        );
-
-        return ['context' => $context, 'pricing' => $pricing, 'origin' => $origin];
-    }
-
-    /**
-     * @return array{context: PinnedLlmContext, pricing: PricingSnapshot, origin: string}
-     */
-    private function resolveCatalogDryRunProfile(string $selectedName): array
-    {
-        $model = LlmModel::query()->where('is_active', true)->where('model_key', $selectedName)->first()
-            ?? LlmModel::query()->where('is_active', true)->where('vendor', $selectedName)->orderBy('sort_order')->first();
-
-        if (! $model instanceof LlmModel) {
+        $resolved = CatalogProfileBuilder::resolve($selectedName, ProviderCodecs::default(), 'catalog-dry-run/2');
+        if ($resolved === null) {
             throw new \InvalidArgumentException("Unknown LLM profile: {$selectedName}");
         }
 
-        $providerCode = $model->vendor;
-        if (! ProviderCodecs::default()->has($providerCode)) {
-            throw new \InvalidArgumentException("Provider has no wire codec: {$providerCode}");
-        }
-
-        $providerRow = Provider::query()->where('code', $providerCode)->where('is_active', true)->first();
-        $origin = $providerRow?->base_url;
-        if (! is_string($origin) || $origin === '') {
-            $origin = $providerCode === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.openai.com';
-        }
-
-        $maxOutput = min(16384, $model->max_output_tokens);
-        $thinking = [];
-        if ($model->default_effort !== null && $model->default_effort !== '' && $model->default_effort !== 'none') {
-            $thinking['effort'] = $model->default_effort;
-        }
-
-        $context = new PinnedLlmContext(
-            provider: $providerCode,
-            account: $providerCode.'-dry-run',
-            apiVersion: 'v1',
-            model: $model->model_key,
-            routePolicyVersion: 'catalog-dry-run/1',
-            options: ['max_output_tokens' => $maxOutput],
-            thinking: $thinking,
-        );
-
-        $currency = $model->pricing['currency'] ?? null;
-
-        $pricing = new PricingSnapshot(
-            currency: is_string($currency) && $currency !== '' ? $currency : 'USD',
-            version: 'catalog/2',
-            purpose: OperationPurpose::Generate,
-            inputMaxTokens: $model->context_window_tokens,
-            outputMaxTokens: $maxOutput,
-            thinkingMaxTokens: $maxOutput,
-            thinkingIncludedInOutput: $model->thinkingIncludedInOutput(),
-            inputPerMillion: $model->inputPer1mMicros(),
-            outputPerMillion: $model->outputPer1mMicros(),
-            thinkingPerMillion: $model->thinkingPer1mMicros(),
-            fixedCharge: 0,
-            cacheCreateCharge: 0,
-            storageTokenHoursMax: 0,
-            storagePerTokenHour: 0,
-            boundEvidence: 'db:llm_models:'.$model->model_key,
-            validUntil: '2027-12-31T23:59:59Z',
-            cachedInputPerMillion: $model->cachedInputPer1mMicros(),
-        );
-
-        return ['context' => $context, 'pricing' => $pricing, 'origin' => $origin];
+        return [
+            'context' => $resolved['context'],
+            'pricing' => $resolved['pricing'],
+            'origin' => $resolved['origin'],
+        ];
     }
 
     private function resolveActiveConnection(?string $profileName): AnalysisProviderConnection
     {
+        $registry = app(AnalysisProviderConnections::class);
+
         if ($profileName !== null) {
             $connections = app(AnalysisConfiguration::class)->connections;
-            if (! isset($connections[$profileName])) {
+            if (isset($connections[$profileName])) {
+                return $registry->for($connections[$profileName]->context);
+            }
+
+            try {
+                return $registry->named($profileName);
+            } catch (\InvalidArgumentException) {
+                // Attempt explicit catalog profile resolution with configured credentials.
+            }
+
+            $resolved = CatalogProfileBuilder::resolve($profileName, app(ProviderCodecs::class), 'catalog/2');
+            $credentials = config('llm.credentials', []);
+            $secret = is_array($credentials) && $resolved !== null ? ($credentials[$resolved['credential_key']] ?? null) : null;
+            if ($resolved === null || ! is_string($secret) || $secret === '') {
                 throw new OperationDenied("profile_not_provisioned:{$profileName}");
             }
 
-            return app(AnalysisProviderConnections::class)->for($connections[$profileName]->context);
+            $connection = new AnalysisProviderConnection(
+                context: $resolved['context'],
+                origin: $resolved['origin'],
+                pricing: $resolved['pricing'],
+                periodId: '',
+                profile: new RequestProfile(
+                    'provider.analysis', 5, 180, 240, 8_000_000, null, 0, 1, 1, [],
+                    ResponseKind::Binary, null, 1,
+                ),
+                apiKey: $secret,
+            );
+            $registry->register($connection, preferred: false, name: $profileName);
+
+            return $registry->for($connection->context);
         }
 
-        return app(AnalysisProviderConnections::class)->preferred();
+        return $registry->preferred();
     }
 
     /**

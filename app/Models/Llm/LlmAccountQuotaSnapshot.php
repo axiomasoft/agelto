@@ -7,8 +7,10 @@ namespace App\Models\Llm;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use InvalidArgumentException;
 
 /**
  * Снимок квот аккаунта LLM-провайдера по квотной группе (композитный ключ account_id + quota_group).
@@ -52,6 +54,42 @@ final class LlmAccountQuotaSnapshot extends Model
     public function account(): BelongsTo
     {
         return $this->belongsTo(LlmAccount::class, 'account_id');
+    }
+
+    /**
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    protected function setKeysForSaveQuery($query)
+    {
+        return $this->applyCompositeKey($query);
+    }
+
+    /**
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    protected function setKeysForSelectQuery($query)
+    {
+        return $this->applyCompositeKey($query);
+    }
+
+    /**
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    private function applyCompositeKey(Builder $query): Builder
+    {
+        $accountId = $this->original['account_id'] ?? $this->getAttribute('account_id');
+        $quotaGroup = $this->original['quota_group'] ?? $this->getAttribute('quota_group');
+
+        if (! is_string($accountId) || $accountId === '' || ! is_string($quotaGroup) || $quotaGroup === '') {
+            throw new InvalidArgumentException('Composite primary key (account_id, quota_group) is required for LlmAccountQuotaSnapshot.');
+        }
+
+        return $query
+            ->where('account_id', '=', $accountId)
+            ->where('quota_group', '=', $quotaGroup);
     }
 
     protected function casts(): array

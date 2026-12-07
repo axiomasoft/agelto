@@ -41,8 +41,10 @@ final readonly class ReleaseStateReadiness
             && StatusMapping::query()->where('registry_id', $registry->id)->count() === 5
             && $gemini instanceof Provider
             && $openai instanceof Provider
-            && LlmModel::query()->where('is_active', true)->count() >= 7
-            && LlmRoutingPolicy::query()->where('is_active', true)->count() >= 24
+            && LlmModel::query()->count() >= 7
+            && LlmModel::query()->where('is_active', true)->exists()
+            && LlmRoutingPolicy::query()->count() >= 24
+            && LlmRoutingPolicy::query()->where('is_active', true)->exists()
             && Prompt::query()->where('is_active', true)->where('is_protected', true)->exists()
             && $this->promptCanon->drift() === [];
     }

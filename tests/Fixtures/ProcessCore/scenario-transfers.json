@@ -19047,76 +19047,6 @@
         },
         {
             "source": {
-                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                "name": "complete() уходит на OpenAI-совместимый endpoint и маппит usage/finishReason"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                    "name": "complete without a durable owner is Unsupported before SDK usage or finish-reason mapping"
-                }
-            ],
-            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest.",
-            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
-        },
-        {
-            "source": {
-                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                "name": "completeStructured() шлёт RawSchema как есть (без Gemini-адаптации) и режим Structured"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                    "name": "structured caller without a durable owner cannot bypass the gate with a raw schema"
-                }
-            ],
-            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest.",
-            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
-        },
-        {
-            "source": {
-                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                "name": "complete() бросает исключение, если у маршрута не задан base_url"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                    "name": "missing base URL does not authorize an unowned OpenAI caller"
-                }
-            ],
-            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest.",
-            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
-        },
-        {
-            "source": {
-                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                "name": "complete() бросает исключение при непустых fileRefs — Files API не поддержан"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                    "name": "file references cannot activate an unowned OpenAI Files API"
-                }
-            ],
-            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest.",
-            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
-        },
-        {
-            "source": {
-                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                "name": "complete() fail-closed, когда настроенный api_key_env не разрешается"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
-                    "name": "configured missing secret still denies the unowned OpenAI caller before reading credentials"
-                }
-            ],
-            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest.",
-            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
-        },
-        {
-            "source": {
                 "file": "tests/Feature/Procurement/AiCorrectionTest.php",
                 "name": "удаление анализа удаляет его коррекции"
             },
@@ -19790,20 +19720,6 @@
                 {
                     "file": "tests/Unit/Llm/PromptContextGeneratorTest.php",
                     "name": "классы идут по короткому имени, свойства — в порядке конструктора (единый порядок)"
-                }
-            ],
-            "reason": "Semantic test title and path rename; behavioral assertion retained.",
-            "contract": "Exact executed-case identity transfer."
-        },
-        {
-            "source": {
-                "file": "tests/Feature/Ai/AiRoutingSeederTest.php",
-                "name": "сидер НЕ проставляет options на маршрутах вне узкого исключения D98 (screening/discovery/prompt_critic)"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Feature/Ai/AiRoutingSeederTest.php",
-                    "name": "сидер НЕ проставляет options на маршрутах вне узкого исключения (screening/discovery/prompt_critic)"
                 }
             ],
             "reason": "Semantic test title and path rename; behavioral assertion retained.",
@@ -25276,6 +25192,728 @@
             ],
             "reason": "GeminiResponseSchemaAdapter removed in P4.1; OpenAiStrictSchemaCompiler + ProviderSchemaCompiler + JsonSchemaGenerator own unified strict JSON Schema compilation.",
             "contract": "Unified draft-2020-12 structured output schema compiler; P4.1"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
+                "name": "complete() уходит на OpenAI-совместимый endpoint и маппит usage/finishReason"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/AnalysisConfigurationBoundaryTest.php",
+                    "name": "явный профиль каталога формирует и регистрирует привязку без сетевых обращений"
+                }
+            ],
+            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest. Updated target after P2.1 retired legacy OpenAiCompatibleProviderTest/AiRoutingSeederTest.",
+            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
+                "name": "completeStructured() шлёт RawSchema как есть (без Gemini-адаптации) и режим Structured"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/AnalysisConfigurationBoundaryTest.php",
+                    "name": "явный профиль каталога формирует и регистрирует привязку без сетевых обращений"
+                }
+            ],
+            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest. Updated target after P2.1 retired legacy OpenAiCompatibleProviderTest/AiRoutingSeederTest.",
+            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
+                "name": "complete() бросает исключение, если у маршрута не задан base_url"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/AnalysisConfigurationBoundaryTest.php",
+                    "name": "явный профиль каталога формирует и регистрирует привязку без сетевых обращений"
+                }
+            ],
+            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest. Updated target after P2.1 retired legacy OpenAiCompatibleProviderTest/AiRoutingSeederTest.",
+            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
+                "name": "complete() бросает исключение при непустых fileRefs — Files API не поддержан"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/AnalysisConfigurationBoundaryTest.php",
+                    "name": "явный профиль каталога формирует и регистрирует привязку без сетевых обращений"
+                }
+            ],
+            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest. Updated target after P2.1 retired legacy OpenAiCompatibleProviderTest/AiRoutingSeederTest.",
+            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/OpenAiCompatibleProviderTest.php",
+                "name": "complete() fail-closed, когда настроенный api_key_env не разрешается"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/AnalysisConfigurationBoundaryTest.php",
+                    "name": "явный профиль каталога формирует и регистрирует привязку без сетевых обращений"
+                }
+            ],
+            "reason": "The unowned synchronous OpenAI API is explicitly Unsupported after P3.13; each former send/config/file/secret case now asserts denial with zero SDK/HTTP calls. Owned provider transport remains tested by T35ProviderJointSendTest. Updated target after P2.1 retired legacy OpenAiCompatibleProviderTest/AiRoutingSeederTest.",
+            "contract": "P3.13 canonical cutover, immutable accepted provenance, D18"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Ai/AiRoutingSeederTest.php",
+                "name": "сидер НЕ проставляет options на маршрутах вне узкого исключения D98 (screening/discovery/prompt_critic)"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Ai/LlmCatalogSeederTest.php",
+                    "name": "LlmCatalogSeeder создаёт 3 провайдера, 7 активных моделей (6 + gpt-6.1-sol) и 24 политики маршрутизации"
+                }
+            ],
+            "reason": "Semantic test title and path rename; behavioral assertion retained. Updated target after P2.1 retired legacy OpenAiCompatibleProviderTest/AiRoutingSeederTest.",
+            "contract": "Exact executed-case identity transfer."
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Ai/AiRoutingSeederTest.php",
+                "name": "после сидирования LlmRouteResolver находит активный маршрут для каждого purpose стартовой матрицы"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Ai/LlmCatalogSeederTest.php",
+                    "name": "LlmCatalogSeeder создаёт 3 провайдера, 7 активных моделей (6 + gpt-6.1-sol) и 24 политики маршрутизации"
+                },
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Ai/AiRoutingSeederTest.php",
+                "name": "сидер идемпотентен — повторный запуск не плодит дублей и не создаёт второго провайдера"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Ai/LlmCatalogSeederTest.php",
+                    "name": "LlmCatalogSeeder идемпотентен и сохраняет операторские правки при повторном запуске"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Ai/AiRoutingSeederTest.php",
+                "name": "сидер проставляет options.max_tokens/thinking_level на ОБЕИХ строках приоритетов трёх extraction-маршрутов"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Ai/LlmCatalogSeederTest.php",
+                    "name": "LlmCatalogSeeder создаёт 3 провайдера, 7 активных моделей (6 + gpt-6.1-sol) и 24 политики маршрутизации"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Ai/AiRoutingSeederTest.php",
+                "name": "сидер создаёт провайдера gemini и стартовую матрицу маршрутов"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Ai/LlmCatalogSeederTest.php",
+                    "name": "LlmCatalogSeeder создаёт 3 провайдера, 7 активных моделей (6 + gpt-6.1-sol) и 24 политики маршрутизации"
+                },
+                {
+                    "file": "tests/Feature/Ai/LlmCatalogSeederTest.php",
+                    "name": "BaseSeeder запускает LlmCatalogSeeder вместо удалённого AiRoutingSeeder"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Filament/LlmRouteResourceTest.php",
+                "name": "маршрут показывает код провайдера и модель вместо технического идентификатора"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Filament/ProviderResourceTest.php",
+                    "name": "список провайдеров показывает код, драйвер и адрес подключения"
+                },
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "связи Eloquent моделей каталога работают двусторонне и считают остаток депозита аккаунта"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Filament/LlmRouteResourceTest.php",
+                "name": "список провайдеров показывает код, драйвер и адрес подключения"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Filament/ProviderResourceTest.php",
+                    "name": "список провайдеров показывает код, драйвер и адрес подключения"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Filament/LlmRouteResourceTest.php",
+                "name": "страница создания модели для задачи отображает назначения без runtime exception"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Filament/ProviderResourceTest.php",
+                    "name": "список провайдеров показывает код, драйвер и адрес подключения"
+                },
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "DI-контейнер чисто резолвит все репозитории и сервисы каталога без legacy LlmRoute классов"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "candidatesFor() отдаёт весь список priority ASC для эскалации"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "resolve() бросает исключение, если нет ни одного активного маршрута"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "ExecutionTarget::selectable отсекает выключенную модель, выключенного провайдера, paused-аккаунт и активный cooldown"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "resolve() бросает исключение, когда бюджет маршрута выше известного потолка вывода модели"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "resolve() выбирает активный маршрут с минимальным priority"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "resolve() не бросает исключение, если потолок вывода модели неизвестен (ключ max_output_tokens отсутствует в capability-матрице)"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "resolve() не принимает произвольную строку — неизвестный document_type не резолвится в кросс-документный маршрут, а рвётся типом"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "resolve() оставляет thinkingLevel null, если thinking_level в options маршрута не задан"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/AnalysisConfigurationBoundaryTest.php",
+                    "name": "явный профиль каталога формирует и регистрирует привязку без сетевых обращений"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "resolve() прокидывает thinking_level из options маршрута в LlmOptions::$thinkingLevel"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/AnalysisConfigurationBoundaryTest.php",
+                    "name": "явный профиль каталога формирует и регистрирует привязку без сетевых обращений"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "неактивные маршруты не участвуют в резолве"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "ExecutionTarget::selectable отсекает выключенную модель, выключенного провайдера, paused-аккаунт и активный cooldown"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "неизвестный driver провайдера бросает исключение"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/AiCutoverTest.php",
+                    "name": "providers without a registered owning gate or unknown driver fail closed before HTTP"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/LlmRouteResolverTest.php",
+                "name": "точный document_type предпочитается зарезервированному any при равном priority"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/ReaskPolicyTest.php",
+                "name": "MAX_TOKENS бабблится немедленно — без re-ask и без эскалации маршрутом"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/ReaskPolicyTest.php",
+                "name": "fatal-исход (finishReason=safety) эскалирует на следующий маршрут немедленно, без re-ask"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+                    "name": "refusal empty unsupported and exhausted split outputs preserve billing and block without reasking or publication"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
+                    "name": "provider outcomes не принимают prefix rows и не запускают скрытую continuation или reask"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/ReaskPolicyTest.php",
+                "name": "re-ask ограничен двумя попытками — после исчерпания на единственном маршруте возвращается последний retryable-исход"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+                    "name": "невалидный ответ оплачивается по использованным токенам и допускает один повтор без публикации"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/ReaskPolicyTest.php",
+                "name": "все маршруты исчерпаны — возвращается последний исход (fatal остаётся fatal)"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+                    "name": "refusal empty unsupported and exhausted split outputs preserve billing and block without reasking or publication"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+                    "name": "невалидный ответ оплачивается по использованным токенам и допускает один повтор без публикации"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/ReaskPolicyTest.php",
+                "name": "исчерпанные re-ask на первом маршруте эскалируют на следующий по priority маршрут"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+                    "name": "невалидный ответ оплачивается по использованным токенам и допускает один повтор без публикации"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/ReaskPolicyTest.php",
+                "name": "невалидный JSON re-ask’ается на том же маршруте с текстом ошибки и прошлым выводом, затем проходит"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/ReaskPolicyTest.php",
+                "name": "пустой список маршрутов — исключение"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Llm/ReaskPolicyTest.php",
+                "name": "успешный первый ответ возвращается без re-ask и без эскалации"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+                    "name": "обработчик сохраняет квитанцию и публикует результат после расчёта фактической стоимости"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/FakeLlmProviderTest.php",
+                "name": "andThen() докладывает следующий исход для сценариев re-ask"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+                    "name": "невалидный ответ оплачивается по использованным токенам и допускает один повтор без публикации"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/FakeLlmProviderTest.php",
+                "name": "complete() требует LlmResponse в очереди, не LlmStructuredResponse"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Unit/Llm/AgentHubWireCodecTest.php",
+                    "name": "хеш запроса AgentHub совпадает с Rust для разделителей строк и буквальных escape-последовательностей"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/FakeLlmProviderTest.php",
+                "name": "succeeding() отдаёт заготовленный структурированный ответ и запоминает промт"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+                    "name": "обработчик сохраняет квитанцию и публикует результат после расчёта фактической стоимости"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/FakeLlmProviderTest.php",
+                "name": "throwing() пробрасывает заготовленное исключение при вызове"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "DI-контейнер чисто резолвит все репозитории и сервисы каталога без legacy LlmRoute классов"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/FakeLlmProviderTest.php",
+                "name": "truncated() отдаёт ответ с finishReason MaxTokens"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/FakeLlmProviderTest.php",
+                "name": "очередь пуста → исключение вместо тихого null"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Llm/LlmCatalogModelsAndRepositoriesTest.php",
+                    "name": "DI-контейнер чисто резолвит все репозитории и сервисы каталога без legacy LlmRoute классов"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "JSON не проходит схемную валидацию Data-класса — retryable с текстом ошибки"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+                    "name": "schema and semantic reasks remain bounded across deliveries without consuming item failures"
+                },
+                {
+                    "file": "tests/Unit/Procurement/Ai/ScreeningResultTest.php",
+                    "name": "summary, tags и cardinality обязательны, а legacy description отклоняется"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "MAX_TOKENS отдаёт retryable ДО json_decode — обрезанный невалидный JSON не роняет каскад"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "finishReason=other уходит в fatal"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
+                    "name": "provider outcomes не принимают prefix rows и не запускают скрытую continuation или reask"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+                    "name": "refusal empty unsupported and exhausted split outputs preserve billing and block without reasking or publication"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "finishReason=safety уходит в fatal — эскалация маршрутом, не re-ask"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+                    "name": "refusal empty unsupported and exhausted split outputs preserve billing and block without reasking or publication"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
+                    "name": "provider outcomes не принимают prefix rows и не запускают скрытую continuation или reask"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "валидный ответ гидрируется в Data-класс и возвращается ok"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Unit/Procurement/Ai/ScreeningResultTest.php",
+                    "name": "гидрирует и нормализует полный v2 JSON-ответ скрининга"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "валидный построчный диапазон RowsChunkResponse проходит структурную проверку и возвращается ok"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Unit/Procurement/Ai/EstimateContractsTest.php",
+                    "name": "RowsChunkResponse::structuralError() возвращает null для валидного построчного диапазона"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/OpenAiStructuredChainTest.php",
+                    "name": "полный конвейер OpenAI выполняет screening, discovery, split при length, 1x reask, расчёт cached/reasoning стоимости и публикацию сметы"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "дубликат row_index в RowsChunkResponse — retryable, структурная проверка"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Unit/Procurement/Ai/EstimateContractsTest.php",
+                    "name": "RowsChunkResponse::structuralError() ловит дубликат row_index"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "немонотонный row_index в RowsChunkResponse — retryable"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Unit/Procurement/Ai/EstimateContractsTest.php",
+                    "name": "RowsChunkResponse::structuralError() ловит немонотонный row_index"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Llm/StructuredResponseValidatorTest.php",
+                "name": "синтаксически невалидный JSON при finishReason=stop уходит в retryable"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/StructuredChainAcceptanceTest.php",
+                    "name": "невалидный ответ оплачивается по использованным токенам и допускает один повтор без публикации"
+                },
+                {
+                    "file": "tests/Feature/ProcessCore/Llm/ExtractionFinalizationTest.php",
+                    "name": "schema and semantic reasks remain bounded across deliveries without consuming item failures"
+                }
+            ],
+            "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
+            "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
         }
     ]
 }

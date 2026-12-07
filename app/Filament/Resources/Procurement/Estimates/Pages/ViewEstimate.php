@@ -23,6 +23,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -48,7 +49,9 @@ class ViewEstimate extends ViewRecord
 
     public function getBreadcrumb(): string
     {
-        return Str::limit((string) $this->getRecordTitle(), 60);
+        $title = $this->getRecordTitle();
+
+        return Str::limit($title instanceof Htmlable ? strip_tags($title->toHtml()) : $title, 60);
     }
 
     protected function getHeaderActions(): array
@@ -105,7 +108,7 @@ class ViewEstimate extends ViewRecord
                 return [];
             }
 
-            $record = ExecutionTarget::query()->with('model')->selectable()->find($target);
+            $record = ExecutionTarget::query()->with('model')->agentHubSelectable()->find($target);
 
             return $record?->effectiveAllowedEfforts() ?? [];
         };
@@ -119,15 +122,15 @@ class ViewEstimate extends ViewRecord
                 ->required(fn (Get $get): bool => ! $hub($get))
                 ->options(fn (): array => app(AnalysisProviderConnections::class)->profileOptions()),
             Select::make('account')->label('Аккаунт')->visible($hub)->required($hub)->live()
-                ->options(fn (): array => ExecutionTarget::query()->with('account')->selectable()
+                ->options(fn (): array => ExecutionTarget::query()->with('account')->agentHubSelectable()
                     ->get()
                     ->filter(fn (ExecutionTarget $target): bool => $target->account !== null)
-                    ->unique(fn (ExecutionTarget $target): string => ($target->account?->remote_connection_id ?? 'default').'|'.$target->account_id)
-                    ->sortBy(fn (ExecutionTarget $target): string => $target->account?->label ?? '')
+                    ->unique(fn (ExecutionTarget $target): string => ($target->account->remote_connection_id ?? 'default').'|'.$target->account_id)
+                    ->sortBy(fn (ExecutionTarget $target): string => $target->account->label ?? '')
                     ->mapWithKeys(fn (ExecutionTarget $target): array => [
-                        ($target->account?->remote_connection_id ?? 'default').'|'.$target->account_id => ($target->account?->label ?? $target->account_id)
-                            .' / '.($target->account?->remote_provider ?? 'agenthub')
-                            .' ('.($target->account?->remote_connection_id ?? 'default').')',
+                        ($target->account->remote_connection_id ?? 'default').'|'.$target->account_id => ($target->account->label ?? $target->account_id)
+                            .' / '.($target->account->remote_provider ?? 'agenthub')
+                            .' ('.($target->account->remote_connection_id ?? 'default').')',
                     ])->all())
                 ->afterStateUpdated(function (Set $set): void {
                     $set('target', null);
@@ -144,7 +147,7 @@ class ViewEstimate extends ViewRecord
                         return [];
                     }
 
-                    return ExecutionTarget::query()->with(['account', 'model'])->selectable()
+                    return ExecutionTarget::query()->with(['account', 'model'])->agentHubSelectable()
                         ->where('account_id', $account)
                         ->whereHas('account', static fn ($aq) => $aq->where('remote_connection_id', $connection))
                         ->orderBy('priority')

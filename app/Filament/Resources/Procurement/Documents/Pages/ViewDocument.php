@@ -24,6 +24,7 @@ use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -44,7 +45,9 @@ final class ViewDocument extends ViewRecord
 
     public function getBreadcrumb(): string
     {
-        return Str::limit((string) $this->getRecordTitle(), 60);
+        $title = $this->getRecordTitle();
+
+        return Str::limit($title instanceof Htmlable ? strip_tags($title->toHtml()) : $title, 60);
     }
 
     protected function getHeaderActions(): array
@@ -81,7 +84,7 @@ final class ViewDocument extends ViewRecord
         }
 
         $remote = config('llm.agenthub.enabled') === true
-            ? ExecutionTarget::query()->with(['account', 'model'])->selectable()->orderBy('priority')
+            ? ExecutionTarget::query()->with(['account', 'model'])->agentHubSelectable()->orderBy('priority')
                 ->get()->mapWithKeys(fn (ExecutionTarget $target): array => [
                     'agenthub:'.$target->id => ($target->model->display_name ?? $target->remote_model_id)
                         .' · '.($target->account->label ?? $target->account_id)

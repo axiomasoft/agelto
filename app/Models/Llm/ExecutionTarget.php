@@ -96,12 +96,36 @@ final class ExecutionTarget extends Model
         $query->where('is_available_remote', true)
             ->where('locally_enabled', true)
             ->whereNotIn('availability', self::UNAVAILABLE_FOR_NEW_RUNS)
+            ->where(static function (Builder $availabilityQuery): void {
+                $availabilityQuery->where('availability', '<>', 'cooldown')
+                    ->orWhere(static function (Builder $expiredCooldown): void {
+                        $expiredCooldown->whereNotNull('cooldown_until')
+                            ->whereRaw('cooldown_until <= clock_timestamp()');
+                    });
+            })
+            ->where(static function (Builder $cooldownQuery): void {
+                $cooldownQuery->whereNull('cooldown_until')
+                    ->orWhereRaw('cooldown_until <= clock_timestamp()');
+            })
+            ->whereHas('model', static function (Builder $modelQuery): void {
+                /** @var Builder<LlmModel> $modelQuery */
+                $modelQuery->where('is_active', true);
+            })
             ->whereHas('account', static function (Builder $accountQuery): void {
                 /** @var Builder<LlmAccount> $accountQuery */
-                $accountQuery->where('locally_enabled', true)
-                    ->where('is_available_remote', true)
-                    ->where('billing_tier', '<>', LlmAccount::BANNED_BILLING_TIER)
-                    ->whereNotIn('status', LlmAccount::BLOCKED_STATUSES);
+                $accountQuery->selectable();
+            });
+    }
+
+    /** @param Builder<self> $query */
+    public function scopeAgentHubSelectable(Builder $query): void
+    {
+        $query->selectable()
+            ->whereHas('account', static function (Builder $accountQuery): void {
+                /** @var Builder<LlmAccount> $accountQuery */
+                $accountQuery->whereIn('execution_via', ['agenthub_cli', 'agenthub_api'])
+                    ->whereNotNull('remote_connection_id')
+                    ->whereNotNull('remote_account_id');
             });
     }
 
@@ -114,7 +138,7 @@ final class ExecutionTarget extends Model
     public function effectiveCapabilities(): array
     {
         $base = $this->model->capabilities ?? [];
-        $override = $this->capabilities_override;
+        $override = $this->capabilities_override ?? [];
 
         /** @var array<string, mixed> $merged */
         $merged = array_replace($base, $override);
@@ -135,8 +159,9 @@ final class ExecutionTarget extends Model
     /** @return list<string> */
     public function effectiveAllowedEfforts(): array
     {
-        if ($this->allowed_efforts !== []) {
-            return $this->allowed_efforts;
+        $allowed = $this->allowed_efforts ?? [];
+        if ($allowed !== []) {
+            return $allowed;
         }
 
         return $this->model->allowed_efforts ?? [];

@@ -124,7 +124,7 @@ final readonly class TextGridRenderer
                     execution: null,
                     deadline: $deadline,
                     inputPath: $source,
-                    roDirs: [base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')],
+                    roDirs: array_values(array_filter([base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')], 'is_dir')),
                 );
                 if (is_link($outputPath) || ! is_file($outputPath)) {
                     return false;
