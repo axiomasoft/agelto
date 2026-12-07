@@ -268,7 +268,7 @@
         },
         {
             "path": "app/Services/Llm/Schema/OpenAiStrictSchemaCompiler.php",
-            "sha256": "eb5de2e0630b905b86b6e5112d52c372d8cf3e3b149906011fbc82a309a3be7c"
+            "sha256": "28c9aa474dabe57af56aa82e7cd5b5255b18448d9a0fec38b29b9397662543bd"
         },
         {
             "path": "app/Services/Llm/Schema/JsonSchemaGenerator.php",

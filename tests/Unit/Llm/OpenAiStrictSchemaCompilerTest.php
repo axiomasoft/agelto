@@ -214,3 +214,66 @@ test('audit и strictify учитывают union-контейнеры ["array",
     expect(fn () => $compiler->audit($rootWithNullableObj))
         ->toThrow(InvalidSchemaException::class, 'nesting depth 11 exceeds OpenAI limit of 10');
 });
+
+test('audit и strictify вычисляют глубину через $ref (#/$defs/...) в точках использования и отслеживают циклы', function (): void {
+    $compiler = new OpenAiStrictSchemaCompiler;
+
+    $makeChain = static function (int $levels, array $leaf): array {
+        $node = $leaf;
+        for ($i = 0; $i < $levels; $i++) {
+            $node = ['type' => ['array', 'null'], 'items' => $node];
+        }
+
+        return $node;
+    };
+
+    $buildSchemaWithRefDepth = static function (int $rootArrayLevels, int $defArrayLevels) use ($makeChain): array {
+        return [
+            '$defs' => [
+                'FiveArrays' => $makeChain($defArrayLevels, ['type' => 'string']),
+            ],
+            'type' => 'object',
+            'properties' => [
+                'nested' => $makeChain($rootArrayLevels, ['$ref' => '#/$defs/FiveArrays']),
+            ],
+            'required' => ['nested'],
+            'additionalProperties' => false,
+        ];
+    };
+
+    // Корень (1) + 4 ["array","null"] + $ref -> 5 ["array","null"] = глубина 10 (принимается).
+    $depth10ViaRef = $buildSchemaWithRefDepth(4, 5);
+    $strict10 = $compiler->strictify($depth10ViaRef);
+    expect($compiler->audit($strict10)['depth'])->toBe(10);
+
+    // Корень (1) + 5 ["array","null"] + $ref -> 5 ["array","null"] = глубина 11 (отклоняется > 10).
+    $depth11ViaRef = $buildSchemaWithRefDepth(5, 5);
+    expect(fn () => $compiler->audit($depth11ViaRef))
+        ->toThrow(InvalidSchemaException::class, 'nesting depth 11 exceeds OpenAI limit of 10')
+        ->and(fn () => $compiler->strictify($depth11ViaRef))
+        ->toThrow(InvalidSchemaException::class, 'nesting depth 11 exceeds OpenAI limit of 10');
+
+    // Циклическая $ref-ссылка (как TotalLine.children) не зацикливается и проходит аудит.
+    $cyclic = [
+        '$defs' => [
+            'Node' => [
+                'type' => 'object',
+                'properties' => [
+                    'children' => [
+                        'type' => 'array',
+                        'items' => ['$ref' => '#/$defs/Node'],
+                    ],
+                ],
+                'required' => ['children'],
+                'additionalProperties' => false,
+            ],
+        ],
+        'type' => 'object',
+        'properties' => [
+            'root' => ['$ref' => '#/$defs/Node'],
+        ],
+        'required' => ['root'],
+        'additionalProperties' => false,
+    ];
+    expect($compiler->audit($cyclic)['depth'])->toBe(3);
+});

@@ -129,6 +129,14 @@ final class OpenAiStrictSchemaCompiler
                     }
                 }
                 $result[$key] = $branches;
+            } elseif ($key === '$defs' && is_array($value)) {
+                $defs = [];
+                foreach ($value as $defName => $defSchema) {
+                    if (is_array($defSchema)) {
+                        $defs[(string) $defName] = $this->strictifyArrayNode($this->stringKeyed($defSchema), $path.'/$defs/'.$defName, $local);
+                    }
+                }
+                $result[$key] = $defs;
             } else {
                 $result[$key] = $value;
             }
@@ -181,7 +189,32 @@ final class OpenAiStrictSchemaCompiler
             'total_chars' => 0,
         ];
 
-        $this->inspectNode($schema, '#', 0, $stats);
+        $defs = [];
+        if (isset($schema['$defs'])) {
+            if (! is_array($schema['$defs'])) {
+                throw new InvalidSchemaException('Schema $defs must be an object.');
+            }
+            foreach ($schema['$defs'] as $defName => $defSchema) {
+                $key = (string) $defName;
+                $stats['total_chars'] += mb_strlen($key);
+                if (! is_array($defSchema)) {
+                    throw new InvalidSchemaException("Invalid definition schema at #/\$defs/{$key}.");
+                }
+                $defs[$key] = $this->stringKeyed($defSchema);
+            }
+        }
+
+        $countedDefs = [];
+        $this->inspectNode($schema, '#', 0, $stats, $defs, [], $countedDefs, true);
+
+        foreach ($defs as $defName => $defSchema) {
+            if (isset($countedDefs[$defName])) {
+                continue;
+            }
+            $countedDefs[$defName] = true;
+            $ref = "#/\$defs/{$defName}";
+            $this->inspectNode($defSchema, $ref, 0, $stats, $defs, [$ref => true], $countedDefs, true);
+        }
 
         if ($stats['depth'] > self::MAX_DEPTH) {
             throw new InvalidSchemaException(sprintf('Schema nesting depth %d exceeds OpenAI limit of %d.', $stats['depth'], self::MAX_DEPTH));
@@ -219,9 +252,20 @@ final class OpenAiStrictSchemaCompiler
     /**
      * @param  array<string, mixed>  $node
      * @param  array{depth: int, properties: int, enum_count: int, enum_chars: int, total_chars: int}  $stats
+     * @param  array<string, array<string, mixed>>  $defs
+     * @param  array<string, true>  $activeRefs
+     * @param  array<string, true>  $countedDefs
      */
-    private function inspectNode(array $node, string $path, int $containerDepth, array &$stats): void
-    {
+    private function inspectNode(
+        array $node,
+        string $path,
+        int $containerDepth,
+        array &$stats,
+        array $defs,
+        array $activeRefs,
+        array &$countedDefs,
+        bool $countStats,
+    ): void {
         foreach (array_keys($node) as $keyword) {
             if (in_array((string) $keyword, self::FORBIDDEN_WIRE_KEYWORDS, true)) {
                 throw new InvalidSchemaException("Forbidden wire schema keyword '{$keyword}' at {$path}.");
@@ -237,16 +281,43 @@ final class OpenAiStrictSchemaCompiler
             $stats['depth'] = $currentDepth;
         }
 
+        if (array_key_exists('$ref', $node)) {
+            $ref = $node['$ref'];
+            if (! is_string($ref) || ! str_starts_with($ref, '#/$defs/')) {
+                throw new InvalidSchemaException("Unsupported \$ref at {$path}.");
+            }
+            $defName = substr($ref, 8);
+            if (! array_key_exists($defName, $defs)) {
+                throw new InvalidSchemaException("Unknown \$ref '{$ref}' at {$path}.");
+            }
+            if (! isset($activeRefs[$ref])) {
+                $shouldCount = $countStats && ! isset($countedDefs[$defName]);
+                $countedDefs[$defName] = true;
+                $this->inspectNode(
+                    $defs[$defName],
+                    "{$path}->\$ref({$defName})",
+                    $currentDepth,
+                    $stats,
+                    $defs,
+                    $activeRefs + [$ref => true],
+                    $countedDefs,
+                    $shouldCount,
+                );
+            }
+        }
+
         if (isset($node['enum'])) {
             if (! is_array($node['enum']) || $node['enum'] === []) {
                 throw new InvalidSchemaException("Invalid or empty enum at {$path}.");
             }
-            foreach ($node['enum'] as $value) {
-                $stats['enum_count']++;
-                if (is_string($value)) {
-                    $len = mb_strlen($value);
-                    $stats['enum_chars'] += $len;
-                    $stats['total_chars'] += $len;
+            if ($countStats) {
+                foreach ($node['enum'] as $value) {
+                    $stats['enum_count']++;
+                    if (is_string($value)) {
+                        $len = mb_strlen($value);
+                        $stats['enum_chars'] += $len;
+                        $stats['total_chars'] += $len;
+                    }
                 }
             }
         }
@@ -279,12 +350,23 @@ final class OpenAiStrictSchemaCompiler
 
             foreach ($properties as $name => $propertySchema) {
                 $propName = (string) $name;
-                $stats['properties']++;
-                $stats['total_chars'] += mb_strlen($propName);
+                if ($countStats) {
+                    $stats['properties']++;
+                    $stats['total_chars'] += mb_strlen($propName);
+                }
                 if (! is_array($propertySchema)) {
                     throw new InvalidSchemaException("Invalid property schema at {$path}/{$propName}.");
                 }
-                $this->inspectNode($this->stringKeyed($propertySchema), "{$path}/{$propName}", $currentDepth, $stats);
+                $this->inspectNode(
+                    $this->stringKeyed($propertySchema),
+                    "{$path}/{$propName}",
+                    $currentDepth,
+                    $stats,
+                    $defs,
+                    $activeRefs,
+                    $countedDefs,
+                    $countStats,
+                );
             }
         }
 
@@ -292,7 +374,16 @@ final class OpenAiStrictSchemaCompiler
             if (! is_array($node['items'])) {
                 throw new InvalidSchemaException("Invalid items schema at {$path}.");
             }
-            $this->inspectNode($this->stringKeyed($node['items']), "{$path}/items", $currentDepth, $stats);
+            $this->inspectNode(
+                $this->stringKeyed($node['items']),
+                "{$path}/items",
+                $currentDepth,
+                $stats,
+                $defs,
+                $activeRefs,
+                $countedDefs,
+                $countStats,
+            );
         }
 
         if (isset($node['anyOf'])) {
@@ -303,16 +394,16 @@ final class OpenAiStrictSchemaCompiler
                 if (! is_array($branch)) {
                     throw new InvalidSchemaException("Invalid anyOf branch at {$path}/anyOf/{$idx}.");
                 }
-                $this->inspectNode($this->stringKeyed($branch), "{$path}/anyOf/{$idx}", $currentDepth, $stats);
-            }
-        }
-
-        if (isset($node['$defs']) && is_array($node['$defs'])) {
-            foreach ($node['$defs'] as $defName => $defSchema) {
-                $stats['total_chars'] += mb_strlen((string) $defName);
-                if (is_array($defSchema)) {
-                    $this->inspectNode($this->stringKeyed($defSchema), "{$path}/\$defs/{$defName}", $currentDepth, $stats);
-                }
+                $this->inspectNode(
+                    $this->stringKeyed($branch),
+                    "{$path}/anyOf/{$idx}",
+                    $currentDepth,
+                    $stats,
+                    $defs,
+                    $activeRefs,
+                    $countedDefs,
+                    $countStats,
+                );
             }
         }
     }

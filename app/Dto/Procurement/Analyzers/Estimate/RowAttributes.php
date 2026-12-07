@@ -7,6 +7,7 @@ namespace App\Dto\Procurement\Analyzers\Estimate;
 use App\Attributes\Ai\Description;
 use App\Dto\Procurement\Ai\Output\MoneyDecimal;
 use App\Services\Llm\Schema\SchemaConstraints;
+use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
 use Spatie\LaravelData\Data;
 
 /**
@@ -64,4 +65,25 @@ final class RowAttributes extends Data
         #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
         public ?string $equipment_zsr_cost = null,
     ) {}
+
+    /**
+     * @param  array<array-key, mixed>  $properties
+     * @return array<array-key, mixed>
+     */
+    public static function prepareForPipeline(array $properties): array
+    {
+        if (array_key_exists('quantity_formula', $properties)) {
+            $vorFormula = is_string($properties['vor_formula'] ?? null) ? $properties['vor_formula'] : null;
+            $quantityFormula = is_string($properties['quantity_formula']) ? $properties['quantity_formula'] : null;
+            $resolved = EstimateAttributes::resolveVorFormula($vorFormula, $quantityFormula);
+
+            if ($resolved !== null) {
+                $properties['vor_formula'] = $resolved;
+            }
+
+            unset($properties['quantity_formula']);
+        }
+
+        return $properties;
+    }
 }

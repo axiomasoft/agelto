@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\File;
 
 /**
  * @phpstan-type AttachedPassport array{
- *     estimate_type: ?string, form_variant: ?string, calc_method: ?string, tax_regime: ?string,
+ *     estimate_type: ?string, reference: ?string, target: ?string,
+ *     form_variant: ?string, calc_method: ?string, tax_regime: ?string,
  *     vat_rate: ?string, input_vat_compensation_amount: ?string,
  *     base_year: int|float|null, price_level: ?string, regulatory_base: ?string, regulatory_amendments: ?string,
  *     frsn_date: ?string, index_letter: ?string, estimate_guid: ?string,
@@ -39,7 +40,7 @@ use Illuminate\Support\Facades\File;
  *     index_code?: ?string, index_value?: ?string,
  *     total_price_base?: ?string, total_price_curr?: ?string,
  *     source_position_number?: ?string, work_type_name?: ?string,
- *     vor_formula?: ?string, vor_project_link?: ?string,
+ *     vor_formula?: ?string, quantity_formula?: ?string, vor_project_link?: ?string,
  *     equipment_costs?: ?AttachedEquipmentCosts, modifiers?: list<AttachedModifier>,
  *     ks3_amounts?: ?AttachedKs3Amounts, quality?: ?AttachedQuality,
  *     resources?: list<AttachedResource>
@@ -60,6 +61,28 @@ use Illuminate\Support\Facades\File;
 final class AttachedEstimateContract
 {
     public const string COVERAGE_NOTE = 'Полнота покрытия не подтверждена независимым манифестом';
+
+    /** @var list<string> */
+    private const array ISO_4217_CURRENCIES = [
+        'AED', 'AFN', 'ALL', 'AMD', 'ANG', 'AOA', 'ARS', 'AUD', 'AWG', 'AZN',
+        'BAM', 'BBD', 'BDT', 'BGN', 'BHD', 'BIF', 'BMD', 'BND', 'BOB', 'BOV',
+        'BRL', 'BSD', 'BTN', 'BWP', 'BYN', 'BZD', 'CAD', 'CDF', 'CHE', 'CHF',
+        'CHW', 'CLF', 'CLP', 'CNY', 'COP', 'COU', 'CRC', 'CUP', 'CVE', 'CZK',
+        'DJF', 'DKK', 'DOP', 'DZD', 'EGP', 'ERN', 'ETB', 'EUR', 'FJD', 'FKP',
+        'GBP', 'GEL', 'GHS', 'GIP', 'GMD', 'GNF', 'GTQ', 'GYD', 'HKD', 'HNL',
+        'HTG', 'HUF', 'IDR', 'ILS', 'INR', 'IQD', 'IRR', 'ISK', 'JMD', 'JOD',
+        'JPY', 'KES', 'KGS', 'KHR', 'KMF', 'KPW', 'KRW', 'KWD', 'KYD', 'KZT',
+        'LAK', 'LBP', 'LKR', 'LRD', 'LSL', 'LYD', 'MAD', 'MDL', 'MGA', 'MKD',
+        'MMK', 'MNT', 'MOP', 'MRU', 'MUR', 'MVR', 'MWK', 'MXN', 'MXV', 'MYR',
+        'MZN', 'NAD', 'NGN', 'NIO', 'NOK', 'NPR', 'NZD', 'OMR', 'PAB', 'PEN',
+        'PGK', 'PHP', 'PKR', 'PLN', 'PYG', 'QAR', 'RON', 'RSD', 'RUB', 'RWF',
+        'SAR', 'SBD', 'SCR', 'SDG', 'SEK', 'SGD', 'SHP', 'SLE', 'SOS', 'SRD',
+        'SSP', 'STN', 'SVC', 'SYP', 'SZL', 'THB', 'TJS', 'TMT', 'TND', 'TOP',
+        'TRY', 'TTD', 'TWD', 'TZS', 'UAH', 'UGX', 'USD', 'USN', 'UYI', 'UYU',
+        'UYW', 'UZS', 'VED', 'VES', 'VND', 'VUV', 'WST', 'XAF', 'XAG', 'XAU',
+        'XBA', 'XBB', 'XBC', 'XBD', 'XCD', 'XCG', 'XDR', 'XOF', 'XPD', 'XPF',
+        'XPT', 'XSU', 'XUA', 'YER', 'ZAR', 'ZMW', 'ZWG', 'ZWL',
+    ];
 
     /** @return array{attached_schema:string,attached_system:string,attached_user:string} */
     public static function snapshot(): array
@@ -96,7 +119,8 @@ final class AttachedEstimateContract
                 throw new \InvalidArgumentException('Некорректный порядковый номер сметы.');
             }
             $ordinals[$ordinal] = true;
-            if (preg_match('/^[A-Z]{3}$/D', $estimate['currency']) !== 1) {
+            if (preg_match('/^[A-Z]{3}$/D', $estimate['currency']) !== 1
+                || ! in_array($estimate['currency'], self::ISO_4217_CURRENCIES, true)) {
                 throw new \InvalidArgumentException('Некорректный код валюты ISO 4217.');
             }
             $rowStart = $estimate['source_row_start'] ?? null;
@@ -132,8 +156,8 @@ final class AttachedEstimateContract
                 }
                 $this->decimal($row['index_value'] ?? null, 6);
                 if (isset($row['equipment_costs'])) {
-                    $this->decimal($row['equipment_costs']['transport_cost'], 2);
-                    $this->decimal($row['equipment_costs']['zsr_cost'], 2);
+                    $this->decimal($row['equipment_costs']['transport_cost'], 4);
+                    $this->decimal($row['equipment_costs']['zsr_cost'], 4);
                 }
                 foreach ($row['modifiers'] ?? [] as $modifier) {
                     $this->decimal($modifier['value'], 6);
@@ -161,8 +185,8 @@ final class AttachedEstimateContract
                     $this->decimal($resource['price_base'] ?? null, 2);
                     $this->decimal($resource['price_curr'] ?? null, 2);
                     $this->decimal($resource['index_value'] ?? null, 6);
-                    $this->decimal($resource['transport_cost'] ?? null, 2);
-                    $this->decimal($resource['zsr_cost'] ?? null, 2);
+                    $this->decimal($resource['transport_cost'] ?? null, 4);
+                    $this->decimal($resource['zsr_cost'] ?? null, 4);
                 }
             }
             $this->validateTotals($estimate['totals']);
@@ -298,15 +322,15 @@ final class AttachedEstimateContract
         }
     }
 
-    /** @param 2|6 $scale */
+    /** @param 2|4|6 $scale */
     private function decimal(?string $value, int $scale): void
     {
         if ($value === null) {
             return;
         }
-        $absolute = ltrim($value, '-');
-        $limit = $scale === 2 ? '9999999999999999.995' : '999999999999.9999995';
-        if (! is_numeric($absolute) || preg_match('/^[0-9]+(?:\.[0-9]+)?$/D', $absolute) !== 1 || bccomp($absolute, $limit, $scale + 1) >= 0) {
+        $maxIntegerDigits = 18 - $scale;
+        $pattern = "/^-?[0-9]{1,{$maxIntegerDigits}}(?:\.[0-9]{1,{$scale}})?$/D";
+        if (preg_match($pattern, $value) !== 1) {
             throw new \InvalidArgumentException('Число сметы выходит за пределы допустимой точности.');
         }
     }

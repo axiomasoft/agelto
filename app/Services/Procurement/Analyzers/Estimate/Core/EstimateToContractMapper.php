@@ -16,6 +16,7 @@ use App\Models\Procurement\Estimate\Item;
 use App\Models\Procurement\Estimate\Resource;
 use App\Models\Procurement\Estimate\Section;
 use App\Models\Procurement\Estimate\Total;
+use App\Models\Procurement\Estimate\WorkType;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Collection;
 
@@ -43,6 +44,9 @@ final readonly class EstimateToContractMapper
     public function toContract(Estimate $estimate): array
     {
         $estimate->loadMissing(['sections', 'items.resources', 'totals']);
+        if ($estimate->exists) {
+            $estimate->loadMissing(['items.workType']);
+        }
 
         $passportData = $estimate->passport;
         $passport = PassportResponse::from([
@@ -133,11 +137,18 @@ final readonly class EstimateToContractMapper
                 );
             }
 
-            $modifiers = $this->modifiers($item);
+            $attributes = $this->rowAttributes($item);
+            $hasKs3 = $attributes !== null && (
+                $attributes->amount_since_start !== null
+                || $attributes->amount_since_year_start !== null
+                || $attributes->amount_reporting_period !== null
+            );
+            $workType = $item->relationLoaded('workType') ? $item->getRelationValue('workType') : null;
+            $workTypeName = $workType instanceof WorkType ? $this->nullableString($workType->getAttribute('title')) : null;
 
             $rows[] = new EstimateRow(
                 row_index: $rowIndex++,
-                row_type: RowType::Item,
+                row_type: $hasKs3 ? RowType::SummaryRow : RowType::Item,
                 name: $item->name,
                 section_title: $breadcrumb === [] ? null : $breadcrumb[array_key_last($breadcrumb)],
                 code: $item->code,
@@ -150,6 +161,7 @@ final readonly class EstimateToContractMapper
                 index_code: $item->index_code,
                 index_value: $item->index_value === null ? null : (string) $item->index_value,
                 source_position_number: $item->source_position_number,
+                work_type_name: $workTypeName,
                 resources: $item->resources
                     ->map(fn (Resource $resource): RowResource => new RowResource(
                         resource_type: $resource->resource_type,
@@ -161,9 +173,12 @@ final readonly class EstimateToContractMapper
                         price_curr: $resource->price_curr === null ? null : (string) $resource->price_curr,
                         index_code: $resource->index_code,
                         index_value: $resource->index_value === null ? null : (string) $resource->index_value,
+                        is_deductible: (bool) $resource->is_deductible,
+                        transport_cost: $resource->transport_cost === null ? null : (string) $resource->transport_cost,
+                        zsr_cost: $resource->zsr_cost === null ? null : (string) $resource->zsr_cost,
                     ))
                     ->all(),
-                attributes: $modifiers === [] ? null : new RowAttributes(modifiers: $modifiers),
+                attributes: $attributes,
             );
 
             $previousBreadcrumb = $breadcrumb;
@@ -210,6 +225,63 @@ final readonly class EstimateToContractMapper
         }
 
         return $length;
+    }
+
+    private function rowAttributes(Item $item): ?RowAttributes
+    {
+        $raw = $item->getAttribute('attributes');
+        if (! $raw instanceof Arrayable && ! is_array($raw)) {
+            return null;
+        }
+        $attrs = $raw instanceof Arrayable ? $raw->toArray() : $raw;
+        $modifiers = $this->modifiers($item);
+        $amountSinceStart = $this->nullableString($attrs['amount_since_start'] ?? null);
+        $amountSinceYearStart = $this->nullableString($attrs['amount_since_year_start'] ?? null);
+        $amountReportingPeriod = $this->nullableString($attrs['amount_reporting_period'] ?? null);
+        $isDeductible = (bool) ($attrs['is_deductible'] ?? false);
+        $vorFormula = EstimateAttributes::resolveVorFormula(
+            $this->nullableString($attrs['vor_formula'] ?? null),
+            $this->nullableString($attrs['quantity_formula'] ?? null),
+        );
+        $vorProjectLink = $this->nullableString($attrs['vor_project_link'] ?? null);
+        $equipmentTransportCost = $this->nullableString($attrs['equipment_transport_cost'] ?? null);
+        $equipmentZsrCost = $this->nullableString($attrs['equipment_zsr_cost'] ?? null);
+
+        if ($modifiers === []
+            && $amountSinceStart === null
+            && $amountSinceYearStart === null
+            && $amountReportingPeriod === null
+            && ! $isDeductible
+            && $vorFormula === null
+            && $vorProjectLink === null
+            && $equipmentTransportCost === null
+            && $equipmentZsrCost === null) {
+            return null;
+        }
+
+        return new RowAttributes(
+            modifiers: $modifiers,
+            amount_since_start: $amountSinceStart,
+            amount_since_year_start: $amountSinceYearStart,
+            amount_reporting_period: $amountReportingPeriod,
+            is_deductible: $isDeductible,
+            vor_formula: $vorFormula,
+            vor_project_link: $vorProjectLink,
+            equipment_transport_cost: $equipmentTransportCost,
+            equipment_zsr_cost: $equipmentZsrCost,
+        );
+    }
+
+    private function nullableString(mixed $value): ?string
+    {
+        if (is_string($value)) {
+            return $value;
+        }
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+
+        return null;
     }
 
     /**

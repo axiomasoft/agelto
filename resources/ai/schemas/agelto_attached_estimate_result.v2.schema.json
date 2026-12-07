@@ -29,7 +29,8 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "estimate_type", "form_variant", "calc_method", "tax_regime",
+              "estimate_type", "reference", "target",
+              "form_variant", "calc_method", "tax_regime",
               "vat_rate", "input_vat_compensation_amount",
               "base_year", "price_level", "regulatory_base", "regulatory_amendments",
               "frsn_date", "index_letter", "estimate_guid",
@@ -43,6 +44,13 @@
               "estimate_type": {
                 "anyOf": [
                   { "type": "string", "enum": ["local_estimate","act","ks3","vor","market_analysis","resource_calculation","defect_list","object_estimate","summary_estimate","commercial"] },
+                  { "type": "null" }
+                ]
+              },
+              "reference": { "type": ["string", "null"] },
+              "target": {
+                "anyOf": [
+                  { "type": "string", "enum": ["construction", "renovation", "medical_equipment", "engineering"] },
                   { "type": "null" }
                 ]
               },

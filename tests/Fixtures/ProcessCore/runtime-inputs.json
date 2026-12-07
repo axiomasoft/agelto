@@ -278,7 +278,7 @@
         {
             "provenance": "versioned AgentHub wire contract v2",
             "runtime": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json",
-            "sha256": "05d380c506756ae217a4baa8286f619b2fb5b97d5fc26da7d300161a627e7794",
+            "sha256": "e926892c2ab1216dcc371d5755888a7a9b74eaa943d000c368809684b2e989ac",
             "source": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json"
         }
     ],

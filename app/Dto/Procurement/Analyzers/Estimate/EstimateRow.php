@@ -10,6 +10,7 @@ use App\Dto\Procurement\Ai\Output\MoneyDecimal;
 use App\Enums\Procurement\Estimate\RowQualityReason;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Services\Llm\Schema\SchemaConstraints;
+use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Validation\ValidationException;
 use Spatie\LaravelData\Data;
@@ -92,6 +93,36 @@ final class EstimateRow extends Data
         #[Description('носитель неопределённости строки — причина, по которой перечисленные в нём поля этой строки нельзя считать надёжными; отсутствует/null на строке, прочитанной полностью.')]
         public ?RowQuality $quality = null,
     ) {}
+
+    /**
+     * @param  array<array-key, mixed>  $properties
+     * @return array<array-key, mixed>
+     */
+    public static function prepareForPipeline(array $properties): array
+    {
+        if (array_key_exists('quantity_formula', $properties)) {
+            $quantityFormula = is_string($properties['quantity_formula']) ? $properties['quantity_formula'] : null;
+            $attrs = $properties['attributes'] ?? null;
+
+            if ($attrs === null) {
+                $attrs = [];
+            }
+
+            if (is_array($attrs)) {
+                $vorFormula = is_string($attrs['vor_formula'] ?? null) ? $attrs['vor_formula'] : null;
+                $resolved = EstimateAttributes::resolveVorFormula($vorFormula, $quantityFormula);
+
+                if ($resolved !== null) {
+                    $attrs['vor_formula'] = $resolved;
+                    $properties['attributes'] = $attrs;
+                }
+            }
+
+            unset($properties['quantity_formula']);
+        }
+
+        return $properties;
+    }
 
     /**
      * Гейт фиксированной схемы `attributes`: неизвестный ключ внутри

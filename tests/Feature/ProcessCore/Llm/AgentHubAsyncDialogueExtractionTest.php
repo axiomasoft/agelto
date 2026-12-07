@@ -119,6 +119,8 @@ function agentHubV2Passport(): array
 {
     return [
         'estimate_type' => 'local_estimate',
+        'reference' => null,
+        'target' => null,
         'form_variant' => null,
         'calc_method' => null,
         'tax_regime' => null,

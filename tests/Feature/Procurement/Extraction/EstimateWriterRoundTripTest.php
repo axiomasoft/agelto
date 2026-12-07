@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
@@ -28,6 +29,9 @@ use App\Models\Procurement\Estimate\Item;
 use App\Models\Procurement\Estimate\Resource;
 use App\Models\Procurement\Estimate\Total;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Analyzers\Estimate\Core\EstimateToContractMapper;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
@@ -101,6 +105,8 @@ test('EstimateWriter сохраняет в PostgreSQL 19 все 2026-поля и
         'total_amount' => '2846960.00',
         'passport' => [
             'estimate_type' => 'local_estimate',
+            'reference' => 'Проект ОВ-2026-01',
+            'target' => 'engineering',
             'form_variant' => 'rim_421_12col',
             'calc_method' => 'resource_index',
             'tax_regime' => 'usn_vat_5',
@@ -230,6 +236,8 @@ test('EstimateWriter сохраняет в PostgreSQL 19 все 2026-поля и
         ->and($savedEstimate->source_row_end)->toBe(45)
         ->and($savedEstimate->passport?->toArray())->toMatchArray([
             'type' => 'local_estimate',
+            'reference' => 'Проект ОВ-2026-01',
+            'target' => 'engineering',
             'form_variant' => 'rim_421_12col',
             'tax_regime' => 'usn_vat_5',
             'vat_rate' => '5',
@@ -265,6 +273,51 @@ test('EstimateWriter сохраняет в PostgreSQL 19 все 2026-поля и
         ->and($savedTotal->rate)->toBe('22.000000')
         ->and($savedTotal->chapter_number)->toBe(2)
         ->and($savedTotal->amount)->toBe('626331.20');
+
+    // Обратный read-back через EstimateToContractMapper::toContract() обязан сохранить все 2026-поля.
+    $roundTripped = app(EstimateToContractMapper::class)->toContract($savedEstimate->fresh());
+    expect($roundTripped['passport'])->toMatchArray([
+        'type' => 'local_estimate',
+        'reference' => 'Проект ОВ-2026-01',
+        'target' => 'engineering',
+        'form_variant' => 'rim_421_12col',
+        'tax_regime' => 'usn_vat_5',
+        'vat_rate' => '5',
+        'input_vat_compensation_amount' => '626331.20',
+        'frsn_date' => '2026-01-10',
+        'estimate_guid' => 'a1b2c3d4-0000-4000-8000-000000000001',
+        'regulatory_amendments' => 'Приказ № 55/пр',
+        'index_letter' => 'Письмо Минстроя № 100',
+        'unit_scale_rub' => 1000,
+    ])
+        ->and($roundTripped['rows'])->toHaveCount(2)
+        ->and($roundTripped['rows'][0]['row_type'])->toBe('section_header')
+        ->and($roundTripped['rows'][1]['work_type_name'])->toBe('Монтажные работы')
+        ->and($roundTripped['rows'][1]['attributes'])->toMatchArray([
+            'is_deductible' => true,
+            'vor_formula' => '2*1.0',
+            'vor_project_link' => 'Лист ОВ-12',
+            'equipment_transport_cost' => '150.25',
+            'equipment_zsr_cost' => '45.50',
+        ])
+        ->and($roundTripped['rows'][1]['attributes']['modifiers'][0])->toMatchArray([
+            'name' => 'К=1.15',
+            'kind' => 'winter',
+            'code' => 'К=1.15',
+            'value' => '1.15',
+        ])
+        ->and($roundTripped['rows'][1]['resources'][0])->toMatchArray([
+            'resource_type' => 'equipment',
+            'is_deductible' => true,
+            'transport_cost' => '150.2500',
+            'zsr_cost' => '45.5000',
+        ])
+        ->and($roundTripped['totals']['footer'][0])->toMatchArray([
+            'kind' => 'input_vat_compensation',
+            'rate' => '22.000000',
+            'chapter_number' => 2,
+            'value' => '626331.20',
+        ]);
 
     // Также проверяем путь fromStitched -> EstimateWriter (ordinal 2).
     $stitchedRun = createPersistedRunForWriterTest(2);
@@ -345,4 +398,174 @@ test('EstimateWriter сохраняет в PostgreSQL 19 все 2026-поля и
         ->and($stitchedTotal->kind)->toBe(TotalKind::GrandTotal)
         ->and($stitchedTotal->rate)->toBe('22.000000')
         ->and($stitchedTotal->chapter_number)->toBe(4);
+});
+
+test('EstimateWriter и toContract() сохраняют quantity_formula (GGE VOR) и KS-3 summary_row сквозным циклом', function (): void {
+    $writer = app(EstimateWriter::class);
+
+    // 1. Строка из GGE VOR парсера / attached payload с quantity_formula -> PostgreSQL -> toContract().
+    $vorRun = createPersistedRunForWriterTest(3);
+    $vorEstimate = [
+        'ordinal' => 1,
+        'currency' => 'RUB',
+        'passport' => [
+            'estimate_type' => 'vor',
+            'reference' => 'ВОР-проект-1',
+            'target' => 'construction',
+            'form_variant' => 'vor_3_01',
+            'calc_method' => null,
+            'tax_regime' => null,
+            'vat_rate' => null,
+            'input_vat_compensation_amount' => null,
+            'base_year' => null,
+            'price_level' => null,
+            'regulatory_base' => null,
+            'regulatory_amendments' => null,
+            'frsn_date' => null,
+            'index_letter' => null,
+            'estimate_guid' => null,
+            'object_name' => null,
+            'address' => null,
+            'software' => 'GGE',
+            'document_number' => null,
+            'document_date' => null,
+            'period_start' => null,
+            'period_end' => null,
+            'contract_number' => null,
+            'contract_date' => null,
+            'labor_hours_workers' => null,
+            'labor_hours_machinists' => null,
+            'unit_scale_rub' => 1,
+            'rows_expected' => 1,
+        ],
+        'rows' => [[
+            'row_index' => 1,
+            'row_type' => 'item',
+            'name' => 'Устройство бетонной подготовки',
+            'unit' => 'м3',
+            'quantity' => '10.000',
+            'vor_formula' => null,
+            'quantity_formula' => '4*2.5',
+            'source_location' => 'QuantityTakeoff/Work[1]',
+            'resources' => [],
+        ]],
+        'totals' => [],
+    ];
+    $vorDoc = CanonicalEstimateDocument::fromAttached(
+        $vorRun,
+        $vorEstimate,
+        ['source_blob_sha256' => str_repeat('c', 64), 'remote_job_id' => 'job-vor-1', 'output_hash' => str_repeat('d', 64)],
+        null,
+        null,
+    );
+    app(ProcessTransaction::class)->run(static function () use ($writer, $vorDoc): void {
+        $writer->writeEstimate($vorDoc);
+    });
+
+    $savedVor = Estimate::query()->where('analysis_run_id', $vorRun->id->value)->sole();
+    $vorContract = app(EstimateToContractMapper::class)->toContract($savedVor);
+    expect($vorContract['passport']['reference'])->toBe('ВОР-проект-1')
+        ->and($vorContract['passport']['target'])->toBe('construction')
+        ->and($vorContract['rows'][0]['attributes']['vor_formula'])->toBe('4*2.5');
+
+    // 2. Валидированный KS-3 payload с одной summary_row и 3 периодами ks3_amounts -> PostgreSQL -> toContract().
+    $ks3Run = createPersistedRunForWriterTest(4);
+    $contract = new AttachedEstimateContract;
+    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+    $ks3Payload = [
+        'estimates' => [[
+            'ordinal' => 1,
+            'estimate_number' => 'КС-3-2026',
+            'currency' => 'RUB',
+            'source_sheet_name' => 'КС-3',
+            'source_row_start' => 1,
+            'source_row_end' => 15,
+            'source_page_start' => 1,
+            'source_page_end' => 1,
+            'total_amount' => '150000.00',
+            'passport' => [
+                'estimate_type' => 'ks3',
+                'reference' => 'Смета ЛСР-1',
+                'target' => 'renovation',
+                'form_variant' => 'ks3_okud_0322001',
+                'calc_method' => null,
+                'tax_regime' => 'osno_vat_22',
+                'vat_rate' => '22',
+                'input_vat_compensation_amount' => null,
+                'base_year' => null,
+                'price_level' => null,
+                'regulatory_base' => null,
+                'regulatory_amendments' => null,
+                'frsn_date' => null,
+                'index_letter' => null,
+                'estimate_guid' => null,
+                'object_name' => 'Здание',
+                'address' => null,
+                'software' => null,
+                'document_number' => 'КС-3-1',
+                'document_date' => '2026-03-31',
+                'period_start' => '2026-03-01',
+                'period_end' => '2026-03-31',
+                'contract_number' => '12-К',
+                'contract_date' => '2026-01-05',
+                'labor_hours_workers' => null,
+                'labor_hours_machinists' => null,
+                'unit_scale_rub' => 1,
+                'rows_expected' => 1,
+            ],
+            'rows' => [[
+                'row_index' => 1,
+                'row_type' => 'summary_row',
+                'source_position_number' => '1',
+                'code' => null,
+                'name' => 'Всего работ и затрат',
+                'unit' => null,
+                'quantity' => null,
+                'is_deductible' => false,
+                'unit_price_base' => null,
+                'unit_price_curr' => null,
+                'index_code' => null,
+                'index_value' => null,
+                'total_price_base' => null,
+                'total_price_curr' => '150000.00',
+                'work_type_name' => null,
+                'vor_formula' => null,
+                'vor_project_link' => null,
+                'equipment_costs' => null,
+                'modifiers' => [],
+                'ks3_amounts' => [
+                    'since_start' => '500000.00',
+                    'since_year_start' => '320000.00',
+                    'reporting_period' => '150000.00',
+                ],
+                'quality' => null,
+                'source_location' => 'КС-3!A10',
+                'resources' => [],
+            ]],
+            'totals' => [],
+        ]],
+    ];
+    $validatedKs3 = $contract->validate(CanonicalJson::encode($ks3Payload), $schema);
+    $ks3Doc = CanonicalEstimateDocument::fromAttached(
+        $ks3Run,
+        $validatedKs3['estimates'][0],
+        ['source_blob_sha256' => str_repeat('e', 64), 'remote_job_id' => 'job-ks3-1', 'output_hash' => str_repeat('f', 64)],
+        null,
+        null,
+    );
+    app(ProcessTransaction::class)->run(static function () use ($writer, $ks3Doc): void {
+        $writer->writeEstimate($ks3Doc);
+    });
+
+    $savedKs3 = Estimate::query()->where('analysis_run_id', $ks3Run->id->value)->sole();
+    $ks3Contract = app(EstimateToContractMapper::class)->toContract($savedKs3);
+
+    expect($savedKs3->rows_extracted)->toBe(1)
+        ->and($ks3Contract['rows'])->toHaveCount(1)
+        ->and($ks3Contract['rows'][0]['row_type'])->toBe('summary_row')
+        ->and($ks3Contract['rows'][0]['attributes'])->toMatchArray([
+            'amount_since_start' => '500000.00',
+            'amount_since_year_start' => '320000.00',
+            'amount_reporting_period' => '150000.00',
+        ]);
 });

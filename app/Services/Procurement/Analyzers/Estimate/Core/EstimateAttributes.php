@@ -107,7 +107,7 @@ final readonly class EstimateAttributes
             'amount_since_start' => $attributes->amount_since_start,
             'amount_since_year_start' => $attributes->amount_since_year_start,
             'amount_reporting_period' => $attributes->amount_reporting_period,
-            'vor_formula' => $attributes->vor_formula,
+            'vor_formula' => self::resolveVorFormula($attributes->vor_formula, null),
             'vor_project_link' => $attributes->vor_project_link,
             'equipment_transport_cost' => $attributes->equipment_transport_cost,
             'equipment_zsr_cost' => $attributes->equipment_zsr_cost,
@@ -118,5 +118,22 @@ final readonly class EstimateAttributes
         }
 
         return $values === [] ? null : $values;
+    }
+
+    /**
+     * Нормализует формулу расчёта объёмов (ВОР) между каноническим `vor_formula` и
+     * ключом `quantity_formula` парсера GGE/XML.
+     */
+    public static function resolveVorFormula(?string $vorFormula, ?string $quantityFormula): ?string
+    {
+        if ($vorFormula !== null && $vorFormula !== '') {
+            return $vorFormula;
+        }
+
+        if ($quantityFormula !== null && $quantityFormula !== '') {
+            return $quantityFormula;
+        }
+
+        return $vorFormula ?? $quantityFormula;
     }
 }

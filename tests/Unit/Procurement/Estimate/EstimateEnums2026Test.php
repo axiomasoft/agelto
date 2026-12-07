@@ -38,6 +38,8 @@ use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
 use App\Services\Llm\Schema\JsonSchemaGenerator;
 use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
+use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use Illuminate\Validation\ValidationException;
 
 test('обновлённые и новые PHP Enums 2026 содержат все ожидаемые кейсы и подписи', function (): void {
@@ -410,6 +412,8 @@ test('agelto_attached_estimate_result.v2.schema.json проходит авто-�
             'total_amount' => '2846960.00',
             'passport' => [
                 'estimate_type' => 'local_estimate',
+                'reference' => 'Проект 123',
+                'target' => 'construction',
                 'form_variant' => 'rim_421_12col',
                 'calc_method' => 'resource_index',
                 'tax_regime' => 'usn_vat_5',
@@ -499,6 +503,17 @@ test('unit_scale_rub строго ограничен {1, 1000} в DTO и JSON Sc
         ->and(fn () => EstimatePassport::from(['unit_scale_rub' => 500]))
         ->toThrow(InvalidArgumentException::class);
 
+    foreach (['1000', 1.5, true, 500] as $invalidScale) {
+        expect(fn () => EstimatePassport::from(['unit_scale_rub' => $invalidScale]))
+            ->toThrow(InvalidArgumentException::class)
+            ->and(fn () => EstimatePassport::validateAndCreate(['unit_scale_rub' => $invalidScale]))
+            ->toThrow(ValidationException::class)
+            ->and(fn () => PassportResponse::from(['passport' => ['unit_scale_rub' => $invalidScale]]))
+            ->toThrow(InvalidArgumentException::class)
+            ->and(fn () => PassportResponse::validateAndCreate(['passport' => ['unit_scale_rub' => $invalidScale]]))
+            ->toThrow(ValidationException::class);
+    }
+
     $generator = new JsonSchemaGenerator;
     $validator = new CanonicalSchemaValidator;
 
@@ -516,4 +531,142 @@ test('unit_scale_rub строго ограничен {1, 1000} в DTO и JSON Sc
     $nodeDef = $totalsSchema['$defs']['App_Dto_Procurement_Analyzers_Estimate_TotalLine'];
     expect($nodeDef['properties']['kind']['anyOf'][0]['enum'])->not->toContain('total')
         ->and(TotalKind::tryFrom('total'))->toBe(TotalKind::Total);
+});
+
+test('CanonicalEstimateDocument::fromAttached сохраняет KS-3 summary_row и все 3 периода ks3_amounts (rows_extracted = 1)', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+
+    $payload = [
+        'estimates' => [[
+            'ordinal' => 1,
+            'estimate_number' => 'КС-3-01',
+            'currency' => 'RUB',
+            'source_sheet_name' => 'КС-3',
+            'source_row_start' => 1,
+            'source_row_end' => 20,
+            'source_page_start' => 1,
+            'source_page_end' => 1,
+            'total_amount' => '150000.00',
+            'passport' => [
+                'estimate_type' => 'ks3',
+                'reference' => 'Договор № 17',
+                'target' => 'construction',
+                'form_variant' => 'ks3_okud_0322001',
+                'calc_method' => null,
+                'tax_regime' => 'osno_vat_22',
+                'vat_rate' => '22',
+                'input_vat_compensation_amount' => null,
+                'base_year' => null,
+                'price_level' => null,
+                'regulatory_base' => null,
+                'regulatory_amendments' => null,
+                'frsn_date' => null,
+                'index_letter' => null,
+                'estimate_guid' => null,
+                'object_name' => 'Корпус А',
+                'address' => null,
+                'software' => '1С:Смета',
+                'document_number' => '1',
+                'document_date' => '2026-03-31',
+                'period_start' => '2026-03-01',
+                'period_end' => '2026-03-31',
+                'contract_number' => '17-СМ',
+                'contract_date' => '2026-01-10',
+                'labor_hours_workers' => null,
+                'labor_hours_machinists' => null,
+                'unit_scale_rub' => 1,
+                'rows_expected' => 1,
+            ],
+            'rows' => [[
+                'row_index' => 1,
+                'row_type' => 'summary_row',
+                'source_position_number' => '1',
+                'code' => null,
+                'name' => 'Всего работ и затрат, включаемых в стоимость работ',
+                'unit' => null,
+                'quantity' => null,
+                'is_deductible' => false,
+                'unit_price_base' => null,
+                'unit_price_curr' => null,
+                'index_code' => null,
+                'index_value' => null,
+                'total_price_base' => null,
+                'total_price_curr' => '150000.00',
+                'work_type_name' => null,
+                'vor_formula' => null,
+                'vor_project_link' => null,
+                'equipment_costs' => null,
+                'modifiers' => [],
+                'ks3_amounts' => [
+                    'since_start' => '500000.00',
+                    'since_year_start' => '320000.00',
+                    'reporting_period' => '150000.00',
+                ],
+                'quality' => null,
+                'source_location' => 'КС-3!A15',
+                'resources' => [],
+            ]],
+            'totals' => [],
+        ]],
+    ];
+
+    $validated = $contract->validate(CanonicalJson::encode($payload), $schema);
+
+    $recipe = new AnalysisRecipe(
+        preparationHash: new ContentHash(str_repeat('a', 64)),
+        analyzerVersion: 'v2',
+        tasks: new TaskManifest([new TaskSnapshot(TaskPurpose::Rows, new PromptSnapshot('sys', 1), $schema)]),
+        llm: new PinnedLlmContext('openai', 'acc', 'v1', 'gpt-6-luna', 'p1', [], []),
+        coverage: new CoverageStrategy(10, 2),
+        currency: 'RUB',
+        locale: 'ru-RU',
+    );
+    $run = new AnalysisRunSnapshot(
+        id: ProcessUuid::random(),
+        documentVersionId: 11,
+        representationId: 1,
+        representationHash: new ContentHash(str_repeat('d', 64)),
+        recipe: $recipe,
+        generation: 1,
+        expectedDocumentHeadGeneration: 1,
+        expectedAnalysisGeneration: 1,
+        requestedReason: 'ks3-test',
+    );
+
+    $doc = CanonicalEstimateDocument::fromAttached(
+        $run,
+        $validated['estimates'][0],
+        ['source_blob_sha256' => str_repeat('e', 64), 'remote_job_id' => 'job-ks3', 'output_hash' => str_repeat('f', 64)],
+        1,
+        1,
+    );
+
+    expect($doc->header['rows_extracted'])->toBe(1)
+        ->and($doc->items)->toHaveCount(1)
+        ->and(CanonicalJson::decodeAssocObject($doc->items[0]['columns']['attributes']))->toBe([
+            'amount_reporting_period' => '150000.00',
+            'amount_since_start' => '500000.00',
+            'amount_since_year_start' => '320000.00',
+        ]);
+});
+
+test('EstimateRow и RowAttributes мапят quantity_formula в vor_formula на границе контракта', function (): void {
+    $fromDto = EstimateRow::from([
+        'row_index' => 1,
+        'row_type' => 'item',
+        'name' => 'Земляные работы',
+        'quantity_formula' => '10*2.5',
+    ]);
+    $validatedDto = EstimateRow::validateAndCreate([
+        'row_index' => 1,
+        'row_type' => 'item',
+        'name' => 'Земляные работы',
+        'quantity_formula' => '10*2.5',
+    ]);
+
+    expect($fromDto->attributes?->vor_formula)->toBe('10*2.5')
+        ->and($validatedDto->attributes?->vor_formula)->toBe('10*2.5')
+        ->and(EstimateAttributes::rowAttributes($validatedDto->attributes))
+        ->toBe(['vor_formula' => '10*2.5']);
 });

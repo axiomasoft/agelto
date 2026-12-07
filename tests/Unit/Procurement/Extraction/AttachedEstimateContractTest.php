@@ -32,6 +32,8 @@ function validV2AttachedPayload(
             'total_amount' => '1000.00',
             'passport' => [
                 'estimate_type' => 'local_estimate',
+                'reference' => 'Проект 123-ОВ',
+                'target' => 'engineering',
                 'form_variant' => 'rim_421_12col',
                 'calc_method' => 'resource_index',
                 'tax_regime' => 'usn_vat_5',
@@ -128,8 +130,16 @@ test('AttachedEstimateContract::snapshot закрепляет v2-схему и �
 
     expect($validated['estimates'])->toHaveCount(1)
         ->and($validated['estimates'][0]['passport']['unit_scale_rub'])->toBe(1000)
+        ->and($validated['estimates'][0]['passport']['reference'])->toBe('Проект 123-ОВ')
+        ->and($validated['estimates'][0]['passport']['target'])->toBe('engineering')
         ->and($validated['estimates'][0]['rows'][0]['is_deductible'])->toBeTrue()
         ->and($validated['estimates'][0]['totals'][0]['kind'])->toBe('input_vat_compensation');
+
+    foreach (['USD', 'EUR', 'CNY', 'BYN', 'KZT'] as $isoCurrency) {
+        $other = validV2AttachedPayload(['currency' => $isoCurrency]);
+        expect((new AttachedEstimateContract)->validate(CanonicalJson::encode($other), $schema)['estimates'][0]['currency'])
+            ->toBe($isoCurrency);
+    }
 });
 
 test('AttachedEstimateContract::validate отклоняет все некорректные значения локальных ограничений v2', function (Closure $mutator, string $expectedMessage): void {
@@ -174,6 +184,12 @@ test('AttachedEstimateContract::validate отклоняет все некорр�
     'валюта не из 3 букв' => [
         static function (array &$p): void {
             $p['estimates'][0]['currency'] = 'RUBB';
+        },
+        'Некорректный код валюты ISO 4217.',
+    ],
+    'валюта ZZZ не входит в ISO 4217' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['currency'] = 'ZZZ';
         },
         'Некорректный код валюты ISO 4217.',
     ],
@@ -261,5 +277,41 @@ test('AttachedEstimateContract::validate отклоняет все некорр�
             $p['estimates'][0]['rows'][0]['quality']['fields'] = [];
         },
         'Список нечитаемых полей не может быть пустым.',
+    ],
+    'двойной минус --1 в transport_cost ресурса' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['rows'][0]['resources'][0]['transport_cost'] = '--1';
+        },
+        'Число сметы выходит за пределы допустимой точности.',
+    ],
+    'двойной минус --1 в zsr_cost ресурса' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['rows'][0]['resources'][0]['zsr_cost'] = '--1';
+        },
+        'Число сметы выходит за пределы допустимой точности.',
+    ],
+    'превышение numeric(18,4) в transport_cost ресурса' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['rows'][0]['resources'][0]['transport_cost'] = '100000000000000.0000';
+        },
+        'Число сметы выходит за пределы допустимой точности.',
+    ],
+    'превышение numeric(18,4) в zsr_cost ресурса' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['rows'][0]['resources'][0]['zsr_cost'] = '100000000000000.0000';
+        },
+        'Число сметы выходит за пределы допустимой точности.',
+    ],
+    'двойной минус --1 в total_price_curr' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['rows'][0]['total_price_curr'] = '--1';
+        },
+        'Число сметы выходит за пределы допустимой точности.',
+    ],
+    'неизвестный passport.target' => [
+        static function (array &$p): void {
+            $p['estimates'][0]['passport']['target'] = 'unknown_target';
+        },
+        'Структура ответа не соответствует схеме сметы.',
     ],
 ]);

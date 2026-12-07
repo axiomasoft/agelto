@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Analyzers\Estimate\RowAttributes;
 use App\Dto\Procurement\Analyzers\Estimate\RowModifier;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Estimate\EstimateTarget;
 use App\Enums\Procurement\Estimate\ModifierKind;
 use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\RowType;
@@ -144,7 +145,7 @@ final readonly class CanonicalEstimateDocument
 
                 continue;
             }
-            if ($row['row_type'] !== 'item') {
+            if (! in_array($row['row_type'], ['item', 'summary_row'], true)) {
                 continue;
             }
             $equipment = $row['equipment_costs'] ?? null;
@@ -164,7 +165,7 @@ final readonly class CanonicalEstimateDocument
                 amount_since_year_start: $ks3['since_year_start'] ?? null,
                 amount_reporting_period: $ks3['reporting_period'] ?? null,
                 is_deductible: $row['is_deductible'] ?? false,
-                vor_formula: $row['vor_formula'] ?? null,
+                vor_formula: EstimateAttributes::resolveVorFormula($row['vor_formula'] ?? null, $row['quantity_formula'] ?? null),
                 vor_project_link: $row['vor_project_link'] ?? null,
                 equipment_transport_cost: $equipment['transport_cost'] ?? null,
                 equipment_zsr_cost: $equipment['zsr_cost'] ?? null,
@@ -209,8 +210,13 @@ final readonly class CanonicalEstimateDocument
         $passport = $estimate['passport'] ?? null;
         $passportJson = null;
         if ($passport !== null) {
+            $rawTarget = $passport['target'] ?? null;
+            $target = $rawTarget !== null ? (EstimateTarget::tryFrom($rawTarget)
+                ?? throw new \InvalidArgumentException('Unsupported estimate target: '.$rawTarget))->value : null;
             $passportJson = CanonicalJson::encode(array_filter([
                 'type' => $passport['estimate_type'],
+                'reference' => $passport['reference'] ?? null,
+                'target' => $target,
                 'form_variant' => $passport['form_variant'],
                 'calc_method' => $passport['calc_method'],
                 'tax_regime' => $passport['tax_regime'],

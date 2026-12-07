@@ -11,9 +11,22 @@ use App\Enums\Procurement\Estimate\EstimateTarget;
 use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Services\Llm\Schema\SchemaConstraints;
+use Closure;
+use Illuminate\Http\Request;
 use InvalidArgumentException;
 use Spatie\LaravelData\Attributes\Validation\In;
 use Spatie\LaravelData\Data;
+use Spatie\LaravelData\DataPipeline;
+use Spatie\LaravelData\DataPipes\AuthorizedDataPipe;
+use Spatie\LaravelData\DataPipes\CastPropertiesDataPipe;
+use Spatie\LaravelData\DataPipes\DataPipe;
+use Spatie\LaravelData\DataPipes\DefaultValuesDataPipe;
+use Spatie\LaravelData\DataPipes\InjectPropertyValuesPipe;
+use Spatie\LaravelData\DataPipes\MapPropertiesDataPipe;
+use Spatie\LaravelData\DataPipes\ValidatePropertiesDataPipe;
+use Spatie\LaravelData\Support\Creation\CreationContext;
+use Spatie\LaravelData\Support\Creation\ValidationStrategy;
+use Spatie\LaravelData\Support\DataClass;
 
 /**
  * Паспорт сметы — прямое соответствие jsonb-колонке prc_estimates.passport (docs/dev/ai/
@@ -62,5 +75,61 @@ final class EstimatePassport extends Data
         if (! in_array($this->unit_scale_rub, [1, 1000], true)) {
             throw new InvalidArgumentException("Поле unit_scale_rub допускает только 1 или 1000, получено: {$this->unit_scale_rub}.");
         }
+    }
+
+    /**
+     * @return array<string, list<mixed>>
+     */
+    public static function rules(): array
+    {
+        return [
+            'unit_scale_rub' => [
+                'sometimes',
+                'required',
+                static function (string $attribute, mixed $value, Closure $fail): void {
+                    if (! is_int($value) || ! in_array($value, [1, 1000], true)) {
+                        $fail('Поле unit_scale_rub допускает только целые числа 1 или 1000.');
+                    }
+                },
+            ],
+        ];
+    }
+
+    public static function pipeline(): DataPipeline
+    {
+        $rawUnitScaleGuard = new class implements DataPipe
+        {
+            /**
+             * @param  array<array-key, mixed>  $properties
+             * @param  CreationContext<EstimatePassport>  $creationContext
+             * @return array<array-key, mixed>
+             */
+            public function handle(
+                mixed $payload,
+                DataClass $class,
+                array $properties,
+                CreationContext $creationContext,
+            ): array {
+                if ($creationContext->validationStrategy === ValidationStrategy::Disabled
+                    || ($creationContext->validationStrategy === ValidationStrategy::OnlyRequests && ! $payload instanceof Request)) {
+                    if (array_key_exists('unit_scale_rub', $properties)
+                        && (! is_int($properties['unit_scale_rub']) || ! in_array($properties['unit_scale_rub'], [1, 1000], true))) {
+                        throw new InvalidArgumentException('Поле unit_scale_rub допускает только целые числа 1 или 1000.');
+                    }
+                }
+
+                return $properties;
+            }
+        };
+
+        return DataPipeline::create()
+            ->into(self::class)
+            ->through(AuthorizedDataPipe::class)
+            ->through(MapPropertiesDataPipe::class)
+            ->through(InjectPropertyValuesPipe::class)
+            ->through(ValidatePropertiesDataPipe::class)
+            ->through(DefaultValuesDataPipe::class)
+            ->through($rawUnitScaleGuard)
+            ->through(CastPropertiesDataPipe::class);
     }
 }
