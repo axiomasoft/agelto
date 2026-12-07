@@ -32,6 +32,7 @@ const READ_BODY_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Clone)]
 pub struct IngestJobRegistration {
     pub job_id: String,
+    pub lease_attempt: u64,
     pub endpoint: String,
     pub bearer_token: Zeroizing<String>,
     pub chunk_bytes: usize,
@@ -42,6 +43,7 @@ impl std::fmt::Debug for IngestJobRegistration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IngestJobRegistration")
             .field("job_id", &self.job_id)
+            .field("lease_attempt", &self.lease_attempt)
             .field("endpoint", &self.endpoint)
             .field("bearer_token", &"[redacted]")
             .field("chunk_bytes", &self.chunk_bytes)
@@ -70,6 +72,7 @@ enum IngestJobState {
 struct IngestJobInner {
     job_id: String,
     profile: String,
+    lease_attempt: u64,
     max_bytes: u64,
     bearer_token: Option<Zeroizing<String>>,
     token_expires_at_ms: u64,
@@ -176,6 +179,7 @@ impl IngestServer {
         &self.staging_dir
     }
 
+    #[allow(dead_code)]
     pub async fn register_job(
         &self,
         job_id: &str,
@@ -183,8 +187,21 @@ impl IngestServer {
         max_bytes: u64,
         ttl: Duration,
     ) -> Result<IngestJobRegistration> {
+        self.register_job_with_attempt(job_id, profile, 1, max_bytes, ttl)
+            .await
+    }
+
+    pub async fn register_job_with_attempt(
+        &self,
+        job_id: &str,
+        profile: &str,
+        lease_attempt: u64,
+        max_bytes: u64,
+        ttl: Duration,
+    ) -> Result<IngestJobRegistration> {
         validate_job_id(job_id)?;
         ensure!(max_bytes > 0, "max_bytes must be positive");
+        ensure!(lease_attempt > 0, "lease_attempt must be positive");
 
         let token = generate_one_time_token()?;
         let token_expires_at_ms = now_unix_ms().saturating_add(ttl.as_millis() as u64);
@@ -194,6 +211,7 @@ impl IngestServer {
         let inner = IngestJobInner {
             job_id: job_id.to_string(),
             profile: profile.to_string(),
+            lease_attempt,
             max_bytes,
             bearer_token: Some(token.clone()),
             token_expires_at_ms,
@@ -217,6 +235,7 @@ impl IngestServer {
 
         Ok(IngestJobRegistration {
             job_id: job_id.to_string(),
+            lease_attempt,
             endpoint: format!("http://127.0.0.1:{}/v1/jobs/{job_id}", self.port),
             bearer_token: token,
             chunk_bytes: MAX_CHUNK_BYTES,
@@ -224,6 +243,7 @@ impl IngestServer {
         })
     }
 
+    #[allow(dead_code)]
     pub async fn extend_job_ttl(&self, job_id: &str, new_expires_at_ms: u64) -> bool {
         let entry = {
             let guard = self.jobs.read().await;
@@ -242,6 +262,31 @@ impl IngestServer {
         true
     }
 
+    pub async fn extend_job_ttl_for_lease(
+        &self,
+        job_id: &str,
+        lease_attempt: u64,
+        new_expires_at_ms: u64,
+    ) -> bool {
+        let entry = {
+            let guard = self.jobs.read().await;
+            guard.get(job_id).cloned()
+        };
+        let Some(entry) = entry else {
+            return false;
+        };
+        let mut inner = entry.lock().await;
+        if inner.lease_attempt != lease_attempt || !matches!(inner.state, IngestJobState::Receiving)
+        {
+            return false;
+        }
+        if new_expires_at_ms > inner.token_expires_at_ms {
+            inner.token_expires_at_ms = new_expires_at_ms;
+        }
+        true
+    }
+
+    #[allow(dead_code)]
     pub async fn take_committed_for_profile(
         &self,
         job_id: &str,
@@ -251,6 +296,28 @@ impl IngestServer {
         let entry = guard.get(job_id)?.clone();
         let mut inner = entry.lock().await;
         if inner.profile != profile || !matches!(inner.state, IngestJobState::Committed(_)) {
+            return None;
+        }
+        guard.remove(job_id);
+        match std::mem::replace(&mut inner.state, IngestJobState::Aborted) {
+            IngestJobState::Committed(committed) => Some(committed),
+            _ => unreachable!(),
+        }
+    }
+
+    pub async fn take_committed_for_lease(
+        &self,
+        job_id: &str,
+        profile: &str,
+        lease_attempt: u64,
+    ) -> Option<CommittedUpload> {
+        let mut guard = self.jobs.write().await;
+        let entry = guard.get(job_id)?.clone();
+        let mut inner = entry.lock().await;
+        if inner.profile != profile
+            || inner.lease_attempt != lease_attempt
+            || !matches!(inner.state, IngestJobState::Committed(_))
+        {
             return None;
         }
         guard.remove(job_id);
@@ -271,13 +338,18 @@ impl IngestServer {
         }
     }
 
-    pub async fn abort_job_for_profile(&self, job_id: &str, profile: &str) -> bool {
+    pub async fn abort_job_for_lease(
+        &self,
+        job_id: &str,
+        profile: &str,
+        lease_attempt: u64,
+    ) -> bool {
         let mut guard = self.jobs.write().await;
         let Some(entry) = guard.get(job_id).cloned() else {
             return false;
         };
         let mut inner = entry.lock().await;
-        if inner.profile != profile {
+        if inner.profile != profile || inner.lease_attempt != lease_attempt {
             return false;
         }
         inner.invalidate_and_abort();

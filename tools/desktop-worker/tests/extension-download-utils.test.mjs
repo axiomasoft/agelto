@@ -4,10 +4,13 @@ import {
     RedirectTracker,
     WorkTabRetryTracker,
     buildDownloadRefererRule,
+    buildRedirectAllowRule,
+    buildRedirectBlockRule,
     evaluateTier2CompletionItem,
     filterProxyBypassList,
     inspectInitialBytes,
     isAllowedRedirectUrl,
+    isLoopbackHttpUrl,
     isProxyStatusAllowed,
     isTier2DangerSafe,
     normalizeProgressControlReply,
@@ -17,10 +20,14 @@ import {
 } from '../extension/download-utils.mjs';
 import { fetchWithValidatedRedirects, runTier1Download } from '../extension/offscreen.js';
 import {
+    _getTestState,
     _setTestState,
+    connect,
     ensureWorkTab,
     handleOffscreenControlMessage,
     handleTier2DownloadChanged,
+    setDownloadRefererRule,
+    startDownloadJob,
 } from '../extension/background.js';
 
 test('filterProxyBypassList strips <-loopback> in all forms (DW-5)', () => {
@@ -320,20 +327,124 @@ test('Tier-2 complete only deletes browser file and history after explicit clean
     assert.equal(sanitizeBasename('/home/user/docs/report.pdf', job.job_id), 'report.pdf');
     assert.equal(sanitizeBasename('C:\\Users\\op\\file.gge', job.job_id), 'file.gge');
     assert.equal(sanitizeBasename(`/tmp/${job.job_id}.bin`, job.job_id), null);
+
+    // Case 3: downloads.search rejects -> MUST NEVER call removeFile or erase!
+    removed = [];
+    erased = [];
+    _setTestState({
+        downloadJob: {
+            job,
+            mode: 'downloads_api',
+            challengeRetried: false,
+            tier2DownloadId: 101,
+            relativeFilename: `agelto-jobs/${job.job_id}.bin`,
+        },
+    });
+    await handleTier2DownloadChanged(
+        { id: 101, state: { current: 'complete' } },
+        {
+            request: async () => ({ data: { ok: true } }),
+            downloads: {
+                cancel: async () => {},
+                removeFile: async id => { removed.push(id); },
+                erase: async ({ id }) => { erased.push(id); },
+                search: async () => { throw new Error('downloads db error'); },
+            },
+        },
+    );
+    assert.deepEqual(removed, []);
+    assert.deepEqual(erased, []);
+
+    // Case 4: cleanup_download_id does NOT match completed downloadId -> MUST NOT delete!
+    removed = [];
+    erased = [];
+    _setTestState({
+        downloadJob: {
+            job,
+            mode: 'downloads_api',
+            challengeRetried: false,
+            tier2DownloadId: 102,
+            relativeFilename: `agelto-jobs/${job.job_id}.bin`,
+        },
+    });
+    await handleTier2DownloadChanged(
+        { id: 102, state: { current: 'complete' } },
+        {
+            request: async () => ({ data: { ok: true, cleanup_download_id: 999 } }),
+            downloads: {
+                cancel: async () => {},
+                removeFile: async id => { removed.push(id); },
+                erase: async ({ id }) => { erased.push(id); },
+                search: async () => [{
+                    id: 102,
+                    danger: 'safe',
+                    finalUrl: 'https://zakupki.gov.ru/doc.pdf',
+                    filename: `/tmp/${job.job_id}.bin`,
+                    mime: 'application/pdf',
+                    fileSize: 100,
+                }],
+            },
+        },
+    );
+    assert.deepEqual(removed, []);
+    assert.deepEqual(erased, []);
 });
 
-test('DNR Referer rule uses exact anchored regexFilter and never matches neighboring URLs', () => {
+test('DNR Referer rule uses exact anchored regexFilter with isUrlFilterCaseSensitive and never matches neighboring URLs', () => {
     const target = 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1&a=b';
     const referer = 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber=123';
     const rule = buildDownloadRefererRule(910001, target, referer, ['xmlhttprequest', 'other']);
     assert.ok(rule);
+    assert.equal(rule.condition.isUrlFilterCaseSensitive, true);
+    assert.equal(rule.priority > 2, true);
     assert.equal(typeof rule.condition.regexFilter, 'string');
     const re = new RegExp(rule.condition.regexFilter);
     assert.equal(re.test(target), true);
+    assert.equal(re.test(target.toUpperCase()), false);
     assert.equal(re.test(target + '0'), false);
     assert.equal(re.test(target + '&extra=1'), false);
     assert.equal(re.test('https://evil.example/?next=' + target), false);
     assert.equal(re.test('https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/fileXhtml?uid=1&a=b'), false);
+});
+
+test('DNR allowlist uses exact-host anchored regexFilter with isUrlFilterCaseSensitive and blocks subdomains', async () => {
+    const target = 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1';
+    const referer = 'https://zakupki.gov.ru/card';
+    const allowed = ['zakupki.gov.ru', 'filestore.zakupki.gov.ru'];
+    const allowRule = buildRedirectAllowRule(910003, target, allowed, ['xmlhttprequest', 'other'], false);
+    const blockRule = buildRedirectBlockRule(910002, allowed, ['xmlhttprequest', 'other'], target);
+    assert.ok(allowRule);
+    assert.ok(blockRule);
+    assert.equal(allowRule.action.type, 'allow');
+    assert.equal(allowRule.condition.isUrlFilterCaseSensitive, true);
+    assert.equal(blockRule.action.type, 'block');
+    assert.equal(blockRule.condition.isUrlFilterCaseSensitive, true);
+    assert.equal('excludedRequestDomains' in blockRule.condition, false);
+
+    const allowRe = new RegExp(allowRule.condition.regexFilter);
+    assert.equal(allowRe.test('https://zakupki.gov.ru/doc.pdf'), true);
+    assert.equal(allowRe.test('https://filestore.zakupki.gov.ru/blob.zip'), true);
+    assert.equal(allowRe.test('http://127.0.0.1:45678/v1/jobs/1/chunks/0'), true);
+    assert.equal(allowRe.test('https://evil.zakupki.gov.ru/steal'), false, 'must block subdomain');
+    assert.equal(allowRe.test('https://zakupki.gov.ru.evil.com/steal'), false, 'must block suffix domain');
+    assert.equal(allowRe.test('https://zakupki.gov.ru@evil.com/steal'), false, 'must block userinfo');
+    assert.equal(allowRe.test('http://zakupki.gov.ru/downgrade'), false, 'must block http downgrade');
+    assert.equal(isLoopbackHttpUrl('http://127.0.0.1:8080/a'), true);
+    assert.equal(isLoopbackHttpUrl('http://127.0.0.1.evil.com/a'), false);
+    assert.equal(isLoopbackHttpUrl('http://localhost.evil.com/a'), false);
+
+    let capturedUpdate = null;
+    const ok = await setDownloadRefererRule(target, referer, ['xmlhttprequest', 'other'], allowed, {
+        async updateSessionRules(arg) {
+            capturedUpdate = arg;
+        },
+    });
+    assert.equal(ok, true);
+    assert.equal(capturedUpdate.addRules.length, 3);
+    const refRule = capturedUpdate.addRules.find(r => r.action.type === 'modifyHeaders');
+    const alRule = capturedUpdate.addRules.find(r => r.action.type === 'allow');
+    const blRule = capturedUpdate.addRules.find(r => r.action.type === 'block');
+    assert.ok(refRule.priority > alRule.priority && alRule.priority > blRule.priority);
 });
 
 test('Tier-1 stalled stream triggers no-progress stall AbortController and recommends Tier-2 fallback', async () => {
@@ -471,4 +582,188 @@ test('5 heartbeats with mocked chrome-error tab do not infinitely reopen and rep
     assert.equal(tracker.canAttempt('w1', 999999), false);
     tracker.clear('w1');
     assert.equal(tracker.canAttempt('w1', 999999), true);
+});
+
+test('DW-5 advances retry counter on script injection failure with destination URL and retries problem report until acknowledged', async () => {
+    _setTestState({ clearWorkTabs: true });
+    const work = {
+        id: '4dad8e0b-502b-418d-a0e7-3dfdcbb327df',
+        url: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0338200009125000002',
+    };
+
+    let nextTabId = 200;
+    const activeTabs = new Map();
+    let createCalls = 0;
+    let removeCalls = 0;
+    let problemAttempts = 0;
+    let clock = 1000;
+
+    const tabsApi = {
+        async query() { return [...activeTabs.values()]; },
+        async create({ url }) {
+            createCalls += 1;
+            const id = ++nextTabId;
+            // Tab keeps destination URL even though Chromium rendered an internal error page
+            const tab = { id, url, status: 'complete' };
+            activeTabs.set(id, tab);
+            return tab;
+        },
+        async get(id) { return activeTabs.get(id) || null; },
+        async remove(id) { removeCalls += 1; activeTabs.delete(id); },
+    };
+
+    const scriptingApi = {
+        async executeScript() {
+            throw new Error('Cannot access contents of error page');
+        },
+    };
+
+    const deps = {
+        tabs: tabsApi,
+        scripting: scriptingApi,
+        now: () => clock,
+        request: async msg => {
+            if (msg.method === 'problem') {
+                problemAttempts += 1;
+                if (problemAttempts === 1) {
+                    return { error: 'journal_temporarily_locked' };
+                }
+                return { data: { ok: true } };
+            }
+            return { data: { ok: true } };
+        },
+    };
+
+    // Heartbeat 1 (t=1000): creates tab 1
+    assert.equal(await ensureWorkTab(work, deps), false);
+    // Heartbeat 2 (t=2000): executeScript fails -> closes tab 1, attempt=1 -> timeout
+    clock = 2000;
+    assert.equal(await ensureWorkTab(work, deps), 'timeout');
+    // Heartbeat 3 (t=10000): creates tab 2
+    clock = 10000;
+    assert.equal(await ensureWorkTab(work, deps), false);
+    // Heartbeat 4 (t=11000): executeScript fails -> closes tab 2, attempt=2 (exhausted), journal fails -> save_error!
+    clock = 11000;
+    assert.equal(await ensureWorkTab(work, deps), 'save_error');
+    // Heartbeat 5 (t=20000): retries journal problem WITHOUT opening a 3rd tab -> acknowledged -> problem_reported!
+    clock = 20000;
+    assert.equal(await ensureWorkTab(work, deps), 'problem_reported');
+    // Heartbeat 6 (t=30000): already acknowledged, no extra tabs or problem reports
+    clock = 30000;
+    assert.equal(await ensureWorkTab(work, deps), false);
+
+    assert.equal(createCalls, 2);
+    assert.equal(removeCalls, 2);
+    assert.equal(problemAttempts, 2);
+});
+
+test('native-host onDisconnect immediately aborts active Tier-1 and active/pending Tier-2 transfers', async () => {
+    const makePortHarness = () => {
+        let disconnectCb = null;
+        let messageCb = null;
+        const runtime = {
+            lastError: null,
+            sentMessages: [],
+            connectNative() {
+                return {
+                    onMessage: { addListener: fn => { messageCb = fn; } },
+                    onDisconnect: { addListener: fn => { disconnectCb = fn; } },
+                    postMessage: () => {},
+                };
+            },
+            async sendMessage(msg) {
+                runtime.sentMessages.push(msg);
+                return { ok: true };
+            },
+        };
+        return { runtime, triggerDisconnect: () => disconnectCb?.(), messageCb };
+    };
+
+    // 1. Tier-1 offscreen transfer active when native-host disconnects between requests
+    {
+        _setTestState({ resetPort: true, downloadJob: null });
+        const harness = makePortHarness();
+        connect({ runtime: harness.runtime, skipReconnect: true });
+        _setTestState({
+            downloadJob: {
+                job: { job_id: 'job-t1-disc', lease_attempt: 1, lease_token: 't1', upload: { bearer_token: 'sec' } },
+                mode: 'mv3_loopback',
+                challengeRetried: false,
+                tier2DownloadId: null,
+                tier2Completed: false,
+                aborted: false,
+                relativeFilename: 'agelto-jobs/job-t1-disc.bin',
+            },
+        });
+        harness.triggerDisconnect();
+        await new Promise(r => setTimeout(r, 10));
+        assert.equal(_getTestState().activeDownloadJob, null);
+        assert.deepEqual(harness.runtime.sentMessages, [
+            { target: 'offscreen', type: 'ABORT_DOWNLOAD', job_id: 'job-t1-disc' },
+        ]);
+    }
+
+    // 2. Active Tier-2 chrome.downloads ID when native-host disconnects between requests
+    {
+        _setTestState({ resetPort: true, downloadJob: null });
+        const harness = makePortHarness();
+        const cancelled = [];
+        const erased = [];
+        const downloads = {
+            cancel: async id => { cancelled.push(id); },
+            erase: async ({ id }) => { erased.push(id); },
+        };
+        connect({ runtime: harness.runtime, downloads, skipReconnect: true });
+        _setTestState({
+            downloadJob: {
+                job: { job_id: 'job-t2-disc', lease_attempt: 1, lease_token: 't2' },
+                mode: 'downloads_api',
+                challengeRetried: false,
+                tier2DownloadId: 501,
+                tier2Completed: false,
+                aborted: false,
+                relativeFilename: 'agelto-jobs/job-t2-disc.bin',
+            },
+        });
+        harness.triggerDisconnect();
+        await new Promise(r => setTimeout(r, 10));
+        assert.equal(_getTestState().activeDownloadJob, null);
+        assert.deepEqual(cancelled, [501]);
+        assert.deepEqual(erased, [501]);
+    }
+
+    // 3. Pending Tier-2 chrome.downloads.download() call in flight when native-host disconnects
+    {
+        _setTestState({ resetPort: true, downloadJob: null });
+        const harness = makePortHarness();
+        const cancelled = [];
+        const erased = [];
+        let resolveDownload;
+        const downloads = {
+            download: () => new Promise(res => { resolveDownload = res; }),
+            cancel: async id => { cancelled.push(id); },
+            erase: async ({ id }) => { erased.push(id); },
+        };
+        connect({ runtime: harness.runtime, downloads, skipReconnect: true });
+        const startPromise = startDownloadJob(
+            {
+                job_id: 'job-t2-pending',
+                mode: 'downloads_api',
+                target_url: 'https://zakupki.gov.ru/doc.pdf',
+                allowed_redirect_hosts: ['zakupki.gov.ru'],
+                lease_attempt: 1,
+                lease_token: 't3',
+            },
+            { runtime: harness.runtime, downloads, request: async () => ({ error: 'disconnected' }) },
+        );
+        await new Promise(r => setTimeout(r, 10));
+        harness.triggerDisconnect();
+        resolveDownload(601);
+        await startPromise;
+        assert.equal(_getTestState().activeDownloadJob, null);
+        assert.deepEqual(cancelled, [601]);
+        assert.deepEqual(erased, [601]);
+    }
+
+    _setTestState({ resetPort: true, downloadJob: null, clearWorkTabs: true });
 });

@@ -7,6 +7,17 @@ export const MIN_TIER1_SPEED_BYTES_PER_SEC = 0.85 * 1024 * 1024;
 export const MAX_CHROME_ERROR_RETRIES = 2;
 export const CHROME_ERROR_BACKOFF_MS = 5000;
 
+export function isLoopbackHttpUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+    try {
+        const parsed = new URL(rawUrl);
+        return parsed.protocol === 'http:'
+            && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+    } catch {
+        return false;
+    }
+}
+
 export function filterProxyBypassList(rawBypass) {
     if (!Array.isArray(rawBypass)) return [];
     const out = [];
@@ -208,6 +219,10 @@ export function evaluateTier2CompletionItem(item, job, allowHttp = false) {
     return { ok: true, errorCode: null, detail: null, retryable: false };
 }
 
+function escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function buildDownloadRefererRule(ruleId, targetUrl, refererUrl, resourceTypes) {
     if (!targetUrl || !refererUrl) return null;
     let normalized;
@@ -216,10 +231,10 @@ export function buildDownloadRefererRule(ruleId, targetUrl, refererUrl, resource
     } catch {
         return null;
     }
-    const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = escapeRegex(normalized);
     return {
         id: ruleId,
-        priority: 1,
+        priority: 10,
         action: {
             type: 'modifyHeaders',
             requestHeaders: [{
@@ -230,26 +245,66 @@ export function buildDownloadRefererRule(ruleId, targetUrl, refererUrl, resource
         },
         condition: {
             regexFilter: `^${escaped}$`,
+            isUrlFilterCaseSensitive: true,
             resourceTypes,
         },
     };
 }
 
-export function buildRedirectBlockRule(ruleId, allowedHosts, resourceTypes) {
-    if (!Array.isArray(allowedHosts) || allowedHosts.length === 0) return null;
-    const domains = [...new Set(
-        allowedHosts
+export function buildRedirectAllowRule(ruleId, targetUrl, allowedHosts, resourceTypes, allowHttp = false) {
+    const normalizedHosts = [...new Set(
+        (Array.isArray(allowedHosts) ? allowedHosts : [])
             .filter(h => typeof h === 'string' && h.trim() !== '')
-            .map(h => h.trim().toLowerCase())
-            .concat(['127.0.0.1', 'localhost']),
+            .map(h => h.trim().toLowerCase().replace(/^\[|\]$/g, ''))
+            .filter(Boolean),
     )];
+    let normalizedTarget = null;
+    if (typeof targetUrl === 'string' && targetUrl.trim() !== '') {
+        try {
+            normalizedTarget = new URL(targetUrl).href;
+        } catch {
+            normalizedTarget = null;
+        }
+    }
+    if (!normalizedTarget && normalizedHosts.length === 0) {
+        return null;
+    }
+    const branches = [
+        '^chrome-extension://',
+        '^https?://(?:127\\.0\\.0\\.1|localhost)(?::[0-9]+)?(?:/|\\?|#|$)',
+    ];
+    if (normalizedTarget) {
+        branches.push(`^${escapeRegex(normalizedTarget)}$`);
+    }
+    if (normalizedHosts.length > 0) {
+        const hostAlternation = normalizedHosts.map(escapeRegex).join('|');
+        const scheme = allowHttp ? 'https?' : 'https';
+        branches.push(`^${scheme}://(?:${hostAlternation})(?::[0-9]+)?(?:/|\\?|#|$)`);
+    }
+    return {
+        id: ruleId,
+        priority: 2,
+        action: { type: 'allow' },
+        condition: {
+            tabIds: [-1],
+            regexFilter: branches.join('|'),
+            isUrlFilterCaseSensitive: true,
+            resourceTypes,
+        },
+    };
+}
+
+export function buildRedirectBlockRule(ruleId, allowedHosts, resourceTypes, targetUrl = null) {
+    const hasHosts = Array.isArray(allowedHosts) && allowedHosts.some(h => typeof h === 'string' && h.trim() !== '');
+    if (!hasHosts && !targetUrl) return null;
     return {
         id: ruleId,
         priority: 1,
         action: { type: 'block' },
         condition: {
             tabIds: [-1],
-            excludedRequestDomains: domains,
+            regexFilter: '^.*$',
+            isUrlFilterCaseSensitive: true,
             resourceTypes,
         },
     };
@@ -300,8 +355,20 @@ export class WorkTabRetryTracker {
         return now >= entry.nextRetryAt;
     }
 
-    recordChromeError(workId, now = Date.now()) {
-        const prev = this.state.get(workId) || { attempts: 0, nextRetryAt: 0, exhausted: false };
+    hasPendingProblem(workId) {
+        const entry = this.state.get(workId);
+        if (!entry || !entry.exhausted || entry.problemReported) return null;
+        return entry.pendingProblemReason || 'eis_error_page';
+    }
+
+    recordChromeError(workId, now = Date.now(), reason = 'eis_error_page') {
+        const prev = this.state.get(workId) || {
+            attempts: 0,
+            nextRetryAt: 0,
+            exhausted: false,
+            pendingProblemReason: null,
+            problemReported: false,
+        };
         const attempts = prev.attempts + 1;
         const exhausted = attempts >= this.maxRetries;
         const delay = this.baseBackoffMs * (2 ** Math.max(0, attempts - 1));
@@ -309,6 +376,8 @@ export class WorkTabRetryTracker {
             attempts,
             nextRetryAt: exhausted ? Infinity : now + delay,
             exhausted,
+            pendingProblemReason: exhausted ? (prev.pendingProblemReason || reason) : null,
+            problemReported: exhausted ? prev.problemReported : false,
         };
         if (!this.state.has(workId) && this.state.size >= 200) {
             const oldest = this.state.keys().next().value;
@@ -316,6 +385,13 @@ export class WorkTabRetryTracker {
         }
         this.state.set(workId, next);
         return next;
+    }
+
+    markProblemReported(workId) {
+        const entry = this.state.get(workId);
+        if (!entry) return;
+        entry.problemReported = true;
+        entry.pendingProblemReason = null;
     }
 
     clear(workId) {

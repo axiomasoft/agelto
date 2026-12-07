@@ -3,9 +3,11 @@ import {
     RedirectTracker,
     WorkTabRetryTracker,
     buildDownloadRefererRule,
+    buildRedirectAllowRule,
     buildRedirectBlockRule,
     evaluateTier2CompletionItem,
     filterProxyBypassList,
+    isLoopbackHttpUrl,
     isProxyStatusAllowed,
     isTier2DangerSafe,
     normalizeProgressControlReply,
@@ -30,7 +32,8 @@ const authAttempts = new Map();
 // Active download job (max 1 concurrent download per browser profile)
 const DNR_REFERER_RULE_ID = 910001;
 const DNR_REDIRECT_BLOCK_RULE_ID = 910002;
-let activeDownloadJob = null; // { job, mode, challengeRetried, dnrRuleId, tier2DownloadId, relativeFilename }
+const DNR_REDIRECT_ALLOW_RULE_ID = 910003;
+let activeDownloadJob = null; // { job, mode, challengeRetried, dnrRuleId, tier2DownloadId, tier2Completed, aborted, relativeFilename }
 let activeRedirectTracker = null;
 let tier2HeartbeatTimer = null;
 
@@ -95,19 +98,24 @@ function statusRequestPayload() {
     };
 }
 
-function connect() {
+export function connect(deps = {}) {
     if (port) return port;
-    const channel = chrome.runtime.connectNative('ru.agelto.desktop');
+    const runtimeApi = deps.runtime || (typeof chrome !== 'undefined' ? chrome.runtime : undefined);
+    const channel = runtimeApi.connectNative('ru.agelto.desktop');
     port = channel;
     channel.onMessage.addListener(reply => {
         reconnectDelayMs = 500;
         pending.get(reply.id)?.(reply);
     });
     channel.onDisconnect.addListener(() => {
-        const error = chrome.runtime.lastError?.message || 'Соединение с Agelto закрыто';
+        const chromeLastError = typeof chrome !== 'undefined' ? chrome?.runtime?.lastError?.message : undefined;
+        const error = runtimeApi?.lastError?.message || chromeLastError || 'Соединение с Agelto закрыто';
         port = undefined;
         failAllPending(error);
-        scheduleReconnect();
+        abortActiveDownload(deps).catch(() => {});
+        if (!deps.skipReconnect) {
+            scheduleReconnect();
+        }
     });
     return channel;
 }
@@ -373,27 +381,38 @@ if (typeof chrome !== 'undefined' && chrome.webRequest?.onAuthRequired) {
 // Dual-Plane Download Bridge (Tier-1 Offscreen + DNR, Tier-2 chrome.downloads)
 // =========================================================================
 
-export async function setDownloadRefererRule(targetUrl, refererUrl, resourceTypes, allowedHosts = []) {
-    if (typeof chrome === 'undefined' || !chrome.declarativeNetRequest?.updateSessionRules) return false;
-    await clearDownloadRefererRule();
+export async function setDownloadRefererRule(targetUrl, refererUrl, resourceTypes, allowedHosts = [], dnrApi = null) {
+    const api = dnrApi || (typeof chrome !== 'undefined' ? chrome.declarativeNetRequest : undefined);
+    if (!api?.updateSessionRules) return false;
+    await clearDownloadRefererRule(api);
     const addRules = [];
+    const allowHttp = isLoopbackHttpUrl(targetUrl);
     const refRule = buildDownloadRefererRule(DNR_REFERER_RULE_ID, targetUrl, refererUrl, resourceTypes);
     if (refRule) addRules.push(refRule);
-    const blockRule = buildRedirectBlockRule(DNR_REDIRECT_BLOCK_RULE_ID, allowedHosts, resourceTypes);
+    const allowRule = buildRedirectAllowRule(
+        DNR_REDIRECT_ALLOW_RULE_ID,
+        targetUrl,
+        allowedHosts,
+        resourceTypes,
+        allowHttp,
+    );
+    if (allowRule) addRules.push(allowRule);
+    const blockRule = buildRedirectBlockRule(DNR_REDIRECT_BLOCK_RULE_ID, allowedHosts, resourceTypes, targetUrl);
     if (blockRule) addRules.push(blockRule);
     if (addRules.length === 0) return false;
-    await chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: [DNR_REFERER_RULE_ID, DNR_REDIRECT_BLOCK_RULE_ID],
+    await api.updateSessionRules({
+        removeRuleIds: [DNR_REFERER_RULE_ID, DNR_REDIRECT_BLOCK_RULE_ID, DNR_REDIRECT_ALLOW_RULE_ID],
         addRules,
     });
     return true;
 }
 
-async function clearDownloadRefererRule() {
-    if (typeof chrome === 'undefined' || !chrome.declarativeNetRequest?.updateSessionRules) return;
+async function clearDownloadRefererRule(dnrApi = null) {
+    const api = dnrApi || (typeof chrome !== 'undefined' ? chrome.declarativeNetRequest : undefined);
+    if (!api?.updateSessionRules) return;
     try {
-        await chrome.declarativeNetRequest.updateSessionRules({
-            removeRuleIds: [DNR_REFERER_RULE_ID, DNR_REDIRECT_BLOCK_RULE_ID],
+        await api.updateSessionRules({
+            removeRuleIds: [DNR_REFERER_RULE_ID, DNR_REDIRECT_BLOCK_RULE_ID, DNR_REDIRECT_ALLOW_RULE_ID],
         });
     } catch {}
 }
@@ -419,14 +438,15 @@ async function ensureOffscreenDocument() {
     });
 }
 
-async function closeOffscreenDocumentIfIdle() {
-    if (activeDownloadJob || typeof chrome === 'undefined' || !chrome.offscreen?.closeDocument) return;
+async function closeOffscreenDocumentIfIdle(offscreenApi = null) {
+    const api = offscreenApi || (typeof chrome !== 'undefined' ? chrome.offscreen : undefined);
+    if (activeDownloadJob || !api?.closeDocument) return;
     try {
-        if (chrome.offscreen.hasDocument) {
-            const exists = await chrome.offscreen.hasDocument();
+        if (api.hasDocument) {
+            const exists = await api.hasDocument();
             if (!exists) return;
         }
-        await chrome.offscreen.closeDocument();
+        await api.closeDocument();
     } catch {}
 }
 
@@ -437,16 +457,43 @@ function stopTier2Heartbeat() {
     }
 }
 
-async function cleanupActiveDownload() {
+async function cleanupActiveDownload(deps = {}) {
     stopTier2Heartbeat();
-    await clearDownloadRefererRule();
+    await clearDownloadRefererRule(deps.declarativeNetRequest);
     activeRedirectTracker?.reset();
     activeRedirectTracker = null;
     if (activeDownloadJob?.job?.upload && typeof activeDownloadJob.job.upload === 'object') {
         activeDownloadJob.job.upload.bearer_token = '';
     }
     activeDownloadJob = null;
-    await closeOffscreenDocumentIfIdle();
+    await closeOffscreenDocumentIfIdle(deps.offscreen);
+}
+
+async function abortActiveDownload(deps = {}) {
+    const current = activeDownloadJob;
+    if (!current) {
+        stopTier2Heartbeat();
+        return;
+    }
+    current.aborted = true;
+    const runtimeApi = deps.runtime || (typeof chrome !== 'undefined' ? chrome.runtime : undefined);
+    const downloadsApi = deps.downloads || (typeof chrome !== 'undefined' ? chrome.downloads : undefined);
+    const jobId = current.job.job_id;
+    const mode = current.mode;
+    const tier2Id = current.tier2DownloadId;
+    const tier2Completed = Boolean(current.tier2Completed);
+    await cleanupActiveDownload(deps);
+
+    if (mode === 'mv3_loopback' && runtimeApi?.sendMessage) {
+        await runtimeApi.sendMessage({
+            target: 'offscreen',
+            type: 'ABORT_DOWNLOAD',
+            job_id: jobId,
+        }).catch(() => {});
+    } else if (mode === 'downloads_api' && tier2Id != null && !tier2Completed && downloadsApi) {
+        await downloadsApi.cancel?.(tier2Id).catch(() => {});
+        await downloadsApi.erase?.({ id: tier2Id }).catch(() => {});
+    }
 }
 
 async function waitForAnubisChallengeResolution(job) {
@@ -479,48 +526,43 @@ async function waitForAnubisChallengeResolution(job) {
     }
 }
 
-async function abortActiveDownloadOnRedirect(reason) {
+async function abortActiveDownloadOnRedirect(reason, deps = {}) {
     const current = activeDownloadJob;
     if (!current) return;
     const jobId = current.job.job_id;
-    if (current.mode === 'mv3_loopback' && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-        await chrome.runtime.sendMessage({
-            target: 'offscreen',
-            type: 'ABORT_DOWNLOAD',
-            job_id: jobId,
-        }).catch(() => {});
-    } else if (current.mode === 'downloads_api' && current.tier2DownloadId != null && typeof chrome !== 'undefined' && chrome.downloads) {
-        await chrome.downloads.cancel(current.tier2DownloadId).catch(() => {});
-        await chrome.downloads.erase({ id: current.tier2DownloadId }).catch(() => {});
-    }
-    await request({
+    const leaseAttempt = current.job.lease_attempt ?? null;
+    const leaseToken = current.job.lease_token ?? null;
+    const requestFn = deps.request || request;
+    await abortActiveDownload(deps);
+    await requestFn({
         method: 'download_failed',
         job_id: jobId,
+        lease_attempt: leaseAttempt,
+        lease_token: leaseToken,
         error_code: 'redirect_disallowed',
         detail: String(reason || 'Redirect outside allowlist or max hops exceeded').slice(0, 300),
         http_status: null,
         retryable: false,
         fallback_to_downloads_recommended: false,
-    });
-    await cleanupActiveDownload();
+    }).catch(() => {});
 }
 
 if (typeof chrome !== 'undefined' && chrome.webRequest?.onBeforeRedirect) {
     chrome.webRequest.onBeforeRedirect.addListener(
         details => {
-            if (!activeDownloadJob || !activeRedirectTracker || details.tabId !== -1) return;
-            try {
-                const parsed = new URL(details.url);
-                if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
-                    return;
-                }
-            } catch {}
+            if (!activeDownloadJob || activeDownloadJob.aborted || !activeRedirectTracker || details.tabId !== -1) return;
+            const ingestEndpoint = activeDownloadJob.job?.upload?.endpoint;
+            if (ingestEndpoint && typeof details.url === 'string' && details.url.startsWith(ingestEndpoint)) {
+                return;
+            }
             const verdict = activeRedirectTracker.recordRedirect(
                 details.requestId,
                 details.url,
                 details.redirectUrl,
             );
             if (!verdict.allowed) {
+                activeDownloadJob.aborted = true;
+                activeDownloadJob.redirectError = verdict.reason;
                 abortActiveDownloadOnRedirect(verdict.reason).catch(() => {});
             }
         },
@@ -528,20 +570,27 @@ if (typeof chrome !== 'undefined' && chrome.webRequest?.onBeforeRedirect) {
     );
 }
 
-export async function startDownloadJob(job) {
+export async function startDownloadJob(job, deps = {}) {
     if (!job || !job.job_id || !job.target_url) return;
     if (activeDownloadJob) return;
 
+    const runtimeApi = deps.runtime || (typeof chrome !== 'undefined' ? chrome.runtime : undefined);
+    const downloadsApi = deps.downloads || (typeof chrome !== 'undefined' ? chrome.downloads : undefined);
+    const requestFn = deps.request || request;
     const mode = job.mode === 'downloads_api' ? 'downloads_api' : 'mv3_loopback';
-    const allowHttp = job.target_url.startsWith('http://127.0.0.1') || job.target_url.startsWith('http://localhost');
+    const allowHttp = isLoopbackHttpUrl(job.target_url);
     activeRedirectTracker = new RedirectTracker(job.allowed_redirect_hosts, allowHttp);
-    activeDownloadJob = {
+    const jobEntry = {
         job,
         mode,
         challengeRetried: false,
         tier2DownloadId: null,
+        tier2Completed: false,
+        aborted: false,
+        redirectError: null,
         relativeFilename: job.relative_filename || `agelto-jobs/${job.job_id}.bin`,
     };
+    activeDownloadJob = jobEntry;
 
     try {
         if (mode === 'mv3_loopback') {
@@ -550,27 +599,41 @@ export async function startDownloadJob(job) {
                 job.referer_url,
                 ['xmlhttprequest', 'other'],
                 job.allowed_redirect_hosts,
+                deps.declarativeNetRequest,
             );
-            await ensureOffscreenDocument();
+            if (jobEntry.aborted || activeDownloadJob !== jobEntry) return;
+            if (!deps.skipEnsureOffscreen) {
+                await ensureOffscreenDocument();
+            }
+            if (jobEntry.aborted || activeDownloadJob !== jobEntry) return;
             try {
-                await chrome.runtime.sendMessage({
+                await runtimeApi.sendMessage({
                     target: 'offscreen',
                     type: 'START_DOWNLOAD',
                     job,
                 });
             } catch {
+                if (jobEntry.aborted || activeDownloadJob !== jobEntry) return;
                 await new Promise(resolve => setTimeout(resolve, 100));
-                await chrome.runtime.sendMessage({
+                if (jobEntry.aborted || activeDownloadJob !== jobEntry) return;
+                await runtimeApi.sendMessage({
                     target: 'offscreen',
                     type: 'START_DOWNLOAD',
                     job,
                 });
             }
+            if (jobEntry.aborted || activeDownloadJob !== jobEntry) {
+                await runtimeApi?.sendMessage?.({
+                    target: 'offscreen',
+                    type: 'ABORT_DOWNLOAD',
+                    job_id: job.job_id,
+                }).catch(() => {});
+            }
             return;
         }
 
         // Tier-2 Fallback: chrome.downloads.download()
-        if (!chrome.downloads?.download) {
+        if (!downloadsApi?.download) {
             throw new Error('chrome.downloads API unavailable');
         }
         await setDownloadRefererRule(
@@ -578,48 +641,56 @@ export async function startDownloadJob(job) {
             job.referer_url,
             ['main_frame', 'sub_frame', 'other'],
             job.allowed_redirect_hosts,
+            deps.declarativeNetRequest,
         );
-        const downloadId = await chrome.downloads.download({
+        if (jobEntry.aborted || activeDownloadJob !== jobEntry) return;
+        const downloadId = await downloadsApi.download({
             url: job.target_url,
-            filename: activeDownloadJob.relativeFilename,
+            filename: jobEntry.relativeFilename,
             conflictAction: 'overwrite',
             saveAs: false,
         });
-        if (!activeDownloadJob || activeDownloadJob.job.job_id !== job.job_id) {
-            await chrome.downloads.cancel(downloadId).catch(() => {});
+        if (jobEntry.aborted || !activeDownloadJob || activeDownloadJob !== jobEntry) {
+            await downloadsApi.cancel?.(downloadId).catch(() => {});
+            await downloadsApi.erase?.({ id: downloadId }).catch(() => {});
             return;
         }
-        activeDownloadJob.tier2DownloadId = downloadId;
+        jobEntry.tier2DownloadId = downloadId;
 
         stopTier2Heartbeat();
         tier2HeartbeatTimer = setInterval(async () => {
-            if (!activeDownloadJob || activeDownloadJob.tier2DownloadId !== downloadId) return;
-            const [item] = await chrome.downloads.search({ id: downloadId }).catch(() => []);
-            const reply = await request({
+            if (!activeDownloadJob || activeDownloadJob !== jobEntry || jobEntry.tier2DownloadId !== downloadId) return;
+            const [item] = await downloadsApi.search({ id: downloadId }).catch(() => []);
+            const reply = await requestFn({
                 method: 'download_progress',
                 job_id: job.job_id,
+                lease_attempt: job.lease_attempt ?? null,
+                lease_token: job.lease_token ?? null,
                 bytes_sent: item?.bytesReceived || 0,
                 chunk_seq: 0,
             });
             const verdict = normalizeProgressControlReply(reply);
             if (verdict.abort) {
-                await chrome.downloads.cancel(downloadId).catch(() => {});
-                await chrome.downloads.erase({ id: downloadId }).catch(() => {});
-                await cleanupActiveDownload();
+                await abortActiveDownload(deps);
             }
         }, 9000);
     } catch (error) {
         const failedJobId = job.job_id;
-        await cleanupActiveDownload();
-        await request({
-            method: 'download_failed',
-            job_id: failedJobId,
-            error_code: 'source_unavailable',
-            detail: String(error?.message || error).slice(0, 300),
-            http_status: null,
-            retryable: true,
-            fallback_to_downloads_recommended: mode === 'mv3_loopback',
-        });
+        const wasAborted = jobEntry.aborted;
+        await cleanupActiveDownload(deps);
+        if (!wasAborted) {
+            await requestFn({
+                method: 'download_failed',
+                job_id: failedJobId,
+                lease_attempt: job.lease_attempt ?? null,
+                lease_token: job.lease_token ?? null,
+                error_code: 'source_unavailable',
+                detail: String(error?.message || error).slice(0, 300),
+                http_status: null,
+                retryable: true,
+                fallback_to_downloads_recommended: mode === 'mv3_loopback',
+            }).catch(() => {});
+        }
     }
 }
 
@@ -642,13 +713,15 @@ if (typeof chrome !== 'undefined' && chrome.downloads?.onDeterminingFilename) {
 }
 
 export async function handleTier2DownloadChanged(delta, deps = {}) {
-    if (!activeDownloadJob || activeDownloadJob.mode !== 'downloads_api') return false;
+    if (!activeDownloadJob || activeDownloadJob.mode !== 'downloads_api' || activeDownloadJob.aborted) return false;
     if (delta.id !== activeDownloadJob.tier2DownloadId) return false;
 
     const requestFn = deps.request || request;
     const downloadsApi = deps.downloads || (typeof chrome !== 'undefined' ? chrome.downloads : undefined);
     const currentJob = activeDownloadJob;
     const jobId = currentJob.job.job_id;
+    const leaseAttempt = currentJob.job.lease_attempt ?? null;
+    const leaseToken = currentJob.job.lease_token ?? null;
 
     // Yandex Protect quarantine / dangerous file detection: STRICTLY require `danger === 'safe'`.
     if (delta.danger?.current && !isTier2DangerSafe(delta.danger.current)) {
@@ -657,13 +730,15 @@ export async function handleTier2DownloadChanged(delta, deps = {}) {
         await requestFn({
             method: 'download_failed',
             job_id: jobId,
+            lease_attempt: leaseAttempt,
+            lease_token: leaseToken,
             error_code: 'protect_quarantined',
             detail: 'Yandex Protect danger=' + delta.danger.current,
             http_status: null,
             retryable: false,
             fallback_to_downloads_recommended: false,
         });
-        await cleanupActiveDownload();
+        await cleanupActiveDownload(deps);
         return true;
     }
 
@@ -672,21 +747,46 @@ export async function handleTier2DownloadChanged(delta, deps = {}) {
         await requestFn({
             method: 'download_failed',
             job_id: jobId,
+            lease_attempt: leaseAttempt,
+            lease_token: leaseToken,
             error_code: 'source_unavailable',
             detail: 'chrome.downloads interrupted: ' + (delta.error?.current || 'unknown'),
             http_status: null,
             retryable: true,
             fallback_to_downloads_recommended: false,
         });
-        await cleanupActiveDownload();
+        await cleanupActiveDownload(deps);
         return true;
     }
 
     if (delta.state?.current === 'complete') {
+        currentJob.tier2Completed = true;
         stopTier2Heartbeat();
-        const [item] = await downloadsApi.search({ id: delta.id }).catch(() => []);
-        const allowHttp = currentJob.job.target_url.startsWith('http://127.0.0.1')
-            || currentJob.job.target_url.startsWith('http://localhost');
+        let searchError = null;
+        const searchResults = await downloadsApi.search({ id: delta.id }).catch(err => {
+            searchError = err;
+            return null;
+        });
+        const item = Array.isArray(searchResults) ? searchResults[0] : null;
+        if (searchError || !item) {
+            // NEVER call removeFile or erase when downloads.search fails or item is missing!
+            await requestFn({
+                method: 'download_failed',
+                job_id: jobId,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
+                error_code: 'source_unavailable',
+                detail: searchError
+                    ? 'chrome.downloads.search failed'
+                    : 'chrome.downloads item missing after complete',
+                http_status: null,
+                retryable: true,
+                fallback_to_downloads_recommended: false,
+            });
+            await cleanupActiveDownload(deps);
+            return true;
+        }
+        const allowHttp = isLoopbackHttpUrl(currentJob.job.target_url);
         const completionVerdict = evaluateTier2CompletionItem(item, currentJob.job, allowHttp);
         if (!completionVerdict.ok) {
             await downloadsApi.removeFile(delta.id).catch(() => {});
@@ -694,13 +794,15 @@ export async function handleTier2DownloadChanged(delta, deps = {}) {
             await requestFn({
                 method: 'download_failed',
                 job_id: jobId,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
                 error_code: completionVerdict.errorCode,
                 detail: completionVerdict.detail,
                 http_status: null,
                 retryable: completionVerdict.retryable,
                 fallback_to_downloads_recommended: false,
             });
-            await cleanupActiveDownload();
+            await cleanupActiveDownload(deps);
             return true;
         }
 
@@ -711,19 +813,21 @@ export async function handleTier2DownloadChanged(delta, deps = {}) {
         const reply = await requestFn({
             method: 'download_tier2_complete',
             job_id: jobId,
+            lease_attempt: leaseAttempt,
+            lease_token: leaseToken,
             download_id: delta.id,
             relative_path: currentJob.relativeFilename,
             filename: safeFilename,
             mime: item?.mime || 'application/octet-stream',
             bytes_transferred: item?.fileSize || item?.bytesReceived || 0,
         });
-        // Only delete browser file & download history AFTER receiving explicit `cleanup_download_id` ACK.
-        if (!reply?.error && Number.isInteger(reply?.data?.cleanup_download_id)) {
+        // Only delete browser file & download history AFTER receiving explicit ACK matching `cleanup_download_id === delta.id`.
+        if (!reply?.error && reply?.data?.cleanup_download_id === delta.id) {
             const cleanupId = reply.data.cleanup_download_id;
             await downloadsApi.removeFile(cleanupId).catch(() => {});
             await downloadsApi.erase({ id: cleanupId }).catch(() => {});
         }
-        await cleanupActiveDownload();
+        await cleanupActiveDownload(deps);
         return true;
     }
     return false;
@@ -739,6 +843,28 @@ if (typeof chrome !== 'undefined' && chrome.downloads?.onChanged) {
 // Card Tab Automation (with DW-5 chrome-error:// & bounded retry backoff)
 // =========================================================================
 
+async function handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn) {
+    managedTabs.delete(work.id);
+    if (entry.ownedByExtension) {
+        await tabsApi.remove(tabId).catch(() => {});
+    }
+    const retry = workTabRetries.recordChromeError(work.id, nowFn(), 'eis_error_page');
+    if (retry.exhausted) {
+        const reply = await requestFn({
+            method: 'problem',
+            work: work.id,
+            url: work.url,
+            reason: 'eis_error_page',
+        }).catch(err => ({ error: String(err?.message || err) }));
+        if (!reply?.error) {
+            workTabRetries.markProblemReported(work.id);
+            return 'problem_reported';
+        }
+        return 'save_error';
+    }
+    return 'timeout';
+}
+
 async function tryProcessManagedTab(work, entry, deps = {}) {
     const tabId = entry.tabId;
     const tabsApi = deps.tabs || (typeof chrome !== 'undefined' ? chrome.tabs : undefined);
@@ -752,21 +878,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
         // DW-5: never hang forever or spin infinitely on `chrome-error://` tabs owned by the extension.
         if (typeof tab.url === 'string' && tab.url.startsWith('chrome-error://')) {
             if (tab.status === 'complete' || nowFn() - entry.openedAt > 15000) {
-                managedTabs.delete(work.id);
-                if (entry.ownedByExtension) {
-                    await tabsApi.remove(tabId).catch(() => {});
-                }
-                const retry = workTabRetries.recordChromeError(work.id, nowFn());
-                if (retry.exhausted) {
-                    await requestFn({
-                        method: 'problem',
-                        work: work.id,
-                        url: work.url,
-                        reason: 'eis_error_page',
-                    }).catch(() => {});
-                    return 'problem_reported';
-                }
-                return 'timeout';
+                return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn);
             }
             return false;
         }
@@ -786,9 +898,16 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
         const onEisOrigin = typeof tab.url === 'string' && tab.url.startsWith('https://zakupki.gov.ru/');
         if (!onExpectedUrl && !onEisOrigin) return false;
 
-        const [prob] = await scriptingApi.executeScript({ target: { tabId }, func: sourceProblem });
-        if (prob?.result) {
-            const reply = await requestFn({ method: 'problem', work: work.id, url: work.url, reason: prob.result });
+        let probResult;
+        try {
+            const [prob] = await scriptingApi.executeScript({ target: { tabId }, func: sourceProblem });
+            probResult = prob?.result;
+        } catch {
+            // Error pages in Chromium often keep the destination `tab.url` while blocking script injection.
+            return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn);
+        }
+        if (probResult) {
+            const reply = await requestFn({ method: 'problem', work: work.id, url: work.url, reason: probResult });
             if (reply?.error) {
                 return 'save_error';
             }
@@ -801,13 +920,19 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
             return true;
         }
         if (!onExpectedUrl) return false;
-        const [res] = await scriptingApi.executeScript({
-            target: { tabId },
-            func: readCommonInfo,
-            args: [work.url],
-        });
-        if (res?.result?.fields) {
-            const reply = await requestFn({ method: 'capture', work: work.id, url: tab.url, card: res.result });
+        let cardRes;
+        try {
+            const [res] = await scriptingApi.executeScript({
+                target: { tabId },
+                func: readCommonInfo,
+                args: [work.url],
+            });
+            cardRes = res?.result;
+        } catch {
+            return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn);
+        }
+        if (cardRes?.fields) {
+            const reply = await requestFn({ method: 'capture', work: work.id, url: tab.url, card: cardRes });
             if (reply?.error) {
                 return 'save_error';
             }
@@ -828,9 +953,24 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
 export async function ensureWorkTab(work, deps = {}) {
     if (!work || !work.id || !work.url) return false;
     const tabsApi = deps.tabs || (typeof chrome !== 'undefined' ? chrome.tabs : undefined);
+    const requestFn = deps.request || request;
     const nowFn = deps.now || Date.now;
     if (operatorClosedWorks.has(work.id)) {
         return false;
+    }
+    const pendingReason = workTabRetries.hasPendingProblem(work.id);
+    if (pendingReason) {
+        const reply = await requestFn({
+            method: 'problem',
+            work: work.id,
+            url: work.url,
+            reason: pendingReason,
+        }).catch(err => ({ error: String(err?.message || err) }));
+        if (!reply?.error) {
+            workTabRetries.markProblemReported(work.id);
+            return 'problem_reported';
+        }
+        return 'save_error';
     }
     if (managedTabs.has(work.id)) {
         const entry = managedTabs.get(work.id);
@@ -867,6 +1007,14 @@ function heartbeat() {
             await applyDesiredProxy(reply.data.desiredProxy);
             reply = await request(statusRequestPayload());
         }
+        if (!reply.error && Array.isArray(reply.data?.cleanupDownloadIds) && typeof chrome !== 'undefined' && chrome.downloads) {
+            for (const cleanupId of reply.data.cleanupDownloadIds) {
+                if (Number.isInteger(cleanupId) && cleanupId > 0) {
+                    await chrome.downloads.removeFile(cleanupId).catch(() => {});
+                    await chrome.downloads.erase({ id: cleanupId }).catch(() => {});
+                }
+            }
+        }
         // DW-5: strictly fail-closed proxyOk (missing proxy.status or reply.error -> false).
         const proxyOk = isProxyStatusAllowed(reply);
 
@@ -879,18 +1027,7 @@ function heartbeat() {
                 startDownloadJob(reply.data.downloadJob).catch(() => {});
             }
         } else if (activeDownloadJob && (reply.error || !proxyOk)) {
-            const current = activeDownloadJob;
-            if (current.mode === 'mv3_loopback' && chrome.runtime?.sendMessage) {
-                await chrome.runtime.sendMessage({
-                    target: 'offscreen',
-                    type: 'ABORT_DOWNLOAD',
-                    job_id: current.job.job_id,
-                }).catch(() => {});
-            } else if (current.mode === 'downloads_api' && current.tier2DownloadId != null && chrome.downloads) {
-                await chrome.downloads.cancel(current.tier2DownloadId).catch(() => {});
-                await chrome.downloads.erase({ id: current.tier2DownloadId }).catch(() => {});
-            }
-            await cleanupActiveDownload();
+            await abortActiveDownload();
         }
         const badge = (reply.error || tabProblem)
             ? '!'
@@ -918,11 +1055,18 @@ function start() {
     heartbeat();
 }
 export async function handleOffscreenControlMessage(message, requestFn = request) {
+    const leaseAttempt = message.lease_attempt ?? activeDownloadJob?.job?.lease_attempt ?? null;
+    const leaseToken = message.lease_token ?? activeDownloadJob?.job?.lease_token ?? null;
     switch (message.type) {
         case 'DOWNLOAD_HEADERS': {
+            if (activeDownloadJob?.aborted && activeDownloadJob.job?.job_id === message.job_id) {
+                return { abort: true, error: activeDownloadJob.redirectError || 'download_aborted' };
+            }
             const reply = await requestFn({
                 method: 'download_headers',
                 job_id: message.job_id,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
                 http_status: message.http_status,
                 content_type: message.content_type,
                 content_length: message.content_length,
@@ -932,19 +1076,29 @@ export async function handleOffscreenControlMessage(message, requestFn = request
             return normalizeProgressControlReply(reply);
         }
         case 'DOWNLOAD_PROGRESS': {
+            if (activeDownloadJob?.aborted && activeDownloadJob.job?.job_id === message.job_id) {
+                return { abort: true, error: activeDownloadJob.redirectError || 'download_aborted' };
+            }
             const reply = await requestFn({
                 method: 'download_progress',
                 job_id: message.job_id,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
                 bytes_sent: message.bytes_sent,
                 chunk_seq: message.chunk_seq,
             });
             return normalizeProgressControlReply(reply);
         }
         case 'DOWNLOAD_NEED_CHALLENGE': {
+            if (activeDownloadJob?.aborted && activeDownloadJob.job?.job_id === message.job_id) {
+                return { retrying: false, abort: true };
+            }
             const current = activeDownloadJob;
             const chReply = await requestFn({
                 method: 'download_need_challenge',
                 job_id: message.job_id,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
                 http_status: message.http_status,
                 reason: message.reason,
             });
@@ -956,7 +1110,7 @@ export async function handleOffscreenControlMessage(message, requestFn = request
                 current.challengeRetried = true;
                 (async () => {
                     const resolved = await waitForAnubisChallengeResolution(current.job);
-                    if (resolved && activeDownloadJob?.job?.job_id === message.job_id) {
+                    if (resolved && activeDownloadJob?.job?.job_id === message.job_id && !activeDownloadJob.aborted) {
                         await chrome.runtime.sendMessage({
                             target: 'offscreen',
                             type: 'START_DOWNLOAD',
@@ -967,6 +1121,8 @@ export async function handleOffscreenControlMessage(message, requestFn = request
                     await requestFn({
                         method: 'download_failed',
                         job_id: message.job_id,
+                        lease_attempt: leaseAttempt,
+                        lease_token: leaseToken,
                         error_code: 'anubis_blocked',
                         detail: 'Anubis PoW challenge did not resolve in browser tab',
                         http_status: message.http_status || 200,
@@ -980,6 +1136,8 @@ export async function handleOffscreenControlMessage(message, requestFn = request
             await requestFn({
                 method: 'download_failed',
                 job_id: message.job_id,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
                 error_code: 'anubis_blocked',
                 detail: 'Anubis PoW challenge did not resolve in browser tab',
                 http_status: message.http_status || 200,
@@ -990,9 +1148,14 @@ export async function handleOffscreenControlMessage(message, requestFn = request
             return { retrying: false };
         }
         case 'DOWNLOAD_DONE': {
+            if (activeDownloadJob?.aborted && activeDownloadJob.job?.job_id === message.job_id) {
+                return { ok: false, abort: true, error: activeDownloadJob.redirectError || 'download_aborted' };
+            }
             const reply = await requestFn({
                 method: 'download_done',
                 job_id: message.job_id,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
                 mode: message.mode,
                 bytes_transferred: message.bytes_transferred,
                 sha256: message.sha256,
@@ -1006,6 +1169,8 @@ export async function handleOffscreenControlMessage(message, requestFn = request
             const reply = await requestFn({
                 method: 'download_failed',
                 job_id: message.job_id,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
                 error_code: message.error_code,
                 detail: message.detail,
                 http_status: message.http_status,
@@ -1020,7 +1185,7 @@ export async function handleOffscreenControlMessage(message, requestFn = request
     }
 }
 
-export function _setTestState({ downloadJob = undefined, clearWorkTabs = false } = {}) {
+export function _setTestState({ downloadJob = undefined, clearWorkTabs = false, resetPort = false } = {}) {
     if (downloadJob !== undefined) {
         activeDownloadJob = downloadJob;
     }
@@ -1029,6 +1194,22 @@ export function _setTestState({ downloadJob = undefined, clearWorkTabs = false }
         operatorClosedWorks.clear();
         workTabRetries.state.clear();
     }
+    if (resetPort) {
+        port = undefined;
+        pending.clear();
+        stopTier2Heartbeat();
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+    }
+}
+
+export function _getTestState() {
+    return {
+        activeDownloadJob,
+        port,
+    };
 }
 
 if (typeof chrome !== 'undefined' && chrome.runtime?.onInstalled) {

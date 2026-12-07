@@ -7,6 +7,7 @@ import {
     STALL_TIMEOUT_MS,
     inspectInitialBytes,
     isAllowedRedirectUrl,
+    isLoopbackHttpUrl,
     parseContentDispositionFilename,
     sanitizeBasename,
     validateContentRange,
@@ -32,7 +33,7 @@ export async function fetchWithValidatedRedirects(
     fetchFn = globalThis.fetch,
 ) {
     let currentUrl = targetUrl;
-    const allowHttp = currentUrl.startsWith('http://127.0.0.1') || currentUrl.startsWith('http://localhost');
+    const allowHttp = isLoopbackHttpUrl(currentUrl);
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
         const res = await fetchFn(currentUrl, {
@@ -186,11 +187,15 @@ export async function runTier1Download(job, deps = {}) {
         : HEARTBEAT_INTERVAL_MS;
 
     const jobId = job.job_id;
+    const leaseAttempt = job.lease_attempt ?? null;
+    const leaseToken = job.lease_token ?? null;
     const upload = job.upload;
     if (!jobId || !job.target_url || !upload?.endpoint || !upload?.bearer_token) {
         await sendFn({
             type: 'DOWNLOAD_FAILED',
             job_id: jobId || '',
+            lease_attempt: leaseAttempt,
+            lease_token: leaseToken,
             error_code: 'source_unavailable',
             detail: 'Invalid JOB_START descriptor for mv3_loopback',
             http_status: null,
@@ -250,6 +255,8 @@ export async function runTier1Download(job, deps = {}) {
         sendFn({
             type: 'DOWNLOAD_PROGRESS',
             job_id: jobId,
+            lease_attempt: leaseAttempt,
+            lease_token: leaseToken,
             bytes_sent: committedBytes,
             chunk_seq: seq,
         })
@@ -343,6 +350,8 @@ export async function runTier1Download(job, deps = {}) {
                 await sendFn({
                     type: 'DOWNLOAD_NEED_CHALLENGE',
                     job_id: jobId,
+                    lease_attempt: leaseAttempt,
+                    lease_token: leaseToken,
                     http_status: 200,
                     reason: verdict.reason,
                 });
@@ -357,6 +366,8 @@ export async function runTier1Download(job, deps = {}) {
             const hdrReply = await sendFn({
                 type: 'DOWNLOAD_HEADERS',
                 job_id: jobId,
+                lease_attempt: leaseAttempt,
+                lease_token: leaseToken,
                 http_status: 200,
                 content_type: contentType,
                 content_length: contentLength,
@@ -503,6 +514,8 @@ export async function runTier1Download(job, deps = {}) {
         await sendFn({
             type: 'DOWNLOAD_DONE',
             job_id: jobId,
+            lease_attempt: leaseAttempt,
+            lease_token: leaseToken,
             mode: 'mv3_loopback',
             bytes_transferred: committed.bytes,
             sha256: committed.sha256,
@@ -523,6 +536,8 @@ export async function runTier1Download(job, deps = {}) {
         await sendFn({
             type: 'DOWNLOAD_FAILED',
             job_id: jobId,
+            lease_attempt: leaseAttempt,
+            lease_token: leaseToken,
             error_code: errorCode,
             detail: String(err?.message || err).slice(0, 500),
             http_status: httpStatus,

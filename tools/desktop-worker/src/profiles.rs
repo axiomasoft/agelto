@@ -98,13 +98,59 @@ fn quote(path: &Path) -> Result<String> {
     ))
 }
 
+fn singleton_lock_alive(data_dir: &Path) -> bool {
+    let lock_path = data_dir.join("SingletonLock");
+    if fs::symlink_metadata(&lock_path).is_err() {
+        return false;
+    }
+    if let Ok(target) = fs::read_link(&lock_path)
+        && let Some(raw) = target.to_str()
+        && let Some((_, pid)) = raw.rsplit_once('-')
+        && !pid.is_empty()
+        && pid.bytes().all(|b| b.is_ascii_digit())
+    {
+        return process_is_live(pid);
+    }
+    true
+}
+
+pub async fn is_profile_running(
+    db: &mut SqliteConnection,
+    path: &Path,
+    name: &str,
+) -> Result<bool> {
+    valid_name(name)?;
+    let root = profile_root(path, name);
+    if singleton_lock_alive(&root.join("data")) {
+        return Ok(true);
+    }
+    let row =
+        sqlx::query("SELECT session, seen, unixepoch() AS now FROM desktop_profiles WHERE name=?")
+            .bind(name)
+            .fetch_optional(db)
+            .await?;
+    Ok(match row {
+        Some(r) => session_alive(
+            r.try_get::<Option<&str>, _>("session")?,
+            r.try_get::<Option<i64>, _>("seen")?,
+            r.try_get::<i64, _>("now")?,
+        ),
+        None => false,
+    })
+}
+
 pub fn ensure_profile_download_preferences(path: &Path, name: &str) -> Result<()> {
     valid_name(name)?;
     let root = profile_root(path, name);
+    let data_dir = root.join("data");
+    ensure!(
+        !singleton_lock_alive(&data_dir),
+        "refusing to modify Preferences while profile '{name}' browser is running"
+    );
     fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)
-        .create(root.join("data"))?;
+        .create(&data_dir)?;
     let downloads_dir = root.join("downloads");
     fs::DirBuilder::new()
         .mode(0o700)
@@ -113,39 +159,40 @@ pub fn ensure_profile_download_preferences(path: &Path, name: &str) -> Result<()
     fs::set_permissions(&downloads_dir, fs::Permissions::from_mode(0o700))?;
 
     let prefs_path = root.join("data/Default/Preferences");
-    let mut prefs_map = if prefs_path.is_file() {
-        match fs::read(&prefs_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        {
-            Some(Value::Object(map)) => map,
-            _ => serde_json::Map::new(),
+    let mut prefs_map = match fs::read(&prefs_path) {
+        Ok(bytes) => {
+            let parsed: Value = serde_json::from_slice(&bytes).with_context(|| {
+                format!("refusing to overwrite invalid Preferences JSON for profile '{name}'")
+            })?;
+            match parsed {
+                Value::Object(map) => map,
+                _ => {
+                    bail!("refusing to overwrite non-object Preferences JSON for profile '{name}'")
+                }
+            }
         }
-    } else {
-        serde_json::Map::new()
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(err) => {
+            return Err(err).with_context(|| {
+                format!("refusing to overwrite unreadable Preferences for profile '{name}'")
+            });
+        }
     };
     let before = Value::Object(prefs_map.clone());
 
     let download_entry = prefs_map
         .entry("download".to_string())
         .or_insert_with(|| json!({}));
-    if !download_entry.is_object() {
+    if download_entry.is_null() {
         *download_entry = json!({});
     }
+    ensure!(
+        download_entry.is_object(),
+        "refusing to overwrite non-object download section in Preferences for profile '{name}'"
+    );
     if let Some(dl_obj) = download_entry.as_object_mut() {
         dl_obj.insert("default_directory".to_string(), json!(downloads_dir));
         dl_obj.insert("prompt_for_download".to_string(), json!(false));
-    }
-
-    let sb_entry = prefs_map
-        .entry("safebrowsing".to_string())
-        .or_insert_with(|| json!({}));
-    if !sb_entry.is_object() {
-        *sb_entry = json!({});
-    }
-    if let Some(sb_obj) = sb_entry.as_object_mut() {
-        sb_obj.insert("enabled".to_string(), json!(false));
-        sb_obj.insert("enhanced".to_string(), json!(false));
     }
 
     let after = Value::Object(prefs_map);
@@ -153,6 +200,40 @@ pub fn ensure_profile_download_preferences(path: &Path, name: &str) -> Result<()
         install_file(&prefs_path, &serde_json::to_vec_pretty(&after)?, 0o600)?;
     }
     Ok(())
+}
+
+pub fn is_profile_tier2_download_dir_effective(path: &Path, name: &str) -> bool {
+    if valid_name(name).is_err() {
+        return false;
+    }
+    let root = profile_root(path, name);
+    let expected_dir = root.join("downloads");
+    let prefs_path = root.join("data/Default/Preferences");
+    let Ok(bytes) = fs::read(&prefs_path) else {
+        return false;
+    };
+    let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let Some(dl) = map.get("download").and_then(Value::as_object) else {
+        return false;
+    };
+    if dl.get("prompt_for_download").and_then(Value::as_bool) != Some(false) {
+        return false;
+    }
+    let Some(configured) = dl.get("default_directory").and_then(Value::as_str) else {
+        return false;
+    };
+    if configured == expected_dir.to_string_lossy() {
+        return true;
+    }
+    match (
+        fs::canonicalize(configured),
+        fs::canonicalize(&expected_dir),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 pub async fn create(db: &mut SqliteConnection, path: &Path, name: &str) -> Result<Value> {
@@ -224,6 +305,7 @@ pub fn build_launch_args(
 }
 
 pub fn launch(db: &Path, name: &str, browser: &Path, managed: bool) -> Result<()> {
+    ensure_profile_download_preferences(db, name)?;
     let root = profile_root(db, name);
     let args = build_launch_args(db, name, managed, fetch_local_proxy_port(db, name))?;
     let mut cmd = Command::new(browser);
@@ -869,14 +951,26 @@ fn fetch_live_proxy_from_agent(
     Ok(Some(val))
 }
 
-fn fetch_download_job_from_daemon(db_path: &Path, name: &str) -> Value {
+fn fetch_download_poll_from_daemon(
+    db_path: &Path,
+    name: &str,
+    allow_job: bool,
+) -> (Value, Vec<i64>) {
     match query_daemon_unix(
         db_path,
-        &json!({"download_job": name}),
+        &json!({"download_poll": name, "allow_job": allow_job}),
         Duration::from_millis(500),
     ) {
-        Ok(val) if val.is_object() => val,
-        _ => Value::Null,
+        Ok(val) if val.is_object() => {
+            let job = val.get("downloadJob").cloned().unwrap_or(Value::Null);
+            let cleanups = val
+                .get("cleanupDownloadIds")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_i64).collect())
+                .unwrap_or_default();
+            (job, cleanups)
+        }
+        _ => (Value::Null, Vec::new()),
     }
 }
 
@@ -1079,15 +1173,14 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                 let job: Value = serde_json::from_str(row.try_get("payload")?)?;
                 work = json!({"id":row.try_get::<String,_>("work")?, "url":job["url"], "number":job["regNumber"]});
             }
-            let download_job = if allow_work && hold["work"].is_null() && work.is_null() {
-                fetch_download_job_from_daemon(path, name)
-            } else {
-                Value::Null
-            };
+            let allow_download_job = allow_work && hold["work"].is_null() && work.is_null();
+            let (download_job, cleanup_download_ids) =
+                fetch_download_poll_from_daemon(path, name, allow_download_job);
             Ok(json!({
                 "profile": name,
                 "work": work,
                 "downloadJob": download_job,
+                "cleanupDownloadIds": cleanup_download_ids,
                 "maintenance": !hold["work"].is_null(),
                 "proxy": proxy_info,
                 "desiredProxy": desired_proxy
@@ -1365,7 +1458,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reconciles_tier2_download_preferences_without_clobbering_unrelated_keys() {
+    fn reconciles_tier2_download_preferences_without_clobbering_unrelated_or_safebrowsing_keys() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("jobs.sqlite");
         let root = profile_root(&db, "pxm-1");
@@ -1380,6 +1473,10 @@ mod tests {
                 "default_directory": "/home/user/Downloads",
                 "prompt_for_download": true,
                 "extensions_to_open": "pdf"
+            },
+            "safebrowsing": {
+                "enabled": true,
+                "enhanced": true
             },
             "profile": {
                 "name": "Operator Profile"
@@ -1397,10 +1494,44 @@ mod tests {
         );
         assert_eq!(updated["download"]["prompt_for_download"], json!(false));
         assert_eq!(updated["download"]["extensions_to_open"], json!("pdf"));
-        assert_eq!(updated["safebrowsing"]["enabled"], json!(false));
-        assert_eq!(updated["safebrowsing"]["enhanced"], json!(false));
+        assert_eq!(updated["safebrowsing"]["enabled"], json!(true));
+        assert_eq!(updated["safebrowsing"]["enhanced"], json!(true));
         assert_eq!(updated["browser"]["show_home_button"], json!(true));
         assert_eq!(updated["browser"]["custom_flag"], json!("keep-me"));
         assert_eq!(updated["profile"]["name"], json!("Operator Profile"));
+        assert!(is_profile_tier2_download_dir_effective(&db, "pxm-1"));
+    }
+
+    #[test]
+    fn preferences_reconciliation_fails_closed_without_overwriting_corrupt_json_or_running_profile()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("jobs.sqlite");
+        let root = profile_root(&db, "pxm-2");
+        let prefs_path = root.join("data/Default/Preferences");
+        fs::create_dir_all(prefs_path.parent().unwrap()).unwrap();
+
+        // 1. Corrupt JSON must NEVER be overwritten.
+        let corrupt = b"{not valid json!!!";
+        fs::write(&prefs_path, corrupt).unwrap();
+        assert!(ensure_profile_download_preferences(&db, "pxm-2").is_err());
+        assert_eq!(fs::read(&prefs_path).unwrap(), corrupt);
+        assert!(!is_profile_tier2_download_dir_effective(&db, "pxm-2"));
+
+        // 2. Non-object JSON root must NEVER be overwritten.
+        fs::write(&prefs_path, b"[1,2,3]").unwrap();
+        assert!(ensure_profile_download_preferences(&db, "pxm-2").is_err());
+        assert_eq!(fs::read(&prefs_path).unwrap(), b"[1,2,3]");
+
+        // 3. Running browser (live SingletonLock) must NEVER be modified.
+        let valid_old = json!({"download": {"default_directory": "/tmp/other"}});
+        let valid_bytes = serde_json::to_vec_pretty(&valid_old).unwrap();
+        fs::write(&prefs_path, &valid_bytes).unwrap();
+        let lock_path = root.join("data/SingletonLock");
+        std::os::unix::fs::symlink(format!("localhost-{}", std::process::id()), &lock_path)
+            .unwrap();
+        assert!(ensure_profile_download_preferences(&db, "pxm-2").is_err());
+        assert_eq!(fs::read(&prefs_path).unwrap(), valid_bytes);
+        assert!(!is_profile_tier2_download_dir_effective(&db, "pxm-2"));
     }
 }

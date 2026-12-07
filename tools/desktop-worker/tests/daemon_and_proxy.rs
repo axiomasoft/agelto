@@ -1033,6 +1033,8 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
 
     assert_eq!(job1["type"], "JOB_START");
     assert_eq!(job1["job_id"], task1_id);
+    let job1_attempt = job1["lease_attempt"].as_u64().unwrap();
+    let job1_token = job1["lease_token"].as_str().unwrap().to_string();
     assert_eq!(job1["mode"], "mv3_loopback");
     assert_eq!(job1["expected_filename"], "ЛСР_01.zip");
     assert_eq!(job1["upload"]["chunk_bytes"], 4_194_304);
@@ -1090,7 +1092,15 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     // Send download_progress over native-host
     send_native_msg(
         host_in,
-        &json!({"id":"p1","method":"download_progress","job_id":task1_id,"bytes_sent":4_194_304,"chunk_seq":1}),
+        &json!({
+            "id":"p1",
+            "method":"download_progress",
+            "job_id":task1_id,
+            "lease_attempt":job1_attempt,
+            "lease_token":job1_token,
+            "bytes_sent":4_194_304,
+            "chunk_seq":1
+        }),
     );
     assert_eq!(read_native_msg(host_out)["data"]["abort"], false);
 
@@ -1140,6 +1150,8 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
             "id":"d1",
             "method":"download_done",
             "job_id":task1_id,
+            "lease_attempt":job1_attempt,
+            "lease_token":job1_token,
             "mode":"mv3_loopback",
             "bytes_transferred":expected_payload.len(),
             "sha256":expected_sha,
@@ -1179,7 +1191,7 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     // 2. Task 2: Tier-1 recommends Tier-2 fallback -> daemon escalates in-place to downloads_api ->
     //    Tier-2 Anubis HTML file is rejected before upload!
     let job2_dl = Instant::now() + Duration::from_secs(5);
-    loop {
+    let job2 = loop {
         assert!(
             Instant::now() < job2_dl,
             "timeout waiting for task2 JOB_START"
@@ -1191,10 +1203,12 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
         let r = read_native_msg(host_out);
         if r["data"]["downloadJob"]["job_id"] == task2_id {
             assert_eq!(r["data"]["downloadJob"]["mode"], "mv3_loopback");
-            break;
+            break r["data"]["downloadJob"].clone();
         }
         std::thread::sleep(Duration::from_millis(40));
-    }
+    };
+    let job2_attempt = job2["lease_attempt"].as_u64().unwrap();
+    let job2_token = job2["lease_token"].as_str().unwrap().to_string();
 
     send_native_msg(
         host_in,
@@ -1202,6 +1216,8 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
             "id":"f2",
             "method":"download_failed",
             "job_id":task2_id,
+            "lease_attempt":job2_attempt,
+            "lease_token":job2_token,
             "error_code":"browser_timeout",
             "detail":"speed below 0.85 MiB/s",
             "retryable":true,
@@ -1218,6 +1234,10 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     let job2_tier2 = read_native_msg(host_out)["data"]["downloadJob"].clone();
     assert_eq!(job2_tier2["mode"], "downloads_api");
     assert_eq!(job2_tier2["upload"], Value::Null);
+    let job2_tier2_attempt = job2_tier2["lease_attempt"].as_u64().unwrap();
+    let job2_tier2_token = job2_tier2["lease_token"].as_str().unwrap().to_string();
+    assert_ne!(job2_tier2_attempt, job2_attempt);
+    assert_ne!(job2_tier2_token, job2_token);
     let rel2 = job2_tier2["relative_filename"]
         .as_str()
         .unwrap()
@@ -1237,6 +1257,8 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
             "id":"t2a",
             "method":"download_tier2_complete",
             "job_id":task2_id,
+            "lease_attempt":job2_tier2_attempt,
+            "lease_token":job2_tier2_token,
             "download_id":42,
             "relative_path":rel2,
             "filename":"doc2.pdf",
@@ -1271,7 +1293,7 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
 
     // 3. Task 3: Direct Tier-2 chrome_downloads valid PDF -> uploaded with X-Transfer-Mode: chrome_downloads!
     let job3_dl = Instant::now() + Duration::from_secs(5);
-    let rel3 = loop {
+    let job3 = loop {
         assert!(
             Instant::now() < job3_dl,
             "timeout waiting for task3 JOB_START"
@@ -1283,13 +1305,13 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
         let r = read_native_msg(host_out);
         if r["data"]["downloadJob"]["job_id"] == task3_id {
             assert_eq!(r["data"]["downloadJob"]["mode"], "downloads_api");
-            break r["data"]["downloadJob"]["relative_filename"]
-                .as_str()
-                .unwrap()
-                .to_string();
+            break r["data"]["downloadJob"].clone();
         }
         std::thread::sleep(Duration::from_millis(40));
     };
+    let job3_attempt = job3["lease_attempt"].as_u64().unwrap();
+    let job3_token = job3["lease_token"].as_str().unwrap().to_string();
+    let rel3 = job3["relative_filename"].as_str().unwrap().to_string();
 
     let pdf_bytes = b"%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n";
     let pdf_sha = hex::encode(Sha256::digest(pdf_bytes));
@@ -1303,6 +1325,8 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
             "id":"t2b",
             "method":"download_tier2_complete",
             "job_id":task3_id,
+            "lease_attempt":job3_attempt,
+            "lease_token":job3_token,
             "download_id":99,
             "relative_path":rel3,
             "filename":"doc3.pdf",
