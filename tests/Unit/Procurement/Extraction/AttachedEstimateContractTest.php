@@ -2,16 +2,36 @@
 
 declare(strict_types=1);
 
+use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Requests\PricingSnapshot;
+use App\Dto\Llm\Requests\ProviderOperationIds;
+use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Llm\Schema\CanonicalSchema;
+use App\Enums\Llm\OperationPurpose;
+use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Models\Llm\ParsingDictionary;
+use App\Models\Llm\ParsingDictionaryEntry;
+use App\Models\Llm\Prompt;
+use App\Repositories\Llm\ParsingDictionaryRepository;
+use App\Services\Llm\Execution\ProviderOperationPlan;
+use App\Services\Llm\PromptComposer;
+use App\Services\Llm\Providers\AgentHubWireCodec;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use Database\Seeders\ParsingDictionarySeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
     app(PromptSeeder::class)->run();
+    app(ParsingDictionarySeeder::class)->run();
+});
+
+afterEach(function (): void {
+    app(ParsingDictionaryRepository::class)->invalidateAll();
 });
 
 /**
@@ -324,14 +344,97 @@ test('AttachedEstimateContract::validate отклоняет все некорр�
     ],
 ]);
 
-test('AttachedEstimateContract::snapshot использует PromptComposer с детерминированным rules_hash без хардкода и contracts/*.txt', function (): void {
+test('AttachedEstimateContract::snapshot использует PromptComposer с детерминированным sha256 rules_hash, словарями и версионированным attached_user', function (): void {
+    $composer = app(PromptComposer::class);
+    $composed = $composer->compose(EstimatePromptStep::ExtractionAttachedFull);
+
     $first = AttachedEstimateContract::snapshot();
     $second = AttachedEstimateContract::snapshot();
 
     expect($first['attached_system'])->toBe($second['attached_system'])
+        ->and($first['attached_system'])->toBe($composed->systemPart)
         ->and($first['rules_hash'])->toBe($second['rules_hash'])
+        ->and($first['rules_hash'])->toBe($composed->rulesHash)
+        ->and(mb_strlen($first['rules_hash']))->toBe(64)
         ->and($first['rules_hash'])->toBe(hash('sha256', $first['attached_system']))
         ->and($first['attached_system'])->toContain('agelto_attached_estimate_result.v2.schema.json')
         ->and($first['attached_system'])->toContain('425-ФЗ')
+        ->and($first['attached_system'])->toContain('estimate_column_headers:')
+        ->and($first['attached_system'])->toContain('estimate_resource_types:')
+        ->and($first['attached_user'])->toContain('/workspace')
         ->and(glob(resource_path('ai/prompts/contracts/*.txt')) ?: [])->toBe([]);
+
+    // Добавление записи в llm_parsing_dictionaries детерминированно меняет systemPart и SHA-256 rules_hash.
+    $dictionary = ParsingDictionary::factory()->create([
+        'code' => 'estimate_attached_custom',
+        'document_type' => 'estimate',
+        'applies_to_steps' => ['extraction:attached_full'],
+        'kind' => 'prompt_aliases',
+        'title' => 'Тестовый словарь вложения',
+        'is_active' => true,
+        'sort_order' => 10,
+    ]);
+    ParsingDictionaryEntry::factory()->create([
+        'dictionary_id' => $dictionary->id,
+        'canonical_key' => 'custom_field',
+        'aliases' => ['Пользовательский столбец'],
+        'match_mode' => 'semantic',
+        'is_active' => true,
+        'sort_order' => 10,
+    ]);
+
+    $withDict = AttachedEstimateContract::snapshot();
+    expect($withDict['attached_system'])->toContain('estimate_attached_custom:')
+        ->and($withDict['attached_system'])->toContain('- custom_field: «Пользовательский столбец»')
+        ->and($withDict['rules_hash'])->not->toBe($first['rules_hash'])
+        ->and($withDict['rules_hash'])->toBe(hash('sha256', $withDict['attached_system']));
+
+    // Активация новой версии extraction:attached_full обновляет и attached_user без хардкода в PHP.
+    $current = Prompt::query()->where('key', 'extraction:attached_full')->where('is_active', true)->sole();
+    Prompt::factory()->create([
+        'document_type' => $current->document_type,
+        'key' => $current->key,
+        'step' => $current->step,
+        'content' => "Обновлённое правило вложения.\n\n## Инструкция для user-сообщения (`attached_user`)\nВерсионированная user-инструкция v2.",
+        'version' => $current->version + 1,
+        'priority' => $current->priority,
+        'is_active' => true,
+        'is_protected' => false,
+    ]);
+
+    $updated = AttachedEstimateContract::snapshot();
+    expect($updated['attached_user'])->toBe('Версионированная user-инструкция v2.')
+        ->and($updated['attached_system'])->toContain('Обновлённое правило вложения.')
+        ->and($updated['rules_hash'])->not->toBe($withDict['rules_hash']);
+
+    // Проверяем, что исходящий диалог AgentHubWireCodec использует именно версионированные system и user промпты из БД.
+    $accountId = (string) Str::uuid();
+    $fileId = (string) Str::uuid();
+    $plan = new ProviderOperationPlan(
+        identity: new RequestIdentity(hash('sha256', 'recipe'), hash('sha256', 'input'), OperationPurpose::Generate, 0, (string) Str::uuid()),
+        context: new PinnedLlmContext(
+            provider: 'agenthub',
+            account: $accountId,
+            apiVersion: 'v1',
+            model: 'fixture-model',
+            routePolicyVersion: 'agenthub/1',
+            options: ['remote_account_id' => $accountId, 'failover_policy' => 'none'],
+            thinking: ['effort' => 'low'],
+        ),
+        pricing: new PricingSnapshot('USD', 'catalog/1', OperationPurpose::Generate, 128000, 16384, 0, true, 0, 0, 0, 0, 0, 0, 0, 'fixture', '2027-12-31T23:59:59Z'),
+        consumerCorrelationId: ProviderOperationIds::allocate()->logicalRequestId,
+    );
+    $wire = (new AgentHubWireCodec)->compile(
+        $plan,
+        'https://agenthub.test',
+        $updated['attached_system'],
+        $updated['attached_user'],
+        (new CanonicalSchema(CanonicalJson::decodeObject($updated['attached_schema'])))->object(),
+        $fileId,
+    );
+    $payload = json_decode($wire->body, true, flags: JSON_THROW_ON_ERROR);
+    expect($payload['messages'])->toBe([
+        ['content' => $updated['attached_system'], 'role' => 'system'],
+        ['content' => 'Версионированная user-инструкция v2.', 'role' => 'user'],
+    ]);
 });

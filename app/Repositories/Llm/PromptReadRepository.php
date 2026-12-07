@@ -31,6 +31,9 @@ final readonly class PromptReadRepository
             ->whereIn('step', $stepValues)
             ->whereIn('document_type', [$documentType->key(), DocumentTypeScope::Any->value])
             ->where('is_active', true)
+            ->orderBy('step')
+            ->orderBy('priority')
+            ->orderBy('key')
             ->get()
             ->groupBy('key')
             ->map(static fn (Collection $group): ?Prompt => $group
@@ -48,6 +51,7 @@ final readonly class PromptReadRepository
             ->sortBy([
                 fn (Prompt $a, Prompt $b): int => array_search($a->step, $stepValues, true) <=> array_search($b->step, $stepValues, true),
                 fn (Prompt $a, Prompt $b): int => $a->priority <=> $b->priority,
+                fn (Prompt $a, Prompt $b): int => strcmp($a->key, $b->key),
             ])
             ->values();
     }

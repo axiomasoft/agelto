@@ -180,7 +180,7 @@
         },
         {
             "path": "app/Dto/Procurement/Ai/Screening/ScreeningResult.php",
-            "sha256": "fbbb32399a3ad37af9abb8366520dab72fa1f393869aeea164923eda5504f718",
+            "sha256": "abc63f2f9cab2403a20469a672ccd608d384ecd98a64a96aada53767fecd6169",
             "original_sha256": "40798aea297fbf825e8be57e6ea950ff88793c8522d6b1403781c8d3f0ea348e",
             "before_polish_sha256": "40798aea297fbf825e8be57e6ea950ff88793c8522d6b1403781c8d3f0ea348e"
         },
@@ -278,7 +278,7 @@
         },
         {
             "path": "app/Services/Llm/Schema/PromptContextGenerator.php",
-            "sha256": "3c3e5f7742c14c45a8d1ecd1e9e53d0085d2afde348fdb9c9137732633f84985",
+            "sha256": "27ee4ee282bee49027adaefc4aeaf9a621f8f2753f4784c8906e09c53631467b",
             "original_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce",
             "before_polish_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce"
         },
@@ -444,7 +444,7 @@
         },
         {
             "path": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md",
-            "sha256": "ba1964b85fbd78bcb86d191e589fbe2f2af08647859f7e1d23060bcda9e4b13d"
+            "sha256": "c155aa80d0c351156dbe9dafefb78108e7ba8313db4b8c75b79577ae1ea4e26a"
         },
         {
             "path": "resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md",
@@ -452,11 +452,11 @@
         },
         {
             "path": "resources/estimates/ai/prompts/extraction-rows/0-extraction-rows.md",
-            "sha256": "83c27e03a0548c1613427c79f385744e476493f52b871ea090db8fc1fa1e6bc5"
+            "sha256": "a0ad1822fd863a2e37e8b6f17b7e29f07b77d082c9ba239ccf34f40688066a73"
         },
         {
             "path": "resources/ai/prompts/screening-classify/0-screening-classify.md",
-            "sha256": "91a1772ee6c34b49946fc15d2f2861a49d13cbf3780fdbed647bb0fd86a80fe0"
+            "sha256": "22d2ba25fd3d49b899615ce3b33b59ea14c7d657a2b00abc99f1ea2d18e4bb4d"
         },
         {
             "path": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
@@ -511,7 +511,7 @@
         },
         {
             "path": "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php",
-            "sha256": "53b6fbe6f05c0fe3c0d416e8249a76aeae45298d46a61a9e961f5e7388427d9d",
+            "sha256": "52c6b4b8c879701e41393faabf0c3c1a2facebd0a18691e2eaa48a109dc8db0c",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AnalysisRecipeTest.php",
             "original_sha256": "e11353a2d0268cbfc644ea9a14786d2d38220a3f6c7774aa2d0bee27957d0708",
             "before_polish_sha256": "5e6132042eb2134607c9878b4b1d29e65cea76362f187ba0cfc2467e197d1dbe"
@@ -562,7 +562,7 @@
         },
         {
             "path": "tests/Fixtures/Llm/step-json-schemas.json",
-            "sha256": "942a5eec6dc0aed61ca9486cec1fb668c7fc61d20c4fe9c5d40ed7d4ad33f778"
+            "sha256": "6cc973dfc3bbed9f84fcc4e8b6e916d8e749cdb9e5512ea1c11e02bb0948ca8a"
         },
         {
             "path": "tests/Fixtures/ProcessCore/Llm/assets-v1.json",

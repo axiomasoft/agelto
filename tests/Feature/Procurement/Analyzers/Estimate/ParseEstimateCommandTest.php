@@ -17,6 +17,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use Database\Seeders\LlmCatalogSeeder;
+use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -29,6 +30,7 @@ use Tests\Support\ProcessCore\StubPdfTools;
 beforeEach(function (): void {
     Http::preventStrayRequests();
     $this->seed(LlmCatalogSeeder::class);
+    app(PromptSeeder::class)->run();
 });
 
 test('команда estimate:parse в режиме dry-run компилирует wire-запрос для openai без исходящих HTTP-вызовов', function (): void {

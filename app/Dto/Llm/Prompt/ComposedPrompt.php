@@ -6,7 +6,7 @@ namespace App\Dto\Llm\Prompt;
 
 /**
  * Результат композиции системной части шага (`PromptComposer`). `systemPart` —
- * байт-в-байт стабильный между вызовами вход `LlmPrompt::systemPart` (implicit-cache префикс); `rulesHash` — `sha1(systemPart)` (`llm_prompts.rules_hash`, инвалидация
+ * байт-в-байт стабильный между вызовами вход `LlmPrompt::systemPart` (implicit-cache префикс); `rulesHash` — `sha256(systemPart)` (`rules_hash`, инвалидация
  * кэша); `promptVersionSet` — `key => version` участвовавших промтов (`llm_provider_calls.prompt_version_set`,
  * воспроизводимость).
  *

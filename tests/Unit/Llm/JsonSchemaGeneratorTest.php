@@ -98,8 +98,8 @@ test('схема ScreeningResult валидна и содержит обязат
 
     expect($decoded)->toBe($schema)
         ->and($schema['type'])->toBe('object')
-        ->and($schema['properties'])->toHaveKeys(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'classification_note'])
-        ->and(array_keys($schema['properties']))->toBe(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'classification_note'])
+        ->and($schema['properties'])->toHaveKeys(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'classification_note', 'estimate_subtype', 'complexity_tier', 'complexity_signals'])
+        ->and(array_keys($schema['properties']))->toBe(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'classification_note', 'estimate_subtype', 'complexity_tier', 'complexity_signals'])
         ->and($schema['required'])->toBe(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags'])
         ->and($schema['additionalProperties'])->toBeFalse()
         ->and($schema['properties']['document_type'])->toBe([

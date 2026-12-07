@@ -27,24 +27,10 @@ use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Screening\ScreeningContract;
 
-/** Resolve before transactions. Every purpose's schema and prompt is sealed in one immutable manifest. */
+/** Resolve lazily on make() so daemon instances pick up newly activated DB prompts without restart. */
 final readonly class AnalysisRecipeFactory
 {
-    public TaskManifest $tasks;
-
-    public function __construct(?PromptComposer $prompts = null)
-    {
-        $prompts ??= app(PromptComposer::class);
-        $screening = (new ScreeningContract)->task($this->prompt($prompts, CorePromptStep::ScreeningClassify, ScreeningResult::class));
-        $discovery = new StructuredTask(PageDiscoveryOutput::class, $this->prompt($prompts, EstimatePromptStep::ExtractionDiscovery, PageDiscoveryOutput::class), TaskPurpose::Discovery,
-            new DiscoverySemanticValidator(new PageRange(0, 1)));
-        $rows = new StructuredTask(PageExtractionOutput::class, $this->prompt($prompts, EstimatePromptStep::ExtractionRows, PageExtractionOutput::class), TaskPurpose::Rows,
-            new ExtractionSemanticValidator(new PageRange(0, 1), 1, ['page:0' => 0]));
-        $this->tasks = new TaskManifest(array_map(static fn (StructuredTask $task): TaskSnapshot => new TaskSnapshot($task->purpose, $task->prompt, $task->schema), [$screening, $discovery, $rows]));
-        foreach ($this->tasks->tasks as $task) {
-            (new ProviderSchemaCompiler)->compile($task->schema);
-        }
-    }
+    public function __construct(private ?PromptComposer $prompts = null) {}
 
     /** @param class-string $schemaClass */
     private function prompt(PromptComposer $prompts, PromptStep $step, string $schemaClass): PromptSnapshot
@@ -58,10 +44,26 @@ final readonly class AnalysisRecipeFactory
         return new PromptSnapshot($composed->systemPart, $version);
     }
 
+    private function manifest(): TaskManifest
+    {
+        $prompts = $this->prompts ?? app(PromptComposer::class);
+        $screening = (new ScreeningContract)->task($this->prompt($prompts, CorePromptStep::ScreeningClassify, ScreeningResult::class));
+        $discovery = new StructuredTask(PageDiscoveryOutput::class, $this->prompt($prompts, EstimatePromptStep::ExtractionDiscovery, PageDiscoveryOutput::class), TaskPurpose::Discovery,
+            new DiscoverySemanticValidator(new PageRange(0, 1)));
+        $rows = new StructuredTask(PageExtractionOutput::class, $this->prompt($prompts, EstimatePromptStep::ExtractionRows, PageExtractionOutput::class), TaskPurpose::Rows,
+            new ExtractionSemanticValidator(new PageRange(0, 1), 1, ['page:0' => 0]));
+        $manifest = new TaskManifest(array_map(static fn (StructuredTask $task): TaskSnapshot => new TaskSnapshot($task->purpose, $task->prompt, $task->schema), [$screening, $discovery, $rows]));
+        foreach ($manifest->tasks as $task) {
+            (new ProviderSchemaCompiler)->compile($task->schema);
+        }
+
+        return $manifest;
+    }
+
     public function make(ContentHash $preparation, PinnedLlmContext $context, CoverageStrategy $coverage,
         string $currency = 'RUB', string $locale = 'ru-RU', ?ScreeningPolicySnapshot $screening = null): AnalysisRecipe
     {
-        return new AnalysisRecipe($preparation, 'estimate-pages/1', $this->tasks, $context, $coverage, $currency, $locale,
+        return new AnalysisRecipe($preparation, 'estimate-pages/1', $this->manifest(), $context, $coverage, $currency, $locale,
             $screening ?? new ScreeningPolicySnapshot, ExtractionSemanticValidator::configuredArithmetic());
     }
 }

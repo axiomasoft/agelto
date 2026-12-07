@@ -266,7 +266,12 @@ test('разбор вложения восстанавливает потеря�
         expect($body->target->account_id)->toBe(AgentHubFixtures::ACCOUNT)
             ->and($body->target->reasoning_effort)->toBe('low')->and($body->target->failover_policy)->toBe('none')
             ->and($body->attachments[0]->file_id)->toBe(AgentHubFixtures::FILE)
-            ->and($body->allow_paid_fallback)->toBeFalse();
+            ->and($body->allow_paid_fallback)->toBeFalse()
+            ->and($body->messages[0]->role)->toBe('system')
+            ->and($body->messages[0]->content)->toBe($run->recipe->llm->options['attached_system'])
+            ->and($body->messages[1]->role)->toBe('user')
+            ->and($body->messages[1]->content)->toBe($run->recipe->llm->options['attached_user'])
+            ->and($body->messages[1]->content)->toContain('/workspace');
         $period = DB::table('llm_budget_periods')->where('account_id', 'agenthub-fixture');
         if ($metered) {
             expect($body->max_cost_usd)->toBe('1.250000')

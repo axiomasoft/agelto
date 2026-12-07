@@ -130,7 +130,7 @@ test('композиция каждого пошагового шага несё
     $multiEstimateRules = [
         [CorePromptStep::ScreeningClassify, 'Несколько смет подряд в одном файле'],
         [EstimatePromptStep::ExtractionPassport, 'паспорт ровно ОДНОЙ сметы'],
-        [EstimatePromptStep::ExtractionRows, 'у каждой сметы документа отсчёт начинается с 1'],
+        [EstimatePromptStep::ExtractionRows, 'сохраняй **точный переданный `row_index`**'],
         [EstimatePromptStep::ExtractionTotals, 'подвал ЗАПРОШЕННОЙ сметы'],
         [EstimatePromptStep::ExtractionDiscovery, 'два маркера'],
     ];
@@ -145,8 +145,9 @@ test('якорная фраза extraction:rows дословно совпада�
 
     $prompt = (string) file_get_contents(resource_path('estimates/ai/prompts/extraction-rows/0-extraction-rows.md'));
 
-    expect($anchor)->toBe('у каждой сметы документа отсчёт начинается с 1')
-        ->and($prompt)->toContain($anchor);
+    expect($anchor)->toBe('сохраняй **точный переданный `row_index`**')
+        ->and($prompt)->toContain($anchor)
+        ->and($prompt)->not->toContain('у каждой сметы документа отсчёт начинается с 1');
 });
 
 test('И1/И4 — правило полноты шага строк живёт дословным императивом', function (): void {
@@ -205,7 +206,15 @@ test('все 11 промптов 2026 года содержат обязател
     expect($classify)->toContain('QuantityTakeoff-3_01')
         ->toContain("estimate_subtype = 'vor'")
         ->toContain('complexity_tier')
-        ->toContain('complexity_signals');
+        ->toContain('low | medium | high')
+        ->toContain('triage` запрещено')
+        ->toContain('complexity_signals')
+        ->toContain('has_two_level_pricing')
+        ->toContain('has_multi_row_headers')
+        ->toContain('has_multiple_estimates')
+        ->toContain('ocr_degraded')
+        ->toContain('requires_raw_pdf_vision')
+        ->toContain('estimated_positions_bucket');
 
     $mapper = $composer->compose(EstimatePromptStep::ExtractionColumnMapper)->systemPart;
     expect($mapper)->toContain('bim_421_12col')

@@ -56,11 +56,16 @@ final readonly class PromptCanonSynchronizer
                 continue;
             }
 
+            // Операторская (не-protected) запись с теми же (document_type, key, version) осознанно
+            // сохраняется при sync() (PromptStoreRepository::storeOrUpdate), поэтому не считается дрейфом.
+            if (! $existing->is_protected) {
+                continue;
+            }
+
             $mismatched = $existing->step !== $record['step']
                 || $existing->content !== $record['content']
                 || $existing->priority !== $record['priority']
-                || $existing->is_active !== $record['is_active']
-                || ! $existing->is_protected;
+                || $existing->is_active !== $record['is_active'];
 
             if ($mismatched) {
                 $drift[] = "изменён: {$record['document_type']}/{$record['key']} v{$record['version']} (файл ≠ БД)";

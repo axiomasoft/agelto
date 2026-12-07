@@ -7,6 +7,8 @@ namespace App\Dto\Procurement\Ai\Screening;
 use App\Attributes\Ai\Description;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Enums\Procurement\Ai\EstimateSubtype;
+use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Services\Llm\Contracts\StructurallyValidatable;
 use Illuminate\Contracts\Support\Arrayable;
 use Spatie\LaravelData\Data;
@@ -35,6 +37,12 @@ final class ScreeningResult extends Data implements StructurallyValidatable
         public array $tags,
         #[Description('необязательное пояснение классификации по видимому содержанию; не является backend-решением.')]
         public ?string $classification_note = null,
+        #[Description('подтип сметы для document_type=estimate: lsr_bim/lsr_rim/lsr_resource/ks2/ks3/vor/market_analysis/os_ssrss/commercial/other; для не-смет — null.')]
+        public ?EstimateSubtype $estimate_subtype = null,
+        #[Description('уровень сложности документа: строго low, medium или high.')]
+        public ?ScreeningComplexityTier $complexity_tier = null,
+        #[Description('6 сигналов сложности документа (has_two_level_pricing, has_multi_row_headers, has_multiple_estimates, ocr_degraded, requires_raw_pdf_vision, estimated_positions_bucket).')]
+        public ?ScreeningComplexitySignals $complexity_signals = null,
     ) {}
 
     /**
@@ -72,6 +80,9 @@ final class ScreeningResult extends Data implements StructurallyValidatable
             'tags' => ['present', 'array', 'max:12'],
             'tags.*' => ['required', 'string', 'min:1', 'max:64'],
             'classification_note' => ['nullable', 'string', 'min:1', 'max:500'],
+            'estimate_subtype' => ['nullable'],
+            'complexity_tier' => ['nullable'],
+            'complexity_signals' => ['nullable'],
         ];
     }
 
@@ -87,6 +98,10 @@ final class ScreeningResult extends Data implements StructurallyValidatable
 
         if ($this->document_type !== AiDocumentType::Unknown && $this->document_type !== AiDocumentType::Estimate && $this->estimate_cardinality !== EstimateCardinality::None) {
             return 'Known non-estimate screening types must have estimate_cardinality=none.';
+        }
+
+        if ($this->document_type !== AiDocumentType::Estimate && $this->estimate_subtype !== null) {
+            return 'Screening estimate_subtype is only allowed when document_type=estimate.';
         }
 
         return null;

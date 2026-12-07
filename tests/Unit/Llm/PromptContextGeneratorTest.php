@@ -109,13 +109,13 @@ test('вывод детерминирован между запусками (б�
         ->toBe($generator->generateForStep(EstimatePromptStep::ExtractionRows));
 });
 
-test('rulesHash — стабильный sha1 системной части, чувствительный к содержимому', function (): void {
+test('rulesHash — стабильный sha256 системной части, чувствительный к содержимому', function (): void {
     $generator = app(PromptContextGenerator::class);
 
     $hash = $generator->rulesHash('система: правило A');
 
-    expect($hash)->toBe(sha1('система: правило A'))
-        ->and(mb_strlen($hash))->toBe(40)
+    expect($hash)->toBe(hash('sha256', 'система: правило A'))
+        ->and(mb_strlen($hash))->toBe(64)
         ->and($generator->rulesHash('система: правило A'))->toBe($hash)
         ->and($generator->rulesHash('система: правило B'))->not->toBe($hash);
 });

@@ -29,7 +29,9 @@ final class ScreeningSemanticValidator implements SemanticValidator
             $errors[] = 'screening_note_out_of_bounds';
         }
         if (($error = $data->structuralError()) !== null) {
-            $errors[] = 'screening_cardinality_conflict';
+            $errors[] = str_contains($error, 'estimate_subtype')
+                ? 'screening_subtype_conflict'
+                : 'screening_cardinality_conflict';
         }
 
         return array_values(array_unique($errors));

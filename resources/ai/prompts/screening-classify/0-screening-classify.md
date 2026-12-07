@@ -30,7 +30,14 @@ is_active: true
 - Не-сметы: АОСР (акт освидетельствования скрытых работ), чертежи/схемы (даже с текстовым слоем), кабельные журналы, обоснование НМЦК по коммерческим предложениям без сметных позиций, пояснительные записки.
 - Несколько смет подряд в одном файле (или по смете на лист книги) — один документ типа `estimate` с `estimate_cardinality = 'multiple'`.
 
-Обязательные поля `estimate_cardinality`, `complexity_tier` и `complexity_signals`:
+Обязательные поля `estimate_cardinality`, `estimate_subtype`, `complexity_tier` и `complexity_signals`:
 
-- Для `estimate` значение `estimate_cardinality` строго `single | multiple | unknown` (`none` запрещён); для не-смет (`tech_spec`, `contract_draft`, `protocol`, `unknown` с читаемым несметным текстом) — `none` (и `unknown` только при нечитаемом/недостаточном срезе).
-- Заполни `complexity_tier` (`triage | low | medium | high`) и все 6 флагов `complexity_signals` (включая `requires_raw_pdf_vision` для сканов без надёжного текстового слоя).
+- Для `estimate` значение `estimate_cardinality` строго `single | multiple | unknown` (`none` запрещён), а `estimate_subtype` — один из `lsr_bim | lsr_rim | lsr_resource | ks2 | ks3 | vor | market_analysis | os_ssrss | commercial | other`. Для не-смет (`tech_spec`, `contract_draft`, `protocol`, `unknown` с читаемым несметным текстом) — `estimate_cardinality = 'none'` (и `unknown` только при нечитаемом/недостаточном срезе) и `estimate_subtype = null`.
+- Заполни `complexity_tier` строго одним из трёх значений: `low | medium | high` (значение `triage` запрещено — это имя самого этапа, а не уровень сложности).
+- Заполни все 6 полей объекта `complexity_signals`:
+  - `has_two_level_pricing` (`bool`) — наличие двухуровневых цен (базисный и текущий уровень);
+  - `has_multi_row_headers` (`bool`) — многострочная шапка таблицы;
+  - `has_multiple_estimates` (`bool`) — несколько логических смет в одном файле или на разных листах;
+  - `ocr_degraded` (`bool`) — признаки деградировавшего OCR или нечитаемого скана;
+  - `requires_raw_pdf_vision` (`bool`) — требуется визуальное чтение сырого PDF (скан без надёжного текстового слоя);
+  - `estimated_positions_bucket` (`small | medium | large | huge`) — оценка масштаба числа позиций.

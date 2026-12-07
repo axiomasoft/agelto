@@ -106,6 +106,8 @@ test('сидер сохраняет операторскую (не-protected) з
         ->and($customSameTriple->is_active)->toBeTrue()
         ->and($customSameTriple->content)->toBe('кастомный операторский column_mapper v1');
 
+    $this->artisan('ai:prompts:sync', ['--check' => true])->assertExitCode(0);
+
     $expectedVersions = [
         'global' => 3,
         'screening:global' => 4,

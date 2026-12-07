@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
@@ -64,8 +65,6 @@ final class AttachedEstimateContract
 {
     public const string COVERAGE_NOTE = 'Полнота покрытия не подтверждена независимым манифестом';
 
-    public const string ATTACHED_USER_INSTRUCTION = 'Разбери прикреплённую смету и верни структурированный JSON с указанием исходной координаты (лист/ячейка, страница или XML-путь) для каждой строки и итога.';
-
     /** @var list<string> */
     private const array ISO_4217_CURRENCIES = [
         'AED', 'AFN', 'ALL', 'AMD', 'ANG', 'AOA', 'ARS', 'AUD', 'AWG', 'AZN',
@@ -99,10 +98,13 @@ final class AttachedEstimateContract
     }
 
     /** @return array{attached_schema:string,attached_system:string,attached_user:string,rules_hash:string} */
-    public static function snapshot(?PromptComposer $prompts = null): array
-    {
+    public static function snapshot(
+        ?PromptComposer $prompts = null,
+        ?PromptReadRepository $promptRead = null,
+    ): array {
         $schema = self::schema();
         $prompts ??= app(PromptComposer::class);
+        $promptRead ??= app(PromptReadRepository::class);
         $composed = $prompts->compose(EstimatePromptStep::ExtractionAttachedFull);
         if ($composed->systemPart === '') {
             throw new \LogicException('Missing canonical analysis prompt for step extraction:attached_full.');
@@ -111,9 +113,28 @@ final class AttachedEstimateContract
         return [
             'attached_schema' => $schema->json,
             'attached_system' => $composed->systemPart,
-            'attached_user' => self::ATTACHED_USER_INSTRUCTION,
-            'rules_hash' => hash('sha256', $composed->systemPart),
+            'attached_user' => self::resolveAttachedUserInstruction($promptRead),
+            'rules_hash' => $composed->rulesHash,
         ];
+    }
+
+    private static function resolveAttachedUserInstruction(PromptReadRepository $promptRead): string
+    {
+        $stepPrompt = $promptRead->activeForSteps(
+            [EstimatePromptStep::ExtractionAttachedFull],
+            EstimatePromptStep::ExtractionAttachedFull->documentTypeScope(),
+        )->firstWhere('step', EstimatePromptStep::ExtractionAttachedFull->value);
+
+        if ($stepPrompt === null || trim($stepPrompt->content) === '') {
+            throw new \LogicException('Missing canonical user instruction prompt for step extraction:attached_full.');
+        }
+
+        if (preg_match('/^##\s+Инструкция\s+для\s+user-сообщения\b[^\n]*\R+(.+?)(?=\R+##\s+|\z)/msu', $stepPrompt->content, $matches) === 1
+            && trim($matches[1]) !== '') {
+            return trim($matches[1]);
+        }
+
+        return trim($stepPrompt->content);
     }
 
     /** @return AttachedResult */

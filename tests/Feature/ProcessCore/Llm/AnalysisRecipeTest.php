@@ -151,6 +151,11 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
     Http::assertNothingSent();
 });
 
+use App\Dto\Llm\Requests\StructuredTask;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
+use App\Models\Llm\Prompt;
+use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
+
 test('AnalysisRecipeFactory собирает промпты строго через PromptComposer и не зависит от удалённых contracts/*.txt', function (): void {
     AiFixtures::ensurePromptsSeeded();
     $legacy = AiFixtures::recipe();
@@ -163,6 +168,67 @@ test('AnalysisRecipeFactory собирает промпты строго чер�
     expect($recipeA->hash)->toEqual($recipeB->hash)
         ->and($recipeA->tasks->task(TaskPurpose::Screening)->prompt->content)->toContain('QuantityTakeoff-3_01')
         ->and($recipeA->tasks->task(TaskPurpose::Discovery)->prompt->content)->toContain('PageDiscoveryOutput')
-        ->and($recipeA->tasks->task(TaskPurpose::Rows)->prompt->content)->toContain('у каждой сметы документа отсчёт начинается с 1')
+        ->and($recipeA->tasks->task(TaskPurpose::Rows)->prompt->content)->toContain('сохраняй **точный переданный `row_index`**')
+        ->and($recipeA->tasks->task(TaskPurpose::Rows)->prompt->content)->not->toContain('у каждой сметы документа отсчёт начинается с 1')
         ->and(glob(resource_path('ai/prompts/contracts/*.txt')) ?: [])->toBe([]);
+});
+
+test('AnalysisRecipeFactory резолвит промпты лениво при make() и подхватывает новую активированную версию без пересоздания', function (): void {
+    expect(Prompt::query()->count())->toBe(0);
+    $factory = new AnalysisRecipeFactory;
+
+    AiFixtures::ensurePromptsSeeded();
+    $context = new PinnedLlmContext('fixture-provider', 'fixture-account', 'fixture-api/1', 'fixture-model', 'route/1', ['max_output_tokens' => 4096], ['enabled' => false]);
+    $preparation = ContentHash::of('lazy-recipe-test');
+    $coverage = new CoverageStrategy(4, 1);
+
+    $first = $factory->make($preparation, $context, $coverage);
+    $currentRows = Prompt::query()->where('key', 'extraction:rows')->where('is_active', true)->sole();
+
+    Prompt::factory()->create([
+        'document_type' => $currentRows->document_type,
+        'key' => $currentRows->key,
+        'step' => $currentRows->step,
+        'content' => 'Активированная версия extraction:rows с дополнительным правилом.',
+        'version' => $currentRows->version + 1,
+        'priority' => $currentRows->priority,
+        'is_active' => true,
+        'is_protected' => false,
+    ]);
+
+    $second = $factory->make($preparation, $context, $coverage);
+
+    expect($second->hash)->not->toEqual($first->hash)
+        ->and($second->tasks->task(TaskPurpose::Rows)->prompt->version)->toBe($currentRows->version + 1)
+        ->and($second->tasks->task(TaskPurpose::Rows)->prompt->content)->toContain('Активированная версия extraction:rows с дополнительным правилом.');
+});
+
+test('собранный промпт extraction:rows и ExtractionSemanticValidator согласованы на многостраничной фикстуре', function (): void {
+    AiFixtures::ensurePromptsSeeded();
+    $legacy = AiFixtures::recipe();
+    $recipe = app(AnalysisRecipeFactory::class)->make($legacy->preparationHash, $legacy->llm, $legacy->coverage);
+    $rowsPrompt = $recipe->tasks->task(TaskPurpose::Rows)->prompt;
+
+    expect($rowsPrompt->content)->toContain('page:1:line:0')
+        ->and($rowsPrompt->content)->toContain('100000');
+
+    $anchors = ['page:0' => 0, 'page:1' => 1, 'page:0:line:0' => 0, 'page:1:line:0' => 1];
+    $task = new StructuredTask(PageExtractionOutput::class, $rowsPrompt, TaskPurpose::Rows,
+        new ExtractionSemanticValidator(new PageRange(0, 2), 1, $anchors));
+    $validator = app(StructuredTaskValidator::class);
+
+    $payload = json_decode(AiFixtures::raw(), true, flags: JSON_THROW_ON_ERROR);
+    $payload['rows'] = [
+        [...$payload['rows'][0], 'source_anchor' => 'page:0:line:0', 'page_index' => 0, 'row' => [...$payload['rows'][0]['row'], 'row_index' => 0]],
+        [...$payload['rows'][0], 'source_anchor' => 'page:1:line:0', 'page_index' => 1, 'row' => [...$payload['rows'][0]['row'], 'row_index' => 100000]],
+    ];
+    $payload['totals'] = [];
+    $payload['covered_pages'] = [0, 1];
+
+    expect($validator->validate($task, CanonicalJson::encode($payload), 'STOP')->disposition)->toBe(StructuredDisposition::Accepted);
+
+    $payload['rows'][1]['row']['row_index'] = 1;
+    $rejected = $validator->validate($task, CanonicalJson::encode($payload), 'STOP');
+    expect($rejected->disposition)->toBe(StructuredDisposition::InvalidSemantics)
+        ->and($rejected->errors)->toContain('row_out_of_range');
 });

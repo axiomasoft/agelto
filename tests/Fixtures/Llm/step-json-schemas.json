@@ -965,6 +965,52 @@
         "additionalProperties": false
     },
     "ScreeningResult": {
+        "$defs": {
+            "App_Dto_Procurement_Ai_Screening_ScreeningComplexitySignals": {
+                "type": "object",
+                "properties": {
+                    "has_two_level_pricing": {
+                        "description": "наличие двухуровневых цен (базисный и текущий уровень).",
+                        "type": "boolean"
+                    },
+                    "has_multi_row_headers": {
+                        "description": "многострочная шапка таблицы сметы.",
+                        "type": "boolean"
+                    },
+                    "has_multiple_estimates": {
+                        "description": "несколько логических смет в одном файле или на разных листах.",
+                        "type": "boolean"
+                    },
+                    "ocr_degraded": {
+                        "description": "признаки деградировавшего OCR или нечитаемого скана.",
+                        "type": "boolean"
+                    },
+                    "requires_raw_pdf_vision": {
+                        "description": "требуется прямое чтение сырого PDF (vision) из-за отсутствия надёжного текстового слоя.",
+                        "type": "boolean"
+                    },
+                    "estimated_positions_bucket": {
+                        "description": "оценка масштаба числа позиций: small/medium/large/huge.",
+                        "type": "string",
+                        "enum": [
+                            "small",
+                            "medium",
+                            "large",
+                            "huge"
+                        ]
+                    }
+                },
+                "required": [
+                    "has_two_level_pricing",
+                    "has_multi_row_headers",
+                    "has_multiple_estimates",
+                    "ocr_degraded",
+                    "requires_raw_pdf_vision",
+                    "estimated_positions_bucket"
+                ],
+                "additionalProperties": false
+            }
+        },
         "type": "object",
         "properties": {
             "document_type": {
@@ -1008,6 +1054,56 @@
                 "type": [
                     "string",
                     "null"
+                ]
+            },
+            "estimate_subtype": {
+                "description": "подтип сметы для document_type=estimate: lsr_bim/lsr_rim/lsr_resource/ks2/ks3/vor/market_analysis/os_ssrss/commercial/other; для не-смет — null.",
+                "anyOf": [
+                    {
+                        "type": "string",
+                        "enum": [
+                            "lsr_bim",
+                            "lsr_rim",
+                            "lsr_resource",
+                            "ks2",
+                            "ks3",
+                            "vor",
+                            "market_analysis",
+                            "os_ssrss",
+                            "commercial",
+                            "other"
+                        ]
+                    },
+                    {
+                        "type": "null"
+                    }
+                ]
+            },
+            "complexity_tier": {
+                "description": "уровень сложности документа: строго low, medium или high.",
+                "anyOf": [
+                    {
+                        "type": "string",
+                        "enum": [
+                            "low",
+                            "medium",
+                            "high"
+                        ]
+                    },
+                    {
+                        "type": "null"
+                    }
+                ]
+            },
+            "complexity_signals": {
+                "description": "6 сигналов сложности документа (has_two_level_pricing, has_multi_row_headers, has_multiple_estimates, ocr_degraded, requires_raw_pdf_vision, estimated_positions_bucket).",
+                "anyOf": [
+                    {
+                        "$ref": "#/$defs/App_Dto_Procurement_Ai_Screening_ScreeningComplexitySignals"
+                    },
+                    {
+                        "type": "null"
+                    }
                 ]
             }
         },

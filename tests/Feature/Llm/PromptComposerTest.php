@@ -97,7 +97,7 @@ test('compose() без правил и без схем возвращает пу
     $composed = promptComposer()->compose(EstimatePromptStep::ExtractionTotals);
 
     expect($composed->systemPart)->toBe('')
-        ->and($composed->rulesHash)->toBe(sha1(''))
+        ->and($composed->rulesHash)->toBe(hash('sha256', ''))
         ->and($composed->promptVersionSet)->toBe([]);
 });
 
@@ -142,4 +142,23 @@ test('PromptReadRepository отдает приоритет точному docume
         ->and($forAny->first()->content)->toBe('wildcard any v10')
         ->and(promptComposer()->compose(EstimatePromptStep::ExtractionGlobal)->systemPart)->toBe('exact estimate v1')
         ->and(promptComposer()->compose(CorePromptStep::ScreeningClassify)->systemPart)->toBe('wildcard any v10');
+});
+
+test('правила с одинаковым step и priority детерминированно сортируются по key независимо от порядка вставки', function (): void {
+    Prompt::factory()->create(['key' => 'alpha', 'step' => CorePromptStep::Global->value, 'content' => 'правило alpha', 'priority' => 0, 'version' => 1]);
+    Prompt::factory()->create(['key' => 'beta', 'step' => CorePromptStep::Global->value, 'content' => 'правило beta', 'priority' => 0, 'version' => 1]);
+
+    $firstOrder = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
+
+    Prompt::query()->delete();
+
+    Prompt::factory()->create(['key' => 'beta', 'step' => CorePromptStep::Global->value, 'content' => 'правило beta', 'priority' => 0, 'version' => 1]);
+    Prompt::factory()->create(['key' => 'alpha', 'step' => CorePromptStep::Global->value, 'content' => 'правило alpha', 'priority' => 0, 'version' => 1]);
+
+    $secondOrder = promptComposer()->compose(EstimatePromptStep::ExtractionGlobal);
+
+    expect($firstOrder->systemPart)->toBe("правило alpha\n\n---\n\nправило beta")
+        ->and($secondOrder->systemPart)->toBe($firstOrder->systemPart)
+        ->and($secondOrder->rulesHash)->toBe($firstOrder->rulesHash)
+        ->and(mb_strlen($secondOrder->rulesHash))->toBe(64);
 });

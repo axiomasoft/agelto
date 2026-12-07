@@ -73,11 +73,11 @@ final readonly class PromptContextGenerator
     }
 
     /**
-     * sha1 системной части промта — фиксирует версию контракта (`llm_prompts.rules_hash`).
+     * sha256 системной части промта — фиксирует версию контракта и словарей (`rules_hash`).
      */
     public function rulesHash(string $systemPart): string
     {
-        return sha1($systemPart);
+        return hash('sha256', $systemPart);
     }
 
     /**
