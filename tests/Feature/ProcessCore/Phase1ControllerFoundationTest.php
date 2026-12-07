@@ -204,6 +204,7 @@ test('process:health-report --json включает sli.llm_health с актуа
     $providerId = DB::table('llm_providers')->insertGetId([
         'code' => strtolower('p1-'.Str::random(6)),
         'driver' => 'agenthub',
+        'transport_kind' => 'agenthub_gateway',
         'is_active' => true,
         'created_at' => now(),
         'updated_at' => now(),

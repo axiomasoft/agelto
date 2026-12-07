@@ -73,7 +73,7 @@ return new class extends Migration
                 ADD COLUMN total_price_curr numeric NULL,
                 ADD COLUMN index_value numeric NULL,
                 ADD CONSTRAINT prc_estimate_items_provenance_pair CHECK ((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)),
-                ADD CONSTRAINT prc_estimate_items_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2))");
+                ADD CONSTRAINT prc_estimate_items_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version >= 1)");
 
         DB::statement(sprintf(
             'create index %1$s_quality_index on %1$s (estimate_id) where quality is not null',

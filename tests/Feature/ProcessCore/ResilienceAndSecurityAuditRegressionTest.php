@@ -158,10 +158,6 @@ test('Horizon и Pulse требуют AuthenticateSession и маскируют 
 });
 
 test('tool_supervisor.py блокирует чтение /proc/<ppid>/environ когда Landlock активен в ядре', function (): void {
-    if (PHP_OS_FAMILY !== 'Linux') {
-        $this->markTestSkipped('Linux only.');
-    }
-
     $dir = storage_path('app/testing/supervisor-audit-'.bin2hex(random_bytes(6)));
     mkdir($dir, 0700, true);
     $probe = $dir.'/probe.py';

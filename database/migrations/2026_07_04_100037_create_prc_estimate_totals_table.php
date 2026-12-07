@@ -52,7 +52,7 @@ return new class extends Migration
                 ADD COLUMN amount numeric NULL,
                 ADD COLUMN rate numeric NULL,
                 ADD CONSTRAINT prc_estimate_totals_provenance_pair CHECK ((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)),
-                ADD CONSTRAINT prc_estimate_totals_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2))");
+                ADD CONSTRAINT prc_estimate_totals_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version >= 1)");
     }
 
     public function down(): void

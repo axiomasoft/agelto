@@ -129,7 +129,7 @@ return new class extends Migration
                 ADD CONSTRAINT prc_estimates_analysis_owner_check CHECK ((analysis_id IS NULL) <> (analysis_run_id IS NULL)),
                 ADD CONSTRAINT prc_estimates_analysis_run_ordinal_unique UNIQUE (analysis_run_id, ordinal),
                 ADD CONSTRAINT prc_estimates_provenance_pair CHECK ((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)),
-                ADD CONSTRAINT prc_estimates_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version IN (1, 2))");
+                ADD CONSTRAINT prc_estimates_provenance_schema CHECK (analysis_provenance_schema_version IS NULL OR analysis_provenance_schema_version >= 1)");
     }
 
     public function down(): void

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Models\Llm\Provider;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
 use Illuminate\Support\Facades\DB;
@@ -52,6 +53,13 @@ test('prc_documents поддерживает иерархию архивов, д
         'deduplicated_by_document_id' => $child->id,
         'deduplication_reason' => null,
     ])))->toBe('23514');
+
+    // Удаление целевого документа должно атомарно обнулять оба поля дедупликации без 23514.
+    $child->delete();
+    $duplicate->refresh();
+
+    expect($duplicate->deduplicated_by_document_id)->toBeNull()
+        ->and($duplicate->deduplication_reason)->toBeNull();
 });
 
 test('llm каталог (providers, models, accounts, quota_snapshots, targets, policies, async) создаётся без PG ENUM и держит инварианты', function (): void {
@@ -64,9 +72,21 @@ test('llm каталог (providers, models, accounts, quota_snapshots, targets,
     ]);
 
     expect(LedgerFixtures::sqlState(fn () => DB::table('llm_providers')->insert([
+        'code' => 'missing-transport',
+        'driver' => 'openai',
+    ])))->toBe('23502');
+
+    expect(LedgerFixtures::sqlState(fn () => DB::table('llm_providers')->insert([
         'code' => 'INVALID CODE!',
         'driver' => 'openai',
+        'transport_kind' => 'direct_api',
     ])))->toBe('23514');
+
+    $agentHubProvider = Provider::factory()->create([
+        'code' => 'agenthub-gateway-test',
+        'driver' => 'agenthub',
+    ]);
+    expect($agentHubProvider->fresh()->transport_kind)->toBe('agenthub_gateway');
 
     $modelId = DB::table('llm_models')->insertGetId([
         'model_key' => 'gpt-6.1-terra',
@@ -126,8 +146,14 @@ test('llm каталог (providers, models, accounts, quota_snapshots, targets,
     ))->keyBy('column_name');
 
     expect($columns['operation_kind']->udt_name)->toBe('text')
+        ->and($columns['remote_job_id']->udt_name)->toBe('text')
         ->and($columns['webhook_received_at']->udt_name)->toBe('timestamptz')
         ->and($columns['last_webhook_event_id']->udt_name)->toBe('uuid');
+
+    $resultJobColumn = DB::selectOne(
+        "SELECT udt_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'prc_analysis_document_results' AND column_name = 'remote_job_id'",
+    );
+    expect($resultJobColumn?->udt_name)->toBe('text');
 
     $indexes = collect(DB::select(
         "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename IN ('llm_async_operations', 'prc_document_representations', 'prc_analysis_runs')",
@@ -208,4 +234,153 @@ test('llm_parsing_dictionaries и entries поддерживают уникал�
     DB::table('llm_parsing_dictionaries')->where('id', $dictId)->delete();
 
     expect(DB::table('llm_parsing_dictionary_entries')->where('dictionary_id', $dictId)->count())->toBe(0);
+});
+
+test('llm_async_operations принимает и UUID AgentHub, и непрозрачные провайдерские ID вроде batch_abc123', function (): void {
+    $providerId = DB::table('llm_providers')->insertGetId([
+        'code' => 'async-roundtrip-provider',
+        'driver' => 'openai',
+        'transport_kind' => 'direct_api',
+    ]);
+    $accountId = 'async-roundtrip-account';
+    $periodId = (string) Str::uuid7();
+    $logicalId = (string) Str::uuid7();
+    $callUuidId = (string) Str::uuid7();
+    $callBatchId = (string) Str::uuid7();
+    $resUuidId = (string) Str::uuid7();
+    $resBatchId = (string) Str::uuid7();
+
+    DB::table('llm_budget_accounts')->insert([
+        'account_id' => $accountId,
+        'currency' => 'USD',
+        'hard_exposure_cap' => 100.0,
+        'unknown_count_threshold' => 10,
+        'policy_actor' => 'test',
+        'policy_reason' => 'test',
+    ]);
+    DB::table('llm_budget_periods')->insert([
+        'id' => $periodId,
+        'account_id' => $accountId,
+        'currency' => 'USD',
+        'period_start' => now()->startOfMonth(),
+        'period_end' => now()->endOfMonth(),
+        'cap' => 1000.0,
+        'spent' => 0,
+        'reserved' => 0,
+    ]);
+    DB::table('llm_provider_requests')->insert([
+        'logical_request_id' => $logicalId,
+        'logical_key' => DB::raw("decode(repeat('aa', 32), 'hex')"),
+        'recipe_hash' => DB::raw("decode(repeat('bb', 32), 'hex')"),
+        'input_hash' => DB::raw("decode(repeat('cc', 32), 'hex')"),
+        'purpose' => 'generate',
+        'semantic_reask_ordinal' => 0,
+        'replay_intent_id' => (string) Str::uuid7(),
+        'state' => 'sending',
+        'request_epoch' => 1,
+        'consumer_correlation_id' => 'corr-async',
+        'context_json' => '{}',
+        'context_schema_version' => 1,
+        'max_physical_attempts' => 3,
+    ]);
+
+    DB::transaction(function () use ($providerId, $accountId, $periodId, $logicalId, $callUuidId, $callBatchId, $resUuidId, $resBatchId): void {
+        DB::table('llm_provider_calls')->insert([
+            [
+                'physical_call_id' => $callUuidId,
+                'logical_request_id' => $logicalId,
+                'ordinal' => 1,
+                'provider_id' => $providerId,
+                'account_id' => $accountId,
+                'api_surface' => 'agenthub',
+                'model' => 'gemini-2.5-pro',
+                'request_epoch' => 1,
+                'owner_attempt_id' => (string) Str::uuid7(),
+                'owner_work_generation' => 1,
+                'send_authorization_token' => (string) Str::uuid7(),
+                'send_claimed_at' => now(),
+                'usage_status' => 'unknown',
+                'cost_estimate' => 1.0,
+                'receipt_id' => (string) Str::uuid7(),
+                'receipt_state' => 'pending',
+                'receipt_upload_key' => 'r-uuid-'.Str::uuid7(),
+                'receipt_disk' => 'local',
+                'reservation_id' => $resUuidId,
+                'wire_fingerprint' => DB::raw("decode(repeat('11', 32), 'hex')"),
+            ],
+            [
+                'physical_call_id' => $callBatchId,
+                'logical_request_id' => $logicalId,
+                'ordinal' => 2,
+                'provider_id' => $providerId,
+                'account_id' => $accountId,
+                'api_surface' => 'openai_batch',
+                'model' => 'gpt-6.1-terra',
+                'request_epoch' => 1,
+                'owner_attempt_id' => (string) Str::uuid7(),
+                'owner_work_generation' => 1,
+                'send_authorization_token' => (string) Str::uuid7(),
+                'send_claimed_at' => now(),
+                'usage_status' => 'unknown',
+                'cost_estimate' => 1.0,
+                'receipt_id' => (string) Str::uuid7(),
+                'receipt_state' => 'pending',
+                'receipt_upload_key' => 'r-batch-'.Str::uuid7(),
+                'receipt_disk' => 'local',
+                'reservation_id' => $resBatchId,
+                'wire_fingerprint' => DB::raw("decode(repeat('22', 32), 'hex')"),
+            ],
+        ]);
+        DB::table('llm_budget_reservations')->insert([
+            [
+                'id' => $resUuidId,
+                'operation_id' => $callUuidId,
+                'period_id' => $periodId,
+                'upper_bound' => 1.0,
+                'state' => 'reserved',
+                'pricing_snapshot' => '{}',
+                'pricing_snapshot_schema_version' => 1,
+            ],
+            [
+                'id' => $resBatchId,
+                'operation_id' => $callBatchId,
+                'period_id' => $periodId,
+                'upper_bound' => 1.0,
+                'state' => 'reserved',
+                'pricing_snapshot' => '{}',
+                'pricing_snapshot_schema_version' => 1,
+            ],
+        ]);
+    });
+
+    $agentHubJobId = (string) Str::uuid7();
+    $providerBatchId = 'batch_abc123';
+
+    DB::table('llm_async_operations')->insert([
+        [
+            'physical_call_id' => $callUuidId,
+            'connection_id' => 'agenthub-default',
+            'operation_kind' => 'agenthub_job',
+            'idempotency_key' => 'idem-uuid-'.$callUuidId,
+            'request_sha256' => DB::raw("decode(repeat('33', 32), 'hex')"),
+            'remote_job_id' => $agentHubJobId,
+            'remote_status' => 'queued',
+            'deadline_at' => now()->addMinutes(5),
+        ],
+        [
+            'physical_call_id' => $callBatchId,
+            'connection_id' => 'openai-direct',
+            'operation_kind' => 'openai_batch',
+            'idempotency_key' => 'idem-batch-'.$callBatchId,
+            'request_sha256' => DB::raw("decode(repeat('44', 32), 'hex')"),
+            'remote_job_id' => $providerBatchId,
+            'remote_status' => 'queued',
+            'deadline_at' => now()->addMinutes(5),
+        ],
+    ]);
+
+    expect(DB::table('llm_async_operations')->where('physical_call_id', $callUuidId)->soleValue('remote_job_id'))
+        ->toBe($agentHubJobId)
+        ->and(DB::table('llm_async_operations')->where('physical_call_id', $callBatchId)->soleValue('remote_job_id'))
+        ->toBe($providerBatchId);
 });

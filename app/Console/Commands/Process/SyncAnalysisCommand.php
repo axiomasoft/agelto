@@ -107,7 +107,12 @@ final class SyncAnalysisCommand extends Command
         }
         Provider::query()->updateOrCreate(
             ['code' => $provider],
-            ['driver' => $provider, 'base_url' => $origin, 'is_active' => true],
+            [
+                'driver' => $provider,
+                'transport_kind' => $provider === 'agenthub' ? 'agenthub_gateway' : 'direct_api',
+                'base_url' => $origin,
+                'is_active' => true,
+            ],
         );
         $finance->configureAccount($account, $currency, 1, $hard, 'process:sync-analysis', $options['reason']);
         $period = $finance->openPeriod($account, $currency, $options['period-start'], $options['period-end'], $cap);

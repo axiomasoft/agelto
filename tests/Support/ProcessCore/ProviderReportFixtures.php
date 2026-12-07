@@ -35,7 +35,7 @@ final class ProviderReportFixtures implements ReceiptPolicy
     public static function store(array $attributes = []): LlmCall
     {
         $provider = $attributes['provider'] ?? 'gemini';
-        Provider::query()->firstOrCreate(['code' => $provider], ['name' => 'Fixture report provider', 'driver' => 'gemini', 'is_active' => true]);
+        Provider::query()->firstOrCreate(['code' => $provider], ['driver' => 'gemini', 'transport_kind' => $provider === 'agenthub' ? 'agenthub_gateway' : 'direct_api', 'is_active' => true]);
         app(ReceiptPolicies::class)->register($provider, new self);
         $account = 'report-fixture:'.$provider;
         $budget = app(FinancialReservationRepository::class);

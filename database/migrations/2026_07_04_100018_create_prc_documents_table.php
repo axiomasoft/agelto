@@ -110,12 +110,35 @@ return new class extends Migration
             'CREATE UNIQUE INDEX prc_documents_procurement_external_id_unique '
             .'ON prc_documents (procurement_id, external_id) WHERE external_id IS NOT NULL',
         );
+
+        // Очищаем оба поля пары дедупликации до срабатывания FK ON DELETE SET NULL,
+        // иначе prc_documents_dedup_pair_check отклонит удаление (23514).
+        DB::unprepared(<<<'SQL'
+CREATE OR REPLACE FUNCTION prc_documents_clear_dedup_on_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE prc_documents
+    SET deduplicated_by_document_id = NULL,
+        deduplication_reason = NULL
+    WHERE deduplicated_by_document_id = OLD.id;
+
+    RETURN OLD;
+END
+$$;
+
+CREATE TRIGGER prc_documents_clear_dedup_before_delete
+    BEFORE DELETE ON prc_documents
+    FOR EACH ROW EXECUTE FUNCTION prc_documents_clear_dedup_on_delete();
+SQL);
     }
 
     public function down(): void
     {
         Schema::dropIfExists('prc_procurement_documents');
         DB::statement('DROP INDEX IF EXISTS prc_documents_procurement_external_id_unique');
+        DB::unprepared(<<<'SQL'
+DROP TRIGGER IF EXISTS prc_documents_clear_dedup_before_delete ON prc_documents;
+DROP FUNCTION IF EXISTS prc_documents_clear_dedup_on_delete();
+SQL);
         Schema::dropIfExists($this->table());
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\Providers\Schemas;
 
 use Filament\Forms\Components\KeyValue;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -26,6 +27,14 @@ class ProviderForm
                             ->columnSpanFull(),
                         Textarea::make('driver')
                             ->label('Тип подключения')
+                            ->required()
+                            ->columnSpanFull(),
+                        Select::make('transport_kind')
+                            ->label('Тип транспорта')
+                            ->options([
+                                'direct_api' => 'direct_api',
+                                'agenthub_gateway' => 'agenthub_gateway',
+                            ])
                             ->required()
                             ->columnSpanFull(),
                         TextInput::make('base_url')

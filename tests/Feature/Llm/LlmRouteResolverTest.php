@@ -6,8 +6,8 @@ use App\Enums\Llm\CoreLlmPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Services\Llm\LlmProviderFactory;
 use App\Services\Llm\LlmRouteResolver;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\ProcessCore\LedgerFixtures;
 
 function insertPolicyModel(string $modelKey, int $maxOutputTokens = 65536): int
 {
@@ -118,7 +118,7 @@ test('неизвестный driver провайдера бросает искл
 test('llm_routing_policies отвергает невалидные границы страниц и max_output_tokens <= 0', function (): void {
     $modelId = insertPolicyModel('gemini-4-bounds');
 
-    expect(fn () => DB::table('llm_routing_policies')->insert([
+    expect(LedgerFixtures::sqlState(fn () => DB::table('llm_routing_policies')->insert([
         'document_type' => 'estimate',
         'purpose' => EstimateLlmPurpose::ExtractRows->value,
         'complexity_tier' => 'any',
@@ -127,9 +127,9 @@ test('llm_routing_policies отвергает невалидные границ�
         'input_mode' => 'windowed_structured',
         'min_pages' => 10,
         'max_pages' => 5,
-    ]))->toThrow(QueryException::class);
+    ])))->toBe('23514');
 
-    expect(fn () => DB::table('llm_routing_policies')->insert([
+    expect(LedgerFixtures::sqlState(fn () => DB::table('llm_routing_policies')->insert([
         'document_type' => 'estimate',
         'purpose' => EstimateLlmPurpose::ExtractRows->value,
         'complexity_tier' => 'any',
@@ -137,5 +137,5 @@ test('llm_routing_policies отвергает невалидные границ�
         'model_id' => $modelId,
         'input_mode' => 'windowed_structured',
         'max_output_tokens' => 0,
-    ]))->toThrow(QueryException::class);
+    ])))->toBe('23514');
 });

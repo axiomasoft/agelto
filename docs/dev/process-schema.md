@@ -1054,7 +1054,7 @@ Create: P3.8; activation boundary: P3.13; owner: `Repositories/Procurement/Ai`; 
 
 Constraints:
 - `CONSTRAINT prc_analysis_runs_coverage_pair CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))`
-- `CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version = ANY (ARRAY[1, 2]))))`
+- `CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1)))`
 - `CONSTRAINT prc_analysis_runs_coverage_source CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))))))`
 - `CONSTRAINT prc_analysis_runs_document_version_id_fkey FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
 - `CONSTRAINT prc_analysis_runs_expected_analysis_generation_check CHECK ((expected_analysis_generation >= 1))`
@@ -2069,7 +2069,7 @@ Owner: Llm async operations; retention: financial.
 | idempotency_key | text / text | NO | text NOT NULL |
 | request_sha256 | bytea / bytea | NO | bytea NOT NULL |
 | remote_file_id | uuid / uuid | YES | uuid |
-| remote_job_id | uuid / uuid | YES | uuid |
+| remote_job_id | text / text | YES | text |
 | remote_status | text / text | NO | text DEFAULT 'submitting'::text NOT NULL |
 | poll_attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
 | next_poll_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
@@ -2582,7 +2582,7 @@ Owner: Llm; retention: business.
 | id | bigint / int8 | NO | bigint NOT NULL |
 | code | text / text | NO | text NOT NULL |
 | driver | text / text | NO | text NOT NULL |
-| transport_kind | text / text | NO | text DEFAULT 'direct_api'::text NOT NULL |
+| transport_kind | text / text | NO | text NOT NULL |
 | base_url | text / text | YES | text |
 | connection_config | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
 | is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
@@ -3151,7 +3151,7 @@ Owner: Procurement extraction; retention: business.
 | analysis_run_id | uuid / uuid | NO | uuid NOT NULL |
 | recipe_hash | bytea / bytea | NO | bytea NOT NULL |
 | physical_call_id | uuid / uuid | NO | uuid NOT NULL |
-| remote_job_id | uuid / uuid | NO | uuid NOT NULL |
+| remote_job_id | text / text | NO | text NOT NULL |
 | source_blob_sha256 | bytea / bytea | NO | bytea NOT NULL |
 | output_hash | bytea / bytea | NO | bytea NOT NULL |
 | canonical_payload | jsonb / jsonb | NO | jsonb NOT NULL |
@@ -3282,7 +3282,7 @@ Owner: P3.8 canonical analysis / Repositories/Procurement/Ai; retention: busines
 Constraints:
 - `prc_analysis_runs_basis_run_id_fkey`: `FOREIGN KEY (basis_run_id) REFERENCES prc_analysis_runs(id)`
 - `prc_analysis_runs_coverage_pair`: `CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))`
-- `prc_analysis_runs_coverage_schema`: `CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version = ANY (ARRAY[1, 2]))))`
+- `prc_analysis_runs_coverage_schema`: `CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1)))`
 - `prc_analysis_runs_coverage_source`: `CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))))))`
 - `prc_analysis_runs_document_version_id_fkey`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)`
 - `prc_analysis_runs_expected_analysis_generation_check`: `CHECK ((expected_analysis_generation >= 1))`
@@ -4039,7 +4039,7 @@ Constraints:
 - `prc_estimate_items_estimate_id_row_index_unique`: `UNIQUE (estimate_id, row_index)`
 - `prc_estimate_items_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_items_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_items_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
+- `prc_estimate_items_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))`
 - `prc_estimate_items_section_id_foreign`: `FOREIGN KEY (section_id) REFERENCES prc_estimate_sections(id) ON DELETE SET NULL`
 - `prc_estimate_items_work_type_id_foreign`: `FOREIGN KEY (work_type_id) REFERENCES prc_estimate_work_types(id) ON DELETE SET NULL`
 
@@ -4082,7 +4082,7 @@ Constraints:
 - `prc_estimate_resources_item_id_foreign`: `FOREIGN KEY (item_id) REFERENCES prc_estimate_items(id) ON DELETE CASCADE`
 - `prc_estimate_resources_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_resources_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_resources_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
+- `prc_estimate_resources_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))`
 
 Indexes:
 - `prc_estimate_resources_item_id_index`: `CREATE INDEX prc_estimate_resources_item_id_index ON public.prc_estimate_resources USING btree (item_id)`
@@ -4109,7 +4109,7 @@ Constraints:
 - `prc_estimate_sections_parent_id_foreign`: `FOREIGN KEY (parent_id) REFERENCES prc_estimate_sections(id) ON DELETE SET NULL`
 - `prc_estimate_sections_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_sections_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_sections_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
+- `prc_estimate_sections_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))`
 
 Indexes:
 - `prc_estimate_sections_estimate_id_index`: `CREATE INDEX prc_estimate_sections_estimate_id_index ON public.prc_estimate_sections USING btree (estimate_id)`
@@ -4143,7 +4143,7 @@ Constraints:
 - `prc_estimate_totals_parent_id_foreign`: `FOREIGN KEY (parent_id) REFERENCES prc_estimate_totals(id) ON DELETE SET NULL`
 - `prc_estimate_totals_pkey`: `PRIMARY KEY (id)`
 - `prc_estimate_totals_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimate_totals_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
+- `prc_estimate_totals_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))`
 - `prc_estimate_totals_source_node_unique`: `UNIQUE (estimate_id, source_node_id)`
 
 Indexes:
@@ -4243,7 +4243,7 @@ Constraints:
 - `prc_estimates_platform_id_foreign`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_estimates_procurement_id_foreign`: `FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id) ON DELETE RESTRICT`
 - `prc_estimates_provenance_pair`: `CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL)))`
-- `prc_estimates_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))`
+- `prc_estimates_provenance_schema`: `CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))`
 - `prc_estimates_uuid_unique`: `UNIQUE (uuid)`
 - `prc_estimates_verified_by_foreign`: `FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL`
 
@@ -5770,7 +5770,7 @@ Owner: Proxyma; retention: proxyma.
 | authorized_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | completed_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | snapshot | jsonb / jsonb | NO | jsonb NOT NULL |
-| dispatch_outcome | text / text | NO | text DEFAULT 'unknown'::text NOT NULL |
+| dispatch_outcome | text / text | YES | text DEFAULT 'unknown'::text |
 | dispatch_refused_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | receipt_key | text / text | YES | text |
 | receipt_digest | text / text | YES | text |
@@ -5778,14 +5778,14 @@ Owner: Proxyma; retention: proxyma.
 | result_summary | jsonb / jsonb | YES | jsonb |
 
 Constraints:
-- `pxm_attempts_check`: `CHECK (((dispatch_outcome = 'not_dispatched'::text) = (dispatch_refused_at IS NOT NULL)))`
-- `pxm_attempts_dispatch_outcome_check`: `CHECK ((dispatch_outcome = ANY (ARRAY['unknown'::text, 'not_dispatched'::text])))`
+- `pxm_attempts_check`: `CHECK (((NOT (dispatch_outcome IS DISTINCT FROM 'not_dispatched'::text)) = (dispatch_refused_at IS NOT NULL)))`
+- `pxm_attempts_dispatch_outcome_check`: `CHECK (((dispatch_outcome IS NULL) OR ((length(dispatch_outcome) >= 1) AND (length(dispatch_outcome) <= 32))))`
 - `pxm_attempts_pkey`: `PRIMARY KEY (id)`
 - `pxm_attempts_receipt_digest_check`: `CHECK ((receipt_digest ~ '^[0-9a-f]{64}$'::text))`
 - `pxm_attempts_receipt_key_check`: `CHECK ((receipt_key ~ '^[0-9a-f]{64}$'::text))`
 - `pxm_attempts_result_digest_check`: `CHECK ((result_digest ~ '^[0-9a-f]{64}$'::text))`
 - `pxm_attempts_snapshot_check`: `CHECK ((jsonb_typeof(snapshot) = 'object'::text))`
-- `pxm_attempts_status_check`: `CHECK ((status = ANY (ARRAY['authorized'::text, 'completed'::text, 'unknown_after_authorization'::text])))`
+- `pxm_attempts_status_check`: `CHECK (((length(status) >= 1) AND (length(status) <= 64)))`
 - `pxm_attempts_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_attempts_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_attempts_tenant_key_operation_id_physical_attempt_id_key`: `UNIQUE (tenant_key, operation_id, physical_attempt_id)`
@@ -5831,8 +5831,8 @@ Constraints:
 - `pxm_audit_events_actor_type_check`: `CHECK ((actor_type ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text))`
 - `pxm_audit_events_check`: `CHECK ((((event_kind = 'mutation'::text) AND (revision = (previous_revision + 1))) OR ((event_kind = 'read'::text) AND (revision = previous_revision) AND (revision >= 0))))`
 - `pxm_audit_events_command_hash_check`: `CHECK ((command_hash ~ '^[0-9a-f]{64}$'::text))`
-- `pxm_audit_events_entity_type_check`: `CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'profile_health'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text])))`
-- `pxm_audit_events_event_kind_check`: `CHECK ((event_kind = ANY (ARRAY['mutation'::text, 'read'::text])))`
+- `pxm_audit_events_entity_type_check`: `CHECK ((entity_type ~ '^[a-z][a-z0-9_]{0,63}$'::text))`
+- `pxm_audit_events_event_kind_check`: `CHECK (((length(event_kind) >= 1) AND (length(event_kind) <= 32)))`
 - `pxm_audit_events_idempotency_key_check`: `CHECK ((idempotency_key ~ '^[!-~]{1,128}$'::text))`
 - `pxm_audit_events_pkey`: `PRIMARY KEY (id)`
 - `pxm_audit_events_previous_revision_check`: `CHECK ((previous_revision >= 0))`
@@ -6052,8 +6052,8 @@ Constraints:
 - `pxm_demands_cost_check`: `CHECK ((cost > 0))`
 - `pxm_demands_deadline_check`: `CHECK (isfinite(deadline))`
 - `pxm_demands_pkey`: `PRIMARY KEY (id)`
-- `pxm_demands_purpose_check`: `CHECK ((purpose = ANY (ARRAY['normal'::text, 'probe'::text])))`
-- `pxm_demands_state_check`: `CHECK ((state = ANY (ARRAY['active'::text, 'admitted'::text, 'completed'::text, 'cancelled'::text, 'expired'::text])))`
+- `pxm_demands_purpose_check`: `CHECK (((length(purpose) >= 1) AND (length(purpose) <= 32)))`
+- `pxm_demands_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
 - `pxm_demands_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_demands_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_demands_tenant_key_id_operation_id_target_id_key`: `UNIQUE (tenant_key, id, operation_id, target_id)`
@@ -6119,7 +6119,7 @@ Constraints:
 - `pxm_endpoints_host_check`: `CHECK ((((length(host) >= 1) AND (length(host) <= 253)) AND (host = lower(host)) AND (host !~ '[[:space:]]'::text)))`
 - `pxm_endpoints_pkey`: `PRIMARY KEY (id)`
 - `pxm_endpoints_port_check`: `CHECK (((port >= 1) AND (port <= 65535)))`
-- `pxm_endpoints_protocol_check`: `CHECK ((protocol = ANY (ARRAY['http'::text, 'https'::text, 'socks5'::text, 'socks5h'::text])))`
+- `pxm_endpoints_protocol_check`: `CHECK (((length(protocol) >= 1) AND (length(protocol) <= 32)))`
 - `pxm_endpoints_revision_check`: `CHECK ((revision >= 1))`
 - `pxm_endpoints_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_endpoints_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
@@ -6153,6 +6153,7 @@ Constraints:
 - `pxm_observation_applications_tenant_key_observation_id_fkey`: `FOREIGN KEY (tenant_key, observation_id) REFERENCES pxm_observations(tenant_key, id) ON DELETE RESTRICT`
 
 Indexes:
+- `pxm_application_window_idx`: `CREATE INDEX pxm_application_window_idx ON public.pxm_observation_applications USING btree (application_key, health_epoch, observation_id) WHERE (reducer_allowed = true)`
 - `pxm_observation_applications_pkey`: `CREATE UNIQUE INDEX pxm_observation_applications_pkey ON public.pxm_observation_applications USING btree (id)`
 - `pxm_observation_applications_tenant_key_id_key`: `CREATE UNIQUE INDEX pxm_observation_applications_tenant_key_id_key ON public.pxm_observation_applications USING btree (tenant_key, id)`
 - `pxm_observation_applications_tenant_key_observation_id_appl_key`: `CREATE UNIQUE INDEX pxm_observation_applications_tenant_key_observation_id_appl_key ON public.pxm_observation_applications USING btree (tenant_key, observation_id, application_key)`
@@ -6233,9 +6234,9 @@ Constraints:
 - `pxm_operations_owner_token_check`: `CHECK (((octet_length(owner_token) >= 1) AND (octet_length(owner_token) <= 255)))`
 - `pxm_operations_owner_type_check`: `CHECK (((octet_length(owner_type) >= 1) AND (octet_length(owner_type) <= 64)))`
 - `pxm_operations_pkey`: `PRIMARY KEY (id)`
-- `pxm_operations_purpose_check`: `CHECK ((purpose = ANY (ARRAY['ordinary'::text, 'probe'::text, 'diagnostic'::text])))`
+- `pxm_operations_purpose_check`: `CHECK (((length(purpose) >= 1) AND (length(purpose) <= 32)))`
 - `pxm_operations_revision_check`: `CHECK ((revision >= 1))`
-- `pxm_operations_status_check`: `CHECK ((status = ANY (ARRAY['active'::text, 'completed'::text, 'cancelled'::text, 'expired'::text])))`
+- `pxm_operations_status_check`: `CHECK (((length(status) >= 1) AND (length(status) <= 32)))`
 - `pxm_operations_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_operations_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_operations_tenant_key_id_profile_id_target_id_key`: `UNIQUE (tenant_key, id, profile_id, target_id)`
@@ -6284,7 +6285,7 @@ Constraints:
 - `pxm_permits_check2`: `CHECK (((state = 'completed'::text) = (completed_at IS NOT NULL)))`
 - `pxm_permits_cost_check`: `CHECK ((cost > 0))`
 - `pxm_permits_pkey`: `PRIMARY KEY (id)`
-- `pxm_permits_state_check`: `CHECK ((state = ANY (ARRAY['reserved'::text, 'authorized'::text, 'completed'::text, 'unknown_after_authorization'::text, 'cancelled_before_send'::text, 'expired_before_send'::text])))`
+- `pxm_permits_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 64)))`
 - `pxm_permits_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_permits_tenant_key_claim_id_key`: `UNIQUE (tenant_key, claim_id)`
 - `pxm_permits_tenant_key_demand_id_key`: `UNIQUE (tenant_key, demand_id)`
@@ -6424,7 +6425,7 @@ Constraints:
 - `pxm_profile_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `pxm_profile_health_pkey`: `PRIMARY KEY (id)`
 - `pxm_profile_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `pxm_profile_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
+- `pxm_profile_health_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
 - `pxm_profile_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `pxm_profile_health_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_profile_health_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
@@ -6457,7 +6458,7 @@ Constraints:
 - `pxm_quota_reservations_check`: `CHECK (((budget_tenant_key = tenant_key) OR (budget_tenant_key = 'system'::text)))`
 - `pxm_quota_reservations_cost_check`: `CHECK ((cost > 0))`
 - `pxm_quota_reservations_pkey`: `PRIMARY KEY (id)`
-- `pxm_quota_reservations_state_check`: `CHECK ((state = ANY (ARRAY['reserved'::text, 'consumed'::text, 'released'::text])))`
+- `pxm_quota_reservations_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
 - `pxm_quota_reservations_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_quota_reservations_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_quota_reservations_tenant_key_permit_id_fkey`: `FOREIGN KEY (tenant_key, permit_id) REFERENCES pxm_permits(tenant_key, id)`
@@ -6500,7 +6501,7 @@ Constraints:
 - `pxm_quota_windows_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_quota_windows_tenant_key_id_budget_id_key`: `UNIQUE (tenant_key, id, budget_id)`
 - `pxm_quota_windows_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
-- `pxm_quota_windows_window_kind_check`: `CHECK ((window_kind = ANY (ARRAY['hour'::text, 'day'::text])))`
+- `pxm_quota_windows_window_kind_check`: `CHECK (((length(window_kind) >= 1) AND (length(window_kind) <= 32)))`
 
 Indexes:
 - `pxm_quota_windows_pkey`: `CREATE UNIQUE INDEX pxm_quota_windows_pkey ON public.pxm_quota_windows USING btree (id)`
@@ -6553,7 +6554,7 @@ Constraints:
 - `pxm_reservation_window_owner_fk`: `FOREIGN KEY (budget_tenant_key, quota_window_id, budget_id) REFERENCES pxm_quota_windows(tenant_key, id, budget_id)`
 - `pxm_reservations_cost_check`: `CHECK ((cost > 0))`
 - `pxm_reservations_pkey`: `PRIMARY KEY (id)`
-- `pxm_reservations_state_check`: `CHECK ((state = ANY (ARRAY['reserved'::text, 'spent'::text, 'released'::text])))`
+- `pxm_reservations_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
 - `pxm_reservations_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_reservations_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_reservations_tenant_key_permit_id_budget_id_key`: `UNIQUE (tenant_key, permit_id, budget_id)`
@@ -6598,7 +6599,7 @@ Constraints:
 - `pxm_route_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `pxm_route_health_pkey`: `PRIMARY KEY (id)`
 - `pxm_route_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `pxm_route_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
+- `pxm_route_health_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
 - `pxm_route_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `pxm_route_health_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_route_health_tenant_key_credential_endpoint_id_fkey`: `FOREIGN KEY (tenant_key, credential_endpoint_id) REFERENCES pxm_endpoints(tenant_key, id) ON DELETE RESTRICT`
@@ -6707,7 +6708,7 @@ Constraints:
 - `pxm_route_target_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `pxm_route_target_health_pkey`: `PRIMARY KEY (id)`
 - `pxm_route_target_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `pxm_route_target_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
+- `pxm_route_target_health_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
 - `pxm_route_target_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `pxm_route_target_health_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_route_target_health_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
@@ -6819,13 +6820,13 @@ Owner: Proxyma; retention: proxyma.
 | availability | text / text | NO | text DEFAULT 'unknown'::text NOT NULL |
 
 Constraints:
-- `pxm_target_health_availability_check`: `CHECK ((availability = ANY (ARRAY['unknown'::text, 'available'::text, 'suspect'::text, 'unavailable'::text])))`
+- `pxm_target_health_availability_check`: `CHECK (((length(availability) >= 1) AND (length(availability) <= 32)))`
 - `pxm_target_health_check`: `CHECK (((probe_token IS NULL) = (probe_until IS NULL)))`
 - `pxm_target_health_consecutive_failures_check`: `CHECK ((consecutive_failures >= 0))`
 - `pxm_target_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `pxm_target_health_pkey`: `PRIMARY KEY (id)`
 - `pxm_target_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `pxm_target_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
+- `pxm_target_health_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
 - `pxm_target_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `pxm_target_health_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_target_health_tenant_key_id_key`: `UNIQUE (tenant_key, id)`

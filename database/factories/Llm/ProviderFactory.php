@@ -19,9 +19,10 @@ final class ProviderFactory extends Factory
         return [
             'code' => strtolower(substr(fake()->unique()->slug(3), 0, 64)),
             'driver' => 'gemini',
-            'transport_kind' => 'direct_api',
+            'transport_kind' => static fn (array $attributes): string => ($attributes['driver'] ?? 'gemini') === 'agenthub'
+                ? 'agenthub_gateway'
+                : 'direct_api',
             'base_url' => null,
-            'connection_config' => [],
             'is_active' => true,
         ];
     }

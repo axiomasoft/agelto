@@ -31,7 +31,7 @@ return new class extends Migration
             complexity_tier text NULL,
             analysis_track text NULL,
             CONSTRAINT prc_analysis_runs_coverage_pair CHECK ((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)),
-            CONSTRAINT prc_analysis_runs_coverage_schema CHECK (declared_coverage_schema_version IS NULL OR declared_coverage_schema_version IN (1,2)),
+            CONSTRAINT prc_analysis_runs_coverage_schema CHECK (declared_coverage_schema_version IS NULL OR declared_coverage_schema_version >= 1),
             CONSTRAINT prc_analysis_runs_coverage_source CHECK (declared_coverage_schema_version IS DISTINCT FROM 2 OR
                 (jsonb_typeof(declared_coverage->\'source\') IS NOT DISTINCT FROM \'object\' AND
                  (jsonb_typeof(declared_coverage->\'estimates\') IS NOT DISTINCT FROM \'null\' OR

@@ -14,7 +14,7 @@ CREATE TABLE llm_providers (
     id                  bigserial PRIMARY KEY,
     code                text NOT NULL UNIQUE CHECK (code ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
     driver              text NOT NULL CHECK (length(driver) BETWEEN 1 AND 64),
-    transport_kind      text NOT NULL DEFAULT 'direct_api' CHECK (length(transport_kind) BETWEEN 1 AND 32),
+    transport_kind      text NOT NULL CHECK (length(transport_kind) BETWEEN 1 AND 32),
     base_url            text NULL,
     connection_config   jsonb NOT NULL DEFAULT '{}'::jsonb,
     is_active           boolean NOT NULL DEFAULT true,

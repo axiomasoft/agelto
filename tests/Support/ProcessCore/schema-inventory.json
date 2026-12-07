@@ -111,7 +111,7 @@
             "database/migrations/2026_07_04_100015_create_prc_items_table.php": "79955876697bab0a83a1b1a3ac2b3e225db7039ce29ecc1eb6bf5162d190b133",
             "database/migrations/2026_07_04_100016_create_prc_financing_table.php": "d5e572d5715b4a448abadba51ba8a26caed8714e052587ce5c261f5b7f604101",
             "database/migrations/2026_07_04_100017_create_prc_eis_details_table.php": "fe351def8b711a81f2d3aee45583760624eb7aaf7ba0cba1b1c9e8fa6c763169",
-            "database/migrations/2026_07_04_100018_create_prc_documents_table.php": "f7ec72d4adc2073d93df05b19e06c7fca2ec6a7748d0259bcf2661917dbb6024",
+            "database/migrations/2026_07_04_100018_create_prc_documents_table.php": "c8f0cc1a47f5fd0e9e9c18d6f46fe23e05d718be59ca71c189442787d99d32fd",
             "database/migrations/2026_07_04_100019_create_prc_document_versions_table.php": "ea8efdd47a7cde55035670868c2353b44b30900ca968f008d59b3985fdc369cb",
             "database/migrations/2026_07_04_100020_create_prc_protocols_table.php": "a38ac95a1e953cba9af8c0ba143db01d59204ac443d620ac19c784e24c0858b9",
             "database/migrations/2026_07_04_100021_create_prc_bids_table.php": "b5bb4354deccace52bf0f1f1e0f9878beebfc063d16ca4b5b080f01ef1c81564",
@@ -119,17 +119,16 @@
             "database/migrations/2026_07_04_100023_create_prc_clarifications_table.php": "2ab92ec0f80605bec5e768cecb4af910f157639506ba41ef8f11e5720663b9f0",
             "database/migrations/2026_07_04_100024_create_prc_cancellations_table.php": "583fea53e500829880d42f95372aea6754dc2fb6d55bd3674b1d0ea8d9417be7",
             "database/migrations/2026_07_04_100025_create_prc_ai_analyses_table.php": "2bf3b7dff8386f3a02913fdaea64b95d12b6f7afc38dacc65c76fed36c7a7ea9",
-            "database/migrations/2026_07_04_100027_create_llm_providers_table.php": "577a06cfe544a9c829dda09ef0f47ff09709d2f022d99790dd97b5de7cbb9967",
-            "database/migrations/2026_07_04_100028_create_llm_routes_table.php": "5405ca9b9392c7042075725bf4ff3145d0469fb42779fa8ed01c75634640be08",
+            "database/migrations/2026_07_04_100027_create_llm_providers_table.php": "08343e80ddaa67fc37b4675c8b8a786cf9f45722be369368745b4cd7414cae66",
             "database/migrations/2026_07_04_100029_create_llm_prompts_table.php": "5bbf747b272cf1a355e072149e44606a9b431787d07147d11c737fcf439d7c67",
             "database/migrations/2026_07_04_100030_create_prc_ai_dataset_examples_table.php": "a35372d979159440a94bc535deecf6ff99021a84c64500d97fb3e3c2fa718f41",
             "database/migrations/2026_07_04_100031_create_prc_ai_eval_runs_table.php": "c832f5e912ee7938dfd86d33d72269189cb66e79e8fad8c0b5c80a342726ee2d",
             "database/migrations/2026_07_04_100032_create_prc_ai_eval_results_table.php": "d2b38821efa60356267720e28b8c892ec57f2f8153a6bfceabb3b5604a6ef64e",
-            "database/migrations/2026_07_04_100033_create_prc_estimates_table.php": "1ccdd77df93c1b7ad0119a2f0dea0bee8ac23256cca0928c1f1c6de58f9576bd",
-            "database/migrations/2026_07_04_100034_create_prc_estimate_sections_table.php": "63e4bd9bc4e83dfbb6298786af5bb9a88bd39997f15ad40512116430cf0a5187",
-            "database/migrations/2026_07_04_100035_create_prc_estimate_items_table.php": "84a13d7f8049a339152ee524d127cd2973f6db42d6fb35bdd3e4c5605e4b0fd9",
-            "database/migrations/2026_07_04_100036_create_prc_estimate_resources_table.php": "d1cf98f301cc760e6beb5c7c504b283eb9f6eccc9421002524474bfd85317990",
-            "database/migrations/2026_07_04_100037_create_prc_estimate_totals_table.php": "b31736df85bc703c4d2c33fc47620415ec7a258ae67269a7da75283b9b836e51",
+            "database/migrations/2026_07_04_100033_create_prc_estimates_table.php": "74477724111dfd65113a41d1429dbcf558ba59b5af1628f9124a4eb5a596fc6d",
+            "database/migrations/2026_07_04_100034_create_prc_estimate_sections_table.php": "8f2d5266b799575dfcfa36d2df83e6bf5aea0c9874241ced98ddcf6285bfd948",
+            "database/migrations/2026_07_04_100035_create_prc_estimate_items_table.php": "d57dc93c7244499ed59c926d73b98f99bc2f620e88654c458f0dff13f3da9722",
+            "database/migrations/2026_07_04_100036_create_prc_estimate_resources_table.php": "a26cfa51c2401886009e7758a35a215ed72e6374ed3a3392f7564009d85dcf1f",
+            "database/migrations/2026_07_04_100037_create_prc_estimate_totals_table.php": "b4461e23146c8c115fe58c7f6bd295f2c7f9192f8a2e9a71602efdacbfea3682",
             "database/migrations/2026_07_04_100038_create_prc_crawlers_table.php": "a2c16ba1e220340ee474fbe84e1ab6fac1eda34b3fc73c4a8c9cd9f09fb7c9a3",
             "database/migrations/2026_07_04_100044_create_prc_ignored_items_table.php": "23636e6be30c3001d9586aed1c420979c555a27502a34be48d0a34da1b3f9b3c",
             "database/migrations/2026_07_04_100047_setup_pg_partman.php": "4fb4205f041ee42c2ab6fb46b14991b83ef1a548588e02a09201cd8d53461b53",
@@ -152,12 +151,12 @@
             "database/migrations/2026_10_28_100002_create_prc_acquisition_snapshot_tables.php": "397f98ae000e69934a66e52a3a5a7da1bf1df8d93c9e09f83a753db3eb72784f",
             "database/migrations/2026_10_31_100000_create_prc_acquisition_schedules_table.php": "c8cebc503f2b8a927f3739008e2421f979c217a073927f1cd4f7d9ead2784200",
             "database/migrations/2026_11_01_100000_create_prc_document_storage_tables.php": "08e688daa5e17bb498ad0286c208d86f6906a51223e5caf2dbda5609fcc39aaa",
-            "database/migrations/2026_11_02_100000_create_prc_analysis_tables.php": "bcacfde89d055758e6f84545fa6b8fb9c260e440865fbcae1e4d25bafab2c6ee",
+            "database/migrations/2026_11_02_100000_create_prc_analysis_tables.php": "1d23f2bfe071ca97ac49af306dbaab44a37637d1dbc42dc6012ae02666155afb",
             "database/migrations/2026_11_02_100001_create_llm_request_ledger.php": "7ceb1eb843220507ee44e7e39b17b47d7528b75a2878d4eea89a4b091dd6d602",
             "database/migrations/2026_11_02_100002_create_llm_assets.php": "80c1ddc6d92d34cdd85150d202b45a4d3bbf8a72ad7d1445862301bcc47f6e4c",
             "database/migrations/2026_11_11_100000_create_prc_proxyma_adapter_links.php": "c1bfc6f1260e1f9627c79861496d462530f258597b7d596fbe2c3712dd0a7c0e",
             "database/migrations/2026_11_28_100000_create_prc_parsing_rule_tables.php": "91797db775cb7286b24b2a4d1fdc84de4a8f1d97c9ca136f8825c0b779a367f6",
-            "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php": "bee2ca8fba905cb6dddbfad8a05e73649c93899a9079c46d991dc66edfffd115",
+            "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php": "60bc99444dad006e92b6ba161214a0a9bc7b37492537fbc60b8b7d22a13e4787",
             "database/migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php": "14bf8d2ef09cf164f2f78c975a70618f915574289f9659550f44cd1c5c74ed8c"
         },
         "note": "P4.3 evidence, not a P1.1 pass. All migration/model/partition-config input hashes matched before capture.",
@@ -449,7 +448,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100018_create_prc_documents_table.php",
-            "sha256": "f7ec72d4adc2073d93df05b19e06c7fca2ec6a7748d0259bcf2661917dbb6024",
+            "sha256": "c8f0cc1a47f5fd0e9e9c18d6f46fe23e05d718be59ca71c189442787d99d32fd",
             "action": "adapt_baseline",
             "owner_item": "P2.18",
             "reason": "Atomic acquisition cutover; versioned source document reference descriptor.",
@@ -517,7 +516,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100027_create_llm_providers_table.php",
-            "sha256": "577a06cfe544a9c829dda09ef0f47ff09709d2f022d99790dd97b5de7cbb9967",
+            "sha256": "08343e80ddaa67fc37b4675c8b8a786cf9f45722be369368745b4cd7414cae66",
             "action": "keep",
             "owner_item": "baseline",
             "reason": "Существующий CREATE, без изменений в P1.1."
@@ -556,7 +555,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100033_create_prc_estimates_table.php",
-            "sha256": "1ccdd77df93c1b7ad0119a2f0dea0bee8ac23256cca0928c1f1c6de58f9576bd",
+            "sha256": "74477724111dfd65113a41d1429dbcf558ba59b5af1628f9124a4eb5a596fc6d",
             "action": "keep",
             "owner_item": "baseline",
             "reason": "Существующий CREATE, без изменений в P1.1.",
@@ -566,7 +565,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100034_create_prc_estimate_sections_table.php",
-            "sha256": "63e4bd9bc4e83dfbb6298786af5bb9a88bd39997f15ad40512116430cf0a5187",
+            "sha256": "8f2d5266b799575dfcfa36d2df83e6bf5aea0c9874241ced98ddcf6285bfd948",
             "action": "keep",
             "owner_item": "baseline",
             "reason": "Существующий CREATE, без изменений в P1.1.",
@@ -575,7 +574,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100035_create_prc_estimate_items_table.php",
-            "sha256": "84a13d7f8049a339152ee524d127cd2973f6db42d6fb35bdd3e4c5605e4b0fd9",
+            "sha256": "d57dc93c7244499ed59c926d73b98f99bc2f620e88654c458f0dff13f3da9722",
             "action": "keep",
             "owner_item": "baseline",
             "reason": "Существующий CREATE, без изменений в P1.1.",
@@ -584,7 +583,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100036_create_prc_estimate_resources_table.php",
-            "sha256": "d1cf98f301cc760e6beb5c7c504b283eb9f6eccc9421002524474bfd85317990",
+            "sha256": "a26cfa51c2401886009e7758a35a215ed72e6374ed3a3392f7564009d85dcf1f",
             "action": "keep",
             "owner_item": "baseline",
             "reason": "Существующий CREATE, без изменений в P1.1.",
@@ -593,7 +592,7 @@
         },
         {
             "path": "database/migrations/2026_07_04_100037_create_prc_estimate_totals_table.php",
-            "sha256": "b31736df85bc703c4d2c33fc47620415ec7a258ae67269a7da75283b9b836e51",
+            "sha256": "b4461e23146c8c115fe58c7f6bd295f2c7f9192f8a2e9a71602efdacbfea3682",
             "action": "keep",
             "owner_item": "baseline",
             "reason": "Существующий CREATE, без изменений в P1.1.",
@@ -784,7 +783,7 @@
         },
         {
             "path": "database/migrations/2026_11_02_100000_create_prc_analysis_tables.php",
-            "sha256": "bcacfde89d055758e6f84545fa6b8fb9c260e440865fbcae1e4d25bafab2c6ee",
+            "sha256": "1d23f2bfe071ca97ac49af306dbaab44a37637d1dbc42dc6012ae02666155afb",
             "action": "rewrite",
             "owner_item": "P3.13",
             "reason": "Canonical AI recipe/chunk/publication and provider-ledger consumer cutover.",
@@ -825,7 +824,7 @@
         },
         {
             "path": "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php",
-            "sha256": "bee2ca8fba905cb6dddbfad8a05e73649c93899a9079c46d991dc66edfffd115",
+            "sha256": "60bc99444dad006e92b6ba161214a0a9bc7b37492537fbc60b8b7d22a13e4787",
             "action": "create and alter",
             "owner_item": "AgentHub bridge",
             "reason": "Cache catalog targets, track asynchronous calls and commit immutable attached document results."
@@ -2886,7 +2885,7 @@
             "llm_async_operations": {
                 "owner": "Llm async operations",
                 "retention": "financial",
-                "definition": "CREATE TABLE public.llm_async_operations (\n    physical_call_id uuid NOT NULL,\n    connection_id text NOT NULL,\n    operation_kind text DEFAULT 'agenthub_job'::text NOT NULL,\n    idempotency_key text NOT NULL,\n    request_sha256 bytea NOT NULL,\n    remote_file_id uuid,\n    remote_job_id uuid,\n    remote_status text DEFAULT 'submitting'::text NOT NULL,\n    poll_attempts integer DEFAULT 0 NOT NULL,\n    next_poll_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    deadline_at timestamp with time zone NOT NULL,\n    last_http_status smallint,\n    last_error_code text,\n    webhook_received_at timestamp with time zone,\n    last_webhook_event_id uuid,\n    terminal_receipt_body text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_async_operations_poll_attempts_check CHECK ((poll_attempts >= 0)),\n    CONSTRAINT llm_async_operations_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),\n    CONSTRAINT llm_async_operations_terminal_receipt_body_check CHECK ((octet_length(terminal_receipt_body) <= 1048576))\n);",
+                "definition": "CREATE TABLE public.llm_async_operations (\n    physical_call_id uuid NOT NULL,\n    connection_id text NOT NULL,\n    operation_kind text DEFAULT 'agenthub_job'::text NOT NULL,\n    idempotency_key text NOT NULL,\n    request_sha256 bytea NOT NULL,\n    remote_file_id uuid,\n    remote_job_id text,\n    remote_status text DEFAULT 'submitting'::text NOT NULL,\n    poll_attempts integer DEFAULT 0 NOT NULL,\n    next_poll_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    deadline_at timestamp with time zone NOT NULL,\n    last_http_status smallint,\n    last_error_code text,\n    webhook_received_at timestamp with time zone,\n    last_webhook_event_id uuid,\n    terminal_receipt_body text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_async_operations_poll_attempts_check CHECK ((poll_attempts >= 0)),\n    CONSTRAINT llm_async_operations_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),\n    CONSTRAINT llm_async_operations_terminal_receipt_body_check CHECK ((octet_length(terminal_receipt_body) <= 1048576))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -2951,12 +2950,12 @@
                     {
                         "column_default": null,
                         "column_name": "remote_job_id",
-                        "data_type": "uuid",
+                        "data_type": "text",
                         "is_nullable": "YES",
                         "ordinal_position": 7,
                         "table_name": "llm_async_operations",
                         "table_schema": "public",
-                        "udt_name": "uuid"
+                        "udt_name": "text"
                     },
                     {
                         "column_default": "'submitting'::text",
@@ -6135,7 +6134,7 @@
             "llm_providers": {
                 "owner": "Llm",
                 "retention": "business",
-                "definition": "CREATE TABLE public.llm_providers (\n    id bigint NOT NULL,\n    code text NOT NULL,\n    driver text NOT NULL,\n    transport_kind text DEFAULT 'direct_api'::text NOT NULL,\n    base_url text,\n    connection_config jsonb DEFAULT '{}'::jsonb NOT NULL,\n    is_active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_providers_code_check CHECK ((code ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)),\n    CONSTRAINT llm_providers_driver_check CHECK (((length(driver) >= 1) AND (length(driver) <= 64))),\n    CONSTRAINT llm_providers_transport_kind_check CHECK (((length(transport_kind) >= 1) AND (length(transport_kind) <= 32)))\n);",
+                "definition": "CREATE TABLE public.llm_providers (\n    id bigint NOT NULL,\n    code text NOT NULL,\n    driver text NOT NULL,\n    transport_kind text NOT NULL,\n    base_url text,\n    connection_config jsonb DEFAULT '{}'::jsonb NOT NULL,\n    is_active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_providers_code_check CHECK ((code ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)),\n    CONSTRAINT llm_providers_driver_check CHECK (((length(driver) >= 1) AND (length(driver) <= 64))),\n    CONSTRAINT llm_providers_transport_kind_check CHECK (((length(transport_kind) >= 1) AND (length(transport_kind) <= 32)))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('llm_providers_id_seq'::regclass)",
@@ -6168,7 +6167,7 @@
                         "udt_name": "text"
                     },
                     {
-                        "column_default": "'direct_api'::text",
+                        "column_default": null,
                         "column_name": "transport_kind",
                         "data_type": "text",
                         "is_nullable": "NO",
@@ -9604,7 +9603,7 @@
             "prc_analysis_document_results": {
                 "owner": "Procurement extraction",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_analysis_document_results (\n    analysis_run_id uuid NOT NULL,\n    recipe_hash bytea NOT NULL,\n    physical_call_id uuid NOT NULL,\n    remote_job_id uuid NOT NULL,\n    source_blob_sha256 bytea NOT NULL,\n    output_hash bytea NOT NULL,\n    canonical_payload jsonb NOT NULL,\n    canonical_payload_schema_version smallint NOT NULL,\n    validation_summary jsonb DEFAULT '{}'::jsonb NOT NULL,\n    coverage_verified boolean DEFAULT false NOT NULL,\n    completed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_analysis_document_result_canonical_payload_schema_ver_check CHECK ((canonical_payload_schema_version >= 1)),\n    CONSTRAINT prc_analysis_document_results_output_hash_check CHECK ((octet_length(output_hash) = 32)),\n    CONSTRAINT prc_analysis_document_results_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32)),\n    CONSTRAINT prc_analysis_document_results_source_blob_sha256_check CHECK ((octet_length(source_blob_sha256) = 32))\n);",
+                "definition": "CREATE TABLE public.prc_analysis_document_results (\n    analysis_run_id uuid NOT NULL,\n    recipe_hash bytea NOT NULL,\n    physical_call_id uuid NOT NULL,\n    remote_job_id text NOT NULL,\n    source_blob_sha256 bytea NOT NULL,\n    output_hash bytea NOT NULL,\n    canonical_payload jsonb NOT NULL,\n    canonical_payload_schema_version smallint NOT NULL,\n    validation_summary jsonb DEFAULT '{}'::jsonb NOT NULL,\n    coverage_verified boolean DEFAULT false NOT NULL,\n    completed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_analysis_document_result_canonical_payload_schema_ver_check CHECK ((canonical_payload_schema_version >= 1)),\n    CONSTRAINT prc_analysis_document_results_output_hash_check CHECK ((octet_length(output_hash) = 32)),\n    CONSTRAINT prc_analysis_document_results_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32)),\n    CONSTRAINT prc_analysis_document_results_source_blob_sha256_check CHECK ((octet_length(source_blob_sha256) = 32))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -9639,12 +9638,12 @@
                     {
                         "column_default": null,
                         "column_name": "remote_job_id",
-                        "data_type": "uuid",
+                        "data_type": "text",
                         "is_nullable": "NO",
                         "ordinal_position": 4,
                         "table_name": "prc_analysis_document_results",
                         "table_schema": "public",
-                        "udt_name": "uuid"
+                        "udt_name": "text"
                     },
                     {
                         "column_default": null,
@@ -10220,7 +10219,7 @@
             "prc_analysis_runs": {
                 "owner": "P3.8 canonical analysis / Repositories/Procurement/Ai",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_analysis_runs (\n    id uuid NOT NULL,\n    document_version_id bigint NOT NULL,\n    representation_id bigint NOT NULL,\n    representation_hash bytea NOT NULL,\n    recipe_json jsonb NOT NULL,\n    recipe_schema_version smallint NOT NULL,\n    recipe_hash bytea NOT NULL,\n    generation bigint NOT NULL,\n    expected_document_head_generation bigint NOT NULL,\n    expected_analysis_generation bigint NOT NULL,\n    requested_reason text NOT NULL,\n    supersedes_run_id uuid,\n    publication_status text NOT NULL,\n    run_role text DEFAULT 'default'::text NOT NULL,\n    input_mode text DEFAULT 'windowed_structured'::text NOT NULL,\n    basis_run_id uuid,\n    reused_from_run_id uuid,\n    complexity_tier text,\n    analysis_track text,\n    screening_result jsonb,\n    screening_result_schema_version smallint,\n    screening_disposition text,\n    declared_coverage jsonb,\n    declared_coverage_schema_version smallint,\n    publication_digest bytea,\n    CONSTRAINT prc_analysis_runs_coverage_pair CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL))),\n    CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version = ANY (ARRAY[1, 2])))),\n    CONSTRAINT prc_analysis_runs_coverage_source CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text)))))),\n    CONSTRAINT prc_analysis_runs_expected_analysis_generation_check CHECK ((expected_analysis_generation >= 1)),\n    CONSTRAINT prc_analysis_runs_expected_document_head_generation_check CHECK ((expected_document_head_generation >= 1)),\n    CONSTRAINT prc_analysis_runs_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_analysis_runs_publication_digest_check CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32))),\n    CONSTRAINT prc_analysis_runs_publication_pair CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL))),\n    CONSTRAINT prc_analysis_runs_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32)),\n    CONSTRAINT prc_analysis_runs_recipe_schema_version_check CHECK ((recipe_schema_version > 0)),\n    CONSTRAINT prc_analysis_runs_representation_hash_check CHECK ((octet_length(representation_hash) = 32)),\n    CONSTRAINT prc_analysis_runs_screening_disposition_pair CHECK (((screening_result IS NULL) = (screening_disposition IS NULL))),\n    CONSTRAINT prc_analysis_runs_screening_schema_check CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version >= 1))),\n    CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))\n);",
+                "definition": "CREATE TABLE public.prc_analysis_runs (\n    id uuid NOT NULL,\n    document_version_id bigint NOT NULL,\n    representation_id bigint NOT NULL,\n    representation_hash bytea NOT NULL,\n    recipe_json jsonb NOT NULL,\n    recipe_schema_version smallint NOT NULL,\n    recipe_hash bytea NOT NULL,\n    generation bigint NOT NULL,\n    expected_document_head_generation bigint NOT NULL,\n    expected_analysis_generation bigint NOT NULL,\n    requested_reason text NOT NULL,\n    supersedes_run_id uuid,\n    publication_status text NOT NULL,\n    run_role text DEFAULT 'default'::text NOT NULL,\n    input_mode text DEFAULT 'windowed_structured'::text NOT NULL,\n    basis_run_id uuid,\n    reused_from_run_id uuid,\n    complexity_tier text,\n    analysis_track text,\n    screening_result jsonb,\n    screening_result_schema_version smallint,\n    screening_disposition text,\n    declared_coverage jsonb,\n    declared_coverage_schema_version smallint,\n    publication_digest bytea,\n    CONSTRAINT prc_analysis_runs_coverage_pair CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL))),\n    CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1))),\n    CONSTRAINT prc_analysis_runs_coverage_source CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text)))))),\n    CONSTRAINT prc_analysis_runs_expected_analysis_generation_check CHECK ((expected_analysis_generation >= 1)),\n    CONSTRAINT prc_analysis_runs_expected_document_head_generation_check CHECK ((expected_document_head_generation >= 1)),\n    CONSTRAINT prc_analysis_runs_generation_check CHECK ((generation >= 1)),\n    CONSTRAINT prc_analysis_runs_publication_digest_check CHECK (((publication_digest IS NULL) OR (octet_length(publication_digest) = 32))),\n    CONSTRAINT prc_analysis_runs_publication_pair CHECK (((publication_status = 'published'::text) = (publication_digest IS NOT NULL))),\n    CONSTRAINT prc_analysis_runs_recipe_hash_check CHECK ((octet_length(recipe_hash) = 32)),\n    CONSTRAINT prc_analysis_runs_recipe_schema_version_check CHECK ((recipe_schema_version > 0)),\n    CONSTRAINT prc_analysis_runs_representation_hash_check CHECK ((octet_length(representation_hash) = 32)),\n    CONSTRAINT prc_analysis_runs_screening_disposition_pair CHECK (((screening_result IS NULL) = (screening_disposition IS NULL))),\n    CONSTRAINT prc_analysis_runs_screening_schema_check CHECK (((screening_result_schema_version IS NULL) OR (screening_result_schema_version >= 1))),\n    CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK (((screening_result IS NULL) = (screening_result_schema_version IS NULL)))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -10489,7 +10488,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version = ANY (ARRAY[1, 2]))))",
+                        "definition": "CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1)))",
                         "name": "prc_analysis_runs_coverage_schema",
                         "schema": "public",
                         "table_name": "prc_analysis_runs",
@@ -15049,7 +15048,7 @@
             "prc_estimate_items": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_estimate_items (\n    id bigint NOT NULL,\n    estimate_id bigint NOT NULL,\n    section_id bigint,\n    row_index integer NOT NULL,\n    code text,\n    name text NOT NULL,\n    unit text,\n    unit_base text,\n    index_code text,\n    source_position_number text,\n    work_type_id bigint,\n    attributes jsonb,\n    quality jsonb,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    unit_multiplier numeric,\n    quantity numeric,\n    unit_price_base numeric,\n    unit_price_curr numeric,\n    total_price_base numeric,\n    total_price_curr numeric,\n    index_value numeric,\n    CONSTRAINT prc_estimate_items_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimate_items_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))\n);",
+                "definition": "CREATE TABLE public.prc_estimate_items (\n    id bigint NOT NULL,\n    estimate_id bigint NOT NULL,\n    section_id bigint,\n    row_index integer NOT NULL,\n    code text,\n    name text NOT NULL,\n    unit text,\n    unit_base text,\n    index_code text,\n    source_position_number text,\n    work_type_id bigint,\n    attributes jsonb,\n    quality jsonb,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    unit_multiplier numeric,\n    quantity numeric,\n    unit_price_base numeric,\n    unit_price_curr numeric,\n    total_price_base numeric,\n    total_price_curr numeric,\n    index_value numeric,\n    CONSTRAINT prc_estimate_items_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimate_items_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_estimate_items_id_seq'::regclass)",
@@ -15322,7 +15321,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))",
+                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))",
                         "name": "prc_estimate_items_provenance_schema",
                         "schema": "public",
                         "table_name": "prc_estimate_items",
@@ -15385,7 +15384,7 @@
             "prc_estimate_resources": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_estimate_resources (\n    id bigint NOT NULL,\n    item_id bigint NOT NULL,\n    resource_type text NOT NULL,\n    is_deductible boolean DEFAULT false NOT NULL,\n    code text,\n    name text NOT NULL,\n    unit text,\n    unit_base text,\n    index_code text,\n    transport_cost numeric(18,4),\n    zsr_cost numeric(18,4),\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    unit_multiplier numeric,\n    quantity numeric,\n    price_base numeric,\n    price_curr numeric,\n    index_value numeric,\n    CONSTRAINT prc_estimate_resources_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimate_resources_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))\n);",
+                "definition": "CREATE TABLE public.prc_estimate_resources (\n    id bigint NOT NULL,\n    item_id bigint NOT NULL,\n    resource_type text NOT NULL,\n    is_deductible boolean DEFAULT false NOT NULL,\n    code text,\n    name text NOT NULL,\n    unit text,\n    unit_base text,\n    index_code text,\n    transport_cost numeric(18,4),\n    zsr_cost numeric(18,4),\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    unit_multiplier numeric,\n    quantity numeric,\n    price_base numeric,\n    price_curr numeric,\n    index_value numeric,\n    CONSTRAINT prc_estimate_resources_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimate_resources_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_estimate_resources_id_seq'::regclass)",
@@ -15611,7 +15610,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))",
+                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))",
                         "name": "prc_estimate_resources_provenance_schema",
                         "schema": "public",
                         "table_name": "prc_estimate_resources",
@@ -15636,7 +15635,7 @@
             "prc_estimate_sections": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_estimate_sections (\n    id bigint NOT NULL,\n    estimate_id bigint NOT NULL,\n    parent_id bigint,\n    \"position\" integer NOT NULL,\n    title text NOT NULL,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    CONSTRAINT prc_estimate_sections_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimate_sections_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))\n);",
+                "definition": "CREATE TABLE public.prc_estimate_sections (\n    id bigint NOT NULL,\n    estimate_id bigint NOT NULL,\n    parent_id bigint,\n    \"position\" integer NOT NULL,\n    title text NOT NULL,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    CONSTRAINT prc_estimate_sections_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimate_sections_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_estimate_sections_id_seq'::regclass)",
@@ -15759,7 +15758,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))",
+                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))",
                         "name": "prc_estimate_sections_provenance_schema",
                         "schema": "public",
                         "table_name": "prc_estimate_sections",
@@ -15790,7 +15789,7 @@
             "prc_estimate_totals": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_estimate_totals (\n    id bigint NOT NULL,\n    estimate_id bigint NOT NULL,\n    parent_id bigint,\n    \"position\" integer NOT NULL,\n    label text NOT NULL,\n    kind text,\n    chapter_number smallint,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    source_node_id text,\n    source_parent_node_id text,\n    amount numeric,\n    rate numeric,\n    CONSTRAINT prc_estimate_totals_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimate_totals_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))\n);",
+                "definition": "CREATE TABLE public.prc_estimate_totals (\n    id bigint NOT NULL,\n    estimate_id bigint NOT NULL,\n    parent_id bigint,\n    \"position\" integer NOT NULL,\n    label text NOT NULL,\n    kind text,\n    chapter_number smallint,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    source_node_id text,\n    source_parent_node_id text,\n    amount numeric,\n    rate numeric,\n    CONSTRAINT prc_estimate_totals_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimate_totals_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_estimate_totals_id_seq'::regclass)",
@@ -15973,7 +15972,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))",
+                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))",
                         "name": "prc_estimate_totals_provenance_schema",
                         "schema": "public",
                         "table_name": "prc_estimate_totals",
@@ -16197,7 +16196,7 @@
             "prc_estimates": {
                 "owner": "Procurement",
                 "retention": "business",
-                "definition": "CREATE TABLE public.prc_estimates (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    analysis_id bigint,\n    document_version_id bigint NOT NULL,\n    procurement_id bigint,\n    platform_id bigint,\n    ordinal smallint DEFAULT '1'::smallint NOT NULL,\n    estimate_number text,\n    currency character(3),\n    base_year integer,\n    price_level text,\n    regulatory_base text,\n    calc_method text,\n    document_number text,\n    document_date date,\n    period_start date,\n    period_end date,\n    passport jsonb,\n    raw_result jsonb,\n    raw_result_ref text,\n    raw_result_disk text,\n    rows_expected integer,\n    rows_extracted integer,\n    validation_status text NOT NULL,\n    validation_notes jsonb,\n    verified_at timestamp(0) with time zone,\n    verified_by bigint,\n    source_sheet_name text,\n    source_row_start integer,\n    source_row_end integer,\n    source_page_start smallint,\n    source_page_end smallint,\n    duplicate_of_estimate_id bigint,\n    tax_regime text,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    analysis_run_id uuid,\n    total_amount numeric,\n    labor_hours_workers numeric,\n    labor_hours_machinists numeric,\n    CONSTRAINT prc_estimates_analysis_owner_check CHECK (((analysis_id IS NULL) <> (analysis_run_id IS NULL))),\n    CONSTRAINT prc_estimates_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimates_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))\n);",
+                "definition": "CREATE TABLE public.prc_estimates (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    analysis_id bigint,\n    document_version_id bigint NOT NULL,\n    procurement_id bigint,\n    platform_id bigint,\n    ordinal smallint DEFAULT '1'::smallint NOT NULL,\n    estimate_number text,\n    currency character(3),\n    base_year integer,\n    price_level text,\n    regulatory_base text,\n    calc_method text,\n    document_number text,\n    document_date date,\n    period_start date,\n    period_end date,\n    passport jsonb,\n    raw_result jsonb,\n    raw_result_ref text,\n    raw_result_disk text,\n    rows_expected integer,\n    rows_extracted integer,\n    validation_status text NOT NULL,\n    validation_notes jsonb,\n    verified_at timestamp(0) with time zone,\n    verified_by bigint,\n    source_sheet_name text,\n    source_row_start integer,\n    source_row_end integer,\n    source_page_start smallint,\n    source_page_end smallint,\n    duplicate_of_estimate_id bigint,\n    tax_regime text,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    analysis_provenance jsonb,\n    analysis_provenance_schema_version smallint,\n    analysis_run_id uuid,\n    total_amount numeric,\n    labor_hours_workers numeric,\n    labor_hours_machinists numeric,\n    CONSTRAINT prc_estimates_analysis_owner_check CHECK (((analysis_id IS NULL) <> (analysis_run_id IS NULL))),\n    CONSTRAINT prc_estimates_provenance_pair CHECK (((analysis_provenance IS NULL) = (analysis_provenance_schema_version IS NULL))),\n    CONSTRAINT prc_estimates_provenance_schema CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))\n);",
                 "columns": [
                     {
                         "column_default": "nextval('prc_estimates_id_seq'::regclass)",
@@ -16699,7 +16698,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version = ANY (ARRAY[1, 2]))))",
+                        "definition": "CHECK (((analysis_provenance_schema_version IS NULL) OR (analysis_provenance_schema_version >= 1)))",
                         "name": "prc_estimates_provenance_schema",
                         "schema": "public",
                         "table_name": "prc_estimates",
@@ -25530,7 +25529,7 @@
             "pxm_attempts": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_attempts (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    operation_id uuid NOT NULL,\n    permit_id uuid NOT NULL,\n    physical_attempt_id uuid NOT NULL,\n    receipt_id uuid,\n    wire_fingerprint text NOT NULL,\n    status text NOT NULL,\n    authorized_at timestamp with time zone NOT NULL,\n    completed_at timestamp with time zone,\n    snapshot jsonb NOT NULL,\n    dispatch_outcome text DEFAULT 'unknown'::text NOT NULL,\n    dispatch_refused_at timestamp with time zone,\n    receipt_key text,\n    receipt_digest text,\n    result_digest text,\n    result_summary jsonb,\n    CONSTRAINT pxm_attempts_check CHECK (((dispatch_outcome = 'not_dispatched'::text) = (dispatch_refused_at IS NOT NULL))),\n    CONSTRAINT pxm_attempts_dispatch_outcome_check CHECK ((dispatch_outcome = ANY (ARRAY['unknown'::text, 'not_dispatched'::text]))),\n    CONSTRAINT pxm_attempts_receipt_digest_check CHECK ((receipt_digest ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_attempts_receipt_key_check CHECK ((receipt_key ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_attempts_result_digest_check CHECK ((result_digest ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_attempts_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text)),\n    CONSTRAINT pxm_attempts_status_check CHECK ((status = ANY (ARRAY['authorized'::text, 'completed'::text, 'unknown_after_authorization'::text]))),\n    CONSTRAINT pxm_attempts_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text)),\n    CONSTRAINT pxm_attempts_wire_fingerprint_check CHECK ((wire_fingerprint ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_receipt_pair CHECK ((((receipt_key IS NULL) AND (receipt_digest IS NULL) AND (result_digest IS NULL)) OR ((receipt_key IS NOT NULL) AND (receipt_digest IS NOT NULL) AND (result_digest IS NOT NULL))))\n);",
+                "definition": "CREATE TABLE public.pxm_attempts (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    operation_id uuid NOT NULL,\n    permit_id uuid NOT NULL,\n    physical_attempt_id uuid NOT NULL,\n    receipt_id uuid,\n    wire_fingerprint text NOT NULL,\n    status text NOT NULL,\n    authorized_at timestamp with time zone NOT NULL,\n    completed_at timestamp with time zone,\n    snapshot jsonb NOT NULL,\n    dispatch_outcome text DEFAULT 'unknown'::text,\n    dispatch_refused_at timestamp with time zone,\n    receipt_key text,\n    receipt_digest text,\n    result_digest text,\n    result_summary jsonb,\n    CONSTRAINT pxm_attempts_check CHECK (((NOT (dispatch_outcome IS DISTINCT FROM 'not_dispatched'::text)) = (dispatch_refused_at IS NOT NULL))),\n    CONSTRAINT pxm_attempts_dispatch_outcome_check CHECK (((dispatch_outcome IS NULL) OR ((length(dispatch_outcome) >= 1) AND (length(dispatch_outcome) <= 32)))),\n    CONSTRAINT pxm_attempts_receipt_digest_check CHECK ((receipt_digest ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_attempts_receipt_key_check CHECK ((receipt_key ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_attempts_result_digest_check CHECK ((result_digest ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_attempts_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text)),\n    CONSTRAINT pxm_attempts_status_check CHECK (((length(status) >= 1) AND (length(status) <= 64))),\n    CONSTRAINT pxm_attempts_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text)),\n    CONSTRAINT pxm_attempts_wire_fingerprint_check CHECK ((wire_fingerprint ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_receipt_pair CHECK ((((receipt_key IS NULL) AND (receipt_digest IS NULL) AND (result_digest IS NULL)) OR ((receipt_key IS NOT NULL) AND (receipt_digest IS NOT NULL) AND (result_digest IS NOT NULL))))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -25666,7 +25665,7 @@
                         "column_default": "'unknown'::text",
                         "column_name": "dispatch_outcome",
                         "data_type": "text",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 14,
                         "table_name": "pxm_attempts",
                         "table_schema": "public",
@@ -25725,14 +25724,14 @@
                 ],
                 "constraints": [
                     {
-                        "definition": "CHECK (((dispatch_outcome = 'not_dispatched'::text) = (dispatch_refused_at IS NOT NULL)))",
+                        "definition": "CHECK (((NOT (dispatch_outcome IS DISTINCT FROM 'not_dispatched'::text)) = (dispatch_refused_at IS NOT NULL)))",
                         "name": "pxm_attempts_check",
                         "schema": "public",
                         "table_name": "pxm_attempts",
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((dispatch_outcome = ANY (ARRAY['unknown'::text, 'not_dispatched'::text])))",
+                        "definition": "CHECK (((dispatch_outcome IS NULL) OR ((length(dispatch_outcome) >= 1) AND (length(dispatch_outcome) <= 32))))",
                         "name": "pxm_attempts_dispatch_outcome_check",
                         "schema": "public",
                         "table_name": "pxm_attempts",
@@ -25774,7 +25773,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((status = ANY (ARRAY['authorized'::text, 'completed'::text, 'unknown_after_authorization'::text])))",
+                        "definition": "CHECK (((length(status) >= 1) AND (length(status) <= 64)))",
                         "name": "pxm_attempts_status_check",
                         "schema": "public",
                         "table_name": "pxm_attempts",
@@ -25879,7 +25878,7 @@
             "pxm_audit_events": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_audit_events (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    actor_type text NOT NULL,\n    actor_id text NOT NULL,\n    reason text NOT NULL,\n    ability text NOT NULL,\n    entity_type text NOT NULL,\n    entity_id uuid NOT NULL,\n    previous_revision bigint NOT NULL,\n    revision bigint NOT NULL,\n    idempotency_key text NOT NULL COLLATE pg_catalog.\"C\",\n    command_hash text NOT NULL,\n    result jsonb NOT NULL,\n    event_kind text DEFAULT 'mutation'::text NOT NULL,\n    CONSTRAINT pxm_audit_events_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 128))),\n    CONSTRAINT pxm_audit_events_actor_type_check CHECK ((actor_type ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text)),\n    CONSTRAINT pxm_audit_events_check CHECK ((((event_kind = 'mutation'::text) AND (revision = (previous_revision + 1))) OR ((event_kind = 'read'::text) AND (revision = previous_revision) AND (revision >= 0)))),\n    CONSTRAINT pxm_audit_events_command_hash_check CHECK ((command_hash ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_audit_events_entity_type_check CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'profile_health'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text]))),\n    CONSTRAINT pxm_audit_events_event_kind_check CHECK ((event_kind = ANY (ARRAY['mutation'::text, 'read'::text]))),\n    CONSTRAINT pxm_audit_events_idempotency_key_check CHECK ((idempotency_key ~ '^[!-~]{1,128}$'::text)),\n    CONSTRAINT pxm_audit_events_previous_revision_check CHECK ((previous_revision >= 0)),\n    CONSTRAINT pxm_audit_events_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 512))),\n    CONSTRAINT pxm_audit_events_result_check CHECK ((jsonb_typeof(result) = 'object'::text)),\n    CONSTRAINT pxm_audit_events_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_audit_events (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    actor_type text NOT NULL,\n    actor_id text NOT NULL,\n    reason text NOT NULL,\n    ability text NOT NULL,\n    entity_type text NOT NULL,\n    entity_id uuid NOT NULL,\n    previous_revision bigint NOT NULL,\n    revision bigint NOT NULL,\n    idempotency_key text NOT NULL COLLATE pg_catalog.\"C\",\n    command_hash text NOT NULL,\n    result jsonb NOT NULL,\n    event_kind text DEFAULT 'mutation'::text NOT NULL,\n    CONSTRAINT pxm_audit_events_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 128))),\n    CONSTRAINT pxm_audit_events_actor_type_check CHECK ((actor_type ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text)),\n    CONSTRAINT pxm_audit_events_check CHECK ((((event_kind = 'mutation'::text) AND (revision = (previous_revision + 1))) OR ((event_kind = 'read'::text) AND (revision = previous_revision) AND (revision >= 0)))),\n    CONSTRAINT pxm_audit_events_command_hash_check CHECK ((command_hash ~ '^[0-9a-f]{64}$'::text)),\n    CONSTRAINT pxm_audit_events_entity_type_check CHECK ((entity_type ~ '^[a-z][a-z0-9_]{0,63}$'::text)),\n    CONSTRAINT pxm_audit_events_event_kind_check CHECK (((length(event_kind) >= 1) AND (length(event_kind) <= 32))),\n    CONSTRAINT pxm_audit_events_idempotency_key_check CHECK ((idempotency_key ~ '^[!-~]{1,128}$'::text)),\n    CONSTRAINT pxm_audit_events_previous_revision_check CHECK ((previous_revision >= 0)),\n    CONSTRAINT pxm_audit_events_reason_check CHECK (((octet_length(reason) >= 1) AND (octet_length(reason) <= 512))),\n    CONSTRAINT pxm_audit_events_result_check CHECK ((jsonb_typeof(result) = 'object'::text)),\n    CONSTRAINT pxm_audit_events_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -26072,14 +26071,14 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'profile_health'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text])))",
+                        "definition": "CHECK ((entity_type ~ '^[a-z][a-z0-9_]{0,63}$'::text))",
                         "name": "pxm_audit_events_entity_type_check",
                         "schema": "public",
                         "table_name": "pxm_audit_events",
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((event_kind = ANY (ARRAY['mutation'::text, 'read'::text])))",
+                        "definition": "CHECK (((length(event_kind) >= 1) AND (length(event_kind) <= 32)))",
                         "name": "pxm_audit_events_event_kind_check",
                         "schema": "public",
                         "table_name": "pxm_audit_events",
@@ -27193,7 +27192,7 @@
             "pxm_demands": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_demands (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    operation_id uuid NOT NULL,\n    profile_id uuid NOT NULL,\n    target_id uuid NOT NULL,\n    purpose text NOT NULL,\n    state text DEFAULT 'active'::text NOT NULL,\n    sequence bigint NOT NULL,\n    cost bigint NOT NULL,\n    deadline timestamp with time zone NOT NULL,\n    physical_attempt_id uuid,\n    wire_fingerprint text,\n    intent_hash text,\n    scope_hash text,\n    expires_at timestamp with time zone,\n    admitted_at timestamp with time zone,\n    traffic_class text DEFAULT 'default'::text NOT NULL,\n    CONSTRAINT pxm_demand_identity_check CHECK ((((physical_attempt_id IS NULL) AND (wire_fingerprint IS NULL) AND (intent_hash IS NULL) AND (scope_hash IS NULL) AND (expires_at IS NULL)) OR ((physical_attempt_id IS NOT NULL) AND (wire_fingerprint ~ '^[0-9a-f]{64}$'::text) AND (wire_fingerprint IS NOT NULL) AND (intent_hash ~ '^[0-9a-f]{64}$'::text) AND (intent_hash IS NOT NULL) AND (scope_hash ~ '^[0-9a-f]{64}$'::text) AND (scope_hash IS NOT NULL) AND (expires_at IS NOT NULL) AND isfinite(expires_at) AND (expires_at <= deadline)))),\n    CONSTRAINT pxm_demands_cost_check CHECK ((cost > 0)),\n    CONSTRAINT pxm_demands_deadline_check CHECK (isfinite(deadline)),\n    CONSTRAINT pxm_demands_purpose_check CHECK ((purpose = ANY (ARRAY['normal'::text, 'probe'::text]))),\n    CONSTRAINT pxm_demands_state_check CHECK ((state = ANY (ARRAY['active'::text, 'admitted'::text, 'completed'::text, 'cancelled'::text, 'expired'::text]))),\n    CONSTRAINT pxm_demands_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text)),\n    CONSTRAINT pxm_demands_traffic_class_check CHECK ((traffic_class ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_demands (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    operation_id uuid NOT NULL,\n    profile_id uuid NOT NULL,\n    target_id uuid NOT NULL,\n    purpose text NOT NULL,\n    state text DEFAULT 'active'::text NOT NULL,\n    sequence bigint NOT NULL,\n    cost bigint NOT NULL,\n    deadline timestamp with time zone NOT NULL,\n    physical_attempt_id uuid,\n    wire_fingerprint text,\n    intent_hash text,\n    scope_hash text,\n    expires_at timestamp with time zone,\n    admitted_at timestamp with time zone,\n    traffic_class text DEFAULT 'default'::text NOT NULL,\n    CONSTRAINT pxm_demand_identity_check CHECK ((((physical_attempt_id IS NULL) AND (wire_fingerprint IS NULL) AND (intent_hash IS NULL) AND (scope_hash IS NULL) AND (expires_at IS NULL)) OR ((physical_attempt_id IS NOT NULL) AND (wire_fingerprint ~ '^[0-9a-f]{64}$'::text) AND (wire_fingerprint IS NOT NULL) AND (intent_hash ~ '^[0-9a-f]{64}$'::text) AND (intent_hash IS NOT NULL) AND (scope_hash ~ '^[0-9a-f]{64}$'::text) AND (scope_hash IS NOT NULL) AND (expires_at IS NOT NULL) AND isfinite(expires_at) AND (expires_at <= deadline)))),\n    CONSTRAINT pxm_demands_cost_check CHECK ((cost > 0)),\n    CONSTRAINT pxm_demands_deadline_check CHECK (isfinite(deadline)),\n    CONSTRAINT pxm_demands_purpose_check CHECK (((length(purpose) >= 1) AND (length(purpose) <= 32))),\n    CONSTRAINT pxm_demands_state_check CHECK (((length(state) >= 1) AND (length(state) <= 32))),\n    CONSTRAINT pxm_demands_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text)),\n    CONSTRAINT pxm_demands_traffic_class_check CHECK ((traffic_class ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -27430,14 +27429,14 @@
                         "type": "p"
                     },
                     {
-                        "definition": "CHECK ((purpose = ANY (ARRAY['normal'::text, 'probe'::text])))",
+                        "definition": "CHECK (((length(purpose) >= 1) AND (length(purpose) <= 32)))",
                         "name": "pxm_demands_purpose_check",
                         "schema": "public",
                         "table_name": "pxm_demands",
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((state = ANY (ARRAY['active'::text, 'admitted'::text, 'completed'::text, 'cancelled'::text, 'expired'::text])))",
+                        "definition": "CHECK (((length(state) >= 1) AND (length(state) <= 32)))",
                         "name": "pxm_demands_state_check",
                         "schema": "public",
                         "table_name": "pxm_demands",
@@ -27652,7 +27651,7 @@
             "pxm_endpoints": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_endpoints (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    protocol text NOT NULL,\n    host text NOT NULL,\n    port integer NOT NULL,\n    credential_ref text,\n    credential_version bigint,\n    revision bigint DEFAULT 1 NOT NULL,\n    retired_at timestamp with time zone,\n    CONSTRAINT pxm_endpoints_check CHECK (((credential_ref IS NULL) = (credential_version IS NULL))),\n    CONSTRAINT pxm_endpoints_credential_ref_check CHECK ((((octet_length(credential_ref) >= 1) AND (octet_length(credential_ref) <= 255)) AND (credential_ref !~ '[[:space:]]'::text))),\n    CONSTRAINT pxm_endpoints_credential_version_check CHECK ((credential_version >= 1)),\n    CONSTRAINT pxm_endpoints_host_check CHECK ((((length(host) >= 1) AND (length(host) <= 253)) AND (host = lower(host)) AND (host !~ '[[:space:]]'::text))),\n    CONSTRAINT pxm_endpoints_port_check CHECK (((port >= 1) AND (port <= 65535))),\n    CONSTRAINT pxm_endpoints_protocol_check CHECK ((protocol = ANY (ARRAY['http'::text, 'https'::text, 'socks5'::text, 'socks5h'::text]))),\n    CONSTRAINT pxm_endpoints_revision_check CHECK ((revision >= 1)),\n    CONSTRAINT pxm_endpoints_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_endpoints (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    protocol text NOT NULL,\n    host text NOT NULL,\n    port integer NOT NULL,\n    credential_ref text,\n    credential_version bigint,\n    revision bigint DEFAULT 1 NOT NULL,\n    retired_at timestamp with time zone,\n    CONSTRAINT pxm_endpoints_check CHECK (((credential_ref IS NULL) = (credential_version IS NULL))),\n    CONSTRAINT pxm_endpoints_credential_ref_check CHECK ((((octet_length(credential_ref) >= 1) AND (octet_length(credential_ref) <= 255)) AND (credential_ref !~ '[[:space:]]'::text))),\n    CONSTRAINT pxm_endpoints_credential_version_check CHECK ((credential_version >= 1)),\n    CONSTRAINT pxm_endpoints_host_check CHECK ((((length(host) >= 1) AND (length(host) <= 253)) AND (host = lower(host)) AND (host !~ '[[:space:]]'::text))),\n    CONSTRAINT pxm_endpoints_port_check CHECK (((port >= 1) AND (port <= 65535))),\n    CONSTRAINT pxm_endpoints_protocol_check CHECK (((length(protocol) >= 1) AND (length(protocol) <= 32))),\n    CONSTRAINT pxm_endpoints_revision_check CHECK ((revision >= 1)),\n    CONSTRAINT pxm_endpoints_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -27809,7 +27808,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((protocol = ANY (ARRAY['http'::text, 'https'::text, 'socks5'::text, 'socks5h'::text])))",
+                        "definition": "CHECK (((length(protocol) >= 1) AND (length(protocol) <= 32)))",
                         "name": "pxm_endpoints_protocol_check",
                         "schema": "public",
                         "table_name": "pxm_endpoints",
@@ -27990,6 +27989,12 @@
                     }
                 ],
                 "indexes": [
+                    {
+                        "indexdef": "CREATE INDEX pxm_application_window_idx ON public.pxm_observation_applications USING btree (application_key, health_epoch, observation_id) WHERE (reducer_allowed = true)",
+                        "indexname": "pxm_application_window_idx",
+                        "schemaname": "public",
+                        "tablename": "pxm_observation_applications"
+                    },
                     {
                         "indexdef": "CREATE UNIQUE INDEX pxm_observation_applications_pkey ON public.pxm_observation_applications USING btree (id)",
                         "indexname": "pxm_observation_applications_pkey",
@@ -28193,7 +28198,7 @@
             "pxm_operations": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_operations (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    profile_id uuid NOT NULL,\n    target_id uuid NOT NULL,\n    owner_type text NOT NULL,\n    owner_id text NOT NULL,\n    owner_token text NOT NULL,\n    owner_generation bigint NOT NULL,\n    revision bigint DEFAULT 1 NOT NULL,\n    status text DEFAULT 'active'::text NOT NULL,\n    deadline timestamp with time zone NOT NULL,\n    revoked_at timestamp with time zone,\n    connect_timeout_ms integer DEFAULT 1000 NOT NULL,\n    request_timeout_ms integer DEFAULT 10000 NOT NULL,\n    max_physical_attempts integer NOT NULL,\n    authorized_attempts integer DEFAULT 0 NOT NULL,\n    external_operation_key text,\n    parent_attempt_id uuid,\n    intent_hash text,\n    purpose text DEFAULT 'ordinary'::text NOT NULL,\n    probe_token uuid,\n    CONSTRAINT pxm_operation_correlation_check CHECK (((external_operation_key IS NULL) OR (((octet_length(external_operation_key) >= 1) AND (octet_length(external_operation_key) <= 255)) AND (external_operation_key !~ '[[:space:]]'::text)))),\n    CONSTRAINT pxm_operation_intent_check CHECK (((intent_hash IS NULL) OR (intent_hash ~ '^[0-9a-f]{64}$'::text))),\n    CONSTRAINT pxm_operation_probe_token_check CHECK (((purpose = 'probe'::text) = (probe_token IS NOT NULL))),\n    CONSTRAINT pxm_operations_check CHECK (((request_timeout_ms > 0) AND (request_timeout_ms >= connect_timeout_ms))),\n    CONSTRAINT pxm_operations_check1 CHECK (((authorized_attempts >= 0) AND (authorized_attempts <= max_physical_attempts))),\n    CONSTRAINT pxm_operations_connect_timeout_ms_check CHECK ((connect_timeout_ms > 0)),\n    CONSTRAINT pxm_operations_deadline_check CHECK (isfinite(deadline)),\n    CONSTRAINT pxm_operations_max_physical_attempts_check CHECK ((max_physical_attempts > 0)),\n    CONSTRAINT pxm_operations_owner_generation_check CHECK ((owner_generation >= 1)),\n    CONSTRAINT pxm_operations_owner_id_check CHECK (((octet_length(owner_id) >= 1) AND (octet_length(owner_id) <= 255))),\n    CONSTRAINT pxm_operations_owner_token_check CHECK (((octet_length(owner_token) >= 1) AND (octet_length(owner_token) <= 255))),\n    CONSTRAINT pxm_operations_owner_type_check CHECK (((octet_length(owner_type) >= 1) AND (octet_length(owner_type) <= 64))),\n    CONSTRAINT pxm_operations_purpose_check CHECK ((purpose = ANY (ARRAY['ordinary'::text, 'probe'::text, 'diagnostic'::text]))),\n    CONSTRAINT pxm_operations_revision_check CHECK ((revision >= 1)),\n    CONSTRAINT pxm_operations_status_check CHECK ((status = ANY (ARRAY['active'::text, 'completed'::text, 'cancelled'::text, 'expired'::text]))),\n    CONSTRAINT pxm_operations_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_operations (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    profile_id uuid NOT NULL,\n    target_id uuid NOT NULL,\n    owner_type text NOT NULL,\n    owner_id text NOT NULL,\n    owner_token text NOT NULL,\n    owner_generation bigint NOT NULL,\n    revision bigint DEFAULT 1 NOT NULL,\n    status text DEFAULT 'active'::text NOT NULL,\n    deadline timestamp with time zone NOT NULL,\n    revoked_at timestamp with time zone,\n    connect_timeout_ms integer DEFAULT 1000 NOT NULL,\n    request_timeout_ms integer DEFAULT 10000 NOT NULL,\n    max_physical_attempts integer NOT NULL,\n    authorized_attempts integer DEFAULT 0 NOT NULL,\n    external_operation_key text,\n    parent_attempt_id uuid,\n    intent_hash text,\n    purpose text DEFAULT 'ordinary'::text NOT NULL,\n    probe_token uuid,\n    CONSTRAINT pxm_operation_correlation_check CHECK (((external_operation_key IS NULL) OR (((octet_length(external_operation_key) >= 1) AND (octet_length(external_operation_key) <= 255)) AND (external_operation_key !~ '[[:space:]]'::text)))),\n    CONSTRAINT pxm_operation_intent_check CHECK (((intent_hash IS NULL) OR (intent_hash ~ '^[0-9a-f]{64}$'::text))),\n    CONSTRAINT pxm_operation_probe_token_check CHECK (((purpose = 'probe'::text) = (probe_token IS NOT NULL))),\n    CONSTRAINT pxm_operations_check CHECK (((request_timeout_ms > 0) AND (request_timeout_ms >= connect_timeout_ms))),\n    CONSTRAINT pxm_operations_check1 CHECK (((authorized_attempts >= 0) AND (authorized_attempts <= max_physical_attempts))),\n    CONSTRAINT pxm_operations_connect_timeout_ms_check CHECK ((connect_timeout_ms > 0)),\n    CONSTRAINT pxm_operations_deadline_check CHECK (isfinite(deadline)),\n    CONSTRAINT pxm_operations_max_physical_attempts_check CHECK ((max_physical_attempts > 0)),\n    CONSTRAINT pxm_operations_owner_generation_check CHECK ((owner_generation >= 1)),\n    CONSTRAINT pxm_operations_owner_id_check CHECK (((octet_length(owner_id) >= 1) AND (octet_length(owner_id) <= 255))),\n    CONSTRAINT pxm_operations_owner_token_check CHECK (((octet_length(owner_token) >= 1) AND (octet_length(owner_token) <= 255))),\n    CONSTRAINT pxm_operations_owner_type_check CHECK (((octet_length(owner_type) >= 1) AND (octet_length(owner_type) <= 64))),\n    CONSTRAINT pxm_operations_purpose_check CHECK (((length(purpose) >= 1) AND (length(purpose) <= 32))),\n    CONSTRAINT pxm_operations_revision_check CHECK ((revision >= 1)),\n    CONSTRAINT pxm_operations_status_check CHECK (((length(status) >= 1) AND (length(status) <= 32))),\n    CONSTRAINT pxm_operations_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -28519,7 +28524,7 @@
                         "type": "p"
                     },
                     {
-                        "definition": "CHECK ((purpose = ANY (ARRAY['ordinary'::text, 'probe'::text, 'diagnostic'::text])))",
+                        "definition": "CHECK (((length(purpose) >= 1) AND (length(purpose) <= 32)))",
                         "name": "pxm_operations_purpose_check",
                         "schema": "public",
                         "table_name": "pxm_operations",
@@ -28533,7 +28538,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((status = ANY (ARRAY['active'::text, 'completed'::text, 'cancelled'::text, 'expired'::text])))",
+                        "definition": "CHECK (((length(status) >= 1) AND (length(status) <= 32)))",
                         "name": "pxm_operations_status_check",
                         "schema": "public",
                         "table_name": "pxm_operations",
@@ -28605,7 +28610,7 @@
             "pxm_permits": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_permits (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    operation_id uuid NOT NULL,\n    demand_id uuid NOT NULL,\n    route_id uuid NOT NULL,\n    target_id uuid NOT NULL,\n    physical_attempt_id uuid NOT NULL,\n    wire_fingerprint text NOT NULL,\n    state text DEFAULT 'reserved'::text NOT NULL,\n    cost bigint NOT NULL,\n    not_before timestamp with time zone NOT NULL,\n    expires_at timestamp with time zone NOT NULL,\n    authorized_at timestamp with time zone,\n    completed_at timestamp with time zone,\n    claim_id uuid,\n    reservation_intent text,\n    reservation_evidence jsonb DEFAULT '{}'::jsonb NOT NULL,\n    reservation_limits jsonb DEFAULT '{}'::jsonb NOT NULL,\n    lease_released_at timestamp with time zone,\n    CONSTRAINT pxm_permit_reservation_intent_check CHECK (((reservation_intent IS NULL) OR (reservation_intent ~ '^[0-9a-f]{64}$'::text))),\n    CONSTRAINT pxm_permits_check CHECK ((isfinite(not_before) AND isfinite(expires_at) AND (expires_at > not_before))),\n    CONSTRAINT pxm_permits_check1 CHECK ((((state = ANY (ARRAY['reserved'::text, 'cancelled_before_send'::text, 'expired_before_send'::text])) AND (authorized_at IS NULL) AND (claim_id IS NULL)) OR ((state = ANY (ARRAY['authorized'::text, 'completed'::text, 'unknown_after_authorization'::text])) AND (authorized_at IS NOT NULL) AND (claim_id IS NOT NULL)))),\n    CONSTRAINT pxm_permits_check2 CHECK (((state = 'completed'::text) = (completed_at IS NOT NULL))),\n    CONSTRAINT pxm_permits_cost_check CHECK ((cost > 0)),\n    CONSTRAINT pxm_permits_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'authorized'::text, 'completed'::text, 'unknown_after_authorization'::text, 'cancelled_before_send'::text, 'expired_before_send'::text]))),\n    CONSTRAINT pxm_permits_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text)),\n    CONSTRAINT pxm_permits_wire_fingerprint_check CHECK ((wire_fingerprint ~ '^[0-9a-f]{64}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_permits (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    operation_id uuid NOT NULL,\n    demand_id uuid NOT NULL,\n    route_id uuid NOT NULL,\n    target_id uuid NOT NULL,\n    physical_attempt_id uuid NOT NULL,\n    wire_fingerprint text NOT NULL,\n    state text DEFAULT 'reserved'::text NOT NULL,\n    cost bigint NOT NULL,\n    not_before timestamp with time zone NOT NULL,\n    expires_at timestamp with time zone NOT NULL,\n    authorized_at timestamp with time zone,\n    completed_at timestamp with time zone,\n    claim_id uuid,\n    reservation_intent text,\n    reservation_evidence jsonb DEFAULT '{}'::jsonb NOT NULL,\n    reservation_limits jsonb DEFAULT '{}'::jsonb NOT NULL,\n    lease_released_at timestamp with time zone,\n    CONSTRAINT pxm_permit_reservation_intent_check CHECK (((reservation_intent IS NULL) OR (reservation_intent ~ '^[0-9a-f]{64}$'::text))),\n    CONSTRAINT pxm_permits_check CHECK ((isfinite(not_before) AND isfinite(expires_at) AND (expires_at > not_before))),\n    CONSTRAINT pxm_permits_check1 CHECK ((((state = ANY (ARRAY['reserved'::text, 'cancelled_before_send'::text, 'expired_before_send'::text])) AND (authorized_at IS NULL) AND (claim_id IS NULL)) OR ((state = ANY (ARRAY['authorized'::text, 'completed'::text, 'unknown_after_authorization'::text])) AND (authorized_at IS NOT NULL) AND (claim_id IS NOT NULL)))),\n    CONSTRAINT pxm_permits_check2 CHECK (((state = 'completed'::text) = (completed_at IS NOT NULL))),\n    CONSTRAINT pxm_permits_cost_check CHECK ((cost > 0)),\n    CONSTRAINT pxm_permits_state_check CHECK (((length(state) >= 1) AND (length(state) <= 64))),\n    CONSTRAINT pxm_permits_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text)),\n    CONSTRAINT pxm_permits_wire_fingerprint_check CHECK ((wire_fingerprint ~ '^[0-9a-f]{64}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -28869,7 +28874,7 @@
                         "type": "p"
                     },
                     {
-                        "definition": "CHECK ((state = ANY (ARRAY['reserved'::text, 'authorized'::text, 'completed'::text, 'unknown_after_authorization'::text, 'cancelled_before_send'::text, 'expired_before_send'::text])))",
+                        "definition": "CHECK (((length(state) >= 1) AND (length(state) <= 64)))",
                         "name": "pxm_permits_state_check",
                         "schema": "public",
                         "table_name": "pxm_permits",
@@ -29480,7 +29485,7 @@
             "pxm_profile_health": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_profile_health (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    profile_id uuid NOT NULL,\n    state text DEFAULT 'unknown'::text NOT NULL,\n    health_epoch bigint DEFAULT 1 NOT NULL,\n    state_version bigint DEFAULT 1 NOT NULL,\n    consecutive_failures bigint DEFAULT 0 NOT NULL,\n    recent_openings bigint DEFAULT 0 NOT NULL,\n    reason_code text,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    open_until timestamp with time zone,\n    probe_token uuid,\n    probe_until timestamp with time zone,\n    stable_since timestamp with time zone,\n    CONSTRAINT pxm_profile_health_check CHECK (((probe_token IS NULL) = (probe_until IS NULL))),\n    CONSTRAINT pxm_profile_health_consecutive_failures_check CHECK ((consecutive_failures >= 0)),\n    CONSTRAINT pxm_profile_health_health_epoch_check CHECK ((health_epoch >= 1)),\n    CONSTRAINT pxm_profile_health_recent_openings_check CHECK ((recent_openings >= 0)),\n    CONSTRAINT pxm_profile_health_state_check CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text]))),\n    CONSTRAINT pxm_profile_health_state_version_check CHECK ((state_version >= 1)),\n    CONSTRAINT pxm_profile_health_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_profile_health (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    profile_id uuid NOT NULL,\n    state text DEFAULT 'unknown'::text NOT NULL,\n    health_epoch bigint DEFAULT 1 NOT NULL,\n    state_version bigint DEFAULT 1 NOT NULL,\n    consecutive_failures bigint DEFAULT 0 NOT NULL,\n    recent_openings bigint DEFAULT 0 NOT NULL,\n    reason_code text,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    open_until timestamp with time zone,\n    probe_token uuid,\n    probe_until timestamp with time zone,\n    stable_since timestamp with time zone,\n    CONSTRAINT pxm_profile_health_check CHECK (((probe_token IS NULL) = (probe_until IS NULL))),\n    CONSTRAINT pxm_profile_health_consecutive_failures_check CHECK ((consecutive_failures >= 0)),\n    CONSTRAINT pxm_profile_health_health_epoch_check CHECK ((health_epoch >= 1)),\n    CONSTRAINT pxm_profile_health_recent_openings_check CHECK ((recent_openings >= 0)),\n    CONSTRAINT pxm_profile_health_state_check CHECK (((length(state) >= 1) AND (length(state) <= 32))),\n    CONSTRAINT pxm_profile_health_state_version_check CHECK ((state_version >= 1)),\n    CONSTRAINT pxm_profile_health_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -29690,7 +29695,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))",
+                        "definition": "CHECK (((length(state) >= 1) AND (length(state) <= 32)))",
                         "name": "pxm_profile_health_state_check",
                         "schema": "public",
                         "table_name": "pxm_profile_health",
@@ -29762,7 +29767,7 @@
             "pxm_quota_reservations": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_quota_reservations (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    permit_id uuid NOT NULL,\n    budget_tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    budget_id uuid NOT NULL,\n    window_id uuid NOT NULL,\n    cost bigint NOT NULL,\n    state text NOT NULL,\n    CONSTRAINT pxm_quota_reservations_check CHECK (((budget_tenant_key = tenant_key) OR (budget_tenant_key = 'system'::text))),\n    CONSTRAINT pxm_quota_reservations_cost_check CHECK ((cost > 0)),\n    CONSTRAINT pxm_quota_reservations_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'consumed'::text, 'released'::text]))),\n    CONSTRAINT pxm_quota_reservations_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_quota_reservations (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    permit_id uuid NOT NULL,\n    budget_tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    budget_id uuid NOT NULL,\n    window_id uuid NOT NULL,\n    cost bigint NOT NULL,\n    state text NOT NULL,\n    CONSTRAINT pxm_quota_reservations_check CHECK (((budget_tenant_key = tenant_key) OR (budget_tenant_key = 'system'::text))),\n    CONSTRAINT pxm_quota_reservations_cost_check CHECK ((cost > 0)),\n    CONSTRAINT pxm_quota_reservations_state_check CHECK (((length(state) >= 1) AND (length(state) <= 32))),\n    CONSTRAINT pxm_quota_reservations_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -29875,7 +29880,7 @@
                         "type": "p"
                     },
                     {
-                        "definition": "CHECK ((state = ANY (ARRAY['reserved'::text, 'consumed'::text, 'released'::text])))",
+                        "definition": "CHECK (((length(state) >= 1) AND (length(state) <= 32)))",
                         "name": "pxm_quota_reservations_state_check",
                         "schema": "public",
                         "table_name": "pxm_quota_reservations",
@@ -29934,7 +29939,7 @@
             "pxm_quota_windows": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_quota_windows (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    budget_id uuid NOT NULL,\n    starts_at timestamp with time zone NOT NULL,\n    ends_at timestamp with time zone NOT NULL,\n    quota_limit bigint NOT NULL,\n    reserved bigint DEFAULT 0 NOT NULL,\n    spent bigint DEFAULT 0 NOT NULL,\n    window_kind text DEFAULT 'hour'::text NOT NULL,\n    policy_key text DEFAULT 'default'::text NOT NULL,\n    CONSTRAINT pxm_quota_windows_check CHECK ((isfinite(starts_at) AND isfinite(ends_at) AND (ends_at > starts_at))),\n    CONSTRAINT pxm_quota_windows_check1 CHECK (((starts_at = (date_trunc(window_kind, (starts_at AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)) AND (ends_at = (starts_at +\nCASE window_kind\n    WHEN 'hour'::text THEN '01:00:00'::interval\n    ELSE '24:00:00'::interval\nEND)))),\n    CONSTRAINT pxm_quota_windows_policy_key_check CHECK ((policy_key ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text)),\n    CONSTRAINT pxm_quota_windows_quota_limit_check CHECK ((quota_limit >= 0)),\n    CONSTRAINT pxm_quota_windows_reserved_check CHECK ((reserved >= 0)),\n    CONSTRAINT pxm_quota_windows_spent_check CHECK ((spent >= 0)),\n    CONSTRAINT pxm_quota_windows_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text)),\n    CONSTRAINT pxm_quota_windows_window_kind_check CHECK ((window_kind = ANY (ARRAY['hour'::text, 'day'::text])))\n);",
+                "definition": "CREATE TABLE public.pxm_quota_windows (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    budget_id uuid NOT NULL,\n    starts_at timestamp with time zone NOT NULL,\n    ends_at timestamp with time zone NOT NULL,\n    quota_limit bigint NOT NULL,\n    reserved bigint DEFAULT 0 NOT NULL,\n    spent bigint DEFAULT 0 NOT NULL,\n    window_kind text DEFAULT 'hour'::text NOT NULL,\n    policy_key text DEFAULT 'default'::text NOT NULL,\n    CONSTRAINT pxm_quota_windows_check CHECK ((isfinite(starts_at) AND isfinite(ends_at) AND (ends_at > starts_at))),\n    CONSTRAINT pxm_quota_windows_check1 CHECK (((starts_at = (date_trunc(window_kind, (starts_at AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)) AND (ends_at = (starts_at +\nCASE window_kind\n    WHEN 'hour'::text THEN '01:00:00'::interval\n    ELSE '24:00:00'::interval\nEND)))),\n    CONSTRAINT pxm_quota_windows_policy_key_check CHECK ((policy_key ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text)),\n    CONSTRAINT pxm_quota_windows_quota_limit_check CHECK ((quota_limit >= 0)),\n    CONSTRAINT pxm_quota_windows_reserved_check CHECK ((reserved >= 0)),\n    CONSTRAINT pxm_quota_windows_spent_check CHECK ((spent >= 0)),\n    CONSTRAINT pxm_quota_windows_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text)),\n    CONSTRAINT pxm_quota_windows_window_kind_check CHECK (((length(window_kind) >= 1) AND (length(window_kind) <= 32)))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -30143,7 +30148,7 @@
                         "type": "u"
                     },
                     {
-                        "definition": "CHECK ((window_kind = ANY (ARRAY['hour'::text, 'day'::text])))",
+                        "definition": "CHECK (((length(window_kind) >= 1) AND (length(window_kind) <= 32)))",
                         "name": "pxm_quota_windows_window_kind_check",
                         "schema": "public",
                         "table_name": "pxm_quota_windows",
@@ -30281,7 +30286,7 @@
             "pxm_reservations": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_reservations (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    permit_id uuid NOT NULL,\n    budget_id uuid NOT NULL,\n    quota_window_id uuid,\n    cost bigint NOT NULL,\n    state text NOT NULL,\n    budget_tenant_key text NOT NULL,\n    CONSTRAINT pxm_reservation_owner_check CHECK (((budget_tenant_key = tenant_key) OR (budget_tenant_key = 'system'::text))),\n    CONSTRAINT pxm_reservations_cost_check CHECK ((cost > 0)),\n    CONSTRAINT pxm_reservations_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'spent'::text, 'released'::text]))),\n    CONSTRAINT pxm_reservations_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_reservations (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    permit_id uuid NOT NULL,\n    budget_id uuid NOT NULL,\n    quota_window_id uuid,\n    cost bigint NOT NULL,\n    state text NOT NULL,\n    budget_tenant_key text NOT NULL,\n    CONSTRAINT pxm_reservation_owner_check CHECK (((budget_tenant_key = tenant_key) OR (budget_tenant_key = 'system'::text))),\n    CONSTRAINT pxm_reservations_cost_check CHECK ((cost > 0)),\n    CONSTRAINT pxm_reservations_state_check CHECK (((length(state) >= 1) AND (length(state) <= 32))),\n    CONSTRAINT pxm_reservations_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -30421,7 +30426,7 @@
                         "type": "p"
                     },
                     {
-                        "definition": "CHECK ((state = ANY (ARRAY['reserved'::text, 'spent'::text, 'released'::text])))",
+                        "definition": "CHECK (((length(state) >= 1) AND (length(state) <= 32)))",
                         "name": "pxm_reservations_state_check",
                         "schema": "public",
                         "table_name": "pxm_reservations",
@@ -30486,7 +30491,7 @@
             "pxm_route_health": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_route_health (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    route_id uuid NOT NULL,\n    state text DEFAULT 'unknown'::text NOT NULL,\n    health_epoch bigint DEFAULT 1 NOT NULL,\n    state_version bigint DEFAULT 1 NOT NULL,\n    consecutive_failures bigint DEFAULT 0 NOT NULL,\n    recent_openings bigint DEFAULT 0 NOT NULL,\n    reason_code text,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    open_until timestamp with time zone,\n    probe_token uuid,\n    probe_until timestamp with time zone,\n    stable_since timestamp with time zone,\n    credential_endpoint_id uuid,\n    credential_version bigint,\n    CONSTRAINT pxm_credential_hold_identity CHECK ((((credential_endpoint_id IS NULL) = (credential_version IS NULL)) AND (credential_version >= 1))),\n    CONSTRAINT pxm_route_health_check CHECK (((probe_token IS NULL) = (probe_until IS NULL))),\n    CONSTRAINT pxm_route_health_consecutive_failures_check CHECK ((consecutive_failures >= 0)),\n    CONSTRAINT pxm_route_health_health_epoch_check CHECK ((health_epoch >= 1)),\n    CONSTRAINT pxm_route_health_recent_openings_check CHECK ((recent_openings >= 0)),\n    CONSTRAINT pxm_route_health_state_check CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text]))),\n    CONSTRAINT pxm_route_health_state_version_check CHECK ((state_version >= 1)),\n    CONSTRAINT pxm_route_health_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_route_health (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    route_id uuid NOT NULL,\n    state text DEFAULT 'unknown'::text NOT NULL,\n    health_epoch bigint DEFAULT 1 NOT NULL,\n    state_version bigint DEFAULT 1 NOT NULL,\n    consecutive_failures bigint DEFAULT 0 NOT NULL,\n    recent_openings bigint DEFAULT 0 NOT NULL,\n    reason_code text,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    open_until timestamp with time zone,\n    probe_token uuid,\n    probe_until timestamp with time zone,\n    stable_since timestamp with time zone,\n    credential_endpoint_id uuid,\n    credential_version bigint,\n    CONSTRAINT pxm_credential_hold_identity CHECK ((((credential_endpoint_id IS NULL) = (credential_version IS NULL)) AND (credential_version >= 1))),\n    CONSTRAINT pxm_route_health_check CHECK (((probe_token IS NULL) = (probe_until IS NULL))),\n    CONSTRAINT pxm_route_health_consecutive_failures_check CHECK ((consecutive_failures >= 0)),\n    CONSTRAINT pxm_route_health_health_epoch_check CHECK ((health_epoch >= 1)),\n    CONSTRAINT pxm_route_health_recent_openings_check CHECK ((recent_openings >= 0)),\n    CONSTRAINT pxm_route_health_state_check CHECK (((length(state) >= 1) AND (length(state) <= 32))),\n    CONSTRAINT pxm_route_health_state_version_check CHECK ((state_version >= 1)),\n    CONSTRAINT pxm_route_health_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -30723,7 +30728,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))",
+                        "definition": "CHECK (((length(state) >= 1) AND (length(state) <= 32)))",
                         "name": "pxm_route_health_state_check",
                         "schema": "public",
                         "table_name": "pxm_route_health",
@@ -31161,7 +31166,7 @@
             "pxm_route_target_health": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_route_target_health (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    route_id uuid NOT NULL,\n    target_id uuid NOT NULL,\n    state text DEFAULT 'unknown'::text NOT NULL,\n    health_epoch bigint DEFAULT 1 NOT NULL,\n    state_version bigint DEFAULT 1 NOT NULL,\n    consecutive_failures bigint DEFAULT 0 NOT NULL,\n    recent_openings bigint DEFAULT 0 NOT NULL,\n    reason_code text,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    open_until timestamp with time zone,\n    probe_token uuid,\n    probe_until timestamp with time zone,\n    stable_since timestamp with time zone,\n    CONSTRAINT pxm_route_target_health_check CHECK (((probe_token IS NULL) = (probe_until IS NULL))),\n    CONSTRAINT pxm_route_target_health_consecutive_failures_check CHECK ((consecutive_failures >= 0)),\n    CONSTRAINT pxm_route_target_health_health_epoch_check CHECK ((health_epoch >= 1)),\n    CONSTRAINT pxm_route_target_health_recent_openings_check CHECK ((recent_openings >= 0)),\n    CONSTRAINT pxm_route_target_health_state_check CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text]))),\n    CONSTRAINT pxm_route_target_health_state_version_check CHECK ((state_version >= 1)),\n    CONSTRAINT pxm_route_target_health_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_route_target_health (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    route_id uuid NOT NULL,\n    target_id uuid NOT NULL,\n    state text DEFAULT 'unknown'::text NOT NULL,\n    health_epoch bigint DEFAULT 1 NOT NULL,\n    state_version bigint DEFAULT 1 NOT NULL,\n    consecutive_failures bigint DEFAULT 0 NOT NULL,\n    recent_openings bigint DEFAULT 0 NOT NULL,\n    reason_code text,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    open_until timestamp with time zone,\n    probe_token uuid,\n    probe_until timestamp with time zone,\n    stable_since timestamp with time zone,\n    CONSTRAINT pxm_route_target_health_check CHECK (((probe_token IS NULL) = (probe_until IS NULL))),\n    CONSTRAINT pxm_route_target_health_consecutive_failures_check CHECK ((consecutive_failures >= 0)),\n    CONSTRAINT pxm_route_target_health_health_epoch_check CHECK ((health_epoch >= 1)),\n    CONSTRAINT pxm_route_target_health_recent_openings_check CHECK ((recent_openings >= 0)),\n    CONSTRAINT pxm_route_target_health_state_check CHECK (((length(state) >= 1) AND (length(state) <= 32))),\n    CONSTRAINT pxm_route_target_health_state_version_check CHECK ((state_version >= 1)),\n    CONSTRAINT pxm_route_target_health_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -31381,7 +31386,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))",
+                        "definition": "CHECK (((length(state) >= 1) AND (length(state) <= 32)))",
                         "name": "pxm_route_target_health_state_check",
                         "schema": "public",
                         "table_name": "pxm_route_target_health",
@@ -31888,7 +31893,7 @@
             "pxm_target_health": {
                 "owner": "Proxyma",
                 "retention": "proxyma",
-                "definition": "CREATE TABLE public.pxm_target_health (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    target_id uuid NOT NULL,\n    state text DEFAULT 'unknown'::text NOT NULL,\n    health_epoch bigint DEFAULT 1 NOT NULL,\n    state_version bigint DEFAULT 1 NOT NULL,\n    consecutive_failures bigint DEFAULT 0 NOT NULL,\n    recent_openings bigint DEFAULT 0 NOT NULL,\n    reason_code text,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    open_until timestamp with time zone,\n    probe_token uuid,\n    probe_until timestamp with time zone,\n    stable_since timestamp with time zone,\n    availability text DEFAULT 'unknown'::text NOT NULL,\n    CONSTRAINT pxm_target_health_availability_check CHECK ((availability = ANY (ARRAY['unknown'::text, 'available'::text, 'suspect'::text, 'unavailable'::text]))),\n    CONSTRAINT pxm_target_health_check CHECK (((probe_token IS NULL) = (probe_until IS NULL))),\n    CONSTRAINT pxm_target_health_consecutive_failures_check CHECK ((consecutive_failures >= 0)),\n    CONSTRAINT pxm_target_health_health_epoch_check CHECK ((health_epoch >= 1)),\n    CONSTRAINT pxm_target_health_recent_openings_check CHECK ((recent_openings >= 0)),\n    CONSTRAINT pxm_target_health_state_check CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text]))),\n    CONSTRAINT pxm_target_health_state_version_check CHECK ((state_version >= 1)),\n    CONSTRAINT pxm_target_health_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
+                "definition": "CREATE TABLE public.pxm_target_health (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    tenant_key text NOT NULL COLLATE pg_catalog.\"C\",\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    target_id uuid NOT NULL,\n    state text DEFAULT 'unknown'::text NOT NULL,\n    health_epoch bigint DEFAULT 1 NOT NULL,\n    state_version bigint DEFAULT 1 NOT NULL,\n    consecutive_failures bigint DEFAULT 0 NOT NULL,\n    recent_openings bigint DEFAULT 0 NOT NULL,\n    reason_code text,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    open_until timestamp with time zone,\n    probe_token uuid,\n    probe_until timestamp with time zone,\n    stable_since timestamp with time zone,\n    availability text DEFAULT 'unknown'::text NOT NULL,\n    CONSTRAINT pxm_target_health_availability_check CHECK (((length(availability) >= 1) AND (length(availability) <= 32))),\n    CONSTRAINT pxm_target_health_check CHECK (((probe_token IS NULL) = (probe_until IS NULL))),\n    CONSTRAINT pxm_target_health_consecutive_failures_check CHECK ((consecutive_failures >= 0)),\n    CONSTRAINT pxm_target_health_health_epoch_check CHECK ((health_epoch >= 1)),\n    CONSTRAINT pxm_target_health_recent_openings_check CHECK ((recent_openings >= 0)),\n    CONSTRAINT pxm_target_health_state_check CHECK (((length(state) >= 1) AND (length(state) <= 32))),\n    CONSTRAINT pxm_target_health_state_version_check CHECK ((state_version >= 1)),\n    CONSTRAINT pxm_target_health_tenant_key_check CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))\n);",
                 "columns": [
                     {
                         "column_default": "gen_random_uuid()",
@@ -32073,7 +32078,7 @@
                 ],
                 "constraints": [
                     {
-                        "definition": "CHECK ((availability = ANY (ARRAY['unknown'::text, 'available'::text, 'suspect'::text, 'unavailable'::text])))",
+                        "definition": "CHECK (((length(availability) >= 1) AND (length(availability) <= 32)))",
                         "name": "pxm_target_health_availability_check",
                         "schema": "public",
                         "table_name": "pxm_target_health",
@@ -32115,7 +32120,7 @@
                         "type": "c"
                     },
                     {
-                        "definition": "CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))",
+                        "definition": "CHECK (((length(state) >= 1) AND (length(state) <= 32)))",
                         "name": "pxm_target_health_state_check",
                         "schema": "public",
                         "table_name": "pxm_target_health",
@@ -36332,7 +36337,7 @@
             },
             "constraints": [
                 "CONSTRAINT prc_analysis_runs_coverage_pair CHECK (((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)))",
-                "CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version = ANY (ARRAY[1, 2]))))",
+                "CONSTRAINT prc_analysis_runs_coverage_schema CHECK (((declared_coverage_schema_version IS NULL) OR (declared_coverage_schema_version >= 1)))",
                 "CONSTRAINT prc_analysis_runs_coverage_source CHECK (((declared_coverage_schema_version IS DISTINCT FROM 2) OR ((NOT (jsonb_typeof((declared_coverage -> 'source'::text)) IS DISTINCT FROM 'object'::text)) AND ((NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'null'::text)) OR (NOT (jsonb_typeof((declared_coverage -> 'estimates'::text)) IS DISTINCT FROM 'array'::text))))))",
                 "CONSTRAINT prc_analysis_runs_document_version_id_fkey FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)",
                 "CONSTRAINT prc_analysis_runs_expected_analysis_generation_check CHECK ((expected_analysis_generation >= 1))",

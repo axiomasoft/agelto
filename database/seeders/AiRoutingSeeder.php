@@ -16,13 +16,12 @@ final class AiRoutingSeeder extends Seeder
 {
     public function run(): void
     {
-        Provider::query()->updateOrCreate(
+        Provider::query()->firstOrCreate(
             ['code' => 'gemini'],
             [
                 'driver' => 'gemini',
                 'transport_kind' => 'direct_api',
                 'base_url' => null,
-                'connection_config' => [],
                 'is_active' => true,
             ],
         );
