@@ -12,6 +12,8 @@ use App\Dto\Procurement\Document\Download\DownloadProgress;
 use App\Dto\Procurement\Document\Download\DownloadReservations;
 use App\Dto\Procurement\Document\Download\DownloadResult;
 use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
+use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
+use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\BinaryBodyArtifact;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
@@ -28,6 +30,7 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -35,8 +38,10 @@ use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\DownloadStorageRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
@@ -93,6 +98,11 @@ final readonly class DownloadHandler implements StageHandler
         $rawProgress = $execution->lease()->checkpoint?->stageProgress;
         $progress = $rawProgress instanceof DownloadProgress ? $rawProgress : new DownloadProgress;
         $settings = $this->acquisitionSettings();
+
+        $desktopOutcome = $this->handleDesktopTaskIfPresent($head, $plan, $progress, $execution);
+        if ($desktopOutcome !== null) {
+            return $desktopOutcome;
+        }
 
         if ($settings['transportMode'] === 'browser_only') {
             return $this->escalateToBrowser($input, $plan, $progress, $execution, $settings['routeProfileKey']);
@@ -582,6 +592,162 @@ final readonly class DownloadHandler implements StageHandler
         }
 
         return null;
+    }
+
+    private function handleDesktopTaskIfPresent(
+        DocumentHead $head,
+        DocumentFetchPlan $plan,
+        DownloadProgress $progress,
+        ExecutionContext $execution,
+    ): ?StageOutcome {
+        if (! Schema::hasTable('prc_desktop_download_tasks')) {
+            return null;
+        }
+
+        $workId = $execution->lease()->workId->value->value;
+        $task = LedgerRow::one(
+            "SELECT id, status, uploaded_blob_id, uploaded_filename, uploaded_mime,
+                    uploaded_size_bytes, encode(uploaded_sha256, 'hex') AS uploaded_sha256_hex, error_code
+             FROM prc_desktop_download_tasks
+             WHERE work_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1",
+            [$workId],
+        );
+
+        if ($task === null) {
+            return null;
+        }
+
+        $status = $task->string('status');
+        if ($status === 'uploaded') {
+            return $this->consumeDesktopUploadedTask($head, $plan, $task, $execution);
+        }
+
+        if (in_array($status, ['pending', 'leased'], true)) {
+            $taskId = $task->string('id');
+            if ($progress->desktopTaskId !== $taskId) {
+                $execution->checkpoint(new DownloadProgress(
+                    $progress->httpWafFailures,
+                    $progress->varnishEmptyRetries,
+                    $taskId,
+                    $progress->excludedEgressIds,
+                ));
+            }
+
+            return new StageDeferred(
+                DeferralReason::WaitingRemoteJob,
+                new RetryAt($this->clock->dbNow()->value->modify('+60 seconds')),
+            );
+        }
+
+        if ($status === 'failed') {
+            ProcessLog::deliveryWarning('download_blocked', [
+                'stage' => 'download',
+                'reason' => 'desktop_download_failed',
+                'error_code' => $task->nullableString('error_code') ?? 'unknown',
+            ]);
+
+            return new StageBlocked(BlockedReason::PolicyReview);
+        }
+
+        return null;
+    }
+
+    private function consumeDesktopUploadedTask(
+        DocumentHead $head,
+        DocumentFetchPlan $plan,
+        LedgerRow $task,
+        ExecutionContext $execution,
+    ): StageOutcome {
+        $blobId = $task->nullableString('uploaded_blob_id');
+        if ($blobId === null) {
+            return $this->defer(DeferralReason::StorageUnavailable);
+        }
+
+        $blobRow = LedgerRow::one(
+            "SELECT *, encode(content_hash, 'hex') AS hash
+             FROM prc_document_blobs
+             WHERE id = ? AND deletion_marked_at IS NULL",
+            [$blobId],
+        );
+        if ($blobRow === null) {
+            ProcessLog::dependencyUnavailable(Dependency::Storage, new ArtifactUnavailable('Desktop uploaded blob missing.'));
+
+            return $this->defer(DeferralReason::StorageUnavailable);
+        }
+
+        $blob = ArtifactRepository::reference($blobRow);
+        $recordedSize = $task->nullableInt('uploaded_size_bytes');
+        $recordedSha = $task->nullableString('uploaded_sha256_hex');
+        if (
+            $recordedSize === null
+            || $recordedSha === null
+            || $blob->sizeBytes !== $recordedSize
+            || $blob->hash->hex !== $recordedSha
+            || $blob->sizeBytes < 1
+            || $blob->sizeBytes > $this->policy->maxBytes
+        ) {
+            return new StageBlocked(BlockedReason::PolicyReview);
+        }
+
+        if (
+            ($plan->expectedBytes !== null && $plan->expectedBytes !== $blob->sizeBytes)
+            || ($plan->expectedHash !== null && $plan->expectedHash->hex !== $blob->hash->hex)
+        ) {
+            return new StageBlocked(BlockedReason::PolicyReview);
+        }
+
+        try {
+            $prefix = $this->blobs->verifyBlobReference($blob, $execution);
+        } catch (ArtifactUnavailable|FilesystemException $failure) {
+            ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+
+            return $this->defer(DeferralReason::StorageUnavailable);
+        }
+
+        $mime = MimeDetector::of($prefix);
+        if (
+            in_array($mime, ['text/html', 'application/xhtml+xml'], true)
+            || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix) === 1
+            || EisDefaultParsingRules::isAnubisHtml($prefix)
+            || EisDefaultParsingRules::isTransientErrorHtml($prefix)
+        ) {
+            return new StageBlocked(BlockedReason::PolicyReview);
+        }
+
+        $resolvedFilename = $this->sanitizeFilename($task->nullableString('uploaded_filename') ?? $plan->filename) ?? 'document';
+        $detectedExtension = DocumentExtensionDetector::fromContent($mime, $prefix, $resolvedFilename);
+
+        $lease = $execution->lease();
+        $artifact = new VerifiedArtifact(
+            reservation: new StorageReservationRequest(
+                id: $blob->id,
+                domainId: $blob->domainId,
+                ownerToken: $lease->token,
+                generation: $lease->generation,
+                byteUpperBound: max(1, $blob->sizeBytes),
+                phase: StoragePhase::Download,
+                disk: $blob->disk,
+                workId: $lease->workId->value,
+                attemptId: $lease->attemptId,
+            ),
+            hash: $blob->hash,
+            sizeBytes: $blob->sizeBytes,
+        );
+
+        return new StageSucceeded(new DownloadResult(
+            head: $head,
+            artifact: $artifact,
+            metadata: new SourceDocumentMetadata(
+                filename: $resolvedFilename,
+                mime: $mime,
+                etag: null,
+                lastModified: null,
+                detectedExtension: $detectedExtension,
+            ),
+            preCataloguedBlob: $blob,
+        ));
     }
 
     /**

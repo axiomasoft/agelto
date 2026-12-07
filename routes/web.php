@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Documentation\PrivateDocumentationController;
+use App\Http\Controllers\Procurement\DesktopDownloadController;
 use App\Http\Controllers\Procurement\DesktopWorkstationSyncController;
 use App\Http\Middleware\EnforceJsonDepthMiddleware;
 use Illuminate\Auth\Middleware\Authenticate;
@@ -26,10 +27,22 @@ Route::match(['GET', 'HEAD'], 'admin/documentation/{path?}', PrivateDocumentatio
     ->name('admin.documentation.show');
 
 Route::prefix('api/desktop/v1')
-    ->middleware([EnforceJsonDepthMiddleware::class, 'throttle:120,1'])
+    ->middleware([EnforceJsonDepthMiddleware::class, 'throttle:240,1'])
     ->withoutMiddleware(['web'])
     ->group(function (): void {
         Route::get('config', [DesktopWorkstationSyncController::class, 'config'])->name('desktop.v1.config');
         Route::post('ack', [DesktopWorkstationSyncController::class, 'ack'])->name('desktop.v1.ack');
         Route::post('captures', [DesktopWorkstationSyncController::class, 'capture'])->name('desktop.v1.captures');
+        Route::post('downloads/next', [DesktopDownloadController::class, 'next'])->name('desktop.v1.downloads.next');
+        Route::post('downloads/{task}/heartbeat', [DesktopDownloadController::class, 'heartbeat'])
+            ->whereUuid('task')->name('desktop.v1.downloads.heartbeat');
+        Route::post('downloads/{task}/fail', [DesktopDownloadController::class, 'fail'])
+            ->whereUuid('task')->name('desktop.v1.downloads.fail');
     });
+
+// Потоковый бинарный upload (до 256 MiB): БЕЗ EnforceJsonDepthMiddleware и БЕЗ web/CSRF.
+Route::post('api/desktop/v1/downloads/{task}/upload', [DesktopDownloadController::class, 'upload'])
+    ->whereUuid('task')
+    ->middleware(['throttle:120,1'])
+    ->withoutMiddleware(['web'])
+    ->name('desktop.v1.downloads.upload');

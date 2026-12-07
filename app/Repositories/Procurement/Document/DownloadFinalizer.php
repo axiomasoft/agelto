@@ -55,7 +55,20 @@ final readonly class DownloadFinalizer implements StagePublicationRepository
         if ($work === null || ($activeIntentId = $work->nullableString('intent_id')) === null) {
             throw new \LogicException('Download artifact belongs to another execution owner.');
         }
-        $revision = $this->versions->observeLocked($result->head, $result->artifact, $result->metadata);
+        if ($result->preCataloguedBlob !== null) {
+            $blob = $result->preCataloguedBlob;
+            if (
+                $blob->domainId->value !== $owner->domainId->value
+                || $blob->hash->hex !== $result->artifact->hash->hex
+                || $blob->sizeBytes !== $result->artifact->sizeBytes
+            ) {
+                throw new \InvalidArgumentException('Pre-catalogued download blob mismatch.');
+            }
+            $revision = $this->versions->observeBlobLocked($result->head, $blob, $result->metadata);
+            app(DesktopDownloadTaskRepository::class)->markConsumedLocked($owner->workId->value, $blob->id->value);
+        } else {
+            $revision = $this->versions->observeLocked($result->head, $result->artifact, $result->metadata);
+        }
         if (DB::update("UPDATE prc_operation_intents SET state='terminal',next_due_at=clock_timestamp()+(? * interval '1 second')
             WHERE id=? AND stage='download' AND subject_kind='prc_documents' AND subject_id=? AND state='active'
             AND expected_head_generation=? AND access_policy_hash=decode(?,'hex')", [$this->policy->revalidationSeconds,

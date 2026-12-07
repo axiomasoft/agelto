@@ -250,6 +250,51 @@ final readonly class DesktopWorkstationSyncService
         });
     }
 
+    /**
+     * Проверяет, что профиль привязан к станции, подтверждён как `applied` и работает в режиме `proxy`.
+     *
+     * @return 'eligible'|'missing'|'not_applied'|'blocked'
+     */
+    public function downloadProfileEligibility(string $workstationId, string $profileName): string
+    {
+        $this->assertValidProfileName($profileName);
+
+        $binding = DB::table('prc_desktop_profile_bindings as b')
+            ->join('prc_desktop_workstations as w', 'w.id', '=', 'b.workstation_id')
+            ->where('b.workstation_id', $workstationId)
+            ->where('b.profile_name', $profileName)
+            ->first([
+                'b.route_id',
+                'b.auto_managed',
+                'b.binding_revision',
+                'b.apply_status',
+                'w.route_profile_key',
+            ]);
+
+        if ($binding === null) {
+            return 'missing';
+        }
+
+        if (self::str($binding->apply_status) !== 'applied') {
+            return 'not_applied';
+        }
+
+        $routeId = self::nullableStr($binding->route_id);
+        $removedFromProfile = false;
+        $routeProfileKey = self::nullableStr($binding->route_profile_key);
+        if ((bool) $binding->auto_managed && $routeProfileKey !== null && $routeProfileKey !== '' && $routeId !== null) {
+            $removedFromProfile = ! in_array($routeId, $this->activeProfileProxyRouteIds($routeProfileKey), true);
+        }
+
+        $descriptor = $this->computeDesiredDescriptor(
+            self::intVal($binding->binding_revision),
+            $routeId,
+            $removedFromProfile,
+        );
+
+        return $descriptor['mode'] === 'proxy' ? 'eligible' : 'blocked';
+    }
+
     /** @return array{workstation_id: string, route_profile_key: ?string, profiles: list<array<string, mixed>>} */
     public function desiredConfigForWorkstation(string $workstationId): array
     {

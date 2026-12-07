@@ -226,6 +226,58 @@ final readonly class BlobStore
         return new VerifiedArtifact(reservation: $reservation, hash: $upload->hash, sizeBytes: $upload->sizeBytes);
     }
 
+    /**
+     * Потоково проверяет размер и SHA-256 каталогизированного блоба и возвращает его первые 8 KiB.
+     */
+    public function verifyBlobReference(BlobReference $blob, ?ExecutionContext $execution = null): string
+    {
+        TransactionGuard::forbidActive('Object I/O');
+        $disk = Storage::disk($blob->disk);
+        if ($disk instanceof AwsS3V3Adapter) {
+            $disk = Storage::build([...$disk->getConfig(), 'stream_reads' => true]);
+        }
+        if (! $disk->exists($blob->objectKey)) {
+            throw new ArtifactUnavailable('Pre-catalogued blob object missing.');
+        }
+        $stream = $disk->readStream($blob->objectKey);
+        if (! is_resource($stream)) {
+            throw new ArtifactUnavailable('Pre-catalogued blob stream unavailable.');
+        }
+        $prefix = '';
+        try {
+            $context = hash_init('sha256');
+            $bytes = 0;
+            while (! feof($stream)) {
+                $execution?->tick();
+                $readLength = max(1, min(8192, $blob->sizeBytes - $bytes + 1));
+                $chunk = fread($stream, $readLength);
+                if ($chunk === false || ($chunk === '' && ! feof($stream))) {
+                    throw new ArtifactUnavailable('Pre-catalogued blob read failed.');
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $length = strlen($chunk);
+                $bytes += $length;
+                if ($bytes > $blob->sizeBytes) {
+                    throw new ArtifactUnavailable('Pre-catalogued blob exceeds recorded size.');
+                }
+                hash_update($context, $chunk);
+                if (strlen($prefix) < 8192) {
+                    $prefix .= substr($chunk, 0, 8192 - strlen($prefix));
+                }
+            }
+            $actualHash = hash_final($context);
+            if ($bytes !== $blob->sizeBytes || ! hash_equals($blob->hash->hex, $actualHash)) {
+                throw new ArtifactUnavailable('Pre-catalogued blob verification failed.');
+            }
+
+            return $prefix;
+        } finally {
+            fclose($stream);
+        }
+    }
+
     public function verify(StorageReservationRequest $reservation, ContentHash $expected, int $size, ?ExecutionContext $execution = null): VerifiedArtifact
     {
         TransactionGuard::forbidActive('Object I/O');
