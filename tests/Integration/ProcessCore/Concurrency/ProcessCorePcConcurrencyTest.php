@@ -9,6 +9,7 @@ use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
+use App\Dto\Procurement\Process\Authority\FairnessCursor;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -23,12 +24,15 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Support\Facades\DB;
+use Spatie\LaravelSettings\Support\SettingsCacheFactory;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
@@ -273,7 +277,13 @@ test('PC-5 real PG: WorkFeeder курсорно обходит первые 5 з
 //                 extraction admissions cannot exceed max_concurrent_windows_per_document!
 // ---------------------------------------------------------------------------
 
-test('PC-5 / 06 §1.3 real PG: конкурентный допуск окон одного документа строго соблюдает max_concurrent_windows_per_document', function (): void {
+/**
+ * Seeds extraction authority, one document version, and $windowCount ready extraction work rows.
+ *
+ * @return list<string>
+ */
+function pcSeedConcurrentExtractionWorks(int $windowCount, string $tag): array
+{
     ExecutionFixtures::authority([], lanes: [
         'analysis' => ['max_outstanding' => 10, 'max_running' => 10, 'low_watermark' => 9, 'refill_max' => 10],
         'analysis.extraction' => ['max_outstanding' => 10, 'max_running' => 10, 'low_watermark' => 9, 'refill_max' => 10],
@@ -281,20 +291,15 @@ test('PC-5 / 06 §1.3 real PG: конкурентный допуск окон о
     app(StageRegistry::class)->register(StageCode::Extraction, 'fixture-extraction/1');
     app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, 'fixture-extraction/1');
 
-    /** @var PipelineConcurrencySettings $settings */
-    $settings = app(PipelineConcurrencySettings::class);
-    $settings->max_concurrent_windows_per_document = 2;
-    $settings->save();
-
     AiFixtures::storageDomains();
     $recipe = AiFixtures::recipe();
     $document = DocumentStorageFixtures::document();
     $domain = DocumentStorageFixtures::domain();
     $source = DocumentStorageFixtures::observe(
         new DocumentHead($document->id, 1, null),
-        DocumentStorageFixtures::upload('pc5-conc-source', $domain),
+        DocumentStorageFixtures::upload($tag.'-source', $domain),
     );
-    $rep = DocumentStorageFixtures::upload('pc5-conc-rep', $domain);
+    $rep = DocumentStorageFixtures::upload($tag.'-rep', $domain);
     $repId = app(ProcessTransaction::class)->run(function () use ($source, $rep, $recipe, $domain): int {
         app(StorageCapacityRepository::class)->lockDomains([$domain]);
 
@@ -309,20 +314,20 @@ test('PC-5 / 06 §1.3 real PG: конкурентный допуск окон о
             new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], []),
         );
     });
-    $run = new AnalysisRunSnapshot(LedgerFixtures::uuid(), $source->id, $repId, $rep->hash, $recipe, 1, $source->head->generation, 2, 'conc');
+    $run = new AnalysisRunSnapshot(LedgerFixtures::uuid(), $source->id, $repId, $rep->hash, $recipe, 1, $source->head->generation, 2, $tag);
     $windows = [];
-    for ($i = 0; $i < 4; $i++) {
+    for ($i = 0; $i < $windowCount; $i++) {
         $start = $i;
         $windows[] = new AnalysisWindowSnapshot(LedgerFixtures::uuid(), $run, "rows:{$start}:".($start + 2), new RowRange($start, $start + 2), 1, ["p0:r{$start}" => 0, 'p0:r'.($start + 1) => 0]);
     }
-    app(ProcessTransaction::class)->run(function () use ($run, $windows, $document): void {
+    app(ProcessTransaction::class)->run(function () use ($run, $windows, $document, $windowCount): void {
         DB::select('SELECT id FROM prc_documents WHERE id=? FOR NO KEY UPDATE', [$document->id]);
         DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR NO KEY UPDATE', [$run->documentVersionId]);
         app(AnalysisRepository::class)->storeRunLocked($run);
         foreach ($windows as $window) {
             app(AnalysisRepository::class)->storeWindowLocked($window);
         }
-        app(AnalysisPlanRepository::class)->sealLocked($run, [new AnalysisWindowPlan($run, 1, new RowRange(0, 5), $windows)]);
+        app(AnalysisPlanRepository::class)->sealLocked($run, [new AnalysisWindowPlan($run, 1, new RowRange(0, $windowCount + 1), $windows)]);
     });
 
     $workIds = [];
@@ -346,25 +351,120 @@ test('PC-5 / 06 §1.3 real PG: конкурентный допуск окон о
     }
     ExecutionFixtures::ensureWorkScopes(StageCode::Extraction, 'manual');
 
-    $workerCode = <<<'PHP'
-    app(\App\Services\Procurement\Process\Execution\StageRegistry::class)->register(\App\Enums\Procurement\Process\Core\StageCode::Extraction, 'fixture-extraction/1');
-    $granted = app(\App\Services\Procurement\Process\Execution\WorkFeeder::class)->tick('analysis');
+    return $workIds;
+}
 
-    return ['granted' => $granted];
-    PHP;
+test('PC-5 / 06 §1.3 real PG: конкурентный допуск окон одного документа строго соблюдает max_concurrent_windows_per_document', function (): void {
+    /** @var PipelineConcurrencySettings $settings */
+    $settings = app(PipelineConcurrencySettings::class);
+    $originalMaxWindows = $settings->max_concurrent_windows_per_document;
+    try {
+        $workIds = pcSeedConcurrentExtractionWorks(4, 'pc5-conc');
+        $settings->max_concurrent_windows_per_document = 2;
+        $settings->save();
+        DB::update("UPDATE prc_process_lanes SET max_outstanding = 10, max_running = 10, low_watermark = 9, refill_max = 10 WHERE lane_key IN ('analysis', 'analysis.extraction')");
 
-    $results = ConcurrentTransactions::concurrently([
-        'feeder_a' => $workerCode,
-        'feeder_b' => $workerCode,
-        'feeder_c' => $workerCode,
-    ]);
+        $workerCode = <<<'PHP'
+        app(\App\Services\Procurement\Process\Execution\StageRegistry::class)->register(\App\Enums\Procurement\Process\Core\StageCode::Extraction, 'fixture-extraction/1');
+        $granted = app(\App\Services\Procurement\Process\Execution\WorkFeeder::class)->tick('analysis');
 
-    $totalGranted = $results['feeder_a']['granted'] + $results['feeder_b']['granted'] + $results['feeder_c']['granted'];
-    $admittedCount = DB::table('prc_process_work')->whereIn('id', $workIds)->where('state', 'admitted')->count();
+        return ['granted' => $granted];
+        PHP;
 
-    expect($totalGranted)->toBe(2)
-        ->and($admittedCount)->toBe(2)
-        ->and(DB::table('prc_process_incidents')->count())->toBe(0);
+        $results = ConcurrentTransactions::concurrently([
+            'feeder_a' => $workerCode,
+            'feeder_b' => $workerCode,
+            'feeder_c' => $workerCode,
+        ]);
+
+        $totalGranted = $results['feeder_a']['granted'] + $results['feeder_b']['granted'] + $results['feeder_c']['granted'];
+        $admittedCount = DB::table('prc_process_work')->whereIn('id', $workIds)->where('state', 'admitted')->count();
+
+        expect($totalGranted)->toBe(2)
+            ->and($admittedCount)->toBe(2)
+            ->and(DB::table('prc_process_incidents')->count())->toBe(0);
+    } finally {
+        app(SettingsCacheFactory::class)->build()->clear();
+        ProcessSettingsReset::forgetAll();
+        $restore = app(PipelineConcurrencySettings::class);
+        if ($restore->max_concurrent_windows_per_document !== $originalMaxWindows) {
+            $restore->max_concurrent_windows_per_document = $originalMaxWindows;
+            $restore->save();
+        }
+    }
+});
+
+test('PC-5 / 06 §1.3 real PG: конкурентное снижение max_concurrent_windows_per_document с 2 до 1 не допускает 2-е окно документа', function (): void {
+    /** @var PipelineConcurrencySettings $settings */
+    $settings = app(PipelineConcurrencySettings::class);
+    $originalMaxWindows = $settings->max_concurrent_windows_per_document;
+    try {
+        $workIds = pcSeedConcurrentExtractionWorks(2, 'pc5-cap-drop');
+        $settings->max_concurrent_windows_per_document = 2;
+        $settings->save();
+        DB::update("UPDATE prc_process_lanes SET max_outstanding = 10, max_running = 10, low_watermark = 9, refill_max = 10 WHERE lane_key IN ('analysis', 'analysis.extraction')");
+
+        $first = new WorkId(new ProcessUuid($workIds[0]));
+        expect(app(AdmissionRepository::class)->admit($first, FairnessCursor::empty(), 1)->status->value)->toBe('admitted');
+
+        $barrier = pcConcurrencyBarrierCode();
+        $settingsLower = $barrier.<<<'PHP'
+        \Illuminate\Support\Facades\Event::listen(\Spatie\LaravelSettings\Events\SettingsSaved::class, static function (\Spatie\LaravelSettings\Events\SettingsSaved $event): void {
+            if (! $event->settings instanceof \App\Settings\PipelineConcurrencySettings) {
+                return;
+            }
+            // ProcessLaneSettingsSynchronizer already holds prc_process_lanes FOR UPDATE inside this open transaction;
+            // hold before commit while admit_second blocks on the lane lock so it must read committed 1 after commit!
+            \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(831021)');
+            usleep(250_000);
+            \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_unlock(831021)');
+        });
+
+        $s = app(\App\Settings\PipelineConcurrencySettings::class);
+        $s->max_concurrent_windows_per_document = 1;
+        $s->save();
+
+        return ['saved' => $s->max_concurrent_windows_per_document];
+        PHP;
+
+        $admitSecond = $barrier.sprintf(
+            '$secondId = %s;',
+            var_export($workIds[1], true),
+        ).<<<'PHP'
+        app(\App\Services\Procurement\Process\Execution\StageRegistry::class)->register(\App\Enums\Procurement\Process\Core\StageCode::Extraction, 'fixture-extraction/1');
+        // Warm stale in-memory settings cache at 2 before settings_lower commits 1.
+        $staleCached = app(\App\Settings\PipelineConcurrencySettings::class)->max_concurrent_windows_per_document;
+
+        $await(static fn (): bool => $signal(831021));
+
+        $cursor = \App\Dto\Procurement\Process\Authority\FairnessCursor::empty()->advance('manual', \App\Enums\Procurement\Process\Core\StageCode::Extraction);
+        $res = app(\App\Repositories\Procurement\Process\Work\AdmissionRepository::class)->admit(
+            new \App\Dto\Procurement\Process\Primitives\WorkId(new \App\Dto\Procurement\Process\Primitives\ProcessUuid($secondId)),
+            $cursor,
+            1,
+        );
+
+        return ['stale_cached' => $staleCached, 'status' => $res->status->value];
+        PHP;
+
+        $results = ConcurrentTransactions::concurrently([
+            'settings_lower' => $settingsLower,
+            'admit_second' => $admitSecond,
+        ]);
+
+        expect($results['settings_lower'])->toBe(['saved' => 1])
+            ->and($results['admit_second'])->toBe(['stale_cached' => 2, 'status' => 'document_capped'])
+            ->and(DB::table('prc_process_work')->where('id', $workIds[1])->value('state'))->toBe('ready')
+            ->and(DB::table('prc_process_work')->whereIn('id', $workIds)->where('state', 'admitted')->count())->toBe(1);
+    } finally {
+        app(SettingsCacheFactory::class)->build()->clear();
+        ProcessSettingsReset::forgetAll();
+        $restore = app(PipelineConcurrencySettings::class);
+        if ($restore->max_concurrent_windows_per_document !== $originalMaxWindows) {
+            $restore->max_concurrent_windows_per_document = $originalMaxWindows;
+            $restore->save();
+        }
+    }
 });
 
 // ---------------------------------------------------------------------------
@@ -406,7 +506,7 @@ test('PC-6 real PG: объединение storage_domain_id в один отс�
                 readOnlyLane: true,
             );
             usleep(10_000);
-        });
+        }, maxAttempts: 1);
     }
 
     return ['ok' => true];

@@ -266,14 +266,50 @@ final readonly class RecoveryRepository
             return RecoveryOutcome::Skipped;
         }
 
+        $claimVisibility = $this->policy->claimVisibilitySeconds($stage);
+        $maxClaimWindow = $claimVisibility * 2;
         $row = LedgerRow::one(
-            "UPDATE prc_process_work
-             SET dispatch_generation = dispatch_generation + 1, dispatch_claim_until = clock_timestamp() + make_interval(secs => ?),
-                 transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'admitted' AND dispatch_generation = ? AND dispatch_claim_until <= clock_timestamp()
-             RETURNING dispatch_generation, transition_seq",
-            [$this->policy->claimVisibilitySeconds($stage), $snapshot->workId->value->value, $dispatch],
-        ) ?? throw new \LogicException('Redelivery fence did not match the locked admitted work.');
+            "UPDATE prc_process_work w
+             SET dispatch_generation = w.dispatch_generation + 1,
+                 dispatch_claim_until = LEAST(
+                     clock_timestamp() + make_interval(secs => ?),
+                     g.admitted_at + make_interval(secs => ?)
+                 ),
+                 transition_seq = w.transition_seq + 1, updated_at = clock_timestamp()
+             FROM prc_admission_groups g
+             WHERE w.id = ? AND w.state = 'admitted' AND w.dispatch_generation = ? AND w.dispatch_claim_until <= clock_timestamp()
+               AND g.id = ? AND g.state = 'admitted' AND g.dispatch_generation = ?
+               AND g.admitted_at + make_interval(secs => ?) > clock_timestamp()
+             RETURNING w.dispatch_generation, w.transition_seq",
+            [$claimVisibility, $maxClaimWindow, $snapshot->workId->value->value, $dispatch, $group->string('id'), $dispatch, $maxClaimWindow],
+        );
+        if ($row === null) {
+            $released = LedgerRow::one(
+                "UPDATE prc_process_work
+                 SET state = 'ready', reason_code = NULL, dispatch_claim_until = NULL,
+                     transition_seq = transition_seq + 1, updated_at = clock_timestamp()
+                 WHERE id = ? AND state = 'admitted' AND dispatch_generation = ? AND dispatch_claim_until <= clock_timestamp()
+                 RETURNING transition_seq",
+                [$snapshot->workId->value->value, $dispatch],
+            ) ?? throw new \LogicException('Admitted deadline release fence did not match the locked work.');
+            $this->works->releaseGroupLocked($group, count($prefix->members), 'claim_expired');
+            $this->transitions->recordWork(new TransitionData(
+                eventId: $ids['event'],
+                projectionMessageId: $ids['projection'],
+                entityId: $snapshot->workId->value,
+                entitySeq: $released->int('transition_seq'),
+                previousState: WorkState::Admitted->value,
+                newState: WorkState::Ready->value,
+                reasonCode: 'claim_expired',
+                actor: ActorKind::Reconciler,
+                generation: $work->int('generation'),
+            ));
+            $parentLaneKey = $this->policy->parentLane($stage);
+            $this->outbox->enqueueFeederWake($ids['feed'], $parentLaneKey);
+            $this->outbox->wakeAdmittedForLane($prefix->lane($parentLaneKey)->id);
+
+            return RecoveryOutcome::Recovered;
+        }
         if (DB::update(
             "UPDATE prc_admission_groups SET dispatch_generation = ?, version = version + 1
              WHERE id = ? AND state = 'admitted' AND dispatch_generation = ? AND version = ?",

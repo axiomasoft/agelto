@@ -35,9 +35,7 @@ use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\PipelineConcurrencySettings;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
  * Admission ready/due work в admitted. Одна короткая
@@ -90,9 +88,7 @@ final readonly class AdmissionRepository
                     : AdmissionStatus::NotEligible);
             }
             $eligibility = $this->authority->readEligibilityAuthority($this->parentEligiblePairs($snapshot));
-            $perDocumentLimited = $this->policy->enforcesPerDocumentWindowLimit($snapshot->handler->stage);
-            $maxPerDocument = $perDocumentLimited ? $this->maxConcurrentWindowsPerDocument() : null;
-            $result = $this->transaction->run(fn (): AdmissionResult => $this->admitLocked($snapshot, $expectedCursor, $eligibleCohorts, $ids, $eligibility, $maxPerDocument));
+            $result = $this->transaction->run(fn (): AdmissionResult => $this->admitLocked($snapshot, $expectedCursor, $eligibleCohorts, $ids, $eligibility));
             if ($result->status === AdmissionStatus::InvariantViolation) {
                 $this->transaction->run(fn () => $this->incidents->openMembershipIncident(
                     $snapshot->workId, 'lane:'.$this->policy->parentLane($snapshot->handler->stage), 'admit',
@@ -121,6 +117,8 @@ final readonly class AdmissionRepository
         }
         $values = array_map(static fn (StageCode $code): string => $code->value, $stages);
         $stageValues = implode(', ', array_fill(0, count($values), '(?::text)'));
+        $bindings = $values;
+        $documentFilter = $this->documentCapFilterSql($stages, 'w.stage', $bindings);
 
         return array_map(static fn (LedgerRow $row): array => ['stage' => StageCode::from($row->string('stage')), 'cohort' => $row->string('cohort_key')], LedgerRow::all(
             "WITH RECURSIVE requested(stage) AS (VALUES {$stageValues}),
@@ -150,11 +148,11 @@ final readonly class AdmissionRepository
              FROM stage_cohorts sc
              WHERE EXISTS (
                  SELECT 1 FROM prc_process_work w
-                 WHERE w.stage = sc.stage AND w.cohort_key = sc.cohort_key AND ".self::ELIGIBLE_WORK.'
+                 WHERE w.stage = sc.stage AND w.cohort_key = sc.cohort_key AND ".self::ELIGIBLE_WORK."{$documentFilter}
                  LIMIT 1
              )
-             ORDER BY sc.cohort_key COLLATE "C", sc.stage::text COLLATE "C"',
-            $values,
+             ORDER BY sc.cohort_key COLLATE \"C\", sc.stage::text COLLATE \"C\"",
+            $bindings,
         ));
     }
 
@@ -205,23 +203,7 @@ final readonly class AdmissionRepository
             array_push($bindings, $cursor['bucket'], $cursor['priority'], $cursor['created_at'], $cursor['id']);
         }
 
-        $documentFilter = '';
-        $perDocumentLimited = $this->policy->enforcesPerDocumentWindowLimit($code);
-        if ($perDocumentLimited) {
-            $lanes = $this->policy->requiredLanes($code);
-            $lastIndex = array_key_last($lanes);
-            $cappedVersions = $lastIndex !== null
-                ? $this->cappedDocumentVersionIds($lanes[$lastIndex], $this->maxConcurrentWindowsPerDocument())
-                : [];
-            if ($cappedVersions !== []) {
-                $documentFilter = ' AND NOT (COALESCE(
-                    (SELECT ar_cap.document_version_id FROM prc_analysis_runs ar_cap WHERE ar_cap.id = w.analysis_run_id),
-                    (SELECT ar_cap.document_version_id FROM prc_analysis_windows aw_cap JOIN prc_analysis_runs ar_cap ON ar_cap.id = aw_cap.run_id WHERE aw_cap.id = w.analysis_window_id),
-                    -1
-                ) = ANY(?::bigint[]))';
-                $bindings[] = '{'.implode(',', $cappedVersions).'}';
-            }
-        }
+        $documentFilter = $this->documentCapFilterSql([$code], 'w.stage', $bindings);
 
         $bindings[] = $this->policy->candidateLimit;
         $rows = LedgerRow::all(
@@ -261,7 +243,7 @@ final readonly class AdmissionRepository
      * @param  array{group: ProcessUuid, event: ProcessUuid, projection: ProcessUuid, wake: ProcessUuid}  $ids
      * @param  array<string, EligibilityAuthority|AuthorityGap>  $eligibility
      */
-    private function admitLocked(AuthoritySnapshot $snapshot, FairnessCursor $expectedCursor, int $eligibleCohorts, array $ids, array $eligibility, ?int $maxPerDocument): AdmissionResult
+    private function admitLocked(AuthoritySnapshot $snapshot, FairnessCursor $expectedCursor, int $eligibleCohorts, array $ids, array $eligibility): AdmissionResult
     {
         $eligibilitySnapshots = array_values(array_filter(
             $eligibility,
@@ -310,6 +292,17 @@ final readonly class AdmissionRepository
         if ($cursor != $expectedCursor) {
             return AdmissionResult::refused(AdmissionStatus::CursorMoved);
         }
+        if ($this->policy->enforcesPerDocumentWindowLimit($code)) {
+            $maxPerDocument = $this->maxConcurrentWindowsPerDocument();
+            $documentVersionId = self::lockedDocumentVersionId($prefix->subjects);
+            $lastLaneIndex = array_key_last($requiredLanes);
+            if ($documentVersionId !== null && $lastLaneIndex !== null) {
+                $leafLane = $prefix->lane($requiredLanes[$lastLaneIndex]);
+                if ($this->activeForDocumentVersion($leafLane->id, $documentVersionId) >= $maxPerDocument) {
+                    return AdmissionResult::refused(AdmissionStatus::DocumentCapped);
+                }
+            }
+        }
         $currentCohorts = $this->lockedEligibleCohorts($snapshot, $prefix, $eligibility);
         if ($currentCohorts === null) {
             // Новая pair требует более ранних authorities: никакого late lock после work.
@@ -321,16 +314,6 @@ final readonly class AdmissionRepository
         $cohort = $work->string('cohort_key');
         if ($currentCohorts >= 2 && ($this->activeByCohort($parent->id)[$cohort] ?? 0) >= (int) ceil($parent->maxOutstanding / 2)) {
             return AdmissionResult::refused(AdmissionStatus::CohortCapped);
-        }
-        if ($maxPerDocument !== null) {
-            $documentVersionId = self::lockedDocumentVersionId($prefix->subjects);
-            $lastLaneIndex = array_key_last($requiredLanes);
-            if ($documentVersionId !== null && $lastLaneIndex !== null) {
-                $leafLane = $prefix->lane($requiredLanes[$lastLaneIndex]);
-                if ($this->activeForDocumentVersion($leafLane->id, $documentVersionId) >= $maxPerDocument) {
-                    return AdmissionResult::refused(AdmissionStatus::DocumentCapped);
-                }
-            }
         }
 
         return $this->grantLocked($snapshot, $prefix, $cursor->advance($cohort, $code), $ids);
@@ -374,11 +357,13 @@ final readonly class AdmissionRepository
     /** @return list<EligibilityPair> Same installed-handler boundary as feeder selection. */
     private function parentEligiblePairs(AuthoritySnapshot $candidate): array
     {
+        $stages = [];
         $versions = [];
         $bindings = [];
         foreach ($this->policy->stagesOfParentLane($this->policy->parentLane($candidate->handler->stage)) as $stage) {
             $version = $this->registry->handlerVersion($stage);
             if ($version !== null) {
+                $stages[] = $stage;
                 $versions[] = '(?::text, ?::text)';
                 array_push($bindings, $stage->value, $version);
             }
@@ -386,6 +371,7 @@ final readonly class AdmissionRepository
         if ($versions === []) {
             return [];
         }
+        $documentFilter = $this->documentCapFilterSql($stages, 'w.stage', $bindings);
 
         return array_map(static fn (LedgerRow $row): array => [
             'cohort' => $row->string('cohort_key'),
@@ -432,11 +418,45 @@ final readonly class AdmissionRepository
              JOIN active_handlers ah ON ah.stage = sc.stage
              WHERE EXISTS (
                  SELECT 1 FROM prc_process_work w
-                 WHERE w.stage = sc.stage AND w.cohort_key = sc.cohort_key AND ".self::ELIGIBLE_WORK.'
+                 WHERE w.stage = sc.stage AND w.cohort_key = sc.cohort_key AND ".self::ELIGIBLE_WORK."{$documentFilter}
                  LIMIT 1
-             )',
+             )",
             $bindings,
         ));
+    }
+
+    /**
+     * @param  list<StageCode>  $stages
+     * @param  list<mixed>  $bindings
+     */
+    private function documentCapFilterSql(array $stages, string $stageColumn, array &$bindings): string
+    {
+        $clauses = [];
+        $maxPerDocument = null;
+        foreach ($stages as $stage) {
+            if (! $this->policy->enforcesPerDocumentWindowLimit($stage)) {
+                continue;
+            }
+            $lanes = $this->policy->requiredLanes($stage);
+            $lastIndex = array_key_last($lanes);
+            if ($lastIndex === null) {
+                continue;
+            }
+            $maxPerDocument ??= $this->maxConcurrentWindowsPerDocument();
+            $cappedVersions = $this->cappedDocumentVersionIds($lanes[$lastIndex], $maxPerDocument);
+            if ($cappedVersions === []) {
+                continue;
+            }
+            $clauses[] = "({$stageColumn} = ? AND COALESCE(
+                (SELECT ar_cap.document_version_id FROM prc_analysis_runs ar_cap WHERE ar_cap.id = w.analysis_run_id),
+                (SELECT ar_cap.document_version_id FROM prc_analysis_windows aw_cap JOIN prc_analysis_runs ar_cap ON ar_cap.id = aw_cap.run_id WHERE aw_cap.id = w.analysis_window_id),
+                -1
+            ) = ANY(?::bigint[]))";
+            $bindings[] = $stage->value;
+            $bindings[] = '{'.implode(',', $cappedVersions).'}';
+        }
+
+        return $clauses === [] ? '' : ' AND NOT ('.implode(' OR ', $clauses).')';
     }
 
     /**
@@ -480,13 +500,23 @@ final readonly class AdmissionRepository
         );
     }
 
+    /** Reads committed per-document cap directly from DB, bypassing stale in-memory/Redis cache. */
     private function maxConcurrentWindowsPerDocument(): int
     {
-        try {
-            return max(1, app(PipelineConcurrencySettings::class)->max_concurrent_windows_per_document);
-        } catch (MissingSettings|QueryException) {
+        $row = LedgerRow::one(
+            'SELECT payload::text AS payload
+             FROM prc_settings
+             WHERE "group" = ? AND name = ?',
+            [PipelineConcurrencySettings::group(), 'max_concurrent_windows_per_document'],
+        );
+        if ($row === null) {
             return self::DEFAULT_MAX_CONCURRENT_WINDOWS_PER_DOCUMENT;
         }
+        $decoded = json_decode($row->string('payload'), true);
+
+        return is_int($decoded) || is_numeric($decoded)
+            ? max(1, (int) $decoded)
+            : self::DEFAULT_MAX_CONCURRENT_WINDOWS_PER_DOCUMENT;
     }
 
     /** @param array<string, LockedSubject> $subjects */

@@ -79,6 +79,9 @@ use App\Services\Procurement\Process\Projection\ProjectionRebuilder;
 use App\Services\Procurement\Process\Projection\ProjectionRetention;
 use App\Services\Procurement\Process\Projection\RetentionService;
 use App\Settings\PipelineConcurrencySettings;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -476,8 +479,14 @@ test('PC-4: CapacityWait не ломает projectionLag и RetentionService, о
         ->and(DB::table('prc_process_transitions')->where('reason_code', 'capacity_wait')->count())->toBe(0);
 
     // Bounded dispatch_claim_until: once admitted_at + 2 * claim_visibility is reached, CapacityWait does NOT extend further.
-    DB::update("UPDATE prc_admission_groups SET admitted_at = clock_timestamp() - interval '700 seconds' WHERE work_id = ?", [$listingB->value->value]);
-    DB::update("UPDATE prc_process_work SET dispatch_claim_until = clock_timestamp() + interval '20 seconds' WHERE id = ?", [$listingB->value->value]);
+    DB::update("UPDATE prc_admission_groups SET admitted_at = clock_timestamp() - interval '580 seconds' WHERE work_id = ?", [$listingB->value->value]);
+    DB::update(
+        "UPDATE prc_process_work w
+         SET dispatch_claim_until = g.admitted_at + interval '600 seconds'
+         FROM prc_admission_groups g
+         WHERE w.id = ? AND g.work_id = w.id AND g.state <> 'released'",
+        [$listingB->value->value],
+    );
     $beforeClaimUntil = DB::table('prc_process_work')->where('id', $listingB->value->value)->value('dispatch_claim_until');
 
     expect($works->claim($listingB, ExecutionFixtures::delivery($listingB))->status)->toBe(ClaimStatus::CapacityWait);
@@ -646,6 +655,7 @@ test('PC-5 / 06 §1.3: anti-monopoly лимит max_concurrent_windows_per_docum
 
         /** @var PipelineConcurrencySettings $settings */
         $settings = app(PipelineConcurrencySettings::class);
+        $originalMaxWindows = $settings->max_concurrent_windows_per_document;
         $settings->max_concurrent_windows_per_document = 2;
         $settings->save();
         // Reset lanes after SettingsSaved synchronizer so max_outstanding=10 stays exact for this 5x2 pool assertion.
@@ -709,6 +719,13 @@ test('PC-5 / 06 §1.3: anti-monopoly лимит max_concurrent_windows_per_docum
         expect(app(AdmissionRepository::class)->admit($doc1Remaining[0], $cursor, 1)->status)
             ->toBe(AdmissionStatus::Admitted);
     } finally {
+        if (isset($originalMaxWindows)) {
+            $restore = app(PipelineConcurrencySettings::class);
+            if ($restore->max_concurrent_windows_per_document !== $originalMaxWindows) {
+                $restore->max_concurrent_windows_per_document = $originalMaxWindows;
+                $restore->save();
+            }
+        }
         ExecutionFixtures::truncateLedger();
         DocumentStorageFixtures::reset();
         DB::beginTransaction();
@@ -873,6 +890,271 @@ test('PC-6: DocumentStorageReconciler вызывает $heartbeat() на каж�
             ->toBe(DaemonLoop::STOP_MAX_TICKS)
             ->and($beatSqlCount)->toBeGreaterThanOrEqual(3);
     } finally {
+        ExecutionFixtures::truncateLedger();
+        DocumentStorageFixtures::reset();
+        DB::beginTransaction();
+    }
+});
+
+test('PC-4: RecoveryRepository соблюдает абсолютный deadline capacity-wait группы — ограничивает redelivery до срока и освобождает группу после истечения', function (): void {
+    FinalizeFixtures::authority([StageCode::Listing], lanes: [
+        'acquisition' => ['max_outstanding' => 4, 'max_running' => 1, 'low_watermark' => 3, 'refill_max' => 4],
+        'acquisition.listing' => ['max_outstanding' => 4, 'max_running' => 1, 'low_watermark' => 3, 'refill_max' => 4],
+    ]);
+    $holder = ExecutionFixtures::listingWork('manual');
+    $waiting = ExecutionFixtures::listingWork('manual');
+    expect(app(WorkFeeder::class)->tick('acquisition'))->toBe(2);
+
+    $works = app(WorkStoreRepository::class);
+    expect($works->claim($holder, ExecutionFixtures::delivery($holder))->status)->toBe(ClaimStatus::Claimed)
+        ->and($works->claim($waiting, ExecutionFixtures::delivery($waiting))->status)->toBe(ClaimStatus::CapacityWait);
+
+    // 1. Before absolute group deadline (admitted_at + 600s): recovery caps redelivery at admitted_at + 600s, NOT now + 300s.
+    DB::update("UPDATE prc_admission_groups SET admitted_at = clock_timestamp() - interval '500 seconds' WHERE work_id = ? AND state <> 'released'", [$waiting->value->value]);
+    DB::update("UPDATE prc_process_work SET dispatch_claim_until = clock_timestamp() - interval '10 seconds' WHERE id = ?", [$waiting->value->value]);
+    expect(app(RecoveryReconciler::class)->recoverAdmitted())->toBe(1);
+
+    $bounded = DB::selectOne(
+        "SELECT w.state, w.dispatch_generation, w.dispatch_claim_until <= g.admitted_at + interval '600 seconds' AS within_deadline
+         FROM prc_process_work w
+         JOIN prc_admission_groups g ON g.work_id = w.id AND g.state <> 'released'
+         WHERE w.id = ?",
+        [$waiting->value->value],
+    );
+    expect([$bounded->state, $bounded->dispatch_generation, $bounded->within_deadline])->toBe(['admitted', 3, true]);
+
+    // 2. Subsequent CapacityWait still keeps dispatch_claim_until <= admitted_at + 600s, and once past deadline recovery releases group + reservations!
+    expect($works->claim($waiting, ExecutionFixtures::delivery($waiting))->status)->toBe(ClaimStatus::CapacityWait);
+    DB::update("UPDATE prc_admission_groups SET admitted_at = clock_timestamp() - interval '620 seconds' WHERE work_id = ? AND state <> 'released'", [$waiting->value->value]);
+    DB::update("UPDATE prc_process_work SET dispatch_claim_until = clock_timestamp() - interval '5 seconds' WHERE id = ?", [$waiting->value->value]);
+
+    expect(app(RecoveryReconciler::class)->recoverAdmitted())->toBe(1);
+
+    $releasedRow = ExecutionFixtures::work($waiting);
+    $releasedGroup = DB::table('prc_admission_groups')->where('work_id', $waiting->value->value)->sole();
+    expect([$releasedRow->state, $releasedRow->reason_code, $releasedRow->dispatch_claim_until])->toBe(['ready', null, null])
+        ->and([$releasedGroup->state, $releasedGroup->release_reason])->toBe(['released', 'claim_expired'])
+        ->and(DB::table('prc_process_reservations')->where('work_id', $waiting->value->value)->count())->toBe(0)
+        ->and(ExecutionFixtures::laneCounts('acquisition'))->toBe(['outstanding' => 1, 'running' => 1]);
+
+    // Re-queued work can be cleanly re-admitted by WorkFeeder on the next tick!
+    expect(app(WorkFeeder::class)->tick('acquisition'))->toBe(1)
+        ->and(ExecutionFixtures::work($waiting)->state)->toBe('admitted');
+});
+
+test('PC-5: WorkFeeder сохраняет курсор продолжения и не допускает голодания кандидата на странице 21+ при >100 пропущенных строках', function (): void {
+    config()->set('process.admission.candidate_limit', 5);
+    ExecutionFixtures::authority([StageCode::Listing], lanes: [
+        'acquisition' => ['max_outstanding' => 10, 'max_running' => 4, 'low_watermark' => 9, 'refill_max' => 4],
+        'acquisition.listing' => ['max_outstanding' => 10, 'max_running' => 4, 'low_watermark' => 9, 'refill_max' => 4],
+    ]);
+
+    // Seed 105 persistently skipped works (pages 1..21 at candidate_limit=5) ahead of #106 on page 22.
+    $skipped = [];
+    for ($i = 0; $i < 105; $i++) {
+        $w = ExecutionFixtures::listingWork('manual');
+        ExecutionFixtures::age($w, 300 - $i);
+        DB::insert(
+            "INSERT INTO prc_admission_groups (id, work_id, dispatch_generation, required_lane_set_hash, state, admitted_at)
+             VALUES (?, ?, 1, decode(?, 'hex'), 'admitted', clock_timestamp())",
+            [LedgerFixtures::uuid()->value, $w->value->value, ExecutionFixtures::hash('starve-'.$i)->hex],
+        );
+        $skipped[] = $w;
+    }
+
+    $page22Healthy = ExecutionFixtures::listingWork('manual');
+    ExecutionFixtures::age($page22Healthy, 5);
+
+    $feeder = app(WorkFeeder::class);
+    expect($feeder->tick('acquisition'))->toBe(0)
+        ->and(ExecutionFixtures::work($page22Healthy)->state)->toBe('ready')
+        ->and($feeder->tick('acquisition'))->toBe(1)
+        ->and(ExecutionFixtures::work($page22Healthy)->state)->toBe('admitted');
+
+    foreach ($skipped as $w) {
+        expect(ExecutionFixtures::work($w)->state)->toBe('ready');
+    }
+});
+
+test('PC-5 / 06 §1.3: когорта с исключительно capped-документами не отнимает квоту lane у другой когорты с доступными документами', function (): void {
+    DB::commit();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    try {
+        pcSetupExtractionAuthority([
+            'analysis' => ['max_outstanding' => 10, 'max_running' => 10, 'low_watermark' => 9, 'refill_max' => 10],
+            'analysis.extraction' => ['max_outstanding' => 10, 'max_running' => 10, 'low_watermark' => 9, 'refill_max' => 10],
+        ]);
+        /** @var PipelineConcurrencySettings $settings */
+        $settings = app(PipelineConcurrencySettings::class);
+        $originalMaxWindows = $settings->max_concurrent_windows_per_document;
+        $settings->max_concurrent_windows_per_document = 2;
+        $settings->save();
+        DB::update("UPDATE prc_process_lanes SET max_outstanding = 10, max_running = 10, low_watermark = 9, refill_max = 10 WHERE lane_key IN ('analysis', 'analysis.extraction')");
+
+        // Cohort A (platform:eis): Doc A has 4 windows — admit 2 so Doc A is capped, leaving 2 capped ready windows.
+        $cohortA = pcCreateDocumentExtractionWindows(4, 'platform:eis', ageSeconds: 200);
+        ExecutionFixtures::ensureWorkScopes(StageCode::Extraction, 'platform:eis');
+        ExecutionFixtures::ensureWorkScopes(StageCode::Extraction, 'manual');
+        $admissions = app(AdmissionRepository::class);
+        expect($admissions->admit($cohortA['works'][0], FairnessCursor::empty(), 1)->status)->toBe(AdmissionStatus::Admitted)
+            ->and($admissions->admit($cohortA['works'][1], FairnessCursor::empty()->advance('platform:eis', StageCode::Extraction), 1)->status)->toBe(AdmissionStatus::Admitted);
+
+        // Cohort B (manual): 5 active windows across 3 docs (= ceil(10/2)), plus 3 eligible ready windows on uncapped docs.
+        $cohortB1 = pcCreateDocumentExtractionWindows(2, 'manual', ageSeconds: 150);
+        $cohortB2 = pcCreateDocumentExtractionWindows(2, 'manual', ageSeconds: 140);
+        $cohortB3 = pcCreateDocumentExtractionWindows(1, 'manual', ageSeconds: 130);
+        foreach ([...$cohortB1['works'], ...$cohortB2['works'], ...$cohortB3['works']] as $activeB) {
+            $row = DB::table('prc_process_lanes')->where('lane_key', 'analysis')->first(['fairness_cursor', 'fairness_cursor_schema_version']);
+            $cursor = app(ProcessPayloadCodec::class)->decodeFairnessCursor(new VersionedPayload($row->fairness_cursor, (int) $row->fairness_cursor_schema_version));
+            expect($admissions->admit($activeB, $cursor, 1)->status)->toBe(AdmissionStatus::Admitted);
+        }
+
+        $cohortBEligible1 = pcCreateDocumentExtractionWindows(2, 'manual', ageSeconds: 100);
+        $cohortBEligible2 = pcCreateDocumentExtractionWindows(1, 'manual', ageSeconds: 90);
+
+        // Cohort A has ONLY capped work queued, so Cohort B must be allowed to fill the remaining 3 slots (5 -> 8, total 10)!
+        expect(app(WorkFeeder::class)->tick('analysis'))->toBe(3)
+            ->and(ExecutionFixtures::laneCounts('analysis'))->toBe(['outstanding' => 10, 'running' => 0])
+            ->and($admissions->activeByCohort(DB::table('prc_process_lanes')->where('lane_key', 'analysis')->value('id')))
+            ->toBe(['manual' => 8, 'platform:eis' => 2]);
+
+        foreach ([...$cohortBEligible1['works'], ...$cohortBEligible2['works']] as $grantedB) {
+            expect(ExecutionFixtures::work($grantedB)->state)->toBe('admitted');
+        }
+        expect(ExecutionFixtures::work($cohortA['works'][2])->state)->toBe('ready')
+            ->and(ExecutionFixtures::work($cohortA['works'][3])->state)->toBe('ready');
+    } finally {
+        if (isset($originalMaxWindows)) {
+            $restore = app(PipelineConcurrencySettings::class);
+            if ($restore->max_concurrent_windows_per_document !== $originalMaxWindows) {
+                $restore->max_concurrent_windows_per_document = $originalMaxWindows;
+                $restore->save();
+            }
+        }
+        ExecutionFixtures::truncateLedger();
+        DocumentStorageFixtures::reset();
+        DB::beginTransaction();
+    }
+});
+
+test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и обновляет heartbeat между шагами deleteMarked на одном медленном кандидате и длинном батче', function (): void {
+    DB::commit();
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+    $originalS3 = config('filesystems.disks.s3');
+    try {
+        $domain = DocumentStorageFixtures::domain(100_000, 'pc6-s3-hb');
+        $policy = new DaemonPolicy(app('config'), maxTicks: 1);
+        $clock = new class implements ProcessClock
+        {
+            public int $seconds = 0;
+
+            public function dbNow(): DbInstant
+            {
+                return app(SystemProcessClock::class)->dbNow();
+            }
+
+            public function monotonicNs(): int
+            {
+                return $this->seconds * 1_000_000_000;
+            }
+
+            public function sleep(Duration $duration): void {}
+        };
+
+        $observedTimeouts = [];
+        $stepSeconds = $policy->heartbeatSeconds + 6; // 16s per S3 request: 2 requests (DELETE+HEAD) = 32s > 30s liveSeconds!
+        $configureSlowS3 = static function () use ($clock, &$stepSeconds, &$observedTimeouts): void {
+            Storage::forgetDisk('s3');
+            config()->set('filesystems.disks.s3', [
+                'driver' => 's3',
+                'key' => 'test-key',
+                'secret' => 'test-secret',
+                'region' => 'us-east-1',
+                'bucket' => 'test-bucket',
+                'endpoint' => 'http://127.0.0.1:9000',
+                'use_path_style_endpoint' => true,
+                'stream_reads' => true,
+                'throw' => true,
+                'report' => false,
+                'http' => ['connect_timeout' => 5, 'timeout' => 60],
+                'http_handler' => static function ($request, array $options) use ($clock, &$stepSeconds, &$observedTimeouts) {
+                    $observedTimeouts[] = $options['timeout'] ?? null;
+                    $clock->seconds += $stepSeconds;
+                    if ($request->getMethod() === 'HEAD') {
+                        $res = new Response(404);
+
+                        return Create::rejectionFor([
+                            'response' => $res,
+                            'connection_error' => false,
+                            'exception' => ClientException::create($request, $res),
+                        ]);
+                    }
+
+                    return Create::promiseFor(new Response(200));
+                },
+            ]);
+        };
+        $configureSlowS3();
+
+        $seedMarkedBlob = static function (string $keySuffix) use ($domain): void {
+            $id = LedgerFixtures::uuid()->value;
+            $hash = hash('sha256', 'pc6-s3-'.$keySuffix);
+            DB::insert(
+                "INSERT INTO prc_document_blobs
+                    (id, storage_domain_id, content_hash, disk, object_key, size_bytes, deletion_generation, verified_at, deletion_marked_at)
+                 VALUES (?, ?, decode(?, 'hex'), 's3', ?, 128, 1, clock_timestamp() - interval '1 hour', clock_timestamp() - interval '1 hour')",
+                [$id, $domain->value, $hash, 'blobs/pc6-'.$keySuffix],
+            );
+            DB::update('UPDATE prc_storage_domains SET accounted_durable_bytes = accounted_durable_bytes + 128 WHERE id = ?', [$domain->value]);
+        };
+
+        // 1. Single slow candidate: DELETE (16s) + HEAD (16s) = 32s > 30s liveSeconds, yet intermediate heartbeats keep daemon alive!
+        $seedMarkedBlob('single-slow');
+
+        $heartbeats = app(DaemonHeartbeatRepository::class);
+        $reconciler = app(DocumentStorageReconciler::class);
+        $daemon = new ReconcileDaemon($policy);
+        $daemon->register($reconciler);
+
+        $beatSqlCount = 0;
+        DB::listen(static function (QueryExecuted $query) use (&$beatSqlCount): void {
+            if (str_starts_with($query->sql, 'UPDATE prc_process_daemon_heartbeats SET last_tick_at')) {
+                $beatSqlCount++;
+            }
+        });
+
+        $instance = LedgerFixtures::uuid();
+        $loop = new DaemonLoop(clock: $clock, heartbeats: $heartbeats, policy: $policy, memoryUsage: static fn (): int => 0);
+        expect($loop->run(daemon: $daemon, instance: $instance, shouldStop: static fn (): bool => false))
+            ->toBe(DaemonLoop::STOP_MAX_TICKS)
+            ->and(DB::table('prc_document_blobs')->where('object_key', 'blobs/pc6-single-slow')->exists())->toBeFalse()
+            ->and($beatSqlCount)->toBeGreaterThanOrEqual(2);
+
+        expect($observedTimeouts)->not->toBeEmpty();
+        foreach ($observedTimeouts as $timeout) {
+            expect($timeout)->toBeFloat()->toBeLessThanOrEqual(10.0)->toBeLessThan((float) $policy->liveSeconds);
+        }
+
+        // 2. Long batch (> BLOB_BATCH = 25): 30 slow candidates across 2 daemon ticks.
+        $stepSeconds = $policy->heartbeatSeconds + 1;
+        for ($i = 0; $i < 30; $i++) {
+            $seedMarkedBlob('batch-'.$i);
+        }
+        $beatSqlCount = 0;
+        $longPolicy = new DaemonPolicy(app('config'), maxTicks: 2);
+        $longDaemon = new ReconcileDaemon($longPolicy);
+        $longDaemon->register(app(DocumentStorageReconciler::class));
+        $longLoop = new DaemonLoop(clock: $clock, heartbeats: $heartbeats, policy: $longPolicy, memoryUsage: static fn (): int => 0);
+
+        expect($longLoop->run(daemon: $longDaemon, instance: LedgerFixtures::uuid(), shouldStop: static fn (): bool => false))
+            ->toBe(DaemonLoop::STOP_MAX_TICKS)
+            ->and(DB::table('prc_document_blobs')->where('storage_domain_id', $domain->value)->count())->toBe(0)
+            ->and($beatSqlCount)->toBeGreaterThanOrEqual(30);
+    } finally {
+        Storage::forgetDisk('s3');
+        config()->set('filesystems.disks.s3', $originalS3);
         ExecutionFixtures::truncateLedger();
         DocumentStorageFixtures::reset();
         DB::beginTransaction();

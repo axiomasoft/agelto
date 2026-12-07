@@ -17,6 +17,7 @@ use App\Repositories\Procurement\Process\Authority\LaneRepository;
 use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Illuminate\Container\Attributes\Singleton;
 
 /**
  * Feeder tick одной parent lane: единый protocol для всех parents — durable RR
@@ -27,7 +28,8 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
  * cursor, W/C и cap повторно сверяет admit tx под lane locks. Новые cohort scopes создаются
  * отдельной ensureScopes tx до admission (dynamic cohort arrival), admission scopes не создаёт.
  */
-final readonly class WorkFeeder
+#[Singleton]
+final class WorkFeeder
 {
     /** Bounded число попыток выбора на один grant: cursor races не превращаются в busy loop. */
     private const int PASSES_PER_GRANT = 4;
@@ -35,14 +37,22 @@ final readonly class WorkFeeder
     /** Bounded число страниц кандидатов при пропуске заблокированных/исчерпанных задач. */
     private const int MAX_CANDIDATE_PAGES = 20;
 
+    /**
+     * Continuation keyset cursor по `stage:cohort`, чтобы persistently skipped голова
+     * очереди не вызывала голодание кандидатов дальше страницы 20.
+     *
+     * @var array<string, array{aged_before: string, bucket: int, priority: int, created_at: string, id: string}|null>
+     */
+    private array $candidateCursors = [];
+
     public function __construct(
-        private ProcessPolicy $policy,
-        private StageRegistry $registry,
-        private AdmissionRepository $admissions,
-        private ControlRepository $controls,
-        private HandlerAuthorityRepository $handlers,
-        private LaneRepository $lanes,
-        private ProcessTransaction $transaction,
+        private readonly ProcessPolicy $policy,
+        private readonly StageRegistry $registry,
+        private readonly AdmissionRepository $admissions,
+        private readonly ControlRepository $controls,
+        private readonly HandlerAuthorityRepository $handlers,
+        private readonly LaneRepository $lanes,
+        private readonly ProcessTransaction $transaction,
     ) {}
 
     /** Один tick parent lane; возвращает число committed admissions. */
@@ -118,10 +128,21 @@ final readonly class WorkFeeder
 
     private function admitStage(StageCode $code, string $cohort, FairnessCursor $cursor, int $count): ?AdmissionStatus
     {
-        $pageCursor = null;
+        $key = $code->value.':'.$cohort;
+        $pageCursor = $this->candidateCursors[$key] ?? null;
+        $wrapped = $pageCursor === null;
         for ($page = 0; $page < self::MAX_CANDIDATE_PAGES; $page++) {
+            $batchStartCursor = $pageCursor;
             $batch = $this->admissions->candidates($code, $cohort, $pageCursor);
             if ($batch === []) {
+                if (! $wrapped) {
+                    $pageCursor = null;
+                    $wrapped = true;
+
+                    continue;
+                }
+                $this->candidateCursors[$key] = null;
+
                 return null;
             }
             foreach ($batch as $workId) {
@@ -135,13 +156,23 @@ final readonly class WorkFeeder
                     AdmissionStatus::Paused,
                     AdmissionStatus::HandlerUnavailable,
                 ], true)) {
+                    $this->candidateCursors[$key] = $batchStartCursor;
+
                     return $result->status;
                 }
             }
             if ($pageCursor === null) {
+                if (! $wrapped) {
+                    $wrapped = true;
+
+                    continue;
+                }
+                $this->candidateCursors[$key] = null;
+
                 return null;
             }
         }
+        $this->candidateCursors[$key] = $pageCursor;
 
         return null;
     }

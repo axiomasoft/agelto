@@ -58,8 +58,8 @@ final class DocumentStorageReconciler implements ReconcileCategory
             $this->cursor = $reservation->id;
             try {
                 $cleaned += (int) ($candidate->writing
-                    ? $this->workspace->cleanupOrStoppedFile($reservation)
-                    : $this->gc->cleanup($reservation));
+                    ? $this->workspace->cleanupOrStoppedFile($reservation, $heartbeat)
+                    : $this->gc->cleanup($reservation, $heartbeat));
             } catch (\LogicException $invariant) {
                 throw $invariant;
             } catch (\Throwable $failure) {
@@ -112,9 +112,11 @@ final class DocumentStorageReconciler implements ReconcileCategory
             $this->blobIdCursor = $blob->id;
             try {
                 $mark = $this->gcRepository->markDeletion($blob, 900);
-                if ($mark !== null && $this->gc->deleteMarked($mark)) {
+                $heartbeat?->__invoke();
+                if ($mark !== null && $this->gc->deleteMarked($mark, $heartbeat)) {
                     $cleaned++;
                 }
+                $heartbeat?->__invoke();
             } catch (\LogicException $invariant) {
                 throw $invariant;
             } catch (\Throwable $failure) {

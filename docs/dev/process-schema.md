@@ -905,7 +905,6 @@ Create: P2.16; activation boundary: P2.18; owner: `Repositories/Procurement/Craw
 Constraints:
 - `UNIQUE(procurement_id,input_revision,part_key)`
 - `CHECK (result_ref_schema_version = 1)`
-- `CHECK (completeness IN ('complete','complete_empty','partial','unavailable','not_applicable'))`
 - `CHECK (char_length(part_key) BETWEEN 1 AND 160)`
 - `CHECK (jsonb_typeof(result_ref) = 'object')`
 

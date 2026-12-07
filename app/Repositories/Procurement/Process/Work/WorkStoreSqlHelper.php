@@ -333,7 +333,7 @@ final readonly class WorkStoreSqlHelper
              SET dispatch_generation = w.dispatch_generation + 1,
                  dispatch_claim_until = LEAST(
                      clock_timestamp() + make_interval(secs => ?),
-                     GREATEST(w.dispatch_claim_until, g.admitted_at + make_interval(secs => ?))
+                     g.admitted_at + make_interval(secs => ?)
                  ),
                  updated_at = clock_timestamp()
              FROM prc_admission_groups g

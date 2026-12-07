@@ -173,11 +173,12 @@ final readonly class PrepareWorkspace
         return $this->gc->cleanup($reservation);
     }
 
-    public function cleanupOrStoppedFile(StorageReservationRequest $reservation): bool
+    /** @param  (\Closure(): void)|null  $heartbeat */
+    public function cleanupOrStoppedFile(StorageReservationRequest $reservation, ?\Closure $heartbeat = null): bool
     {
         $disk = Storage::disk($reservation->disk);
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
-            return $this->cleanupRemoteWriter($reservation);
+            return $this->cleanupRemoteWriter($reservation, $heartbeat);
         }
         $path = $disk->path($reservation->objectKey());
         if ($reservation->phase === StoragePhase::Prepare && (is_dir($path) || (! is_file($path) && ! is_file($path.'.owner')))) {
@@ -339,7 +340,8 @@ final readonly class PrepareWorkspace
 
     // --- Remote S3 lease-margin checks ---
 
-    private function cleanupRemoteWriter(StorageReservationRequest $reservation): bool
+    /** @param  (\Closure(): void)|null  $heartbeat */
+    private function cleanupRemoteWriter(StorageReservationRequest $reservation, ?\Closure $heartbeat = null): bool
     {
         $stopped = $reservation->attemptId !== null
             ? $this->remoteWriterStopped($reservation->disk, $reservation->attemptId)
@@ -349,7 +351,7 @@ final readonly class PrepareWorkspace
         }
         $this->capacity->finishStoppedWrite($reservation);
 
-        return $this->gc->cleanup($reservation);
+        return $this->gc->cleanup($reservation, $heartbeat);
     }
 
     public function remoteWriterStopped(string $disk, ProcessUuid $attemptId): bool
