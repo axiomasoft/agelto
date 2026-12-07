@@ -28,14 +28,21 @@ final class ControlScopesTable
     {
         return $table->columns([
             TextColumn::make('scope_kind')->label('Область обработки')->formatStateUsing(AdminPresentation::formatter(ScopeKind::class)),
-            TextColumn::make('scope_key')->label('Что управляется')->searchable()->sortable(),
+            TextColumn::make('scope_key')->label('Что управляется')
+                ->formatStateUsing(fn (string $state): string => AdminPresentation::scopeKeyLabel($state))
+                ->tooltip(fn (?string $state): ?string => $state)
+                ->searchable()
+                ->sortable(),
             TextColumn::make('desired_mode')->label('Режим обработки')->badge()
                 ->formatStateUsing(fn (mixed $state): string => $state === ControlMode::Paused ? 'Пауза оператора' : 'Работает')
                 ->color(fn (mixed $state): string => $state === ControlMode::Paused ? 'warning' : 'success'),
             TextColumn::make('change_reason')->label('Причина изменения')->placeholder('—')->wrap()->lineClamp(3)->tooltip(fn (?string $state): ?string => $state),
             TextColumn::make('changed_at')->label('Изменено')->dateTime()->placeholder('—')->sortable(),
             TextColumn::make('control_version')->label('Версия записи')->sortable()->toggleable(isToggledHiddenByDefault: true),
-            TextColumn::make('changed_by')->label('Код пользователя')->placeholder('—')->toggleable(),
+            TextColumn::make('changed_by')->label('Кто изменил')
+                ->formatStateUsing(fn (mixed $state): ?string => AdminPresentation::userName(is_numeric($state) ? (int) $state : null))
+                ->placeholder('—')
+                ->toggleable(isToggledHiddenByDefault: true),
         ])
             ->filters([
                 SelectFilter::make('desired_mode')->label('Режим обработки')->options([

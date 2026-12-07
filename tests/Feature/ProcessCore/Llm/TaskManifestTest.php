@@ -174,8 +174,6 @@ test('backend screening uses only the sealed confidence and rule policy', functi
     $result = new ScreeningResult($documentType, $confidence, 'Fixture',
         $type === 'estimate' ? EstimateCardinality::Single : EstimateCardinality::None, []);
     $snapshot = new ScreeningPolicySnapshot(0.4, 0.6, $ignored);
-    config()->set('ai.screening.confidence_low', 0.99);
-    config()->set('ai.screening.confidence_high', 1.0);
     $decision = (new ScreeningPolicy)->decide($result, $snapshot);
     expect($decision->reason->value)->toBe($expected)
         ->and($decision->extractionDispatched)->toBe($expected === 'analyzer_available');

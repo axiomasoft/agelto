@@ -20,7 +20,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
-beforeEach(fn () => artisan('guard:sync-roles'));
 
 test('валидный профиль пяти полей даёт пустой массив', function (): void {
     $errors = app(EstimateAnalyzer::class)->validateTypeProfile([
@@ -60,9 +59,8 @@ test('неизвестный ключ профиля — ошибка', function
 
 test('анализатор без реализации интерфейса не блокирует запись — форма сохраняет профиль как есть', function (): void {
     config(['ai.analyzers.estimate' => ExtractionlessAnalyzer::class]);
-    // `DocumentAnalyzerRegistry` — контейнерный singleton (`AppServiceProvider::register()`);
-    // `guard:sync-roles` в `beforeEach` уже мог прогреть его на дефолтном конфиге, поэтому
-    // config-override без сброса инстанса тихо не сработал бы.
+    // `DocumentAnalyzerRegistry` — контейнерный singleton (`AppServiceProvider::register()`),
+    // поэтому config-override без сброса инстанса тихо не сработал бы.
     app()->forgetInstance(DocumentAnalyzerRegistry::class);
 
     Storage::fake('local');

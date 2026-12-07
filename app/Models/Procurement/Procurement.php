@@ -7,6 +7,7 @@ namespace App\Models\Procurement;
 use App\Enums\Procurement\ProcurementStatus;
 use App\Models\Organization\Organization;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Scopes\PublicPlatformScope;
 use Database\Factories\Procurement\ProcurementFactory;
@@ -153,6 +154,12 @@ final class Procurement extends Model
     public function documents(): HasMany
     {
         return $this->hasMany(related: Document::class);
+    }
+
+    /** @return HasMany<Estimate, $this> */
+    public function estimates(): HasMany
+    {
+        return $this->hasMany(related: Estimate::class);
     }
 
     /** @return HasMany<ProcurementRevision, $this> */

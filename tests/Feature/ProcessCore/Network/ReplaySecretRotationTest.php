@@ -40,6 +40,7 @@ beforeEach(function (): void {
     $this->initializeClaimFixture();
     $this->proxyClaimFixture();
     $this->app['config']->set('app.key', 'base64:'.base64_encode(str_repeat('k', 32)));
+    $this->app->forgetInstance('encrypter');
     $this->rotation = $this->app->make(RotateCredentials::class);
     $this->secrets = $this->app->make(SecretResolver::class);
 });

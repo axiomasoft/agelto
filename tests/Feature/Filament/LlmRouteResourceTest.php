@@ -18,7 +18,6 @@ use function Pest\Laravel\artisan;
 use function Pest\Laravel\get;
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles')->assertExitCode(0);
 
     $user = User::factory()->create();
     $user->assignRole(SuperAdminRole::class);

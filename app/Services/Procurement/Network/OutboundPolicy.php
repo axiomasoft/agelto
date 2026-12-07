@@ -14,17 +14,11 @@ use Illuminate\Contracts\Config\Repository;
  */
 final readonly class OutboundPolicy
 {
-    private const array ROOT_KEYS = ['policy_version', 'origin_budget', 'route_origin_budget', 'probe_budget', 'override_bounds', 'scheduling', 'direct_route', 'legacy_bridge', 'catalog_providers', 'routing', 'http', 'health', 'adapter_health'];
+    private const array ROOT_KEYS = ['policy_version', 'origin_budget', 'route_origin_budget', 'probe_budget', 'override_bounds', 'scheduling', 'direct_route', 'standalone_operation', 'catalog_providers', 'routing', 'http', 'adapter_health'];
 
     private const array OPTIONAL_ROOT_KEYS = ['egress_origin_budget'];
 
     private const array SCHEDULING_KEYS = ['max_inline_wait_seconds', 'max_pending_demands_per_origin', 'ticket_ttl_seconds', 'ticket_renew_seconds', 'permit_cleanup_reserve_seconds', 'status_capacity_percent'];
-
-    private const array HEALTH_KEYS = ['global_consecutive', 'global_base_seconds', 'global_cap_seconds',
-        'route_target_consecutive', 'route_target_min_sample', 'route_target_failure_percent',
-        'route_target_window_seconds', 'route_target_base_seconds', 'route_target_cap_seconds',
-        'stable_decay_seconds', 'corroboration_window_seconds', 'origin_cooldown_seconds',
-        'probe_reserve_seconds', 'waf_cooldown_seconds'];
 
     public int $policyVersion;
 
@@ -55,9 +49,9 @@ final readonly class OutboundPolicy
 
     public ?string $directIndependenceGroup;
 
-    public int $bridgeLeaseSeconds;
+    public int $standaloneLeaseSeconds;
 
-    public int $bridgeMaxDeadlineSeconds;
+    public int $standaloneMaxDeadlineSeconds;
 
     /** @var list<string> */
     public array $catalogProviders;
@@ -77,7 +71,6 @@ final readonly class OutboundPolicy
             throw new \InvalidArgumentException('Invalid outbound policy: outbound');
         }
         new AdapterHealthPolicy($config);
-        self::validateHistoricalHealth($root['health']);
         $routing = $root['routing'];
         if (! is_array($routing) || array_keys($routing) !== ['default_profile', 'provider_profile']) {
             throw new \InvalidArgumentException('Invalid outbound.routing');
@@ -138,14 +131,14 @@ final readonly class OutboundPolicy
             ? null
             : self::label($direct['independence_group'], 'outbound.direct_route.independence_group');
 
-        $bridge = $root['legacy_bridge'];
-        if (! is_array($bridge) || array_keys($bridge) !== ['lease_seconds', 'max_deadline_seconds']) {
-            throw new \InvalidArgumentException('Invalid outbound policy: outbound.legacy_bridge');
+        $standalone = $root['standalone_operation'];
+        if (! is_array($standalone) || array_keys($standalone) !== ['lease_seconds', 'max_deadline_seconds']) {
+            throw new \InvalidArgumentException('Invalid outbound policy: outbound.standalone_operation');
         }
-        $this->bridgeLeaseSeconds = self::positive($bridge['lease_seconds'], 'outbound.legacy_bridge.lease_seconds');
-        $this->bridgeMaxDeadlineSeconds = self::positive($bridge['max_deadline_seconds'], 'outbound.legacy_bridge.max_deadline_seconds');
-        if ($this->bridgeLeaseSeconds > $this->bridgeMaxDeadlineSeconds) {
-            throw new \InvalidArgumentException('Invalid outbound policy: outbound.legacy_bridge.lease_seconds');
+        $this->standaloneLeaseSeconds = self::positive($standalone['lease_seconds'], 'outbound.standalone_operation.lease_seconds');
+        $this->standaloneMaxDeadlineSeconds = self::positive($standalone['max_deadline_seconds'], 'outbound.standalone_operation.max_deadline_seconds');
+        if ($this->standaloneLeaseSeconds > $this->standaloneMaxDeadlineSeconds) {
+            throw new \InvalidArgumentException('Invalid outbound policy: outbound.standalone_operation.lease_seconds');
         }
 
         $providers = $root['catalog_providers'];
@@ -226,25 +219,6 @@ final readonly class OutboundPolicy
         }
 
         return $value;
-    }
-
-    private static function validateHistoricalHealth(mixed $health): void
-    {
-        if (! is_array($health) || array_diff(self::HEALTH_KEYS, array_keys($health)) !== []
-            || array_diff(array_keys($health), self::HEALTH_KEYS) !== []) {
-            throw new \InvalidArgumentException('Invalid outbound policy: outbound.health');
-        }
-        foreach (self::HEALTH_KEYS as $key) {
-            self::positive($health[$key], 'outbound.health.'.$key);
-        }
-        if ($health['route_target_failure_percent'] > 100) {
-            throw new \InvalidArgumentException('Invalid outbound policy: outbound.health.route_target_failure_percent');
-        }
-        foreach (['global', 'route_target'] as $scope) {
-            if ($health[$scope.'_cap_seconds'] < $health[$scope.'_base_seconds']) {
-                throw new \InvalidArgumentException('Invalid outbound policy: outbound.health.'.$scope.'_cap_seconds');
-            }
-        }
     }
 
     private static function label(mixed $value, string $path): string

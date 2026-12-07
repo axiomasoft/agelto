@@ -35,9 +35,9 @@ test('baseline создаёт весь ledger в порядке FK и не со�
         'prc_control_scopes', 'prc_process_lanes', 'prc_process_runs', 'prc_process_incidents', 'prc_process_handler_holds',
         'prc_crawl_runs', 'prc_crawl_blocks', 'prc_operation_intents', 'prc_process_work', 'prc_process_attempts',
         'prc_admission_groups', 'prc_process_reservations', 'prc_process_run_work', 'prc_process_transitions',
-        'prc_process_outbox', 'prc_process_daemon_heartbeats', 'prc_request_attempts', 'prc_observations', 'prc_observation_applications',
+        'prc_process_outbox', 'prc_process_daemon_heartbeats', 'prc_observations', 'prc_observation_applications',
     )
-        ->and($tables)->toContain('prc_network_demands')
+        ->and($tables)->toContain('prc_outbound_operations')
         ->and($tables)->toContain('prc_process_projection_states', 'prc_process_metric_totals', 'prc_process_projection_receipts')
         // Нет отдельной prc_process_controls; carriers следующих owners не создаются заранее (schema-staging).
         ->and($tables->intersect(['prc_process_controls'])->all())->toBe([]);

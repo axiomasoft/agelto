@@ -18,7 +18,6 @@ use Tests\Support\Platforms\JsonProcurement\JsonProcurementDefinition;
 pest()->group('platform-ui-boundary');
 
 beforeEach(function (): void {
-    test()->artisan('guard:sync-roles')->assertSuccessful();
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
     test()->actingAs($analyst);

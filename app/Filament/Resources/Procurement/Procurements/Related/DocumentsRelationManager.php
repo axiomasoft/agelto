@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Procurements\Related;
 
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Support\AdminPresentation;
@@ -50,11 +51,24 @@ final class DocumentsRelationManager extends RelationManager
                     ->searchable()
                     ->wrap()
                     ->placeholder('Без названия'),
+                TextColumn::make('extension')
+                    ->label('Формат')
+                    ->badge()
+                    ->formatStateUsing(fn (string $state): string => strtoupper($state))
+                    ->color('gray')
+                    ->placeholder('—')
+                    ->visibleFrom('md'),
                 DocumentResource::downloadColumn(),
+                TextColumn::make('status')
+                    ->label('Статус')
+                    ->badge()
+                    ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
+                    ->color(AdminPresentation::colorFormatter(DocumentStatus::class)),
                 TextColumn::make('currentVersion.currentAnalysisRun.screening_disposition')
                     ->label('Решение')
                     ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
-                    ->placeholder('-')
+                    ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))
+                    ->placeholder('—')
                     ->badge(),
                 TextColumn::make('latestVersion.filename')
                     ->label('Имя скачанного файла')

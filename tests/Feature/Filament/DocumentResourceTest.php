@@ -49,8 +49,6 @@ use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
-beforeEach(fn () => artisan('guard:sync-roles')->assertSuccessful());
-
 function procurementDocumentViewer(string $role = AnalystRole::class): User
 {
     $user = User::factory()->create();
@@ -226,7 +224,7 @@ test('прямое скачивание с площадки доступно д�
 
     Livewire::test(ListDocuments::class)
         ->assertSeeHtml($link)
-        ->assertSee('Скачать с площадки')
+        ->assertSee('Скачать')
         ->assertDontSee('token=temporary')
         ->assertDontSee('Последнее скачивание');
 
@@ -234,12 +232,12 @@ test('прямое скачивание с площадки доступно д�
         'ownerRecord' => $procurement,
         'pageClass' => ViewProcurement::class,
     ])->assertSeeHtml($link)
-        ->assertSee('Скачать с площадки')
+        ->assertSee('Скачать')
         ->assertDontSee('Обработка документа')
         ->assertDontSee('Удалён на площадке');
 
     Livewire::test(ViewDocument::class, ['record' => $document->id])
-        ->assertSeeHtml($link)->assertSee('Скачать с площадки');
+        ->assertSeeHtml($link)->assertSee('Скачать');
 });
 
 test('анализ можно поставить в очередь до скачивания файла', function (): void {

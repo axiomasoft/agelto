@@ -111,7 +111,6 @@ final class OperatorRole extends BaseRole
             ProcessControlPermission::ValidateAdapter,
             ProcessControlPermission::LaunchRun,
             ProcessControlPermission::RetryFailedItem,
-            // Legacy incidents remain readable until the incident UI cutover.
             // Матрица статусов ЕИС: оператор читает пары и исправляет только канонический исход;
             // новые натуральные ключи создаёт исключительно StatusMappingService::resolve().
             StatusMappingPermission::ViewAny,

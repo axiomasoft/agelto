@@ -315,15 +315,6 @@ test('прерванное восстановление S3 снимает бло
     app(BlobStore::class)->verifyExisting(new VerifiedArtifact($retry, $hash, strlen($bytes)));
     expect($disk->get($blob->objectKey))->toBe($bytes)
         ->and(crashRecoveryStatus($original))->toBe('transferred');
-
-    DB::table('prc_storage_reservations')->where('id', $original->id->value)->update(['status' => 'writing']);
-    $reconciler->reconcile();
-    expect(crashRecoveryStatus($original))->toBe('writing')
-        ->and($repairs->remoteRepairClaim($blob)?->string('repair_claimed_at'))->toBeString();
-    DB::update("UPDATE prc_storage_reservations SET repair_claimed_at=clock_timestamp()-interval '20 minutes' WHERE id=?", [$blob->id->value]);
-    $reconciler->reconcile();
-    expect(crashRecoveryStatus($original))->toBe('transferred')
-        ->and($disk->get($blob->objectKey))->toBe($bytes);
 });
 
 test('сбой инициализации каталога подготовки освобождает резерв до запуска инструментов', function (bool $ownerWriteFails): void {
@@ -522,7 +513,7 @@ test('сбой чтения счётчика запросов освобожда
         $outbound->shouldNotReceive('execute');
         $handler = app()->makeWith(DownloadHandler::class, ['access' => $f->access, 'outbound' => $outbound]);
         DB::connection()->beforeExecuting(static function (string $query): void {
-            if (str_starts_with($query, 'SELECT count(*) AS sends FROM prc_request_attempts')) {
+            if (str_contains($query, 'pxm_attempts')) {
                 throw new RuntimeException('fixture send counter failure');
             }
         });

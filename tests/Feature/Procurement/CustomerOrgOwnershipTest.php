@@ -5,7 +5,7 @@ declare(strict_types=1);
 use App\Models\Organization\Organization;
 use App\Models\Procurement\Platform\Registry;
 use App\Repositories\Organization\ProcurementPartyStoreRepository;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\Procurement\SnapshotFactory;
 
 /**
@@ -14,15 +14,14 @@ use Tests\Support\Procurement\SnapshotFactory;
 test('заказчик, проставленный detail-слоем, переживает новую ревизию листинга', function () {
     $registry = Registry::factory()->eis()->create();
     $organization = Organization::factory()->create();
-    $processor = app(SnapshotFinalizer::class);
 
-    $procurement = $processor->ingest(SnapshotFactory::make($registry, [
+    $procurement = DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'title' => 'Поставка бумаги офисной',
     ]));
 
     app(ProcurementPartyStoreRepository::class)->setCustomerOrg($procurement, $organization->id);
 
-    $updated = $processor->ingest(SnapshotFactory::make($registry, [
+    $updated = DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'title' => 'Поставка бумаги офисной (уточнено)',
     ]));
 

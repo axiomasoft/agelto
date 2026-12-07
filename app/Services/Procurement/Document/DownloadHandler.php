@@ -134,12 +134,12 @@ final readonly class DownloadHandler implements StageHandler
                 if (! is_resource($stream)) {
                     throw new ArtifactUnavailable('Downloaded stream unavailable.');
                 }
-                $mime = $this->detectSafeMime($stream);
+                [$mime, $prefix] = $this->detectSafeMime($stream);
                 if ($mime instanceof StageOutcome) {
                     return $mime;
                 }
 
-                return $this->persistVerifiedDownload($head, $plan, $reservations, $response, $binary, $stream, $mime, $execution, $published);
+                return $this->persistVerifiedDownload($head, $plan, $reservations, $response, $binary, $stream, $mime, $prefix, $execution, $published);
             }
         } catch (ArtifactUnavailable|FilesystemException $failure) {
             ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
@@ -207,8 +207,11 @@ final readonly class DownloadHandler implements StageHandler
         return null;
     }
 
-    /** @param resource $stream */
-    private function detectSafeMime($stream): string|StageOutcome
+    /**
+     * @param  resource  $stream
+     * @return array{0: string|StageOutcome, 1: string}
+     */
+    private function detectSafeMime($stream): array
     {
         $prefix = fread($stream, 8192);
         if ($prefix === false) {
@@ -226,7 +229,7 @@ final readonly class DownloadHandler implements StageHandler
                     'mime' => $mime,
                 ]);
 
-                return $this->defer(DeferralReason::TargetCooldown);
+                return [$this->defer(DeferralReason::TargetCooldown), $prefix];
             }
             ProcessLog::deliveryWarning('download_blocked', [
                 'stage' => 'download',
@@ -234,10 +237,10 @@ final readonly class DownloadHandler implements StageHandler
                 'mime' => $mime,
             ]);
 
-            return new StageBlocked(BlockedReason::PolicyReview);
+            return [new StageBlocked(BlockedReason::PolicyReview), $prefix];
         }
 
-        return $mime;
+        return [$mime, $prefix];
     }
 
     /** @param resource $stream */
@@ -249,6 +252,7 @@ final readonly class DownloadHandler implements StageHandler
         BinaryBodyArtifact $binary,
         $stream,
         string $mime,
+        string $prefix,
         ExecutionContext $execution,
         bool &$published,
     ): StageSucceeded {
@@ -259,12 +263,15 @@ final readonly class DownloadHandler implements StageHandler
         $this->blobs->verifyExisting($artifact, $execution);
         $modified = $response->header('Last-Modified');
         $lastModified = $modified === null ? false : \DateTimeImmutable::createFromFormat(DATE_RFC7231, $modified);
+        $resolvedFilename = $this->filename($plan->filename, $response->header('Content-Disposition'));
+        $detectedExtension = DocumentExtensionDetector::fromContent($mime, $prefix, $resolvedFilename);
 
         $published = true;
 
         return new StageSucceeded(new DownloadResult($head, $artifact, new SourceDocumentMetadata(
-            $this->filename($plan->filename, $response->header('Content-Disposition')), $mime,
-            $response->header('ETag'), $lastModified === false ? null : $lastModified)));
+            $resolvedFilename, $mime,
+            $response->header('ETag'), $lastModified === false ? null : $lastModified,
+            detectedExtension: $detectedExtension)));
     }
 
     private function filename(string $fallback, ?string $disposition): string

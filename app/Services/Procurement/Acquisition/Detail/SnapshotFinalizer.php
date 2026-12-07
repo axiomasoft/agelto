@@ -15,23 +15,13 @@ use App\Repositories\Procurement\ProcurementReadRepository;
 use App\Services\Procurement\ProcurementIngestProcessor;
 use App\Support\Database\PostgresAdvisoryLock;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 
 /** DB-only publication. Process callers acquire these locks BEFORE their work lock. */
 final readonly class SnapshotFinalizer
 {
-    public function __construct(private IdentityResolver $identities, private PostgresAdvisoryLock $locks,
+    public function __construct(private PostgresAdvisoryLock $locks,
         private ProcurementReadRepository $read, private ProcurementIngestProcessor $ingest,
         private ExtensionWriter $extensions) {}
-
-    /** Legacy entrypoint until producer cutover; HTTP has already completed. */
-    public function ingest(ProcurementSnapshotData $data, ?ProcessUuid $processRunId = null, ?Carbon $observedAt = null): Procurement
-    {
-        $identity = $this->identities->resolve($data->registryId, $data->identity);
-        $this->extensions->validate($data->identity->platform, $data->extension);
-
-        return DB::transaction(fn (): Procurement => $this->persistLocked($data, $this->lockIdentities([$identity])[0], $processRunId, $observedAt));
-    }
 
     /**
      * Identity advisory keys first, existing subjects in primary-key order second.

@@ -10,7 +10,6 @@ use App\Models\User;
 use function Pest\Laravel\artisan;
 
 test('оператор авторизован на действия карточки анализа (update-право), аналитик — только на чтение', function (): void {
-    artisan('guard:sync-roles');
 
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);

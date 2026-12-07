@@ -13,7 +13,6 @@ use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
-use App\Models\Procurement\Proxyma\ProfileLink;
 use App\Models\User;
 use App\Providers\ProxymaServiceProvider;
 use App\Repositories\Procurement\Document\DownloadStorageRepository;
@@ -75,7 +74,7 @@ test('download и один signed refresh входят в тот же package ph
         $outcome = $f->handler(ProxymaCallerFixtures::gate($f->network->route->routeId->value))->execute($input, $context);
         expect(app(DownloadStorageRepository::class)->sends($context->lease()))->toBe(2)
             ->and($f->access->refreshes)->toBe(1)->and($wire->receipts())->toHaveCount(2)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+            ->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(2);
         app(WorkFinalizer::class)->finish($context->lease(), $outcome);
         $version = DB::table('prc_document_versions')->selectRaw("encode(content_hash,'hex') AS hash")->sole();
         expect($version->hash)->toBe(hash('sha256', $content));
@@ -162,7 +161,7 @@ test('download с чужой platform в ancestry не отправляет byte
     }
 });
 
-test('download после UI добавления package route игнорирует пустой legacy membership', function (bool $probe): void {
+test('download после UI добавления package route проходит через обновлённый профиль', function (bool $probe): void {
     $wire = new WireFixture;
     try {
         $content = file_get_contents(base_path('tests/Fixtures/Documents/sample-v1.pdf'));
@@ -170,31 +169,25 @@ test('download после UI добавления package route игнориру
         $f = new DownloadFixtures($wire);
         [$input, $work, $context] = $f->running();
         $platform = downloadAccountingOwnerPlatform($f, $work);
-        ProxymaFixtures::resetAuthority();
         $resolver = app(ProfileResolver::class);
-        $legacyProfile = $resolver->profile()->profileId;
-        DB::table('prc_network_route_profile_members')->where('profile_id', $legacyProfile->value)->delete();
-        $routes = $resolver->profile($legacyProfile);
-        expect($routes->bindings)->toBe([])->and(CallerSendFacts::active())->toBeFalse();
-        $legacy = DB::table('prc_network_route_profiles')->orderBy('id')->get()->all();
-        ProxymaCallerFixtures::install($wire);
+        $profileId = $resolver->profile()->profileId;
+        DB::table(PackageSchema::tables()['route_profile_members'])->where('profile_id', $profileId->value)->delete();
+        $routes = $resolver->profile($profileId);
+        expect($routes->bindings)->toBe([]);
         app()->register(ProxymaServiceProvider::class, force: true);
         app()->forgetScopedInstances();
         DB::connection()->setTransactionManager(app('db.transactions'));
-        Artisan::call('guard:sync-roles');
         $handler = app()->makeWith(DownloadHandler::class, ['access' => $f->access,
             'outbound' => new ExecutorPlatformOutbound(app(CallerOutbound::class),
                 app()->makeWith(CallerGate::class, ['routes' => $resolver->outboundRoutes($routes)]),
                 $wire->policy(), new TransferBudget(262144, 262144), $routes, $platform)]);
         Auth::logout();
-        expect(CallerSendFacts::active())->toBeTrue()
-            ->and($handler->execute($input, $context))->toBeInstanceOf(StageDeferred::class)
+        expect($handler->execute($input, $context))->toBeInstanceOf(StageDeferred::class)
             ->and($wire->receipts())->toBe([]);
         $user = User::factory()->create();
         $user->assignRole(OperatorRole::class);
         test()->actingAs($user);
-        $link = DB::table((new ProfileLink)->getTable())->where('source_profile_id', $legacyProfile->value)->sole();
-        Livewire::test(RouteProfiles::class)->call('edit', $link->profile_id)
+        Livewire::test(RouteProfiles::class)->call('edit', $profileId->value)
             ->set('data.member_route_ids', [$f->network->route->routeId->value])->set('data.reason', 'Разрешённый package маршрут')
             ->call('save')->assertHasNoErrors()->assertSet('revision', 2);
         Auth::logout();
@@ -206,9 +199,7 @@ test('download после UI добавления package route игнориру
         app(WorkFinalizer::class)->finish($context->lease(), $outcome);
         expect($wire->receipts())->toHaveCount(1)->and(app(DownloadStorageRepository::class)->sends($context->lease()))->toBe(1)
             ->and(DB::table('prc_document_versions')->selectRaw("encode(content_hash,'hex') AS hash")->sole()->hash)->toBe(hash('sha256', $content))
-            ->and(DB::table('prc_network_route_profile_members')->where('profile_id', $legacyProfile->value)->count())->toBe(0)
-            ->and(DB::table('prc_network_route_profiles')->orderBy('id')->get()->all())->toEqual($legacy)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0)->and(auth()->user())->toBeNull();
+            ->and(auth()->user())->toBeNull();
     } finally {
         $wire->stop();
     }

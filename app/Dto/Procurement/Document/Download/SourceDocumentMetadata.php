@@ -17,6 +17,7 @@ final readonly class SourceDocumentMetadata
         public ?int $parentVersionId = null,
         public ?string $normalizedEntryPath = null,
         public ?int $childOrdinal = null,
+        public ?string $detectedExtension = null,
     ) {
         if ($filename === '' || strlen($filename) > 1024 || preg_match('~^[a-z0-9.+-]+/[a-z0-9.+-]+$~Di', $mime) !== 1
             || (($parentVersionId === null) !== ($normalizedEntryPath === null)) || (($parentVersionId === null) !== ($childOrdinal === null))

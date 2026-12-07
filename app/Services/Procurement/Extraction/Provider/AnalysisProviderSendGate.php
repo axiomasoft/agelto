@@ -23,8 +23,6 @@ use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\JointProviderSendRejected;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\SliceExhausted;
-use App\Models\Procurement\Proxyma\CutoverJournal;
-use App\Models\Procurement\Proxyma\NetworkAuthority;
 use App\Repositories\Llm\Async\AsyncOperationRepository;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
@@ -151,8 +149,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             new SafeUrl($wireRequest->endpoint), $this->profile, TrafficClass::Provider,
             $wireRequest->method === 'GET' ? IdempotencyClass::ReadOnly : IdempotencyClass::AmbiguousWrite,
             $wireRequest->method === 'GET' ? null : new ContentHash($wireRequest->bodyHash), 1);
-        if (! $this->urlPolicy->allows($plan->url)
-            || DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->value('authority') !== 'proxyma') {
+        if (! $this->urlPolicy->allows($plan->url)) {
             $this->revoke($operation);
 
             return new SendClaimResult(null, ProviderSendDenial::Configuration);
@@ -199,13 +196,6 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                         $input = $prepared->input;
                         $state = $locks->owner($owners, $input->operation->owner, $input->ownerSnapshot, $tx);
                         $this->assertConsumer($operation, $wire);
-                        $selector = DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->first();
-                        $marked = DB::table((new CutoverJournal)->getTable())->where('id', $selector?->cutover_id)
-                            ->where('generation', $selector?->generation)->whereIn('phase', ['switched', 'accepted'])
-                            ->update(['first_authorized_at' => DB::raw('COALESCE(first_authorized_at, clock_timestamp())')]);
-                        if ($marked !== 1) {
-                            throw new AdmissionRejected('cutover_journal_not_switched');
-                        }
                         $locks->enter(AuthorityLockTier::Finance, $operation->physicalCallId, $tx);
                         if (! $this->requests->claimFinancialLocked($operation, $wire->fingerprint)) {
                             throw new JointProviderSendRejected(new SendClaimResult(null, ProviderSendDenial::AlreadyClaimed));

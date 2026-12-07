@@ -33,7 +33,7 @@ final readonly class SourceCatalogRepository
     /** @return list<LedgerRow> Bounded advisory scan; every effect is revalidated by claim/send. */
     public function probeCandidates(?string $afterId, int $limit = 8): array
     {
-        return CallerSendFacts::active() ? CallerSendFacts::probeCandidates($afterId, $limit) : [];
+        return CallerSendFacts::probeCandidates($afterId, $limit);
     }
 
     public function findActiveAdapterTarget(int $platformId, string $targetKey, AdapterContractRef $contract): ?ProcessUuid

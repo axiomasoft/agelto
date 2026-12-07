@@ -21,6 +21,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\TaskPurpose;
+use App\Models\Procurement\Proxyma\TargetLink;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderGenerationInput;
@@ -35,9 +36,9 @@ use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use App\Services\Procurement\Proxyma\Caller\CallerSendFacts;
 use App\Services\Procurement\Screening\ScreeningContract;
 use Illuminate\Support\Facades\DB;
+use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -110,19 +111,15 @@ final class ProviderSendFixtures
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('fixture-provider'), [
             new SourceTargetDefinition('provider:fixture-provider:generate', 'provider', $origin, [$this->profile], new OriginBudgetPolicy(600, 1, 2)),
         ]));
-        HistoricalNetworkFixtures::synchronize();
         $this->target = new ProcessUuid(DB::table('prc_source_targets')->where('provider_key', 'fixture-provider')->sole()->id);
-        $this->route = new ProcessUuid(DB::table('prc_network_routes')->where('kind', 'direct')->sole()->id);
-        foreach (['prc_route_health', 'prc_route_target_health', 'prc_target_health'] as $table) {
-            DB::table($table)->update(['state' => 'closed']);
-        }
-        DB::table('prc_network_budgets')->update(['emission_interval_us' => 100_000]);
+        new ProxymaProviderFixtures($this);
+        $this->route = new ProcessUuid(DB::table(PackageSchema::tables()['routes'])->where('kind', 'direct')->sole()->id);
         $server->respond('/v1beta/models/fixture-model:generateContent', FinancialFixtures::body(), headers: ['Content-Type' => 'application/json'], method: 'POST');
     }
 
     public function gate(): AnalysisProviderSendGate
     {
-        if (! CallerSendFacts::active()) {
+        if (! DB::table((new TargetLink)->getTable())->where('source_target_id', $this->target->value)->exists()) {
             new ProxymaProviderFixtures($this);
         }
 
@@ -138,7 +135,7 @@ final class ProviderSendFixtures
 
     public function worker(string $action): string
     {
-        if (! CallerSendFacts::active()) {
+        if (! DB::table((new TargetLink)->getTable())->where('source_target_id', $this->target->value)->exists()) {
             new ProxymaProviderFixtures($this);
         }
         $data = base64_encode(serialize([$this->lease, $this->run, $this->target, $this->route, $this->profile, $this->server->url('/'), $this->wire, $this->operation]));

@@ -55,8 +55,6 @@ use Proxyma\Infrastructure\Http\DnsResolver;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -171,25 +169,6 @@ function provisionOpenAiWire(WireFixture $server, string $period): PinnedLlmCont
         new ProviderKey('fixture-provider'),
         [new SourceTargetDefinition('provider:fixture-provider:generate', 'provider', $origin, [$profile], new OriginBudgetPolicy(600, 1, 2))],
     ));
-    HistoricalNetworkFixtures::synchronize();
-    $route = DB::table('prc_network_routes')->where('kind', 'direct')->soleValue('id');
-    app(ProcessTransaction::class)->run(fn () => app(HistoricalRouteCatalog::class)->ensureProfile(app(OutboundPolicy::class)->providerRouteProfile, $route));
-    $key = app(OutboundPolicy::class)->providerRouteProfile;
-    $version = (int) DB::table('prc_network_route_profiles')->where('profile_key', $key)->soleValue('policy_version');
-    $actor = User::factory()->create()->id;
-    app(ProcessTransaction::class)->run(fn () => app(HistoricalRouteCatalog::class)->updateProfile(
-        $key,
-        $version,
-        [$route],
-        $actor,
-        'Authorize local OpenAI structured chain test route',
-        LedgerFixtures::uuid(),
-        LedgerFixtures::uuid(),
-    ));
-    foreach (['prc_route_health', 'prc_route_target_health', 'prc_target_health'] as $table) {
-        DB::table($table)->update(['state' => 'closed']);
-    }
-    DB::table('prc_network_budgets')->update(['emission_interval_us' => 100_000]);
     $openaiTargetId = DB::table('prc_source_targets')->where('provider_key', 'openai')->sole()->id;
     ProxymaProviderFixtures::installTarget($openaiTargetId, $origin->value());
     $tenant = TenantKey::system();

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore;
 
-use Database\Seeders\NetworkAuthoritySeeder;
 use Database\Seeders\PlatformSeeder;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Str;
@@ -17,7 +16,7 @@ final class MinimalSeeder extends Seeder
 
         try {
             // Existing inactive training platform only: no crawler, account or paid route.
-            $this->call([NetworkAuthoritySeeder::class, PlatformSeeder::class]);
+            $this->call([PlatformSeeder::class]);
         } finally {
             Str::createUuidsNormally();
         }

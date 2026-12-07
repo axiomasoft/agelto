@@ -10,15 +10,11 @@ use App\Services\Platforms\Eis\Diagnostics\ListingFilterCheck;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionDiagnostic;
 use App\Services\Procurement\Acquisition\Diagnostics\DiagnosticRunner;
 use App\Services\Procurement\Health\HealthBaselineReader;
-use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Platform\PlatformRegistry;
-use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Database\Factories\Platforms\Eis\EisCrawlerFactory;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Infrastructure\Database\PackageSchema;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog as RouteRepository;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
@@ -41,9 +37,6 @@ function runBoundaryDiagnostic(WireFixture $wire): CheckResult
     $profile = EisCrawlerFactory::new()->create();
     Okpd2Node::factory()->create(['platform_id' => $profile->registry->platform_id, 'code' => '43', 'external_id' => '123']);
     app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-    HistoricalNetworkFixtures::synchronize();
-    app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile(
-        app(OutboundPolicy::class)->defaultRouteProfile, $fixture->route->routeId->value));
     ProxymaCallerFixtures::install($wire);
     app()->instance(AcquisitionDiagnostic::class, app()->makeWith(AcquisitionDiagnostic::class, ['urls' => $wire->policy()]));
 
@@ -60,7 +53,6 @@ test('Process boundary diagnostic uses two bounded reads and stores sanitized ev
         $result = runBoundaryDiagnostic($wire);
         expect($result->verdict)->toBe(PlatformCheckVerdict::Ok)->and($result->requestsUsed)->toBe(2)
             ->and($wire->receipts())->toHaveCount(2)->and(DB::table(PackageSchema::tables()['attempts'])->where('status', 'completed')->count())->toBe(2)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0)
             ->and(DB::table('prc_procurements')->count())->toBe(0)->and(DB::table('prc_process_work')->count())->toBe(0);
         foreach ($wire->receipts() as $receipt) {
             parse_str(parse_url($receipt['path'], PHP_URL_QUERY) ?? '', $query);
@@ -81,7 +73,6 @@ test('Process boundary diagnostic stops on invalid CSV without false empty pages
         $result = runBoundaryDiagnostic($wire);
         expect($result->verdict)->toBe(PlatformCheckVerdict::NotEnoughData)->and($result->requestsUsed)->toBe(1)
             ->and($wire->receipts())->toHaveCount(1)->and(DB::table(PackageSchema::tables()['attempts'])->where('status', 'completed')->count())->toBe(1)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0)
             ->and(DB::table('prc_process_work')->count())->toBe(0)->and(DB::table('prc_procurements')->count())->toBe(0);
         $facts = DB::table('prc_observations')->where('kind', 'adapter_validation')->pluck('details')->all();
         expect($facts)->toHaveCount(1)->and(json_decode($facts[0], true)['verdict'])->toBe('contract_failure')

@@ -23,7 +23,6 @@ use Tests\Support\ProcessCore\RefreshFixtures;
 
 beforeEach(function (): void {
     DetailFixtures::bind();
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     Queue::fake();
 });
 

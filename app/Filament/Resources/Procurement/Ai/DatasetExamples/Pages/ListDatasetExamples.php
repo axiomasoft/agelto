@@ -19,6 +19,6 @@ class ListDatasetExamples extends ListRecords
 
     public function getSubheading(): string
     {
-        return 'Ожидаемые результаты, с которыми сравнивают анализ документов.';
+        return 'Подтверждённые эталонные ответы, с которыми сравниваются результаты работы ИИ.';
     }
 }

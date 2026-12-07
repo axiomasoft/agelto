@@ -13,12 +13,10 @@ use Spatie\LaravelData\Support\Validation\ValidationContext;
 /** Platform-wide request budget and stage defaults; profile-less requests use this layer. */
 final class PlatformThrottleSettings extends Data
 {
-    public const array ALLOWED_KEYS = ['requestsPerMinuteBase', 'requestsPerMinutePerProxy', 'maxWaitSeconds', 'stages'];
+    public const array ALLOWED_KEYS = ['requestsPerMinuteBase', 'maxWaitSeconds', 'stages'];
 
     public function __construct(
         public ?int $requestsPerMinuteBase = null,
-        /** @deprecated Историческое поле читается для совместимости; origin quota от числа маршрутов не зависит. */
-        public ?int $requestsPerMinutePerProxy = null,
         public ?int $maxWaitSeconds = null,
         /** @var array<string, array<string, mixed>> */
         public array $stages = [],
@@ -69,7 +67,6 @@ final class PlatformThrottleSettings extends Data
     {
         return [
             'requestsPerMinuteBase' => ['nullable', 'integer', 'min:0'],
-            'requestsPerMinutePerProxy' => ['nullable', 'integer', 'min:0'],
             'maxWaitSeconds' => ['nullable', 'integer', 'min:0'],
             'stages' => ['array'],
         ];

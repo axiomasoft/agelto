@@ -8,8 +8,8 @@ use App\Models\Procurement\Platform\StatusMapping;
 use App\Models\Procurement\Procurement;
 use App\Models\Procurement\ProcurementEvent;
 use App\Models\Procurement\ProcurementRevision;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use Illuminate\Support\Carbon;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\Procurement\SnapshotFactory;
 
 /**
@@ -28,7 +28,7 @@ test('новая закупка находит insert prc_procurements + пер�
     ]);
     $data = SnapshotFactory::make($registry);
 
-    $procurement = app(SnapshotFinalizer::class)->ingest($data);
+    $procurement = DetailFixtures::ingest($data);
 
     expect($procurement)->toBeInstanceOf(Procurement::class)
         ->and($procurement->registry_id)->toBe($registry->id)
@@ -63,13 +63,12 @@ test('редакция без изменений ядра трогает тол�
     ]);
     $data = SnapshotFactory::make($registry);
 
-    $processor = app(SnapshotFinalizer::class);
-    $first = $processor->ingest($data);
+    $first = DetailFixtures::ingest($data);
 
     $secondSeenAt = Carbon::now()->addHour();
     Carbon::setTestNow($secondSeenAt);
 
-    $second = $processor->ingest($data);
+    $second = DetailFixtures::ingest($data);
 
     Carbon::setTestNow();
 

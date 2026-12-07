@@ -8,15 +8,18 @@ use App\Contracts\Procurement\Platform\PlatformUiExtension;
 use App\Dto\Procurement\History\ProcurementDurations;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\ProcurementStatus;
+use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Procurement;
 use App\Services\Procurement\History\ProcurementTimelineBuilder;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Platform\PlatformUiResolver;
 use Carbon\CarbonInterval;
+use Filament\Actions\Action;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Carbon;
 use WeakMap;
 
@@ -53,7 +56,19 @@ class ProcurementInfolist
                             TextEntry::make('initial_price')->label('Начальная цена')
                                 ->money(fn (Procurement $record): ?string => $record->currency)->placeholder('—'),
                             TextEntry::make('published_at')->label('Опубликована')->date('d.m.Y'),
-                            TextEntry::make('customer.full_name')->label('Заказчик')->placeholder('—'),
+                            TextEntry::make('customer.full_name')
+                                ->label('Заказчик')
+                                ->state(function (Procurement $record): ?string {
+                                    $customerName = $record->customer?->full_name;
+                                    if (is_string($customerName) && $customerName !== '') {
+                                        return $customerName;
+                                    }
+
+                                    $attrName = $record->attributes?->get('customer_name');
+
+                                    return is_string($attrName) && $attrName !== '' ? $attrName : null;
+                                })
+                                ->placeholder('—'),
                             TextEntry::make('procedure_type')->label('Способ закупки')
                                 ->state(fn (Procurement $record): ?string => $platformUi?->procurementProcedureLabel($record)
                                     ?? ($record->procedure_type_raw ?: $record->procedure_type))
@@ -77,20 +92,42 @@ class ProcurementInfolist
                     Section::make('Карточка на площадке')
                         ->columns(3)
                         ->columnSpanFull()
+                        ->headerActions([
+                            Action::make('openOnPlatform')
+                                ->label('Открыть на площадке')
+                                ->icon(Heroicon::ArrowTopRightOnSquare)
+                                ->link()
+                                ->url(fn (Procurement $record): ?string => ProcurementResource::externalCardUrl($record))
+                                ->openUrlInNewTab()
+                                ->visible(fn (Procurement $record): bool => ProcurementResource::externalCardUrl($record) !== null),
+                        ])
                         ->schema([
                             TextEntry::make('registry.name')->label('Реестр площадки'),
                             TextEntry::make('source_identity_value')->label('Номер закупки в реестре')->copyable(),
                             TextEntry::make('source_stage')->label('Статус на площадке')->placeholder('—'),
-                            TextEntry::make('detail_url')->label('Адрес карточки')->copyable()->placeholder('—')->columnSpanFull(),
+                            TextEntry::make('detail_url')
+                                ->label('Ссылка на карточку')
+                                ->state(fn (Procurement $record): ?string => ProcurementResource::externalCardUrl($record))
+                                ->url(fn (Procurement $record): ?string => ProcurementResource::externalCardUrl($record))
+                                ->openUrlInNewTab()
+                                ->color('primary')
+                                ->limit(90)
+                                ->tooltip(fn (?string $state): ?string => $state)
+                                ->copyable()
+                                ->placeholder('—')
+                                ->columnSpanFull(),
                             TextEntry::make('source_updated_at')->label('Обновлена на площадке')->dateTime()->placeholder('—'),
                             TextEntry::make('detail_fetched_at')->label('Карточка получена')->dateTime()->placeholder('—'),
                             TextEntry::make('detail_work_state')->label('Получение карточки')->badge()
                                 ->formatStateUsing(fn (string $state): string => AdminPresentation::label(WorkState::class, $state))
+                                ->color(fn (?string $state): string => AdminPresentation::color(WorkState::class, $state))
                                 ->placeholder('Не запланировано'),
-                            TextEntry::make('detail_work_due_at')->label('Следующая попытка')->dateTime()->placeholder('—'),
+                            TextEntry::make('detail_work_due_at')->label('Следующая попытка')->dateTime()->placeholder('—')
+                                ->visible(fn (Procurement $record): bool => filled($record->getAttribute('detail_work_due_at'))),
                             TextEntry::make('detail_work_reason_code')->label('Причина ожидания или ошибки')
                                 ->formatStateUsing(fn (string $state): string => AdminPresentation::workReason($state))
-                                ->tooltip(fn (?string $state): ?string => $state)->placeholder('—'),
+                                ->tooltip(fn (?string $state): ?string => $state)->placeholder('—')
+                                ->visible(fn (Procurement $record): bool => filled($record->getAttribute('detail_work_reason_code'))),
                         ]),
                     ...($platformUi?->procurementInfolistSections($record) ?? []),
                     Section::make('История статусов')

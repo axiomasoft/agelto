@@ -14,6 +14,7 @@ use App\Exceptions\Procurement\Document\DocumentHeadChanged;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\ProcurementStoreRepository;
+use App\Services\Procurement\Document\DocumentExtensionDetector;
 use Illuminate\Support\Facades\DB;
 
 /** Immutable observed revisions, independent of platform/acquisition controls after verified bytes. */
@@ -58,15 +59,18 @@ final readonly class DocumentVersionRepository
         }
         $this->artifacts->referenceLocked($blob);
         $revision = ($current?->int('revision_no') ?? 0) + 1;
+        $realExtension = $metadata->detectedExtension
+            ?? DocumentExtensionDetector::fromContent($metadata->mime, filename: $metadata->filename);
+        $versionExtension = $realExtension ?? (strtolower(pathinfo($metadata->filename, PATHINFO_EXTENSION)) ?: 'bin');
         $row = LedgerRow::one('INSERT INTO prc_document_versions(document_id,revision_no,blob_id,content_hash,size_bytes,filename,extension,mime,storage_path,disk,downloaded_at,
             etag,last_modified,first_seen_at,parent_version_id,normalized_entry_path,archive_entry_path,child_ordinal,created_at,updated_at)
             VALUES (?,?,?,decode(?,\'hex\'),?,?,?,?,?,?,clock_timestamp(),?,?,clock_timestamp(),?,?,?,?,clock_timestamp(),clock_timestamp()) RETURNING id',
             [$head->documentId, $revision, $blob->id->value, $blob->hash->hex, $blob->sizeBytes, $metadata->filename,
-                strtolower(pathinfo($metadata->filename, PATHINFO_EXTENSION)) ?: 'bin', $metadata->mime, $blob->objectKey, $blob->disk,
+                $versionExtension, $metadata->mime, $blob->objectKey, $blob->disk,
                 $metadata->etag, $metadata->lastModified?->format(DATE_ATOM), $metadata->parentVersionId, $metadata->normalizedEntryPath, $metadata->normalizedEntryPath, $metadata->childOrdinal]) ?? throw new \LogicException('Revision insert failed.');
         $versionId = $row->int('id');
-        $changed = DB::update('UPDATE prc_documents SET current_version_id=?,head_generation=head_generation+1,status=\'downloaded\',updated_at=clock_timestamp()
-            WHERE id=? AND head_generation=? AND current_version_id IS NOT DISTINCT FROM ?::bigint', [$versionId, $head->documentId, $head->generation, $head->versionId]);
+        $changed = DB::update('UPDATE prc_documents SET current_version_id=?,head_generation=head_generation+1,status=\'downloaded\',extension=COALESCE(?,extension),updated_at=clock_timestamp()
+            WHERE id=? AND head_generation=? AND current_version_id IS NOT DISTINCT FROM ?::bigint', [$versionId, $realExtension, $head->documentId, $head->generation, $head->versionId]);
         if ($changed !== 1) {
             throw new DocumentHeadChanged('Document current-head CAS failed.');
         }

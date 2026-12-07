@@ -12,7 +12,6 @@ use App\Listeners\Procurement\NotifyPlatformHealthChanged;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
 use Illuminate\Support\Facades\Cache;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -36,7 +35,6 @@ test('слушатель передаёт изменение здоровья в
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('telegram'), [
             new SourceTargetDefinition('provider:telegram:notification', 'notification', $origin, [$profile]),
         ]));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaCallerFixtures::install($wire);
         config(['services.telegram.api_url' => $origin->value()]);
         app()->instance(TelegramOutbound::class, new TelegramOutbound($wire->policy()));

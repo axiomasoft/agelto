@@ -24,11 +24,14 @@ class PlatformForm
                     ->schema([
                         TextInput::make('uuid')
                             ->label('Внутренний идентификатор')
-                            ->disabled()
+                            ->hidden()
                             ->dehydrated(false),
                         TextInput::make('code')
                             ->label('Код площадки')
-                            ->required(),
+                            ->disabled(fn (?Model $record): bool => $record !== null)
+                            ->dehydrated(fn (?Model $record): bool => $record === null)
+                            ->helperText('Системный код адаптера площадки — изменение вручную недоступно.')
+                            ->required(fn (?Model $record): bool => $record === null),
                         TextInput::make('name')
                             ->label('Название площадки')
                             ->required(),

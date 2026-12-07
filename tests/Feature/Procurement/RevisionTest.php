@@ -10,9 +10,9 @@ use App\Models\Procurement\ProcurementRevision;
 use App\Repositories\Procurement\ProcurementReadRepository;
 use App\Services\Platforms\Eis\Csv\EisSummaryParser;
 use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use Database\Factories\Platforms\Eis\EisCrawlerFactory;
 use Illuminate\Support\Carbon;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\Procurement\SnapshotFactory;
 
 /**
@@ -20,14 +20,13 @@ use Tests\Support\Procurement\SnapshotFactory;
  */
 test('изменение цены и статуса создаёт новую ревизию и события price_changed/status_changed', function () {
     $registry = Registry::factory()->eis()->create();
-    $processor = app(SnapshotFinalizer::class);
 
-    $procurement = $processor->ingest(SnapshotFactory::make($registry, [
+    $procurement = DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'sourceStage' => 'Подача заявок',
         'initialPrice' => '150000.00',
     ]));
 
-    $updated = $processor->ingest(SnapshotFactory::make($registry, [
+    $updated = DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'sourceStage' => 'Работа комиссии',
         'initialPrice' => '175000.00',
     ]));
@@ -55,7 +54,6 @@ test('повторный инжест идентичного CSV-снапшот�
     $crawler = EisCrawlerFactory::new()->create();
     $registry = $crawler->registry;
     $parser = app(EisSummaryParser::class);
-    $processor = app(SnapshotFinalizer::class);
 
     $row = [
         'Реестровый номер закупки' => '0173100000123000001',
@@ -81,7 +79,7 @@ test('повторный инжест идентичного CSV-снапшот�
             sourceUpdatedAtHasDayPrecision: $summary->updatedAtDayPrecision,
             initialPrice: $summary->initialPrice, currency: $summary->currency);
     };
-    $first = $processor->ingest($snapshot());
+    $first = DetailFixtures::ingest($snapshot());
 
     // Первый инжест сам вправе создать больше одного события (незнакомая пара статусов
     // резолвится как newly-mapped) — базовая линия снимается ПОСЛЕ него, а не жёстко «1».
@@ -90,7 +88,7 @@ test('повторный инжест идентичного CSV-снапшот�
 
     // Change the parser clock without sleeping or changing database lease time.
     $this->travel(2)->seconds();
-    $second = $processor->ingest($snapshot());
+    $second = DetailFixtures::ingest($snapshot());
     $this->travelBack();
 
     expect($second->id)->toBe($first->id)
@@ -102,7 +100,6 @@ test('повторный инжест идентичного CSV-снапшот�
 
 test('состояние на дату X читается по последней ревизии с detected_at <= X, таймлайн — по prc_events', function () {
     $registry = Registry::factory()->eis()->create();
-    $processor = app(SnapshotFinalizer::class);
 
     // Партиции `prc_revisions` заведены помесячно вокруг текущей даты (см. `config/partitioning.php`),
     // поэтому даты сценария держим внутри текущего месяца, а не жёстко в прошлом.
@@ -111,13 +108,13 @@ test('состояние на дату X читается по последне�
     $day3 = Carbon::now()->subHour();
 
     Carbon::setTestNow($day1);
-    $procurement = $processor->ingest(SnapshotFactory::make($registry, ['initialPrice' => '100000.00']));
+    $procurement = DetailFixtures::ingest(SnapshotFactory::make($registry, ['initialPrice' => '100000.00']));
 
     Carbon::setTestNow($day2);
-    $processor->ingest(SnapshotFactory::make($registry, ['initialPrice' => '200000.00']));
+    DetailFixtures::ingest(SnapshotFactory::make($registry, ['initialPrice' => '200000.00']));
 
     Carbon::setTestNow($day3);
-    $processor->ingest(SnapshotFactory::make($registry, ['initialPrice' => '300000.00']));
+    DetailFixtures::ingest(SnapshotFactory::make($registry, ['initialPrice' => '300000.00']));
 
     Carbon::setTestNow();
 
@@ -144,19 +141,18 @@ test('состояние на дату X читается по последне�
 
 test('снапшот старше текущей головы не создаёт ревизию-откат и не меняет голову', function (): void {
     $registry = Registry::factory()->eis()->create();
-    $processor = app(SnapshotFinalizer::class);
 
-    $processor->ingest(SnapshotFactory::make($registry, [
+    DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'sourceStage' => 'Подача заявок',
         'sourceUpdatedAt' => Carbon::parse('2026-01-10 10:00:00'),
     ]));
-    $processor->ingest(SnapshotFactory::make($registry, [
+    DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'sourceStage' => 'Работа комиссии',
         'sourceUpdatedAt' => Carbon::parse('2026-01-12 09:00:00'),
     ]));
 
     // Блок, снятый другим прогоном ДО второго изменения, инжестится последним.
-    $stale = $processor->ingest(SnapshotFactory::make($registry, [
+    $stale = DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'sourceStage' => 'Подача заявок',
         'sourceUpdatedAt' => Carbon::parse('2026-01-10 10:00:00'),
     ]));
@@ -172,9 +168,8 @@ test('снапшот старше текущей головы не создаё�
 
 test('дата с точностью до суток того же дня не считается устаревшей', function (): void {
     $registry = Registry::factory()->eis()->create();
-    $processor = app(SnapshotFinalizer::class);
 
-    $processor->ingest(SnapshotFactory::make($registry, [
+    DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'sourceStage' => 'Подача заявок',
         'sourceUpdatedAt' => Carbon::parse('2026-01-12 15:30:00'),
     ]));
@@ -190,15 +185,14 @@ test('дата с точностью до суток того же дня не �
         initialPrice: '150000.00',
     );
 
-    expect($processor->ingest($sameDay)->revision_count)->toBe(2);
+    expect(DetailFixtures::ingest($sameDay)->revision_count)->toBe(2);
 });
 
 test('снимок с точностью до суток старше головы через полночь МСК игнорируется (граница поясов)', function (): void {
     $registry = Registry::factory()->eis()->create();
-    $processor = app(SnapshotFinalizer::class);
 
     // Голова: 13.01 01:00 МСК = 12.01 22:00 UTC.
-    $processor->ingest(SnapshotFactory::make($registry, [
+    DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'sourceStage' => 'Работа комиссии',
         'sourceUpdatedAt' => Carbon::parse('2026-01-12 22:00:00'),
     ]));
@@ -216,5 +210,5 @@ test('снимок с точностью до суток старше голов
         initialPrice: '150000.00',
     );
 
-    expect($processor->ingest($stale)->revision_count)->toBe(1);
+    expect(DetailFixtures::ingest($stale)->revision_count)->toBe(1);
 });

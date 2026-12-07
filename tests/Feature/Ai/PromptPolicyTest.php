@@ -10,7 +10,6 @@ use App\Models\User;
 use function Pest\Laravel\artisan;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
-beforeEach(fn () => artisan('guard:sync-roles'));
 
 test('оператор редактирует и удаляет операторский (не-protected) промт', function (): void {
     $operator = User::factory()->create();

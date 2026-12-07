@@ -154,7 +154,6 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_07_04_100036_create_prc_estimate_resources_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_04_100037_create_prc_estimate_totals_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_04_100038_create_prc_crawlers_table.php` | adapt_baseline | P2.18 | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
-| `2026_07_04_100040_create_prc_proxies_table.php` | adapt | P2.6 | Atomic network consumer, provider ownership and route configuration cutover. |
 | `2026_07_04_100044_create_prc_ignored_items_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_04_100047_setup_pg_partman.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_07_09_000001_create_pulse_tables.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
@@ -180,8 +179,6 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_11_02_100001_create_llm_request_ledger.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_11_02_100002_create_llm_assets.php` | create | P3.12 | Canonical files/cache identity and fenced physical creation ownership; no paid runtime activation. |
 | `2026_11_11_100000_create_prc_proxyma_adapter_links.php` | create | Proxyma:P9.2 | P10.3 Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. PLAN2:P2.4 adds rollback for the owned schema objects. |
-| `2026_11_11_100001_create_prc_proxyma_transfer_records.php` | create | Proxyma:P10.1 | P10.3 Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. PLAN2:P2.4 adds rollback for the owned schema objects. |
-| `2026_11_11_100002_add_prc_proxyma_cutover_fences.php` | alter | Proxyma:P10.2 | P10.3 Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. |
 | `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | PARSING:W1 | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
 | `2026_11_30_100000_create_llm_execution_targets_and_async.php` | create and alter | AgentHub bridge | Cache catalog targets, track asynchronous calls and commit immutable attached document results. |
 | `2026_12_06_100000_create_prc_desktop_workstations_tables.php` | create | Desktop workstation sync | Create desktop workstation registrations, 1:1 Proxyma profile bindings and idempotent capture inbox. |
@@ -191,12 +188,12 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | Table | Writer cutover | Last reader/table removal | Replacement |
 | --- | --- | --- | --- |
 | prc_crawler_runs | P2.18 | P2.18 | prc_process_runs + prc_crawl_runs/prc_crawl_blocks |
-| prc_crawler_proxy | P2.6 | P2.6 | prc_network_route_profiles + prc_network_route_profile_members |
-| prc_proxy_targets | P2.6 | P2.6 | prc_route_target_health |
-| prc_proxy_checks | P2.6 | P2.6 | prc_request_attempts + prc_observations |
+| prc_crawler_proxy | P2.6 | P2.6 | pxm_route_profiles + pxm_route_profile_members |
+| prc_proxy_targets | P2.6 | P2.6 | pxm_route_target_health |
+| prc_proxy_checks | P2.6 | P2.6 | pxm_attempts + prc_observations |
 | prc_source_circuits | P2.6 | P2.18 | prc_control_scopes + network health; historical read-only UI до P2.18 |
 | prc_source_incidents | P1.14 | P3.17 | prc_process_incidents; legacy sidebar/read API сохранить до P3.17 |
-| prc_fetches | P2.6 | P3.17 | prc_request_attempts + prc_observations |
+| prc_fetches | P2.6 | P3.17 | pxm_attempts + prc_observations |
 | prc_operation_logs | P1.14 | P3.17 | prc_process_transitions + incidents |
 | prc_ai_analysis_runs | P3.13 | P3.13 | prc_analysis_runs; existing AnalysisRun FQCN mapping прежний до atomic swap |
 | llm_calls | P3.13 | P3.13 | llm_provider_calls; existing LlmCall FQCN mapping прежний до atomic swap |
@@ -728,150 +725,6 @@ Constraints:
 
 Indexes:
 
-#### prc_network_budgets
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| id | uuid | no | id uuid PRIMARY KEY |
-| scope_key | text | no | scope_key text NOT NULL UNIQUE |
-| emission_interval_us | bigint | no | emission_interval_us bigint NOT NULL CHECK(emission_interval_us>0) |
-| burst | smallint | no | burst smallint NOT NULL DEFAULT 1 CHECK(burst>=1) |
-| max_inflight | smallint | no | max_inflight smallint NOT NULL CHECK(max_inflight>=1) |
-| tat | timestamptz | no | tat timestamptz NOT NULL DEFAULT '-infinity' |
-| send_tat | timestamptz | no | send_tat timestamptz NOT NULL DEFAULT '-infinity' |
-| not_before | timestamptz | no | not_before timestamptz NOT NULL DEFAULT '-infinity' |
-| policy_version | bigint | no | policy_version bigint NOT NULL CHECK(policy_version>=1) |
-
-Constraints:
-
-Indexes:
-
-#### prc_network_demands
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| id | uuid | no | id uuid PRIMARY KEY |
-| physical_request_id | uuid | no | physical_request_id uuid NOT NULL UNIQUE |
-| work_id | uuid | yes | work_id uuid NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P2.1 |
-| attempt_id | uuid | yes | attempt_id uuid NULL |
-| work_generation | bigint | yes | work_generation bigint NULL |
-| operation_id | uuid | yes | operation_id uuid NULL REFERENCES prc_outbound_operations(id) → prc_outbound_operations(id) ON DELETE NO ACTION @P2.1 |
-| operation_generation | bigint | yes | operation_generation bigint NULL |
-| origin_budget_id | uuid | no | origin_budget_id uuid NOT NULL REFERENCES prc_network_budgets(id) → prc_network_budgets(id) ON DELETE NO ACTION @P2.1 |
-| route_id | uuid | no | route_id uuid NOT NULL REFERENCES prc_network_routes(id) → prc_network_routes(id) ON DELETE NO ACTION @P2.1 |
-| target_id | uuid | no | target_id uuid NOT NULL REFERENCES prc_source_targets(id) → prc_source_targets(id) ON DELETE NO ACTION @P2.1 |
-| traffic_class | prc_network_demands_traffic_class | no | traffic_class prc_network_demands_traffic_class NOT NULL |
-| purpose | prc_network_demands_purpose | no | purpose prc_network_demands_purpose NOT NULL |
-| ticket_seq | bigint | yes | ticket_seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE |
-| registered_at | timestamptz | no | registered_at timestamptz NOT NULL |
-| renewed_at | timestamptz | no | renewed_at timestamptz NOT NULL |
-| expires_at | timestamptz | no | expires_at timestamptz NOT NULL |
-| operation_deadline | timestamptz | no | operation_deadline timestamptz NOT NULL |
-| state | prc_network_demands_state | no | state prc_network_demands_state NOT NULL |
-
-Constraints:
-- `CONSTRAINT prc_network_demands_attempt_id_work_id_fkey FOREIGN KEY (attempt_id, work_id) REFERENCES prc_process_attempts(id, work_id)`
-- `CONSTRAINT prc_network_demands_check CHECK ((((work_id IS NOT NULL) AND (attempt_id IS NOT NULL) AND (work_generation IS NOT NULL) AND (work_generation >= 1) AND (operation_id IS NULL) AND (operation_generation IS NULL)) OR ((work_id IS NULL) AND (attempt_id IS NULL) AND (work_generation IS NULL) AND (operation_id IS NOT NULL) AND (operation_generation IS NOT NULL) AND (operation_generation >= 1))))`
-- `CONSTRAINT prc_network_demands_check1 CHECK ((expires_at <= operation_deadline))`
-- `CONSTRAINT prc_network_demands_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES prc_outbound_operations(id)`
-- `CONSTRAINT prc_network_demands_origin_budget_id_fkey FOREIGN KEY (origin_budget_id) REFERENCES prc_network_budgets(id)`
-- `CONSTRAINT prc_network_demands_physical_request_id_key UNIQUE (physical_request_id)`
-- `CONSTRAINT prc_network_demands_pkey PRIMARY KEY (id)`
-- `CONSTRAINT prc_network_demands_route_id_fkey FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-- `CONSTRAINT prc_network_demands_target_id_fkey FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
-- `CONSTRAINT prc_network_demands_ticket_seq_key UNIQUE (ticket_seq)`
-- `CONSTRAINT prc_network_demands_work_id_fkey FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
-
-Indexes:
-- `CREATE UNIQUE INDEX prc_network_demands_attempt_active ON public.prc_network_demands USING btree (attempt_id) WHERE ((state = 'queued'::text) AND (attempt_id IS NOT NULL))`
-- `CREATE INDEX prc_network_demands_class ON public.prc_network_demands USING btree (origin_budget_id, traffic_class, id)`
-- `CREATE INDEX prc_network_demands_fifo ON public.prc_network_demands USING btree (origin_budget_id, ticket_seq) WHERE (state = 'queued'::text)`
-- `CREATE UNIQUE INDEX prc_network_demands_operation_active ON public.prc_network_demands USING btree (operation_id) WHERE ((state = 'queued'::text) AND (operation_id IS NOT NULL))`
-- `CREATE UNIQUE INDEX prc_network_demands_physical_request_id_key ON public.prc_network_demands USING btree (physical_request_id)`
-- `CREATE UNIQUE INDEX prc_network_demands_pkey ON public.prc_network_demands USING btree (id)`
-- `CREATE UNIQUE INDEX prc_network_demands_ticket_seq_key ON public.prc_network_demands USING btree (ticket_seq)`
-
-#### prc_network_permits
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| id | uuid | no | id uuid PRIMARY KEY |
-| demand_id | uuid | no | demand_id uuid NOT NULL UNIQUE REFERENCES prc_network_demands(id) → prc_network_demands(id) ON DELETE NO ACTION @P2.1 |
-| slot_at | timestamptz | no | slot_at timestamptz NOT NULL |
-| expires_at | timestamptz | no | expires_at timestamptz NOT NULL |
-| authorized_at | timestamptz | yes | authorized_at timestamptz NULL |
-| state | prc_network_permits_state | no | state prc_network_permits_state NOT NULL |
-| policy_versions | jsonb | no | policy_versions jsonb NOT NULL |
-| policy_schema_version | smallint | no | policy_schema_version smallint NOT NULL CHECK(policy_schema_version>=1) |
-| health_epochs | jsonb | no | health_epochs jsonb NOT NULL |
-| health_epochs_schema_version | smallint | no | health_epochs_schema_version smallint NOT NULL CHECK(health_epochs_schema_version>=1) |
-| created_at | timestamptz | no | created_at timestamptz NOT NULL |
-
-Constraints:
-- `CHECK(expires_at>slot_at)`
-- `CHECK(state<>'reserved' OR authorized_at IS NULL)`
-- `CHECK(state<>'sent' OR authorized_at IS NOT NULL)`
-
-Indexes:
-- `CREATE INDEX prc_network_permits_active ON prc_network_permits(expires_at) WHERE state IN ('reserved','sent');`
-- `CREATE INDEX prc_network_permits_authorized ON prc_network_permits(authorized_at) WHERE authorized_at IS NOT NULL;`
-
-#### prc_network_permit_scopes
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| permit_id | uuid | no | permit_id uuid NOT NULL REFERENCES prc_network_permits(id) ON DELETE CASCADE → prc_network_permits(id) ON DELETE CASCADE @P2.1 |
-| budget_id | uuid | no | budget_id uuid NOT NULL REFERENCES prc_network_budgets(id) → prc_network_budgets(id) ON DELETE NO ACTION @P2.1 |
-
-Constraints:
-- `PRIMARY KEY(permit_id,budget_id)`
-
-Indexes:
-- `CREATE INDEX prc_network_permit_scopes_budget ON prc_network_permit_scopes(budget_id);`
-
-#### prc_request_attempts
-
-Create: P1.6; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: execution#s04.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| request_id | uuid | no | request_id uuid PRIMARY KEY |
-| attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P1.6 |
-| demand_id | uuid | yes | demand_id uuid NULL UNIQUE REFERENCES prc_network_demands(id) → prc_network_demands(id) ON DELETE NO ACTION @P2.1 |
-| request_seq | bigint | no | request_seq bigint NOT NULL CHECK(request_seq>=1) |
-| target_id | uuid | yes | target_id uuid NULL REFERENCES prc_source_targets(id) → prc_source_targets(id) ON DELETE NO ACTION @P2.1 |
-| route_id | uuid | yes | route_id uuid NULL REFERENCES prc_network_routes(id) → prc_network_routes(id) ON DELETE NO ACTION @P2.1 |
-| started_at | timestamptz | no | started_at timestamptz NOT NULL |
-| sent_at | timestamptz | yes | sent_at timestamptz NULL |
-| finished_at | timestamptz | yes | finished_at timestamptz NULL |
-| phase | text | no | phase text NOT NULL |
-| outcome | text | yes | outcome text NULL |
-| bytes | bigint | no | bytes bigint NOT NULL DEFAULT 0 CHECK(bytes>=0) |
-| status | smallint | yes | status smallint NULL |
-| duration_ms | bigint | yes | duration_ms bigint NULL CHECK(duration_ms>=0) |
-| epochs | jsonb | no | epochs jsonb NOT NULL |
-| epochs_schema_version | smallint | no | epochs_schema_version smallint NOT NULL |
-| artifacts | jsonb | yes | artifacts jsonb NULL |
-| artifacts_schema_version | smallint | yes | artifacts_schema_version smallint NULL |
-
-Constraints:
-- `UNIQUE(attempt_id,request_seq)`
-- `CHECK (epochs_schema_version > 0)`
-- `CHECK (artifacts_schema_version > 0)`
-- `CHECK ((artifacts IS NULL) = (artifacts_schema_version IS NULL))`
-- `CHECK ((attempt_id IS NOT NULL) <> (demand_id IS NOT NULL))`
-
-Indexes:
-- `CREATE INDEX prc_request_attempts_started_idx ON public.prc_request_attempts USING btree (started_at)`
-
 #### prc_observations
 
 Create: P1.6; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: execution#s04.
@@ -879,7 +732,7 @@ Create: P1.6; activation boundary: P2.6; owner: `Repositories/Procurement/Networ
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | observation_id | uuid | no | observation_id uuid PRIMARY KEY |
-| request_id | uuid | yes | request_id uuid NULL REFERENCES prc_request_attempts(request_id) → prc_request_attempts(request_id) ON DELETE NO ACTION @P1.6 |
+| request_id | uuid | yes | request_id uuid NULL |
 | attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P1.6 |
 | kind | text | no | kind text NOT NULL |
 | reason_code | text | no | reason_code text NOT NULL |
@@ -974,41 +827,6 @@ Constraints:
 Indexes:
 - `CREATE INDEX prc_process_projection_receipts_event_idx ON prc_process_projection_receipts(event_id)`
 
-#### prc_network_routes
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| id | uuid | no | id uuid PRIMARY KEY |
-| route_key | text | no | route_key text NOT NULL UNIQUE |
-| kind | prc_network_routes_kind | no | kind prc_network_routes_kind NOT NULL |
-| egress_id | text | no | egress_id text NOT NULL |
-| independence_group | text | yes | independence_group text NULL |
-| enabled | boolean | no | enabled boolean NOT NULL |
-| disabled_at | timestamptz | yes | disabled_at timestamptz NULL |
-| disabled_reason | text | yes | disabled_reason text NULL |
-| secret_ref | text | yes | secret_ref text NULL |
-| credential_version | bigint | no | credential_version bigint NOT NULL CHECK(credential_version>=1) |
-
-Constraints:
-
-Indexes:
-
-#### prc_network_route_profiles
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| id | uuid | no | id uuid PRIMARY KEY |
-| profile_key | text | no | profile_key text NOT NULL UNIQUE |
-| policy_version | bigint | no | policy_version bigint NOT NULL CHECK(policy_version>=1) |
-
-Constraints:
-
-Indexes:
-
 #### prc_source_targets
 
 Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
@@ -1039,83 +857,6 @@ Indexes:
 - `CREATE UNIQUE INDEX prc_source_targets_pkey ON public.prc_source_targets USING btree (id)`
 - `CREATE UNIQUE INDEX prc_source_targets_platform_id_target_key_key ON public.prc_source_targets USING btree (platform_id, target_key)`
 - `CREATE UNIQUE INDEX prc_source_targets_provider_key_target_key_key ON public.prc_source_targets USING btree (provider_key, target_key)`
-
-#### prc_route_health
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| id | uuid | no | id uuid PRIMARY KEY |
-| route_id | uuid | no | route_id uuid NOT NULL UNIQUE REFERENCES prc_network_routes(id) → prc_network_routes(id) ON DELETE NO ACTION @P2.1 |
-| state | prc_circuit_state | no | state prc_circuit_state NOT NULL |
-| health_epoch | bigint | no | health_epoch bigint NOT NULL CHECK(health_epoch>=1) |
-| state_version | bigint | no | state_version bigint NOT NULL CHECK(state_version>=1) |
-| reason_code | text | yes | reason_code text NULL |
-| last_success_at | timestamptz | yes | last_success_at timestamptz NULL |
-| last_failure_at | timestamptz | yes | last_failure_at timestamptz NULL |
-| open_until | timestamptz | yes | open_until timestamptz NULL |
-| probe_token | uuid | yes | probe_token uuid NULL |
-| probe_until | timestamptz | yes | probe_until timestamptz NULL |
-| stable_since | timestamptz | yes | stable_since timestamptz NULL |
-| recent_openings | bigint | no | recent_openings bigint NOT NULL CHECK(recent_openings>=0) |
-| consecutive_failures | bigint | no | consecutive_failures bigint NOT NULL CHECK(consecutive_failures>=0) |
-
-Constraints:
-
-Indexes:
-
-#### prc_route_target_health
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| id | uuid | no | id uuid PRIMARY KEY |
-| route_id | uuid | no | route_id uuid NOT NULL REFERENCES prc_network_routes(id) → prc_network_routes(id) ON DELETE NO ACTION @P2.1 |
-| target_id | uuid | no | target_id uuid NOT NULL REFERENCES prc_source_targets(id) → prc_source_targets(id) ON DELETE NO ACTION @P2.1 |
-| state | prc_circuit_state | no | state prc_circuit_state NOT NULL |
-| health_epoch | bigint | no | health_epoch bigint NOT NULL CHECK(health_epoch>=1) |
-| state_version | bigint | no | state_version bigint NOT NULL CHECK(state_version>=1) |
-| reason_code | text | yes | reason_code text NULL |
-| last_success_at | timestamptz | yes | last_success_at timestamptz NULL |
-| last_failure_at | timestamptz | yes | last_failure_at timestamptz NULL |
-| open_until | timestamptz | yes | open_until timestamptz NULL |
-| probe_token | uuid | yes | probe_token uuid NULL |
-| probe_until | timestamptz | yes | probe_until timestamptz NULL |
-| stable_since | timestamptz | yes | stable_since timestamptz NULL |
-| recent_openings | bigint | no | recent_openings bigint NOT NULL CHECK(recent_openings>=0) |
-| consecutive_failures | bigint | no | consecutive_failures bigint NOT NULL CHECK(consecutive_failures>=0) |
-
-Constraints:
-- `UNIQUE(route_id,target_id)`
-
-Indexes:
-
-#### prc_target_health
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| id | uuid | no | id uuid PRIMARY KEY |
-| target_id | uuid | no | target_id uuid NOT NULL UNIQUE REFERENCES prc_source_targets(id) → prc_source_targets(id) ON DELETE NO ACTION @P2.1 |
-| state | prc_circuit_state | no | state prc_circuit_state NOT NULL |
-| availability | prc_target_health_availability | no | availability prc_target_health_availability NOT NULL |
-| health_epoch | bigint | no | health_epoch bigint NOT NULL CHECK(health_epoch>=1) |
-| state_version | bigint | no | state_version bigint NOT NULL CHECK(state_version>=1) |
-| reason_code | text | yes | reason_code text NULL |
-| last_success_at | timestamptz | yes | last_success_at timestamptz NULL |
-| last_failure_at | timestamptz | yes | last_failure_at timestamptz NULL |
-| open_until | timestamptz | yes | open_until timestamptz NULL |
-| probe_token | uuid | yes | probe_token uuid NULL |
-| probe_until | timestamptz | yes | probe_until timestamptz NULL |
-| stable_since | timestamptz | yes | stable_since timestamptz NULL |
-| recent_openings | bigint | no | recent_openings bigint NOT NULL CHECK(recent_openings>=0) |
-
-Constraints:
-
-Indexes:
 
 #### prc_adapter_health
 
@@ -1665,20 +1406,6 @@ Constraints:
 
 Indexes:
 
-#### prc_network_route_profile_members
-
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network/RouteRepository`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
-
-| Column | Type | Nullable | Declaration / FK installed |
-| --- | --- | --- | --- |
-| profile_id | uuid | no | profile_id uuid NOT NULL REFERENCES prc_network_route_profiles(id) → prc_network_route_profiles(id) ON DELETE NO ACTION @P2.1 |
-| route_id | uuid | no | route_id uuid NOT NULL REFERENCES prc_network_routes(id) → prc_network_routes(id) ON DELETE NO ACTION @P2.1 |
-
-Constraints:
-- `PRIMARY KEY(profile_id,route_id)`
-
-Indexes:
-
 #### llm_budget_accounts
 
 Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/RequestLedger`; retention: financial. Contract: documents-ai#s08,s09.
@@ -1834,7 +1561,7 @@ Atomic network binding cutover; acquisition execution remains on existing owners
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
-| route_profile_id | uuid | yes | route_profile_id uuid NULL REFERENCES prc_network_route_profiles(id) |
+| route_profile_id | uuid | yes | route_profile_id uuid NULL |
 
 Remove at this cutover: proxy_mode, proxy_country.
 
@@ -1852,19 +1579,6 @@ Profile/version/listing kind select typed capabilities through registered Platfo
 Remove at this cutover: mode, source_method, fallback_method, execution_lane, stop_policy, options.
 
 Constraints:
-
-#### prc_proxies @P2.6
-
-Sole health/control owner становится Network, все transport callers и reactivate переключены P2.6.
-
-| Column | Type | Nullable | Target declaration |
-| --- | --- | --- | --- |
-| route_id | uuid | no | route_id uuid NOT NULL REFERENCES prc_network_routes(id) |
-
-Remove at this cutover: open_until, open_count, last_failure_reason, last_success_at, last_failure_at, fails_count, is_active, disabled_at, disabled_reason, password.
-
-Constraints:
-- `UNIQUE(route_id)`
 
 #### prc_procurements @P2.18
 
@@ -3635,7 +3349,6 @@ Owner: Procurement; retention: business.
 Constraints:
 - `prc_crawlers_pkey`: `PRIMARY KEY (id)`
 - `prc_crawlers_registry_id_foreign`: `FOREIGN KEY (registry_id) REFERENCES prc_registries(id)`
-- `prc_crawlers_route_profile_id_foreign`: `FOREIGN KEY (route_profile_id) REFERENCES prc_network_route_profiles(id)`
 
 Indexes:
 - `prc_crawlers_pkey`: `CREATE UNIQUE INDEX prc_crawlers_pkey ON public.prc_crawlers USING btree (id)`
@@ -4397,239 +4110,6 @@ Indexes:
 - `prc_lots_procurement_id_lot_number_unique`: `CREATE UNIQUE INDEX prc_lots_procurement_id_lot_number_unique ON public.prc_lots USING btree (procurement_id, lot_number)`
 - `prc_lots_procurement_lot_guid_unique`: `CREATE UNIQUE INDEX prc_lots_procurement_lot_guid_unique ON public.prc_lots USING btree (procurement_id, lot_guid) WHERE (lot_guid IS NOT NULL)`
 
-#### prc_network_authorities
-
-Owner: Services/Procurement/Proxyma; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | text / text | NO | text NOT NULL |
-| generation | bigint / int8 | NO | bigint NOT NULL |
-| paused | boolean / bool | NO | boolean DEFAULT false NOT NULL |
-| legacy_frozen | boolean / bool | NO | boolean DEFAULT false NOT NULL |
-| cutover_id | uuid / uuid | YES | uuid |
-| authority | USER-DEFINED / prc_proxyma_network_authority | NO | public.prc_proxyma_network_authority DEFAULT 'legacy'::public.prc_proxyma_network_authority NOT NULL |
-
-Constraints:
-- `prc_network_authorities_cutover_id_foreign`: `FOREIGN KEY (cutover_id) REFERENCES prc_network_cutover_journals(id)`
-- `prc_network_authorities_pkey`: `PRIMARY KEY (id)`
-- `prc_network_authorities_valid`: `CHECK (((id = 'network'::text) AND (generation > 0) AND ((authority = 'legacy'::prc_proxyma_network_authority) OR (cutover_id IS NOT NULL))))`
-
-Indexes:
-- `prc_network_authorities_pkey`: `CREATE UNIQUE INDEX prc_network_authorities_pkey ON public.prc_network_authorities USING btree (id)`
-
-#### prc_network_budgets
-
-Owner: Repositories/Procurement/Network; retention: requests.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| scope_key | text / text | NO | text NOT NULL |
-| emission_interval_us | bigint / int8 | NO | bigint NOT NULL |
-| burst | smallint / int2 | NO | smallint DEFAULT 1 NOT NULL |
-| max_inflight | smallint / int2 | NO | smallint NOT NULL |
-| tat | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL |
-| send_tat | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL |
-| not_before | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL |
-| policy_version | bigint / int8 | NO | bigint NOT NULL |
-
-Constraints:
-- `prc_network_budgets_burst_check`: `CHECK ((burst >= 1))`
-- `prc_network_budgets_emission_interval_us_check`: `CHECK ((emission_interval_us > 0))`
-- `prc_network_budgets_max_inflight_check`: `CHECK ((max_inflight >= 1))`
-- `prc_network_budgets_pkey`: `PRIMARY KEY (id)`
-- `prc_network_budgets_policy_version_check`: `CHECK ((policy_version >= 1))`
-- `prc_network_budgets_scope_key_key`: `UNIQUE (scope_key)`
-
-Indexes:
-- `prc_network_budgets_pkey`: `CREATE UNIQUE INDEX prc_network_budgets_pkey ON public.prc_network_budgets USING btree (id)`
-- `prc_network_budgets_scope_key_key`: `CREATE UNIQUE INDEX prc_network_budgets_scope_key_key ON public.prc_network_budgets USING btree (scope_key)`
-
-#### prc_network_cutover_journals
-
-Owner: Services/Procurement/Proxyma; retention: journal.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| source_revision | text / text | NO | text NOT NULL |
-| target_revision | text / text | NO | text NOT NULL |
-| generation | bigint / int8 | NO | bigint NOT NULL |
-| first_authorized_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| checkpoint | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
-| phase | USER-DEFINED / prc_proxyma_cutover_phase | NO | public.prc_proxyma_cutover_phase NOT NULL |
-
-Constraints:
-- `prc_network_cutover_journals_pkey`: `PRIMARY KEY (id)`
-- `prc_network_cutover_journals_valid`: `CHECK ((generation > 0))`
-- `prc_pxm_journal_identity`: `UNIQUE (source_revision, target_revision, generation)`
-
-Indexes:
-- `prc_network_cutover_journals_pkey`: `CREATE UNIQUE INDEX prc_network_cutover_journals_pkey ON public.prc_network_cutover_journals USING btree (id)`
-- `prc_pxm_journal_identity`: `CREATE UNIQUE INDEX prc_pxm_journal_identity ON public.prc_network_cutover_journals USING btree (source_revision, target_revision, generation)`
-
-#### prc_network_demands
-
-Owner: Repositories/Procurement/Network; retention: requests.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| physical_request_id | uuid / uuid | NO | uuid NOT NULL |
-| work_id | uuid / uuid | YES | uuid |
-| attempt_id | uuid / uuid | YES | uuid |
-| work_generation | bigint / int8 | YES | bigint |
-| operation_id | uuid / uuid | YES | uuid |
-| operation_generation | bigint / int8 | YES | bigint |
-| origin_budget_id | uuid / uuid | NO | uuid NOT NULL |
-| route_id | uuid / uuid | NO | uuid NOT NULL |
-| target_id | uuid / uuid | NO | uuid NOT NULL |
-| traffic_class | USER-DEFINED / prc_network_demands_traffic_class | NO | public.prc_network_demands_traffic_class NOT NULL |
-| purpose | USER-DEFINED / prc_network_demands_purpose | NO | public.prc_network_demands_purpose NOT NULL |
-| ticket_seq | bigint / int8 | NO | bigint NOT NULL |
-| registered_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| renewed_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| expires_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| operation_deadline | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| state | USER-DEFINED / prc_network_demands_state | NO | public.prc_network_demands_state NOT NULL |
-
-Constraints:
-- `prc_network_demands_attempt_id_work_id_fkey`: `FOREIGN KEY (attempt_id, work_id) REFERENCES prc_process_attempts(id, work_id)`
-- `prc_network_demands_check`: `CHECK ((((work_id IS NOT NULL) AND (attempt_id IS NOT NULL) AND (work_generation IS NOT NULL) AND (work_generation >= 1) AND (operation_id IS NULL) AND (operation_generation IS NULL)) OR ((work_id IS NULL) AND (attempt_id IS NULL) AND (work_generation IS NULL) AND (operation_id IS NOT NULL) AND (operation_generation IS NOT NULL) AND (operation_generation >= 1))))`
-- `prc_network_demands_check1`: `CHECK ((expires_at <= operation_deadline))`
-- `prc_network_demands_operation_id_fkey`: `FOREIGN KEY (operation_id) REFERENCES prc_outbound_operations(id)`
-- `prc_network_demands_origin_budget_id_fkey`: `FOREIGN KEY (origin_budget_id) REFERENCES prc_network_budgets(id)`
-- `prc_network_demands_physical_request_id_key`: `UNIQUE (physical_request_id)`
-- `prc_network_demands_pkey`: `PRIMARY KEY (id)`
-- `prc_network_demands_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-- `prc_network_demands_target_id_fkey`: `FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
-- `prc_network_demands_ticket_seq_key`: `UNIQUE (ticket_seq)`
-- `prc_network_demands_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id)`
-
-Indexes:
-- `prc_network_demands_attempt_active`: `CREATE UNIQUE INDEX prc_network_demands_attempt_active ON public.prc_network_demands USING btree (attempt_id) WHERE ((state = 'queued'::prc_network_demands_state) AND (attempt_id IS NOT NULL))`
-- `prc_network_demands_class`: `CREATE INDEX prc_network_demands_class ON public.prc_network_demands USING btree (origin_budget_id, traffic_class, id)`
-- `prc_network_demands_fifo`: `CREATE INDEX prc_network_demands_fifo ON public.prc_network_demands USING btree (origin_budget_id, ticket_seq) WHERE (state = 'queued'::prc_network_demands_state)`
-- `prc_network_demands_operation_active`: `CREATE UNIQUE INDEX prc_network_demands_operation_active ON public.prc_network_demands USING btree (operation_id) WHERE ((state = 'queued'::prc_network_demands_state) AND (operation_id IS NOT NULL))`
-- `prc_network_demands_physical_request_id_key`: `CREATE UNIQUE INDEX prc_network_demands_physical_request_id_key ON public.prc_network_demands USING btree (physical_request_id)`
-- `prc_network_demands_pkey`: `CREATE UNIQUE INDEX prc_network_demands_pkey ON public.prc_network_demands USING btree (id)`
-- `prc_network_demands_ticket_seq_key`: `CREATE UNIQUE INDEX prc_network_demands_ticket_seq_key ON public.prc_network_demands USING btree (ticket_seq)`
-
-#### prc_network_permit_scopes
-
-Owner: Repositories/Procurement/Network; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| permit_id | uuid / uuid | NO | uuid NOT NULL |
-| budget_id | uuid / uuid | NO | uuid NOT NULL |
-
-Constraints:
-- `prc_network_permit_scopes_budget_id_fkey`: `FOREIGN KEY (budget_id) REFERENCES prc_network_budgets(id)`
-- `prc_network_permit_scopes_permit_id_fkey`: `FOREIGN KEY (permit_id) REFERENCES prc_network_permits(id) ON DELETE CASCADE`
-- `prc_network_permit_scopes_pkey`: `PRIMARY KEY (permit_id, budget_id)`
-
-Indexes:
-- `prc_network_permit_scopes_budget`: `CREATE INDEX prc_network_permit_scopes_budget ON public.prc_network_permit_scopes USING btree (budget_id)`
-- `prc_network_permit_scopes_pkey`: `CREATE UNIQUE INDEX prc_network_permit_scopes_pkey ON public.prc_network_permit_scopes USING btree (permit_id, budget_id)`
-
-#### prc_network_permits
-
-Owner: Repositories/Procurement/Network; retention: requests.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| demand_id | uuid / uuid | NO | uuid NOT NULL |
-| slot_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| expires_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| authorized_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| state | USER-DEFINED / prc_network_permits_state | NO | public.prc_network_permits_state NOT NULL |
-| policy_versions | jsonb / jsonb | NO | jsonb NOT NULL |
-| policy_schema_version | smallint / int2 | NO | smallint NOT NULL |
-| health_epochs | jsonb / jsonb | NO | jsonb NOT NULL |
-| health_epochs_schema_version | smallint / int2 | NO | smallint NOT NULL |
-| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-
-Constraints:
-- `prc_network_permits_check`: `CHECK ((expires_at > slot_at))`
-- `prc_network_permits_check1`: `CHECK (((state <> 'reserved'::prc_network_permits_state) OR (authorized_at IS NULL)))`
-- `prc_network_permits_check2`: `CHECK (((state <> 'sent'::prc_network_permits_state) OR (authorized_at IS NOT NULL)))`
-- `prc_network_permits_demand_id_fkey`: `FOREIGN KEY (demand_id) REFERENCES prc_network_demands(id)`
-- `prc_network_permits_demand_id_key`: `UNIQUE (demand_id)`
-- `prc_network_permits_health_epochs_schema_version_check`: `CHECK ((health_epochs_schema_version >= 1))`
-- `prc_network_permits_pkey`: `PRIMARY KEY (id)`
-- `prc_network_permits_policy_schema_version_check`: `CHECK ((policy_schema_version >= 1))`
-
-Indexes:
-- `prc_network_permits_active`: `CREATE INDEX prc_network_permits_active ON public.prc_network_permits USING btree (expires_at) WHERE (state = ANY (ARRAY['reserved'::prc_network_permits_state, 'sent'::prc_network_permits_state]))`
-- `prc_network_permits_authorized`: `CREATE INDEX prc_network_permits_authorized ON public.prc_network_permits USING btree (authorized_at) WHERE (authorized_at IS NOT NULL)`
-- `prc_network_permits_demand_id_key`: `CREATE UNIQUE INDEX prc_network_permits_demand_id_key ON public.prc_network_permits USING btree (demand_id)`
-- `prc_network_permits_pkey`: `CREATE UNIQUE INDEX prc_network_permits_pkey ON public.prc_network_permits USING btree (id)`
-
-#### prc_network_route_profile_members
-
-Owner: Repositories/Procurement/Network/RouteRepository; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| profile_id | uuid / uuid | NO | uuid NOT NULL |
-| route_id | uuid / uuid | NO | uuid NOT NULL |
-
-Constraints:
-- `prc_network_route_profile_members_pkey`: `PRIMARY KEY (profile_id, route_id)`
-- `prc_network_route_profile_members_profile_id_fkey`: `FOREIGN KEY (profile_id) REFERENCES prc_network_route_profiles(id)`
-- `prc_network_route_profile_members_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-
-Indexes:
-- `prc_network_route_profile_members_pkey`: `CREATE UNIQUE INDEX prc_network_route_profile_members_pkey ON public.prc_network_route_profile_members USING btree (profile_id, route_id)`
-
-#### prc_network_route_profiles
-
-Owner: Repositories/Procurement/Network; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| profile_key | text / text | NO | text NOT NULL |
-| policy_version | bigint / int8 | NO | bigint NOT NULL |
-
-Constraints:
-- `prc_network_route_profiles_pkey`: `PRIMARY KEY (id)`
-- `prc_network_route_profiles_policy_version_check`: `CHECK ((policy_version >= 1))`
-- `prc_network_route_profiles_profile_key_key`: `UNIQUE (profile_key)`
-
-Indexes:
-- `prc_network_route_profiles_pkey`: `CREATE UNIQUE INDEX prc_network_route_profiles_pkey ON public.prc_network_route_profiles USING btree (id)`
-- `prc_network_route_profiles_profile_key_key`: `CREATE UNIQUE INDEX prc_network_route_profiles_profile_key_key ON public.prc_network_route_profiles USING btree (profile_key)`
-
-#### prc_network_routes
-
-Owner: Repositories/Procurement/Network; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| route_key | text / text | NO | text NOT NULL |
-| kind | USER-DEFINED / prc_network_routes_kind | NO | public.prc_network_routes_kind NOT NULL |
-| egress_id | text / text | NO | text NOT NULL |
-| independence_group | text / text | YES | text |
-| enabled | boolean / bool | NO | boolean NOT NULL |
-| disabled_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| disabled_reason | text / text | YES | text |
-| secret_ref | text / text | YES | text |
-| credential_version | bigint / int8 | NO | bigint NOT NULL |
-
-Constraints:
-- `prc_network_routes_credential_version_check`: `CHECK ((credential_version >= 1))`
-- `prc_network_routes_pkey`: `PRIMARY KEY (id)`
-- `prc_network_routes_route_key_key`: `UNIQUE (route_key)`
-
-Indexes:
-- `prc_network_routes_pkey`: `CREATE UNIQUE INDEX prc_network_routes_pkey ON public.prc_network_routes USING btree (id)`
-- `prc_network_routes_route_key_key`: `CREATE UNIQUE INDEX prc_network_routes_route_key_key ON public.prc_network_routes USING btree (route_key)`
-
 #### prc_observation_applications
 
 Owner: Repositories/Procurement/Network; retention: requests.
@@ -4677,7 +4157,6 @@ Constraints:
 - `prc_observations_generation_check`: `CHECK ((generation >= 0))`
 - `prc_observations_input_hash_check`: `CHECK ((octet_length(input_hash) = 32))`
 - `prc_observations_pkey`: `PRIMARY KEY (observation_id)`
-- `prc_observations_request_id_fkey`: `FOREIGN KEY (request_id) REFERENCES prc_request_attempts(request_id)`
 
 Indexes:
 - `prc_observations_attempt_idx`: `CREATE INDEX prc_observations_attempt_idx ON public.prc_observations USING btree (attempt_id)`
@@ -5619,54 +5098,6 @@ Indexes:
 - `prc_protocols_procurement_id_index`: `CREATE INDEX prc_protocols_procurement_id_index ON public.prc_protocols USING btree (procurement_id)`
 - `prc_protocols_uuid_unique`: `CREATE UNIQUE INDEX prc_protocols_uuid_unique ON public.prc_protocols USING btree (uuid)`
 
-#### prc_proxies
-
-Owner: Procurement; retention: business.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | bigint / int8 | NO | bigint NOT NULL |
-| service | text / text | NO | text NOT NULL |
-| host | text / text | NO | text NOT NULL |
-| port | integer / int4 | YES | integer |
-| username | text / text | YES | text |
-| country | character / bpchar | YES | character(2) |
-| scopes | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
-| created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
-| updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
-| route_id | uuid / uuid | NO | uuid NOT NULL |
-
-Constraints:
-- `prc_proxies_pkey`: `PRIMARY KEY (id)`
-- `prc_proxies_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-- `prc_proxies_route_id_key`: `UNIQUE (route_id)`
-
-Indexes:
-- `prc_proxies_country_index`: `CREATE INDEX prc_proxies_country_index ON public.prc_proxies USING btree (country)`
-- `prc_proxies_pkey`: `CREATE UNIQUE INDEX prc_proxies_pkey ON public.prc_proxies USING btree (id)`
-- `prc_proxies_route_id_key`: `CREATE UNIQUE INDEX prc_proxies_route_id_key ON public.prc_proxies USING btree (route_id)`
-- `prc_proxies_scopes_gin`: `CREATE INDEX prc_proxies_scopes_gin ON public.prc_proxies USING gin (scopes)`
-
-#### prc_proxyma_binding_links
-
-Owner: Services/Procurement/Proxyma; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| crawler_id | bigint / int8 | NO | bigint NOT NULL |
-| tenant_key | text / text | NO | text NOT NULL |
-| binding_id | uuid / uuid | NO | uuid NOT NULL |
-| slot | USER-DEFINED / prc_proxyma_binding_slot | NO | public.prc_proxyma_binding_slot NOT NULL |
-
-Constraints:
-- `prc_proxyma_binding_links_crawler_id_foreign`: `FOREIGN KEY (crawler_id) REFERENCES prc_crawlers(id)`
-- `prc_pxm_binding_identity`: `UNIQUE (tenant_key, binding_id)`
-- `prc_pxm_binding_source`: `PRIMARY KEY (crawler_id, slot)`
-
-Indexes:
-- `prc_pxm_binding_identity`: `CREATE UNIQUE INDEX prc_pxm_binding_identity ON public.prc_proxyma_binding_links USING btree (tenant_key, binding_id)`
-- `prc_pxm_binding_source`: `CREATE UNIQUE INDEX prc_pxm_binding_source ON public.prc_proxyma_binding_links USING btree (crawler_id, slot)`
-
 #### prc_proxyma_endpoint_links
 
 Owner: Services/Procurement/Proxyma/Migration; retention: authority.
@@ -5679,57 +5110,11 @@ Owner: Services/Procurement/Proxyma/Migration; retention: authority.
 
 Constraints:
 - `prc_proxyma_endpoint_links_pkey`: `PRIMARY KEY (proxy_id)`
-- `prc_proxyma_endpoint_links_proxy_id_foreign`: `FOREIGN KEY (proxy_id) REFERENCES prc_proxies(id)`
 - `prc_proxyma_endpoint_links_tenant_key_endpoint_id_unique`: `UNIQUE (tenant_key, endpoint_id)`
 
 Indexes:
 - `prc_proxyma_endpoint_links_pkey`: `CREATE UNIQUE INDEX prc_proxyma_endpoint_links_pkey ON public.prc_proxyma_endpoint_links USING btree (proxy_id)`
 - `prc_proxyma_endpoint_links_tenant_key_endpoint_id_unique`: `CREATE UNIQUE INDEX prc_proxyma_endpoint_links_tenant_key_endpoint_id_unique ON public.prc_proxyma_endpoint_links USING btree (tenant_key, endpoint_id)`
-
-#### prc_proxyma_owner_links
-
-Owner: Services/Procurement/Proxyma; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| tenant_key | text / text | NO | text NOT NULL |
-| owner_id | uuid / uuid | NO | uuid NOT NULL |
-| generation | bigint / int8 | NO | bigint NOT NULL |
-| operation_id | uuid / uuid | NO | uuid NOT NULL |
-| parent_attempt_id | uuid / uuid | YES | uuid |
-| owner_type | USER-DEFINED / prc_proxyma_owner_type | NO | public.prc_proxyma_owner_type NOT NULL |
-
-Constraints:
-- `prc_proxyma_owner_links_parent_attempt_id_foreign`: `FOREIGN KEY (parent_attempt_id) REFERENCES prc_process_attempts(id)`
-- `prc_proxyma_owner_links_valid`: `CHECK ((generation > 0))`
-- `prc_pxm_owner_identity`: `UNIQUE (tenant_key, operation_id)`
-- `prc_pxm_owner_source`: `PRIMARY KEY (tenant_key, owner_type, owner_id, generation)`
-
-Indexes:
-- `prc_pxm_owner_identity`: `CREATE UNIQUE INDEX prc_pxm_owner_identity ON public.prc_proxyma_owner_links USING btree (tenant_key, operation_id)`
-- `prc_pxm_owner_source`: `CREATE UNIQUE INDEX prc_pxm_owner_source ON public.prc_proxyma_owner_links USING btree (tenant_key, owner_type, owner_id, generation)`
-
-#### prc_proxyma_profile_links
-
-Owner: Services/Procurement/Proxyma; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| source_profile_id | uuid / uuid | NO | uuid NOT NULL |
-| source_version | bigint / int8 | NO | bigint NOT NULL |
-| tenant_key | text / text | NO | text NOT NULL |
-| profile_id | uuid / uuid | NO | uuid NOT NULL |
-| profile_version | bigint / int8 | NO | bigint NOT NULL |
-
-Constraints:
-- `prc_proxyma_profile_links_pkey`: `PRIMARY KEY (source_profile_id, source_version)`
-- `prc_proxyma_profile_links_source_profile_id_foreign`: `FOREIGN KEY (source_profile_id) REFERENCES prc_network_route_profiles(id)`
-- `prc_proxyma_profile_links_valid`: `CHECK (((source_version > 0) AND (profile_version > 0)))`
-- `prc_pxm_profile_identity`: `UNIQUE (tenant_key, profile_id, profile_version)`
-
-Indexes:
-- `prc_proxyma_profile_links_pkey`: `CREATE UNIQUE INDEX prc_proxyma_profile_links_pkey ON public.prc_proxyma_profile_links USING btree (source_profile_id, source_version)`
-- `prc_pxm_profile_identity`: `CREATE UNIQUE INDEX prc_pxm_profile_identity ON public.prc_proxyma_profile_links USING btree (tenant_key, profile_id, profile_version)`
 
 #### prc_proxyma_state_archive
 
@@ -5786,7 +5171,6 @@ Owner: Services/Procurement/Proxyma/Migration; retention: authority.
 
 Constraints:
 - `prc_proxyma_transfer_records_check`: `CHECK (((checksum ~ '^[0-9a-f]{64}$'::text) AND (jsonb_typeof(identity) = 'object'::text) AND (jsonb_typeof(imported) = 'object'::text)))`
-- `prc_proxyma_transfer_records_cutover_id_foreign`: `FOREIGN KEY (cutover_id) REFERENCES prc_network_cutover_journals(id)`
 - `prc_proxyma_transfer_records_pkey`: `PRIMARY KEY (target_table, target_key)`
 
 Indexes:
@@ -5840,53 +5224,6 @@ Indexes:
 - `prc_registries_platform_id_code_unique`: `CREATE UNIQUE INDEX prc_registries_platform_id_code_unique ON public.prc_registries USING btree (platform_id, code)`
 - `prc_registries_uuid_unique`: `CREATE UNIQUE INDEX prc_registries_uuid_unique ON public.prc_registries USING btree (uuid)`
 
-#### prc_request_attempts
-
-Owner: Repositories/Procurement/Network; retention: requests.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| request_id | uuid / uuid | NO | uuid NOT NULL |
-| attempt_id | uuid / uuid | YES | uuid |
-| demand_id | uuid / uuid | YES | uuid |
-| request_seq | bigint / int8 | NO | bigint NOT NULL |
-| target_id | uuid / uuid | YES | uuid |
-| route_id | uuid / uuid | YES | uuid |
-| started_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
-| sent_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| finished_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| phase | text / text | NO | text NOT NULL |
-| outcome | text / text | YES | text |
-| bytes | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
-| status | smallint / int2 | YES | smallint |
-| duration_ms | bigint / int8 | YES | bigint |
-| epochs | jsonb / jsonb | NO | jsonb NOT NULL |
-| epochs_schema_version | smallint / int2 | NO | smallint NOT NULL |
-| artifacts | jsonb / jsonb | YES | jsonb |
-| artifacts_schema_version | smallint / int2 | YES | smallint |
-
-Constraints:
-- `prc_request_attempts_artifacts_schema_check`: `CHECK (((artifacts IS NULL) = (artifacts_schema_version IS NULL)))`
-- `prc_request_attempts_artifacts_schema_version_check`: `CHECK ((artifacts_schema_version > 0))`
-- `prc_request_attempts_attempt_id_fkey`: `FOREIGN KEY (attempt_id) REFERENCES prc_process_attempts(id)`
-- `prc_request_attempts_attempt_seq_unique`: `UNIQUE (attempt_id, request_seq)`
-- `prc_request_attempts_bytes_check`: `CHECK ((bytes >= 0))`
-- `prc_request_attempts_check`: `CHECK (((attempt_id IS NOT NULL) <> (demand_id IS NOT NULL)))`
-- `prc_request_attempts_demand_id_fkey`: `FOREIGN KEY (demand_id) REFERENCES prc_network_demands(id)`
-- `prc_request_attempts_demand_id_key`: `UNIQUE (demand_id)`
-- `prc_request_attempts_duration_ms_check`: `CHECK ((duration_ms >= 0))`
-- `prc_request_attempts_epochs_schema_version_check`: `CHECK ((epochs_schema_version > 0))`
-- `prc_request_attempts_pkey`: `PRIMARY KEY (request_id)`
-- `prc_request_attempts_request_seq_check`: `CHECK ((request_seq >= 1))`
-- `prc_request_attempts_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-- `prc_request_attempts_target_id_fkey`: `FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
-
-Indexes:
-- `prc_request_attempts_attempt_seq_unique`: `CREATE UNIQUE INDEX prc_request_attempts_attempt_seq_unique ON public.prc_request_attempts USING btree (attempt_id, request_seq)`
-- `prc_request_attempts_demand_id_key`: `CREATE UNIQUE INDEX prc_request_attempts_demand_id_key ON public.prc_request_attempts USING btree (demand_id)`
-- `prc_request_attempts_pkey`: `CREATE UNIQUE INDEX prc_request_attempts_pkey ON public.prc_request_attempts USING btree (request_id)`
-- `prc_request_attempts_started_idx`: `CREATE INDEX prc_request_attempts_started_idx ON public.prc_request_attempts USING btree (started_at)`
-
 #### prc_revisions
 
 Owner: Procurement; retention: business.
@@ -5915,76 +5252,6 @@ Indexes:
 - `prc_revisions_pkey`: `CREATE UNIQUE INDEX prc_revisions_pkey ON ONLY public.prc_revisions USING btree (id, detected_at)`
 - `prc_revisions_procurement_id_index`: `CREATE INDEX prc_revisions_procurement_id_index ON ONLY public.prc_revisions USING btree (procurement_id)`
 - `prc_revisions_procurement_revision_detected_unique`: `CREATE UNIQUE INDEX prc_revisions_procurement_revision_detected_unique ON ONLY public.prc_revisions USING btree (procurement_id, revision_number, detected_at)`
-
-#### prc_route_health
-
-Owner: Repositories/Procurement/Network; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| route_id | uuid / uuid | NO | uuid NOT NULL |
-| state | USER-DEFINED / prc_circuit_state | NO | public.prc_circuit_state NOT NULL |
-| health_epoch | bigint / int8 | NO | bigint NOT NULL |
-| state_version | bigint / int8 | NO | bigint NOT NULL |
-| reason_code | text / text | YES | text |
-| last_success_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| last_failure_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| open_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| probe_token | uuid / uuid | YES | uuid |
-| probe_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| stable_since | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| recent_openings | bigint / int8 | NO | bigint NOT NULL |
-| consecutive_failures | bigint / int8 | NO | bigint NOT NULL |
-
-Constraints:
-- `prc_route_health_consecutive_failures_check`: `CHECK ((consecutive_failures >= 0))`
-- `prc_route_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
-- `prc_route_health_pkey`: `PRIMARY KEY (id)`
-- `prc_route_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `prc_route_health_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-- `prc_route_health_route_id_key`: `UNIQUE (route_id)`
-- `prc_route_health_state_version_check`: `CHECK ((state_version >= 1))`
-
-Indexes:
-- `prc_route_health_pkey`: `CREATE UNIQUE INDEX prc_route_health_pkey ON public.prc_route_health USING btree (id)`
-- `prc_route_health_route_id_key`: `CREATE UNIQUE INDEX prc_route_health_route_id_key ON public.prc_route_health USING btree (route_id)`
-
-#### prc_route_target_health
-
-Owner: Repositories/Procurement/Network; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| route_id | uuid / uuid | NO | uuid NOT NULL |
-| target_id | uuid / uuid | NO | uuid NOT NULL |
-| state | USER-DEFINED / prc_circuit_state | NO | public.prc_circuit_state NOT NULL |
-| health_epoch | bigint / int8 | NO | bigint NOT NULL |
-| state_version | bigint / int8 | NO | bigint NOT NULL |
-| reason_code | text / text | YES | text |
-| last_success_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| last_failure_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| open_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| probe_token | uuid / uuid | YES | uuid |
-| probe_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| stable_since | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| recent_openings | bigint / int8 | NO | bigint NOT NULL |
-| consecutive_failures | bigint / int8 | NO | bigint NOT NULL |
-
-Constraints:
-- `prc_route_target_health_consecutive_failures_check`: `CHECK ((consecutive_failures >= 0))`
-- `prc_route_target_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
-- `prc_route_target_health_pkey`: `PRIMARY KEY (id)`
-- `prc_route_target_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `prc_route_target_health_route_id_fkey`: `FOREIGN KEY (route_id) REFERENCES prc_network_routes(id)`
-- `prc_route_target_health_route_id_target_id_key`: `UNIQUE (route_id, target_id)`
-- `prc_route_target_health_state_version_check`: `CHECK ((state_version >= 1))`
-- `prc_route_target_health_target_id_fkey`: `FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
-
-Indexes:
-- `prc_route_target_health_pkey`: `CREATE UNIQUE INDEX prc_route_target_health_pkey ON public.prc_route_target_health USING btree (id)`
-- `prc_route_target_health_route_id_target_id_key`: `CREATE UNIQUE INDEX prc_route_target_health_route_id_target_id_key ON public.prc_route_target_health USING btree (route_id, target_id)`
 
 #### prc_settings
 
@@ -6163,39 +5430,6 @@ Indexes:
 - `prc_storage_reservations_disk_object_key_key`: `CREATE UNIQUE INDEX prc_storage_reservations_disk_object_key_key ON public.prc_storage_reservations USING btree (disk, object_key)`
 - `prc_storage_reservations_pkey`: `CREATE UNIQUE INDEX prc_storage_reservations_pkey ON public.prc_storage_reservations USING btree (id)`
 - `prc_storage_reservations_upload_intent_id_key`: `CREATE UNIQUE INDEX prc_storage_reservations_upload_intent_id_key ON public.prc_storage_reservations USING btree (upload_intent_id)`
-
-#### prc_target_health
-
-Owner: Repositories/Procurement/Network; retention: authority.
-
-| Column | PostgreSQL type | Nullable | Exact column definition |
-| --- | --- | --- | --- |
-| id | uuid / uuid | NO | uuid NOT NULL |
-| target_id | uuid / uuid | NO | uuid NOT NULL |
-| state | USER-DEFINED / prc_circuit_state | NO | public.prc_circuit_state NOT NULL |
-| availability | USER-DEFINED / prc_target_health_availability | NO | public.prc_target_health_availability NOT NULL |
-| health_epoch | bigint / int8 | NO | bigint NOT NULL |
-| state_version | bigint / int8 | NO | bigint NOT NULL |
-| reason_code | text / text | YES | text |
-| last_success_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| last_failure_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| open_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| probe_token | uuid / uuid | YES | uuid |
-| probe_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| stable_since | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| recent_openings | bigint / int8 | NO | bigint NOT NULL |
-
-Constraints:
-- `prc_target_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
-- `prc_target_health_pkey`: `PRIMARY KEY (id)`
-- `prc_target_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `prc_target_health_state_version_check`: `CHECK ((state_version >= 1))`
-- `prc_target_health_target_id_fkey`: `FOREIGN KEY (target_id) REFERENCES prc_source_targets(id)`
-- `prc_target_health_target_id_key`: `UNIQUE (target_id)`
-
-Indexes:
-- `prc_target_health_pkey`: `CREATE UNIQUE INDEX prc_target_health_pkey ON public.prc_target_health USING btree (id)`
-- `prc_target_health_target_id_key`: `CREATE UNIQUE INDEX prc_target_health_target_id_key ON public.prc_target_health USING btree (target_id)`
 
 #### pulse_aggregates
 

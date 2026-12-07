@@ -35,7 +35,6 @@ afterEach(function (): void {
     DB::table('prc_desktop_captures')->delete();
     DB::table('prc_desktop_profile_bindings')->delete();
     DB::table('prc_desktop_workstations')->delete();
-    P::resetAuthority();
     P::clean();
 });
 
@@ -46,13 +45,10 @@ function desktopMutationActor(User $user, int $expectedRevision = 0): CatalogMut
         'desktop sync test',
         expectedRevision: $expectedRevision,
         idempotencyKey: 'desktop-sync-'.Str::uuid(),
-        authorityVersion: 'proxyma:2',
     );
 }
 
 test('динамическая синхронизация профиля маршрутов автоматически создаёт и блокирует профили станции', function (): void {
-    P::activate();
-    Artisan::call('guard:sync-roles');
     $user = User::factory()->create();
     $user->assignRole(OperatorRole::class);
     $this->actingAs($user);
@@ -218,8 +214,6 @@ test('приём карточки идемпотентен, отклоняет �
 });
 
 test('один прокси-маршрут нельзя привязать одновременно к двум профилям и поддерживаются platform_code и metadata', function (): void {
-    P::activate();
-    Artisan::call('guard:sync-roles');
     $user = User::factory()->create();
     $user->assignRole(OperatorRole::class);
     $this->actingAs($user);
@@ -265,8 +259,6 @@ test('один прокси-маршрут нельзя привязать од�
 });
 
 test('устаревший ACK отбрасывается, browser_disconnected сохраняется, socks5 блокируется, отключённая станция получает 401', function (): void {
-    P::activate();
-    Artisan::call('guard:sync-roles');
     $user = User::factory()->create();
     $user->assignRole(OperatorRole::class);
     $this->actingAs($user);
@@ -337,8 +329,6 @@ test('устаревший ACK отбрасывается, browser_disconnected 
 });
 
 test('нездоровый маршрут в pxm_route_health блокирует профиль, устаревший r/e/c ACK отбрасывается, API stateless и CLI валидирует ввод', function (): void {
-    P::activate();
-    Artisan::call('guard:sync-roles');
     $user = User::factory()->create();
     $user->assignRole(OperatorRole::class);
     $this->actingAs($user);
@@ -449,8 +439,6 @@ test('нездоровый маршрут в pxm_route_health блокирует
 });
 
 test('ack отзыва сходится, >1 MiB и чужой route_id отклоняются, канонический JSON сравнивается строго, disable/enable/rotate работают', function (): void {
-    P::activate();
-    Artisan::call('guard:sync-roles');
     $user = User::factory()->create();
     $user->assignRole(OperatorRole::class);
     $this->actingAs($user);

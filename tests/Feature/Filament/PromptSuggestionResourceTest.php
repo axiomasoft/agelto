@@ -23,7 +23,6 @@ use function Pest\Laravel\get;
 
 // `artisan()` без потребления возврата откладывает выполнение до __destruct() PendingCommand —
 // форсируем синхронный прогон явным assert (тот же приём, что FixtureRunScreenTest).
-beforeEach(fn () => artisan('guard:sync-roles')->assertExitCode(0));
 
 /** Владелец: решение о тексте системной инструкции — его право (Update у суперадмина). */
 function promptSuggestionOwner(): User

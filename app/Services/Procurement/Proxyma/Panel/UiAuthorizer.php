@@ -17,13 +17,11 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 
 final readonly class UiAuthorizer implements Authorizer
 {
-    public function __construct(private UiAuthority $authority) {}
-
     public function authorize(ActorRef $actor, TenantKey $tenant, string $ability, Uuid $resourceId): void
     {
         $user = Auth::user();
         if (! $tenant->isSystem() || ! $user instanceof User || $actor->type !== 'operator'
-            || $actor->id !== (string) $user->id || ! $this->authority->active('proxyma')) {
+            || $actor->id !== (string) $user->id) {
             throw new AuthorizationDenied;
         }
         $permission = match ($ability) {

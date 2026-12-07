@@ -161,16 +161,9 @@ final readonly class AdapterHealthSqlHelper
         if ($requests === []) {
             throw new \LogicException('Full validation requires real physical response provenance.');
         }
-        $ownerColumn = $claim->ownerKind === AdapterValidationOwnerKind::WorkAttempt ? 'attempt_id' : 'operation_id';
-        $generationColumn = $claim->ownerKind === AdapterValidationOwnerKind::WorkAttempt ? 'work_generation' : 'operation_generation';
+        $ownerType = $claim->ownerKind === AdapterValidationOwnerKind::WorkAttempt ? 'process_attempt' : 'outbound_operation';
         foreach ($requests as $id) {
-            if (LedgerRow::one(
-                "SELECT a.request_id FROM prc_request_attempts a JOIN prc_network_demands d ON d.id = a.demand_id
-                 WHERE a.request_id = ? AND d.{$ownerColumn} = ? AND d.{$generationColumn} = ? AND a.finished_at IS NOT NULL",
-                [$id->value, $claim->ownerId->value, $context->lease()->generation],
-            ) === null && ! CallerSendFacts::completed($id->value,
-                $claim->ownerKind === AdapterValidationOwnerKind::WorkAttempt ? 'process_attempt' : 'outbound_operation',
-                $claim->ownerId->value, $context->lease()->generation)) {
+            if (! CallerSendFacts::completed($id->value, $ownerType, $claim->ownerId->value, $context->lease()->generation)) {
                 throw new \LogicException('Validation response belongs to another physical owner.');
             }
         }
@@ -205,14 +198,12 @@ final readonly class AdapterHealthSqlHelper
             'policy_version' => $policyVersion,
         ];
         $lastKey = array_key_last($requests) ?? throw new \LogicException('At least one physical request is required.');
-        // Package provenance уже проверена; legacy FK не может ссылаться на package attempt.
-        $legacyRequest = LedgerRow::one('SELECT request_id FROM prc_request_attempts WHERE request_id=?', [$requests[$lastKey]->value]);
         $inserted = DB::insert(
             "INSERT INTO prc_observations (observation_id, request_id, kind, reason_code, input_hash,
                 generation, epochs, epochs_schema_version, stale, details, details_schema_version, occurred_at)
              VALUES (?, ?, 'adapter_validation', ?, decode(?, 'hex'), ?, ?::jsonb, 1, ?, ?::jsonb, 1, ?)
              ON CONFLICT (observation_id) DO NOTHING",
-            [$claim->ownerId->value, $legacyRequest?->string('request_id'),
+            [$claim->ownerId->value, $requests[$lastKey]->value,
                 $inspection->checkCode, $input->hex, $context->lease()->generation, json_encode([$key => $claim->epoch], JSON_THROW_ON_ERROR),
                 $stale, json_encode($details, JSON_THROW_ON_ERROR), $now->format('Y-m-d H:i:s.uP')],
         );

@@ -26,22 +26,12 @@ final class SchemaInventory
         'prc_process_daemon_heartbeats' => 'instance_id daemon host pid started_at last_tick_at last_error_code',
         'prc_outbound_operations' => 'id operation_key kind platform_id provider_key adapter_health_id adapter_health_epoch caller_code state owner_token generation lease_until deadline_at created_at finished_at probe_token policy_hash',
         'prc_outbound_operation_controls' => 'operation_id control_scope_id control_version',
-        'prc_network_budgets' => 'id scope_key emission_interval_us burst max_inflight tat send_tat not_before policy_version',
-        'prc_network_demands' => 'id physical_request_id work_id attempt_id work_generation operation_id operation_generation origin_budget_id route_id target_id traffic_class purpose ticket_seq registered_at renewed_at expires_at operation_deadline state',
-        'prc_network_permits' => 'id demand_id slot_at expires_at authorized_at state policy_versions policy_schema_version health_epochs health_epochs_schema_version created_at',
-        'prc_network_permit_scopes' => 'permit_id budget_id',
-        'prc_request_attempts' => 'request_id attempt_id request_seq target_id route_id started_at sent_at finished_at phase outcome bytes status duration_ms epochs epochs_schema_version artifacts artifacts_schema_version',
         'prc_observations' => 'observation_id request_id attempt_id kind reason_code input_hash generation epochs epochs_schema_version stale details details_schema_version occurred_at',
         'prc_observation_applications' => 'observation_id projection_key reducer_version applied_at',
         'prc_process_projection_states' => 'projector_key mode active_generation catalog_hash history_complete history_pruned_at maintenance_token maintenance_started_at rebuilt_at',
         'prc_process_metric_totals' => 'projector_key generation metric_key dimension_key value updated_at',
         'prc_process_projection_receipts' => 'projector_key event_id applied_at',
-        'prc_network_routes' => 'id route_key kind egress_id independence_group enabled disabled_at disabled_reason secret_ref credential_version',
-        'prc_network_route_profiles' => 'id profile_key policy_version',
         'prc_source_targets' => 'id platform_id provider_key target_key canonical_origin capability endpoint_policy endpoint_policy_schema_version policy_version retired_at',
-        'prc_route_health' => 'id route_id state health_epoch state_version reason_code last_success_at last_failure_at open_until probe_token probe_until stable_since recent_openings consecutive_failures',
-        'prc_route_target_health' => 'id route_id target_id state health_epoch state_version reason_code last_success_at last_failure_at open_until probe_token probe_until stable_since recent_openings consecutive_failures',
-        'prc_target_health' => 'id target_id state availability health_epoch state_version reason_code last_success_at last_failure_at open_until probe_token probe_until stable_since recent_openings',
         'prc_adapter_health' => 'id platform_id capability adapter_version contract_version state health_epoch state_version reason_code last_success_at last_failure_at open_until probe_token probe_until stable_since recent_openings',
         'prc_detail_snapshots' => 'id procurement_id input_revision part_key completeness result_ref result_ref_schema_version source_version created_at',
         'prc_status_refreshes' => 'id procurement_id intent_id cycle_seq next_due_at source_version observed_at',
@@ -61,7 +51,6 @@ final class SchemaInventory
         'prc_analysis_llm_requests' => 'id analysis_run_id work_id attempt_id logical_request_id physical_call_id expected_input_hash recipe_hash',
         'llm_file_assets' => 'id provider_id account_id api_surface content_hash mime provider_uri state expires_at creation_token creation_lease_until',
         'llm_context_caches' => 'id provider_id account_id api_surface model system_hash schema_tool_policy_hash representation_hash content_ordering_hash provider_name expires_at creation_state creation_token creation_lease_until cost',
-        'prc_network_route_profile_members' => 'profile_id route_id',
     ];
 
     private const array REQUIRED_FKS = [
@@ -100,28 +89,12 @@ final class SchemaInventory
         'prc_outbound_operations.platform_id' => 'prc_platforms/id/P2.1/NO ACTION',
         'prc_outbound_operation_controls.operation_id' => 'prc_outbound_operations/id/P2.1/NO ACTION',
         'prc_outbound_operation_controls.control_scope_id' => 'prc_control_scopes/id/P2.1/NO ACTION',
-        'prc_network_demands.work_id' => 'prc_process_work/id/P2.1/NO ACTION',
-        'prc_network_demands.operation_id' => 'prc_outbound_operations/id/P2.1/NO ACTION',
-        'prc_network_demands.origin_budget_id' => 'prc_network_budgets/id/P2.1/NO ACTION',
-        'prc_network_demands.route_id' => 'prc_network_routes/id/P2.1/NO ACTION',
-        'prc_network_demands.target_id' => 'prc_source_targets/id/P2.1/NO ACTION',
-        'prc_network_permits.demand_id' => 'prc_network_demands/id/P2.1/NO ACTION',
-        'prc_network_permit_scopes.permit_id' => 'prc_network_permits/id/P2.1/CASCADE',
-        'prc_network_permit_scopes.budget_id' => 'prc_network_budgets/id/P2.1/NO ACTION',
-        'prc_request_attempts.attempt_id' => 'prc_process_attempts/id/P1.6/NO ACTION',
-        'prc_request_attempts.target_id' => 'prc_source_targets/id/P2.1/NO ACTION',
-        'prc_request_attempts.route_id' => 'prc_network_routes/id/P2.1/NO ACTION',
-        'prc_observations.request_id' => 'prc_request_attempts/request_id/P1.6/NO ACTION',
         'prc_observations.attempt_id' => 'prc_process_attempts/id/P1.6/NO ACTION',
         'prc_observation_applications.observation_id' => 'prc_observations/observation_id/P1.6/NO ACTION',
         'prc_process_metric_totals.projector_key' => 'prc_process_projection_states/projector_key/P1.15/NO ACTION',
         'prc_process_projection_receipts.projector_key' => 'prc_process_projection_states/projector_key/P1.15/NO ACTION',
         'prc_process_projection_receipts.event_id' => 'prc_process_transitions/event_id/P1.15/RESTRICT',
         'prc_source_targets.platform_id' => 'prc_platforms/id/P2.1/NO ACTION',
-        'prc_route_health.route_id' => 'prc_network_routes/id/P2.1/NO ACTION',
-        'prc_route_target_health.route_id' => 'prc_network_routes/id/P2.1/NO ACTION',
-        'prc_route_target_health.target_id' => 'prc_source_targets/id/P2.1/NO ACTION',
-        'prc_target_health.target_id' => 'prc_source_targets/id/P2.1/NO ACTION',
         'prc_adapter_health.platform_id' => 'prc_platforms/id/P2.1/NO ACTION',
         'prc_detail_snapshots.procurement_id' => 'prc_procurements/id/P2.14/NO ACTION',
         'prc_status_refreshes.procurement_id' => 'prc_procurements/id/P2.14/NO ACTION',
@@ -152,8 +125,6 @@ final class SchemaInventory
         'prc_analysis_llm_requests.physical_call_id' => 'llm_provider_calls/physical_call_id/P3.9/NO ACTION',
         'llm_file_assets.provider_id' => 'llm_providers/id/P3.12/NO ACTION',
         'llm_context_caches.provider_id' => 'llm_providers/id/P3.12/NO ACTION',
-        'prc_network_route_profile_members.profile_id' => 'prc_network_route_profiles/id/P2.1/NO ACTION',
-        'prc_network_route_profile_members.route_id' => 'prc_network_routes/id/P2.1/NO ACTION',
     ];
 
     private const array STATES = ['ready', 'admitted', 'running', 'deferred', 'blocked', 'succeeded', 'failed_item', 'cancelled', 'superseded'];
@@ -174,12 +145,10 @@ final class SchemaInventory
         'prc_process_handler_holds', 'prc_crawl_runs', 'prc_crawl_blocks', 'prc_operation_intents',
         'prc_process_work', 'prc_process_attempts', 'prc_admission_groups', 'prc_process_reservations',
         'prc_process_run_work', 'prc_process_transitions', 'prc_process_outbox', 'prc_process_daemon_heartbeats',
-        'prc_request_attempts', 'prc_observations', 'prc_observation_applications',
+        'prc_observations', 'prc_observation_applications',
         'prc_process_projection_states', 'prc_process_metric_totals', 'prc_process_projection_receipts',
-        'prc_network_routes', 'prc_network_route_profiles', 'prc_network_route_profile_members',
-        'prc_source_targets', 'prc_route_health', 'prc_route_target_health', 'prc_target_health', 'prc_adapter_health',
-        'prc_outbound_operations', 'prc_outbound_operation_controls', 'prc_network_budgets',
-        'prc_network_demands', 'prc_network_permits', 'prc_network_permit_scopes',
+        'prc_source_targets', 'prc_adapter_health',
+        'prc_outbound_operations', 'prc_outbound_operation_controls',
         'prc_detail_snapshots', 'prc_status_refreshes', 'prc_procurement_documents',
         'prc_storage_domains', 'prc_storage_reservations', 'prc_document_blobs',
         'prc_analysis_runs', 'prc_analysis_windows', 'prc_analysis_chunks', 'prc_analysis_llm_requests',
@@ -201,7 +170,7 @@ final class SchemaInventory
         $require(self::order((string) ($inventory['current_item'] ?? '')) !== PHP_INT_MAX, 'unknown current_item');
         $require(($inventory['conventions']['work_states'] ?? []) === self::STATES, 'WorkState must contain exactly the nine canonical values');
         $require(($inventory['conventions']['stages'] ?? []) === array_keys(self::OWNERS), 'StageCode must contain the eight canonical values');
-        $require(($inventory['conventions']['cascade_exceptions'] ?? []) === ['prc_process_reservations.admission_group_id', 'prc_network_permit_scopes.permit_id'], 'CASCADE exceptions must match D27');
+        $require(($inventory['conventions']['cascade_exceptions'] ?? []) === ['prc_process_reservations.admission_group_id'], 'CASCADE exceptions must match D27');
 
         $baseline = $inventory['baseline']['tables'] ?? [];
         $carriers = $inventory['carriers'] ?? [];
@@ -374,9 +343,9 @@ final class SchemaInventory
             $require(in_array($column, $names, strict: true), 'FK target column missing: '.$label.' -> '.$target.'.'.$column);
         }
         if ($ref['on_delete'] === 'CASCADE') {
-            $require(in_array($label, ['prc_process_reservations.admission_group_id', 'prc_network_permit_scopes.permit_id'], strict: true), 'unauthorized CASCADE: '.$label);
+            $require($label === 'prc_process_reservations.admission_group_id', 'unauthorized CASCADE: '.$label);
         }
-        if (in_array($label, ['prc_process_reservations.admission_group_id', 'prc_network_permit_scopes.permit_id'], strict: true)) {
+        if ($label === 'prc_process_reservations.admission_group_id') {
             $require($ref['on_delete'] === 'CASCADE', 'composition-child CASCADE missing: '.$label);
         }
     }

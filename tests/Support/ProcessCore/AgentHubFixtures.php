@@ -37,7 +37,6 @@ final class AgentHubFixtures
             new SourceTargetDefinition('provider:agenthub:fixture', 'provider', $origin,
                 [AgentHubNetwork::profile($connection), AgentHubNetwork::catalogProfile($connection)], new OriginBudgetPolicy(600, 1, 2)),
         ]));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaProviderFixtures::installTarget(DB::table('prc_source_targets')->where('provider_key', 'agenthub')->soleValue('id'), $origin->value(), 'agenthub');
     }
 

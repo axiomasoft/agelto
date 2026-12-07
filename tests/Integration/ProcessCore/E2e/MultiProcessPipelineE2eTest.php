@@ -31,7 +31,6 @@ beforeEach(function (): void {
     DB::statement('TRUNCATE prc_procurements, prc_registries, prc_platforms, users, azg_permissions, azg_role_grants, azg_permission_grants, azg_subject_revisions, azg_panel_state CASCADE');
     DocumentStorageFixtures::reset();
     Redis::connection()->flushdb();
-    artisan('guard:sync-roles')->assertSuccessful();
 });
 
 afterEach(function (): void {

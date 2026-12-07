@@ -28,23 +28,13 @@ final class WorkItemsTable
 {
     private const string FAULT_LIMIT = 'handler_fault_limit';
 
-    private const array STATES = [
-        'ready' => 'Готова', 'admitted' => 'Допущена', 'running' => 'Выполняется', 'deferred' => 'Отложена', 'blocked' => 'Заблокирована',
-        'succeeded' => 'Завершена', 'failed_item' => 'Отказ по объекту', 'cancelled' => 'Отменена', 'superseded' => 'Заменена',
-    ];
-
     public static function configure(Table $table): Table
     {
         return $table->columns([
             TextColumn::make('stage')->label('Что выполняется')->formatStateUsing(AdminPresentation::formatter(StageCode::class))->searchable(),
             TextColumn::make('state')->label('Статус задачи')->badge()
-                ->formatStateUsing(fn (mixed $state): string => $state instanceof WorkState ? self::STATES[$state->value] : '—')
-                ->color(fn (mixed $state): string => match ($state) {
-                    WorkState::Blocked, WorkState::FailedItem => 'danger',
-                    WorkState::Deferred => 'warning',
-                    WorkState::Succeeded => 'success',
-                    default => 'gray',
-                }),
+                ->formatStateUsing(fn (mixed $state): string => $state instanceof WorkState ? AdminPresentation::label(WorkState::class, $state) : '—')
+                ->color(fn (mixed $state): string => $state instanceof WorkState ? AdminPresentation::color(WorkState::class, $state) : 'gray'),
             TextColumn::make('why')->label('Ход обработки')->state(static fn (WorkItem $record): string => self::why($record))->wrap(),
             TextColumn::make('due_at')->label('Следующая попытка')->dateTime()->placeholder('—')->sortable(),
             TextColumn::make('updated_at')->label('Изменена')->dateTime()->sortable(),
@@ -55,7 +45,7 @@ final class WorkItemsTable
             TextColumn::make('transition_seq')->label('Версия записи')->toggleable(isToggledHiddenByDefault: true),
         ])
             ->filters([
-                SelectFilter::make('state')->label('Статус задачи')->options(self::STATES),
+                SelectFilter::make('state')->label('Статус задачи')->options(AdminPresentation::options(WorkState::class)),
                 SelectFilter::make('stage')->label('Что выполняется')->options(AdminPresentation::options(StageCode::class)),
             ])
             ->recordActions([

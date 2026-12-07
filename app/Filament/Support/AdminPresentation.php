@@ -34,6 +34,8 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\ProcurementEventType;
+use App\Models\Procurement\Platform\Platform;
+use App\Models\User;
 use BackedEnum;
 use Closure;
 use Filament\Support\Contracts\HasLabel;
@@ -208,15 +210,15 @@ final class AdminPresentation
             'publication' => 'Публикация результата',
         ],
         DocumentStatus::class => [
-            'discovered' => 'Найден',
+            'discovered' => 'Не скачан',
             'downloaded' => 'Скачан',
             'expanded' => 'Распакован',
-            'prepared' => 'Подготовлен',
+            'prepared' => 'Готов к анализу',
             'screened' => 'Тип определён',
-            'extracted' => 'Данные извлечены',
+            'extracted' => 'Смета извлечена',
             'ignored' => 'Пропущен',
-            'failed' => 'Ошибка обработки',
-            'unprocessable' => 'Обработка недоступна',
+            'failed' => 'Ошибка',
+            'unprocessable' => 'Не поддерживается',
         ],
         ProcurementEventType::class => [
             'discovered' => 'Закупка найдена',
@@ -288,6 +290,70 @@ final class AdminPresentation
         ],
     ];
 
+    /** @var array<class-string<BackedEnum>, array<string, string>> */
+    private const array COLORS = [
+        DocumentStatus::class => [
+            'discovered' => 'gray',
+            'downloaded' => 'info',
+            'expanded' => 'info',
+            'prepared' => 'primary',
+            'screened' => 'info',
+            'extracted' => 'success',
+            'ignored' => 'gray',
+            'unprocessable' => 'warning',
+            'failed' => 'danger',
+        ],
+        ScreeningDisposition::class => [
+            'extract' => 'success',
+            'retain' => 'info',
+            'review' => 'warning',
+            'ignore' => 'gray',
+        ],
+        WorkState::class => [
+            'ready' => 'gray',
+            'admitted' => 'gray',
+            'running' => 'info',
+            'deferred' => 'warning',
+            'blocked' => 'danger',
+            'succeeded' => 'success',
+            'failed_item' => 'danger',
+            'cancelled' => 'gray',
+            'superseded' => 'gray',
+        ],
+        EstimateValidationStatus::class => [
+            'valid' => 'success',
+            'suspicious' => 'warning',
+            'invalid' => 'danger',
+        ],
+        AnalysisStatus::class => [
+            'pending' => 'gray',
+            'running' => 'info',
+            'succeeded' => 'success',
+            'failed' => 'danger',
+            'skipped' => 'gray',
+        ],
+        ReviewStatus::class => [
+            'unreviewed' => 'gray',
+            'approved' => 'success',
+            'rejected' => 'danger',
+        ],
+        AiDocumentType::class => [
+            'estimate' => 'success',
+            'tech_spec' => 'info',
+            'contract_draft' => 'primary',
+            'protocol' => 'warning',
+            'unknown' => 'gray',
+        ],
+        ProcessRunState::class => [
+            'requested' => 'gray',
+            'running' => 'info',
+            'waiting' => 'warning',
+            'completed' => 'success',
+            'completed_with_issues' => 'warning',
+            'cancelled' => 'gray',
+        ],
+    ];
+
     public static function workReason(string $reason): string
     {
         return self::LABELS[BlockedReason::class][$reason]
@@ -331,5 +397,102 @@ final class AdminPresentation
         }
 
         return $options;
+    }
+
+    /** @param class-string<BackedEnum> $type */
+    public static function color(string $type, BackedEnum|string|null $state): string
+    {
+        if ($state === null) {
+            return 'gray';
+        }
+
+        $value = $state instanceof BackedEnum ? $state->value : $state;
+
+        return self::COLORS[$type][$value] ?? 'gray';
+    }
+
+    /**
+     * @param  class-string<BackedEnum>  $type
+     * @return Closure(BackedEnum|string|null): string
+     */
+    public static function colorFormatter(string $type): Closure
+    {
+        return static fn (BackedEnum|string|null $state): string => self::color($type, $state);
+    }
+
+    public static function scopeKeyLabel(string $scopeKey): string
+    {
+        $fixed = [
+            'system' => 'Вся система',
+            'acquisition' => 'Сбор закупок (все этапы)',
+            'documents' => 'Обработка документов (все этапы)',
+            'monitoring' => 'Мониторинг',
+        ];
+
+        if (isset($fixed[$scopeKey])) {
+            return $fixed[$scopeKey];
+        }
+
+        $parts = explode(':', $scopeKey, 3);
+        if (count($parts) === 3) {
+            [$domain, $kind, $target] = $parts;
+            $domainLabel = match ($domain) {
+                'acquisition' => 'Сбор закупок',
+                'documents' => 'Обработка документов',
+                default => $domain,
+            };
+
+            if ($kind === 'stage') {
+                return $domainLabel.' · '.self::label(StageCode::class, $target);
+            }
+
+            if ($kind === 'platform') {
+                return $domainLabel.' · '.self::platformLabel($target);
+            }
+        }
+
+        return $scopeKey;
+    }
+
+    public static function userName(int|string|null $userId): ?string
+    {
+        if (! is_numeric($userId)) {
+            return null;
+        }
+
+        $id = (int) $userId;
+        static $names = [];
+
+        if (! isset($names[$id])) {
+            $name = User::query()->whereKey($id)->value('name');
+            if (is_string($name) && $name !== '') {
+                $names[$id] = $name;
+            }
+        }
+
+        return $names[$id] ?? "#{$id}";
+    }
+
+    private static function platformLabel(string $target): string
+    {
+        static $cache = [];
+
+        if (isset($cache[$target])) {
+            return $cache[$target];
+        }
+
+        $query = Platform::query()->where('code', $target);
+        if (ctype_digit($target)) {
+            $query->orWhere('id', (int) $target);
+        }
+
+        $name = $query->value('name');
+        if (is_string($name) && $name !== '') {
+            $short = str_contains($name, '(ЕИС)') ? 'ЕИС' : $name;
+
+            return $cache[$target] = $short;
+        }
+
+        return $target;
     }
 }

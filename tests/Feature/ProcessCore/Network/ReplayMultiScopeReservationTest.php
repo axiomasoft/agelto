@@ -132,9 +132,10 @@ test('отклоняет reuse с другим cost body или route без д�
 
 test('predeclared contributor только сужает limits и вызывается до SQL transaction', function (): void {
     $calls = 0;
-    $this->budget('traffic:fixture');
+    $extraScope = (new \Proxyma\Domain\Panels\BudgetScopeSchema('fixture.extra'))->prefix($this->tenant).'traffic:fixture';
+    $this->budget($extraScope);
     $this->table('budgets')->where('scope_key', '<>', $this->scopeKey)->update(['max_inflight' => 10]);
-    $this->contributor([new BudgetConstraint('traffic:fixture', 100000, 1, 10), new BudgetConstraint($this->scopeKey, 1, 100, 100)], function () use (&$calls): void {
+    $this->contributor([new BudgetConstraint($extraScope, 100000, 1, 10), new BudgetConstraint($this->scopeKey, 1, 100, 100)], function () use (&$calls): void {
         expect($this->db->transactionLevel())->toBe(0);
         $calls++;
     });
@@ -150,8 +151,9 @@ test('predeclared contributor только сужает limits и вызывае
 });
 
 test('missing extra materialization и cross-tenant scope дают hold без first-reserve UPSERT', function (): void {
-    $this->budget('tenant:foreign', new TenantKey('foreign'));
-    $this->contributor([new BudgetConstraint('tenant:foreign', 1)]);
+    $foreignScope = (new \Proxyma\Domain\Panels\BudgetScopeSchema('fixture.extra'))->prefix($this->tenant).'tenant:foreign';
+    $this->budget($foreignScope, new TenantKey('foreign'));
+    $this->contributor([new BudgetConstraint($foreignScope, 1)]);
     $intent = $this->demandOperation();
     $input = $this->reservationInput($intent);
     $before = $this->accounting();

@@ -9,9 +9,9 @@ use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Platform\StatusMapping;
 use App\Models\Procurement\ProcurementEvent;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use App\Services\Procurement\StatusMappingService;
 use Tests\Support\Postgres\ConcurrentTransactions;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\Procurement\SnapshotFactory;
 
 /**
@@ -121,7 +121,7 @@ PHP);
 test('обнаружение закупки с незнакомым статусом пишет одно canonical initial-status событие', function () {
     $registry = Registry::factory()->eis()->create();
 
-    $procurement = app(SnapshotFinalizer::class)->ingest(SnapshotFactory::make($registry, [
+    $procurement = DetailFixtures::ingest(SnapshotFactory::make($registry, [
         'sourceStage' => 'Совсем незнакомый статус',
     ]));
 

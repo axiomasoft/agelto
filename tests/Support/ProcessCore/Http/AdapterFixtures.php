@@ -15,11 +15,10 @@ use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
 use App\Enums\Procurement\Network\AdapterVerdict;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
-use App\Services\Procurement\Network\LegacyOutboundClient;
 use App\Services\Procurement\Network\SourceCatalogSync;
+use App\Services\Procurement\Network\StandaloneOutboundClient;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings as RoutePolicy;
 use Illuminate\Support\Facades\DB;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 
@@ -32,7 +31,7 @@ final class AdapterFixtures
 
     public readonly AdapterContractRef $contract;
 
-    public readonly LegacyOutboundClient $client;
+    public readonly StandaloneOutboundClient $client;
 
     public readonly RoutePolicy $routes;
 
@@ -45,11 +44,9 @@ final class AdapterFixtures
         app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($this->network->code, [
             new SourceTargetDefinition('card', 'detail', $this->network->url->origin, [$this->network->profile], adapterContract: $this->contract),
         ]));
-        HistoricalNetworkFixtures::synchronize();
-        DB::table('prc_network_budgets')->update(['emission_interval_us' => 1000]);
-        ProxymaCallerFixtures::install($this->wire);
+        ProxymaCallerFixtures::install($this->wire, emissionIntervalUs: 1000);
         $this->routes = new RoutePolicy([new HttpRouteBinding($this->network->route->routeId)]);
-        $this->client = app()->makeWith(LegacyOutboundClient::class, ['urls' => $this->wire->policy()]);
+        $this->client = app()->makeWith(StandaloneOutboundClient::class, ['urls' => $this->wire->policy()]);
     }
 
     public function call(string $input): AdapterValidationCall

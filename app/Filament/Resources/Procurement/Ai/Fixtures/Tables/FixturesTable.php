@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Fixtures\Tables;
 
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Exceptions\Procurement\Ai\ManifestUnreadable;
+use App\Filament\Support\AdminPresentation;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Procurement\Ai\Fixture;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
-use Filament\Actions\BulkActionGroup;
-use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\TextInput;
@@ -33,20 +33,26 @@ class FixturesTable
         return $table
             ->columns([
                 TextColumn::make('title')
-                    ->label('Название документа')
-                    ->searchable()
+                    ->label('Название')
+                    ->description(fn (Fixture $record): string => $record->code)
+                    ->searchable(['title', 'code'])
                     ->wrapHeader()
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('document_type')
-                    ->label('Ожидаемый тип документа')
+                    ->label('Тип документа')
+                    ->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
+                    ->color(AdminPresentation::colorFormatter(AiDocumentType::class))
                     ->badge(),
-                IconColumn::make('is_verified')
-                    ->label('Проверен')
-                    ->boolean(),
+                TextColumn::make('source_format')
+                    ->label('Формат')
+                    ->formatStateUsing(fn (string $state): string => strtoupper($state))
+                    ->color('gray')
+                    ->badge()
+                    ->visibleFrom('md'),
                 TextColumn::make('gold')
-                    ->label('Проверенный ответ')
+                    ->label('Эталонный ответ')
                     ->state(function (Fixture $record) use ($manifestState): string {
                         if (! $manifestState['available']) {
                             return 'манифест недоступен';
@@ -60,20 +66,22 @@ class FixturesTable
                         'нет' => 'gray',
                         default => 'gray',
                     }),
-                TextColumn::make('source_format')
-                    ->label('Формат файла')
-                    ->badge()
-                    ->visibleFrom('md'),
+                IconColumn::make('is_verified')
+                    ->label('Проверен')
+                    ->boolean(),
                 TextColumn::make('code')
                     ->label('Код')
                     ->searchable()
-                    ->sortable(),
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('owner_document_type')
-                    ->label('Тип для настроек проверки')
+                    ->label('Анализатор')
+                    ->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
+                    ->color(AdminPresentation::colorFormatter(AiDocumentType::class))
                     ->badge()
-                    ->visibleFrom('md'),
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('in_manifest')
-                    ->label('В наборе тестов')
+                    ->label('В манифесте')
                     ->state(function (Fixture $record) use ($manifestState): string {
                         if (! $manifestState['available']) {
                             return 'манифест недоступен';
@@ -86,7 +94,8 @@ class FixturesTable
                         'в манифесте' => 'success',
                         'нет в манифесте' => 'danger',
                         default => 'gray',
-                    }),
+                    })
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')->label('Добавлен')
                     ->dateTime()
                     ->sortable()
@@ -94,10 +103,10 @@ class FixturesTable
             ])
             ->filters([
                 SelectFilter::make('document_type')
-                    ->label('Ожидаемый тип документа')
+                    ->label('Тип документа')
                     ->options(LlmPresentation::documentTypeOptions()),
                 SelectFilter::make('owner_document_type')
-                    ->label('Тип для настроек проверки')
+                    ->label('Анализатор')
                     ->options(LlmPresentation::documentTypeOptions()),
                 // Витрина НЕ знает имён и множеств значений полей профиля — фильтр по
                 // `type_profile` целиком генерический: оператор вводит ИМЯ произвольного поля
@@ -124,11 +133,7 @@ class FixturesTable
                 ViewAction::make(),
                 EditAction::make(),
             ])
-            ->toolbarActions([
-                BulkActionGroup::make([
-                    DeleteBulkAction::make(),
-                ]),
-            ]);
+            ->toolbarActions([]);
     }
 
     /**

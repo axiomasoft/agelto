@@ -60,9 +60,6 @@ final readonly class AcquisitionValidation
     public function run(AdapterContractRef $contract, int $platformId, ProfileBindings $routes, OutboundRequestPlan $first,
         UrlPolicy $urls, ExecutionContext $work, \Closure $call): StageOutcome
     {
-        if (! CallerSendFacts::active()) {
-            return new StageBlocked(BlockedReason::HandlerHold);
-        }
         $health = $this->adapters->find($contract);
         if ($health === null || $health->string('state') === 'held') {
             return new StageBlocked(BlockedReason::HandlerHold);

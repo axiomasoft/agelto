@@ -56,19 +56,8 @@ test('fixture reset пересоздаёт package scope после замены
     }))->toBeTrue();
 });
 
-test('неактивный package owner не выдаёт authority при legacy selector', function (): void {
+test('standalone owner проверяет token generation controls и deadline', function (string $change): void {
     $f = new F;
-    $authority = app(ProcessOwnerAuthority::class);
-    $ref = $authority->reference($f->context()->lease());
-    $snapshot = $authority->snapshot($ref);
-    expect(app(OwnerAuthority::class))->toBe($authority)
-        ->and(P::locked(fn ($tx) => $authority->lockAndValidate($ref, $snapshot, $tx)))->toBeInstanceOf(ExecutionBlocked::class)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
-});
-
-test('standalone owner проверяет token generation controls deadline и selector generation', function (string $change): void {
-    $f = new F;
-    P::activate();
     $authority = app(ProcessOwnerAuthority::class);
     $handle = $f->context()->lease();
     $ref = $authority->reference($handle);
@@ -79,12 +68,11 @@ test('standalone owner проверяет token generation controls deadline и 
         'controls' => DB::table('prc_control_scopes')->where('scope_key', 'system')->update(['desired_mode' => 'paused']),
         'control_version' => DB::table('prc_control_scopes')->where('scope_key', 'system')->increment('control_version'),
         'deadline' => DB::table('prc_outbound_operations')->where('id', $handle->id->value)->update(['lease_until' => DB::raw("clock_timestamp() - interval '1 second'")]),
-        'selector' => DB::table('prc_network_authorities')->increment('generation'),
         'none' => null,
     };
     $result = P::locked(fn ($tx) => $authority->lockAndValidate($ref, $snapshot, $tx));
     expect($result)->toBeInstanceOf($change === 'none' ? LockedOwnerState::class : ExecutionBlocked::class);
-})->with(['none', 'token', 'generation', 'controls', 'control_version', 'deadline', 'selector']);
+})->with(['none', 'token', 'generation', 'controls', 'control_version', 'deadline']);
 
 test('Process owner сохраняет input membership handler epoch и поколение', function (string $change): void {
     FinalizeFixtures::authority([StageCode::Listing]);
@@ -95,7 +83,6 @@ test('Process owner сохраняет input membership handler epoch и пок�
             ? ['inputHash' => LedgerFixtures::hash('different-request')]
             : ['inputRevision' => $lease->inputRevision + 1]));
     }
-    P::activate();
     $authority = app(ProcessOwnerAuthority::class);
     $ref = $authority->reference($lease);
     $snapshot = $authority->snapshot($ref);
@@ -117,7 +104,6 @@ test('owner network prefix разделяет read lane, но сохраняет
     FinalizeFixtures::authority([StageCode::Listing]);
     $work = ExecutionFixtures::listingWork();
     $lease = FinalizeFixtures::running($work);
-    P::activate();
     $authority = app(ProcessOwnerAuthority::class);
     $owner = $authority->reference($lease);
     $snapshot = $authority->snapshot($owner);
@@ -129,8 +115,9 @@ test('owner network prefix разделяет read lane, но сохраняет
     try {
         $main = DB::selectOne('SELECT current_database() AS database, pg_backend_pid() AS pid');
         $peer = $other->selectOne('SELECT current_database() AS database, pg_backend_pid() AS pid');
-        expect($main->database)->toBe('agelto_test')
-            ->and($peer->database)->toBe('agelto_test')
+        $expectedDb = DB::connection()->getDatabaseName();
+        expect($main->database)->toBe($expectedDb)
+            ->and($peer->database)->toBe($expectedDb)
             ->and($peer->pid)->not->toBe($main->pid)
             ->and($other->transactionLevel())->toBe(0);
 
@@ -198,7 +185,6 @@ test('Process owner отвергает завершённый intent связа�
         return LedgerFixtures::storeWork(LedgerFixtures::detailInput($procurement->id, $intent), intentId: $intent);
     });
     $lease = FinalizeFixtures::running($work);
-    P::activate();
     $authority = app(ProcessOwnerAuthority::class);
     $ref = $authority->reference($lease);
     $snapshot = $authority->snapshot($ref);
@@ -221,7 +207,6 @@ test('parent attempt standalone probe требует живой полный pre
     foreach ($native->controls as $control) {
         DB::table('prc_outbound_operation_controls')->insertOrIgnore(['operation_id' => $handle->id->value, 'control_scope_id' => $control->id->value, 'control_version' => $control->version]);
     }
-    P::activate();
     $authority = app(ProcessOwnerAuthority::class);
     $ref = $authority->reference($handle);
     $snapshot = $authority->snapshot($ref);
@@ -254,7 +239,6 @@ test('provider owner требует control провайдера перед netw
         new ScopeDefinition(ScopeKind::System, 'system', null),
         new ScopeDefinition(ScopeKind::Provider, 'provider:fixture-provider', 'system'),
     ]));
-    P::activate();
     $authority = app(ProcessOwnerAuthority::class);
     $ref = $authority->reference($lease, new ProviderKey('fixture-provider'));
     $snapshot = $authority->snapshot($ref);

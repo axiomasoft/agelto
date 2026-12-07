@@ -62,5 +62,5 @@ test('typed EIS page digest uses all observations rather than only the first reg
 test('typed EIS parser deadline fails before returning any partial page as successful', function (): void {
     expect(fn () => (new EisCsvParser)->parseBatch(C::body([C::row('1')]), microtime(true) - 1))
         ->toThrow(OutboundRequestDeadlineExceeded::class)
-        ->and(DB::table('prc_procurements')->count())->toBe(0)->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('prc_procurements')->count())->toBe(0)->and(DB::table('pxm_attempts')->count())->toBe(0);
 });

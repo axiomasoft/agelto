@@ -36,8 +36,6 @@ beforeEach(function (): void {
         ['path' => 'index.html', 'mime' => 'text/html; charset=utf-8', 'sha256' => hash_file('sha256', $this->documentationRoot.'/site/index.html')],
     ], flags: JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
     config(['documentation.root' => $this->documentationRoot]);
-
-    artisan('guard:sync-roles');
     $user = User::factory()->create();
     $user->assignRole(SuperAdminRole::class);
     actingAs($user);

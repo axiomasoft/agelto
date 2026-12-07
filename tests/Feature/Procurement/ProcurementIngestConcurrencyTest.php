@@ -142,7 +142,7 @@ function concurrentIngestWorker(int $registryId, string $initialPrice, ?string $
     sourceUpdatedAt: \Illuminate\Support\Carbon::parse('2026-01-10 10:00:00'),
     initialPrice: '{$initialPrice}',
 );
-\$procurement = app(\App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer::class)->ingest(data: \$snapshot);
+\$procurement = \Tests\Support\ProcessCore\DetailFixtures::ingest(data: \$snapshot);
 
 return [
     'procurement_id' => \$procurement->id,
@@ -217,7 +217,7 @@ try {
         sourceUpdatedAt: \Illuminate\Support\Carbon::parse('2026-01-10 10:00:00'),
         initialPrice: '150000.00',
     );
-    \$procurement = app(\App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer::class)->ingest(data: \$snapshot);
+    \$procurement = \Tests\Support\ProcessCore\DetailFixtures::ingest(data: \$snapshot);
     \$backendPid = \Illuminate\Support\Facades\DB::scalar('select pg_backend_pid()');
     \$connection->commit();
 
@@ -274,7 +274,7 @@ if (file_put_contents({$waitingPidPath}, (string) \$backendPid) === false) {
     sourceUpdatedAt: \Illuminate\Support\Carbon::parse('2026-01-10 10:00:00'),
     initialPrice: '175000.00',
 );
-\$procurement = app(\App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer::class)->ingest(data: \$snapshot);
+\$procurement = \Tests\Support\ProcessCore\DetailFixtures::ingest(data: \$snapshot);
 
 return [
     'procurement_id' => \$procurement->id,

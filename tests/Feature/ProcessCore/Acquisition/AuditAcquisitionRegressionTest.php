@@ -48,12 +48,10 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\AcquisitionProfileFixtures;
 use Tests\Support\ProcessCore\DetailFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog as RouteRepository;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ListingFixtures;
-use Tests\Support\ProcessCore\ProxymaUpgradeFixtures;
+use Tests\Support\ProcessCore\StandaloneBusinessNetwork;
 
 pest()->group('acquisition-operations', 'platform-adapter-contracts');
 
@@ -561,63 +559,36 @@ test('конфигурация сбора поддерживает раздел�
 
     // Проверяем, что EisProfilePreparer и AcquisitionHandler резолвят наполненные профили eis-listing и eis-detail
     $profile = AcquisitionProfileFixtures::create(AcquisitionKind::Archive);
-    $actor = User::factory()->create();
-    $routes = app(RouteRepository::class);
-    $tx = app(ProcessTransaction::class);
     try {
         $definition = app(PlatformRegistry::class)->get(new PlatformCode('eis'));
         app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
 
-        $pListing = $tx->run(fn () => $routes->storeProxy(
-            null, new ProxyNodeConfiguration(
-                service: 'stage-listing-proxy', host: '198.51.100.51', port: 8080,
-                username: null, country: 'RU', scopes: ['general'], secretRef: null, enabled: true,
-            ),
-            $actor->id, 'listing proxy', ProcessUuid::random(), ProcessUuid::random(),
-        ));
-        $pDetail = $tx->run(fn () => $routes->storeProxy(
-            null, new ProxyNodeConfiguration(
-                service: 'stage-detail-proxy', host: '198.51.100.52', port: 8080,
-                username: null, country: 'RU', scopes: ['general'], secretRef: null, enabled: true,
-            ),
-            $actor->id, 'detail proxy', ProcessUuid::random(), ProcessUuid::random(),
-        ));
-        $rListing = (string) $pListing->route_id;
-        $rDetail = (string) $pDetail->route_id;
+        $rListing = StandaloneBusinessNetwork::proxy('198.51.100.51', 8080);
+        $rDetail = StandaloneBusinessNetwork::proxy('198.51.100.52', 8080);
 
-        $tx->run(fn () => $routes->ensureProfile('default', $rListing));
-        $tx->run(fn () => $routes->ensureProfile('eis-listing'));
-        $tx->run(fn () => $routes->ensureProfile('eis-detail'));
+        $defaultProfileId = StandaloneBusinessNetwork::ensureDefaultProfile();
+        $listingProfId = StandaloneBusinessNetwork::profile([$rListing], 'eis-listing');
+        $detailProfId = StandaloneBusinessNetwork::profile([$rDetail], 'eis-detail');
 
-        $listingProfRow = DB::table('prc_network_route_profiles')->where('profile_key', 'eis-listing')->sole();
-        $detailProfRow = DB::table('prc_network_route_profiles')->where('profile_key', 'eis-detail')->sole();
-        $defaultProfRow = DB::table('prc_network_route_profiles')->where('profile_key', 'default')->sole();
-
-        $tx->run(fn () => $routes->updateProfile('eis-listing', (int) $listingProfRow->policy_version, [$rListing], $actor->id, 'bind listing', ProcessUuid::random(), ProcessUuid::random()));
-        $tx->run(fn () => $routes->updateProfile('eis-detail', (int) $detailProfRow->policy_version, [$rDetail], $actor->id, 'bind detail', ProcessUuid::random(), ProcessUuid::random()));
-
-        $profile->update(['route_profile_id' => $defaultProfRow->id]);
+        $profile->update(['route_profile_id' => $defaultProfileId]);
         $launch = app(AcquisitionProfiles::class)->prepare(
             $profile, AcquisitionKind::Archive, new DateTimeImmutable('2025-01-01'), new DateTimeImmutable('2025-01-02'),
         );
         $decodedLaunch = AcquisitionConfiguration::decode($launch->configuration);
         expect($launch->configuration->schemaVersion)->toBe(3)
-            ->and($decodedLaunch->routeProfileIdForStage(StageCode::Listing)->value)->toBe($listingProfRow->id)
-            ->and($decodedLaunch->routeProfileIdForStage(StageCode::Detail)->value)->toBe($detailProfRow->id)
-            ->and($decodedLaunch->routeProfileIdForStage(StageCode::StatusRefresh)->value)->toBe($detailProfRow->id);
+            ->and($decodedLaunch->routeProfileIdForStage(StageCode::Listing)->value)->toBe($listingProfId)
+            ->and($decodedLaunch->routeProfileIdForStage(StageCode::Detail)->value)->toBe($detailProfId)
+            ->and($decodedLaunch->routeProfileIdForStage(StageCode::StatusRefresh)->value)->toBe($detailProfId);
 
         // Для уже созданного прогона со схемой v2 AcquisitionHandler также резолвит наполненные профили стадий платформы
         $handlerListing = app()->makeWith(AcquisitionHandler::class, ['stage' => StageCode::Listing]);
         $handlerDetail = app()->makeWith(AcquisitionHandler::class, ['stage' => StageCode::Detail]);
         $resolveMethod = new ReflectionMethod(AcquisitionHandler::class, 'resolveStageRouteProfileId');
 
-        expect($resolveMethod->invoke($handlerListing, $definition, $v2)->value)->toBe($listingProfRow->id)
-            ->and($resolveMethod->invoke($handlerDetail, $definition, $v2)->value)->toBe($detailProfRow->id);
+        expect($resolveMethod->invoke($handlerListing, $definition, $v2)->value)->toBe($listingProfId)
+            ->and($resolveMethod->invoke($handlerDetail, $definition, $v2)->value)->toBe($detailProfId);
     } finally {
-        DB::table('prc_proxies')->whereIn('service', ['stage-listing-proxy', 'stage-detail-proxy'])->delete();
         $profile->delete();
-        $actor->delete();
         PermitFixtures::clean();
     }
 });
@@ -627,65 +598,35 @@ test('команда process:diagnose с флагом --proxy-budgets вывод
     $f = new PermitFixtures;
     $ctx = $f->context();
     $profile = AcquisitionProfileFixtures::create();
-    $actor = User::factory()->create();
-    $routes = app(RouteRepository::class);
-    $tx = app(ProcessTransaction::class);
     try {
         $definition = app(PlatformRegistry::class)->get(new PlatformCode('eis'));
         app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
         $origin = $definition->sourceTargets->origins()[0];
         $targetId = (string) DB::table('prc_source_targets')
             ->where('platform_id', $profile->registry->platform_id)
             ->where('target_key', 'card')
             ->value('id');
 
-        $p1 = $tx->run(fn () => $routes->storeProxy(
-            null, new ProxyNodeConfiguration(
-                service: 'diag-proxy-1', host: '198.51.100.61', port: 8081,
-                username: null, country: 'RU', scopes: ['general'], secretRef: null, enabled: true,
-            ),
-            $actor->id, 'diag proxy 1', ProcessUuid::random(), ProcessUuid::random(),
-        ));
-        $p2 = $tx->run(fn () => $routes->storeProxy(
-            null, new ProxyNodeConfiguration(
-                service: 'diag-proxy-2', host: '198.51.100.62', port: 8082,
-                username: null, country: 'RU', scopes: ['general'], secretRef: null, enabled: true,
-            ),
-            $actor->id, 'diag proxy 2', ProcessUuid::random(), ProcessUuid::random(),
-        ));
-        $r1 = (string) $p1->route_id;
-        $r2 = (string) $p2->route_id;
-        app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
+        $r1 = StandaloneBusinessNetwork::proxy('198.51.100.61', 8081);
+        $r2 = StandaloneBusinessNetwork::proxy('198.51.100.62', 8082);
+        StandaloneBusinessNetwork::profile([$r1], 'eis-listing');
+        $detailProfId = StandaloneBusinessNetwork::profile([$r2], 'eis-detail');
 
-        $tx->run(fn () => $routes->ensureProfile('eis-listing'));
-        $tx->run(fn () => $routes->ensureProfile('eis-detail'));
-        $listingProf = DB::table('prc_network_route_profiles')->where('profile_key', 'eis-listing')->sole();
-        $detailProf = DB::table('prc_network_route_profiles')->where('profile_key', 'eis-detail')->sole();
-        $tx->run(fn () => $routes->updateProfile('eis-listing', (int) $listingProf->policy_version, [$r1], $actor->id, 'bind listing', ProcessUuid::random(), ProcessUuid::random()));
-        $tx->run(fn () => $routes->updateProfile('eis-detail', (int) $detailProf->policy_version, [$r2], $actor->id, 'bind detail', ProcessUuid::random(), ProcessUuid::random()));
-
-        ProxymaUpgradeFixtures::package();
         $tables = PackageSchema::tables();
         DB::table($tables['targets'])->insert(['id' => $targetId, 'tenant_key' => 'system',
             'target_key' => 'source:'.$targetId, 'canonical_origin' => $origin->value(), 'destination_policy_key' => 'default']);
-        DB::table($tables['route_profiles'])->insert(['id' => $detailProf->id, 'tenant_key' => 'system',
-            'profile_key' => 'eis-detail', 'strategy_key' => 'uniform_random']);
         $now = (new DateTimeImmutable)->format('Y-m-d H:i:s.uP');
         foreach ([[$r1, 200], [$r2, 403]] as [$rid, $status]) {
-            DB::table($tables['routes'])->insert(['id' => $rid, 'tenant_key' => 'system', 'route_key' => 'route:'.$rid,
-                'kind' => 'direct', 'egress_key' => 'nat:diagnostic']);
             $operation = LedgerFixtures::uuid()->value;
             $demand = LedgerFixtures::uuid()->value;
             $permit = LedgerFixtures::uuid()->value;
             $physical = LedgerFixtures::uuid()->value;
             DB::table($tables['operations'])->insert(['id' => $operation, 'tenant_key' => 'system',
-                'profile_id' => $detailProf->id, 'target_id' => $targetId, 'owner_type' => 'outbound_operation',
+                'profile_id' => $detailProfId, 'target_id' => $targetId, 'owner_type' => 'outbound_operation',
                 'owner_id' => $ctx->lease()->id->value, 'owner_token' => $ctx->lease()->ownerToken->value,
                 'owner_generation' => 1, 'deadline' => DB::raw("clock_timestamp() + interval '1 minute'"), 'max_physical_attempts' => 1]);
             DB::table($tables['demands'])->insert(['id' => $demand, 'tenant_key' => 'system',
-                'operation_id' => $operation, 'profile_id' => $detailProf->id, 'target_id' => $targetId,
+                'operation_id' => $operation, 'profile_id' => $detailProfId, 'target_id' => $targetId,
                 'purpose' => 'normal', 'traffic_class' => 'detail', 'cost' => 1,
                 'deadline' => DB::raw("clock_timestamp() + interval '1 minute'")]);
             DB::table($tables['permits'])->insert(['id' => $permit, 'tenant_key' => 'system', 'operation_id' => $operation,
@@ -707,16 +648,13 @@ test('команда process:diagnose с флагом --proxy-budgets вывод
         $output = Artisan::output();
 
         expect($exit)->toBe(0)
-            ->and($output)->toContain('Network authority: Proxyma. Archive: explicit historical request reader.')
             ->and($output)->toContain($origin->routeScopeKey($r1))
             ->and($output)->toContain($origin->routeScopeKey($r2))
             ->and($output)->toContain('1000000')
             ->and(DB::table($tables['attempts'])->count())->toBe(2)
             ->and(DB::table($tables['budgets'])->orderBy('id')->get()->all())->toEqual($budgetsBefore);
     } finally {
-        DB::table('prc_proxies')->whereIn('service', ['diag-proxy-1', 'diag-proxy-2'])->delete();
         $profile->delete();
-        $actor->delete();
         PermitFixtures::clean();
     }
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement;
 
+use Filament\Support\Contracts\HasColor;
 use Filament\Support\Contracts\HasLabel;
 
 /**
@@ -12,7 +13,7 @@ use Filament\Support\Contracts\HasLabel;
  * Awarded и Unsuccessful представляют результаты определения поставщика и могут
  * заполняться detail-слоем, когда источник содержит достаточные факты.
  */
-enum ProcurementStatus: string implements HasLabel
+enum ProcurementStatus: string implements HasColor, HasLabel
 {
     case Bidding = 'bidding';
     case Evaluation = 'evaluation';
@@ -32,6 +33,18 @@ enum ProcurementStatus: string implements HasLabel
             self::Cancelled => 'Отменена',
             self::Unsuccessful => 'Не состоялась',
             self::Unknown => 'Не определён',
+        };
+    }
+
+    public function getColor(): string
+    {
+        return match ($this) {
+            self::Bidding => 'info',
+            self::Evaluation => 'warning',
+            self::Awarded => 'primary',
+            self::Completed => 'success',
+            self::Cancelled, self::Unsuccessful => 'danger',
+            self::Unknown => 'gray',
         };
     }
 

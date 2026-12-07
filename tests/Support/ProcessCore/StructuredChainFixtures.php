@@ -17,7 +17,6 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Models\User;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ReceiptPolicies;
 use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
@@ -25,13 +24,10 @@ use App\Services\Llm\Providers\GeminiWireCodec;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
-use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
-use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog as RouteRepository;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 
@@ -61,18 +57,6 @@ final readonly class StructuredChainFixtures
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('fixture-provider'), [
             new SourceTargetDefinition('provider:fixture-provider:generate', 'provider', $origin, [$profile], new OriginBudgetPolicy(600, 1, 2)),
         ]));
-        HistoricalNetworkFixtures::synchronize();
-        $route = DB::table('prc_network_routes')->where('kind', 'direct')->soleValue('id');
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile(app(OutboundPolicy::class)->providerRouteProfile, $route));
-        $key = app(OutboundPolicy::class)->providerRouteProfile;
-        $version = (int) DB::table('prc_network_route_profiles')->where('profile_key', $key)->soleValue('policy_version');
-        $actor = User::factory()->create()->id;
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->updateProfile($key, $version, [$route], $actor,
-            'Authorize local structured AI acceptance route', LedgerFixtures::uuid(), LedgerFixtures::uuid()));
-        foreach (['prc_route_health', 'prc_route_target_health', 'prc_target_health'] as $table) {
-            DB::table($table)->update(['state' => 'closed']);
-        }
-        DB::table('prc_network_budgets')->update(['emission_interval_us' => 100_000]);
         ProxymaProviderFixtures::installTarget(DB::table('prc_source_targets')->where('provider_key', 'fixture-provider')->sole()->id, $origin->value());
         $server->respond('/v1beta/models/fixture-model:generateContent', self::envelope(),
             headers: ['Content-Type' => 'application/json'], method: 'POST');

@@ -37,7 +37,6 @@ test('документ без platform_id не создаётся (NOT NULL)', f
 });
 
 test('выборка витрины не содержит смету и документ площадки «Обучалка»', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
     $this->actingAs($analyst);

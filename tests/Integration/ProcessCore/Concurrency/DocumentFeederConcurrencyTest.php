@@ -64,7 +64,7 @@ test('два feeder W10 W20 ограничивают reservations трёх cohor
     expect($claimed)->toBe(10)->and(ExecutionFixtures::laneCounts('analysis')['running'])->toBe(10)
         ->and(ExecutionFixtures::laneCounts('analysis.screening')['running'])->toBe(10)
         ->and(DB::table('prc_process_outbox')->where('kind', 'work_wake')->count())->toBeGreaterThanOrEqual($width)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 })->with([10, 20]);
 
 test('age900 сохраняет старый analysis перед новым ingress внутри выбранного cohort', function (): void {
@@ -98,5 +98,5 @@ test('два document producers атомарно activate один intent и с�
         ->and(DB::table('prc_process_work')->where('stage', 'prepare')->count())->toBe(1)
         ->and(DB::table('prc_operation_intents')->where('id', $intent->value)->value('state'))->toBe('active')
         ->and(DB::table('prc_process_reservations')->count())->toBe(0)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });

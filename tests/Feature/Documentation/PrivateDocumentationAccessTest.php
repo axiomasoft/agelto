@@ -26,8 +26,6 @@ beforeEach(function (): void {
         ],
     ], flags: JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
     config(['documentation.root' => $this->documentationRoot]);
-
-    artisan('guard:sync-roles');
 });
 
 afterEach(function (): void {

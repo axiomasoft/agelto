@@ -8,8 +8,6 @@ use App\Dto\Procurement\Network\Control\HttpRouteBinding;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Models\Procurement\Proxyma\NetworkAuthority;
-use App\Models\Procurement\Proxyma\ProfileLink;
 use App\Models\Procurement\Proxyma\TargetLink;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
@@ -25,11 +23,6 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 /** Consumer projections читают package facts, не создавая второй attempt journal. */
 final class CallerSendFacts
 {
-    public static function active(): bool
-    {
-        return DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->value('authority') === 'proxyma';
-    }
-
     /** @return array{routes: ProfileBindings, profile: string|null} */
     public static function probeRoutes(ProfileBindings $routes, OutboundRequestPlan $plan, ExecutionContext $context): array
     {
@@ -66,9 +59,8 @@ final class CallerSendFacts
             return false;
         }
         if ($routes->profileId !== null) {
-            $profile ??= DB::table((new ProfileLink)->getTable())->where('tenant_key', TenantKey::SYSTEM)
-                ->where('source_profile_id', $routes->profileId->value)->orderByDesc('source_version')->value('profile_id');
-            if ($profile !== null && DB::table($t['profile_health'])->where('tenant_key', TenantKey::SYSTEM)
+            $profile ??= $routes->profileId->value;
+            if (DB::table($t['profile_health'])->where('tenant_key', TenantKey::SYSTEM)
                 ->where('profile_id', $profile)->where('state', '!=', 'closed')->exists()) {
                 return true;
             }

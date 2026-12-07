@@ -62,7 +62,7 @@ try {
     $f=\Tests\Support\ProcessCore\DetailFixtures::work($registry, 'remap-race', 'raw-race');
     \App\Models\Procurement\Platform\StatusMapping::query()->where('registry_id',$registry->id)->where('source_stage','raw-race')->update(['canonical_status'=>'evaluation']);
     $remap='fn()=>app(\App\Services\Procurement\Acquisition\Status\StatusRemapper::class)->remap('.$f['p']->id.',1)';
-    $new='fn()=>app(\App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer::class)->ingest(\Tests\Support\Procurement\SnapshotFactory::make(\App\Models\Procurement\Platform\Registry::findOrFail('.$registry->id.'),["registryNumber"=>"remap-race","title"=>"new-head","sourceStage"=>"Подача заявок"]))->title';
+    $new='fn()=>\Tests\Support\ProcessCore\DetailFixtures::ingest(\Tests\Support\Procurement\SnapshotFactory::make(\App\Models\Procurement\Platform\Registry::findOrFail('.$registry->id.'),["registryNumber"=>"remap-race","title"=>"new-head","sourceStage"=>"Подача заявок"]))->title';
     $bind='\Tests\Support\ProcessCore\DetailFixtures::bindLocal(); ';
     $results=\Tests\Support\Postgres\ConcurrentTransactions::concurrently([
         'holder'=>$bind.'return ["value"=>\Tests\Support\ProcessCore\FinalizeFixtures::holdUntilWaiter('.($remapFirst?$remap:$new).')];',

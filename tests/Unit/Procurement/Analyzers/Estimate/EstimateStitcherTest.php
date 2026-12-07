@@ -69,8 +69,7 @@ test('stitch сохраняет одинаковые соседние позиц
     );
 
     expect($report->rows)->toHaveCount(3)
-        ->and(array_column($report->rows, 'row_index'))->toBe([1, 2, 3])
-        ->and($report->droppedDuplicateComposites)->toBe([]);
+        ->and(array_column($report->rows, 'row_index'))->toBe([1, 2, 3]);
 });
 
 test('stitch восстанавливает иерархию раздел→подраздел из row_type', function () {

@@ -30,7 +30,7 @@ const PROCESS_LEDGER_TABLES = [
     'prc_control_scopes', 'prc_process_lanes', 'prc_process_runs', 'prc_process_incidents', 'prc_process_handler_holds',
     'prc_crawl_runs', 'prc_crawl_blocks', 'prc_operation_intents', 'prc_process_work', 'prc_process_attempts',
     'prc_admission_groups', 'prc_process_reservations', 'prc_process_run_work', 'prc_process_transitions',
-    'prc_process_outbox', 'prc_process_daemon_heartbeats', 'prc_request_attempts', 'prc_observations', 'prc_observation_applications',
+    'prc_process_outbox', 'prc_process_daemon_heartbeats', 'prc_observations', 'prc_observation_applications',
 ];
 
 /** @return array{input: WorkInput, owner: int|string} Real subject row of the stage owner table plus its typed input. */

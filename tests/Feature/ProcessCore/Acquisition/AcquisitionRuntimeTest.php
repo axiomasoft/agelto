@@ -38,8 +38,6 @@ use Database\Factories\Platforms\Eis\EisCrawlerFactory;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Platforms\Contract\RecordingOutbound;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog as RouteRepository;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -66,11 +64,9 @@ test('real EIS producer work runs through registry composition local HTTP canary
         $definition = $platforms->get(new PlatformCode('eis'));
         $profile = EisCrawlerFactory::new()->create();
         app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
-        $routeKey = app(OutboundPolicy::class)->defaultRouteProfile;
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile($routeKey, $f->route->routeId->value));
-        $route = DB::table('prc_network_route_profiles')->where('profile_key', $routeKey)->sole();
         ProxymaCallerFixtures::install($wire);
+        $routeKey = app(OutboundPolicy::class)->defaultRouteProfile;
+        $route = DB::table('pxm_route_profiles')->where('profile_key', $routeKey)->sole();
         app()->forgetInstance(StageRegistry::class);
         $stages = app(StageRegistry::class);
         expect($stages->handlerVersion(StageCode::Listing))->toBe(AcquisitionRuntime::VERSION);
@@ -81,7 +77,7 @@ test('real EIS producer work runs through registry composition local HTTP canary
         $partitioner = new EisListingPartitioner;
         $filter = new EisListingFilter(['123']);
         $settings = new VersionedPayload(json_encode(['profile_version' => 1, 'route_profile_id' => $route->id,
-            'route_policy_version' => $route->policy_version, 'kind' => 'archive',
+            'route_policy_version' => $route->revision, 'kind' => 'archive',
             'initial_from' => '2026-01-01T00:00:00+00:00', 'through' => '2026-01-01T23:59:59+00:00'], JSON_THROW_ON_ERROR), 1);
         $launch = new AcquisitionLaunch($profile->id, 1, $profile->registry->platform_id, $profile->registry_id, 'fz44',
             AcquisitionKind::Archive, '1', $partitioner->snapshot($filter), ContentHash::of('access'), ContentHash::of('stream'),
@@ -106,7 +102,7 @@ test('real EIS producer work runs through registry composition local HTTP canary
         app(WorkFinalizer::class)->finish($context->lease(), $outcome);
         expect(DB::table('prc_process_work')->where('id', $row->id)->sole()->state)->toBe('succeeded')
             ->and(PackageNetworkFacts::attempts()->count())->toBe(1)
-            ->and(DB::table('prc_outbound_operations')->where('kind', 'legacy_bridge')->count())->toBe(0)
+            ->and(DB::table('prc_outbound_operations')->where('kind', 'standalone')->count())->toBe(0)
             ->and(DB::table('prc_outbound_operations')->sole()->parent_attempt_id)->toBe($lease->attemptId->value)
             ->and($wire->receipts())->toHaveCount(1)
             ->and(app()->bound(PlatformOutbound::class))->toBeFalse();

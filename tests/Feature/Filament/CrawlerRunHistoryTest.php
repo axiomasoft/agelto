@@ -26,7 +26,6 @@ use Tests\Support\ProcessCore\ListingFixtures as F;
 
 beforeEach(function (): void {
     F::bind();
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $operator = User::factory()->create();
     $operator->assignRole('operator');
     $this->actingAs($operator);

@@ -43,16 +43,11 @@ final readonly class ArtifactRepairRepository
 
     public function remoteRepairClaim(BlobReference $blob): ?LedgerRow
     {
-        $bindings = [$blob->id->value, $blob->domainId->value, $blob->disk, $blob->objectKey];
-        $held = "id=? AND domain_id=? AND disk=? AND object_key=? AND status='writing'";
-        $claim = LedgerRow::one("SELECT repair_attempt_id, repair_claimed_at FROM prc_storage_reservations WHERE {$held}", $bindings);
-        if ($claim !== null && $claim->nullableString('repair_claimed_at') === null) {
-            // Legacy remote pins predate owner tracking. Persist when recovery first observed the pin.
-            return LedgerRow::one("UPDATE prc_storage_reservations SET repair_claimed_at=clock_timestamp()
-                WHERE {$held} AND repair_claimed_at IS NULL RETURNING repair_attempt_id, repair_claimed_at", $bindings);
-        }
-
-        return $claim;
+        return LedgerRow::one(
+            "SELECT repair_attempt_id, repair_claimed_at FROM prc_storage_reservations
+                WHERE id=? AND domain_id=? AND disk=? AND object_key=? AND status='writing'",
+            [$blob->id->value, $blob->domainId->value, $blob->disk, $blob->objectKey],
+        );
     }
 
     /** @return list<BlobReference> */

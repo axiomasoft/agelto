@@ -156,7 +156,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         if ($profile === null) {
             throw new AdmissionRejected('profile_missing');
         }
-        $purpose = $lease instanceof ExecutionLease || $lease->kind === E\OutboundOperationKind::LegacyBridge
+        $purpose = $lease instanceof ExecutionLease || $lease->kind === E\OutboundOperationKind::Standalone
             ? X\DemandPurpose::Ordinary : X\DemandPurpose::Diagnostic;
         $probeRoute = null;
         if ($probe) {

@@ -179,20 +179,21 @@ test('свежий сбор сортировки по обновлению ис�
         ->and($explicit->plan->windows[0]->start)->toBe('2026-01-01');
 });
 
-test('старый открытый курсор сохраняет поток, явный миллиард остаётся отдельной верхней границей', function (): void {
+test('открытый курсор и явный миллиард имеют разные потоки, а v1-конверт отклоняется', function (): void {
     $hash = ContentHash::of('scope');
+    $open = new EisListingCursor(day: '2026-01-01', dateField: 'update', lowCents: 0, highCents: null, filterHash: $hash);
     $finite = new EisListingCursor(day: '2026-01-01', dateField: 'update', lowCents: 0, highCents: 100_000_000_000, filterHash: $hash);
     $legacy = new CursorEnvelope(codecId: 'eis.listing', schemaVersion: 1, serializedPayload: $finite->envelope()->serializedPayload);
-    $open = EisListingCursor::decode($legacy);
     $planner = new EisListingPartitioner;
     $access = ContentHash::of('access');
-    $legacyStream = ContentHash::of(json_encode([1, $hash->hex, $access->hex, '1', 'update', 0, 100_000_000_000, 500], JSON_THROW_ON_ERROR));
+    $openStream = ContentHash::of(json_encode([1, $hash->hex, $access->hex, '1', 'update', 0, null, 500], JSON_THROW_ON_ERROR));
 
-    expect($open->highCents)->toBeNull()
+    expect(fn () => EisListingCursor::decode($legacy))->toThrow(InvalidArgumentException::class, 'Unsupported EIS cursor codec.')
+        ->and($open->highCents)->toBeNull()
         ->and(EisListingCursor::decode($open->next(500)->envelope())->highCents)->toBeNull()
         ->and(EisListingCursor::decode($finite->envelope())->highCents)->toBe(100_000_000_000)
-        ->and($planner->streamKey(registryId: 1, cursor: $open->envelope(), accessPolicy: $access, adapterVersion: '1')->hex)->toBe($legacyStream->hex)
-        ->and($planner->streamKey(registryId: 1, cursor: $finite->envelope(), accessPolicy: $access, adapterVersion: '1')->hex)->not->toBe($legacyStream->hex);
+        ->and($planner->streamKey(registryId: 1, cursor: $open->envelope(), accessPolicy: $access, adapterVersion: '1')->hex)->toBe($openStream->hex)
+        ->and($planner->streamKey(registryId: 1, cursor: $finite->envelope(), accessPolicy: $access, adapterVersion: '1')->hex)->not->toBe($openStream->hex);
 
     [$left, $right] = array_map(EisListingCursor::decode(...), $planner->split(cursor: $open->envelope(), allocatedPartitions: 1)->children);
     expect($left->highCents)->toBe(100_000)->and($right->lowCents)->toBe(100_001)->and($right->highCents)->toBeNull();

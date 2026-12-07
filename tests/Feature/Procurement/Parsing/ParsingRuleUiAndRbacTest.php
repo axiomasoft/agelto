@@ -24,7 +24,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles');
 });
 
 function parsingUiUser(string $role): User

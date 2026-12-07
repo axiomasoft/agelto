@@ -18,7 +18,6 @@ use function Pest\Laravel\artisan;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
 beforeEach(function (): void {
-    artisan('guard:sync-roles');
 
     Storage::fake('local');
     Storage::fake('estimates');

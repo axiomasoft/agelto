@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Support\ProcessCore;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Models\Procurement\Proxyma\ProfileLink;
 use App\Models\Procurement\Proxyma\TargetLink;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +13,6 @@ use Proxyma\Application\Execution\ProxyResolver;
 use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Contracts\Bindings\BindingCommands;
 use Proxyma\Contracts\Catalog\CatalogCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Execution\DestinationResolver;
 use Proxyma\Contracts\Policy\PolicyCommands;
 use Proxyma\Contracts\Security\SecretResolver;
@@ -43,7 +41,6 @@ use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Http\DnsResolver;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Tests\Support\TestEnvironmentGuard;
 
 /** Только isolated fixture: реальные package schema, ledger, cURL и отдельные worker sessions. */
@@ -71,7 +68,6 @@ final class ProxymaProviderFixtures
             DB::statement('TRUNCATE '.implode(', ', $names).' CASCADE');
         }
         DB::table((new TargetLink)->getTable())->delete();
-        ProxymaFixtures::resetAuthority();
         self::configure($providerCode);
         $tenant = TenantKey::system();
         $commands = app(CatalogCommands::class);
@@ -103,21 +99,9 @@ final class ProxymaProviderFixtures
         $source = DB::table('prc_source_targets')->where('id', $provider->target->value)->sole();
         DB::table((new TargetLink)->getTable())->insert(['source_target_id' => $source->id, 'tenant_key' => TenantKey::SYSTEM,
             'target_id' => $target->value, 'source_revision' => $source->policy_version]);
-        if ($providerCode !== 'fixture-provider') {
-            $sourceProfile = HistoricalNetworkFixtures::profile($profileKey);
-            $links = DB::table((new ProfileLink)->getTable());
-            $links->where('source_profile_id', $sourceProfile)->delete();
-            $links->insert(['source_profile_id' => $sourceProfile, 'tenant_key' => TenantKey::SYSTEM,
-                'profile_id' => $profile->value, 'source_version' => 1, 'profile_version' => 1]);
-        }
         app(BindingCommands::class)->bindPolicy(new BindSubjectPolicyCommand(new SubjectRef($tenant, 'provider', $providerCode),
             $profile, 'fixture-provider', $actor(), panelKey: 'agelto.provider', slotKey: 'llm'));
-        $notBefore = DB::table('prc_network_budgets')->whereNotNull('not_before')->max('not_before');
-        if ($notBefore !== null) {
-            DB::table(PackageSchema::tables()['budgets'])->update(['tat' => $notBefore, 'send_tat' => $notBefore]);
-        }
         $beforeActivate?->__invoke();
-        ProxymaFixtures::activate();
     }
 
     public static function installTarget(string $target, string $origin, string $providerCode = 'fixture-provider'): void
@@ -131,7 +115,6 @@ final class ProxymaProviderFixtures
         self::guard();
         // Bootstrap definitions могли захватить Connection до worker DB::purge().
         app()->forgetScopedInstances();
-        app()->instance(CatalogMutationFence::class, new StandaloneCatalogMutationFence);
         DB::connection()->setTransactionManager(app('db.transactions'));
         config(['proxyma.wire.digest_key' => 'fixture-only-provider-hmac-key-32-bytes',
             'proxyma.policy.project_defaults' => ['route.allow_direct' => true]]);

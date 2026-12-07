@@ -46,6 +46,11 @@ class ViewEstimate extends ViewRecord
         $this->selectionRevision = app(AnalysisPromotionRepository::class)->selectionRevision($this->getRecord()->document_version_id);
     }
 
+    public function getBreadcrumb(): string
+    {
+        return Str::limit((string) $this->getRecordTitle(), 60);
+    }
+
     protected function getHeaderActions(): array
     {
         $estimate = $this->getRecord();

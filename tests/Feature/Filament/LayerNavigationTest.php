@@ -24,7 +24,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles')->assertExitCode(0);
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);

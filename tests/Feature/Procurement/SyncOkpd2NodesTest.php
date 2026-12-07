@@ -10,8 +10,7 @@ use Database\Factories\Platforms\Eis\EisCrawlerFactory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
-use Tests\Support\ProcessCore\LegacyBusinessNetwork;
+use Tests\Support\ProcessCore\StandaloneBusinessNetwork;
 
 /** Проверяет синхронизацию ОКПД2 на синтетических HTTP fixtures без сети. */
 
@@ -27,9 +26,9 @@ function okpd2SyncPlatform(): Platform
  * Активный узел скоупа `crawl_listing`: резолвер не выдаёт лизу без кандидата, а гео-политика
  * скоупа требует российский узел (`crawler.proxy.policy.crawl_listing.required_country`).
  */
-function okpd2SyncProxy(): object
+function okpd2SyncProxy(): string
 {
-    return HistoricalNetworkFixtures::proxy(['country' => 'RU']);
+    return StandaloneBusinessNetwork::proxy();
 }
 
 /**
@@ -53,7 +52,7 @@ function fakeOkpd2Children(): void
     });
 }
 
-beforeEach(fn () => LegacyBusinessNetwork::install());
+beforeEach(fn () => StandaloneBusinessNetwork::install());
 
 test('обход собирает узлы поддерева и пишет их в карту с synced_at', function () {
     Sleep::fake();

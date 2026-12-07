@@ -16,9 +16,8 @@ use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Services\Procurement\Network\Contracts\SourceCatalogProvider;
 use App\Services\Procurement\Network\SourceCatalogSync;
-use Illuminate\Support\Facades\DB;
 
-/** Initial machinery only. Raw demand/permit inserts exercise DDL, never simulate send readiness. */
+/** Initial machinery for standalone outbound operations and source catalog fixtures. */
 final class NetworkFixtures implements SourceCatalogProvider
 {
     public static function profile(): RequestProfile
@@ -44,48 +43,15 @@ final class NetworkFixtures implements SourceCatalogProvider
         return Platform::factory()->create(['code' => $code]);
     }
 
-    public static function open(): OutboundOperationHandle
+    public static function open(OutboundOperationKind $kind = OutboundOperationKind::Standalone): OutboundOperationHandle
     {
         app(SourceCatalogSync::class)->sync(self::catalog());
-        HistoricalNetworkFixtures::synchronize();
+        $token = LedgerFixtures::uuid();
 
         return app(OutboundOperationRepository::class)->open(
-            LedgerFixtures::uuid(), LedgerFixtures::uuid(), OutboundOperationKind::LegacyBridge,
+            LedgerFixtures::uuid(), $token, $kind,
             null, 'fixture.call', LedgerFixtures::hash('policy'), ['acquisition:platform:fixture'], 60, 120,
+            probeToken: $kind === OutboundOperationKind::Probe ? $token : null,
         );
-    }
-
-    /** @param array<string, mixed> $overrides */
-    public static function demand(OutboundOperationHandle $owner, array $overrides = []): string
-    {
-        $id = LedgerFixtures::uuid()->value;
-        DB::table('prc_network_demands')->insert([
-            'id' => $id, 'physical_request_id' => LedgerFixtures::uuid()->value,
-            'operation_id' => $owner->id->value, 'operation_generation' => $owner->generation,
-            'origin_budget_id' => DB::table('prc_network_budgets')->where('scope_key', CanonicalOrigin::fromUrl('https://example.test')->budgetScopeKey())->sole()->id,
-            'route_id' => DB::table('prc_network_routes')->sole()->id,
-            'target_id' => DB::table('prc_source_targets')->where('target_key', 'card')->sole()->id,
-            'traffic_class' => 'detail', 'purpose' => 'ordinary', 'state' => 'queued',
-            'registered_at' => DB::raw('clock_timestamp()'), 'renewed_at' => DB::raw('clock_timestamp()'),
-            'expires_at' => DB::raw("clock_timestamp() + interval '5 seconds'"),
-            'operation_deadline' => $owner->deadlineAt, ...$overrides,
-        ]);
-
-        return $id;
-    }
-
-    public static function permit(string $demand): string
-    {
-        $id = LedgerFixtures::uuid()->value;
-        DB::table('prc_network_permits')->insert([
-            'id' => $id, 'demand_id' => $demand, 'state' => 'reserved',
-            'slot_at' => DB::raw('clock_timestamp()'),
-            'expires_at' => DB::raw("clock_timestamp() + interval '60 seconds'"),
-            'created_at' => DB::raw('clock_timestamp()'),
-            'policy_versions' => '{}', 'policy_schema_version' => 1,
-            'health_epochs' => '{}', 'health_epochs_schema_version' => 1,
-        ]);
-
-        return $id;
     }
 }

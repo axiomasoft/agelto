@@ -99,7 +99,12 @@ final readonly class StoredDocumentWriter
             }
             $child = Document::query()->firstOrCreate([
                 'procurement_id' => $parent->procurement_id, 'external_id' => $parentVersion->id.':'.$entryPath,
-            ], ['platform_id' => $parent->platform_id, 'title' => basename($entryPath), 'status' => DocumentStatus::Downloaded]);
+            ], [
+                'platform_id' => $parent->platform_id,
+                'title' => basename($entryPath),
+                'extension' => DocumentExtensionDetector::fromName($filename, $entryPath),
+                'status' => DocumentStatus::Downloaded,
+            ]);
             // Parent lock serializes the identity even for NULL procurement_id; child+version commit together.
             DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$child->id]);
             if ($verified instanceof VerifiedArtifact) {

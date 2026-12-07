@@ -21,7 +21,6 @@ use function Pest\Laravel\artisan;
 pest()->group('acquisition-operations');
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles');
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);

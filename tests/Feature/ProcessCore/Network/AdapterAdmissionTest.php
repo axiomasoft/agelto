@@ -14,7 +14,6 @@ use App\Repositories\Procurement\Network\AdapterHealthRepository;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
@@ -29,14 +28,13 @@ function adapterAdmissionFixture(): array
     app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->code, [
         new SourceTargetDefinition('card', 'detail', $f->url->origin, [$f->profile], adapterContract: $ref),
     ]));
-    HistoricalNetworkFixtures::synchronize();
 
     return [$f, $ref];
 }
 
 function adapterAdmissionOwner(F $f, bool $probe): OutboundExecutionContext
 {
-    $context = $f->context(kind: $probe ? OutboundOperationKind::Probe : OutboundOperationKind::LegacyBridge,
+    $context = $f->context(kind: $probe ? OutboundOperationKind::Probe : OutboundOperationKind::Standalone,
         probeToken: $probe ? LedgerFixtures::uuid() : null);
     DB::table('prc_outbound_operations')->where('id', $context->lease()->id->value)->update([
         'platform_id' => DB::table('prc_source_targets')->where('id', $f->target->value)->value('platform_id'),
@@ -57,7 +55,7 @@ test('validating adapter допускает ровно одного owner все
     $first->bindAdapter($claim);
     expect($tx->run(fn () => $repository->admit($ref, $second)))->toBeInstanceOf(TransportDeferred::class)
         ->and(DB::table('prc_outbound_operations')->whereNotNull('adapter_health_id')->count())->toBe(1)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0)
+        ->and(DB::table('pxm_attempts')->count())->toBe(0)
         ->and(fn () => $first->bindAdapter($claim))->toThrow(LogicException::class);
 })->group('network-admission-probes');
 
@@ -71,5 +69,5 @@ test('ordinary owner не обходит initial validation claim и catalog ver
     $foreignVersion = new AdapterContractRef($ref->platformCode, 'detail', '2', '1');
     expect(app(ProcessTransaction::class)->run(fn () => $repository->admit($foreignVersion, $probe)))->toBeInstanceOf(TransportBlocked::class)
         ->and(DB::table('prc_adapter_health')->sole()->probe_token)->toBeNull()
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 })->group('network-admission-probes');

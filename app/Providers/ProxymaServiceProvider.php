@@ -16,17 +16,38 @@ use App\Services\Procurement\Proxyma\Panel\AgeltoCatalogExtension;
 use App\Services\Procurement\Proxyma\Panel\AgeltoExtensionPlugin;
 use App\Services\Procurement\Proxyma\Panel\AgeltoTenantContext;
 use App\Services\Procurement\Proxyma\Panel\SyncBrowserProfileOnCatalogMutation;
-use App\Services\Procurement\Proxyma\Panel\UiAuthority;
+use App\Services\Procurement\Proxyma\Transport\AgeltoPhysicalHttpTransport;
 use App\Services\Procurement\Proxyma\Transport\TlsTrustAdapter;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\ServiceProvider;
+use Proxyma\Application\Admission\ClaimSend;
+use Proxyma\Application\Admission\OperationCommands;
+use Proxyma\Application\Admission\ReservationService;
+use Proxyma\Application\Authorization\CatalogAccess;
+use Proxyma\Application\Execution\OutboundExecutor;
+use Proxyma\Application\Execution\OutcomePolicyRegistry;
 use Proxyma\Application\Execution\ProxyResolver;
+use Proxyma\Application\Execution\WireSealer;
+use Proxyma\Application\Extensions\AttemptObservers;
+use Proxyma\Application\Extensions\DefinitionRegistry;
+use Proxyma\Application\Extensions\ExtensionConfiguration;
+use Proxyma\Application\Policy\PolicyResolver;
+use Proxyma\Application\Policy\SettingRegistry;
+use Proxyma\Application\Recovery\CompletionCoordinator;
+use Proxyma\Application\Routing\RouteSelector;
 use Proxyma\Contracts\Admission\OwnerAuthority;
 use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
+use Proxyma\Contracts\Catalog\CatalogQueries;
+use Proxyma\Contracts\Execution\DestinationResolver;
+use Proxyma\Contracts\Execution\PhysicalTransport;
+use Proxyma\Contracts\Policy\PolicyResolver as PolicyResolverContract;
+use Proxyma\Contracts\Security\SecretResolver;
 use Proxyma\Contracts\Security\TlsTrustPolicy;
 use Proxyma\Domain\Catalog\Events\EndpointCredentialsRotated;
 use Proxyma\Domain\Catalog\Events\EndpointRetired;
@@ -37,6 +58,10 @@ use Proxyma\Domain\Catalog\Events\RouteUpserted;
 use Proxyma\Filament\Contracts\BindingTargetResolver;
 use Proxyma\Filament\Contracts\CatalogExtension;
 use Proxyma\Filament\ProxymaFilamentServiceProvider;
+use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
+use Proxyma\Infrastructure\Database\ConnectionScope;
+use Proxyma\Infrastructure\Telemetry\OperationsTelemetry;
+use Proxyma\Laravel\ProxymaServiceProvider as PackageProxymaServiceProvider;
 
 final class ProxymaServiceProvider extends ServiceProvider
 {
@@ -47,10 +72,6 @@ final class ProxymaServiceProvider extends ServiceProvider
 
     public function register(): void
     {
-        $this->app->bind(ProxyResolver::class);
-        $this->app->when(ProxyResolver::class)
-            ->needs('$privateProxies')
-            ->giveConfig('proxyma.private_proxies', []);
         $packmanPlugins = $this->app['config']->get('packman.plugins', []);
         if (! is_array($packmanPlugins)) {
             $packmanPlugins = [];
@@ -60,7 +81,8 @@ final class ProxymaServiceProvider extends ServiceProvider
             $this->app['config']->set('packman.plugins', $packmanPlugins);
         }
 
-        $this->app->register(InactiveProxymaServiceProvider::class);
+        $this->app->register(PackageProxymaServiceProvider::class);
+        $this->bindAgeltoOverrides();
         $this->app->scoped(ProcessOwnerAuthority::class);
         $this->app->scoped(AdapterSendGuard::class);
         $this->app->bind(OwnerAuthority::class, fn () => $this->app->make(ProcessOwnerAuthority::class));
@@ -69,7 +91,6 @@ final class ProxymaServiceProvider extends ServiceProvider
         $this->app->scoped(ProxymaMaintenanceContext::class);
         $this->app->bind(Authorizer::class, AgeltoAuthorizer::class);
         $this->app->bind(TenantContextResolver::class, AgeltoTenantContext::class);
-        $this->app->bind(CatalogMutationFence::class, UiAuthority::class);
         $this->app->bind(CatalogExtension::class, AgeltoCatalogExtension::class);
         $this->app->bind(BindingTargetResolver::class, AgeltoBindingTargetResolver::class);
         $this->app->register(ProxymaFilamentServiceProvider::class);
@@ -81,6 +102,12 @@ final class ProxymaServiceProvider extends ServiceProvider
 
     public function boot(Dispatcher $events): void
     {
+        $this->loadMigrationsFrom(base_path('vendor/axiomasoft/proxyma-core/database/migrations'));
+
+        $this->app->booted(function (): void {
+            $this->bindAgeltoOverrides();
+        });
+
         $events->listen(EndpointUpserted::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleEndpointUpserted']);
         $events->listen(EndpointCredentialsRotated::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleEndpointCredentialsRotated']);
         $events->listen(EndpointRetired::class, [SyncBrowserProfileOnCatalogMutation::class, 'handleEndpointRetired']);
@@ -102,6 +129,64 @@ final class ProxymaServiceProvider extends ServiceProvider
             if (isset(self::MAINTENANCE_COMMANDS[$event->command])) {
                 $this->app->make(ProxymaMaintenanceContext::class)->end($event->input);
             }
+        });
+    }
+
+    private function bindAgeltoOverrides(): void
+    {
+        $this->app->bind(PolicyResolver::class, static function (Application $app): PolicyResolver {
+            $configuration = $app->make(ConfigRepository::class);
+            $config = $configuration->get('proxyma.policy', []);
+            $config = is_array($config) ? $config : [];
+            $connection = $configuration->get('proxyma.connection', 'pgsql');
+
+            return new PolicyResolver(
+                db: $app->make(DatabaseManager::class)->connection(is_string($connection) ? $connection : 'pgsql'),
+                access: $app->make(CatalogAccess::class),
+                registry: null,
+                cache: $app->make(PolicyResolutionCache::class),
+                registryResolver: static fn (): SettingRegistry => $app->make(SettingRegistry::class),
+                policyConfigResolver: static function () use ($app): array {
+                    $value = $app->make(ConfigRepository::class)->get('proxyma.policy', []);
+                    /** @var array<string, mixed> $policy */
+                    $policy = is_array($value) ? $value : [];
+
+                    return $policy;
+                },
+                defaultPanelKey: is_string($config['default_panel'] ?? null) ? $config['default_panel'] : 'default',
+                definitions: $app->make(DefinitionRegistry::class),
+            );
+        });
+        $this->app->bind(PhysicalTransport::class, static fn (Application $app, array $parameters): AgeltoPhysicalHttpTransport => new AgeltoPhysicalHttpTransport(
+            $app->make(ConnectionScope::class), $app->make(WireSealer::class),
+            is_int($parameters['maxResponseBytes'] ?? null) ? $parameters['maxResponseBytes'] : 67_108_864,
+            ($parameters['cancelled'] ?? null) instanceof \Closure ? $parameters['cancelled'] : null,
+            directOnly: ($parameters['directOnly'] ?? false) === true,
+        ));
+        $this->app->bind(OutboundExecutor::class, static fn (Application $app, array $parameters): OutboundExecutor => new OutboundExecutor(
+            $app->make(ConnectionScope::class), $app->make(CatalogQueries::class),
+            ($parameters['policies'] ?? null) instanceof PolicyResolverContract ? $parameters['policies'] : $app->make(PolicyResolverContract::class),
+            $app->make(DestinationResolver::class), $app->make(RouteSelector::class),
+            $app->make(ProxyResolver::class), $app->make(SecretResolver::class),
+            $app->make(TlsTrustPolicy::class), $app->make(WireSealer::class),
+            $app->make(OperationCommands::class), $app->make(ReservationService::class), $app->make(ClaimSend::class),
+            ($parameters['transport'] ?? null) instanceof PhysicalTransport ? $parameters['transport'] : $app->make(PhysicalTransport::class),
+            $app->make(OutcomePolicyRegistry::class), $app->make(CompletionCoordinator::class),
+            telemetry: $app->make(OperationsTelemetry::class), observers: $app->make(AttemptObservers::class),
+        ));
+        // Frozen definitions содержат scoped guards/resolvers; worker не наследует чужой scope.
+        $this->app->scoped(DefinitionRegistry::class, function (): DefinitionRegistry {
+            $registry = new DefinitionRegistry($this->app->make(SettingRegistry::class));
+            $configuration = $this->app->make(ExtensionConfiguration::class);
+            $config = config('proxyma.extensions', []);
+            if (! is_array($config)) {
+                throw new \LogicException('Proxyma extensions configuration must be an array.');
+            }
+            $configuration->register($registry, $config);
+            $registry->freeze();
+            $configuration->validate($registry, $config);
+
+            return $registry;
         });
     }
 }

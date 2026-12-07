@@ -413,7 +413,7 @@ test('DocumentStorageReconciler восстанавливает и очищает
     $opHandle = app(ProcessTransaction::class)->run(fn () => app(OutboundOperationRepository::class)->open(
         LedgerFixtures::uuid(),
         LedgerFixtures::uuid(),
-        OutboundOperationKind::LegacyBridge,
+        OutboundOperationKind::Standalone,
         null,
         'audit.operation.storage',
         LedgerFixtures::hash('op-policy'),

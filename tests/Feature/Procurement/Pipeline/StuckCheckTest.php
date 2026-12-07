@@ -28,7 +28,6 @@ use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -72,7 +71,6 @@ beforeEach(function () {
         providerKey: new ProviderKey('telegram'),
         targets: [new SourceTargetDefinition('provider:telegram:notification', 'notification', $origin, [$profile])],
     ));
-    HistoricalNetworkFixtures::synchronize();
     ProxymaCallerFixtures::install($this->telegramWire);
     config(['services.telegram.api_url' => $origin->value()]);
     app()->instance(TelegramOutbound::class, new TelegramOutbound($this->telegramWire->policy()));

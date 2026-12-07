@@ -11,7 +11,7 @@ use App\Services\Llm\Providers\CatalogOnlyProvider;
 use Illuminate\Contracts\Container\Container;
 
 /**
- * Catalog origins and legacy route metadata. Execution belongs to the durable provider owner.
+ * Catalog origins and route metadata. Execution belongs to the durable provider owner.
  */
 final readonly class LlmProviderFactory
 {

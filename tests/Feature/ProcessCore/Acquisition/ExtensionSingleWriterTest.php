@@ -20,7 +20,6 @@ use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Services\Platforms\Eis\EisExtensionPersister;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -33,8 +32,7 @@ use Tests\Support\Procurement\SnapshotFactory;
 
 test('complete empty extension clears prior common fields while listing metadata stays', function (): void {
     $registry = Registry::factory()->eis()->create();
-    $procurement = app(SnapshotFinalizer::class)
-        ->ingest(SnapshotFactory::make($registry, ['etpNumber' => 'ETP-42']));
+    $procurement = DetailFixtures::ingest(SnapshotFactory::make($registry, ['etpNumber' => 'ETP-42']));
     DB::transaction(function () use ($procurement): void {
         $writer = app(EisExtensionPersister::class);
         $writer->persist($procurement->id, new EisDetailExtension(etpName: 'Old', hasCommonInfo: true));
@@ -52,7 +50,7 @@ test('actual listing ingestor propagates extension failure and rolls back the wh
     foreach (['00041', '00042'] as $value) {
         // Listings preserve the current extension; the second row's actual writer must fail
         // after the first canonical update, proving rollback of the entire publication.
-        $p = app(SnapshotFinalizer::class)->ingest(SnapshotFactory::make($registry,
+        $p = DetailFixtures::ingest(SnapshotFactory::make($registry,
             ['registryNumber' => $value, 'etpNumber' => 'ETP-'.$value]));
         $summaries[] = new ProcurementSummary(
             ListingFixtures::summary($value)->identity, 'Updated '.$value, $p->source_stage,

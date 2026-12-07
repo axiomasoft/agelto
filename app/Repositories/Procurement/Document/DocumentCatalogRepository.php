@@ -20,6 +20,7 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Repositories\Procurement\ProcurementStoreRepository;
+use App\Services\Procurement\Document\DocumentExtensionDetector;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -37,12 +38,13 @@ final readonly class DocumentCatalogRepository
             throw new \InvalidArgumentException('Document reference belongs to another procurement.');
         }
         $access = json_encode(['url' => $reference->url->reveal(), 'expires_at' => $reference->expiresAt?->format(DATE_ATOM)], JSON_THROW_ON_ERROR);
+        $extension = DocumentExtensionDetector::fromName($reference->title, $reference->url->reveal());
         // source_url remains NULL: the legacy downloader must never claim a Process reference.
-        DB::insert('INSERT INTO prc_documents(uuid,procurement_id,platform_id,external_id,title,status,source_document_key,
+        DB::insert('INSERT INTO prc_documents(uuid,procurement_id,platform_id,external_id,title,extension,status,source_document_key,
             source_key_version,access_descriptor,access_schema_version,access_descriptor_version,reference_observed_at,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?::jsonb,1,1,clock_timestamp(),clock_timestamp(),clock_timestamp())
+            VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,1,1,clock_timestamp(),clock_timestamp(),clock_timestamp())
             ON CONFLICT(platform_id,source_document_key) WHERE source_document_key IS NOT NULL DO NOTHING',
-            [(string) Str::uuid(), $procurement->id, $procurement->platform_id, $reference->externalId, $reference->title,
+            [(string) Str::uuid(), $procurement->id, $procurement->platform_id, $reference->externalId, $reference->title, $extension,
                 DocumentStatus::Discovered->value, $reference->sourceKey->value, $reference->sourceKey->version, $access]);
         $row = LedgerRow::one('SELECT id,source_key_version,head_generation FROM prc_documents WHERE platform_id=? AND source_document_key=?',
             [$procurement->platform_id, $reference->sourceKey->value]) ?? throw new \LogicException('Missing document reference.');
@@ -50,8 +52,8 @@ final readonly class DocumentCatalogRepository
             throw new \InvalidArgumentException('Document key codec version conflict.');
         }
         $id = $row->int('id');
-        DB::update('UPDATE prc_documents SET title=?,access_descriptor_version=access_descriptor_version + CASE WHEN access_descriptor IS DISTINCT FROM ?::jsonb THEN 1 ELSE 0 END,
-            access_descriptor=?::jsonb,reference_observed_at=clock_timestamp(),removed_at=NULL,updated_at=clock_timestamp() WHERE id=?', [$reference->title, $access, $access, $id]);
+        DB::update('UPDATE prc_documents SET title=?,extension=COALESCE(extension,?),access_descriptor_version=access_descriptor_version + CASE WHEN access_descriptor IS DISTINCT FROM ?::jsonb THEN 1 ELSE 0 END,
+            access_descriptor=?::jsonb,reference_observed_at=clock_timestamp(),removed_at=NULL,updated_at=clock_timestamp() WHERE id=?', [$reference->title, $extension, $access, $access, $id]);
         DB::insert('INSERT INTO prc_procurement_documents(procurement_id,document_id,observed_at) VALUES (?,?,clock_timestamp())
             ON CONFLICT(procurement_id,document_id) DO UPDATE SET observed_at=clock_timestamp(),removed_at=NULL', [$procurement->id, $id]);
         $key = ContentHash::of('document-acquisition:'.$id.':1');

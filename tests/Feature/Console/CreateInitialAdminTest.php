@@ -8,7 +8,6 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 
 test('создаёт initial SuperAdmin только из файла пароля', function () {
-    Artisan::call(command: 'guard:sync-roles');
     config(['cms.admin_email' => ' Admin@Example.Test ']);
     $passwordFile = tempnam(sys_get_temp_dir(), 'agelto-admin-password-');
     file_put_contents($passwordFile, 'new-secret-password');

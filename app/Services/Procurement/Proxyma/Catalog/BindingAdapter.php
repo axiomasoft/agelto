@@ -8,22 +8,16 @@ use App\Dto\Procurement\Acquisition\Control\AcquisitionConfiguration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Crawler\Crawler;
-use App\Models\Procurement\Proxyma\BindingLink;
-use App\Models\Procurement\Proxyma\NetworkAuthority;
-use App\Models\Procurement\Proxyma\ProfileLink;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Proxy\ProxyBindingResolver;
-use App\Services\Procurement\Proxyma\Migration\HistoricalCatalog;
 use Illuminate\Support\Facades\DB;
-use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Contracts\Bindings\SubjectResolver;
+use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Catalog\RouteProfile;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\SubjectChain;
 use Proxyma\Domain\Policy\SubjectRef;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\ConnectionScope;
-use Proxyma\Infrastructure\Database\PackageSchema;
 
 final readonly class BindingAdapter implements SubjectResolver
 {
@@ -43,14 +37,6 @@ final readonly class BindingAdapter implements SubjectResolver
     public function snapshotProfile(AcquisitionConfiguration $snapshot, StageCode $stage): array
     {
         return $this->mapping($snapshot->routeProfileIdForStage($stage), $snapshot->routePolicyVersionForStage($stage));
-    }
-
-    public function binding(int $crawlerId, string $slot): Uuid
-    {
-        $id = $this->scope->connection->table((new BindingLink)->getTable())->where('tenant_key', TenantKey::SYSTEM)
-            ->where('crawler_id', $crawlerId)->where('slot', $slot)->value('binding_id');
-
-        return is_string($id) ? new Uuid($id) : throw new \DomainException('Missing crawler binding mapping.');
     }
 
     public function resolve(SubjectRef $leaf): ?SubjectChain
@@ -101,13 +87,7 @@ final readonly class BindingAdapter implements SubjectResolver
         if ($source === null) {
             throw new \DomainException('Missing route profile mapping.');
         }
-        $id = $this->scope->connection->table((new ProfileLink)->getTable().' as l')
-            ->join(PackageSchema::tables()['route_profiles'].' as p', 'p.id', '=', 'l.profile_id')
-            ->where('l.tenant_key', TenantKey::SYSTEM)->where('p.tenant_key', TenantKey::SYSTEM)->whereNull('p.retired_at')
-            ->where('l.source_profile_id', $source->value)->orderByDesc('l.source_version')->value('l.profile_id');
-        if ($id === null && $this->packageActive()) {
-            $id = app(ProfileResolver::class)->snapshot($source)?->string('profile_id');
-        }
+        $id = app(ProfileResolver::class)->snapshot($source)?->string('profile_id');
         $profile = is_string($id) ? $this->catalog->findProfile(TenantKey::system(), new Uuid($id)) : null;
         if ($profile === null) {
             throw new \DomainException('Missing or retired active route profile mapping.');
@@ -120,29 +100,10 @@ final readonly class BindingAdapter implements SubjectResolver
     private function mapping(ProcessUuid $source, int $version): array
     {
         $this->scope->assertSame(DB::connection());
-        $row = LedgerRow::one('SELECT profile_id, profile_version FROM '.(new ProfileLink)->getTable()
-            .' WHERE tenant_key=? AND source_profile_id=? AND source_version=?', [TenantKey::SYSTEM, $source->value, $version]);
-        if ($row !== null) {
-            return ['profile_id' => $row->string('profile_id'), 'profile_version' => $row->int('profile_version')];
-        }
-        if (! $this->packageActive()) {
-            $profile = HistoricalCatalog::profile($source, '');
-            if ($profile === null || $profile->int('policy_version') !== $version) {
-                throw new \DomainException('Historical snapshot profile revision mismatch.');
-            }
-
-            return ['profile_id' => $source->value, 'profile_version' => $version];
-        }
         $native = app(ProfileResolver::class)->snapshot($source);
-        if ($native !== null && $native->string('profile_id') === $source->value
-            && $native->int('policy_version') >= $version && HistoricalCatalog::profile($source, '') === null) {
+        if ($native !== null && $native->string('profile_id') === $source->value && $native->int('policy_version') >= $version) {
             return ['profile_id' => $source->value, 'profile_version' => $native->int('policy_version')];
         }
         throw new \DomainException('Missing immutable acquisition profile mapping.');
-    }
-
-    private function packageActive(): bool
-    {
-        return DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->value('authority') === 'proxyma';
     }
 }

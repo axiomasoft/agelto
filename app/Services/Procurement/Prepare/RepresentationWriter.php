@@ -214,9 +214,8 @@ final readonly class RepresentationWriter
         $stem = $extension === '' ? $path : substr($path, 0, -strlen($extension) - 1);
         $suffix = $extension === '' ? '' : '\\.'.preg_quote($extension, '~');
         $hashedPath = preg_quote($stem, '~').'\\.[a-f0-9]{64}'.$suffix;
-        $legacyPath = preg_quote($path, '~');
 
-        return preg_match("~^(?:{$hashedPath}|{$legacyPath})\\.staging\\.([0-9a-fA-F-]{36})$~D", $candidate, $matches) === 1
+        return preg_match("~^{$hashedPath}\\.staging\\.([0-9a-fA-F-]{36})$~D", $candidate, $matches) === 1
             && Str::isUuid($matches[1]);
     }
 }

@@ -48,16 +48,20 @@ class AnalysesTable
                     ->placeholder('-')
                     ->searchable(),
                 TextColumn::make('step')->label('Этап анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
+                    ->color('info')
                     ->badge(),
                 TextColumn::make('status')->label('Статус анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStatus::class))
+                    ->color(AdminPresentation::colorFormatter(AnalysisStatus::class))
                     ->badge(),
                 TextColumn::make('document_type')
                     ->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
+                    ->color(AdminPresentation::colorFormatter(AiDocumentType::class))
                     ->badge()
                     ->placeholder('-'),
                 TextColumn::make('screening_cardinality')
                     ->label('Количество смет')->formatStateUsing(AdminPresentation::formatter(EstimateCardinality::class))
                     ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->estimateCardinality->value)
+                    ->color('gray')
                     ->badge()
                     ->placeholder('—'),
                 TextColumn::make('screening_confidence')
@@ -68,6 +72,7 @@ class AnalysesTable
                 TextColumn::make('screening_disposition')
                     ->label('Что дальше')->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
                     ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->disposition->value)
+                    ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))
                     ->badge()
                     ->placeholder('—'),
                 TextColumn::make('screening_reason')
@@ -93,6 +98,7 @@ class AnalysesTable
                     ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('review_status')->label('Ручная проверка')->formatStateUsing(AdminPresentation::formatter(ReviewStatus::class))
+                    ->color(AdminPresentation::colorFormatter(ReviewStatus::class))
                     ->badge()
                     ->visibleFrom('md'),
                 TextColumn::make('screening_lifecycle')

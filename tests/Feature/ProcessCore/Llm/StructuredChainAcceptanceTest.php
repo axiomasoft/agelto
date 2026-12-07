@@ -130,7 +130,7 @@ test('actual wire late put после committed blocked scan возобновл�
     $operation = app(AnalysisCallCoordinator::class)->authorize($f->lease, $window->run->id, $plan, $f->period, $wire);
     $gate = ProviderSendFixtures::gateFor($f->lease, $window->run->id,
         new ProcessUuid(DB::table('prc_source_targets')->where('provider_key', 'fixture-provider')->soleValue('id')),
-        new ProcessUuid(DB::table('prc_network_routes')->where('kind', 'direct')->soleValue('id')), $connection->profile, $this->server);
+        new ProcessUuid(DB::table('pxm_routes')->where('kind', 'direct')->soleValue('id')), $connection->profile, $this->server);
     $claim = $gate->claimSend($operation, $wire);
     expect($claim->transport)->not->toBeNull();
     $response = $claim->transport->sendOnce($wire);

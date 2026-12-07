@@ -16,7 +16,7 @@ use App\Enums\Procurement\Network\TrafficClass;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Models\Procurement\Platform\Platform;
 use App\Services\Procurement\Health\PlatformCertificateCheck;
-use App\Services\Procurement\Network\LegacyOutboundClient;
+use App\Services\Procurement\Network\StandaloneOutboundClient;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
@@ -31,7 +31,7 @@ use Symfony\Component\DomCrawler\Crawler;
 final class PlatformReadinessCommand extends Command
 {
     public function handle(PlatformRegistry $registry, PlatformCertificateCheck $certificates,
-        LegacyOutboundClient $outbound, ProfileResolver $profiles): int
+        StandaloneOutboundClient $outbound, ProfileResolver $profiles): int
     {
         try {
             $code = new PlatformCode((string) $this->argument('platform'));

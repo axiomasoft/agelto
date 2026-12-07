@@ -21,14 +21,9 @@ use Proxyma\Filament\Actions\ConfigureProxymaAction;
 
 final readonly class SettingsSections
 {
-    public function __construct(private UiAuthority $authority) {}
-
     /** @return list<Component> */
     public function forRecord(?Model $record): array
     {
-        if (! $this->authority->active('proxyma')) {
-            return [TextEntry::make('legacy_authority')->hiddenLabel()->state('До переключения маршруты редактируются в действующем legacy каталоге.')];
-        }
         if (! $record?->exists || (! $record instanceof Crawler && ! $record instanceof Platform)) {
             return [TextEntry::make('save_first')->hiddenLabel()->state('Сначала сохраните запись владельца.')];
         }

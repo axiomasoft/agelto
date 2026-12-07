@@ -39,7 +39,6 @@ final readonly class EstimateStitcher
             rows: $dedupedRows,
             sectionPaths: $sectionPaths,
             droppedDuplicateRowIndexes: $droppedDuplicateRowIndexes,
-            droppedDuplicateComposites: [],
             sectionTitleMismatches: $sectionTitleMismatches,
             mergedIncompleteItems: $mergedIncompleteItems,
             unmatchedIncompleteItems: $unmatchedIncompleteItems,

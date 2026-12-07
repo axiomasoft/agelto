@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Procurement\Process\Incidents\Tables;
 use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Process\Incident;
 use App\Models\User;
@@ -34,11 +35,17 @@ final class IncidentsTable
                     'acknowledged' => 'warning',
                     default => 'success',
                 }),
-            TextColumn::make('scope_key')->label('Где произошёл')->searchable(),
+            TextColumn::make('scope_key')->label('Где произошёл')
+                ->formatStateUsing(fn (string $state): string => AdminPresentation::scopeKeyLabel($state))
+                ->tooltip(fn (?string $state): ?string => $state)
+                ->searchable(),
             TextColumn::make('occurrences')->label('Повторов')->sortable(),
             TextColumn::make('last_seen_at')->label('Последнее появление')->dateTime()->sortable(),
             TextColumn::make('first_seen_at')->label('Первое появление')->dateTime()->toggleable(isToggledHiddenByDefault: true),
-            TextColumn::make('acknowledged_by')->label('Код ответственного')->placeholder('—')->toggleable(),
+            TextColumn::make('acknowledged_by')->label('Принял')
+                ->formatStateUsing(fn (mixed $state): ?string => AdminPresentation::userName(is_numeric($state) ? (int) $state : null))
+                ->placeholder('—')
+                ->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('resolved_at')->label('Устранён')->dateTime()->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
         ])
             ->filters([

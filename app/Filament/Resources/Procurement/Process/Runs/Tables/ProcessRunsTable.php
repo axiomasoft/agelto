@@ -43,10 +43,8 @@ final class ProcessRunsTable
                 TextColumn::make('requested_at')->label('Запущен')->dateTime()->sortable(),
                 TextColumn::make('kind')->label('Способ запуска')->badge()->formatStateUsing(AdminPresentation::formatter(RunKind::class)),
                 TextColumn::make('status_text')->label('Статус запуска')->badge()
-                    ->state(static fn (ProcessRun $record): string => self::status($record))
-                    ->color(static fn (ProcessRun $record): string => match (self::runState($record)) {
-                        ProcessRunState::Completed => 'success', ProcessRunState::CompletedWithIssues, ProcessRunState::Waiting => 'warning', default => 'gray'
-                    }),
+                    ->state(static fn (ProcessRun $record): string => AdminPresentation::label(ProcessRunState::class, self::runState($record)))
+                    ->color(static fn (ProcessRun $record): string => AdminPresentation::color(ProcessRunState::class, self::runState($record))),
                 TextColumn::make('discovery_outcome')->label('Сбор закупок')
                     ->formatStateUsing(fn (mixed $state): string => is_string($state) ? (self::DISCOVERY[$state] ?? $state) : '—')
                     ->description(static fn (ProcessRun $record): ?string => match ($record->discovery_reason_code) {
@@ -63,7 +61,10 @@ final class ProcessRunsTable
                         return sprintf('в работе %d, ждут %d', $counts->active(), $counts->waiting());
                     }),
                 TextColumn::make('cancel_requested_at')->label('Отмена запрошена')->dateTime()->placeholder('—')->toggleable(),
-                TextColumn::make('requested_by')->label('Код пользователя')->placeholder('—')->toggleable(),
+                TextColumn::make('requested_by')->label('Инициатор')
+                    ->formatStateUsing(fn (mixed $state): ?string => AdminPresentation::userName(is_numeric($state) ? (int) $state : null))
+                    ->placeholder('Система')
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('transition_seq')->label('Версия записи')->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
@@ -139,18 +140,6 @@ final class ProcessRunsTable
             activated: $record->started_at !== null || self::count(record: $record, attribute: 'linked_total') > 0,
             required: self::requiredCounts($record),
         ));
-    }
-
-    private static function status(ProcessRun $record): string
-    {
-        return match (self::runState($record)) {
-            ProcessRunState::Requested => 'Запрошен',
-            ProcessRunState::Running => 'Выполняется',
-            ProcessRunState::Waiting => 'Ждёт',
-            ProcessRunState::Completed => 'Завершён',
-            ProcessRunState::CompletedWithIssues => 'Завершён с проблемами',
-            ProcessRunState::Cancelled => 'Отменён оператором',
-        };
     }
 
     private static function report(OperatorCommandResult $result, string $success): void

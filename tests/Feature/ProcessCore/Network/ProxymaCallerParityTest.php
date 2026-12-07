@@ -27,7 +27,6 @@ use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\Platforms\Eis\EisCsvFixture;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\AcquisitionWireFixture;
 use Tests\Support\ProcessCore\Http\CallerFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
@@ -60,7 +59,6 @@ test('package CSV caller сохраняет win1251 partial и не публик
             ->and($result->requestsUsed)->toBe(1)
             ->and(DB::table('prc_procurements')->count())->toBe(0)
             ->and($wire->receipts())->toHaveCount(1)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0)
             ->and(DB::table(PackageSchema::tables()['attempts'])->where('status', 'completed')->count())->toBe(1);
     } finally {
         $wire->stop();
@@ -76,7 +74,6 @@ test('package ОКПД2 caller сохраняет конечный обход и
         $result = app(Okpd2NodeSynchronizer::class)->run(dryRun: true, maxRequests: 1);
         expect($result['requests'])->toBe(1)->and($result['nodes_seen'])->toBe(0)->and($result['written'])->toBeFalse()
             ->and($wire->receipts())->toHaveCount(1)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0)
             ->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(1);
     } finally {
         $wire->stop();
@@ -98,7 +95,6 @@ test('package caller сохраняет terminal HTTP evidence и общий sen
             ->and($result->finalResponse?->status)->toBe(503)
             ->and($result->finalResponse?->body->utf8)->toBe('temporarily unavailable')
             ->and($wire->receipts())->toHaveCount(3)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0)
             ->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(3);
         expect(CallerSendFacts::completed($result->lastRequestId->value, 'outbound_operation',
             $context->lease()->id->value, $context->lease()->generation + 1))->toBeFalse();
@@ -222,16 +218,16 @@ test('смена generation между подготовкой и claim запр�
         $changed = false;
         DB::table('prc_outbound_operations')->where('id', $context->lease()->id->value)
             ->update(['platform_id' => DB::table('prc_source_targets')->where('id', $f->target->value)->value('platform_id')]);
-        DB::listen(function ($query) use (&$changed): void {
+        DB::listen(function ($query) use (&$changed, $context): void {
             if (! $changed && str_contains($query->sql, 'pxm_demands') && str_starts_with(strtolower($query->sql), 'insert')) {
                 $changed = true;
-                DB::table('prc_network_authorities')->where('id', 'network')->increment('generation');
+                DB::table('prc_outbound_operations')->where('id', $context->lease()->id->value)->increment('generation');
             }
         });
         $result = app(CallerOutbound::class)->execute($f->plan(), $context, $f->gate(), $wire->policy(), new TransferBudget(262144, 262144));
         expect($result)->toBeInstanceOf(TransportBlocked::class)
             ->and($changed)->toBeTrue()
-            ->and($wire->receipts())->toBeEmpty()->and(DB::table('prc_request_attempts')->count())->toBe(0);
+            ->and($wire->receipts())->toBeEmpty();
     } finally {
         $wire->stop();
     }
@@ -264,7 +260,6 @@ test('notification POST имеет отдельного owner и не повто
             new ProviderKey('telegram'), [new SourceTargetDefinition(
                 'provider:telegram:notification', 'notification', $wire->url('/notify')->origin, [$profile],
             )]));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaCallerFixtures::install($wire);
         $wire->respond('/notify', 'retry later', status: 503, method: 'POST');
         $wire->respond('/notify', '{"ok":true}', method: 'POST');
@@ -274,8 +269,7 @@ test('notification POST имеет отдельного owner и не повто
             ->and($wire->receipts())->toHaveCount(1)
             ->and($outbound->send($wire->url('/notify'), $payload))->toBeTrue()
             ->and($wire->receipts())->toHaveCount(2)
-            ->and(DB::table('prc_outbound_operations')->where('caller_code', 'notification.telegram')->where('state', 'closed')->count())->toBe(2)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+            ->and(DB::table('prc_outbound_operations')->where('caller_code', 'notification.telegram')->where('state', 'closed')->count())->toBe(2);
     } finally {
         $wire->stop();
     }
@@ -301,7 +295,7 @@ test('package redirect cycle конечен и каждый hop имеет со�
     }
 });
 
-test('объявленный package probe восстанавливает due target без записи legacy health', function (): void {
+test('объявленный package probe восстанавливает due target', function (): void {
     $wire = new WireFixture;
     try {
         $f = new PermitFixtures($wire);
@@ -311,16 +305,13 @@ test('объявленный package probe восстанавливает due ta
         app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->code, [
             new SourceTargetDefinition('card', 'detail', $f->url->origin, [$f->profile, $profile], probeUrl: $f->url->reveal()),
         ]));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaCallerFixtures::install($wire);
         DB::table(PackageSchema::tables()['target_health'])->where('target_id', $f->target->value)
             ->update(['state' => 'open', 'open_until' => DB::raw("clock_timestamp() - interval '1 second'"), 'availability' => 'unavailable']);
-        $before = DB::table('prc_target_health')->orderBy('id')->get()->all();
         $wire->respond('/ok', 'healthy');
         expect(app(SourceCatalogRepository::class)->probeCandidates(null))->not->toBeEmpty();
         expect(app(NetworkProbeReconcileCategory::class)->reconcile())->toBe(1)
             ->and($wire->receipts())->toHaveCount(1)
-            ->and(DB::table('prc_target_health')->orderBy('id')->get()->all())->toEqual($before)
             ->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(1);
     } finally {
         $wire->stop();

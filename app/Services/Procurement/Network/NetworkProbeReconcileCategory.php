@@ -20,7 +20,7 @@ final class NetworkProbeReconcileCategory implements ReconcileCategory
     private ?string $cursor = null;
 
     public function __construct(private readonly SourceCatalogRepository $catalog,
-        private readonly LegacyOutboundClient $outbound, private readonly ProfileResolver $routes,
+        private readonly StandaloneOutboundClient $outbound, private readonly ProfileResolver $routes,
         private readonly ControlRepository $controls) {}
 
     public function name(): string
@@ -48,7 +48,7 @@ final class NetworkProbeReconcileCategory implements ReconcileCategory
                 url: new SafeUrl($target->string('probe_url')), trafficClass: TrafficClass::Diagnostic,
                 routePolicy: $this->routes->profile(provider: $provider !== null),
                 controls: $provider === null ? ['system', 'monitoring'] : ['system', 'monitoring', 'provider:'.$provider->value],
-                deadlineSeconds: 15, sendLimit: 1, probeOnly: true);
+                deadlineSeconds: 45, sendLimit: 1, probeOnly: true);
 
             return $outcome instanceof TransportSucceeded ? 1 : 0;
         }

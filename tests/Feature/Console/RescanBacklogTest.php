@@ -32,7 +32,7 @@ test('Process recovery replaces backlog command with idempotent durable continua
         ->and(DB::table('prc_process_runs')->where('trigger_key', 'like', 'reconcile:%')->count())->toBe(1)
         ->and(DB::table('prc_process_work')->where('state', 'ready')->count())->toBe(2)
         ->and(array_key_exists('crawler:rescan-backlog', Artisan::all()))->toBeFalse()
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('Process recovery without coverage debt allocates nothing', function (): void {

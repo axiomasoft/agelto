@@ -44,7 +44,6 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     $this->server->stop();
-    ProxymaFixtures::resetAuthority();
 });
 
 test('два PHP процесса получают одну capability и отправляют ровно один физический запрос', function (): void {
@@ -91,8 +90,6 @@ test('Proxyma отправляет подготовленный Gemini wire, с�
         ->and(DB::table('pxm_attempts')->count())->toBe(1)
         ->and(DB::table('pxm_permits')->sole()->state)->toBe('completed')
         ->and(DB::table('pxm_budgets')->sum('inflight'))->toBe(0)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0)
-        ->and(DB::table('prc_network_cutover_journals')->sole()->first_authorized_at)->not->toBeNull()
         ->and($f->gate()->claimSend($f->operation, $f->wire)->denial)->toBe(ProviderSendDenial::AlreadyClaimed);
 });
 
@@ -202,7 +199,6 @@ test('Proxyma network denial после financial mutation откатывает 
         ->and(DB::table('llm_provider_calls')->whereNotNull('send_claimed_at')->count())->toBe(0)
         ->and(DB::table('pxm_attempts')->count())->toBe(0)
         ->and(DB::table('pxm_permits')->whereNotNull('authorized_at')->count())->toBe(0)
-        ->and(DB::table('prc_network_cutover_journals')->sole()->first_authorized_at)->toBeNull()
         ->and(DB::table('pxm_budgets')->max('revision'))->toBe(1)
         ->and($this->server->receipts())->toBe([]);
 });
@@ -289,7 +285,7 @@ test('Proxyma ожидание slot повторно проверяет кажд
     'provider pause' => '\\Tests\\Support\\ProcessCore\\ExecutionFixtures::setMode("provider:fixture-provider",\\App\Enums\Procurement\Process\Governance\ControlMode::Paused);',
     'handler hold' => '\\Tests\\Support\\ProcessCore\\ExecutionFixtures::holdHandler(\\App\Enums\Procurement\Process\Core\StageCode::Screening);',
     'account hold' => 'app(\\App\\Repositories\\Llm\\Request\\FinancialReservationRepository::class)->configureAccount("fixture-account","USD",1,"0","fixture","hold while waiting");',
-    'target retirement' => '$row=\\Illuminate\\Support\\Facades\\DB::table("pxm_targets")->where("id",$target->value)->sole(); app(\\Proxyma\\Contracts\\CatalogCommands::class)->retireTarget(new \\Proxyma\\Domain\\Catalog\\RetireCatalogEntityCommand(new \\Proxyma\\Domain\\Execution\\Uuid($target->value),\\Proxyma\\Domain\\Policy\\TenantKey::system(),new \\Proxyma\\Domain\\Catalog\\CatalogMutationActor(new \\Proxyma\\Domain\\Catalog\\ActorRef("worker","fixture-provider"),"retire while waiting",(int)$row->revision,"wait-retire-".$target->value)));',
+    'target retirement' => '$row=\\Illuminate\\Support\\Facades\\DB::table("pxm_targets")->where("id",$target->value)->sole(); app(\\Proxyma\\Contracts\\Catalog\\CatalogCommands::class)->retireTarget(new \\Proxyma\\Domain\\Catalog\\RetireCatalogEntityCommand(new \\Proxyma\\Domain\\Execution\\Uuid($target->value),\\Proxyma\\Domain\\Policy\\TenantKey::system(),new \\Proxyma\\Domain\\Catalog\\CatalogMutationActor(new \\Proxyma\\Domain\\Catalog\\ActorRef("worker","fixture-provider"),"retire while waiting",(int)$row->revision,"wait-retire-".$target->value)));',
     'owner cancellation' => '\\Tests\\Support\\ProcessCore\\FinalizeFixtures::revoke($lease->workId,true);',
     'analysis head drift' => '\\Illuminate\\Support\\Facades\\DB::statement("UPDATE prc_document_versions SET analysis_generation=analysis_generation+1,current_analysis_run_id=NULL WHERE current_analysis_run_id=?",[$run->value]);',
 ]);
@@ -395,7 +391,6 @@ test('Proxyma чужие provider или owner не получают сетев�
             $operation->reservationId);
     }
     new ProxymaProviderFixtures($f, beforeActivate: $beforeActivate);
-    expect(DB::table('prc_network_authorities')->sole()->authority)->toBe('proxyma');
     if ($change === 'provider') {
         expect(DB::table('prc_source_targets')->where('id', $f->target->value)->sole()->provider_key)->toBe('foreign');
     }
@@ -452,8 +447,7 @@ test('Proxyma SIGKILL после joint commit сохраняет финансо�
     $p = new ProxymaProviderFixtures($f);
     expect(fn () => ConcurrentTransactions::execute($p->worker('$c=$gate->claimSend($operation,$wire); if($c->transport===null){throw new \\RuntimeException("no claim");} posix_kill(getmypid(),SIGKILL); return [];')))->toThrow(RuntimeException::class);
     expect(DB::table('pxm_attempts')->count())->toBe(1)
-        ->and(DB::table('llm_provider_calls')->whereNotNull('send_claimed_at')->count())->toBe(1)
-        ->and(DB::table('prc_network_cutover_journals')->sole()->first_authorized_at)->not->toBeNull();
+        ->and(DB::table('llm_provider_calls')->whereNotNull('send_claimed_at')->count())->toBe(1);
     FinalizeFixtures::expire($f->work, 600);
     expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(1)
         ->and(app(RequestRepository::class)->get($f->operation->physicalCallId)->requestState)->toBe('unknown')

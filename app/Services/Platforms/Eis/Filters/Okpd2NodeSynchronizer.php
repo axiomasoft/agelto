@@ -12,7 +12,7 @@ use App\Models\Procurement\Platform\Okpd2Node;
 use App\Models\Procurement\Platform\Platform;
 use App\Repositories\Procurement\Platform\Okpd2NodeReadRepository;
 use App\Repositories\Procurement\Platform\Okpd2NodeStoreRepository;
-use App\Services\Procurement\Network\Contracts\LegacyOutbound;
+use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use Illuminate\Http\Client\Response;
@@ -43,7 +43,7 @@ final readonly class Okpd2NodeSynchronizer
         private Okpd2NodeReadRepository $nodes,
         private Okpd2NodeStoreRepository $store,
         private ProfileResolver $proxyResolver,
-        private LegacyOutbound $outbound,
+        private StandaloneOutbound $outbound,
         private EisPolicy $policy,
     ) {}
 
@@ -321,7 +321,7 @@ final readonly class Okpd2NodeSynchronizer
             throw new \LogicException('Platform code is unavailable.');
         }
 
-        return $this->outbound->request(callerCode: 'legacy.reference_sync', platformId: $platform->id, providerKey: null,
+        return $this->outbound->request(callerCode: 'reference.sync', platformId: $platform->id, providerKey: null,
             capability: 'reference_sync', url: new SafeUrl($url),
             trafficClass: TrafficClass::ReferenceSync, routePolicy: $lease,
             controls: ['system', 'acquisition', 'acquisition:platform:'.$platformCode], deadlineSeconds: 90,

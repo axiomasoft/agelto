@@ -46,6 +46,7 @@ return new class extends Migration
             $table->timestampTz('reference_observed_at', precision: 6)->nullable();
 
             $table->text('title');
+            $table->string('extension', 16)->nullable()->index();
             $table->text('kind')->nullable()->comment('извещение/протокол/контракт/… — свободный текст источника');
             $table->text('source_url')->nullable();
             $table->text('status');

@@ -105,11 +105,6 @@ final class DownloadFixtures
         app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($this->network->code, [
             new SourceTargetDefinition('card', 'download', $this->network->url->origin, [$this->plan($this->path)->request->profile], new OriginBudgetPolicy(600, 1, 2)),
         ]));
-        HistoricalNetworkFixtures::synchronize();
-        foreach (['prc_route_health', 'prc_route_target_health', 'prc_target_health'] as $table) {
-            DB::table($table)->update(['state' => 'closed']);
-        }
-        DB::table('prc_network_budgets')->update(['emission_interval_us' => 100000]);
         ProxymaCallerFixtures::install($this->wire);
     }
 

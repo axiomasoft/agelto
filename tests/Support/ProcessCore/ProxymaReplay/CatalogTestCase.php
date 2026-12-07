@@ -12,7 +12,6 @@ use Illuminate\Support\Facades\DB;
 use PDO;
 use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Contracts\Catalog\CatalogCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Admission\OwnerAuthority;
 use Proxyma\Contracts\Security\TlsTrustPolicy;
 use Proxyma\Domain\Catalog\ActorRef;
@@ -29,7 +28,6 @@ use Proxyma\Infrastructure\Admission\DatabaseOwnerAuthority;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Http\TlsTrust;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Proxyma\Laravel\ProxymaServiceProvider;
 use Proxyma\Tests\Support\TenantFixtures;
 use RuntimeException;
@@ -75,9 +73,14 @@ trait NativePackageReplay
             'proxyma.wire.digest_key' => 'isolated-consumer-replay-key-at-least-32-bytes']);
         DB::setDefaultConnection('proxyma_replay');
         $this->db = DB::connection('proxyma_replay');
+        $this->app->bind(\Proxyma\Configuration\ProxymaOptions::class, static function ($app): \Proxyma\Configuration\ProxymaOptions {
+            $raw = $app['config']->get('proxyma', []);
+
+            return \Proxyma\Configuration\ProxymaOptions::fromArray(is_array($raw) ? $raw : [], 'proxyma');
+        });
+        $this->app->forgetInstance(ConnectionScope::class);
         $this->app->forgetScopedInstances();
         $this->app->register(ProxymaServiceProvider::class, true);
-        $this->app->instance(CatalogMutationFence::class, new StandaloneCatalogMutationFence);
         $this->app->bind(OwnerAuthority::class, DatabaseOwnerAuthority::class);
         $this->app->bind(TlsTrustPolicy::class, fn () => new TlsTrust($this->app->make(ConnectionScope::class),
             config('proxyma.tls.origin_bundles', []), config('proxyma.tls.proxy_bundles', [])));
@@ -101,7 +104,7 @@ trait NativePackageReplay
             }
         }
         foreach ([
-            'PROXYMA_REPLAY_DSN' => 'pgsql:host='.$configuration['host'].';port='.$configuration['port'].';dbname=agelto_test',
+            'PROXYMA_REPLAY_DSN' => 'pgsql:host='.$configuration['host'].';port='.$configuration['port'].';dbname='.$configuration['database'],
             'PROXYMA_REPLAY_USER' => $configuration['username'],
             'PROXYMA_REPLAY_PASSWORD' => $configuration['password'],
         ] as $key => $value) {

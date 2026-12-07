@@ -16,8 +16,6 @@ pest()->group('acquisition-operations');
 
 // CLI process:control использует тот же шлюз, что и UI: RBAC от имени --user, версия обязательна.
 
-beforeEach(fn () => artisan('guard:sync-roles'));
-
 test('process:control pause/resume: код 0 для settled, 1 для конфликта версии, 2 для аргументов и RBAC', function (): void {
     FinalizeFixtures::authority([StageCode::Listing]);
     ExecutionFixtures::ensureWorkScopes(StageCode::Listing, 'manual');

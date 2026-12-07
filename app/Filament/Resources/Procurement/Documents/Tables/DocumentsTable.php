@@ -25,15 +25,23 @@ final class DocumentsTable
             ->columns([
                 TextColumn::make('title')->label('Название документа')->searchable()->wrap()->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
+                TextColumn::make('extension')->label('Формат')->badge()
+                    ->formatStateUsing(fn (string $state): string => strtoupper($state))
+                    ->color('gray')
+                    ->placeholder('—')
+                    ->sortable(),
                 DocumentResource::downloadColumn(),
                 TextColumn::make('procurement.title')->label('Закупка')->searchable()->wrap()->lineClamp(2)
                     ->url(fn (Document $record): ?string => $record->procurement !== null && ProcurementResource::canView($record->procurement)
                         ? ProcurementResource::getUrl('view', ['record' => $record->procurement]) : null)
                     ->tooltip(fn (?string $state): ?string => $state),
-                TextColumn::make('status')->label('Подготовка файла')->badge()
-                    ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class)),
-                TextColumn::make('currentVersion.currentAnalysisRun.screening_disposition')->label('Решение по документу')->badge()
-                    ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))->placeholder('Решения пока нет'),
+                TextColumn::make('status')->label('Статус')->badge()
+                    ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
+                    ->color(AdminPresentation::colorFormatter(DocumentStatus::class)),
+                TextColumn::make('currentVersion.currentAnalysisRun.screening_disposition')->label('Решение')->badge()
+                    ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
+                    ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))
+                    ->placeholder('—'),
                 TextColumn::make('estimates_count')->label('Найдено смет')->numeric()->sortable()
                     ->tooltip('Количество смет во всех сохранённых результатах анализа документа'),
                 TextColumn::make('removed_at')->label('Удалён на площадке')->date('d.m.Y')->placeholder('—')
@@ -41,7 +49,16 @@ final class DocumentsTable
             ])
             ->filters([
                 AdminDateFilter::make('prc_documents.created_at', 'Дата добавления', 'created_at'),
-                SelectFilter::make('status')->label('Подготовка файла')->multiple()->options(AdminPresentation::options(DocumentStatus::class)),
+                SelectFilter::make('status')->label('Статус')->multiple()->options(AdminPresentation::options(DocumentStatus::class)),
+                SelectFilter::make('extension')->label('Расширение')->multiple()->searchable()
+                    ->options(fn (): array => Document::query()
+                        ->procurementCatalog()
+                        ->whereNotNull('extension')
+                        ->distinct()
+                        ->orderBy('extension')
+                        ->pluck('extension', 'extension')
+                        ->mapWithKeys(fn (string $ext): array => [$ext => strtoupper($ext)])
+                        ->all()),
                 SelectFilter::make('platform_id')->label('Площадка')->relationship('platform', 'name',
                     modifyQueryUsing: fn (Builder $query): Builder => $query->where('is_public', true)),
                 TernaryFilter::make('estimates')->label('Есть сметы')->trueLabel('Есть сметы')->falseLabel('Смет нет')

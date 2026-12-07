@@ -211,7 +211,6 @@ test('две активные квитанции привязаны к свои�
 
 function candidateSelectionOperator(): User
 {
-    \Pest\Laravel\artisan('guard:sync-roles')->assertSuccessful();
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
 

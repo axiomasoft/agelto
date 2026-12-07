@@ -22,7 +22,6 @@ use function Pest\Laravel\artisan;
 use function Pest\Laravel\get;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
-beforeEach(fn () => artisan('guard:sync-roles'));
 
 test('форма создаёт запись со всеми обязательными полями — title и обе оси', function (): void {
     Storage::fake('local');

@@ -12,7 +12,6 @@ use Illuminate\Support\Facades\DB;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Infrastructure\Database\PackageSchema;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -26,9 +25,6 @@ test('демон восстанавливает просроченный вто�
     $wire = new WireFixture;
     try {
         $fixture = new PermitFixtures($wire);
-        $first = HistoricalNetworkFixtures::proxy(['host' => '127.0.0.1', 'port' => $wire->ports['proxy']])->route_id;
-        $second = $fixture->route->routeId->value;
-        $profileId = HistoricalNetworkFixtures::profile(key: 'probe-regression', routes: [$first, $second]);
         config(['outbound.routing.default_profile' => 'probe-regression']);
         $profile = TransportFixtures::profile([
             'code' => 'network.probe', 'attempts' => 1, 'distinct_routes' => 1, 'delays_ms' => [],
@@ -36,8 +32,10 @@ test('демон восстанавливает просроченный вто�
         app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($fixture->code, [
             new SourceTargetDefinition('card', 'detail', $fixture->url->origin, [$fixture->profile, $profile], probeUrl: $fixture->url->reveal()),
         ]));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaCallerFixtures::install($wire);
+        $first = ProxymaCallerFixtures::addProxy('127.0.0.1', $wire->ports['proxy']);
+        $second = $fixture->route->routeId->value;
+        $profileId = ProxymaCallerFixtures::upsertProfile('probe-regression', [$first, $second], profileId: ProxymaCallerFixtures::DEFAULT_PROFILE_ID);
         $tables = PackageSchema::tables();
         expect(DB::table($tables['route_profile_members'])->where('profile_id', $profileId)->orderBy('position')->pluck('route_id')->all())
             ->toBe([$first, $second]);

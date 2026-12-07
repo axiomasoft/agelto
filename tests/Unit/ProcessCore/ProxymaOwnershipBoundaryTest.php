@@ -33,29 +33,9 @@ test('production tree не содержит старых engine классов �
     expect($violations)->toBe([]);
 });
 
-test('исторический Proxy остаётся только носителем таблицы без factory casts и relations', function (): void {
-    $class = 'App\\Models\\Procurement\\Crawler\\Proxy';
-    $model = new $class;
-    $reflection = new ReflectionClass($class);
-    $own = array_filter($reflection->getMethods(), static fn (ReflectionMethod $method): bool => $method->getDeclaringClass()->getName() === $class);
-    expect($model->getTable())->toBe('prc_proxies')->and($own)->toBe([])->and($reflection->getTraitNames())->toBe([]);
-});
-
-test('history exception не разрешает SQL или builder запись в архив', function (string $source, string $violation): void {
-    expect(Rules::violations('app/Services/Procurement/Proxyma/Migration/HistoricalRequests.php', '<?php '.$source))->toContain($violation);
-})->with([
-    ['DB::statement("UPDATE prc_network_permits SET state=\'sent\'");', 'legacy_sql_write'],
-    ['DB::table("prc_request_attempts")->where("request_id", $id)->delete();', 'legacy_builder_write'],
-    ['DB::table("prc_proxies")->insert(["host" => "bad"]);', 'legacy_builder_write'],
-    ['$this->db->table("prc_network_routes")->update(["enabled" => true]);', 'legacy_builder_write'],
-]);
-
-test('новый runtime caller не получает history или direct transport exception', function (): void {
-    expect(Rules::violations('app/Services/Procurement/NewCaller.php', '<?php DB::table("prc_network_permits")->count();'))->toContain('unowned_legacy_table')
-        ->and(Rules::violations('app/Services/Procurement/NewCaller.php', '<?php use Illuminate\\Support\\Facades\\Http; Http::get("https://example.test");'))->toContain('direct_transport')
-        ->and(Rules::violations('app/NewCaller.php', '<?php use App\\Models\\Procurement\\Crawler\\Proxy;'))->toContain('proxy_runtime_reference');
-    expect(Rules::violations('app/NewCaller.php', '<?php use App\\Models\\Procurement\\Crawler\\{Proxy};'))->toContain('proxy_runtime_reference')
-        ->and(Rules::violations('app/NewCaller.php', '<?php use App\\Models\\Procurement\\Proxyma\\{LegacyProxy};'))->toContain('carrier_runtime_reference');
+test('новый runtime caller не получает direct transport exception', function (): void {
+    expect(Rules::violations('app/Services/Procurement/NewCaller.php', '<?php use Illuminate\\Support\\Facades\\Http; Http::get("https://example.test");'))->toContain('direct_transport')
+        ->and(Rules::violations('app/Services/Procurement/NewCaller.php', '<?php use App\\Services\\Procurement\\Network\\HttpTransport;'))->toContain('retired_runtime_reference');
 });
 
 test('consumer ports реализуют native interfaces без runtime compatibility alias', function (): void {
@@ -68,17 +48,8 @@ test('согласованное transport exception разрешает cURL т�
     $path = 'app/Services/Procurement/Proxyma/Transport/AgeltoPhysicalHttpTransport.php';
     expect(Rules::violations($path, '<?php curl_init();'))->not->toContain('direct_transport')
         ->and(Rules::violations('app/Services/Procurement/Proxyma/OtherTransport.php', '<?php curl_init();'))->toContain('direct_transport')
-        ->and(Rules::violations($path, '<?php dns_get_record("fixture.test");'))->toContain('direct_transport')
-        ->and(Rules::violations($path, '<?php DB::table("prc_network_permits")->update(["state" => "sent"]);'))->toContain('legacy_builder_write');
+        ->and(Rules::violations($path, '<?php dns_get_record("fixture.test");'))->toContain('direct_transport');
 });
-
-test('pinned migrations остаются побайтно неизменными после удаления runtime', function (string $path, string $sha256): void {
-    expect(hash_file('sha256', base_path($path)))->toBe($sha256);
-})->with([
-    ['database/migrations/2026_07_04_100040_create_prc_proxies_table.php', 'f5e896855b0882512824898e8282025ae83822dd1b282ab5a70768516585d101'],
-    ['database/migrations/2026_10_25_100000_create_prc_process_network_tables.php', 'f2a93b747fe53c0899113beaa94618ea9c2ccd53bb724043f5d25af250fe7dd6'],
-    ['database/migrations/2026_10_25_100001_create_prc_request_observation_tables.php', '2a03a1fa697bc825e2c4f43983d5219eb3b51967f7f8c681803dfdf68cab7e80'],
-]);
 
 function finiteReplayRequest(int $attempts = 3, int $redirects = 2, ?int $limit = null): X\OutboundRequest
 {

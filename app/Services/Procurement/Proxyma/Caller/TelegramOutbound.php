@@ -15,7 +15,7 @@ use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network as E;
-use App\Services\Procurement\Network\LegacyBridge;
+use App\Services\Procurement\Network\StandaloneOutboundRunner;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +40,7 @@ final readonly class TelegramOutbound
         }
         $profile = RequestProfile::fromArray($profiles[0]);
         $routes = app(ProfileResolver::class)->profile();
-        $result = app(LegacyBridge::class)->run('notification.telegram', null, ['system', 'monitoring', 'provider:telegram'], 60,
+        $result = app(StandaloneOutboundRunner::class)->run('notification.telegram', null, ['system', 'monitoring', 'provider:telegram'], 60,
             ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
             function ($context) use ($sourceId, $profile, $url, $payload, $routes): TransportOutcome {
                 $plan = new OutboundRequestPlan(ProcessUuid::random(), new ProcessUuid($sourceId), 'POST', $url,

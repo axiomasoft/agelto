@@ -68,7 +68,6 @@ use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -77,8 +76,6 @@ use Tests\Support\ProcessCore\ListingFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 
 pest()->group('legacy-ownership-cutover', 'operational-metrics-and-alerting');
-
-beforeEach(fn () => $this->artisan('guard:sync-roles')->assertSuccessful());
 
 function auditObsAcknowledge(ProcessUuid $incidentId, int $seq, string $reason, int $userId): OperatorCommandStatus
 {
@@ -287,8 +284,6 @@ test('SafeLogChannelTap, SecretRedactor, Horizon gate и операторски�
         ->and($ctx['proxy_auth'])->toBe('[redacted]')
         ->and($ctx['signature'])->toBe('[redacted]')
         ->and($ctx['safe_field'])->toBe('ok');
-
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $guestAllowed = Gate::forUser(null)->allows('viewHorizon');
     $regularUser = User::factory()->create();
     $operatorUser = User::factory()->create();
@@ -330,7 +325,6 @@ test('PipelineAlert ставит дедупликационный ключ в к
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(
             new ProviderKey('telegram'), [new SourceTargetDefinition(
                 'provider:telegram:notification', 'notification', $wire->url('/')->origin, [$profile])]));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaCallerFixtures::install($wire);
         config()->set('services.telegram.api_url', $wire->url('/')->origin->value());
         app()->instance(TelegramOutbound::class,

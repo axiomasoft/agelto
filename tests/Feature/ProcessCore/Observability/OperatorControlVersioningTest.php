@@ -37,7 +37,6 @@ uses(RefreshDatabase::class);
 // авторитетного reducer, причина ограничена 200 символами как в WorkMutationRepository.
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles');
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);

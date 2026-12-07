@@ -51,12 +51,6 @@ final class AcceptanceScenario
         foreach (['aaa', 'bbb'] as $code) {
             $this->preparePlatformCatalog($code);
         }
-        HistoricalNetworkFixtures::synchronize();
-        foreach (['prc_route_health', 'prc_route_target_health', 'prc_target_health'] as $table) {
-            DB::table($table)->update(['state' => 'closed']);
-        }
-        // Same actual GCRA+FIFO algorithm, measured test rate; no production throughput claim.
-        DB::table('prc_network_budgets')->update(['emission_interval_us' => 20_000, 'max_inflight' => 2]);
         ProxymaCallerFixtures::installAcceptanceProfile($this->wire);
         file_put_contents($this->root.'/acceptance.json', json_encode([
             'root' => $this->root, 'url' => $this->wire->url('/ok')->reveal(),

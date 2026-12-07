@@ -34,8 +34,7 @@ test('input retry budget пауза и release lease атомарны; авто�
             ->and($row->state)->toBe($attempt === 3 ? 'failed_item' : 'deferred')
             ->and(app(WorkFeeder::class)->tick('acquisition'))->toBe(0);
     }
-    expect(DB::table('prc_request_attempts')->count())->toBe(0);
-    $this->artisan('guard:sync-roles')->assertSuccessful();
+    expect(DB::table('pxm_attempts')->count())->toBe(0);
     $operator = User::factory()->create();
     $operator->assignRole('operator');
     $analyst = User::factory()->create();
@@ -67,5 +66,5 @@ test('partial projection metrics не стирают локальную исто
     expect(ExecutionFixtures::work($f['work'])->item_failures)->toBe(2)
         ->and(ExecutionFixtures::work($f['work'])->state)->toBe('deferred')
         ->and(DB::table('prc_process_attempts')->where('work_id', $f['work']->value->value)->count())->toBe(3)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 })->group('network-admission-probes');

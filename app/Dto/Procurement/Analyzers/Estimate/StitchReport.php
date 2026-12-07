@@ -13,8 +13,6 @@ namespace App\Dto\Procurement\Analyzers\Estimate;
  *   (собрана на бэкенде из row_type+section_title, LLM дерево не формирует).
  * - droppedDuplicateRowIndexes: row_index строк, отброшенных как точный дубль (тот же row_index
  *   встретился повторно — оставлена первая по порядку появления).
- * - droppedDuplicateComposites: legacy-поле, всегда пусто. Разные row_index сохраняются:
- *   совпадение содержимого без границ чанков не доказывает дублирование.
  * - sectionTitleMismatches: row_index строк, где заявленный моделью `section_title` разошёлся с
  *   иерархией, восстановленной по `row_type`-стеку — не фатально, сигнал для операторского ревью.
  * - mergedIncompleteItems: пары incomplete_items (split_by_page_end + orphan_numbers_at_page_start),
@@ -30,7 +28,6 @@ final readonly class StitchReport
      * @param  list<EstimateRow>  $rows
      * @param  array<int, list<string>>  $sectionPaths
      * @param  list<int>  $droppedDuplicateRowIndexes
-     * @param  list<int>  $droppedDuplicateComposites
      * @param  list<int>  $sectionTitleMismatches
      * @param  list<array{code: ?string, name: string, reason: string}>  $mergedIncompleteItems
      * @param  list<IncompleteRow>  $unmatchedIncompleteItems
@@ -39,7 +36,6 @@ final readonly class StitchReport
         public array $rows = [],
         public array $sectionPaths = [],
         public array $droppedDuplicateRowIndexes = [],
-        public array $droppedDuplicateComposites = [],
         public array $sectionTitleMismatches = [],
         public array $mergedIncompleteItems = [],
         public array $unmatchedIncompleteItems = [],
@@ -48,7 +44,6 @@ final readonly class StitchReport
     public function hasAnomalies(): bool
     {
         return $this->droppedDuplicateRowIndexes !== []
-            || $this->droppedDuplicateComposites !== []
             || $this->sectionTitleMismatches !== []
             || $this->unmatchedIncompleteItems !== []
             || $this->mergedIncompleteItems !== [];

@@ -31,35 +31,11 @@ test('читает typed screening v2 envelope', function (): void {
         ->and($result->toArray()['screening']['summary'])->toBe('Смета на ремонт кровли');
 });
 
-test('детерминированно переносит flat unknown result и восстанавливает его', function (): void {
-    $legacy = [
-        'confidence' => 0.9,
-        'description' => "  Прочий\nдокумент  ",
-        'tags' => ['Москва'],
-        'page_count_estimate' => null,
-        'ignore_reason' => null,
-        'branch_reason' => 'unknown',
-        'extraction_dispatched' => false,
-    ];
-
-    $result = StoredScreeningResult::fromLegacy(documentType: 'unknown', value: $legacy);
-
-    expect($result->estimateCardinality)->toBe(EstimateCardinality::Unknown)
-        ->and($result->decision->disposition)->toBe(ScreeningDisposition::Ignore)
-        ->and($result->decision->reason)->toBe(ScreeningDecisionReason::UnknownType)
-        ->and($result->summary)->toBe('Прочий документ')
-        ->and($result->toLegacyArray())->toEqual([...$legacy, 'description' => 'Прочий документ']);
-});
-
-test('отклоняет legacy result без точного decision carrier', function (): void {
-    expect(fn (): StoredScreeningResult => StoredScreeningResult::fromLegacy(documentType: 'estimate', value: [
-        'confidence' => 0.95,
-        'description' => 'Смета',
-        'tags' => [],
-        'page_count_estimate' => 1,
-        'ignore_reason' => null,
-        'extraction_dispatched' => false,
-    ]))->toThrow(InvalidArgumentException::class, 'no deterministic decision mapping');
+test('отклоняет повреждённый envelope результата скрининга', function (): void {
+    expect(fn (): StoredScreeningResult => StoredScreeningResult::fromArray(['schema_version' => 1]))
+        ->toThrow(InvalidArgumentException::class, 'schema_version')
+        ->and(fn (): StoredScreeningResult => StoredScreeningResult::fromArray(['schema_version' => 2]))
+        ->toThrow(InvalidArgumentException::class, 'screening and decision');
 });
 
 test('отклоняет invalid cardinality envelope', function (): void {

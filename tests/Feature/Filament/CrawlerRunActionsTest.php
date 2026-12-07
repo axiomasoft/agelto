@@ -30,7 +30,6 @@ use Tests\Support\ProcessCore\ListingFixtures as L;
 
 beforeEach(function (): void {
     L::bind();
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $this->operator = User::factory()->create();
     $this->operator->assignRole('operator');
     $this->actingAs($this->operator);
@@ -57,7 +56,7 @@ test('Process launch remains visible with active work and distinct commands crea
     expect(DB::table('prc_process_runs')->count())->toBe(2)
         ->and(F::workSnapshot($first->id))->toBe($snapshot)
         ->and(DB::table('prc_process_work')->where('state', 'ready')->count())->toBe(2)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('Process launch gateway enforces actor and profile version without a second execution owner', function (): void {
@@ -92,7 +91,7 @@ test('archive UI launch rejects an absent range before creating a run', function
     $profile->update(['filter' => new EisSearchFilter(okpd2Codes: ['43'])]);
     launchUiProfile($profile);
     expect(DB::table('prc_process_runs')->count())->toBe(0)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('Process UI pause resume preserves work checkpoint and audits both scope versions', function (): void {

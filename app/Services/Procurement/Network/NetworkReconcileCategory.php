@@ -11,7 +11,7 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 /** Crash cleanup belongs to the existing reconcile daemon, never a business retry scheduler. */
 final readonly class NetworkReconcileCategory implements ReconcileCategory
 {
-    public function __construct(private LegacyBridge $bridge,
+    public function __construct(private StandaloneOutboundRunner $runner,
         private AdapterHealthRepository $adapters,
         private ProcessTransaction $transaction) {}
 
@@ -22,7 +22,7 @@ final readonly class NetworkReconcileCategory implements ReconcileCategory
 
     public function reconcile(): int
     {
-        return $this->bridge->expireStale(100)
+        return $this->runner->expireStale(100)
             + $this->transaction->run(fn (): int => $this->adapters->reap(100));
     }
 }

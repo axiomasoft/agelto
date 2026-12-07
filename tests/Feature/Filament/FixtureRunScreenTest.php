@@ -14,7 +14,6 @@ use function Pest\Laravel\artisan;
 
 // `artisan()` без потребления возврата откладывает выполнение до __destruct() PendingCommand
 // (недетерминированный момент между тестами файла) — форсируем синхронный прогон явным assert.
-beforeEach(fn () => artisan('guard:sync-roles')->assertExitCode(0));
 
 test('оператор видит действие «Прогнать» на карточке эталона', function (): void {
     $operator = User::factory()->create();

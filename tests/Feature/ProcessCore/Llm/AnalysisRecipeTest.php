@@ -43,7 +43,6 @@ test('recipe roundtrip не читает изменившиеся prompt model a
     $recipe = AiFixtures::recipe();
     config()->set('ai.extraction.window_pages', 999);
     config()->set('prism.providers.gemini.model', 'changed-after-start');
-    config()->set('ai.screening.confidence_low', 0.99);
     $restored = AnalysisRecipe::restore($recipe->json, AnalysisRecipe::CODEC_VERSION);
     expect($restored)->toEqual($recipe)->and($restored->llm->model)->toBe('fixture-model')
         ->and($restored->coverage->allowDegradedRepresentation)->toBeFalse()->and($restored->screening->confidenceLow)->toBe(0.4)

@@ -31,17 +31,25 @@ final class DocumentInfolist
                     ->visible(fn (Document $record): bool => $record->removed_at !== null),
             ]),
             Section::make('Файл и обработка')->columns(3)->columnSpanFull()->schema([
+                TextEntry::make('extension')->label('Формат файла')->badge()
+                    ->formatStateUsing(fn (string $state): string => strtoupper($state))
+                    ->color('gray')
+                    ->placeholder('—'),
                 TextEntry::make('source_download')->label('Файл на площадке')
-                    ->state(fn (Document $record): ?string => DocumentResource::sourceDownloadUrl($record) === null ? null : 'Скачать с площадки')
+                    ->state(fn (Document $record): ?string => DocumentResource::sourceDownloadUrl($record) === null ? null : 'Скачать')
                     ->url(fn (Document $record): ?string => DocumentResource::sourceDownloadUrl($record))
-                    ->openUrlInNewTab()->placeholder('Ссылки нет'),
+                    ->openUrlInNewTab()->placeholder('—'),
                 TextEntry::make('pending_analysis')->label('Запуск анализа')->badge()
                     ->state('В очереди')
+                    ->color('info')
                     ->visible(fn (Document $record): bool => app(DocumentAnalysisRequestRepository::class)->hasPending($record->id)),
-                TextEntry::make('status')->label('Подготовка файла')->badge()
-                    ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class)),
+                TextEntry::make('status')->label('Статус')->badge()
+                    ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
+                    ->color(AdminPresentation::colorFormatter(DocumentStatus::class)),
                 TextEntry::make('currentVersion.currentAnalysisRun.screening_disposition')->label('Решение по документу')->badge()
-                    ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))->placeholder('Решения пока нет'),
+                    ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
+                    ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))
+                    ->placeholder('—'),
                 TextEntry::make('estimates_count')->label('Сметы в истории анализов')->numeric(),
                 TextEntry::make('filename')->label('Сохранённая копия в Agelto')
                     ->state(fn (Document $record): ?string => $record->downloadableVersion()?->filename)

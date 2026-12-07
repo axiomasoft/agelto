@@ -8,8 +8,8 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Catalog\RotateCredentials;
-use Proxyma\Contracts\BindingCommands;
-use Proxyma\Contracts\CatalogCommands;
+use Proxyma\Contracts\Bindings\BindingCommands;
+use Proxyma\Contracts\Catalog\CatalogCommands;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\EgressIdentity;
@@ -54,11 +54,6 @@ final class EisCrawlerProxySeeder extends Seeder
 
     private function install(string $operator): void
     {
-        $generation = env('EIS_PROXY_SEED_GENERATION');
-        if (! is_string($generation) || ! ctype_digit($generation) || (int) $generation < 1) {
-            throw new \RuntimeException('Specify the expected active Proxyma generation.');
-        }
-        $authority = 'proxyma:'.$generation;
         $tenant = TenantKey::system();
         $catalog = app(CatalogCommands::class);
         $origin = CanonicalOrigin::fromUrl(config()->string('platforms.eis.endpoints.listing.url'));
@@ -78,7 +73,7 @@ final class EisCrawlerProxySeeder extends Seeder
         }
         ksort($entries);
         $actor = static fn (string $key, int $revision = 0): CatalogMutationActor => new CatalogMutationActor(
-            $operator, 'Initial EIS catalog', $revision, 'eis-install:'.$key, $authority);
+            $operator, 'Initial EIS catalog', $revision, 'eis-install:'.$key);
         foreach ($entries as $address => $p) {
             $endpoint = self::id('endpoint:'.$address);
             $route = self::id('route:'.$address);

@@ -47,7 +47,6 @@ use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\DownloadFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FixtureStagePayloadCodec;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog as RouteRepository;
 use Tests\Support\ProcessCore\Http\CallerFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -114,8 +113,6 @@ test('registered runtime проводит reference download prepare через 
     $wire = new WireFixture;
     try {
         $registry = CallerFixtures::platform($wire);
-        $routeId = DB::table('prc_network_routes')->sole()->id;
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile(app(OutboundPolicy::class)->defaultRouteProfile, $routeId));
         CallerFixtures::healthReady();
         app()->instance(PdfPreparationTools::class, new StubPdfTools(1));
         ProxymaCallerFixtures::install($wire);
@@ -137,7 +134,6 @@ test('registered runtime проводит reference download prepare через 
         $prepare = DB::table('prc_process_work')->where('stage', 'prepare')->sole();
         expect($prepare->input_revision)->toBe(2)->and($prepare->origin_run_id)->not->toBe($work->origin_run_id);
         ExecutionFixtures::setMode('acquisition', ControlMode::Paused);
-        ProxymaFixtures::resetAuthority();
         DB::table('prc_source_targets')->update(['retired_at' => now()]);
         $id = new WorkId(new ProcessUuid($prepare->id));
         for ($i = 0; $i < 4 && ExecutionFixtures::work($id)->state !== 'succeeded'; $i++) {
@@ -149,7 +145,7 @@ test('registered runtime проводит reference download prepare через 
             ->and(DB::table('prc_operation_intents')->where('stage', 'screening')->value('pending_reason'))->toBeNull()
             ->and(DB::table('prc_process_reservations')->count())->toBe(0)
             ->and(PackageNetworkFacts::attempts()->count())->toBe(1)
-            ->and(DB::table('prc_outbound_operations')->where('kind', 'legacy_bridge')->count())->toBe(0);
+            ->and(DB::table('prc_outbound_operations')->where('kind', 'standalone')->count())->toBe(0);
 
         // Extend the actual reference→HTTP→prepare chain into a test-only transactional sink.
         // The real screening intent is deliberately not activated or consumed by this fixture.
@@ -201,8 +197,6 @@ test('анализ скачивает исходник, восстанавлив
     $wire = new WireFixture;
     try {
         $registry = CallerFixtures::platform($wire);
-        $routeId = DB::table('prc_network_routes')->sole()->id;
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile(app(OutboundPolicy::class)->defaultRouteProfile, $routeId));
         CallerFixtures::healthReady();
         app()->instance(PdfPreparationTools::class, new StubPdfTools(1));
         ProxymaCallerFixtures::install($wire);
@@ -301,8 +295,6 @@ test('runtime download открывает canary probe когда target health 
     $wire = new WireFixture;
     try {
         $registry = CallerFixtures::platform($wire);
-        $routeId = DB::table('prc_network_routes')->sole()->id;
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile(app(OutboundPolicy::class)->defaultRouteProfile, $routeId));
         ProxymaCallerFixtures::install($wire);
         DB::table('pxm_target_health')->update(['state' => 'unknown', 'availability' => 'unknown']);
         DB::table('pxm_route_target_health')->update(['state' => 'unknown']);
@@ -336,8 +328,6 @@ test('runtime download использует имя файла и расшире�
     $wire = new WireFixture;
     try {
         $registry = CallerFixtures::platform($wire);
-        $routeId = DB::table('prc_network_routes')->sole()->id;
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile(app(OutboundPolicy::class)->defaultRouteProfile, $routeId));
         ProxymaCallerFixtures::install($wire);
         app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $wire->policy()]));
         app()->forgetInstance(StageRegistry::class);

@@ -34,7 +34,6 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -54,7 +53,6 @@ test('an unclaimed denied send preserves a known-safe retry directive and is nev
         $origin = $server->url('/')->origin;
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('fixture-provider'), [
             new SourceTargetDefinition('provider:fixture-provider:generate', 'provider', $origin, [$profile], new OriginBudgetPolicy(600, 1, 2))]));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaProviderFixtures::installTarget(DB::table('prc_source_targets')->where('provider_key', 'fixture-provider')->sole()->id, $origin->value());
         app(AnalysisProviderConnections::class)->register(new AnalysisProviderConnection($recipe->llm, $origin->value(), FinancialFixtures::pricing(), $period, $profile, 'fixture-only-key', $server->policy()));
         DB::table('pxm_routes')->update(['enabled' => false, 'revision' => DB::raw('revision + 1')]);
@@ -100,11 +98,6 @@ test('SIGKILL of the real extraction runner resumes the same work with zero addi
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('fixture-provider'), [
             new SourceTargetDefinition('provider:fixture-provider:generate', 'provider', $origin, [$profile], new OriginBudgetPolicy(600, 1, 2)),
         ]));
-        HistoricalNetworkFixtures::synchronize();
-        foreach (['prc_route_health', 'prc_route_target_health', 'prc_target_health'] as $table) {
-            DB::table($table)->update(['state' => 'closed']);
-        }
-        DB::table('prc_network_budgets')->update(['emission_interval_us' => 100_000]);
         ProxymaProviderFixtures::installTarget(DB::table('prc_source_targets')->where('provider_key', 'fixture-provider')->sole()->id, $origin->value());
         $connection = new AnalysisProviderConnection($recipe->llm, $origin->value(), FinancialFixtures::pricing(), $period, $profile,
             'fixture-only-key', $server->policy());

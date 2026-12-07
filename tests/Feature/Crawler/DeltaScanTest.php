@@ -42,7 +42,7 @@ test('Process delta uses its own update windows and needs no separate archive pr
         expect($cursor->dateField)->toBe('update')->and($cursor->firstRow)->toBe(1)
             ->and($cursor->filterHash->hex)->toBe((new EisListingPartitioner)->restoreFilter($delta->filter)->fingerprint()->hex);
     }
-    expect(DB::table('prc_request_attempts')->count())->toBe(0);
+    expect(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('Process delta covers the requested update days without claiming success before stability', function (): void {

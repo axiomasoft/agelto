@@ -12,8 +12,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 use function Pest\Laravel\get;
 
-beforeEach(fn () => artisan('guard:sync-roles'));
-
 test('viewPulse — персонал панели (роль или суперадмин) проходит, гость без ролей — нет', function (): void {
     $superAdmin = User::factory()->create();
     $superAdmin->assignRole(SuperAdminRole::class);

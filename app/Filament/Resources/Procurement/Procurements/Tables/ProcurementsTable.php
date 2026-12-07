@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Procurements\Tables;
 
-use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\ProcurementStatus;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminDateFilter;
-use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
@@ -18,6 +16,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\Indicator;
 use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -45,11 +44,11 @@ class ProcurementsTable
                     ->label('Опубликована')
                     ->date('d.m.Y')
                     ->sortable(),
-                TextColumn::make('detail_work_state')
-                    ->label('Получение карточки')
-                    ->formatStateUsing(fn (string $state): string => AdminPresentation::label(WorkState::class, $state))
-                    ->placeholder('Не запланировано')
-                    ->badge(),
+                TextColumn::make('processing')
+                    ->label('Обработка')
+                    ->badge()
+                    ->state(fn (Procurement $record): array => self::processingBadges($record))
+                    ->color(fn (string $state): string => self::processingBadgeColor($state)),
                 TextColumn::make('registry.name')
                     ->label('Реестр площадки')
                     ->searchable()
@@ -69,12 +68,94 @@ class ProcurementsTable
                 SelectFilter::make('platform_id')->label('Площадка')->multiple()->searchable()
                     ->options(fn (): array => Platform::query()->where('is_public', true)->orderBy('name')->pluck('name', 'id')->all()),
                 SelectFilter::make('status')->label('Статус закупки')->multiple()->options(ProcurementStatus::class)->columnSpanFull(),
+                SelectFilter::make('detail_state')
+                    ->label('Получение карточки')
+                    ->options([
+                        'not_fetched' => 'Карточка не получена',
+                        'fetched' => 'Карточка получена',
+                        'in_queue' => 'В очереди / загружается',
+                        'deferred' => 'Отложено',
+                        'blocked' => 'Приостановлено / ошибка',
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
+                        'not_fetched' => $query->whereNull('published_snapshot.detail_fetched_at'),
+                        'fetched' => $query->whereNotNull('published_snapshot.detail_fetched_at'),
+                        'in_queue' => $query->whereIn('detail_work.detail_work_state', ['ready', 'admitted', 'running']),
+                        'deferred' => $query->where('detail_work.detail_work_state', 'deferred'),
+                        'blocked' => $query->whereIn('detail_work.detail_work_state', ['blocked', 'failed_item']),
+                        default => $query,
+                    }),
+                TernaryFilter::make('has_documents')
+                    ->label('Документы')
+                    ->trueLabel('Есть документы')
+                    ->falseLabel('Без документов')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->whereHas('documents', fn (Builder $q): Builder => $q->whereNull('removed_at')),
+                        false: fn (Builder $query): Builder => $query->whereDoesntHave('documents', fn (Builder $q): Builder => $q->whereNull('removed_at')),
+                    ),
+                TernaryFilter::make('has_estimates')
+                    ->label('Сметы')
+                    ->trueLabel('Есть сметы')
+                    ->falseLabel('Без смет')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->has('estimates'),
+                        false: fn (Builder $query): Builder => $query->doesntHave('estimates'),
+                    ),
                 AdminDateFilter::make('prc_procurements.published_at', 'Дата публикации', 'published_at')->columnSpanFull()->columns(2),
                 self::priceFilter(),
             ])
             ->defaultSort('published_at', 'desc')
             // The resource query already filters viewable rows; the destination rechecks access.
             ->recordUrl(fn (Procurement $record): string => ProcurementResource::getUrl('view', ['record' => $record]));
+    }
+
+    /** @return list<string> */
+    private static function processingBadges(Procurement $record): array
+    {
+        $badges = [];
+
+        $workState = $record->getAttribute('detail_work_state');
+        $fetchedAt = $record->getAttribute('detail_fetched_at');
+
+        $badges[] = match (true) {
+            $fetchedAt !== null || $workState === 'succeeded' => 'Карточка получена',
+            $workState === 'running' => 'Карточка: загружается',
+            $workState === 'ready', $workState === 'admitted' => 'Карточка: в очереди',
+            $workState === 'deferred' => 'Карточка: отложено',
+            $workState === 'blocked' => 'Карточка: пауза',
+            $workState === 'failed_item' => 'Карточка: ошибка',
+            $workState === 'cancelled', $workState === 'superseded' => 'Карточка: отменено',
+            default => 'Карточка не получена',
+        };
+
+        $documentsCount = (int) ($record->getAttribute('documents_count') ?? 0);
+        if ($documentsCount > 0) {
+            $badges[] = "Документы: {$documentsCount}";
+        }
+
+        $estimatesCount = (int) ($record->getAttribute('estimates_count') ?? 0);
+        if ($estimatesCount > 0) {
+            $badges[] = "Сметы: {$estimatesCount}";
+        }
+
+        if ($record->ignored_at !== null) {
+            $badges[] = 'Исключена';
+        }
+
+        return $badges;
+    }
+
+    private static function processingBadgeColor(string $state): string
+    {
+        return match (true) {
+            $state === 'Карточка получена' => 'success',
+            $state === 'Карточка: загружается' => 'info',
+            $state === 'Карточка: отложено' => 'warning',
+            $state === 'Карточка: пауза', $state === 'Карточка: ошибка' => 'danger',
+            str_starts_with($state, 'Документы:') => 'info',
+            str_starts_with($state, 'Сметы:') => 'success',
+            default => 'gray',
+        };
     }
 
     private static function priceFilter(): Filter

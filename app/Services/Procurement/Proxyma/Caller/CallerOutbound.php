@@ -26,7 +26,6 @@ use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Network\ResponseDecodeFailed;
 use App\Exceptions\Procurement\Network\ResponseLimitExceeded;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
-use App\Models\Procurement\Proxyma\NetworkAuthority;
 use App\Models\Procurement\Proxyma\TargetLink;
 use App\Services\Procurement\Network\ResponseDecoder;
 use App\Services\Procurement\Network\UrlPolicy;
@@ -49,15 +48,6 @@ final readonly class CallerOutbound
         CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload = new HttpRequestPayload): TransportOutcome
     {
         try {
-            if (DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->value('authority') !== 'proxyma') {
-                Log::channel('network')->warning('Proxyma outbound blocked: network authority is not proxyma', [
-                    'traffic_class' => $plan->trafficClass->value,
-                    'target_id' => $plan->targetId->value,
-                    'physical_request_id' => $plan->physicalRequestId->value,
-                ]);
-
-                return new TransportBlocked(E\NetworkBlockedReason::ConfigurationHold);
-            }
             if ($plan->bodyHash?->hex !== ($payload->body === null ? null : hash('sha256', $payload->body))) {
                 throw new \InvalidArgumentException('Request body does not match pinned hash.');
             }

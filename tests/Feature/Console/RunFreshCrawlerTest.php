@@ -33,7 +33,7 @@ test('process run with a sync queue leaves discovery collecting until the durabl
     expect(DB::table('prc_process_runs')->sole()->discovery_outcome)->toBe('collecting')
         ->and(DB::table('prc_process_work')->sole()->state)->toBe('ready')
         ->and(DB::table('prc_process_attempts')->count())->toBe(0)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('process run resolves a profile name and records its immutable settings', function (): void {

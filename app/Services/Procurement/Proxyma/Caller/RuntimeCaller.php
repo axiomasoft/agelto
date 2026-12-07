@@ -11,7 +11,6 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
-use App\Models\Procurement\Proxyma\NetworkAuthority;
 use App\Models\Procurement\Proxyma\TargetLink;
 use App\Services\Procurement\Network\NetworkOwnerFence;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -75,9 +74,6 @@ final class RuntimeCaller
             }
             if ($state->platformId !== $source->platform_id
                 || $state->providerKey?->value !== $source->provider_key) {
-                throw new AdmissionRejected('owner_lost');
-            }
-            if (DB::table((new NetworkAuthority)->getTable())->where('id', 'network')->sharedLock()->value('authority') !== 'proxyma') {
                 throw new AdmissionRejected('owner_lost');
             }
 

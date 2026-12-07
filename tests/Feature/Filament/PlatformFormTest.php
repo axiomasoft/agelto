@@ -13,7 +13,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
 test('форма площадки сохраняет настройки обхода', function (): void {
-    artisan('guard:sync-roles');
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
 

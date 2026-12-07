@@ -250,24 +250,6 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Скрининг
-    |--------------------------------------------------------------------------
-    |
-    | Legacy offline screening parameters. Runtime analysis reads its sealed recipe and the
-    | typed ScreeningPolicySnapshot; controls and Process lanes own execution eligibility.
-    |
-    */
-    'screening' => [
-        'pages' => (int) env('AI_SCREENING_PAGES', 4),
-        'max_tokens' => (int) env('AI_SCREENING_MAX_TOKENS', 1024),
-        'ignore_rules' => array_filter(array_map('trim', explode(',', (string) env('AI_SCREENING_IGNORE_RULES', '')))),
-        'confidence_low' => (float) env('AI_SCREENING_CONFIDENCE_LOW', 0.4),
-        'confidence_high' => (float) env('AI_SCREENING_CONFIDENCE_HIGH', 0.6),
-        'borderline_action' => env('AI_SCREENING_BORDERLINE_ACTION', 'flag'),
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
     | Извлечение смет
     |--------------------------------------------------------------------------
     |

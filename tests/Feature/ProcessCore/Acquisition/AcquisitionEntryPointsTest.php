@@ -27,14 +27,12 @@ pest()->group('acquisition-operations', 'run-state-reduction');
 
 beforeEach(function (): void {
     ListingFixtures::bind();
-    $this->artisan('guard:sync-roles')->assertExitCode(0);
 });
 
 function entryProfile(AcquisitionKind $kind = AcquisitionKind::Fresh): Crawler
 {
     $day = AcquisitionProfileFixtures::sourceDay();
     $route = ListingStoreRepository::id('entry-route')->value;
-    DB::table('prc_network_route_profiles')->insertOrIgnore(['id' => $route, 'profile_key' => 'entry', 'policy_version' => 1]);
     $profile = EisCrawlerFactory::new()->create(['listing_kind' => $kind, 'route_profile_id' => $route,
         'filter' => new EisSearchFilter(okpd2Codes: ['43'], publishedFrom: $day, publishedTo: $day),
         'schedule' => '* * * * *']);

@@ -224,8 +224,6 @@ test('FeederDaemon отправляет в карантин feeder_wake с не�
         ),
     );
     expect(ExecutionFixtures::work($work)->state)->toBe('failed_item');
-
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     $seq = (int) DB::table('prc_process_work')->where('id', $work->value->value)->value('transition_seq');

@@ -22,6 +22,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 
 /**
  * Операторские действия на карточке анализа: «Проверено», «Отклонить с коррекцией»,
@@ -30,6 +31,11 @@ use Illuminate\Support\Facades\Auth;
 class ViewAnalysis extends ViewRecord
 {
     protected static string $resource = AnalysisResource::class;
+
+    public function getBreadcrumb(): string
+    {
+        return Str::limit((string) $this->getRecordTitle(), 60);
+    }
 
     protected function getHeaderActions(): array
     {

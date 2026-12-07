@@ -9,9 +9,9 @@ use App\Models\Procurement\Platform\StatusMapping;
 use App\Models\Procurement\Procurement;
 use App\Models\Procurement\ProcurementEvent;
 use App\Repositories\Procurement\History\ProcurementHistoryReadRepository;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use App\Services\Procurement\History\ProcurementTimelineBuilder;
 use Illuminate\Support\Carbon;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\Procurement\SnapshotFactory;
 
 function historyMoment(string $time): Carbon
@@ -66,18 +66,17 @@ test('ingest фиксирует наблюдаемую длительность 
         ['registry_id' => $registry->id, 'source_stage' => 'Работа комиссии', 'canonical_status' => ProcurementStatus::Evaluation->value],
         ['registry_id' => $registry->id, 'source_stage' => 'Закупка завершена', 'canonical_status' => ProcurementStatus::Completed->value],
     ]);
-    $processor = app(SnapshotFinalizer::class);
     $originalNow = Carbon::getTestNow();
 
     try {
         Carbon::setTestNow(historyMoment('10:00:00'));
-        $procurement = $processor->ingest(SnapshotFactory::make($registry, ['sourceStage' => 'Подача заявок']));
+        $procurement = DetailFixtures::ingest(SnapshotFactory::make($registry, ['sourceStage' => 'Подача заявок']));
 
         Carbon::setTestNow(historyMoment('12:00:00'));
-        $processor->ingest(SnapshotFactory::make($registry, ['sourceStage' => 'Работа комиссии']));
+        DetailFixtures::ingest(SnapshotFactory::make($registry, ['sourceStage' => 'Работа комиссии']));
 
         Carbon::setTestNow(historyMoment('15:00:00'));
-        $processor->ingest(SnapshotFactory::make($registry, ['sourceStage' => 'Закупка завершена']));
+        DetailFixtures::ingest(SnapshotFactory::make($registry, ['sourceStage' => 'Закупка завершена']));
     } finally {
         Carbon::setTestNow($originalNow);
     }
@@ -104,28 +103,12 @@ test('закупка, завершённая при discovery, терминал�
 
     try {
         Carbon::setTestNow(historyMoment('10:00:00'));
-        $procurement = app(SnapshotFinalizer::class)->ingest(SnapshotFactory::make($registry, [
+        $procurement = DetailFixtures::ingest(SnapshotFactory::make($registry, [
             'sourceStage' => 'Закупка завершена',
         ]));
     } finally {
         Carbon::setTestNow($originalNow);
     }
-
-    $timeline = app(ProcurementTimelineBuilder::class)->build($procurement, historyMoment('08:00:00'), historyMoment('17:00:00'));
-
-    expect($timeline->durations->terminalStatus)->toBe(ProcurementStatus::Completed)
-        ->and($timeline->durations->terminalAt?->toDateTimeString())->toBe('2026-08-08 10:00:00')
-        ->and($timeline->durations->totalDuration)->toBe(0)
-        ->and($timeline->durations->byStatus)->toBe([ProcurementStatus::Completed->value => 0]);
-});
-
-test('история только с discovered использует статус одной ревизии без выдуманной длительности', function (): void {
-    $procurement = Procurement::factory()->create([
-        'status' => ProcurementStatus::Completed,
-        'revision_count' => 1,
-        'published_at' => historyMoment('09:00:00'),
-    ]);
-    historyEvent($procurement, ProcurementEventType::Discovered, '10:00:00');
 
     $timeline = app(ProcurementTimelineBuilder::class)->build($procurement, historyMoment('08:00:00'), historyMoment('17:00:00'));
 

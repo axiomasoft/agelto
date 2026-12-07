@@ -119,7 +119,7 @@ final readonly class EisListingPartitioner implements ListingFilterCodec, Listin
         $p = EisListingCursor::decode($cursor);
 
         return ContentHash::of(json_encode([$registryId, $p->filterHash->hex,
-            $accessPolicy->hex, $adapterVersion, $p->dateField, $p->lowCents, $p->streamUpperBound(), $p->blockSize], JSON_THROW_ON_ERROR));
+            $accessPolicy->hex, $adapterVersion, $p->dateField, $p->lowCents, $p->highCents, $p->blockSize], JSON_THROW_ON_ERROR));
     }
 
     /** Pure closing/outage recovery from the immutable assignment, independent of the current profile. */

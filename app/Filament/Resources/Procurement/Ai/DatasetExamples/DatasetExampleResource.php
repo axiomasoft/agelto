@@ -26,15 +26,15 @@ class DatasetExampleResource extends Resource
 
     protected static ?string $model = DatasetExample::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Закупки';
+    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
 
-    protected static ?int $navigationSort = 50;
+    protected static ?int $navigationSort = 58;
 
-    protected static ?string $navigationLabel = 'Проверенные примеры';
+    protected static ?string $navigationLabel = 'Эталонные ответы';
 
-    protected static ?string $modelLabel = 'проверенный пример';
+    protected static ?string $modelLabel = 'эталонный ответ';
 
-    protected static ?string $pluralModelLabel = 'проверенные примеры';
+    protected static ?string $pluralModelLabel = 'эталонные ответы';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 

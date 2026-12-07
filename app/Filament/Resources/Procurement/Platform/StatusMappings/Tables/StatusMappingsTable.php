@@ -75,7 +75,7 @@ final class StatusMappingsTable
                     ->label('Статус в реестре закупок')
                     ->options(ProcurementStatus::class),
                 Filter::make('only_unknown')
-                    ->label('Только unknown')
+                    ->label('Только неопределённые')
                     ->query(fn (Builder $query): Builder => $query->where(
                         'canonical_status',
                         ProcurementStatus::Unknown->value,

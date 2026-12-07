@@ -31,8 +31,6 @@ use App\Services\Procurement\Proxyma\Catalog\ProfileResolver as ProxyResolver;
 use Database\Factories\Platforms\Eis\EisCrawlerFactory;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Infrastructure\Database\PackageSchema;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog as RouteRepository;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -57,15 +55,13 @@ test('standalone adapter canary validates through the new owner without domain p
         $definition = (new PlatformRegistry(config()))->get(new PlatformCode('eis'));
         $profile = EisCrawlerFactory::new()->create();
         app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
         $control = DB::table('prc_control_scopes')->where('scope_key', 'acquisition')->sole();
         app(ProcessTransaction::class)->run(fn () => app(ControlRepository::class)
             ->setMode('acquisition', ControlMode::Paused, null, 'Diagnostic while paused',
                 $control->control_version, LedgerFixtures::uuid(), LedgerFixtures::uuid()));
         $routeKey = app(OutboundPolicy::class)->defaultRouteProfile;
-        $route = app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile($routeKey, $fixture->route->routeId->value));
         ProxymaCallerFixtures::install($wire);
-        $routeId = DB::table('prc_network_route_profiles')->where('profile_key', $routeKey)->value('id');
+        $routeId = DB::table(PackageSchema::tables()['route_profiles'])->where('profile_key', $routeKey)->value('id');
         $filter = new EisListingFilter(['123']);
         $plan = (new EisListingPartitioner)->plan($filter, '2026-01-01', '2026-01-01');
         $wire->respond('/listing', file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Csv/neutral-empty.csv')),
@@ -100,9 +96,6 @@ test('registered diagnostic runner prepares two bounded reads and keeps canonica
             'platform_id' => $profile->registry->platform_id, 'code' => '43', 'external_id' => '123',
         ]);
         app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
-        $key = app(OutboundPolicy::class)->defaultRouteProfile;
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile($key, $fixture->route->routeId->value));
         ProxymaCallerFixtures::install($wire);
         app()->instance(AcquisitionDiagnostic::class, app()->makeWith(AcquisitionDiagnostic::class, ['urls' => $wire->policy()]));
         $body = file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Csv/neutral-valid.csv'));
@@ -139,9 +132,6 @@ test('diagnostic failures retain physical evidence without publishing or blindly
         $profile = EisCrawlerFactory::new()->create();
         Okpd2Node::factory()->create(['platform_id' => $profile->registry->platform_id, 'code' => '43', 'external_id' => '123']);
         app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
-        $key = app(OutboundPolicy::class)->defaultRouteProfile;
-        app(ProcessTransaction::class)->run(fn () => app(RouteRepository::class)->ensureProfile($key, $fixture->route->routeId->value));
         ProxymaCallerFixtures::install($wire);
         app()->instance(AcquisitionDiagnostic::class, app()->makeWith(AcquisitionDiagnostic::class, ['urls' => $wire->policy()]));
         $body = match ($failure) {

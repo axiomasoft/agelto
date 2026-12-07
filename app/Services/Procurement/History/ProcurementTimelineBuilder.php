@@ -53,21 +53,6 @@ final readonly class ProcurementTimelineBuilder
         $terminalStatus = null;
         $terminalAt = null;
 
-        if ($statusEvents->isEmpty() && $discoveredAt !== null) {
-            $legacyStatus = $this->legacyInitialStatus(procurement: $procurement);
-
-            if ($legacyStatus !== null) {
-                $activeStatus = $legacyStatus;
-                $activeSince = $discoveredAt;
-
-                if ($legacyStatus->isTerminal()) {
-                    $terminalStatus = $legacyStatus;
-                    $terminalAt = $discoveredAt;
-                    $byStatus[$legacyStatus->value] = 0;
-                }
-            }
-        }
-
         foreach ($statusEvents as $event) {
             $newStatus = ProcurementStatus::tryFrom($this->nullableString($event->getRawOriginal('new_value')) ?? '');
 
@@ -104,20 +89,6 @@ final readonly class ProcurementTimelineBuilder
             totalDuration: $discoveredAt !== null && $terminalAt !== null ? (int) $discoveredAt->diffInSeconds($terminalAt) : null,
             byStatus: $byStatus,
         );
-    }
-
-    /**
-     * Legacy discovered-only histories contain no temporal evidence of a later transition.
-     * A one-revision procurement therefore safely treats its persisted status as initial; a
-     * multi-revision history remains unknown rather than inventing an intermediate status.
-     */
-    private function legacyInitialStatus(Procurement $procurement): ?ProcurementStatus
-    {
-        if ($this->rawInt($procurement->getRawOriginal('revision_count'), 'revision_count') !== 1) {
-            return null;
-        }
-
-        return ProcurementStatus::tryFrom($this->rawString($procurement->getRawOriginal('status'), 'status'));
     }
 
     private function eventType(ProcurementEvent $event): ProcurementEventType

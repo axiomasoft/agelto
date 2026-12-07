@@ -7,7 +7,6 @@ use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use AzGuard\Storage\Internal\StorageRegistry;
 use AzGuard\Testing\InteractsWithAzGuard;
-use Database\Seeders\NetworkAuthoritySeeder;
 use Illuminate\Database\Events\MigrationsStarted;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
@@ -24,8 +23,6 @@ abstract class TestCase extends BaseTestCase
     use InteractsWithAzGuard;
 
     protected bool $dropTypes = true;
-
-    protected string $seeder = NetworkAuthoritySeeder::class;
 
     protected function setUp(): void
     {

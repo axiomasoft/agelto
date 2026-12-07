@@ -95,7 +95,6 @@ function archivePipelineParent(Document $document, string $content, string $file
 test('format corpus: архив создаёт children, каждый проходит обычную подготовку, а parent не скрининг', function () {
     Storage::fake('s3');
     Queue::fake();
-    config(['ai.screening.enabled' => true]);
 
     $nestedArchive = archivePipelineZip(['deep/unsupported.bin' => 'nested unsupported']);
     $parent = Document::factory()->create(['status' => DocumentStatus::Downloaded]);

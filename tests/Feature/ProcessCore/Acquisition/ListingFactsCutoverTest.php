@@ -16,9 +16,9 @@ use App\Repositories\Procurement\ProcurementReadRepository;
 use App\Services\Platforms\Eis\Csv\EisSummaryParser;
 use App\Services\Platforms\Eis\EisSourceClock;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use App\Services\Procurement\Acquisition\Listing\ListingStageCodec;
 use Illuminate\Support\Carbon;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\ProcessCore\ListingFixtures as F;
 
 test('listing cutover retains procedure bidding dates customer label and typed source metadata through publication', function (): void {
@@ -91,7 +91,7 @@ test('listing metadata patches only declared extension fields and keeps the publ
     $f = F::run();
     $registry = Registry::query()->findOrFail(app(ListingStoreRepository::class)->task($f['input'])->registryId);
     $base = F::summary('00043');
-    $p = app(SnapshotFinalizer::class)->ingest(new ProcurementSnapshotData($registry->id, $base->identity,
+    $p = DetailFixtures::ingest(new ProcurementSnapshotData($registry->id, $base->identity,
         'Old title', $base->sourceStage, Carbon::parse('2025-12-31'), Carbon::parse('2025-12-31'),
         extension: new EisDetailExtension(etpName: 'Saved ETP', ikz: 'old', hasCommonInfo: true)));
     $summary = new ProcurementSummary($base->identity, $base->title, $base->sourceStage, $base->publishedAt, $base->updatedAt,
@@ -142,7 +142,7 @@ test('missing listing columns preserve prior facts while explicitly empty column
     $summary = $parser->parse($row);
     expect($parser->parse([...$row, 'Наименование Заказчика' => '0'])->facts?->customerName)->toBe('0');
     expect(fn () => $parser->parse([...$row, 'Начало подачи заявок' => 'invalid date']))->toThrow(UnexpectedValueException::class);
-    $p = app(SnapshotFinalizer::class)->ingest(new ProcurementSnapshotData($registry->id, $summary->identity,
+    $p = DetailFixtures::ingest(new ProcurementSnapshotData($registry->id, $summary->identity,
         'Old title', $summary->sourceStage, Carbon::parse('2025-12-31'), Carbon::parse('2025-12-31'),
         procedureType: 'saved_type', procedureTypeRaw: 'Saved raw', biddingStartsAt: Carbon::parse('2025-12-31'),
         biddingEndsAt: Carbon::parse('2026-01-02'), attributes: ['customer_name' => 'Saved customer', 'diagnostic' => 'keep']));

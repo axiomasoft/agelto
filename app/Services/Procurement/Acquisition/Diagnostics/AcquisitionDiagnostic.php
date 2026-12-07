@@ -30,7 +30,6 @@ use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Repositories\Procurement\Network\AdapterHealthRepository;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Acquisition\Listing\AcquisitionSources;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionArtifacts;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionPlatformOutbound;
@@ -114,8 +113,7 @@ final readonly class AcquisitionDiagnostic
                 }
                 throw $failure;
             }
-            $requestsUsed = LedgerRow::one('SELECT count(*)::bigint AS total FROM prc_network_permits p JOIN prc_network_demands d ON d.id=p.demand_id WHERE d.operation_id=? AND p.authorized_at IS NOT NULL', [$handle->id->value])?->int('total') ?? 0;
-            $requestsUsed += CallerSendFacts::operationSends($handle->id->value);
+            $requestsUsed = CallerSendFacts::operationSends($handle->id->value);
             if ($owner->successfulRequestIds() === []) {
                 return new DiagnosticResponse($result, null, $requestsUsed);
             }

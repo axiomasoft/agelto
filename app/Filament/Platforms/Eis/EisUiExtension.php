@@ -46,8 +46,13 @@ final readonly class EisUiExtension implements PlatformUiExtension
     public function procurementInfolistSections(Procurement $procurement): array
     {
         $details = EisDetails::query()->find($procurement->id);
+        $hasDetails = $details !== null && (
+            filled($details->getAttribute('ikz'))
+            || filled($details->getAttribute('etp_number'))
+            || filled($details->getAttribute('registry_guid'))
+        );
 
-        return [Section::make('Номера в ЕИС и на площадке')->columns(2)->collapsible()->schema([
+        return [Section::make('Номера в ЕИС и на площадке')->columns(2)->collapsible()->collapsed(! $hasDetails)->schema([
             TextEntry::make('eis.ikz')->label('Код закупки (ИКЗ)')->hintIcon('heroicon-m-information-circle', 'Идентификационный код закупки в Единой информационной системе')->state($details?->getAttribute('ikz'))->placeholder('—'),
             TextEntry::make('eis.etp_number')->label('Номер на электронной площадке')->state($details?->getAttribute('etp_number'))->placeholder('—'),
             TextEntry::make('eis.registry_guid')->label('Идентификатор записи в ЕИС')->columnSpanFull()->state($details?->getAttribute('registry_guid'))->placeholder('—'),

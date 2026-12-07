@@ -378,14 +378,14 @@ final readonly class BlobStore
         $disk = Storage::disk($blob->disk);
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter && config("filesystems.disks.{$blob->disk}.driver") === 's3') {
             $claim = $this->artifacts->remoteRepairClaim($blob);
-            if ($claim === null) {
+            $claimedAt = $claim?->nullableString('repair_claimed_at');
+            $attempt = $claim?->nullableString('repair_attempt_id');
+            if ($claimedAt === null || $attempt === null) {
                 return false;
             }
-            $claimedAt = $claim->string('repair_claimed_at');
-            $attempt = $claim->nullableString('repair_attempt_id');
 
             // A subsequent writer can retry a missing or incomplete repair; the canonical key remains catalogued.
-            return $this->workspace->remoteWriterStopped($blob->disk, $attempt === null ? null : new ProcessUuid($attempt), unownedSince: $claimedAt)
+            return $this->workspace->remoteWriterStopped($blob->disk, new ProcessUuid($attempt))
                 && $this->artifacts->finishRemoteRepair($blob, claim: $claimedAt);
         }
         if (! $this->workspace->repairWriterStopped($blob)) {

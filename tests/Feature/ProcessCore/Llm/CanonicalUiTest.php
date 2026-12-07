@@ -29,7 +29,6 @@ pest()->group('acquisition-operations', 'analysis-execution');
 
 function canonicalUiViewer(): void
 {
-    test()->artisan('guard:sync-roles')->assertSuccessful();
     $viewer = User::factory()->create();
     $viewer->assignRole(SuperAdminRole::class);
     test()->actingAs($viewer);
@@ -189,7 +188,6 @@ test('canonical payload page selects only exact run linked UUIDs and distinguish
 
 test('canonical AI pages preserve direct URL permissions and malformed UUID rejection', function (): void {
     [$fixture, $run] = AiUiFixtures::accepted();
-    test()->artisan('guard:sync-roles')->assertSuccessful();
     test()->actingAs(User::factory()->create());
     expect(FixtureResource::canView($fixture))->toBeFalse();
     test()->get(FixtureResource::getUrl('view', ['record' => $fixture]))->assertForbidden();

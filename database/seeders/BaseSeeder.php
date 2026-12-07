@@ -8,16 +8,12 @@ use Database\Seeders\Platforms\Eis\EisCrawlerProfileSeeder;
 use Database\Seeders\Platforms\Eis\EisPlatformSeeder;
 use Database\Seeders\Procurement\Okpd2NodeSeeder;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Artisan;
 
 final class BaseSeeder extends Seeder
 {
     public function run(): void
     {
-        Artisan::call(command: 'guard:sync-roles');
-
         $this->call([
-            NetworkAuthoritySeeder::class,
             PlatformSeeder::class,
             AiRoutingSeeder::class,
             PromptSeeder::class,
@@ -25,6 +21,7 @@ final class BaseSeeder extends Seeder
             StatusMappingSeeder::class,
             Okpd2NodeSeeder::class,
             EisCrawlerProfileSeeder::class,
+            FixtureSeeder::class,
         ]);
     }
 }

@@ -42,6 +42,11 @@ final class ViewDocument extends ViewRecord
         return 'О документе';
     }
 
+    public function getBreadcrumb(): string
+    {
+        return Str::limit((string) $this->getRecordTitle(), 60);
+    }
+
     protected function getHeaderActions(): array
     {
         $document = $this->getRecord();

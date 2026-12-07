@@ -9,11 +9,11 @@ use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\ProcurementStoreRepository;
 use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use App\Support\Database\PostgresAdvisoryLock;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Postgres\ConcurrentTransactions;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\IdentityFixtureDefinition;
 use Tests\Support\Procurement\SnapshotFactory;
@@ -60,8 +60,8 @@ test('opaque identity сохраняет нули, регистр, whitespace и
     $values = ['00042', '42', 'Ab-1', 'ab-1', ' x', 'x ', 'x', 'é', "e\u{0301}", 'a:b|c'];
     foreach ($values as $value) {
         $snapshot = SnapshotFactory::make($registry, ['registryNumber' => $value]);
-        $first = app(SnapshotFinalizer::class)->ingest($snapshot);
-        $repeat = app(SnapshotFinalizer::class)->ingest($snapshot);
+        $first = DetailFixtures::ingest($snapshot);
+        $repeat = DetailFixtures::ingest($snapshot);
         expect($repeat->id)->toBe($first->id)->and($repeat->source_identity_value)->toBe($value)
             ->and($repeat->revision_count)->toBe(1);
     }
@@ -78,7 +78,7 @@ test('equal values платформ и независимо нумеруемых
     $secondary = Registry::factory()->for($platform)->create(['code' => 'secondary']);
     $ids = [];
     foreach ([$eis, $main, $secondary] as $registry) {
-        $ids[] = app(SnapshotFinalizer::class)->ingest(SnapshotFactory::make($registry, ['registryNumber' => '00042']))->id;
+        $ids[] = DetailFixtures::ingest(SnapshotFactory::make($registry, ['registryNumber' => '00042']))->id;
     }
     expect(array_unique($ids))->toHaveCount(3);
     $identity = app(IdentityResolver::class)->forRegistry($main->id, '00042');
@@ -106,7 +106,7 @@ test('lock encoding не смешивает delimiters и не меняет exac
         DB::statement('SET LOCAL search_path = public, pg_catalog');
         expect((int) DB::scalar("SELECT hashtextextended('any tuple', 0)"))->toBe(441142);
         foreach (['a:b', 'a|b'] as $value) {
-            app(SnapshotFinalizer::class)->ingest(SnapshotFactory::make($registry, ['registryNumber' => $value]));
+            DetailFixtures::ingest(SnapshotFactory::make($registry, ['registryNumber' => $value]));
         }
     });
     expect(Procurement::query()->count())->toBe(2);

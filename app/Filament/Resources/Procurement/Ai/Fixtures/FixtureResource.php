@@ -41,11 +41,11 @@ class FixtureResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Закупки';
+    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
 
-    protected static ?int $navigationSort = 40;
+    protected static ?int $navigationSort = 55;
 
-    protected static ?string $navigationLabel = 'Образцы документов';
+    protected static ?string $navigationLabel = 'Эталонные документы';
 
     protected static ?string $modelLabel = 'эталонный документ';
 

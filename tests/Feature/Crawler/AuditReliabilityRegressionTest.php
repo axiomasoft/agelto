@@ -44,7 +44,7 @@ test('Process duplicate queued delivery cannot disturb an active owner or emit a
     $generation = E::work($run['work'])->dispatch_generation;
     (new ExecuteWorkJob($run['work']->value->value, $generation, LedgerFixtures::uuid()->value, 1))->handle(app(WorkRunner::class));
     expect(DB::table('prc_process_work as w')->where('id', $run['work']->value->value)->selectRaw('to_jsonb(w)::text AS snapshot')->value('snapshot'))->toBe($before)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0)->and(DB::table('prc_process_attempts')->count())->toBe(1);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0)->and(DB::table('prc_process_attempts')->count())->toBe(1);
     Queue::assertNothingPushed();
 });
 
@@ -57,10 +57,19 @@ test('Process expired-work recovery cannot shorten a newer absolute target coold
         FinalizeFixtures::running($run['work']);
         FinalizeFixtures::expire($run['work']);
         $until = DB::selectOne("SELECT (clock_timestamp()+interval '10 minutes')::text AS at")->at;
-        DB::table('prc_target_health')->where('target_id', $network->target->value)->update(['state' => 'open', 'open_until' => $until]);
+        DB::table('pxm_targets')->insertOrIgnore([
+            'id' => $network->target->value, 'tenant_key' => 'system', 'target_key' => 'source:'.$network->target->value,
+            'canonical_origin' => $network->url->origin->value(), 'destination_policy_key' => 'default', 'revision' => 1,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('pxm_target_health')->upsert([
+            'id' => LedgerFixtures::uuid()->value, 'tenant_key' => 'system', 'target_id' => $network->target->value,
+            'state' => 'open', 'availability' => 'unavailable', 'health_epoch' => 1, 'state_version' => 1,
+            'open_until' => $until, 'recent_openings' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ], ['tenant_key', 'target_id'], ['state', 'open_until']);
         expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(1)
-            ->and(DB::table('prc_target_health')->where('target_id', $network->target->value)->value('open_until'))->toBe($until)
-            ->and(E::work($run['work'])->state)->toBe('ready')->and(DB::table('prc_request_attempts')->count())->toBe(0);
+            ->and(DB::table('pxm_target_health')->where('target_id', $network->target->value)->value('open_until'))->toBe($until)
+            ->and(E::work($run['work'])->state)->toBe('ready')->and(DB::table('pxm_attempts')->count())->toBe(0);
     } finally {
         PermitFixtures::clean();
     }

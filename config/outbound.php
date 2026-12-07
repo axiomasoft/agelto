@@ -48,9 +48,9 @@ return [
         'independence_group' => env('OUTBOUND_DIRECT_INDEPENDENCE_GROUP'),
     ],
 
-    // Bounded legacy_bridge owner (bp-ddl-network): lease продлевается только пока open/live и не
+    // Bounded standalone outbound owner: lease продлевается только пока open/live и не
     // дальше фиксированного deadline; deadline ограничен самым длинным lane (download lease 420 s).
-    'legacy_bridge' => [
+    'standalone_operation' => [
         'lease_seconds' => 60,
         'max_deadline_seconds' => 420,
     ],
@@ -69,16 +69,6 @@ return [
         'tls_bundles' => ['zakupki.gov.ru' => base_path('docker/php/certs/russian-trusted-ca.pem')],
     ],
 
-    // Historical health policy used when transferring legacy projection windows to Proxyma.
-    // Active network health thresholds are owned by proxyma.health.
-    'health' => [
-        'global_consecutive' => 5, 'global_base_seconds' => 1800, 'global_cap_seconds' => 21600,
-        'route_target_consecutive' => 5, 'route_target_min_sample' => 10, 'route_target_failure_percent' => 60,
-        'route_target_window_seconds' => 600, 'route_target_base_seconds' => 300, 'route_target_cap_seconds' => 3600,
-        'stable_decay_seconds' => 600, 'corroboration_window_seconds' => 300,
-        'origin_cooldown_seconds' => 900, 'probe_reserve_seconds' => 30,
-        'waf_cooldown_seconds' => 330,
-    ],
     'adapter_health' => [
         'policy_version' => 1, 'distinct_inputs' => 3, 'window_seconds' => 300,
         'ramp_successes' => 3, 'normal_concurrency' => 8,

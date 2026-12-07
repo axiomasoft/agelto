@@ -43,7 +43,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -68,7 +67,6 @@ function workAdapterFixture(WireFixture $wire): array
     app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->code, [
         new SourceTargetDefinition('card', 'detail', $f->url->origin, [$f->profile], adapterContract: $contract),
     ]));
-    HistoricalNetworkFixtures::synchronize();
     ProxymaCallerFixtures::install($wire);
     FinalizeFixtures::authority([StageCode::Listing]);
     $work = ExecutionFixtures::listingWork();

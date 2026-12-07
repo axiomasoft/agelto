@@ -37,6 +37,7 @@ class EstimatesTable
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('is_primary')->label('Вариант сметы')->badge()
                     ->state(fn (Estimate $record): string => $record->is_primary ? 'Основная' : 'Кандидат')
+                    ->color(fn (Estimate $record): string => $record->is_primary ? 'success' : 'gray')
                     ->tooltip('Основная смета выбрана из результатов разбора документа'),
                 TextColumn::make('procurement.title')
                     ->label('Закупка')
@@ -68,6 +69,7 @@ class EstimatesTable
                 TextColumn::make('validation_status')
                     ->label('Проверка сметы')
                     ->formatStateUsing(fn (string $state): string => AdminPresentation::label(EstimateValidationStatus::class, $state))
+                    ->color(fn (string $state): string => AdminPresentation::color(EstimateValidationStatus::class, $state))
                     ->badge()
                     ->sortable(),
                 // Агрегат withCount из getEloquentQuery() сохраняет постоянное число запросов списка.

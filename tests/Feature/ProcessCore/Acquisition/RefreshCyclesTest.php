@@ -16,7 +16,6 @@ use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\User;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Repositories\Procurement\Crawler\RefreshRepository;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use App\Services\Procurement\Acquisition\Status\StatusRefreshHandler;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
@@ -77,7 +76,7 @@ test('status received before a newer head is history only and requests reconcili
     $lease = FinalizeFixtures::running($work);
     $handler = new StatusRefreshHandler(app(RefreshRepository::class), app(DetailSnapshotRepository::class), new DetailFixtureSource([new DetailFetched($snapshot)], ['attributes']), new FetchOutcomeBridge);
     $out = $handler->execute($input, app(ExecutionContextFactory::class)->open($lease));
-    app(SnapshotFinalizer::class)->ingest(SnapshotFactory::make($f['p']->registry ?? throw new LogicException('Missing registry'), ['registryNumber' => $f['p']->source_identity_value, 'title' => 'New head', 'sourceStage' => 'Работа комиссии']));
+    F::ingest(SnapshotFactory::make($f['p']->registry ?? throw new LogicException('Missing registry'), ['registryNumber' => $f['p']->source_identity_value, 'title' => 'New head', 'sourceStage' => 'Работа комиссии']));
     app(WorkFinalizer::class)->finish($lease, $out);
     expect($f['p']->refresh()->title)->toBe('New head')->and($f['p']->source_stage)->toBe('Работа комиссии')
         ->and(DB::table('prc_detail_snapshots')->where('part_key', 'like', '%:status')->count())->toBe(1)

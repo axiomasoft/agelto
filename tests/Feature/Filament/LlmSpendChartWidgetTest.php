@@ -18,7 +18,6 @@ beforeEach(fn () => ProviderReportFixtures::reset());
 // далёкая дата ушла бы в несуществующую партицию — тот же приём, что в `UsageSourceTest`.
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
-beforeEach(fn () => artisan('guard:sync-roles'));
 
 function llmSpendChartWidgetData(LlmSpendChartWidget $widget): array
 {

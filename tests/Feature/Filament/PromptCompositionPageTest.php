@@ -13,8 +13,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 use function Pest\Laravel\get;
 
-beforeEach(fn () => artisan('guard:sync-roles')->assertExitCode(0));
-
 function promptCompositionViewer(): void
 {
     $user = User::factory()->create();

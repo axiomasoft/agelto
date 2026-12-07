@@ -20,8 +20,6 @@ use Livewire\Livewire;
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
-beforeEach(fn () => artisan('guard:sync-roles'));
-
 function statusMappingResourceOperator(): User
 {
     $operator = User::factory()->create();

@@ -20,8 +20,6 @@ use Filament\Facades\Filament;
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
-beforeEach(fn () => artisan('guard:sync-roles'));
-
 test('суперадмин проходит на admin-панель, пользователь без ролей — нет', function () {
     $panel = Filament::getPanel('admin');
 
@@ -77,15 +75,16 @@ test('прямые admin URL повторно проверяют роль, а н
 
     actingAs($analyst);
     $this->get('/admin/procurement/platform/platforms')->assertForbidden();
+    $this->get('/admin/proxyma/routes')->assertForbidden();
 
     actingAs($operator);
     $this->get('/admin/azguard-roles')->assertNotFound();
-    $this->get('/admin/proxyma/routes')->assertForbidden();
+    $this->get('/admin/proxyma/routes')->assertOk();
 
     actingAs($superAdmin);
     $this->get('/admin/procurement/platform/platforms')->assertOk();
     $this->get('/admin/azguard-roles')->assertNotFound();
-    $this->get('/admin/proxyma/routes')->assertForbidden();
+    $this->get('/admin/proxyma/routes')->assertOk();
 });
 
 test('Dashboard, FinalPromptPage и LlmSpendChartWidget авторизуются через AzGuard для оператора и аналитика и закрыты без права', function () {

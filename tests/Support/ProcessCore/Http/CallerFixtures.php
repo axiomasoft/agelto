@@ -9,12 +9,13 @@ use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Platform\Registry;
-use App\Services\Procurement\Network\Contracts\LegacyOutbound;
-use App\Services\Procurement\Network\LegacyOutboundClient;
+use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Network\SourceCatalogSync;
+use App\Services\Procurement\Network\StandaloneOutboundClient;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
+use Proxyma\Infrastructure\Database\PackageSchema;
+use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 
 final class CallerFixtures
 {
@@ -29,46 +30,47 @@ final class CallerFixtures
             'documents.allowed_hosts' => ['fixture.test'],
             'platforms.eis.documents_allowed_hosts' => ['fixture.test'],
             'outbound.http.tls_bundles' => ['fixture.test' => $wire->root.'/cert.pem']]);
-        app()->instance(LegacyOutbound::class, app()->makeWith(LegacyOutboundClient::class, ['urls' => $wire->policy()]));
+        $client = app()->makeWith(StandaloneOutboundClient::class, ['urls' => $wire->policy()]);
+        app()->instance(StandaloneOutbound::class, $client);
+        app()->instance(StandaloneOutboundClient::class, $client);
         $platform = Platform::query()->firstOrCreate(['code' => 'eis'], ['name' => 'ЕИС', 'base_url' => $wire->url('/')->reveal(), 'is_active' => true]);
         $registry = Registry::query()->firstOrCreate(['platform_id' => $platform->id, 'code' => 'fz44'], ['name' => '44-ФЗ', 'settings' => []]);
         app(SourceCatalogSync::class)->syncRegistered(['eis']);
-        HistoricalNetworkFixtures::synchronize();
-        self::healthReady();
+        ProxymaCallerFixtures::install($wire);
 
         return $registry;
     }
 
     public static function healthReady(): void
     {
-        HistoricalNetworkFixtures::synchronize();
-        // Prior successful canary is fixture setup; the actual sends still require real owners/permits.
-        foreach (['prc_route_health', 'prc_route_target_health', 'prc_target_health'] as $table) {
-            DB::table($table)->update(['state' => 'closed']);
+        $tables = PackageSchema::tables();
+        if (! Schema::hasTable($tables['route_health'])) {
+            return;
         }
-        DB::table('prc_network_budgets')->update(['emission_interval_us' => 100_000]);
+        foreach (['route_health', 'route_target_health', 'profile_health', 'target_health'] as $name) {
+            DB::table($tables[$name])->update($name === 'target_health' ? ['state' => 'closed', 'availability' => 'available'] : ['state' => 'closed']);
+        }
+        DB::table($tables['budgets'])->update(['emission_interval_us' => 100_000]);
     }
 
     public static function provider(WireFixture $wire): void
     {
-        app()->instance(LegacyOutbound::class, app()->makeWith(LegacyOutboundClient::class, ['urls' => $wire->policy()]));
+        $client = app()->makeWith(StandaloneOutboundClient::class, ['urls' => $wire->policy()]);
+        app()->instance(StandaloneOutbound::class, $client);
+        app()->instance(StandaloneOutboundClient::class, $client);
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('wire'), [
             new SourceTargetDefinition('provider:wire:api', 'provider', $wire->url('/')->origin, [TransportFixtures::profile()]),
         ]));
-        HistoricalNetworkFixtures::synchronize();
-        DB::table('prc_network_route_profile_members')->insert([
-            'profile_id' => DB::table('prc_network_route_profiles')->where('profile_key', 'llm')->sole()->id,
-            'route_id' => DB::table('prc_network_routes')->where('kind', 'direct')->sole()->id,
-        ]);
-        self::healthReady();
+        ProxymaCallerFixtures::install($wire);
     }
 
     public static function assertAccounting(WireFixture $wire, int $sends, string $caller): void
     {
+        $tables = PackageSchema::tables();
         expect($wire->receipts())->toHaveCount($sends)
             ->and(DB::table('prc_outbound_operations')->where('caller_code', $caller)->where('state', 'closed')->count())->toBe($sends)
-            ->and(DB::table('prc_network_permits')->count())->toBe($sends)
-            ->and(DB::table('prc_request_attempts')->whereNotNull('finished_at')->count())->toBe($sends)
+            ->and(DB::table($tables['permits'])->count())->toBe($sends)
+            ->and(DB::table($tables['attempts'])->whereNotNull('finished_at')->count())->toBe($sends)
             ->and(Schema::hasTable('prc_fetches'))->toBeFalse();
     }
 }

@@ -55,10 +55,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    ProxymaFixtures::resetAuthority();
-    // Integration suites commit outside a test transaction: budgets created by the registered
-    // catalog and permit reservation would otherwise leak into later Feature tests.
-    DB::statement('TRUNCATE prc_network_budgets CASCADE');
+    PermitFixtures::clean();
 });
 
 function reserveRealDefinitionPermit(OutboundRequestPlan $plan, OutboundExecutionContext $context): array
@@ -117,7 +114,6 @@ test('retirement реального Definition отклоняет reserved и н
             ->and(DB::table(PackageSchema::tables()['permits'])->where('id', $permit->permitId->value)->value('state'))->toBe('cancelled_before_send')
             ->and(DB::table(PackageSchema::tables()['reservations'])->where('permit_id', $permit->permitId->value)->where('state', 'reserved')->count())->toBe(0)
             ->and($new)->toBeInstanceOf(TransportBlocked::class)
-            ->and(DB::table('prc_request_attempts')->count())->toBe(0)
             ->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(0)
             ->and($wire->receipts())->toBe([])
             ->and(app(SourceCatalogRepository::class)->targetForCall($jsonId, null, 'detail', 'http://fixture-http:8080'))->not->toBeNull();

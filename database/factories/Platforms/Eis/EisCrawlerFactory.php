@@ -12,7 +12,7 @@ use App\Models\Procurement\Platform\Registry;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Spatie\LaravelData\Data;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
+use Tests\Support\ProcessCore\StandaloneBusinessNetwork;
 
 /**
  * @extends Factory<Crawler>
@@ -63,18 +63,22 @@ final class EisCrawlerFactory extends Factory
     public function withoutProxy(): self
     {
         return $this->state(state: ['route_profile_id' => static function (): string {
-            return HistoricalNetworkFixtures::directProfile();
+            return StandaloneBusinessNetwork::ensureDefaultProfile();
         }]);
     }
 
-    public function withProxies(object ...$proxies): self
+    public function withProxies(string|object ...$proxies): self
     {
         if ($proxies === []) {
             throw new \InvalidArgumentException('Состоянию withProxies нужен хотя бы один узел.');
         }
 
         return $this->state(state: ['route_profile_id' => static function () use ($proxies): string {
-            return app(ProcessTransaction::class)->run(static fn (): string => HistoricalNetworkFixtures::profileForProxies($proxies));
+            $routeIds = array_map(static fn (string|object $proxy): string => is_string($proxy)
+                ? $proxy
+                : (string) ($proxy->route_id ?? $proxy->id), $proxies);
+
+            return app(ProcessTransaction::class)->run(static fn (): string => StandaloneBusinessNetwork::profile($routeIds));
         }]);
     }
 }

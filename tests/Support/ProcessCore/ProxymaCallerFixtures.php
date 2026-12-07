@@ -9,10 +9,10 @@ use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\TrafficClass;
-use App\Models\Procurement\Proxyma\ProfileLink;
 use App\Models\Procurement\Proxyma\TargetLink;
-use App\Services\Procurement\Network\LegacyOutboundClient;
+use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Network\OutboundPolicy;
+use App\Services\Procurement\Network\StandaloneOutboundClient;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use App\Services\Procurement\Proxyma\Caller\CallerPolicyContext;
@@ -31,18 +31,17 @@ use Proxyma\Application\Execution\WireSealer;
 use Proxyma\Application\Extensions\DefinitionRegistry;
 use Proxyma\Application\Policy\PolicyResolver;
 use Proxyma\Application\Routing\RouteSelector;
+use Proxyma\Contracts\Admission\WorkBudget;
 use Proxyma\Contracts\Authorization\Authorizer;
+use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Contracts\Bindings\BindingCommands;
 use Proxyma\Contracts\Catalog\CatalogCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Contracts\Execution\DestinationResolver;
 use Proxyma\Contracts\Extensions\ExtensionProvider;
 use Proxyma\Contracts\Policy\PolicyCommands;
 use Proxyma\Contracts\Security\SecretResolver;
-use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Contracts\Security\TlsTrustPolicy;
-use Proxyma\Contracts\Admission\WorkBudget;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Admission\DemandWait;
 use Proxyma\Domain\Admission\ReservationInput;
@@ -66,12 +65,15 @@ use Proxyma\Infrastructure\Database\CatalogProvisioner;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Http\DnsResolver;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\TestEnvironmentGuard;
 
 final class ProxymaCallerFixtures implements ExtensionProvider
 {
+    public const string DIRECT_ROUTE_ID = '00000000-0000-4000-8000-000000000001';
+
+    public const string DEFAULT_PROFILE_ID = '00000000-0000-4000-8000-000000000002';
+
     public function register(DefinitionRegistry $registry): void
     {
         $registry->registerPanel(new P\PanelDefinition('default', 'agelto.subjects',
@@ -80,14 +82,13 @@ final class ProxymaCallerFixtures implements ExtensionProvider
                     'http.max_redirects', 'route.allow_direct', 'routes.denied', 'destinations.allowed', 'route.strategy']), TrafficClass::cases())));
     }
 
-    public static function install(WireFixture $wire, string $routeStrategy = 'uniform_random', bool $copyLegacyBudgetConstraints = false): void
+    public static function install(WireFixture $wire, string $routeStrategy = 'uniform_random', int $emissionIntervalUs = 100_000, int $maxInflight = 2): void
     {
         TestEnvironmentGuard::assertActiveTestDatabase(app());
         $expectedDb = config('database.connections.pgsql.database');
         if (getenv('PROCESS_CORE_TEST') !== '1' || DB::selectOne('SELECT current_database() AS db')->db !== $expectedDb) {
             throw new \LogicException('Caller fixtures require isolated agelto_test.');
         }
-        ProxymaFixtures::resetAuthority();
         $package = is_dir(base_path('vendor/axiomasoft/proxyma-core')) ? base_path('vendor/axiomasoft/proxyma-core') : base_path('vendor/axiomasoft/proxyma');
         // RefreshDatabase удаляет tables/migration records, но PostgreSQL trigger functions остаются.
         // Guard выше и stopped serial rig ограничивают cleanup только disposable package schema.
@@ -104,50 +105,34 @@ final class ProxymaCallerFixtures implements ExtensionProvider
         }
         $tables = DB::select("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'pxm\\_%' ESCAPE '\\'");
         DB::statement('TRUNCATE '.implode(', ', array_map(fn ($r) => '"'.$r->tablename.'"', $tables)).' CASCADE');
-        DB::statement('TRUNCATE prc_proxyma_owner_links, prc_proxyma_binding_links, prc_proxyma_profile_links, prc_proxyma_target_links');
+        DB::statement('TRUNCATE prc_proxyma_target_links');
         self::configure();
         $tenant = P\TenantKey::system();
         $actor = fn () => new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'isolated local caller', 0, Uuid::random()->value);
         app(PolicyCommands::class)->update(new P\UpdatePolicyCommand(Uuid::random(), $tenant, P\PolicyScope::Global,
             P\TenantKey::SYSTEM, '{"schema_version":1,"operations":{}}', $actor()));
         $catalog = app(CatalogCommands::class);
-        foreach (DB::table('prc_network_routes')->get() as $route) {
-            $endpoint = null;
-            $kind = C\RouteKind::from($route->kind);
-            if ($kind === C\RouteKind::Proxy) {
-                $proxy = DB::table('prc_proxies')->where('route_id', $route->id)->sole();
-                $endpoint = Uuid::random();
-                $catalog->upsertEndpoint(new C\UpsertEndpointCommand($endpoint, $tenant, C\ProxyProtocol::Http,
-                    $proxy->host, (int) $proxy->port, null, $actor()));
-            }
-            $catalog->upsertRoute(new C\UpsertRouteCommand(new Uuid($route->id), $tenant, $route->route_key,
-                $kind, $endpoint, true, C\EgressIdentity::explicit($route->egress_id), null, false, $actor()));
+        $directId = new Uuid(self::DIRECT_ROUTE_ID);
+        $directEgress = app(OutboundPolicy::class)->directEgressId;
+        $catalog->upsertRoute(new C\UpsertRouteCommand($directId, $tenant, 'direct', C\RouteKind::Direct, null, true,
+            C\EgressIdentity::explicit($directEgress), null, false, $actor()));
+        $fallback = new Uuid(self::DEFAULT_PROFILE_ID);
+        $defaultProfileKey = app(OutboundPolicy::class)->defaultRouteProfile;
+        $catalog->upsertProfile(new C\UpsertRouteProfileCommand($fallback, $tenant, $defaultProfileKey, [$directId], $routeStrategy, $actor()));
+        $providerProfileKey = app(OutboundPolicy::class)->providerRouteProfile;
+        if ($providerProfileKey !== $defaultProfileKey) {
+            $catalog->upsertProfile(new C\UpsertRouteProfileCommand(Uuid::random(), $tenant, $providerProfileKey, [$directId], $routeStrategy, $actor()));
         }
-        $routeRows = DB::table('prc_network_routes')->get(['id', 'egress_id']);
-        $routeIds = $routeRows->pluck('id')->map(fn ($id) => new Uuid($id))->all();
-        $fallback = Uuid::random();
-        $catalog->upsertProfile(new C\UpsertRouteProfileCommand($fallback, $tenant, 'fixture-caller', $routeIds, 'uniform_random', $actor()));
-        foreach (DB::table('prc_network_route_profiles')->get() as $profile) {
-            $ids = DB::table('prc_network_route_profile_members')->where('profile_id', $profile->id)->pluck('route_id')->map(fn ($id) => new Uuid($id))->all();
-            $id = new Uuid($profile->id);
-            $catalog->upsertProfile(new C\UpsertRouteProfileCommand($id, $tenant, $profile->profile_key, $ids, $routeStrategy, $actor()));
-            DB::table((new ProfileLink)->getTable())->insert(['source_profile_id' => $profile->id, 'source_version' => $profile->policy_version,
-                'tenant_key' => P\TenantKey::SYSTEM, 'profile_id' => $id->value, 'profile_version' => 1]);
-            if ($profile->profile_key === app(OutboundPolicy::class)->defaultRouteProfile) {
-                $fallback = $id;
-            }
-        }
+        $routeRows = [(object) ['id' => $directId->value, 'egress_id' => $directEgress]];
         $origins = [];
         $ports = [];
-        /** @var array<string, P\BudgetConstraint> $acceptanceBudgets */
-        $acceptanceBudgets = [];
         foreach (DB::table('prc_source_targets')->whereNull('retired_at')->get() as $target) {
             $id = new Uuid($target->id);
             $origin = C\CanonicalOrigin::fromUrl($target->canonical_origin);
-            $budgets = [$origin->budgetScopeKey() => self::budgetConstraint($origin->budgetScopeKey(), 2, $copyLegacyBudgetConstraints)];
+            $budgets = [$origin->budgetScopeKey() => new P\BudgetConstraint($origin->budgetScopeKey(), $emissionIntervalUs, 1, $maxInflight, true)];
             foreach ($routeRows as $route) {
                 $routeScope = $origin->routeScopeKey(new Uuid($route->id));
-                $routeBudget = self::budgetConstraint($routeScope, 2, $copyLegacyBudgetConstraints);
+                $routeBudget = new P\BudgetConstraint($routeScope, $emissionIntervalUs, 1, $maxInflight, true);
                 $budgets[$routeScope] = $routeBudget;
                 $egressScope = $origin->egressScopeKey(new C\EgressIdentity($route->egress_id));
                 $egressBudget = new P\BudgetConstraint($egressScope, $routeBudget->emissionIntervalUs, $routeBudget->burst,
@@ -157,19 +142,12 @@ final class ProxymaCallerFixtures implements ExtensionProvider
                     : $egressBudget;
             }
             $catalog->upsertTarget(new C\UpsertTargetCommand($id, $tenant, 'source:'.$target->id, $origin, 'default', $actor(), array_values($budgets)));
-            $probeBudget = self::budgetConstraint($origin->probeScopeKey(), $copyLegacyBudgetConstraints ? 2 : 1, $copyLegacyBudgetConstraints);
+            $probeBudget = new P\BudgetConstraint($origin->probeScopeKey(), $emissionIntervalUs, 1, $maxInflight, true);
             DB::transaction(function () use ($tenant, $probeBudget): void {
                 $provisioner = new CatalogProvisioner(DB::connection());
                 $provisioner->lockCatalog($tenant);
                 $provisioner->materialize($tenant, [$probeBudget]);
             });
-            if ($copyLegacyBudgetConstraints) {
-                foreach ([...$budgets, $probeBudget] as $budget) {
-                    $acceptanceBudgets[$budget->scopeKey] = isset($acceptanceBudgets[$budget->scopeKey])
-                        ? $acceptanceBudgets[$budget->scopeKey]->intersect($budget)
-                        : $budget;
-                }
-            }
             DB::table((new TargetLink)->getTable())->insert(['source_target_id' => $target->id, 'tenant_key' => P\TenantKey::SYSTEM,
                 'target_id' => $target->id, 'source_revision' => $target->policy_version]);
             $origins[$target->id] = [$origin->host => ['127.0.0.1']];
@@ -182,8 +160,10 @@ final class ProxymaCallerFixtures implements ExtensionProvider
             }
         }
         foreach (DB::table('prc_source_targets')->where('capability', 'provider')->whereNotNull('provider_key')->distinct()->pluck('provider_key') as $provider) {
-            app(BindingCommands::class)->bindPolicy(new P\BindSubjectPolicyCommand(new P\SubjectRef($tenant, 'provider', $provider),
-                $fallback, 'fixture-caller', $actor(), 'agelto.provider', 'llm'));
+            if (DB::table('llm_providers')->where('code', $provider)->where('is_active', true)->exists()) {
+                app(BindingCommands::class)->bindPolicy(new P\BindSubjectPolicyCommand(new P\SubjectRef($tenant, 'provider', $provider),
+                    $fallback, 'fixture-caller', $actor(), 'agelto.provider', 'llm'));
+            }
         }
         foreach (TrafficClass::cases() as $traffic) {
             app(BindingCommands::class)->bindPolicy(new P\BindSubjectPolicyCommand(new P\SubjectRef($tenant, 'system', 'network'),
@@ -204,43 +184,44 @@ final class ProxymaCallerFixtures implements ExtensionProvider
         foreach (['route_health', 'route_target_health', 'profile_health', 'target_health'] as $name) {
             DB::table(PackageSchema::tables()[$name])->update($name === 'target_health' ? ['state' => 'closed', 'availability' => 'available'] : ['state' => 'closed']);
         }
-        if ($copyLegacyBudgetConstraints) {
-            self::assertBudgetConstraints($tenant, $acceptanceBudgets);
-        }
-        app()->instance(LegacyOutboundClient::class, app()->makeWith(LegacyOutboundClient::class, ['urls' => $wire->policy()]));
-        ProxymaFixtures::activate();
+        $client = app()->makeWith(StandaloneOutboundClient::class, ['urls' => $wire->policy()]);
+        app()->instance(StandaloneOutboundClient::class, $client);
+        app()->instance(StandaloneOutbound::class, $client);
     }
 
     public static function installAcceptanceProfile(WireFixture $wire): void
     {
-        self::install($wire, copyLegacyBudgetConstraints: true);
+        self::install($wire, emissionIntervalUs: 20_000, maxInflight: 2);
     }
 
-    private static function budgetConstraint(string $scopeKey, int $defaultMaxInflight, bool $copyLegacyBudgetConstraints): P\BudgetConstraint
+    public static function addProxy(string $host, int $port, ?string $routeKey = null, ?string $egressId = null, bool $enabled = true): string
     {
-        if (! $copyLegacyBudgetConstraints) {
-            return new P\BudgetConstraint($scopeKey, 100_000, 1, $defaultMaxInflight, true);
+        $tenant = P\TenantKey::system();
+        $actor = fn () => new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'isolated proxy fixture', 0, Uuid::random()->value);
+        $catalog = app(CatalogCommands::class);
+        $endpoint = Uuid::random();
+        $route = Uuid::random();
+        $catalog->upsertEndpoint(new C\UpsertEndpointCommand($endpoint, $tenant, C\ProxyProtocol::Http, $host, $port, null, $actor()));
+        $catalog->upsertRoute(new C\UpsertRouteCommand($route, $tenant, $routeKey ?? 'proxy:'.$host.':'.$port.':'.substr($route->value, 0, 8),
+            C\RouteKind::Proxy, $endpoint, $enabled, C\EgressIdentity::explicit($egressId ?? 'proxy:'.$host.':'.$port), null, false, $actor()));
+        foreach (['route_health', 'route_target_health'] as $name) {
+            DB::table(PackageSchema::tables()[$name])->where('route_id', $route->value)->update(['state' => 'closed']);
         }
 
-        $budget = DB::table('prc_network_budgets')->where('scope_key', $scopeKey)
-            ->sole(['emission_interval_us', 'burst', 'max_inflight']);
-
-        return new P\BudgetConstraint($scopeKey, (int) $budget->emission_interval_us, (int) $budget->burst,
-            (int) $budget->max_inflight, true);
+        return $route->value;
     }
 
-    /** @param array<string, P\BudgetConstraint> $expected */
-    private static function assertBudgetConstraints(P\TenantKey $tenant, array $expected): void
+    /** @param list<string> $routeIds */
+    public static function upsertProfile(string $profileKey, array $routeIds, string $strategy = 'uniform_random', ?string $profileId = null): string
     {
-        foreach ($expected as $scopeKey => $constraint) {
-            $budget = DB::table(PackageSchema::tables()['budgets'])->where('tenant_key', $tenant->value)->where('scope_key', $scopeKey)
-                ->sole(['emission_interval_us', 'burst', 'max_inflight', 'mandatory']);
-            if ((int) $budget->emission_interval_us !== $constraint->emissionIntervalUs || (int) $budget->burst !== $constraint->burst
-                || (int) $budget->max_inflight !== $constraint->maxInflight
-                || ! in_array($budget->mandatory, [true, 1, '1', 't'], true)) {
-                throw new \LogicException("Native budget constraint differs from declared legacy scope {$scopeKey}");
-            }
-        }
+        $tenant = P\TenantKey::system();
+        $id = $profileId !== null ? new Uuid($profileId) : Uuid::random();
+        $actor = new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'isolated profile fixture', 0, Uuid::random()->value);
+        app(CatalogCommands::class)->upsertProfile(new C\UpsertRouteProfileCommand($id, $tenant, $profileKey,
+            array_map(static fn (string $routeId): Uuid => new Uuid($routeId), $routeIds), $strategy, $actor));
+        DB::table(PackageSchema::tables()['profile_health'])->where('profile_id', $id->value)->update(['state' => 'closed']);
+
+        return $id->value;
     }
 
     public static function configure(): void
@@ -251,7 +232,6 @@ final class ProxymaCallerFixtures implements ExtensionProvider
             throw new \LogicException('Caller runtime requires isolated agelto_test.');
         }
         app()->forgetScopedInstances();
-        app()->instance(CatalogMutationFence::class, new StandaloneCatalogMutationFence);
         DB::connection()->setTransactionManager(app('db.transactions'));
         // Historical parity cases разрешают retries/redirects явно; endpoint caller bounds остаются верхним пределом.
         config(['proxyma.wire.digest_key' => 'fixture-only-caller-hmac-key-32-bytes', 'proxyma.policy.project_defaults' => [

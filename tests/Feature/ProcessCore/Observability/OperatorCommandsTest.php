@@ -30,8 +30,6 @@ pest()->group('acquisition-operations');
 // Typed operator commands на реальном ledger: RBAC по ProcessControlPermission, optimistic version,
 // audit actor/reason, (ResumeScope не снимает handler_fault_limit; retry — отдельная команда).
 
-beforeEach(fn () => artisan('guard:sync-roles'));
-
 function operatorUser(string $role): User
 {
     $user = User::factory()->create();

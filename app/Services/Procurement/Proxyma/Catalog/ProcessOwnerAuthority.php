@@ -10,7 +10,6 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
-use App\Models\Procurement\Proxyma\NetworkAuthority;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Network\NetworkOwnerFence;
 use Illuminate\Database\Connection;
@@ -88,16 +87,12 @@ final class ProcessOwnerAuthority implements OwnerAuthority, SqlConnectionPartic
             return null;
         }
         $this->connection();
-        $selector = LedgerRow::one('SELECT generation FROM '.(new NetworkAuthority)->getTable().' WHERE id=?', ['network']);
-        if ($selector === null) {
-            return null;
-        }
         $lease = $entry['lease'];
         $native = $this->fence->snapshot($lease, $entry['provider']);
         if ($lease instanceof ExecutionLease && $native === null) {
             return null;
         }
-        $controls = ['network_authority' => $selector->int('generation')];
+        $controls = [];
         foreach ($native->controls ?? [] as $control) {
             $controls[$control->scopeKey] = $control->version;
         }
@@ -170,19 +165,14 @@ final class ProcessOwnerAuthority implements OwnerAuthority, SqlConnectionPartic
                     JOIN prc_control_scopes c ON c.id=oc.control_scope_id WHERE oc.operation_id=?', [$entry['lease']->id->value]));
             sort($keys, SORT_STRING);
             $expected = array_keys($snapshot->controlVersions);
-            $expected = array_values(array_diff($expected, ['network_authority']));
             sort($expected, SORT_STRING);
             if ($operation?->nullableString('parent_attempt_id') !== $snapshot->parentAttemptId?->value
                 || $operation?->string('policy_hash_hex') !== $snapshot->inputHash?->hex || $keys !== $expected) {
                 return new ExecutionBlocked(BlockedReason::OwnerLost);
             }
         }
-        $selector = LedgerRow::one('SELECT authority, generation, paused FROM '.(new NetworkAuthority)->getTable().' WHERE id=? FOR SHARE', ['network']);
-        if ($selector === null || $selector->string('authority') !== 'proxyma' || $selector->bool('paused') || $selector->int('generation') !== $snapshot->controlVersions['network_authority']) {
-            return new ExecutionBlocked(BlockedReason::ConfigurationHold);
-        }
         foreach ($snapshot->controlVersions as $key => $version) {
-            if ($key !== 'network_authority' && LedgerRow::one('SELECT control_version FROM prc_control_scopes WHERE scope_key=?', [$key])?->int('control_version') !== $version) {
+            if (LedgerRow::one('SELECT control_version FROM prc_control_scopes WHERE scope_key=?', [$key])?->int('control_version') !== $version) {
                 return new ExecutionBlocked(BlockedReason::OwnerLost);
             }
         }

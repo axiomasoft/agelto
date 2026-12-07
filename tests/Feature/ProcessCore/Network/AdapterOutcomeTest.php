@@ -22,14 +22,13 @@ use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Models\User;
 use App\Repositories\Procurement\Network\AdapterHealthRepository;
-use App\Services\Procurement\Network\LegacyOutboundClient;
 use App\Services\Procurement\Network\SourceCatalogSync;
+use App\Services\Procurement\Network\StandaloneOutboundClient;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings as RoutePolicy;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use Illuminate\Support\Facades\DB;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\AdapterFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -40,7 +39,7 @@ use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 beforeEach(fn () => F::clean());
 afterEach(fn () => F::clean());
 
-/** @return array{F, AdapterContractRef, RoutePolicy, LegacyOutboundClient} */
+/** @return array{F, AdapterContractRef, RoutePolicy, StandaloneOutboundClient} */
 function adapterOutcomeFixture(WireFixture $wire): array
 {
     $f = new F($wire);
@@ -48,13 +47,10 @@ function adapterOutcomeFixture(WireFixture $wire): array
     app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->code, [
         new SourceTargetDefinition('card', 'detail', $f->url->origin, [$f->profile], adapterContract: $ref),
     ]));
-    HistoricalNetworkFixtures::synchronize();
-    DB::table('prc_network_budgets')->update(['emission_interval_us' => 1000]);
-
-    ProxymaCallerFixtures::install($wire);
+    ProxymaCallerFixtures::install($wire, emissionIntervalUs: 1000);
 
     return [$f, $ref, new RoutePolicy([new HttpRouteBinding($f->route->routeId)]),
-        app()->makeWith(LegacyOutboundClient::class, ['urls' => $wire->policy()])];
+        app()->makeWith(StandaloneOutboundClient::class, ['urls' => $wire->policy()])];
 }
 
 function adapterOutcomeCall(F $f, AdapterContractRef $ref, RoutePolicy $routes, string $input): AdapterValidationCall
@@ -63,7 +59,7 @@ function adapterOutcomeCall(F $f, AdapterContractRef $ref, RoutePolicy $routes, 
         $ref, LedgerFixtures::hash($input), $f->url, TrafficClass::Diagnostic, $routes, ['system', 'acquisition:platform:'.$f->code], 120);
 }
 
-function adapterOutcomeInspect(LegacyOutboundClient $client, AdapterValidationCall $call, int $tabs = 1,
+function adapterOutcomeInspect(StandaloneOutboundClient $client, AdapterValidationCall $call, int $tabs = 1,
     AdapterVerdict $verdict = AdapterVerdict::Accepted): Closure
 {
     return function (OutboundExecutionContext $context) use ($client, $call, $tabs, $verdict): AdapterInspection {
@@ -85,10 +81,9 @@ test('диагностическая цель получает ответ чер
         app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->code, [
             new SourceTargetDefinition('eis.diagnostic', 'diagnostic', $f->url->origin, [$f->profile]),
         ]));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaCallerFixtures::install($wire);
         $wire->respond('/ok', 'diagnostic response');
-        $client = app()->makeWith(LegacyOutboundClient::class, ['urls' => $wire->policy()]);
+        $client = app()->makeWith(StandaloneOutboundClient::class, ['urls' => $wire->policy()]);
         $result = $client->execute(callerCode: 'network.probe',
             platformId: DB::table('prc_platforms')->where('code', $f->code)->value('id'),
             providerKey: null, targetKey: 'eis.diagnostic', profileCode: $f->profile->code, url: $f->url,
@@ -119,7 +114,7 @@ test('полная canary проверка двух вкладок имеет о
             ->and(DB::table('prc_outbound_operations')->sole()->state)->toBe('closed')
             ->and($details['request_ids'])->toHaveCount(2)
             ->and($details['request_ids'])->toBe(PackageNetworkFacts::attempts()->orderBy('request_seq')->pluck('request_id')->all())
-            ->and($fact->request_id)->toBeNull()
+            ->and($fact->request_id)->toBe($details['request_ids'][1])
             ->and(PackageNetworkFacts::attempts()->where('request_id', $details['request_ids'][1])->count())->toBe(1)
             ->and($wire->receipts())->toHaveCount(2);
         app(ProcessTransaction::class)->run(fn () => app(AdapterHealthRepository::class)->assertReceipt($result->receipt));

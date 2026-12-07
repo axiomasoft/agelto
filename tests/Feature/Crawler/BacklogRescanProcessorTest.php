@@ -54,7 +54,7 @@ test('Process reconciliation uses the original fresh scope after profile edits w
         $task = ListingTask::fromJson($block);
         expect($task->filter->serializedPayload)->toBe($saved)->and($task->streamKey->hex)->toBe($run['stream']->hex);
     }
-    expect(DB::table('prc_request_attempts')->count())->toBe(0);
+    expect(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('Process reconciliation acknowledges coverage only after complete stable recovery passes', function (): void {
@@ -88,7 +88,7 @@ test('Process reconciliation pause and intent cancellation never erase unresolve
     }
     $coverage = app(ListingCoverageRepository::class)->read($run['stream']);
     expect($coverage->verifiedThrough)->toBe('2026-01-01')->and($coverage->debt)->toHaveCount(3)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
     if (! $cancel) {
         expect(app(ListingRecovery::class)->due($profile))->toBe(0);
     }

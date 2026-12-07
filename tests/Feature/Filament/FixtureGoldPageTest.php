@@ -12,7 +12,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles');
     $this->goldDirectory = sys_get_temp_dir().'/fixture-gold-'.uniqid();
     mkdir($this->goldDirectory);
     $this->manifestPath = $this->goldDirectory.'/manifest.json';

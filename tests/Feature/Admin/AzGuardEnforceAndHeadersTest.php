@@ -50,7 +50,6 @@ test('панель игнорирует признак HTTPS от недовер
 });
 
 test('право чтения промтов не открывает страницу композиции без отдельного гранта', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
     $analyst->grantPermission(PromptPermission::ViewAny);
@@ -66,7 +65,6 @@ test('право чтения промтов не открывает стран�
 });
 
 test('аналитик открывает карточку финального промта с грантом страницы', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
     $this->actingAs($analyst);
@@ -75,7 +73,6 @@ test('аналитик открывает карточку финального 
 });
 
 test('отдельное удаление не выдаёт права на массовое удаление', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $admin = User::factory()->create();
     $admin->assignRole(SuperAdminRole::class);
     $this->actingAs($admin);
@@ -86,7 +83,6 @@ test('отдельное удаление не выдаёт права на ма
 });
 
 test('карточка обучения скрыта и при переходе по прямому URL', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
     $this->actingAs($analyst);
@@ -105,7 +101,6 @@ test('карточка обучения скрыта и при переходе 
 });
 
 test('история закупки закрыта при прямом обращении к компоненту без гранта', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     $this->actingAs($operator);
@@ -120,7 +115,6 @@ test('история закупки закрыта при прямом обра�
 });
 
 test('форма подключения провайдера отклоняет невалидный URL', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     $this->actingAs($operator);

@@ -19,7 +19,6 @@ use App\Services\PartitionCoverage;
 use App\Services\Platforms\Eis\Card\DocumentsParser;
 use App\Services\Platforms\Eis\EisSourceClock;
 use App\Services\Procurement\Acquisition\Detail\IdentityResolver;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionArtifacts;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionScheduler;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionTick;
@@ -42,6 +41,7 @@ use Illuminate\Support\Facades\Storage;
 use Proxyma\Domain\Execution\ResponseProfile;
 use Tests\Support\Platforms\Contract\ContractRuntime;
 use Tests\Support\ProcessCore\AcquisitionProfileFixtures;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -92,8 +92,8 @@ test('поздний ingest старого дневного наблюдения
     $clock = new EisSourceClock('Europe/Berlin');
     $old = auditDaySnapshot($registry, '0173200001234000999', '25.10.2026', 'Старое название', $clock);
     $new = auditDaySnapshot($registry, '0173200001234000999', '25.10.2026', 'Новое название', $clock);
-    $head = app(SnapshotFinalizer::class)->ingest($new, observedAt: Carbon::parse('2026-10-25 12:00:00.200000 UTC'));
-    app(SnapshotFinalizer::class)->ingest($old, observedAt: Carbon::parse('2026-10-25 12:00:00.100000 UTC'));
+    $head = DetailFixtures::ingest($new, observedAt: Carbon::parse('2026-10-25 12:00:00.200000 UTC'));
+    DetailFixtures::ingest($old, observedAt: Carbon::parse('2026-10-25 12:00:00.100000 UTC'));
     expect($head->refresh()->title)->toBe('Новое название')->and($head->source_updated_has_day_precision)->toBeTrue()
         ->and($head->source_order_ambiguous)->toBeTrue()->and($head->source_updated_before->toIso8601String())->toBe('2026-10-25T23:00:00+00:00')
         ->and($head->revision_count)->toBe(1);
@@ -102,13 +102,12 @@ test('поздний ingest старого дневного наблюдения
 test('более новый source day сохраняет время собственного HTTP снимка', function (): void {
     $registry = EisCrawlerFactory::new()->create()->registry;
     $clock = new EisSourceClock;
-    $ingest = app(SnapshotFinalizer::class);
-    $head = $ingest->ingest(auditDaySnapshot($registry, '0173200001234000988', '25.10.2026', 'Исходная редакция', $clock),
+    $head = DetailFixtures::ingest(auditDaySnapshot($registry, '0173200001234000988', '25.10.2026', 'Исходная редакция', $clock),
         observedAt: Carbon::parse('2026-10-26 12:00:00.300000 UTC'));
-    $ingest->ingest(auditDaySnapshot($registry, '0173200001234000988', '26.10.2026', 'Новая редакция', $clock),
+    DetailFixtures::ingest(auditDaySnapshot($registry, '0173200001234000988', '26.10.2026', 'Новая редакция', $clock),
         observedAt: Carbon::parse('2026-10-26 12:00:00.100000 UTC'));
     expect($head->refresh()->source_observed_at->format('u'))->toBe('100000');
-    $ingest->ingest(auditDaySnapshot($registry, '0173200001234000988', '26.10.2026', 'Ещё новее', $clock),
+    DetailFixtures::ingest(auditDaySnapshot($registry, '0173200001234000988', '26.10.2026', 'Ещё новее', $clock),
         observedAt: Carbon::parse('2026-10-26 12:00:00.200000 UTC'));
     expect($head->refresh()->title)->toBe('Ещё новее');
 });
@@ -131,7 +130,7 @@ test('Process producer invalid profiles cannot starve later due profiles or mult
     app(AcquisitionTick::class)->tick();
     expect(DB::table('prc_process_runs')->whereIn('profile_id', $bad)->count())->toBe(0)
         ->and(DB::table('prc_process_runs')->where('profile_id', $valid->id)->count())->toBe(1)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('actual Redis refusal leaves a durable Process wake unclaimed and recoverable after queue restoration', function (): void {

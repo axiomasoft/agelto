@@ -146,7 +146,6 @@ test('source outage после bytes не отменяет готовый result
     [$input, $work, $context] = $f->running();
     $outcome = $f->handler()->execute($input, $context);
     $this->wire->stop();
-    ProxymaFixtures::resetAuthority();
     DB::table('prc_source_targets')->update(['retired_at' => DB::raw('clock_timestamp()')]);
     DB::table('prc_control_scopes')->where('scope_key', 'acquisition')->update(['desired_mode' => 'paused']);
     expect(app(WorkFinalizer::class)->finish($context->lease(), $outcome)->state)->toBe(WorkState::Succeeded);

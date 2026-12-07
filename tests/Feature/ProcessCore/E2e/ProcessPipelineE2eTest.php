@@ -73,8 +73,6 @@ use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog as RouteRepository;
 use Tests\Support\ProcessCore\Http\CallerFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
@@ -285,26 +283,6 @@ function processPipelineE2e(bool $horizon): Closure
         );
 
         app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
-        $directRouteId = (string) DB::table('prc_network_routes')->where('kind', 'direct')->soleValue('id');
-        $defaultProfileKey = app(OutboundPolicy::class)->defaultRouteProfile;
-        $providerProfileKey = app(OutboundPolicy::class)->providerRouteProfile;
-        app(ProcessTransaction::class)->run(function () use ($directRouteId, $defaultProfileKey, $providerProfileKey): void {
-            app(RouteRepository::class)->ensureProfile($defaultProfileKey, $directRouteId);
-            app(RouteRepository::class)->ensureProfile($providerProfileKey, $directRouteId);
-            $providerProfile = DB::table('prc_network_route_profiles')->where('profile_key', $providerProfileKey)->sole();
-            if (! DB::table('prc_network_route_profile_members')->where('profile_id', $providerProfile->id)->exists()) {
-                app(RouteRepository::class)->updateProfile(
-                    $providerProfileKey,
-                    (int) $providerProfile->policy_version,
-                    [$directRouteId],
-                    1,
-                    'e2e provider route setup',
-                    LedgerFixtures::uuid(),
-                    LedgerFixtures::uuid(),
-                );
-            }
-        });
 
         $llmContext = new PinnedLlmContext(
             'fixture-provider',
@@ -324,7 +302,6 @@ function processPipelineE2e(bool $horizon): Closure
                 [$providerProfile],
             ),
         ]));
-        HistoricalNetworkFixtures::synchronize();
 
         app(ReceiptPolicies::class)->register('fixture-provider', new GeminiAssetReceiptPolicy);
         app(ProviderCodecs::class)->register('fixture-provider', new GeminiWireCodec);
@@ -341,13 +318,7 @@ function processPipelineE2e(bool $horizon): Closure
         app()->instance(AnalysisProviderConnections::class, $connections);
 
         DB::table('prc_adapter_health')->update(['state' => 'healthy']);
-        CallerFixtures::healthReady();
-        foreach (['prc_route_health', 'prc_route_target_health', 'prc_target_health'] as $table) {
-            DB::table($table)->update(['state' => 'closed']);
-        }
-        DB::table('prc_network_budgets')->update(['emission_interval_us' => 50_000]);
-
-        ProxymaCallerFixtures::install($wire);
+        ProxymaCallerFixtures::install($wire, emissionIntervalUs: 50_000);
         $cardRoutes = [];
         foreach (['common-info', 'documents', 'event-journal', 'supplier-results'] as $tab) {
             $cardRoutes[$tab] = $wire->url('/eis/card/'.$tab.'?regNumber={regNumber}', true)->reveal();

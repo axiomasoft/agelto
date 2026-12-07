@@ -12,6 +12,7 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
 use App\Models\Scopes\PublicPlatformScope;
+use App\Services\Procurement\Document\DocumentExtensionDetector;
 use Database\Factories\Procurement\Document\DocumentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
@@ -34,6 +35,7 @@ use Illuminate\Support\Str;
  * @property string|null $external_id
  * @property int $id
  * @property string $title
+ * @property string|null $extension
  * @property string|null $source_url
  * @property DocumentStatus $status
  * @property int $attempts
@@ -54,6 +56,7 @@ use Illuminate\Support\Str;
     'platform_id',
     'external_id',
     'title',
+    'extension',
     'kind',
     'source_url',
     'status',
@@ -186,6 +189,7 @@ final class Document extends Model
     {
         self::creating(function (self $document): void {
             $document->uuid ??= (string) Str::uuid7();
+            $document->extension ??= DocumentExtensionDetector::fromName($document->title, $document->source_url);
         });
     }
 }

@@ -34,7 +34,7 @@ test('EIS query omits unset optional filters and retains all required CSV column
         'startDateRequestCsv', 'endDateRequestCsv', 'customerNameCsv'] as $column) {
         expect($query[$column])->toBe('on');
     }
-    expect(DB::table('prc_request_attempts')->count())->toBe(0);
+    expect(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('EIS query uses a bounded source day with inclusive pagination and kopeck prices', function (): void {
@@ -71,7 +71,7 @@ test('EIS query rejects unsupported registry and unscoped profile before HTTP', 
     $profile->registry->update(['code' => 'fz44']);
     expect(fn () => $profile->update(['filter' => new EisSearchFilter]))
         ->toThrow(ValidationException::class, 'okpd2')
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('EIS query resolves sorted classifier IDs independently of profile order and foreign platform', function (): void {
@@ -99,7 +99,7 @@ test('EIS query rejects unresolved classifier before HTTP', function (): void {
     $profile = F::create();
     $profile->update(['filter' => new EisSearchFilter(okpd2Codes: ['43', '99.99'])]);
     expect(fn () => Q::query($profile))->toThrow(InvalidArgumentException::class, 'unresolved OKPD2')
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
 test('EIS query pins declared sort field and always scans partition in ascending order', function (): void {

@@ -86,12 +86,17 @@ final class DocumentResource extends Resource
         return TextColumn::make('file_download')
             ->label('Файл')
             ->state(fn (Document $record): ?string => match (true) {
+                self::sourceDownloadUrl($record) !== null => 'Скачать',
+                $record->downloadableVersion() !== null => 'Скачать',
+                default => null,
+            })
+            ->tooltip(fn (Document $record): ?string => match (true) {
                 self::sourceDownloadUrl($record) !== null => 'Скачать с площадки',
                 $record->downloadableVersion() !== null => 'Скачать сохранённый файл',
                 default => null,
             })
             ->color('primary')
-            ->placeholder('Ссылки нет')
+            ->placeholder('—')
             ->url(fn (Document $record): ?string => self::sourceDownloadUrl($record)
                 ?? ($record->downloadableVersion() === null ? null : self::downloadUrl($record)))
             ->openUrlInNewTab(fn (Document $record): bool => self::sourceDownloadUrl($record) !== null);

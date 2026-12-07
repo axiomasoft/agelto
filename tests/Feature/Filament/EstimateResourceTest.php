@@ -19,7 +19,6 @@ use function Pest\Laravel\artisan;
 use function Pest\Laravel\get;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
-beforeEach(fn () => artisan('guard:sync-roles'));
 
 function estimateResourceOperator(): User
 {

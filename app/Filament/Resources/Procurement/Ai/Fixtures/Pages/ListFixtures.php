@@ -20,7 +20,7 @@ class ListFixtures extends ListRecords
 
     public function getSubheading(): string
     {
-        return 'Файлы для проверки анализа закупок. Для каждого образца можно задать ожидаемый тип и проверенные ответы.';
+        return 'Набор эталонных файлов для настройки промптов и проверки качества разбора смет.';
     }
 
     protected function getHeaderActions(): array

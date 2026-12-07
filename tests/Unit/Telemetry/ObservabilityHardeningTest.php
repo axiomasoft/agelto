@@ -117,6 +117,7 @@ test('резолвер отклоняет ответ DNS с непубличны
 
 test('разрешение непубличного адреса прокси действует только для настроенного хоста и IP', function (): void {
     config(['proxyma.private_proxies' => ['proxy.test' => ['127.0.0.1'], 'other.test' => ['127.0.0.2']]]);
+    app()->forgetInstance(\Proxyma\Configuration\ProxymaOptions::class);
     $dns = new DnsResolver(scope: app(ConnectionScope::class), fixture: static fn (string $host): array => match ($host) {
         'public.test' => ['8.8.8.8'],
         default => ['127.0.0.1'],
@@ -153,27 +154,4 @@ test('Proxyma скрывает токен Telegram в URL, сообщениях 
         '/bot[redacted]' => 'https://api.telegram.org/bot[redacted]/sendMessage',
         'message' => 'Запрос к /bot[redacted]/getMe',
     ]);
-});
-
-test('локальные исправления Proxyma отклоняют неизвестную исходную версию класса', function (): void {
-    $script = <<<'PHP'
-$root = $argv[1];
-require $root.'/vendor/composer/ClassLoader.php';
-$loader = new Composer\Autoload\ClassLoader($root.'/vendor');
-$loader->addPsr4('Proxyma\\', $root.'/vendor/axiomasoft/proxyma/src');
-$loader->addClassMap([
-    Proxyma\Application\Execution\ProxyResolver::class => $root.'/bootstrap/proxyma/ProxyResolver.php',
-]);
-$loader->register();
-try {
-    require $root.'/bootstrap/proxyma.php';
-} catch (LogicException $failure) {
-    fwrite(STDERR, $failure->getMessage());
-    exit(1);
-}
-PHP;
-    $process = new Process([PHP_BINARY, '-r', $script, '--', base_path()]);
-
-    expect($process->run())->toBe(1)
-        ->and($process->getErrorOutput())->toBe('The installed Proxyma source differs from the expected source for '.ProxyResolver::class.'.');
 });

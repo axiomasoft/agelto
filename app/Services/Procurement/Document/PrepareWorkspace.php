@@ -352,20 +352,11 @@ final readonly class PrepareWorkspace
         return $this->gc->cleanup($reservation);
     }
 
-    public function remoteWriterStopped(string $disk, ?ProcessUuid $attemptId, ?string $unownedSince = null): bool
+    public function remoteWriterStopped(string $disk, ProcessUuid $attemptId): bool
     {
         $margin = $this->remoteStopMargin($disk);
         if ($margin === null) {
             return false;
-        }
-        if ($attemptId === null) {
-            // Legacy repair holds have no owner. Observe the hold for a full worker lease.
-            $maxLease = max(array_map($this->policy->leaseSeconds(...), StageCode::cases()));
-
-            return $unownedSince !== null && (LedgerRow::one(
-                'SELECT clock_timestamp() >= ?::timestamptz + make_interval(secs => ?) AS expired',
-                [$unownedSince, $maxLease + $margin],
-            )?->bool('expired') ?? false);
         }
 
         $attempt = LedgerRow::one("SELECT w.stage, clock_timestamp()::text AS db_now, a.finished_at,

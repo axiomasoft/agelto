@@ -9,6 +9,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Illuminate\Database\Eloquent\Model;
 
 class RegistryForm
 {
@@ -21,22 +22,29 @@ class RegistryForm
                     ->schema([
                         TextInput::make('uuid')
                             ->label('Внутренний идентификатор')
-                            ->disabled()
+                            ->hidden()
                             ->dehydrated(false),
                         Select::make('platform_id')
                             ->label('Площадка')
                             ->relationship('platform', 'name')
-                            ->required(),
+                            ->disabled(fn (?Model $record): bool => $record !== null)
+                            ->dehydrated(fn (?Model $record): bool => $record === null)
+                            ->required(fn (?Model $record): bool => $record === null),
                         TextInput::make('code')
                             ->label('Код реестра')
-                            ->required(),
+                            ->disabled(fn (?Model $record): bool => $record !== null)
+                            ->dehydrated(fn (?Model $record): bool => $record === null)
+                            ->helperText('Системный код реестра — изменение вручную недоступно.')
+                            ->required(fn (?Model $record): bool => $record === null),
                         TextInput::make('name')
                             ->label('Название реестра')
                             ->required(),
                     ])
                     ->columns(2),
                 Section::make('Параметры реестра')
-                    ->description('Дополнительные параметры применяются к этому реестру и не меняют настройки площадки.')
+                    ->description('Технические настройки адаптера. Изменяйте только при точной уверенности в формате параметров.')
+                    ->collapsible()
+                    ->collapsed()
                     ->schema([
                         KeyValue::make('settings')
                             ->label('Дополнительные параметры')

@@ -34,6 +34,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     $this->wire->stop();
     PermitFixtures::clean();
+    E::truncateLedger();
     $this->rawEvidence->clean();
     if (isset($this->fixture)) {
         $platform = $this->fixture->registry->platform;
@@ -79,7 +80,7 @@ test('actual acquisition checks current Process pause cancellation and ownership
     } catch (ExecutionInterrupted) {
         // The same current-owner check may interrupt before the network gate is reached.
     }
-    expect($this->wire->receipts())->toBe([])->and(DB::table('prc_request_attempts')->count())->toBe(0)
+    expect($this->wire->receipts())->toBe([])->and(DB::table('pxm_attempts')->count())->toBe(0)
         ->and(DB::table('prc_procurements')->count())->toBe(0)
         ->and(DB::table('prc_crawl_blocks')->whereNotNull('terminal_proof')->count())->toBe(0);
 })->with(['pause' => ['pause'], 'cancel' => ['cancel'], 'stale owner' => ['stale']]);
@@ -90,7 +91,7 @@ test('actual acquisition exhausted network retries cannot reuse a previous HTTP 
     $tables = PackageSchema::tables();
     expect($outcome)->toBeInstanceOf(StageDeferred::class)->and($this->wire->receipts())->toHaveCount(3)
         ->and(DB::table($tables['permits'])->whereNotNull('lease_released_at')->count())->toBe(3)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0)
+        ->and(DB::table('pxm_attempts')->count())->toBe(3)
         ->and(DB::table('prc_procurements')->count())->toBe(0)
         ->and(RawArtifact::query()->whereNotIn('id', $this->rawBefore)->count())->toBe(0)
         ->and(DB::table('prc_process_work')->value('item_failures'))->toBe(0);

@@ -96,7 +96,7 @@ final class PlatformSourceRules
             'app/Console/Platforms/Eis/VerifyDocumentUid.php' => [
                 'App\\Models\\Procurement\\Platform\\Registry',
                 'App\\Support\\Time\\Monotonic',
-                'App\\Services\\Procurement\\Network\\Contracts\\LegacyOutbound',
+                'App\\Services\\Procurement\\Network\\Contracts\\StandaloneOutbound',
                 'App\Services\Procurement\Proxyma\Catalog\ProfileResolver',
             ],
             'database/factories/Platforms/Eis/EisCrawlerFactory.php' => [
@@ -164,7 +164,7 @@ final class PlatformSourceRules
                 'App\Repositories\Procurement\Platform\Okpd2NodeReadRepository',
             ],
             'app/Services/Platforms/Eis/Filters/Okpd2NodeSynchronizer.php' => [
-                'App\\Services\\Procurement\\Network\\Contracts\\LegacyOutbound',
+                'App\\Services\\Procurement\\Network\\Contracts\\StandaloneOutbound',
                 'App\Services\Procurement\Proxyma\Catalog\ProfileResolver',
                 'App\Services\Procurement\Proxyma\Catalog\ProfileBindings',
                 'App\Models\Procurement\Platform\Platform',
@@ -184,7 +184,6 @@ final class PlatformSourceRules
             ],
             'database/seeders/Platforms/Eis/EisAuditSeeder.php' => [
                 'App\Models\Procurement\Crawler\Crawler',
-                'App\Models\Procurement\Proxyma\ProfileLink',
                 'Illuminate\Support\Facades\DB',
             ],
             'database/seeders/BaseSeeder.php' => [

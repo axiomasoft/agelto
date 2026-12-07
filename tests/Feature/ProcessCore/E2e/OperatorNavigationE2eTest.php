@@ -60,7 +60,6 @@ use App\Services\Procurement\Platform\PlatformUiResolver;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use App\Services\Procurement\Proxyma\Panel\UiAuthority;
 use App\Services\Procurement\Proxyma\Panel\UiAuthorizer;
 use App\Services\Procurement\Proxyma\Panel\UiTenantContext;
 use Filament\Facades\Filament;
@@ -71,7 +70,6 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Proxyma\Contracts\Authorization\Authorizer;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Filament\Pages\Operations\AttemptsPage;
 use Proxyma\Filament\Pages\Operations\AuditPage;
@@ -97,7 +95,6 @@ use function Pest\Laravel\artisan;
 pest()->group('e2e', 'exr01');
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles')->assertSuccessful();
 });
 
 test('навигация и все страницы админки рендерятся на финальной схеме без выведенных из эксплуатации таблиц', function (): void {
@@ -129,10 +126,8 @@ test('навигация и все страницы админки рендер�
         'Система',
     ]);
 
-    ProxymaFixtures::activate();
     app()->bind(Authorizer::class, UiAuthorizer::class);
     app()->bind(TenantContextResolver::class, UiTenantContext::class);
-    app()->bind(CatalogMutationFence::class, UiAuthority::class);
 
     $expectedResources = [
         ProcurementResource::class => 'Закупки',
@@ -198,9 +193,6 @@ test('навигация и все страницы админки рендер�
 
     // Seed canonical AI UI fixtures for full page rendering.
     [$fixture, $analysisRun, $analysis] = AiUiFixtures::accepted();
-    // AI fixture preparation resets the disposable network authority together with its transport state.
-    // Activate Proxyma only after that reset, before exercising its UI adapters.
-    ProxymaFixtures::activate();
     $procurement = Procurement::factory()->create();
     $estimate = Estimate::factory()->create([
         'procurement_id' => $procurement->id,
@@ -211,7 +203,6 @@ test('навигация и все страницы админки рендер�
     $admin = User::factory()->create();
     $admin->assignRole(SuperAdminRole::class);
     actingAs($admin);
-    expect(app(UiAuthority::class)->active('proxyma'))->toBeTrue();
     foreach (array_keys($expectedResources) as $resourceClass) {
         $this->get($resourceClass::getUrl('index'))->assertOk();
     }

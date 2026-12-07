@@ -12,8 +12,6 @@ final readonly class EisListingCursor
 {
     public const int MAX_PRICE_CENTS = 100_000_000_000_000;
 
-    private const int LEGACY_OPEN_PRICE_FLOOR = 100_000_000_000;
-
     public function __construct(
         public string $day, public string $dateField, public int $lowCents, public ?int $highCents,
         public ContentHash $filterHash, public int $firstRow = 1, public int $depth = 0, public int $blockSize = 500,
@@ -39,7 +37,7 @@ final readonly class EisListingCursor
 
     public static function decode(CursorEnvelope $envelope): self
     {
-        if ($envelope->codecId !== 'eis.listing' || ! in_array($envelope->schemaVersion, [1, 2], true)) {
+        if ($envelope->codecId !== 'eis.listing' || $envelope->schemaVersion !== 2) {
             throw new \InvalidArgumentException('Unsupported EIS cursor codec.');
         }
         $data = json_decode($envelope->serializedPayload, true, 16, JSON_THROW_ON_ERROR);
@@ -59,28 +57,12 @@ final readonly class EisListingCursor
         }
 
         $high = $data['highCents'];
-        if (! is_int($high) && ($high !== null || $envelope->schemaVersion === 1)) {
+        if (! is_int($high) && $high !== null) {
             throw new \InvalidArgumentException('Invalid EIS cursor upper bound.');
-        }
-
-        // Version 1 omitted the upper filter for every bound at or above one billion rubles.
-        if ($envelope->schemaVersion === 1 && $high >= self::LEGACY_OPEN_PRICE_FLOOR
-            && $high <= self::MAX_PRICE_CENTS && $high >= $data['lowCents']) {
-            $high = null;
         }
 
         return new self(day: $data['day'], dateField: $data['dateField'], lowCents: $data['lowCents'], highCents: $high,
             filterHash: new ContentHash($data['filterHash']), firstRow: $data['firstRow'], depth: $data['depth'], blockSize: $data['blockSize']);
-    }
-
-    /** Keep the existing stream keys for the default open scope and correctly bounded legacy scopes. */
-    public function streamUpperBound(): int|string
-    {
-        if ($this->highCents === null) {
-            return self::LEGACY_OPEN_PRICE_FLOOR;
-        }
-
-        return $this->highCents >= self::LEGACY_OPEN_PRICE_FLOOR ? (string) $this->highCents : $this->highCents;
     }
 
     public function next(int $blockSize): self

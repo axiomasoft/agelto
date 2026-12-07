@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use App\Models\Platforms\Eis\EisDetails;
 use App\Models\Procurement\Platform\Registry;
-use App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer;
+use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\Procurement\SnapshotFactory;
 
 /**
@@ -15,7 +15,7 @@ use Tests\Support\Procurement\SnapshotFactory;
 test('etp_number сохраняется через storeProcurement, когда передан снапшотом', function () {
     $registry = Registry::factory()->eis()->create();
 
-    $procurement = app(SnapshotFinalizer::class)->ingest(
+    $procurement = DetailFixtures::ingest(
         data: SnapshotFactory::make($registry, ['etpNumber' => 'ETP-000123']),
     );
 
@@ -25,7 +25,7 @@ test('etp_number сохраняется через storeProcurement, когда 
 test('etp_number остаётся null по умолчанию и не роняет запись', function () {
     $registry = Registry::factory()->eis()->create();
 
-    $procurement = app(SnapshotFinalizer::class)->ingest(
+    $procurement = DetailFixtures::ingest(
         data: SnapshotFactory::make($registry, ['registryNumber' => '0173100000123000002']),
     );
 

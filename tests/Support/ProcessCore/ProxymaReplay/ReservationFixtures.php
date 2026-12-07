@@ -53,10 +53,11 @@ trait ReservationFixtures
     {
         $registry = new DefinitionRegistry($this->app->make(SettingRegistry::class));
         $registry->registerExtension(new ExtensionDefinition('fixture.extra', ExtensionKind::BudgetScopeContributor, new FixtureBudgetContributor($constraints, $observe),
-            budgetSchema: new BudgetScopeSchema('fixture.extra', keys: array_column($constraints, 'scopeKey'))));
+            budgetSchema: new BudgetScopeSchema('fixture.extra')));
         $registry->freeze();
         $this->app->instance(DefinitionRegistry::class, $registry);
         $this->app['config']->set('proxyma.extensions.budget_contributors', ['fixture.extra']);
+        $this->app->forgetInstance(\Proxyma\Configuration\ProxymaOptions::class);
         $this->reservations = $this->app->make(ReservationService::class);
     }
 

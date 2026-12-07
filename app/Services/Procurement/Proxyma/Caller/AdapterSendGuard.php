@@ -7,14 +7,11 @@ namespace App\Services\Procurement\Proxyma\Caller;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
-use App\Models\Procurement\Proxyma\CutoverJournal;
-use App\Models\Procurement\Proxyma\NetworkAuthority;
 use App\Repositories\Procurement\Network\AdapterHealthRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
 use Illuminate\Database\Connection;
-use Illuminate\Support\Facades\DB;
 use Proxyma\Contracts\Admission\LockedAdmissionGuard;
 use Proxyma\Contracts\Admission\SqlConnectionParticipant;
 use Proxyma\Domain\Execution\AdmissionLockTier;
@@ -23,7 +20,6 @@ use Proxyma\Domain\Execution\ClaimDenied;
 use Proxyma\Domain\Execution\LockedOwnerState;
 use Proxyma\Domain\Execution\LockedTransactionContext;
 use Proxyma\Domain\Execution\WireRequest;
-use Proxyma\Infrastructure\Database\PackageSchema;
 use WeakMap;
 
 final class AdapterSendGuard implements LockedAdmissionGuard, SqlConnectionParticipant
@@ -84,21 +80,8 @@ final class AdapterSendGuard implements LockedAdmissionGuard, SqlConnectionParti
         if ($this->adapters->lockForSend($target, $plan, $state) instanceof TransportBlocked) {
             return $deny();
         }
-        $selector = $this->connection()->table((new NetworkAuthority)->getTable())->where('id', 'network')->first();
-        if ($selector?->authority !== 'proxyma' || $selector->paused) {
-            return $deny();
-        }
-        $journal = $this->connection()->table((new CutoverJournal)->getTable())->where('id', $selector->cutover_id)
-            ->where('generation', $selector->generation)->whereIn('phase', ['switched', 'accepted']);
-        $reserved = $this->connection()->table(PackageSchema::tables()['permits'])
-            ->where('operation_id', $request->operationId->value)
-            ->where('physical_attempt_id', $request->physicalAttemptId->value)->where('state', 'reserved')->exists();
-        if (! $reserved) {
-            return $journal->exists() ? null : $deny();
-        }
-        $marked = $journal->update(['first_authorized_at' => DB::raw('COALESCE(first_authorized_at, clock_timestamp())')]);
 
-        return $marked === 1 ? null : $deny();
+        return null;
     }
 
     private function planFor(string $physicalId, ?string $operationId = null): ?OutboundRequestPlan

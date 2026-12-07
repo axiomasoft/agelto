@@ -13,7 +13,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles')->assertExitCode(0);
 
     $user = User::factory()->create();
     $user->assignRole(SuperAdminRole::class);

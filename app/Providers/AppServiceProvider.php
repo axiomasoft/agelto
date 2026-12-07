@@ -44,10 +44,10 @@ use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
-use App\Services\Procurement\Network\Contracts\LegacyOutbound;
-use App\Services\Procurement\Network\LegacyOutboundClient;
+use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Network\NetworkProbeReconcileCategory;
 use App\Services\Procurement\Network\NetworkReconcileCategory;
+use App\Services\Procurement\Network\StandaloneOutboundClient;
 use App\Services\Procurement\Parsing\Engine\LoggingDriftCollector;
 use App\Services\Procurement\Parsing\Engine\UniversalCardUrlRouter;
 use App\Services\Procurement\Parsing\Engine\UniversalCsvReader;
@@ -192,7 +192,7 @@ class AppServiceProvider extends ServiceProvider
                 $daemon->registerProducer(app(ManualDocumentAnalysis::class));
                 $daemon->registerProducer(app(AnalysisFeeder::class));
             });
-        $this->app->bind(LegacyOutbound::class, LegacyOutboundClient::class);
+        $this->app->bind(StandaloneOutbound::class, StandaloneOutboundClient::class);
         $this->app->afterResolving(ReconcileDaemon::class,
             static function (ReconcileDaemon $daemon): void {
                 $daemon->register(app(DocumentStorageReconciler::class));

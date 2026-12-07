@@ -23,7 +23,6 @@ use Tests\Support\ProcessCore\LedgerFixtures;
 pest()->group('acquisition-operations', 'run-state-reduction');
 
 test('item retry is audited deduplicated and preserves failures and cancelled shared-run provenance', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     FinalizeFixtures::authority([StageCode::Detail]);
     $work = ExecutionFixtures::detailWork();
     $first = LedgerFixtures::crawlBlock()['run'];

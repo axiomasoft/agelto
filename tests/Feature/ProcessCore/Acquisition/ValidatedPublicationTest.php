@@ -32,7 +32,6 @@ use App\Services\Procurement\Proxyma\Catalog\ProfileBindings as RoutePolicy;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\ListingFixtures;
@@ -57,7 +56,6 @@ test('acquisition publishes only a current complete validation receipt and uses 
         app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->code, [
             new SourceTargetDefinition('card', 'detail', $f->url->origin, [$f->profile], adapterContract: $ref),
         ]));
-        HistoricalNetworkFixtures::synchronize();
         if (! $canary) {
             DB::table('prc_adapter_health')->update(['state' => 'healthy']);
         }

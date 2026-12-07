@@ -13,7 +13,6 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -44,7 +43,6 @@ test('PipelineAlert экранирует HTML-спецсимволы и безо
             new ProviderKey('telegram'),
             [new SourceTargetDefinition('provider:telegram:notification', 'notification', $origin, [$profile])],
         ));
-        HistoricalNetworkFixtures::synchronize();
         ProxymaCallerFixtures::install($wire);
         config(['services.telegram.api_url' => $origin->value()]);
         app()->instance(TelegramOutbound::class, new TelegramOutbound($wire->policy()));

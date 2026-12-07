@@ -16,15 +16,15 @@ test('ошибка конфига валит разбор с адресом ош
     $break($config);
     expect(fn () => new OutboundPolicy(new Repository(['outbound' => $config])))->toThrow(InvalidArgumentException::class, $message);
 })->with([
-    'не все виды' => [function (array &$c): void {
-        unset($c['health']['global_consecutive']);
-    }, 'outbound.health'],
-    'опечатка в виде' => [function (array &$c): void {
-        $c['health']['global_consecutiv'] = 5;
-    }, 'outbound.health'],
-    'строка вместо enum' => [function (array &$c): void {
-        $c['health']['global_consecutive'] = '5';
-    }, 'outbound.health.global_consecutive'],
+    'нет ключа standalone_operation' => [function (array &$c): void {
+        unset($c['standalone_operation']['lease_seconds']);
+    }, 'outbound.standalone_operation'],
+    'опечатка в standalone_operation' => [function (array &$c): void {
+        $c['standalone_operation']['lease_second'] = 60;
+    }, 'outbound.standalone_operation'],
+    'строка вместо числа' => [function (array &$c): void {
+        $c['standalone_operation']['lease_seconds'] = '60';
+    }, 'outbound.standalone_operation.lease_seconds'],
     'нет этапа' => [function (array &$c): void {
         unset($c['routing']['provider_profile']);
     }, 'outbound.routing'],
@@ -32,14 +32,11 @@ test('ошибка конфига валит разбор с адресом ош
         $c['routing']['unknown_profile'] = 'x';
     }, 'outbound.routing'],
     'порог 0' => [function (array &$c): void {
-        $c['health']['route_target_consecutive'] = 0;
-    }, 'outbound.health.route_target_consecutive'],
-    'процент выше 100' => [function (array &$c): void {
-        $c['health']['route_target_failure_percent'] = 101;
-    }, 'outbound.health.route_target_failure_percent'],
-    'предел задержки меньше начального' => [function (array &$c): void {
-        $c['health']['global_cap_seconds'] = $c['health']['global_base_seconds'] - 1;
-    }, 'outbound.health.global_cap_seconds'],
+        $c['origin_budget']['rate_per_minute'] = 0;
+    }, 'outbound.origin_budget.rate_per_minute'],
+    'lease больше deadline' => [function (array &$c): void {
+        $c['standalone_operation']['lease_seconds'] = $c['standalone_operation']['max_deadline_seconds'] + 1;
+    }, 'outbound.standalone_operation.lease_seconds'],
     'статус-строка' => [function (array &$c): void {
         $c['scheduling']['status_capacity_percent'] = '30';
     }, 'outbound.scheduling.status_capacity_percent'],

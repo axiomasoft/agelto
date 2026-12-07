@@ -37,7 +37,6 @@ use Tests\Support\Platforms\Eis\EisDetailFixtures;
 use Tests\Support\ProcessCore\AcquisitionProfileFixtures;
 use Tests\Support\ProcessCore\DetailFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\AcquisitionWireFixture;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -254,9 +253,7 @@ test('actual rejection evidence storage failure after HTTP success is a dependen
 test('actual acquisition response byte limit aborts HTTP without parser publication or a false empty proof', function (): void {
     config(['platforms.eis.endpoints.listing.profile.max_entity_bytes' => 64]);
     $definition = (new PlatformRegistry(config()))->get(new PlatformCode('eis'));
-    ProxymaFixtures::resetAuthority();
     app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-    HistoricalNetworkFixtures::synchronize();
     ProxymaCallerFixtures::install($this->wire);
     $this->wire->respond('/csv', str_repeat('x', 1024), headers: ['Content-Type' => 'text/csv; charset=UTF-8']);
     $result = app(AcquisitionDiagnostic::class)->fetch($definition, $this->fixture->registry->platform_id,
@@ -271,9 +268,7 @@ test('actual EIS card timeout retains numeric HTTP and byte phases without a raw
     config(['platforms.eis.endpoints.card.profile.total_seconds' => 1, 'platforms.eis.endpoints.card.profile.connect_seconds' => 1,
         'platforms.eis.endpoints.card.profile.low_speed_seconds' => 1]);
     $definition = (new PlatformRegistry(config()))->get(new PlatformCode('eis'));
-    ProxymaFixtures::resetAuthority();
     app(SourceCatalogSync::class)->sync($definition->sourceTargets);
-    HistoricalNetworkFixtures::synchronize();
     ProxymaCallerFixtures::install($this->wire);
     app()->instance(EisCardRoutes::class, new EisCardRoutes(['ea20' => [
         'common-info' => $this->wire->url($path.'?regNumber={regNumber}', true)->reveal(),

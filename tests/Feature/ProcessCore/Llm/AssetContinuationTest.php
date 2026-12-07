@@ -41,7 +41,6 @@ use Tests\Support\ProcessCore\AssetFixtures;
 use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
-use Tests\Support\ProcessCore\HistoricalRouteCatalog as RouteRepository;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\ProviderSendFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
@@ -152,8 +151,6 @@ test('lookup recovery продолжает declared generation с отдельн
         $connections->register(new AnalysisProviderConnection($run->recipe->llm,
             $server->url('/')->origin->value(), FinancialFixtures::pricing(), $f->period,
             $f->profile, 'fixture-only-key', $server->policy()));
-        DB::transaction(fn () => app(RouteRepository::class)->ensureProfile(
-            app(OutboundPolicy::class)->providerRouteProfile, $f->route->value));
         $body = json_encode(['fixture_receipt' => 1, 'outcome' => 'success', 'cost' => '0.00200001',
             'candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => ScreeningRuntimeFixtures::raw()]]]]]], JSON_THROW_ON_ERROR);
         $server->respond('/v1beta/models/fixture-model:generateContent', $body, method: 'POST', replace: true);

@@ -51,7 +51,7 @@ try {
         ]);
         // No retry/catch in the publication: a 23505/25P02 must fail this regression.
         $id = \Illuminate\Support\Facades\DB::transaction(function () use ($snapshot): int {
-            $p = app(\App\Services\Procurement\Acquisition\Detail\SnapshotFinalizer::class)->ingest($snapshot);
+            $p = \Tests\Support\ProcessCore\DetailFixtures::ingest($snapshot);
             app(\App\Services\Procurement\Acquisition\Status\UnmappedStatusReporter::class)->record($p);
 
             return $p->id;

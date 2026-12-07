@@ -52,7 +52,6 @@ use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
 beforeEach(function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     $this->actingAs($operator);
@@ -118,7 +117,7 @@ test('таблица перечитывает исход завершённой 
     ]);
 
     Livewire::test(ListProcessRuns::class)
-        ->assertTableColumnStateSet('status_text', 'Завершён с проблемами', $run)
+        ->assertTableColumnStateSet('status_text', 'Завершён с замечаниями', $run)
         ->assertTableColumnStateSet('required_total', 1, $run);
 });
 

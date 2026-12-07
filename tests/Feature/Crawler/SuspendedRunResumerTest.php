@@ -21,7 +21,6 @@ use Illuminate\Support\Facades\Schema;
 use Tests\Support\ProcessCore\ExecutionFixtures as E;
 use Tests\Support\ProcessCore\FinalizeFixtures as F;
 use Tests\Support\ProcessCore\FixtureStageCheckpoint;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\NetworkFixtures;
 
 function suspendedProcessWork(int $failures = 0): WorkId
@@ -68,7 +67,6 @@ test('operator resume preserves the network wait and item budget rather than res
     $work = suspendedProcessWork(2);
     E::setMode('acquisition', ControlMode::Paused);
     $before = E::work($work);
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $actor = User::factory()->create();
     $actor->assignRole('operator');
     $version = DB::table('prc_control_scopes')->where('scope_key', 'acquisition')->sole()->control_version;
@@ -92,14 +90,25 @@ test('expired target cooldown does not clear a manual pause or rewrite health fr
     $work = suspendedProcessWork();
     NetworkFixtures::platform('suspended');
     app(SourceCatalogSync::class)->sync(NetworkFixtures::catalog('suspended'));
-    HistoricalNetworkFixtures::synchronize();
-    $targets = DB::table('prc_source_targets')->where('capability', 'detail')->pluck('id');
-    DB::table('prc_target_health')->whereIn('target_id', $targets)->update(['state' => 'open', 'open_until' => now()->subMinute()]);
+    $targets = DB::table('prc_source_targets')->where('capability', 'detail')->get(['id', 'canonical_origin']);
+    foreach ($targets as $target) {
+        DB::table('pxm_targets')->insertOrIgnore([
+            'id' => $target->id, 'tenant_key' => 'system', 'target_key' => 'source:'.$target->id,
+            'canonical_origin' => $target->canonical_origin, 'destination_policy_key' => 'default', 'revision' => 1,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('pxm_target_health')->upsert([
+            'id' => \Tests\Support\ProcessCore\LedgerFixtures::uuid()->value, 'tenant_key' => 'system', 'target_id' => $target->id,
+            'state' => 'open', 'availability' => 'unavailable', 'health_epoch' => 1, 'state_version' => 1,
+            'open_until' => now()->subMinute(), 'recent_openings' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ], ['tenant_key', 'target_id'], ['state', 'open_until']);
+    }
+    $targets = $targets->pluck('id');
     E::setMode('acquisition', ControlMode::Paused);
     DB::table('prc_process_work')->where('id', $work->value->value)->update(['due_at' => DB::raw("clock_timestamp()-interval '1 second'")]);
     expect(app(RecoveryReconciler::class)->recoverAdmitted())->toBe(0)
         ->and(app(WorkFeeder::class)->tick('acquisition'))->toBe(0)
-        ->and(DB::table('prc_target_health')->whereIn('target_id', $targets)->pluck('state')->all())->toBe(['open'])
+        ->and(DB::table('pxm_target_health')->whereIn('target_id', $targets)->pluck('state')->all())->toBe(['open'])
         ->and(E::work($work)->state)->toBe('deferred');
 });
 

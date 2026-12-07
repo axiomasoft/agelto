@@ -41,8 +41,6 @@ pest()->group('acquisition-operations');
 
 // Process UI читает ledger и пишет только через ProcessOperatorCommands: версия строки, reason, audit.
 
-beforeEach(fn () => artisan('guard:sync-roles'));
-
 function processUiUser(string $role): User
 {
     $user = User::factory()->create();

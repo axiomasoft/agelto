@@ -82,7 +82,7 @@ function deferListingBudget(AcquisitionKind $kind): void
         ->and(DB::table('prc_crawl_blocks')->count())->toBe(1)
         ->and(DB::table('prc_process_runs')->where('id', $run->value)->sole()->discovery_outcome)->toBe('collecting')
         ->and($coverage->verifiedThrough)->toBeNull()->and($coverage->debt)->toHaveCount(1)
-        ->and(DB::table('prc_request_attempts')->count())->toBe(0);
+        ->and(DB::table('pxm_attempts')->count())->toBe(0);
 }
 
 test('исчерпание бюджета листинга завершает срез чекпоинтом без падения прогона',

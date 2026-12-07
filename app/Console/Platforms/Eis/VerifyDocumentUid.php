@@ -12,7 +12,7 @@ use App\Models\Procurement\Platform\Registry;
 use App\Services\Platforms\Eis\Card\DocumentsParser;
 use App\Services\Platforms\Eis\Card\EisCardUrlBuilder;
 use App\Services\Platforms\Eis\Diagnostics\DocumentUidHtmlParser;
-use App\Services\Procurement\Network\Contracts\LegacyOutbound;
+use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use App\Support\Time\Monotonic;
 use Illuminate\Console\Attributes\Description;
@@ -31,7 +31,7 @@ final class VerifyDocumentUid extends Command
         EisCardUrlBuilder $urls,
         DocumentsParser $documents,
         ProfileResolver $proxies,
-        LegacyOutbound $outbound,
+        StandaloneOutbound $outbound,
         DocumentUidHtmlParser $parser = new DocumentUidHtmlParser,
     ): int {
         try {
@@ -161,7 +161,7 @@ final class VerifyDocumentUid extends Command
     }
 
     /** @return array{0: Response, 1: array{duration_ms: int, wait_ms: int, proxy_source: string|null}} */
-    private function request(Registry $registry, string $url, ProfileResolver $proxies, LegacyOutbound $outbound): array
+    private function request(Registry $registry, string $url, ProfileResolver $proxies, StandaloneOutbound $outbound): array
     {
         $platform = $registry->platform()->firstOrFail();
         $startedAt = Monotonic::nanoseconds();
@@ -169,7 +169,7 @@ final class VerifyDocumentUid extends Command
         if (! is_string($platformCode)) {
             throw new \LogicException('Platform code is unavailable.');
         }
-        $response = $outbound->request(callerCode: 'legacy.uid_verification', platformId: $platform->id,
+        $response = $outbound->request(callerCode: 'diagnostic.uid_verification', platformId: $platform->id,
             providerKey: null, capability: 'detail', url: new SafeUrl($url),
             trafficClass: TrafficClass::Diagnostic, routePolicy: $proxies->profile(),
             controls: ['system', 'acquisition', 'acquisition:platform:'.$platformCode], deadlineSeconds: 90,

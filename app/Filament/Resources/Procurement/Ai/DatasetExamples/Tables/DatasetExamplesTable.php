@@ -23,16 +23,21 @@ class DatasetExamplesTable
             ->columns([
                 TextColumn::make('documentVersion.document.title')
                     ->label('Документ')
+                    ->description(fn (DatasetExample $record): ?string => $record->fixture?->code)
                     ->placeholder('—')
                     ->searchable()
                     ->wrap()
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('task')
-                    ->label('Что проверяли')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
+                    ->label('Этап')
+                    ->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
+                    ->color('info')
                     ->badge(),
                 TextColumn::make('document_type')
-                    ->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
+                    ->label('Тип документа')
+                    ->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
+                    ->color(AdminPresentation::colorFormatter(AiDocumentType::class))
                     ->badge(),
                 TextColumn::make('verified_at')
                     ->label('Проверено')
@@ -47,24 +52,28 @@ class DatasetExamplesTable
                     ->label('Код образца')
                     ->placeholder('—')
                     ->searchable()
-                    ->wrapHeader(),
+                    ->wrapHeader()
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('source')
                     ->label('Источник')
                     ->badge()
-                    ->visibleFrom('md'),
+                    ->color('gray')
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('version')
                     ->label('Версия')
                     ->numeric()
-                    ->sortable(),
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')
                     ->label('Создан')
                     ->dateTime()
-                    ->sortable(),
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->defaultSort('id', 'desc')
             ->filters([
                 SelectFilter::make('task')
-                    ->label('Что проверяли')
+                    ->label('Этап')
                     ->options(AdminPresentation::options(AnalysisStep::class)),
                 SelectFilter::make('document_type')
                     ->label('Тип документа')

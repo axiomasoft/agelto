@@ -5,12 +5,10 @@ declare(strict_types=1);
 namespace Database\Seeders;
 
 use App\Models\Procurement\Platform\Platform;
-use App\Models\Procurement\Proxyma\NetworkAuthority;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
-use Proxyma\Contracts\BindingCommands;
-use Proxyma\Contracts\CatalogCommands;
+use Proxyma\Contracts\Bindings\BindingCommands;
+use Proxyma\Contracts\Catalog\CatalogCommands;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\EgressIdentity;
@@ -39,17 +37,12 @@ final class PlatformDirectHealthSeeder extends Seeder
             throw new \RuntimeException('A catalog operator is required in PLATFORM_HEALTH_SEED_OPERATOR.');
         }
         try {
-            $generation = DB::table((new NetworkAuthority)->getTable())->where('id', 'network')
-                ->where('authority', 'proxyma')->value('generation');
-            if (! is_numeric($generation)) {
-                throw new \RuntimeException('Expected an active Proxyma catalog.');
-            }
             $base = 'platforms.'.$code;
             $profile = config()->string($base.'.readiness.direct_profile');
             $id = static fn (string $key): Uuid => new Uuid(NamedUuid::uuid5(NamedUuid::NAMESPACE_URL,
                 'agelto:'.$code.':direct-health:'.$key)->toString());
             $actor = static fn (string $key): CatalogMutationActor => new CatalogMutationActor($operator,
-                'Install direct '.strtoupper($code).' health probe', 0, $code.':direct-health:'.$key, 'proxyma:'.$generation);
+                'Install direct '.strtoupper($code).' health probe', 0, $code.':direct-health:'.$key);
             $tenant = TenantKey::system();
             $endpoint = config()->string($base.'.readiness.endpoint');
             $origin = CanonicalOrigin::fromUrl(config()->string($base.'.endpoints.'.$endpoint.'.url'));

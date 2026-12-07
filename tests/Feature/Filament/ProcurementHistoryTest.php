@@ -24,7 +24,6 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
-    artisan('guard:sync-roles');
 
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
@@ -152,7 +151,7 @@ test('вкладка документов показывает файлы выб
         ->assertCanSeeTableRecords([$document])
         ->assertCanNotSeeTableRecords([$other])
         ->assertSee('Локальная смета на ремонт')
-        ->assertSee('Найден');
+        ->assertSee('Не скачан');
 });
 
 test('вкладка документов закрыта пользователю без доступа к закупке', function (): void {

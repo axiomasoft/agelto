@@ -16,7 +16,6 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\NetworkFixtures;
-use Tests\Support\ProcessCore\ProxymaUpgradeFixtures;
 
 beforeEach(fn () => F::clean());
 afterEach(fn () => F::clean());
@@ -28,7 +27,6 @@ test('canonical detail exclusion preserves due work and lets another platform us
     $sync = app(SourceCatalogSync::class);
     $sync->sync(NetworkFixtures::catalog('held'));
     $sync->sync(NetworkFixtures::catalog('available'));
-    ProxymaUpgradeFixtures::package();
     foreach (DB::table('prc_source_targets')->get() as $target) {
         DB::table(PackageSchema::tables()['targets'])->insert(['id' => $target->id, 'tenant_key' => 'system',
             'target_key' => 'source:'.$target->id, 'canonical_origin' => $target->canonical_origin,

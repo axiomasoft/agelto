@@ -42,7 +42,6 @@ use Illuminate\Support\Facades\DB;
 use Tests\Support\Platforms\Contract\RecordingOutbound;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\ListingFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 
@@ -69,18 +68,14 @@ final readonly class AcquisitionWireFixture
         $this->registry = EisCrawlerFactory::new()->make()->registry
             ?? throw new \LogicException('Missing fixture registry.');
         app(SourceCatalogSync::class)->sync($this->definition->sourceTargets);
-        HistoricalNetworkFixtures::synchronize();
-        $key = app(OutboundPolicy::class)->defaultRouteProfile;
-        HistoricalNetworkFixtures::profile($key, [$network->route->routeId->value]);
-        $this->routeProfile = new ProcessUuid(DB::table('prc_network_route_profiles')->where('profile_key', $key)->sole()->id);
         $routes = [];
         foreach (['common-info', 'documents', 'event-journal', 'supplier-results'] as $tab) {
             $routes[$tab] = $wire->url('/'.$tab.'?regNumber={regNumber}', true)->reveal();
         }
         app()->instance(EisCardRoutes::class, new EisCardRoutes(['ea20' => $routes]));
         app()->instance(AcquisitionDiagnostic::class, app()->makeWith(AcquisitionDiagnostic::class, ['urls' => $wire->policy()]));
-        CallerFixtures::healthReady();
         ProxymaCallerFixtures::install($wire);
+        $this->routeProfile = new ProcessUuid(ProxymaCallerFixtures::DEFAULT_PROFILE_ID);
     }
 
     public function listingRequest(string $day = '2026-10-31'): ListingRequest

@@ -15,7 +15,6 @@ use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound as OutboundExecutor;
 use Illuminate\Support\Facades\DB;
-use Tests\Support\ProcessCore\HistoricalNetworkFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures as F;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -32,7 +31,6 @@ function boundAdapterPermit(?WireFixture $wire = null): array
     app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->code, [
         new SourceTargetDefinition('card', 'detail', $f->url->origin, [$f->profile], adapterContract: $contract),
     ]));
-    HistoricalNetworkFixtures::synchronize();
 
     return [$f, DB::table('prc_adapter_health')->sole(), $contract];
 }

@@ -17,7 +17,7 @@ final readonly class EstimateAttributes
      * Единственный носитель набора полей позиции (`prc_estimate_items`), читаемого ОБОИМИ
      * writer-путями (`self`/`RerunRangeAction`) — две независимые
      * копии этого набора и есть причина, по которой полный persist и точечный re-run расходились. `work_type_id` сюда не входит: резолв `work_type_name` → FK читает состояние БД
-     * (`EstimateStoreRepository::findOrCreateWorkType`, B-5) — `itemAttributes` остаётся
+     * — `itemAttributes` остаётся
      * чистой функцией строки, вызывающая сторона мёржит `work_type_id` отдельным ключом.
      *
      * @return array<string, mixed>

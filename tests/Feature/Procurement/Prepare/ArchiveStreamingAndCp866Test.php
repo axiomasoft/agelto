@@ -635,8 +635,10 @@ test('старая временная запись удаляется до но�
     $version = DocumentVersion::factory()->create();
     $disk = Storage::fake('representation-retry-cleanup');
     $path = 'documents/ab/sample.pdf';
-    $disappeared = "{$path}.staging.11111111-1111-4111-8111-111111111111";
-    $orphan = "{$path}.staging.22222222-2222-4222-8222-222222222222";
+    $content = '%PDF-1.4 retry fixture';
+    $hashedPath = 'documents/ab/sample.'.hash('sha256', $content).'.pdf';
+    $disappeared = "{$hashedPath}.staging.11111111-1111-4111-8111-111111111111";
+    $orphan = "{$hashedPath}.staging.22222222-2222-4222-8222-222222222222";
     $disk->put($disappeared, 'first interrupted write');
     $disk->put($orphan, 'second interrupted write');
     $stale = now()->getTimestamp() - config()->integer('documents.temporary_stale_seconds') - 1;

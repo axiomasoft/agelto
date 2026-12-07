@@ -399,7 +399,7 @@ test('expiry capability во время network wait отзывает authorizat
 
         return [$plan, (new GeminiGenerateContentClient($origin))->compile($plan)];
     });
-    DB::table('prc_network_budgets')->update(['not_before' => DB::raw("clock_timestamp()+interval '3 seconds'")]);
+    DB::table('pxm_budgets')->update(['tat' => DB::raw("clock_timestamp()+interval '3 seconds'"), 'send_tat' => DB::raw("clock_timestamp()+interval '3 seconds'")]);
     expect(app(StructuredCallExecutor::class)->execute($f->operation, $f->wire, $f->gate())->denial)->not->toBeNull()
         ->and($this->server->receipts())->toBe([])
         ->and(DB::table('llm_provider_calls')->sole()->send_claimed_at)->toBeNull()

@@ -245,8 +245,6 @@ test('failed_item и cancel освобождают detail intent: очередь
     expect(DB::table('prc_process_work')->where('intent_id', $first->id)->where('state', 'failed_item')->count())->toBe(1)
         ->and(DB::table('prc_operation_intents')->where('id', $first->id)->value('state'))->toBe('terminal')
         ->and(DB::table('prc_operation_intents')->where('id', $second->id)->value('state'))->toBe('active');
-
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $operator = User::factory()->create();
     $operator->assignRole('operator');
     $work = DB::table('prc_process_work')->where('intent_id', $second->id)->sole();
@@ -264,7 +262,6 @@ test('failed_item и cancel освобождают detail intent: очередь
 });
 
 test('manual retry failed_item detail завершает active intent на неизменном head и после supersede re-pin', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $operator = User::factory()->create();
     $operator->assignRole('operator');
     $commands = app(ProcessOperatorCommands::class);
@@ -370,7 +367,6 @@ test('actual producer: пауза площадки A не блокирует lis
 });
 
 test('final sidebar preserves a real acquisition run without legacy circuits or incidents', function (): void {
-    $this->artisan('guard:sync-roles')->assertSuccessful();
     $profile = EisCrawlerFactory::new()->create();
     $run = app(AcquisitionScheduler::class)->manual(lifecycleLaunch($profile), ListingStoreRepository::id('exr-01'), null);
     $admin = User::factory()->create();
