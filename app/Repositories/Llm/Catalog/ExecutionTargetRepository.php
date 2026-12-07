@@ -31,7 +31,7 @@ final class ExecutionTargetRepository
     {
         DB::transaction(function () use ($connection, $revision, $observedAt, $targets): void {
             $provider = Provider::query()->where('code', 'agenthub')->where('is_active', true)->lockForUpdate()->sole();
-            $options = $provider->options ?? collect();
+            $options = $provider->connection_config ?? collect();
             $watermarks = $options->get('agenthub_catalog', []);
             if (! is_array($watermarks)) {
                 throw new \UnexpectedValueException('Invalid AgentHub catalog watermarks.');
@@ -74,7 +74,7 @@ final class ExecutionTargetRepository
                 DB::table('llm_execution_targets')->upsert($rows, ['connection_id', 'remote_account_id', 'model_id'], $update);
             }
             $watermarks[$connection] = ['revision' => $revision, 'observed_at' => $observedAt];
-            $provider->options = $options->put('agenthub_catalog', $watermarks);
+            $provider->connection_config = $options->put('agenthub_catalog', $watermarks);
             $provider->save();
         });
     }

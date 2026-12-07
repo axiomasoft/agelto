@@ -176,6 +176,9 @@ return new class extends Migration
             SQL);
 
         DB::statement('CREATE INDEX prc_analysis_runs_document_version_idx ON prc_analysis_runs (document_version_id)');
+        DB::statement(
+            "CREATE INDEX prc_analysis_runs_reuse_idx ON prc_analysis_runs (recipe_hash, representation_hash, publication_status) WHERE publication_status = 'published' OR screening_disposition IN ('ignore', 'retain')",
+        );
     }
 
     public function down(): void

@@ -17,10 +17,11 @@ final class ProviderFactory extends Factory
     public function definition(): array
     {
         return [
-            'code' => fake()->unique()->slug(3),
+            'code' => strtolower(substr(fake()->unique()->slug(3), 0, 64)),
             'driver' => 'gemini',
+            'transport_kind' => 'direct_api',
             'base_url' => null,
-            'options' => null,
+            'connection_config' => [],
             'is_active' => true,
         ];
     }

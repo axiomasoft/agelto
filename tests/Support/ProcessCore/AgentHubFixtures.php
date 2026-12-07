@@ -31,7 +31,7 @@ final class AgentHubFixtures
             'llm.agenthub.connections.default.request_timeout_seconds' => 3,
             'llm.agenthub.connections.default.poll_interval_seconds' => 1, 'llm.credentials.agenthub_default' => 'fixture-only-token']);
         DB::table('llm_execution_targets')->truncate();
-        Provider::query()->updateOrCreate(['code' => 'agenthub'], ['driver' => 'agenthub', 'is_active' => true, 'options' => null]);
+        Provider::query()->updateOrCreate(['code' => 'agenthub'], ['driver' => 'agenthub', 'transport_kind' => 'agenthub_gateway', 'is_active' => true, 'connection_config' => []]);
         $connection = AgentHubConnection::configured('default');
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('agenthub'), [
             new SourceTargetDefinition('provider:agenthub:fixture', 'provider', $origin,

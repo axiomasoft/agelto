@@ -202,7 +202,7 @@ test('process:diagnostics --json выводит валидный JSON без о�
 
 test('process:health-report --json включает sli.llm_health с актуальными счётчиками unknown и async ops', function (): void {
     $providerId = DB::table('llm_providers')->insertGetId([
-        'code' => 'p1-'.Str::random(6),
+        'code' => strtolower('p1-'.Str::random(6)),
         'driver' => 'agenthub',
         'is_active' => true,
         'created_at' => now(),

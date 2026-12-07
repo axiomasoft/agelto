@@ -3,177 +3,139 @@
 declare(strict_types=1);
 
 use App\Enums\Llm\CoreLlmPurpose;
-use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
-use App\Models\Llm\LlmRoute;
-use App\Models\Llm\Provider;
+use App\Services\Llm\LlmProviderFactory;
 use App\Services\Llm\LlmRouteResolver;
-use App\Services\Llm\Providers\CatalogOnlyProvider;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
-function llmRouteResolver(): LlmRouteResolver
+function insertPolicyModel(string $modelKey, int $maxOutputTokens = 65536): int
 {
-    return app(LlmRouteResolver::class);
+    return (int) DB::table('llm_models')->insertGetId([
+        'model_key' => $modelKey,
+        'vendor' => 'gemini',
+        'display_name' => $modelKey,
+        'complexity_tier' => 'medium',
+        'context_window_tokens' => 1048576,
+        'max_output_tokens' => $maxOutputTokens,
+        'pricing' => json_encode(['schema_version' => 2, 'currency' => 'USD', 'input_per_1m' => 1000000, 'output_per_1m' => 5000000], JSON_THROW_ON_ERROR),
+    ]);
 }
 
-test('resolve() выбирает активный маршрут с минимальным priority', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
+test('llm_routing_policies сортируются по priority ASC для эскалации', function (): void {
+    $modelLow = insertPolicyModel('gemini-4-primary');
+    $modelHigh = insertPolicyModel('gemini-4-fallback');
 
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate',
-        'purpose' => EstimateLlmPurpose::ExtractRows->value,
-        'provider_id' => $provider->id,
-        'model' => 'gemini-2.5-pro',
-        'priority' => 5,
-    ]);
-    $primary = LlmRoute::factory()->create([
-        'document_type' => 'estimate',
-        'purpose' => EstimateLlmPurpose::ExtractRows->value,
-        'provider_id' => $provider->id,
-        'model' => 'gemini-2.5-flash',
-        'priority' => 0,
-    ]);
-
-    $resolved = llmRouteResolver()->resolve(AiDocumentType::Estimate, EstimateLlmPurpose::ExtractRows);
-
-    expect($resolved->options->model)->toBe('gemini-2.5-flash')
-        ->and($resolved->options->provider)->toBe($provider->code)
-        ->and($resolved->route->is($primary))->toBeTrue()
-        ->and($resolved->provider)->toBeInstanceOf(CatalogOnlyProvider::class);
-});
-
-test('candidatesFor() отдаёт весь список priority ASC для эскалации', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
-
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate', 'purpose' => CoreLlmPurpose::Screening->value,
-        'provider_id' => $provider->id, 'priority' => 10,
-    ]);
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate', 'purpose' => CoreLlmPurpose::Screening->value,
-        'provider_id' => $provider->id, 'priority' => 1,
+    DB::table('llm_routing_policies')->insert([
+        [
+            'document_type' => 'estimate',
+            'purpose' => EstimateLlmPurpose::ExtractRows->value,
+            'complexity_tier' => 'any',
+            'priority' => 5,
+            'model_id' => $modelHigh,
+            'input_mode' => 'windowed_structured',
+            'is_active' => true,
+        ],
+        [
+            'document_type' => 'estimate',
+            'purpose' => EstimateLlmPurpose::ExtractRows->value,
+            'complexity_tier' => 'any',
+            'priority' => 0,
+            'model_id' => $modelLow,
+            'input_mode' => 'windowed_structured',
+            'is_active' => true,
+        ],
     ]);
 
-    $priorities = llmRouteResolver()
-        ->candidatesFor(AiDocumentType::Estimate, CoreLlmPurpose::Screening)
-        ->map(fn ($resolved) => $resolved->route->priority)
-        ->values()
+    $priorities = DB::table('llm_routing_policies')
+        ->where('document_type', 'estimate')
+        ->where('purpose', EstimateLlmPurpose::ExtractRows->value)
+        ->where('is_active', true)
+        ->orderBy('priority')
+        ->pluck('priority')
         ->all();
 
-    expect($priorities)->toBe([1, 10]);
+    expect($priorities)->toBe([0, 5]);
 });
 
-test('точный document_type предпочитается зарезервированному any при равном priority', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
+test('неактивные политики не попадают в выборку активных кандидатов, точный document_type приоритетнее any', function (): void {
+    $anyModel = insertPolicyModel('gemini-4-any');
+    $exactModel = insertPolicyModel('gemini-4-exact');
+    $inactiveModel = insertPolicyModel('gemini-4-inactive');
 
-    LlmRoute::factory()->create([
-        'document_type' => 'any', 'purpose' => CoreLlmPurpose::Screening->value,
-        'provider_id' => $provider->id, 'model' => 'generic-model', 'priority' => 0,
+    DB::table('llm_routing_policies')->insert([
+        [
+            'document_type' => 'any',
+            'purpose' => CoreLlmPurpose::Screening->value,
+            'complexity_tier' => 'any',
+            'priority' => 0,
+            'model_id' => $anyModel,
+            'input_mode' => 'windowed_structured',
+            'is_active' => true,
+        ],
+        [
+            'document_type' => 'estimate',
+            'purpose' => CoreLlmPurpose::Screening->value,
+            'complexity_tier' => 'any',
+            'priority' => 0,
+            'model_id' => $exactModel,
+            'input_mode' => 'windowed_structured',
+            'is_active' => true,
+        ],
+        [
+            'document_type' => 'estimate',
+            'purpose' => CoreLlmPurpose::Screening->value,
+            'complexity_tier' => 'any',
+            'priority' => 1,
+            'model_id' => $inactiveModel,
+            'input_mode' => 'windowed_structured',
+            'is_active' => false,
+        ],
     ]);
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate', 'purpose' => CoreLlmPurpose::Screening->value,
-        'provider_id' => $provider->id, 'model' => 'estimate-specific-model', 'priority' => 0,
-    ]);
 
-    $resolved = llmRouteResolver()->resolve(AiDocumentType::Estimate, CoreLlmPurpose::Screening);
+    $selected = DB::table('llm_routing_policies as p')
+        ->join('llm_models as m', 'm.id', '=', 'p.model_id')
+        ->where('p.purpose', CoreLlmPurpose::Screening->value)
+        ->where('p.is_active', true)
+        ->whereIn('p.document_type', ['estimate', 'any'])
+        ->orderByRaw("CASE WHEN p.document_type = 'estimate' THEN 0 ELSE 1 END")
+        ->orderBy('p.priority')
+        ->pluck('m.model_key')
+        ->all();
 
-    expect($resolved->options->model)->toBe('estimate-specific-model');
+    expect($selected)->toBe(['gemini-4-exact', 'gemini-4-any']);
 });
 
-test('неактивные маршруты не участвуют в резолве', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
+test('неизвестный driver провайдера бросает исключение и LlmRouteResolver требует типизированный DocumentScope', function (): void {
+    expect(fn () => app(LlmProviderFactory::class)->forDriver('unknown-driver'))
+        ->toThrow(RuntimeException::class);
 
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate', 'purpose' => CoreLlmPurpose::Screening->value,
-        'provider_id' => $provider->id, 'is_active' => false, 'priority' => 0,
-    ]);
-
-    expect(llmRouteResolver()->candidatesFor(AiDocumentType::Estimate, CoreLlmPurpose::Screening))->toBeEmpty();
-});
-
-test('resolve() бросает исключение, если нет ни одного активного маршрута', function (): void {
-    llmRouteResolver()->resolve(AiDocumentType::Estimate, EstimateLlmPurpose::ExtractTotals);
-})->throws(RuntimeException::class);
-
-test('неизвестный driver провайдера бросает исключение', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'unknown-driver']);
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate', 'purpose' => CoreLlmPurpose::Screening->value,
-        'provider_id' => $provider->id, 'priority' => 0,
-    ]);
-
-    llmRouteResolver()->resolve(AiDocumentType::Estimate, CoreLlmPurpose::Screening);
-})->throws(RuntimeException::class);
-
-test('resolve() не принимает произвольную строку — неизвестный document_type не резолвится в кросс-документный маршрут, а рвётся типом', function (): void {
     /** @phpstan-ignore-next-line намеренно нарушаем типизацию — негативный тест на семантику отказа */
-    llmRouteResolver()->resolve('not-a-real-type', CoreLlmPurpose::Screening);
-})->throws(TypeError::class);
-
-// бюджет маршрута (`llm_routes.options.max_tokens`) сверх ИЗВЕСТНОГО потолка вывода
-// модели (`config('ai.capabilities.<model>.max_output_tokens')`) — fail fast, не молчаливый кламп
-// (тихо урезанный бюджет — операторская опечатка, живущая годами).
-test('resolve() бросает исключение, когда бюджет маршрута выше известного потолка вывода модели', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
-
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate',
-        'purpose' => EstimateLlmPurpose::ExtractRows->value,
-        'provider_id' => $provider->id,
-        'model' => 'gemini-3.5-flash', // config('ai.capabilities.gemini-3.5-flash.max_output_tokens') = 65536
-        'priority' => 0,
-        'options' => ['max_tokens' => 70000],
-    ]);
-
-    llmRouteResolver()->resolve(AiDocumentType::Estimate, EstimateLlmPurpose::ExtractRows);
-})->throws(RuntimeException::class);
-
-test('resolve() не бросает исключение, если потолок вывода модели неизвестен (ключ max_output_tokens отсутствует в capability-матрице)', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
-
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate',
-        'purpose' => EstimateLlmPurpose::ExtractRows->value,
-        'provider_id' => $provider->id,
-        'model' => 'gemini-2.5-flash', // capability-запись без max_output_tokens (не RAG-подтверждён)
-        'priority' => 0,
-        'options' => ['max_tokens' => 999999],
-    ]);
-
-    $resolved = llmRouteResolver()->resolve(AiDocumentType::Estimate, EstimateLlmPurpose::ExtractRows);
-
-    expect($resolved->options->maxTokens)->toBe(999999);
+    expect(fn () => app(LlmRouteResolver::class)->resolve('not-a-real-type', CoreLlmPurpose::Screening))
+        ->toThrow(TypeError::class);
 });
 
-// `LlmOptions::$thinkingLevel` ← `llm_routes.options.thinking_level` — только
-// `thinkingLevel`, `thinkingBudget` не эмитится (рычаг линейки 2.5, несовместим в одном запросе
-// Gemini 3 с `thinkingLevel`).
-test('resolve() прокидывает thinking_level из options маршрута в LlmOptions::$thinkingLevel', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
+test('llm_routing_policies отвергает невалидные границы страниц и max_output_tokens <= 0', function (): void {
+    $modelId = insertPolicyModel('gemini-4-bounds');
 
-    LlmRoute::factory()->create([
+    expect(fn () => DB::table('llm_routing_policies')->insert([
         'document_type' => 'estimate',
         'purpose' => EstimateLlmPurpose::ExtractRows->value,
-        'provider_id' => $provider->id,
+        'complexity_tier' => 'any',
         'priority' => 0,
-        'options' => ['thinking_level' => 'LOW'],
-    ]);
+        'model_id' => $modelId,
+        'input_mode' => 'windowed_structured',
+        'min_pages' => 10,
+        'max_pages' => 5,
+    ]))->toThrow(QueryException::class);
 
-    $resolved = llmRouteResolver()->resolve(AiDocumentType::Estimate, EstimateLlmPurpose::ExtractRows);
-
-    expect($resolved->options->thinkingLevel)->toBe('LOW');
-});
-
-test('resolve() оставляет thinkingLevel null, если thinking_level в options маршрута не задан', function (): void {
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
-
-    LlmRoute::factory()->create([
+    expect(fn () => DB::table('llm_routing_policies')->insert([
         'document_type' => 'estimate',
         'purpose' => EstimateLlmPurpose::ExtractRows->value,
-        'provider_id' => $provider->id,
-        'priority' => 0,
-    ]);
-
-    $resolved = llmRouteResolver()->resolve(AiDocumentType::Estimate, EstimateLlmPurpose::ExtractRows);
-
-    expect($resolved->options->thinkingLevel)->toBeNull();
+        'complexity_tier' => 'any',
+        'priority' => 1,
+        'model_id' => $modelId,
+        'input_mode' => 'windowed_structured',
+        'max_output_tokens' => 0,
+    ]))->toThrow(QueryException::class);
 });

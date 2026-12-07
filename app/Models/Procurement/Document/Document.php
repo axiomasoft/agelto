@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
@@ -45,6 +46,10 @@ use Illuminate\Support\Str;
  * @property string|null $locked_by
  * @property Carbon|null $locked_until
  * @property bool $failed_permanently
+ * @property int|null $parent_document_id
+ * @property int $archive_depth
+ * @property int|null $deduplicated_by_document_id
+ * @property string|null $deduplication_reason
  * @property-read int $head_generation Process subject head; не fillable, пишет только Process ledger.
  * @property-read int $acquisition_cycle_seq
  * @property-read Carbon|null $next_revalidation_due_at
@@ -70,6 +75,10 @@ use Illuminate\Support\Str;
     'failed_permanently',
     'locked_by',
     'locked_until',
+    'parent_document_id',
+    'archive_depth',
+    'deduplicated_by_document_id',
+    'deduplication_reason',
 ])]
 #[Table(name: 'prc_documents')]
 final class Document extends Model
@@ -87,6 +96,7 @@ final class Document extends Model
             'next_retry_at' => 'datetime',
             'next_revalidation_due_at' => 'datetime',
             'attempts' => 'integer',
+            'archive_depth' => 'integer',
             'failed_permanently' => 'boolean',
             'locked_until' => 'datetime',
         ];
@@ -138,6 +148,24 @@ final class Document extends Model
     public function procurement(): BelongsTo
     {
         return $this->belongsTo(related: Procurement::class);
+    }
+
+    /** @return BelongsTo<self, $this> */
+    public function parentDocument(): BelongsTo
+    {
+        return $this->belongsTo(related: self::class, foreignKey: 'parent_document_id');
+    }
+
+    /** @return HasMany<self, $this> */
+    public function childDocuments(): HasMany
+    {
+        return $this->hasMany(related: self::class, foreignKey: 'parent_document_id');
+    }
+
+    /** @return BelongsTo<self, $this> */
+    public function deduplicatedByDocument(): BelongsTo
+    {
+        return $this->belongsTo(related: self::class, foreignKey: 'deduplicated_by_document_id');
     }
 
     /** @return HasManyThrough<AnalysisRun, DocumentVersion, $this> */

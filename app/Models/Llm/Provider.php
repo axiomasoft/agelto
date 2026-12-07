@@ -18,15 +18,17 @@ use Illuminate\Support\Collection;
  *
  * @property string $code
  * @property string $driver
+ * @property string $transport_kind
  * @property string|null $base_url
- * @property Collection<string, mixed>|null $options
+ * @property Collection<string, mixed> $connection_config
  */
 #[UseFactory(ProviderFactory::class)]
 #[Fillable([
     'code',
     'driver',
+    'transport_kind',
     'base_url',
-    'options',
+    'connection_config',
     'is_active',
 ])]
 #[Table(name: 'llm_providers')]
@@ -38,7 +40,7 @@ final class Provider extends Model
     protected function casts(): array
     {
         return [
-            'options' => AsCollection::class,
+            'connection_config' => AsCollection::class,
             'is_active' => 'boolean',
         ];
     }

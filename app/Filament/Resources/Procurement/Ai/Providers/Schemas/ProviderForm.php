@@ -37,7 +37,7 @@ class ProviderForm
                 Section::make('Параметры и доступность')
                     ->description('Дополнительные параметры действуют только для этого провайдера.')
                     ->schema([
-                        KeyValue::make('options')
+                        KeyValue::make('connection_config')
                             ->label('Параметры подключения')
                             ->columnSpanFull(),
                         Toggle::make('is_active')

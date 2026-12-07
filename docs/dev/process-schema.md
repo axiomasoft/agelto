@@ -142,7 +142,6 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_07_04_100024_create_prc_cancellations_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_04_100025_create_prc_ai_analyses_table.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_07_04_100027_create_llm_providers_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100028_create_llm_routes_table.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
 | `2026_07_04_100029_create_llm_prompts_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_04_100030_create_prc_ai_dataset_examples_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
 | `2026_07_04_100031_create_prc_ai_eval_runs_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
@@ -181,6 +180,8 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | PARSING:W1 | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
 | `2026_11_30_100000_create_llm_execution_targets_and_async.php` | create and alter | AgentHub bridge | Cache catalog targets, track asynchronous calls and commit immutable attached document results. |
 | `2026_12_06_100000_create_prc_desktop_workstations_tables.php` | create | Desktop workstation sync | Create desktop workstation registrations, 1:1 Proxyma profile bindings and idempotent capture inbox. |
+| `2026_12_08_100001_create_prc_desktop_download_tasks_table.php` | create | P0.3 | Create prc_desktop_download_tasks table for dual-plane MV3 desktop downloads. |
+| `2026_12_08_100002_create_llm_parsing_dictionaries_tables.php` | create | P0.3 | Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables. |
 
 ### Legacy lifecycle
 
@@ -1079,6 +1080,7 @@ Indexes:
 - `CREATE INDEX prc_analysis_runs_document_version_idx ON public.prc_analysis_runs USING btree (document_version_id)`
 - `CREATE INDEX prc_analysis_runs_basis_idx ON public.prc_analysis_runs USING btree (basis_run_id) WHERE (basis_run_id IS NOT NULL)`
 - `CREATE INDEX prc_analysis_runs_version_role_idx ON public.prc_analysis_runs USING btree (document_version_id, run_role, publication_status)`
+- `CREATE INDEX prc_analysis_runs_reuse_idx ON public.prc_analysis_runs USING btree (recipe_hash, representation_hash, publication_status) WHERE ((publication_status = 'published'::text) OR (screening_disposition = ANY (ARRAY['ignore'::text, 'retain'::text])))`
 
 #### prc_analysis_windows
 
@@ -1959,6 +1961,102 @@ Indexes:
 - `jobs_pkey`: `CREATE UNIQUE INDEX jobs_pkey ON public.jobs USING btree (id)`
 - `jobs_queue_index`: `CREATE INDEX jobs_queue_index ON public.jobs USING btree (queue)`
 
+#### llm_account_quota_snapshots
+
+Owner: Llm; retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| account_id | uuid / uuid | NO | uuid NOT NULL |
+| quota_group | text / text | NO | text NOT NULL |
+| window_5h_state | text / text | NO | text DEFAULT 'unknown'::text NOT NULL |
+| window_5h_used_fraction | double precision / float8 | YES | double precision |
+| window_5h_resets_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| window_7d_state | text / text | NO | text DEFAULT 'unknown'::text NOT NULL |
+| window_7d_used_fraction | double precision / float8 | YES | double precision |
+| window_7d_resets_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| extra_windows | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
+| daily_budget_used_micros | bigint / int8 | YES | bigint |
+| daily_budget_limit_micros | bigint / int8 | YES | bigint |
+| cooldown_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| probed_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| synced_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_account_quota_snapshots_account_id_fkey`: `FOREIGN KEY (account_id) REFERENCES llm_accounts(id) ON DELETE CASCADE`
+- `llm_account_quota_snapshots_daily_budget_limit_micros_check`: `CHECK (((daily_budget_limit_micros IS NULL) OR (daily_budget_limit_micros > 0)))`
+- `llm_account_quota_snapshots_daily_budget_used_micros_check`: `CHECK (((daily_budget_used_micros IS NULL) OR (daily_budget_used_micros >= 0)))`
+- `llm_account_quota_snapshots_pkey`: `PRIMARY KEY (account_id, quota_group)`
+- `llm_account_quota_snapshots_quota_group_check`: `CHECK (((length(quota_group) >= 1) AND (length(quota_group) <= 64)))`
+- `llm_account_quota_snapshots_window_5h_used_fraction_check`: `CHECK (((window_5h_used_fraction IS NULL) OR ((window_5h_used_fraction >= (0)::double precision) AND (window_5h_used_fraction <= (1)::double precision))))`
+- `llm_account_quota_snapshots_window_7d_used_fraction_check`: `CHECK (((window_7d_used_fraction IS NULL) OR ((window_7d_used_fraction >= (0)::double precision) AND (window_7d_used_fraction <= (1)::double precision))))`
+
+Indexes:
+- `llm_account_quota_snapshots_pkey`: `CREATE UNIQUE INDEX llm_account_quota_snapshots_pkey ON public.llm_account_quota_snapshots USING btree (account_id, quota_group)`
+
+#### llm_accounts
+
+Owner: Llm; retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| provider_id | bigint / int8 | NO | bigint NOT NULL |
+| execution_via | text / text | NO | text NOT NULL |
+| remote_connection_id | text / text | YES | text |
+| remote_account_id | uuid / uuid | YES | uuid |
+| remote_provider | text / text | YES | text |
+| label | text / text | NO | text NOT NULL |
+| credential_key | text / text | YES | text |
+| budget_account_id | text / text | NO | text NOT NULL |
+| billing_group_id | text / text | YES | text |
+| billing_mode | text / text | NO | text NOT NULL |
+| billing_tier | text / text | NO | text DEFAULT 'paid_standard'::text NOT NULL |
+| status | text / text | NO | text DEFAULT 'active'::text NOT NULL |
+| cooldown_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| status_reason | text / text | YES | text |
+| max_concurrency | integer / int4 | NO | integer DEFAULT 4 NOT NULL |
+| active_inflight | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| credit_deposited_micros | bigint / int8 | YES | bigint |
+| ledger_spent_micros | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
+| ledger_reserved_micros | bigint / int8 | NO | bigint DEFAULT 0 NOT NULL |
+| provider_reported_spent_micros | bigint / int8 | YES | bigint |
+| provider_spend_synced_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| daily_budget_micros | bigint / int8 | YES | bigint |
+| ten_min_spend_guard_micros | bigint / int8 | YES | bigint |
+| billing_sync_config | jsonb / jsonb | YES | jsonb |
+| balance_exhausted_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| is_available_remote | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| locally_enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| last_synced_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_accounts_active_inflight_check`: `CHECK ((active_inflight >= 0))`
+- `llm_accounts_billing_mode_check`: `CHECK (((length(billing_mode) >= 1) AND (length(billing_mode) <= 32)))`
+- `llm_accounts_budget_account_id_check`: `CHECK (((length(budget_account_id) >= 1) AND (length(budget_account_id) <= 128)))`
+- `llm_accounts_credit_deposited_micros_check`: `CHECK (((credit_deposited_micros IS NULL) OR (credit_deposited_micros >= 0)))`
+- `llm_accounts_daily_budget_micros_check`: `CHECK (((daily_budget_micros IS NULL) OR (daily_budget_micros > 0)))`
+- `llm_accounts_execution_via_check`: `CHECK (((length(execution_via) >= 1) AND (length(execution_via) <= 32)))`
+- `llm_accounts_label_check`: `CHECK (((length(label) >= 1) AND (length(label) <= 128)))`
+- `llm_accounts_label_key`: `UNIQUE (label)`
+- `llm_accounts_ledger_reserved_micros_check`: `CHECK ((ledger_reserved_micros >= 0))`
+- `llm_accounts_ledger_spent_micros_check`: `CHECK ((ledger_spent_micros >= 0))`
+- `llm_accounts_max_concurrency_check`: `CHECK ((max_concurrency >= 1))`
+- `llm_accounts_pkey`: `PRIMARY KEY (id)`
+- `llm_accounts_provider_id_fkey`: `FOREIGN KEY (provider_id) REFERENCES llm_providers(id) ON DELETE RESTRICT`
+- `llm_accounts_provider_reported_spent_micros_check`: `CHECK (((provider_reported_spent_micros IS NULL) OR (provider_reported_spent_micros >= 0)))`
+- `llm_accounts_status_check`: `CHECK (((length(status) >= 1) AND (length(status) <= 32)))`
+- `llm_accounts_ten_min_spend_guard_micros_check`: `CHECK (((ten_min_spend_guard_micros IS NULL) OR (ten_min_spend_guard_micros > 0)))`
+
+Indexes:
+- `llm_accounts_billing_group_idx`: `CREATE INDEX llm_accounts_billing_group_idx ON public.llm_accounts USING btree (billing_group_id) WHERE (billing_group_id IS NOT NULL)`
+- `llm_accounts_label_key`: `CREATE UNIQUE INDEX llm_accounts_label_key ON public.llm_accounts USING btree (label)`
+- `llm_accounts_pkey`: `CREATE UNIQUE INDEX llm_accounts_pkey ON public.llm_accounts USING btree (id)`
+- `llm_accounts_remote_unique`: `CREATE UNIQUE INDEX llm_accounts_remote_unique ON public.llm_accounts USING btree (remote_connection_id, remote_account_id) WHERE ((remote_connection_id IS NOT NULL) AND (remote_account_id IS NOT NULL))`
+- `llm_accounts_routing_idx`: `CREATE INDEX llm_accounts_routing_idx ON public.llm_accounts USING btree (execution_via, locally_enabled, is_available_remote, status)`
+
 #### llm_async_operations
 
 Owner: Llm async operations; retention: financial.
@@ -1967,6 +2065,7 @@ Owner: Llm async operations; retention: financial.
 | --- | --- | --- | --- |
 | physical_call_id | uuid / uuid | NO | uuid NOT NULL |
 | connection_id | text / text | NO | text NOT NULL |
+| operation_kind | text / text | NO | text DEFAULT 'agenthub_job'::text NOT NULL |
 | idempotency_key | text / text | NO | text NOT NULL |
 | request_sha256 | bytea / bytea | NO | bytea NOT NULL |
 | remote_file_id | uuid / uuid | YES | uuid |
@@ -1977,6 +2076,8 @@ Owner: Llm async operations; retention: financial.
 | deadline_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | last_http_status | smallint / int2 | YES | smallint |
 | last_error_code | text / text | YES | text |
+| webhook_received_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| last_webhook_event_id | uuid / uuid | YES | uuid |
 | terminal_receipt_body | text / text | YES | text |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 | updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
@@ -1993,6 +2094,7 @@ Indexes:
 - `llm_async_operations_idempotency_key_key`: `CREATE UNIQUE INDEX llm_async_operations_idempotency_key_key ON public.llm_async_operations USING btree (idempotency_key)`
 - `llm_async_operations_pkey`: `CREATE UNIQUE INDEX llm_async_operations_pkey ON public.llm_async_operations USING btree (physical_call_id)`
 - `llm_async_operations_poll_idx`: `CREATE INDEX llm_async_operations_poll_idx ON public.llm_async_operations USING btree (remote_status, next_poll_at) WHERE (remote_status = ANY (ARRAY['submitting'::text, 'queued'::text, 'ingesting'::text, 'running'::text, 'validating'::text, 'repairing'::text]))`
+- `llm_async_operations_remote_job_unique`: `CREATE UNIQUE INDEX llm_async_operations_remote_job_unique ON public.llm_async_operations USING btree (connection_id, remote_job_id) WHERE (remote_job_id IS NOT NULL)`
 
 #### llm_budget_accounts
 
@@ -2127,39 +2229,39 @@ Owner: AgentHub catalog projection; retention: runtime.
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
-| connection_id | text / text | NO | text NOT NULL |
-| remote_account_id | uuid / uuid | NO | uuid NOT NULL |
-| remote_kind | text / text | NO | text NOT NULL |
-| remote_provider | text / text | NO | text NOT NULL |
-| account_label | text / text | NO | text NOT NULL |
-| model_id | text / text | NO | text NOT NULL |
-| display_name | text / text | NO | text NOT NULL |
+| account_id | uuid / uuid | NO | uuid NOT NULL |
+| model_id | bigint / int8 | NO | bigint NOT NULL |
+| remote_model_id | text / text | NO | text NOT NULL |
+| quota_group | text / text | NO | text NOT NULL |
 | allowed_efforts | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
 | default_effort | text / text | YES | text |
-| capabilities | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
-| pricing | jsonb / jsonb | YES | jsonb |
-| quota_group | text / text | NO | text NOT NULL |
-| billing_mode | text / text | NO | text NOT NULL |
-| availability | text / text | NO | text NOT NULL |
+| context_window_override | integer / int4 | YES | integer |
+| capabilities_override | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| pricing_override | jsonb / jsonb | YES | jsonb |
+| availability | text / text | NO | text DEFAULT 'ready'::text NOT NULL |
 | cooldown_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
-| catalog_revision | bigint / int8 | NO | bigint NOT NULL |
-| synced_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
-| is_available_for_new_runs | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| priority | integer / int4 | NO | integer DEFAULT 100 NOT NULL |
+| catalog_revision | bigint / int8 | YES | bigint |
+| is_available_remote | boolean / bool | NO | boolean DEFAULT true NOT NULL |
 | locally_enabled | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| synced_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 | updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 
 Constraints:
-- `llm_execution_targets_catalog_revision_check`: `CHECK ((catalog_revision >= 1))`
-- `llm_execution_targets_connection_id_check`: `CHECK ((length(connection_id) > 0))`
-- `llm_execution_targets_connection_id_remote_account_id_model_key`: `UNIQUE (connection_id, remote_account_id, model_id)`
-- `llm_execution_targets_model_id_check`: `CHECK ((length(model_id) > 0))`
+- `llm_execution_targets_account_id_fkey`: `FOREIGN KEY (account_id) REFERENCES llm_accounts(id) ON DELETE CASCADE`
+- `llm_execution_targets_account_id_model_id_key`: `UNIQUE (account_id, model_id)`
+- `llm_execution_targets_availability_check`: `CHECK (((length(availability) >= 1) AND (length(availability) <= 32)))`
+- `llm_execution_targets_context_window_override_check`: `CHECK (((context_window_override IS NULL) OR (context_window_override > 0)))`
+- `llm_execution_targets_model_id_fkey`: `FOREIGN KEY (model_id) REFERENCES llm_models(id) ON DELETE RESTRICT`
 - `llm_execution_targets_pkey`: `PRIMARY KEY (id)`
+- `llm_execution_targets_quota_group_check`: `CHECK (((length(quota_group) >= 1) AND (length(quota_group) <= 64)))`
+- `llm_execution_targets_remote_model_id_check`: `CHECK (((length(remote_model_id) >= 1) AND (length(remote_model_id) <= 128)))`
 
 Indexes:
-- `llm_execution_targets_connection_id_remote_account_id_model_key`: `CREATE UNIQUE INDEX llm_execution_targets_connection_id_remote_account_id_model_key ON public.llm_execution_targets USING btree (connection_id, remote_account_id, model_id)`
+- `llm_execution_targets_account_id_model_id_key`: `CREATE UNIQUE INDEX llm_execution_targets_account_id_model_id_key ON public.llm_execution_targets USING btree (account_id, model_id)`
 - `llm_execution_targets_pkey`: `CREATE UNIQUE INDEX llm_execution_targets_pkey ON public.llm_execution_targets USING btree (id)`
-- `llm_execution_targets_selectable_idx`: `CREATE INDEX llm_execution_targets_selectable_idx ON public.llm_execution_targets USING btree (connection_id, is_available_for_new_runs, locally_enabled, remote_provider)`
+- `llm_execution_targets_route_idx`: `CREATE INDEX llm_execution_targets_route_idx ON public.llm_execution_targets USING btree (model_id, locally_enabled, is_available_remote, availability, priority)`
 
 #### llm_file_assets
 
@@ -2222,6 +2324,101 @@ Constraints:
 
 Indexes:
 - `llm_financial_actions_pkey`: `CREATE UNIQUE INDEX llm_financial_actions_pkey ON public.llm_financial_actions USING btree (id)`
+
+#### llm_models
+
+Owner: Llm; retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| model_key | text / text | NO | text NOT NULL |
+| vendor | text / text | NO | text NOT NULL |
+| display_name | text / text | NO | text NOT NULL |
+| complexity_tier | text / text | NO | text NOT NULL |
+| context_window_tokens | integer / int4 | NO | integer NOT NULL |
+| long_context_threshold_tokens | integer / int4 | YES | integer |
+| max_output_tokens | integer / int4 | NO | integer NOT NULL |
+| allowed_efforts | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
+| default_effort | text / text | YES | text |
+| capabilities | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
+| pricing | jsonb / jsonb | NO | jsonb NOT NULL |
+| knowledge_cutoff_date | date / date | YES | date |
+| eol_date | date / date | YES | date |
+| successor_model_key | text / text | YES | text |
+| is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| sort_order | integer / int4 | NO | integer DEFAULT 100 NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_models_complexity_tier_check`: `CHECK (((length(complexity_tier) >= 1) AND (length(complexity_tier) <= 32)))`
+- `llm_models_context_window_tokens_check`: `CHECK ((context_window_tokens > 0))`
+- `llm_models_display_name_check`: `CHECK (((length(display_name) >= 1) AND (length(display_name) <= 128)))`
+- `llm_models_long_context_threshold_tokens_check`: `CHECK (((long_context_threshold_tokens IS NULL) OR (long_context_threshold_tokens > 0)))`
+- `llm_models_max_output_tokens_check`: `CHECK ((max_output_tokens > 0))`
+- `llm_models_model_key_check`: `CHECK ((model_key ~ '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'::text))`
+- `llm_models_model_key_key`: `UNIQUE (model_key)`
+- `llm_models_pkey`: `PRIMARY KEY (id)`
+- `llm_models_vendor_check`: `CHECK (((length(vendor) >= 1) AND (length(vendor) <= 32)))`
+
+Indexes:
+- `llm_models_model_key_key`: `CREATE UNIQUE INDEX llm_models_model_key_key ON public.llm_models USING btree (model_key)`
+- `llm_models_pkey`: `CREATE UNIQUE INDEX llm_models_pkey ON public.llm_models USING btree (id)`
+- `llm_models_vendor_tier_idx`: `CREATE INDEX llm_models_vendor_tier_idx ON public.llm_models USING btree (vendor, complexity_tier, is_active, sort_order)`
+
+#### llm_parsing_dictionaries
+
+Owner: Llm; retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| code | text / text | NO | text NOT NULL |
+| document_type | text / text | NO | text DEFAULT 'any'::text NOT NULL |
+| applies_to_steps | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
+| kind | text / text | NO | text NOT NULL |
+| title | text / text | NO | text NOT NULL |
+| description | text / text | YES | text |
+| is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| sort_order | integer / int4 | NO | integer DEFAULT 100 NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_parsing_dictionaries_code_key`: `UNIQUE (code)`
+- `llm_parsing_dictionaries_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `llm_parsing_dictionaries_code_key`: `CREATE UNIQUE INDEX llm_parsing_dictionaries_code_key ON public.llm_parsing_dictionaries USING btree (code)`
+- `llm_parsing_dictionaries_pkey`: `CREATE UNIQUE INDEX llm_parsing_dictionaries_pkey ON public.llm_parsing_dictionaries USING btree (id)`
+
+#### llm_parsing_dictionary_entries
+
+Owner: Llm; retention: business.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| dictionary_id | bigint / int8 | NO | bigint NOT NULL |
+| canonical_key | text / text | NO | text NOT NULL |
+| description | text / text | YES | text |
+| aliases | jsonb / jsonb | NO | jsonb DEFAULT '[]'::jsonb NOT NULL |
+| match_mode | text / text | NO | text DEFAULT 'semantic'::text NOT NULL |
+| is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
+| sort_order | integer / int4 | NO | integer DEFAULT 100 NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `llm_parsing_dictionary_entries_dictionary_id_canonical_key_key`: `UNIQUE (dictionary_id, canonical_key)`
+- `llm_parsing_dictionary_entries_dictionary_id_fkey`: `FOREIGN KEY (dictionary_id) REFERENCES llm_parsing_dictionaries(id) ON DELETE CASCADE`
+- `llm_parsing_dictionary_entries_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `llm_parsing_dict_entries_active_idx`: `CREATE INDEX llm_parsing_dict_entries_active_idx ON public.llm_parsing_dictionary_entries USING btree (dictionary_id, is_active, sort_order, canonical_key)`
+- `llm_parsing_dictionary_entries_dictionary_id_canonical_key_key`: `CREATE UNIQUE INDEX llm_parsing_dictionary_entries_dictionary_id_canonical_key_key ON public.llm_parsing_dictionary_entries USING btree (dictionary_id, canonical_key)`
+- `llm_parsing_dictionary_entries_pkey`: `CREATE UNIQUE INDEX llm_parsing_dictionary_entries_pkey ON public.llm_parsing_dictionary_entries USING btree (id)`
 
 #### llm_prompts
 
@@ -2385,21 +2582,25 @@ Owner: Llm; retention: business.
 | id | bigint / int8 | NO | bigint NOT NULL |
 | code | text / text | NO | text NOT NULL |
 | driver | text / text | NO | text NOT NULL |
+| transport_kind | text / text | NO | text DEFAULT 'direct_api'::text NOT NULL |
 | base_url | text / text | YES | text |
-| options | jsonb / jsonb | YES | jsonb |
+| connection_config | jsonb / jsonb | NO | jsonb DEFAULT '{}'::jsonb NOT NULL |
 | is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
-| created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
-| updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 
 Constraints:
-- `llm_providers_code_unique`: `UNIQUE (code)`
+- `llm_providers_code_check`: `CHECK ((code ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text))`
+- `llm_providers_code_key`: `UNIQUE (code)`
+- `llm_providers_driver_check`: `CHECK (((length(driver) >= 1) AND (length(driver) <= 64)))`
 - `llm_providers_pkey`: `PRIMARY KEY (id)`
+- `llm_providers_transport_kind_check`: `CHECK (((length(transport_kind) >= 1) AND (length(transport_kind) <= 32)))`
 
 Indexes:
-- `llm_providers_code_unique`: `CREATE UNIQUE INDEX llm_providers_code_unique ON public.llm_providers USING btree (code)`
+- `llm_providers_code_key`: `CREATE UNIQUE INDEX llm_providers_code_key ON public.llm_providers USING btree (code)`
 - `llm_providers_pkey`: `CREATE UNIQUE INDEX llm_providers_pkey ON public.llm_providers USING btree (id)`
 
-#### llm_routes
+#### llm_routing_policies
 
 Owner: Llm; retention: business.
 
@@ -2408,24 +2609,42 @@ Owner: Llm; retention: business.
 | id | bigint / int8 | NO | bigint NOT NULL |
 | document_type | text / text | NO | text NOT NULL |
 | purpose | text / text | NO | text NOT NULL |
-| provider_id | bigint / int8 | NO | bigint NOT NULL |
-| model | text / text | NO | text NOT NULL |
-| options | jsonb / jsonb | YES | jsonb |
+| complexity_tier | text / text | NO | text DEFAULT 'any'::text NOT NULL |
 | priority | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| model_id | bigint / int8 | NO | bigint NOT NULL |
+| preferred_execution_via | text / text | YES | text |
+| pinned_account_id | uuid / uuid | YES | uuid |
+| input_mode | text / text | NO | text NOT NULL |
+| service_tier | text / text | NO | text DEFAULT 'standard'::text NOT NULL |
+| effort | text / text | YES | text |
+| max_output_tokens | integer / int4 | YES | integer |
+| max_cost_usd_micros | bigint / int8 | YES | bigint |
+| min_pages | integer / int4 | YES | integer |
+| max_pages | integer / int4 | YES | integer |
+| requires_raw_pdf_vision | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 | is_active | boolean / bool | NO | boolean DEFAULT true NOT NULL |
-| shadow | boolean / bool | NO | boolean DEFAULT false NOT NULL |
-| created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
-| updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 
 Constraints:
-- `llm_routes_document_type_purpose_priority_shadow_unique`: `UNIQUE (document_type, purpose, priority, shadow)`
-- `llm_routes_pkey`: `PRIMARY KEY (id)`
-- `llm_routes_provider_id_foreign`: `FOREIGN KEY (provider_id) REFERENCES llm_providers(id)`
+- `llm_routing_policies_check`: `CHECK (((min_pages IS NULL) OR (max_pages IS NULL) OR (min_pages <= max_pages)))`
+- `llm_routing_policies_complexity_tier_check`: `CHECK (((length(complexity_tier) >= 1) AND (length(complexity_tier) <= 32)))`
+- `llm_routing_policies_document_type_check`: `CHECK (((length(document_type) >= 1) AND (length(document_type) <= 64)))`
+- `llm_routing_policies_document_type_purpose_complexity_tier__key`: `UNIQUE (document_type, purpose, complexity_tier, priority)`
+- `llm_routing_policies_input_mode_check`: `CHECK (((length(input_mode) >= 1) AND (length(input_mode) <= 64)))`
+- `llm_routing_policies_max_cost_usd_micros_check`: `CHECK (((max_cost_usd_micros IS NULL) OR (max_cost_usd_micros > 0)))`
+- `llm_routing_policies_max_output_tokens_check`: `CHECK (((max_output_tokens IS NULL) OR (max_output_tokens > 0)))`
+- `llm_routing_policies_max_pages_check`: `CHECK (((max_pages IS NULL) OR (max_pages >= 1)))`
+- `llm_routing_policies_min_pages_check`: `CHECK (((min_pages IS NULL) OR (min_pages >= 1)))`
+- `llm_routing_policies_model_id_fkey`: `FOREIGN KEY (model_id) REFERENCES llm_models(id) ON DELETE RESTRICT`
+- `llm_routing_policies_pinned_account_id_fkey`: `FOREIGN KEY (pinned_account_id) REFERENCES llm_accounts(id) ON DELETE SET NULL`
+- `llm_routing_policies_pkey`: `PRIMARY KEY (id)`
+- `llm_routing_policies_purpose_check`: `CHECK (((length(purpose) >= 1) AND (length(purpose) <= 64)))`
 
 Indexes:
-- `llm_routes_document_type_purpose_priority_shadow_unique`: `CREATE UNIQUE INDEX llm_routes_document_type_purpose_priority_shadow_unique ON public.llm_routes USING btree (document_type, purpose, priority, shadow)`
-- `llm_routes_pkey`: `CREATE UNIQUE INDEX llm_routes_pkey ON public.llm_routes USING btree (id)`
-- `llm_routes_provider_id_index`: `CREATE INDEX llm_routes_provider_id_index ON public.llm_routes USING btree (provider_id)`
+- `llm_routing_policies_document_type_purpose_complexity_tier__key`: `CREATE UNIQUE INDEX llm_routing_policies_document_type_purpose_complexity_tier__key ON public.llm_routing_policies USING btree (document_type, purpose, complexity_tier, priority)`
+- `llm_routing_policies_lookup_idx`: `CREATE INDEX llm_routing_policies_lookup_idx ON public.llm_routing_policies USING btree (document_type, purpose, complexity_tier, is_active, priority)`
+- `llm_routing_policies_pkey`: `CREATE UNIQUE INDEX llm_routing_policies_pkey ON public.llm_routing_policies USING btree (id)`
 
 #### migrations
 
@@ -3090,6 +3309,7 @@ Indexes:
 - `prc_analysis_runs_document_version_idx`: `CREATE INDEX prc_analysis_runs_document_version_idx ON public.prc_analysis_runs USING btree (document_version_id)`
 - `prc_analysis_runs_id_recipe_unique`: `CREATE UNIQUE INDEX prc_analysis_runs_id_recipe_unique ON public.prc_analysis_runs USING btree (id, recipe_hash)`
 - `prc_analysis_runs_pkey`: `CREATE UNIQUE INDEX prc_analysis_runs_pkey ON public.prc_analysis_runs USING btree (id)`
+- `prc_analysis_runs_reuse_idx`: `CREATE INDEX prc_analysis_runs_reuse_idx ON public.prc_analysis_runs USING btree (recipe_hash, representation_hash, publication_status) WHERE ((publication_status = 'published'::text) OR (screening_disposition = ANY (ARRAY['ignore'::text, 'retain'::text])))`
 - `prc_analysis_runs_version_identity_unique`: `CREATE UNIQUE INDEX prc_analysis_runs_version_identity_unique ON public.prc_analysis_runs USING btree (id, document_version_id)`
 - `prc_analysis_runs_version_role_idx`: `CREATE INDEX prc_analysis_runs_version_role_idx ON public.prc_analysis_runs USING btree (document_version_id, run_role, publication_status)`
 
@@ -3394,6 +3614,58 @@ Indexes:
 - `prc_desktop_captures_work_uuid_work_revision_unique`: `CREATE UNIQUE INDEX prc_desktop_captures_work_uuid_work_revision_unique ON public.prc_desktop_captures USING btree (work_uuid, work_revision)`
 - `prc_desktop_captures_workstation_id_profile_name_index`: `CREATE INDEX prc_desktop_captures_workstation_id_profile_name_index ON public.prc_desktop_captures USING btree (workstation_id, profile_name)`
 
+#### prc_desktop_download_tasks
+
+Owner: Desktop download tasks; retention: runtime.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | uuid / uuid | NO | uuid NOT NULL |
+| work_id | uuid / uuid | NO | uuid NOT NULL |
+| document_id | bigint / int8 | NO | bigint NOT NULL |
+| source_url | text / text | NO | text NOT NULL |
+| referer_url | text / text | YES | text |
+| expected_filename | text / text | YES | text |
+| route_profile_key | text / text | NO | text NOT NULL |
+| max_bytes | bigint / int8 | NO | bigint DEFAULT 268435456 NOT NULL |
+| assigned_workstation_id | uuid / uuid | YES | uuid |
+| assigned_profile_name | text / text | YES | text |
+| status | text / text | NO | text DEFAULT 'pending'::text NOT NULL |
+| transport_tier | text / text | YES | text |
+| attempts | integer / int4 | NO | integer DEFAULT 0 NOT NULL |
+| lease_until | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| last_heartbeat_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
+| bytes_transferred | bigint / int8 | YES | bigint |
+| uploaded_blob_id | uuid / uuid | YES | uuid |
+| uploaded_filename | text / text | YES | text |
+| uploaded_mime | text / text | YES | text |
+| uploaded_size_bytes | bigint / int8 | YES | bigint |
+| uploaded_sha256 | bytea / bytea | YES | bytea |
+| error_code | text / text | YES | text |
+| error_detail | text / text | YES | text |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+
+Constraints:
+- `prc_desktop_dl_tasks_leased_check`: `CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))`
+- `prc_desktop_dl_tasks_uploaded_check`: `CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL))))`
+- `prc_desktop_download_tasks_assigned_workstation_id_fkey`: `FOREIGN KEY (assigned_workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE SET NULL`
+- `prc_desktop_download_tasks_attempts_check`: `CHECK ((attempts >= 0))`
+- `prc_desktop_download_tasks_bytes_transferred_check`: `CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0)))`
+- `prc_desktop_download_tasks_document_id_fkey`: `FOREIGN KEY (document_id) REFERENCES prc_documents(id) ON DELETE RESTRICT`
+- `prc_desktop_download_tasks_max_bytes_check`: `CHECK ((max_bytes > 0))`
+- `prc_desktop_download_tasks_pkey`: `PRIMARY KEY (id)`
+- `prc_desktop_download_tasks_uploaded_blob_id_fkey`: `FOREIGN KEY (uploaded_blob_id) REFERENCES prc_document_blobs(id) ON DELETE RESTRICT`
+- `prc_desktop_download_tasks_uploaded_sha256_check`: `CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32)))`
+- `prc_desktop_download_tasks_uploaded_size_bytes_check`: `CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))`
+- `prc_desktop_download_tasks_work_id_fkey`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE RESTRICT`
+
+Indexes:
+- `prc_desktop_dl_tasks_active_work_unique`: `CREATE UNIQUE INDEX prc_desktop_dl_tasks_active_work_unique ON public.prc_desktop_download_tasks USING btree (work_id) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text, 'uploaded'::text]))`
+- `prc_desktop_dl_tasks_claim_idx`: `CREATE INDEX prc_desktop_dl_tasks_claim_idx ON public.prc_desktop_download_tasks USING btree (route_profile_key, status, created_at) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text]))`
+- `prc_desktop_dl_tasks_lease_expiry_idx`: `CREATE INDEX prc_desktop_dl_tasks_lease_expiry_idx ON public.prc_desktop_download_tasks USING btree (lease_until) WHERE (status = 'leased'::text)`
+- `prc_desktop_download_tasks_pkey`: `CREATE UNIQUE INDEX prc_desktop_download_tasks_pkey ON public.prc_desktop_download_tasks USING btree (id)`
+
 #### prc_desktop_profile_bindings
 
 Owner: Desktop workstation sync; retention: runtime.
@@ -3551,6 +3823,7 @@ Constraints:
 - `prc_document_representations_recipe_range_unique`: `UNIQUE (document_version_id, preparation_recipe_hash, kind, range_key)`
 
 Indexes:
+- `prc_doc_repr_reuse_lookup_idx`: `CREATE INDEX prc_doc_repr_reuse_lookup_idx ON public.prc_document_representations USING btree (preparation_recipe_hash, kind, range_key, id DESC)`
 - `prc_document_representations_analysis_unique`: `CREATE UNIQUE INDEX prc_document_representations_analysis_unique ON public.prc_document_representations USING btree (id, document_version_id, content_hash)`
 - `prc_document_representations_document_version_id_index`: `CREATE INDEX prc_document_representations_document_version_id_index ON public.prc_document_representations USING btree (document_version_id)`
 - `prc_document_representations_pkey`: `CREATE UNIQUE INDEX prc_document_representations_pkey ON public.prc_document_representations USING btree (id)`
@@ -3649,11 +3922,19 @@ Owner: Repositories/Procurement (subject authority; Process head fields from P1.
 | head_generation | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
 | acquisition_cycle_seq | bigint / int8 | NO | bigint DEFAULT '0'::bigint NOT NULL |
 | next_revalidation_due_at | timestamp with time zone / timestamptz | YES | timestamp(6) with time zone |
+| parent_document_id | bigint / int8 | YES | bigint |
+| archive_depth | smallint / int2 | NO | smallint DEFAULT '0'::smallint NOT NULL |
+| deduplicated_by_document_id | bigint / int8 | YES | bigint |
+| deduplication_reason | text / text | YES | text |
 
 Constraints:
 - `prc_documents_acquisition_cycle_seq_check`: `CHECK ((acquisition_cycle_seq >= 0))`
+- `prc_documents_archive_depth_check`: `CHECK (((archive_depth >= 0) AND (archive_depth <= 10)))`
 - `prc_documents_current_version_fk`: `FOREIGN KEY (current_version_id, id) REFERENCES prc_document_versions(id, document_id)`
+- `prc_documents_dedup_pair_check`: `CHECK (((deduplicated_by_document_id IS NULL) = (deduplication_reason IS NULL)))`
+- `prc_documents_deduplicated_by_document_id_foreign`: `FOREIGN KEY (deduplicated_by_document_id) REFERENCES prc_documents(id) ON DELETE SET NULL`
 - `prc_documents_head_generation_check`: `CHECK ((head_generation >= 1))`
+- `prc_documents_parent_document_id_foreign`: `FOREIGN KEY (parent_document_id) REFERENCES prc_documents(id)`
 - `prc_documents_pkey`: `PRIMARY KEY (id)`
 - `prc_documents_platform_id_foreign`: `FOREIGN KEY (platform_id) REFERENCES prc_platforms(id)`
 - `prc_documents_procurement_id_foreign`: `FOREIGN KEY (procurement_id) REFERENCES prc_procurements(id) ON DELETE RESTRICT`
@@ -3661,7 +3942,9 @@ Constraints:
 - `prc_documents_uuid_unique`: `UNIQUE (uuid)`
 
 Indexes:
+- `prc_documents_deduplicated_by_document_id_index`: `CREATE INDEX prc_documents_deduplicated_by_document_id_index ON public.prc_documents USING btree (deduplicated_by_document_id)`
 - `prc_documents_extension_index`: `CREATE INDEX prc_documents_extension_index ON public.prc_documents USING btree (extension)`
+- `prc_documents_parent_document_id_index`: `CREATE INDEX prc_documents_parent_document_id_index ON public.prc_documents USING btree (parent_document_id)`
 - `prc_documents_pkey`: `CREATE UNIQUE INDEX prc_documents_pkey ON public.prc_documents USING btree (id)`
 - `prc_documents_platform_id_index`: `CREATE INDEX prc_documents_platform_id_index ON public.prc_documents USING btree (platform_id)`
 - `prc_documents_procurement_external_id_unique`: `CREATE UNIQUE INDEX prc_documents_procurement_external_id_unique ON public.prc_documents USING btree (procurement_id, external_id) WHERE (external_id IS NOT NULL)`
@@ -5487,7 +5770,7 @@ Owner: Proxyma; retention: proxyma.
 | authorized_at | timestamp with time zone / timestamptz | NO | timestamp with time zone NOT NULL |
 | completed_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | snapshot | jsonb / jsonb | NO | jsonb NOT NULL |
-| dispatch_outcome | text / text | YES | text DEFAULT 'unknown'::text |
+| dispatch_outcome | text / text | NO | text DEFAULT 'unknown'::text NOT NULL |
 | dispatch_refused_at | timestamp with time zone / timestamptz | YES | timestamp with time zone |
 | receipt_key | text / text | YES | text |
 | receipt_digest | text / text | YES | text |
@@ -5495,14 +5778,14 @@ Owner: Proxyma; retention: proxyma.
 | result_summary | jsonb / jsonb | YES | jsonb |
 
 Constraints:
-- `pxm_attempts_check`: `CHECK (((NOT (dispatch_outcome IS DISTINCT FROM 'not_dispatched'::text)) = (dispatch_refused_at IS NOT NULL)))`
-- `pxm_attempts_dispatch_outcome_check`: `CHECK (((dispatch_outcome IS NULL) OR ((length(dispatch_outcome) >= 1) AND (length(dispatch_outcome) <= 32))))`
+- `pxm_attempts_check`: `CHECK (((dispatch_outcome = 'not_dispatched'::text) = (dispatch_refused_at IS NOT NULL)))`
+- `pxm_attempts_dispatch_outcome_check`: `CHECK ((dispatch_outcome = ANY (ARRAY['unknown'::text, 'not_dispatched'::text])))`
 - `pxm_attempts_pkey`: `PRIMARY KEY (id)`
 - `pxm_attempts_receipt_digest_check`: `CHECK ((receipt_digest ~ '^[0-9a-f]{64}$'::text))`
 - `pxm_attempts_receipt_key_check`: `CHECK ((receipt_key ~ '^[0-9a-f]{64}$'::text))`
 - `pxm_attempts_result_digest_check`: `CHECK ((result_digest ~ '^[0-9a-f]{64}$'::text))`
 - `pxm_attempts_snapshot_check`: `CHECK ((jsonb_typeof(snapshot) = 'object'::text))`
-- `pxm_attempts_status_check`: `CHECK (((length(status) >= 1) AND (length(status) <= 64)))`
+- `pxm_attempts_status_check`: `CHECK ((status = ANY (ARRAY['authorized'::text, 'completed'::text, 'unknown_after_authorization'::text])))`
 - `pxm_attempts_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_attempts_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_attempts_tenant_key_operation_id_physical_attempt_id_key`: `UNIQUE (tenant_key, operation_id, physical_attempt_id)`
@@ -5548,8 +5831,8 @@ Constraints:
 - `pxm_audit_events_actor_type_check`: `CHECK ((actor_type ~ '^[a-z][a-z0-9_.:-]{0,63}$'::text))`
 - `pxm_audit_events_check`: `CHECK ((((event_kind = 'mutation'::text) AND (revision = (previous_revision + 1))) OR ((event_kind = 'read'::text) AND (revision = previous_revision) AND (revision >= 0))))`
 - `pxm_audit_events_command_hash_check`: `CHECK ((command_hash ~ '^[0-9a-f]{64}$'::text))`
-- `pxm_audit_events_entity_type_check`: `CHECK ((entity_type ~ '^[a-z][a-z0-9_]{0,63}$'::text))`
-- `pxm_audit_events_event_kind_check`: `CHECK (((length(event_kind) >= 1) AND (length(event_kind) <= 32)))`
+- `pxm_audit_events_entity_type_check`: `CHECK ((entity_type = ANY (ARRAY['endpoints'::text, 'routes'::text, 'route_profiles'::text, 'targets'::text, 'shared_route_grants'::text, 'policy_heads'::text, 'bindings'::text, 'budgets'::text, 'profile_health'::text, 'route_health'::text, 'route_target_health'::text, 'target_health'::text])))`
+- `pxm_audit_events_event_kind_check`: `CHECK ((event_kind = ANY (ARRAY['mutation'::text, 'read'::text])))`
 - `pxm_audit_events_idempotency_key_check`: `CHECK ((idempotency_key ~ '^[!-~]{1,128}$'::text))`
 - `pxm_audit_events_pkey`: `PRIMARY KEY (id)`
 - `pxm_audit_events_previous_revision_check`: `CHECK ((previous_revision >= 0))`
@@ -5769,8 +6052,8 @@ Constraints:
 - `pxm_demands_cost_check`: `CHECK ((cost > 0))`
 - `pxm_demands_deadline_check`: `CHECK (isfinite(deadline))`
 - `pxm_demands_pkey`: `PRIMARY KEY (id)`
-- `pxm_demands_purpose_check`: `CHECK (((length(purpose) >= 1) AND (length(purpose) <= 32)))`
-- `pxm_demands_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
+- `pxm_demands_purpose_check`: `CHECK ((purpose = ANY (ARRAY['normal'::text, 'probe'::text])))`
+- `pxm_demands_state_check`: `CHECK ((state = ANY (ARRAY['active'::text, 'admitted'::text, 'completed'::text, 'cancelled'::text, 'expired'::text])))`
 - `pxm_demands_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_demands_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_demands_tenant_key_id_operation_id_target_id_key`: `UNIQUE (tenant_key, id, operation_id, target_id)`
@@ -5836,7 +6119,7 @@ Constraints:
 - `pxm_endpoints_host_check`: `CHECK ((((length(host) >= 1) AND (length(host) <= 253)) AND (host = lower(host)) AND (host !~ '[[:space:]]'::text)))`
 - `pxm_endpoints_pkey`: `PRIMARY KEY (id)`
 - `pxm_endpoints_port_check`: `CHECK (((port >= 1) AND (port <= 65535)))`
-- `pxm_endpoints_protocol_check`: `CHECK (((length(protocol) >= 1) AND (length(protocol) <= 32)))`
+- `pxm_endpoints_protocol_check`: `CHECK ((protocol = ANY (ARRAY['http'::text, 'https'::text, 'socks5'::text, 'socks5h'::text])))`
 - `pxm_endpoints_revision_check`: `CHECK ((revision >= 1))`
 - `pxm_endpoints_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_endpoints_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
@@ -5870,7 +6153,6 @@ Constraints:
 - `pxm_observation_applications_tenant_key_observation_id_fkey`: `FOREIGN KEY (tenant_key, observation_id) REFERENCES pxm_observations(tenant_key, id) ON DELETE RESTRICT`
 
 Indexes:
-- `pxm_application_window_idx`: `CREATE INDEX pxm_application_window_idx ON public.pxm_observation_applications USING btree (application_key, health_epoch, observation_id) WHERE (reducer_allowed = true)`
 - `pxm_observation_applications_pkey`: `CREATE UNIQUE INDEX pxm_observation_applications_pkey ON public.pxm_observation_applications USING btree (id)`
 - `pxm_observation_applications_tenant_key_id_key`: `CREATE UNIQUE INDEX pxm_observation_applications_tenant_key_id_key ON public.pxm_observation_applications USING btree (tenant_key, id)`
 - `pxm_observation_applications_tenant_key_observation_id_appl_key`: `CREATE UNIQUE INDEX pxm_observation_applications_tenant_key_observation_id_appl_key ON public.pxm_observation_applications USING btree (tenant_key, observation_id, application_key)`
@@ -5951,9 +6233,9 @@ Constraints:
 - `pxm_operations_owner_token_check`: `CHECK (((octet_length(owner_token) >= 1) AND (octet_length(owner_token) <= 255)))`
 - `pxm_operations_owner_type_check`: `CHECK (((octet_length(owner_type) >= 1) AND (octet_length(owner_type) <= 64)))`
 - `pxm_operations_pkey`: `PRIMARY KEY (id)`
-- `pxm_operations_purpose_check`: `CHECK (((length(purpose) >= 1) AND (length(purpose) <= 32)))`
+- `pxm_operations_purpose_check`: `CHECK ((purpose = ANY (ARRAY['ordinary'::text, 'probe'::text, 'diagnostic'::text])))`
 - `pxm_operations_revision_check`: `CHECK ((revision >= 1))`
-- `pxm_operations_status_check`: `CHECK (((length(status) >= 1) AND (length(status) <= 32)))`
+- `pxm_operations_status_check`: `CHECK ((status = ANY (ARRAY['active'::text, 'completed'::text, 'cancelled'::text, 'expired'::text])))`
 - `pxm_operations_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_operations_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_operations_tenant_key_id_profile_id_target_id_key`: `UNIQUE (tenant_key, id, profile_id, target_id)`
@@ -6002,7 +6284,7 @@ Constraints:
 - `pxm_permits_check2`: `CHECK (((state = 'completed'::text) = (completed_at IS NOT NULL)))`
 - `pxm_permits_cost_check`: `CHECK ((cost > 0))`
 - `pxm_permits_pkey`: `PRIMARY KEY (id)`
-- `pxm_permits_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 64)))`
+- `pxm_permits_state_check`: `CHECK ((state = ANY (ARRAY['reserved'::text, 'authorized'::text, 'completed'::text, 'unknown_after_authorization'::text, 'cancelled_before_send'::text, 'expired_before_send'::text])))`
 - `pxm_permits_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_permits_tenant_key_claim_id_key`: `UNIQUE (tenant_key, claim_id)`
 - `pxm_permits_tenant_key_demand_id_key`: `UNIQUE (tenant_key, demand_id)`
@@ -6142,7 +6424,7 @@ Constraints:
 - `pxm_profile_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `pxm_profile_health_pkey`: `PRIMARY KEY (id)`
 - `pxm_profile_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `pxm_profile_health_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
+- `pxm_profile_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
 - `pxm_profile_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `pxm_profile_health_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_profile_health_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
@@ -6175,7 +6457,7 @@ Constraints:
 - `pxm_quota_reservations_check`: `CHECK (((budget_tenant_key = tenant_key) OR (budget_tenant_key = 'system'::text)))`
 - `pxm_quota_reservations_cost_check`: `CHECK ((cost > 0))`
 - `pxm_quota_reservations_pkey`: `PRIMARY KEY (id)`
-- `pxm_quota_reservations_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
+- `pxm_quota_reservations_state_check`: `CHECK ((state = ANY (ARRAY['reserved'::text, 'consumed'::text, 'released'::text])))`
 - `pxm_quota_reservations_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_quota_reservations_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_quota_reservations_tenant_key_permit_id_fkey`: `FOREIGN KEY (tenant_key, permit_id) REFERENCES pxm_permits(tenant_key, id)`
@@ -6218,7 +6500,7 @@ Constraints:
 - `pxm_quota_windows_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_quota_windows_tenant_key_id_budget_id_key`: `UNIQUE (tenant_key, id, budget_id)`
 - `pxm_quota_windows_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
-- `pxm_quota_windows_window_kind_check`: `CHECK (((length(window_kind) >= 1) AND (length(window_kind) <= 32)))`
+- `pxm_quota_windows_window_kind_check`: `CHECK ((window_kind = ANY (ARRAY['hour'::text, 'day'::text])))`
 
 Indexes:
 - `pxm_quota_windows_pkey`: `CREATE UNIQUE INDEX pxm_quota_windows_pkey ON public.pxm_quota_windows USING btree (id)`
@@ -6271,7 +6553,7 @@ Constraints:
 - `pxm_reservation_window_owner_fk`: `FOREIGN KEY (budget_tenant_key, quota_window_id, budget_id) REFERENCES pxm_quota_windows(tenant_key, id, budget_id)`
 - `pxm_reservations_cost_check`: `CHECK ((cost > 0))`
 - `pxm_reservations_pkey`: `PRIMARY KEY (id)`
-- `pxm_reservations_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
+- `pxm_reservations_state_check`: `CHECK ((state = ANY (ARRAY['reserved'::text, 'spent'::text, 'released'::text])))`
 - `pxm_reservations_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_reservations_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
 - `pxm_reservations_tenant_key_permit_id_budget_id_key`: `UNIQUE (tenant_key, permit_id, budget_id)`
@@ -6316,7 +6598,7 @@ Constraints:
 - `pxm_route_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `pxm_route_health_pkey`: `PRIMARY KEY (id)`
 - `pxm_route_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `pxm_route_health_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
+- `pxm_route_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
 - `pxm_route_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `pxm_route_health_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_route_health_tenant_key_credential_endpoint_id_fkey`: `FOREIGN KEY (tenant_key, credential_endpoint_id) REFERENCES pxm_endpoints(tenant_key, id) ON DELETE RESTRICT`
@@ -6425,7 +6707,7 @@ Constraints:
 - `pxm_route_target_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `pxm_route_target_health_pkey`: `PRIMARY KEY (id)`
 - `pxm_route_target_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `pxm_route_target_health_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
+- `pxm_route_target_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
 - `pxm_route_target_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `pxm_route_target_health_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_route_target_health_tenant_key_id_key`: `UNIQUE (tenant_key, id)`
@@ -6537,13 +6819,13 @@ Owner: Proxyma; retention: proxyma.
 | availability | text / text | NO | text DEFAULT 'unknown'::text NOT NULL |
 
 Constraints:
-- `pxm_target_health_availability_check`: `CHECK (((length(availability) >= 1) AND (length(availability) <= 32)))`
+- `pxm_target_health_availability_check`: `CHECK ((availability = ANY (ARRAY['unknown'::text, 'available'::text, 'suspect'::text, 'unavailable'::text])))`
 - `pxm_target_health_check`: `CHECK (((probe_token IS NULL) = (probe_until IS NULL)))`
 - `pxm_target_health_consecutive_failures_check`: `CHECK ((consecutive_failures >= 0))`
 - `pxm_target_health_health_epoch_check`: `CHECK ((health_epoch >= 1))`
 - `pxm_target_health_pkey`: `PRIMARY KEY (id)`
 - `pxm_target_health_recent_openings_check`: `CHECK ((recent_openings >= 0))`
-- `pxm_target_health_state_check`: `CHECK (((length(state) >= 1) AND (length(state) <= 32)))`
+- `pxm_target_health_state_check`: `CHECK ((state = ANY (ARRAY['unknown'::text, 'closed'::text, 'open'::text, 'half_open'::text])))`
 - `pxm_target_health_state_version_check`: `CHECK ((state_version >= 1))`
 - `pxm_target_health_tenant_key_check`: `CHECK ((tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'::text))`
 - `pxm_target_health_tenant_key_id_key`: `UNIQUE (tenant_key, id)`

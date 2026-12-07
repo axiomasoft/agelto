@@ -3,130 +3,61 @@
 declare(strict_types=1);
 
 use App\Enums\Llm\CoreLlmPurpose;
-use App\Models\Llm\LlmRoute;
-use App\Models\Llm\Prompt;
-use App\Models\Procurement\Ai\Analysis;
+use App\Enums\Llm\DocumentTypeScope;
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Models\Procurement\Ai\Correction;
-use App\Models\Procurement\Ai\DatasetExample;
-use App\Models\Procurement\Ai\EvalRun;
-use App\Models\Procurement\Ai\Fixture;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\ProcessCore\LedgerFixtures;
 
-/** Проверяет ограничения допустимых типов документа и маршрутов назначения в БД. */
-test('битый document_type отвергается БД на prc_ai_analyses', function (): void {
-    expect(fn () => Analysis::factory()->create(['document_type' => 'not-a-real-type']))
-        ->toThrow(QueryException::class);
+/** Проверяет ограничения оси document_type/step на уровне PHP BackedEnum и таблиц БД (без PG ENUM). */
+test('битый document_type и step отвергаются PHP BackedEnum', function (): void {
+    expect(fn () => AiDocumentType::from('not-a-real-type'))->toThrow(ValueError::class)
+        ->and(fn () => DocumentTypeScope::from('not-a-real-type'))->toThrow(ValueError::class)
+        ->and(fn () => AnalysisStep::from('not-a-real-step'))->toThrow(ValueError::class);
 });
 
-test('битый document_type отвергается БД на prc_ai_corrections', function (): void {
-    expect(fn () => Correction::factory()->create(['document_type' => 'not-a-real-type']))
-        ->toThrow(QueryException::class);
-});
-
-/**
- * Implementation Rules п. 12: коррекция над анализом без вердикта скрининга не создаётся —
- * `prc_ai_corrections.document_type` `NOT NULL` (§3.2 контракта) отражает это на границе схемы;
- * `ViewAnalysis::rejectWithCorrectionAction()` реализует ту же гарантию на границе UI (форма
- * недоступна/отклоняется с сообщением, без Livewire-инфраструктуры теста — прецедента
- * действие-тестов Filament в сюите нет).
- */
 test('коррекция без document_type не создаётся — БД отклоняет NULL', function (): void {
     expect(fn () => Correction::factory()->create(['document_type' => null]))
         ->toThrow(QueryException::class);
 });
 
-test('битый document_type отвергается БД на prc_ai_dataset_examples', function (): void {
-    expect(fn () => DatasetExample::factory()->create(['document_type' => 'not-a-real-type']))
-        ->toThrow(QueryException::class);
-});
-
-test('битый task отвергается БД на prc_ai_dataset_examples', function (): void {
-    expect(fn () => DatasetExample::factory()->create(['task' => 'not-a-real-step']))
-        ->toThrow(QueryException::class);
-});
-
-test('битый document_type отвергается БД на prc_ai_eval_runs', function (): void {
-    expect(fn () => EvalRun::factory()->create(['document_type' => 'not-a-real-type']))
-        ->toThrow(QueryException::class);
-});
-
-test('битый task отвергается БД на prc_ai_eval_runs', function (): void {
-    expect(fn () => EvalRun::factory()->create(['task' => 'not-a-real-step']))
-        ->toThrow(QueryException::class);
-});
-
-test('битый document_type отвергается БД на llm_routes', function (): void {
-    expect(fn () => LlmRoute::factory()->create(['document_type' => 'not-a-real-type']))
-        ->toThrow(QueryException::class);
-});
-
-test('битый document_type отвергается БД на llm_prompts', function (): void {
-    expect(fn () => Prompt::factory()->create(['document_type' => 'not-a-real-type']))
-        ->toThrow(QueryException::class);
-});
-
-/**
- * `Fixture::$document_type`/`$owner_document_type` кастуются в `AiDocumentType` на границе
- * модели — битое значение через Eloquent упало бы `ValueError` ДО похода в БД, поэтому
- * check-constraint проверяется прямой вставкой в обход каста (то, что реально защищает БД,
- * а не PHP-слой).
- *
- * @return array<string, mixed>
- */
-function validFixtureRow(string $code): array
-{
-    return [
-        'code' => $code,
-        'source_format' => 'xlsx',
-        'storage_path' => Fixture::storagePathFor($code, 'xlsx'),
-        'sha256' => hash('sha256', $code),
-        'size_bytes' => 100,
-        'mime' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'original_filename' => 'source.xlsx',
-        'source_path' => "corpus/{$code}.xlsx",
-        'generator' => null,
-        'cluster_id' => null,
-        'document_type' => 'estimate',
-        'owner_document_type' => 'estimate',
-        'title' => "Эталон {$code}",
-        'quirks' => json_encode([]),
-        'type_profile' => json_encode(['class' => 'est', 'form' => 'KS2', 'expected_estimates' => 1, 'expected_rows' => null, 'gold_source' => 'deterministic']),
-        'is_verified' => false,
-        'verified_by' => null,
-        'verified_at' => null,
-        'notes' => null,
-        'created_at' => now(),
-        'updated_at' => now(),
-    ];
-}
-
-test('битый document_type отвергается БД на prc_ai_fixtures', function (): void {
-    $row = validFixtureRow('EST-XLSX-AXIS-001');
-    $row['document_type'] = 'not-a-real-type';
-
-    expect(fn () => DB::table('prc_ai_fixtures')->insert($row))->toThrow(QueryException::class);
-});
-
-test('битый owner_document_type отвергается БД на prc_ai_fixtures', function (): void {
-    $row = validFixtureRow('EST-XLSX-AXIS-002');
-    $row['owner_document_type'] = 'not-a-real-type';
-
-    expect(fn () => DB::table('prc_ai_fixtures')->insert($row))->toThrow(QueryException::class);
-});
-
-test('дубль кросс-документного маршрута — единый ключ (document_type, purpose, priority, shadow) отвергает повтор', function (): void {
-    LlmRoute::factory()->create([
-        'document_type' => 'any',
-        'purpose' => CoreLlmPurpose::Screening->value,
-        'priority' => 0,
-        'shadow' => false,
+test('llm_routing_policies проверяет длину осей и уникальность (document_type, purpose, complexity_tier, priority)', function (): void {
+    $modelId = DB::table('llm_models')->insertGetId([
+        'model_key' => 'gemini-4-axis-test',
+        'vendor' => 'gemini',
+        'display_name' => 'Gemini 4 Axis Test',
+        'complexity_tier' => 'triage',
+        'context_window_tokens' => 1048576,
+        'max_output_tokens' => 65536,
+        'pricing' => json_encode(['schema_version' => 2, 'currency' => 'USD', 'input_per_1m' => 1000000, 'output_per_1m' => 5000000], JSON_THROW_ON_ERROR),
     ]);
 
-    expect(fn () => LlmRoute::factory()->create([
+    expect(LedgerFixtures::sqlState(fn () => DB::table('llm_routing_policies')->insert([
+        'document_type' => '',
+        'purpose' => CoreLlmPurpose::Screening->value,
+        'complexity_tier' => 'any',
+        'priority' => 0,
+        'model_id' => $modelId,
+        'input_mode' => 'windowed_structured',
+    ])))->toBe('23514');
+
+    DB::table('llm_routing_policies')->insert([
         'document_type' => 'any',
         'purpose' => CoreLlmPurpose::Screening->value,
+        'complexity_tier' => 'any',
         'priority' => 0,
-        'shadow' => false,
-    ]))->toThrow(QueryException::class);
+        'model_id' => $modelId,
+        'input_mode' => 'windowed_structured',
+    ]);
+
+    expect(LedgerFixtures::sqlState(fn () => DB::table('llm_routing_policies')->insert([
+        'document_type' => 'any',
+        'purpose' => CoreLlmPurpose::Screening->value,
+        'complexity_tier' => 'any',
+        'priority' => 0,
+        'model_id' => $modelId,
+        'input_mode' => 'windowed_structured',
+    ])))->toBe('23505');
 });

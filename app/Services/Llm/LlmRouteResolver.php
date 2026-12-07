@@ -88,7 +88,7 @@ final readonly class LlmRouteResolver
         // заполняет его для extraction-маршрутов, и старый каст молча терял `max_tokens`/
         // `thinking_level`.
         $options = $this->options($route->options?->all() ?? [], 'route');
-        $providerOptions = $this->options($provider->options, 'provider');
+        $providerOptions = $this->options($provider->connection_config, 'provider');
 
         $maxTokens = TypedConfig::requirePositiveInt($options['max_tokens'] ?? self::DEFAULT_MAX_TOKENS, 'max_tokens');
         $this->assertWithinOutputCeiling($route->model, $maxTokens, $purpose);

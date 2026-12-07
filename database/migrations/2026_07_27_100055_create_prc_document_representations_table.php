@@ -6,6 +6,7 @@ use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -53,10 +54,15 @@ return new class extends Migration
 
             $table->unique(['document_version_id', 'preparation_recipe_hash', 'kind', 'range_key'], 'prc_document_representations_recipe_range_unique');
         });
+
+        DB::statement(
+            'CREATE INDEX prc_doc_repr_reuse_lookup_idx ON prc_document_representations (preparation_recipe_hash, kind, range_key, id DESC)',
+        );
     }
 
     public function down(): void
     {
+        DB::statement('DROP INDEX IF EXISTS prc_doc_repr_reuse_lookup_idx');
         Schema::dropIfExists($this->table());
     }
 

@@ -72,12 +72,27 @@ return new class extends Migration
             $table->bigInteger('head_generation')->default(1);
             $table->bigInteger('acquisition_cycle_seq')->default(0);
             $table->timestampTz('next_revalidation_due_at', precision: 6)->nullable();
+
+            $table->foreignId('parent_document_id')
+                ->nullable()
+                ->index()
+                ->constrained('prc_documents')
+                ->noActionOnDelete();
+            $table->smallInteger('archive_depth')->default(0);
+            $table->foreignId('deduplicated_by_document_id')
+                ->nullable()
+                ->index()
+                ->constrained('prc_documents')
+                ->nullOnDelete();
+            $table->text('deduplication_reason')->nullable();
         });
 
         DB::statement(
             'ALTER TABLE prc_documents '
             .'ADD CONSTRAINT prc_documents_head_generation_check CHECK (head_generation >= 1), '
             .'ADD CONSTRAINT prc_documents_acquisition_cycle_seq_check CHECK (acquisition_cycle_seq >= 0), '
+            .'ADD CONSTRAINT prc_documents_archive_depth_check CHECK (archive_depth >= 0 AND archive_depth <= 10), '
+            .'ADD CONSTRAINT prc_documents_dedup_pair_check CHECK ((deduplicated_by_document_id IS NULL) = (deduplication_reason IS NULL)), '
             .'ADD CONSTRAINT prc_documents_reference_check CHECK ((source_document_key IS NULL AND source_key_version IS NULL AND access_descriptor IS NULL AND access_schema_version IS NULL AND access_descriptor_version IS NULL AND reference_observed_at IS NULL) OR '
             ."(source_document_key IS NOT NULL AND octet_length(source_document_key) BETWEEN 1 AND 1024 AND source_key_version IS NOT NULL AND source_key_version>=1 AND access_descriptor IS NOT NULL AND jsonb_typeof(access_descriptor)='object' AND access_schema_version IS NOT NULL AND access_schema_version=1 AND access_descriptor_version IS NOT NULL AND access_descriptor_version>=1 AND reference_observed_at IS NOT NULL))",
         );
