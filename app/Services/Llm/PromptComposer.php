@@ -12,9 +12,9 @@ use App\Services\Llm\Schema\PromptContextGenerator;
 
 /**
  * Собирает системную часть шага:
- * правила из `llm_prompts` (global → step-global → step, `priority` ASC внутри) + блок схем
- * (`PromptContextGenerator`), Responses-обёртки всегда последними (канон v1, внутри
- * генератора). Композиция детерминирована — это префикс implicit-кэша всех провайдеров.
+ * правила из `llm_prompts` (global → step-global → step, `priority` ASC внутри) + блок
+ * БД-словарей (`PromptContextGenerator`). Композиция детерминирована — это префикс
+ * implicit-кэша всех провайдеров.
  */
 final readonly class PromptComposer
 {
@@ -24,9 +24,9 @@ final readonly class PromptComposer
     ) {}
 
     /**
-     * @param  list<class-string>  $schemaClasses  Data-классы шага для блока схем.
+     * @param  list<class-string>  $schemaClasses  Устаревший параметр совместимости; словари читаются из БД по `$step`.
      */
-    public function compose(PromptStep $step, array $schemaClasses = []): ComposedPrompt
+    public function compose(PromptStep $step, array $schemaClasses = [], bool $includeDictionaries = true): ComposedPrompt
     {
         $prompts = $this->prompts->activeForSteps($step->compositionChain(), $step->documentTypeScope());
 
@@ -37,9 +37,9 @@ final readonly class PromptComposer
             $parts[] = $rulesContent;
         }
 
-        $schemaBlock = $schemaClasses === [] ? '' : $this->schemas->generate($schemaClasses);
-        if ($schemaBlock !== '') {
-            $parts[] = $schemaBlock;
+        $dictionaryBlock = $includeDictionaries ? $this->schemas->generateForStep($step) : '';
+        if ($dictionaryBlock !== '') {
+            $parts[] = $dictionaryBlock;
         }
 
         $systemPart = implode("\n\n---\n\n", $parts);

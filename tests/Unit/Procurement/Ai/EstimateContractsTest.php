@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Analyzers\Estimate\DiscoveryResponse;
-use App\Dto\Procurement\Analyzers\Estimate\EstimateHeaderMap;
 use App\Dto\Procurement\Analyzers\Estimate\EstimatePassport;
 use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
@@ -224,20 +223,4 @@ test('гидрирует ответ discovery-прохода с маркерам
         ->and($response->markers[0]->title)->toBe('Смета №1 на кровельные работы')
         ->and($response->markers[1]->marker)->toBe(DiscoveryMarker::Continuation)
         ->and($response->markers[2]->marker)->toBe(DiscoveryMarker::EstimateEnd);
-});
-
-test('гидрирует словарь синонимов заголовков таблицы позиций (спека 08 §2.1)', function (): void {
-    $map = EstimateHeaderMap::from([
-        'row_index' => ['index' => 0, 'name' => '№ п/п', 'full_name' => '№ п/п'],
-        'code' => ['index' => 1, 'name' => 'Шифр', 'full_name' => 'Шифр расценки'],
-        'name' => ['index' => 2, 'name' => 'Наименование работ', 'full_name' => 'Наименование работ и затрат'],
-        'unit' => null,
-        'quantity' => ['index' => 4, 'name' => 'Количество', 'full_name' => 'Количество'],
-        'total_price' => ['index' => 5, 'name' => 'Стоимость всего', 'full_name' => 'Стоимость всего, руб.'],
-    ]);
-
-    expect($map->row_index?->name)->toBe('№ п/п')
-        ->and($map->code?->full_name)->toBe('Шифр расценки')
-        ->and($map->unit)->toBeNull()
-        ->and($map->total_price?->index)->toBe(5);
 });

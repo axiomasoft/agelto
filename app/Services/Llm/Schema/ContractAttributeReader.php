@@ -4,17 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Llm\Schema;
 
-use App\Attributes\Ai\Alias;
 use App\Attributes\Ai\Description;
-use BackedEnum;
 use ReflectionClass;
-use ReflectionEnum;
 
 /**
- * Ридер атрибутов `#[Description]`/`#[Alias]` контракта — узкий, только рефлексия по
- * ≤6 классам на вызов, без кэша. Не знает ни про
- * JSON Schema, ни про промт: решение «эмитить ли `description`»/«печатать ли словарь» принимает
- * потребитель. Докблоки не парсит — ни как фолбэк, ни временно.
+ * Ридер атрибута `#[Description]` контракта — узкий, только рефлексия по
+ * ≤6 классам на вызов, без кэша. Не знает ни про JSON Schema, ни про промт:
+ * решение «эмитить ли `description`» принимает потребитель.
+ * Докблоки не парсит — ни как фолбэк, ни временно.
  */
 final readonly class ContractAttributeReader
 {
@@ -37,53 +34,6 @@ final readonly class ContractAttributeReader
         }
 
         return $descriptions;
-    }
-
-    /**
-     * `#[Alias]` не допускает `TARGET_PARAMETER` (симметрия с уже существующим использованием на
-     * `EstimateHeaderMap`/`ResourceType`) — читается через `ReflectionProperty`, не
-     * `ReflectionParameter`: `newInstance` проверяет цель ПО РЕФЛЕКТОРУ, которым атрибут снят.
-     *
-     * @param  class-string  $class
-     * @return array<string, list<string>> имя свойства → синонимы; свойство без атрибута — БЕЗ ключа
-     */
-    public function aliases(string $class): array
-    {
-        $aliases = [];
-        $reflection = new ReflectionClass($class);
-
-        foreach ($this->constructorParameters($class) as $parameter) {
-            $attributes = $reflection->getProperty($parameter->getName())->getAttributes(Alias::class);
-
-            if ($attributes === []) {
-                continue;
-            }
-
-            $aliases[$parameter->getName()] = array_values($attributes[0]->newInstance()->aliases);
-        }
-
-        return $aliases;
-    }
-
-    /**
-     * @param  class-string<BackedEnum>  $enum
-     * @return array<string, list<string>> value кейса → синонимы; кейс без атрибута — БЕЗ ключа
-     */
-    public function caseAliases(string $enum): array
-    {
-        $aliases = [];
-
-        foreach (new ReflectionEnum($enum)->getCases() as $case) {
-            $attributes = $case->getAttributes(Alias::class);
-
-            if ($attributes === []) {
-                continue;
-            }
-
-            $aliases[(string) $case->getBackingValue()] = array_values($attributes[0]->newInstance()->aliases);
-        }
-
-        return $aliases;
     }
 
     /**

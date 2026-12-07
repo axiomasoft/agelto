@@ -1,0 +1,24 @@
+{
+  "code": "document_priority_tokens",
+  "document_type": "any",
+  "kind": "priority_tokens",
+  "applies_to_steps": [],
+  "title": "Токены приоритизации файлов закупки для DocumentPriorityScorer",
+  "sort_order": 70,
+  "entries": [
+    {
+      "canonical_key": "high_priority_estimate",
+      "match_mode": "contains_ci",
+      "sort_order": 10,
+      "description": "Признаки сметной документации (высший приоритет в очереди обработки).",
+      "aliases": ["смет", "лср", "бим", "рим", "кс-2", "кс-3", "кс2", "кс3", "вор", "кац", "конъюнктур", "ссрсс", "объектная", "дефект", "расчет стоимости", "сводный", "локальн"]
+    },
+    {
+      "canonical_key": "low_priority_non_estimate",
+      "match_mode": "contains_ci",
+      "sort_order": 20,
+      "description": "Признаки несметной документации закупки (пониженный приоритет).",
+      "aliases": ["контракт", "договор", "протокол", "извещение", "инструкция", "заявка", "требования", "устав", "аоср", "пояснительная", "проект контракта"]
+    }
+  ]
+}

@@ -1,0 +1,164 @@
+{
+  "code": "estimate_total_labels",
+  "document_type": "estimate",
+  "kind": "validator_labels",
+  "applies_to_steps": ["extraction:totals", "extraction:attached_full"],
+  "title": "Канонические метки итогов, налогов (5 режимов 2026) и справочных строк",
+  "sort_order": 40,
+  "entries": [
+    {
+      "canonical_key": "grand_total",
+      "match_mode": "contains_ci",
+      "sort_order": 10,
+      "description": "Приоритет 1 при поиске финальной суммы сметы (с учётом налогов/компенсации).",
+      "aliases": ["всего по смете", "итого по смете с ндс", "всего с ндс", "всего по смете с учетом ндс", "всего по смете (ндс не облагается)", "всего по акту с ндс", "итого с учетом ндс"]
+    },
+    {
+      "canonical_key": "subtotal_with_compensation",
+      "match_mode": "contains_ci",
+      "sort_order": 15,
+      "description": "База для каскадного начисления спецставок УСН 5%/7% (S + K_НДС).",
+      "aliases": ["итого с учетом компенсации ндс при усн", "итого с компенсацией ндс", "всего с учетом компенсации ндс"]
+    },
+    {
+      "canonical_key": "subtotal_no_vat",
+      "match_mode": "contains_ci",
+      "sort_order": 20,
+      "description": "Приоритет 2: итог по смете без НДС (для .gge ЛСР и смет до налогов).",
+      "aliases": ["итого по смете", "итого без ндс", "итого по разделам", "всего без ндс", "итого по позициям", "сумма позиций", "итого по смете без ндс"]
+    },
+    {
+      "canonical_key": "section_subtotal",
+      "match_mode": "contains_ci",
+      "sort_order": 25,
+      "description": "Промежуточный итог раздела/подраздела (уровень 2 верификатора, не путать с итогом сметы).",
+      "aliases": ["итого по разделу", "всего по разделу", "итого по подразделу", "всего по подразделу"]
+    },
+    {
+      "canonical_key": "input_vat_compensation",
+      "match_mode": "contains_ci",
+      "sort_order": 30,
+      "description": "Компенсация входного НДС при УСН (ст. 145 НК РФ и УСН 5%/7% без права вычета).",
+      "aliases": ["компенсация ндс при усн", "компенсация затрат на уплату ндс при применении усн", "компенсация затрат на уплату ндс", "компенсация входного ндс", "возмещение затрат по уплате ндс при усн"]
+    },
+    {
+      "canonical_key": "vat_standard_22",
+      "match_mode": "contains_ci",
+      "sort_order": 35,
+      "description": "Основная ставка НДС 22% с 01.01.2026 (ФЗ № 425-ФЗ).",
+      "aliases": ["ндс 22%", "ндс (22%)", "в том числе ндс 22%", "в т.ч. ндс 22%", "налог на добавленную стоимость 22%"]
+    },
+    {
+      "canonical_key": "vat_transitional_20",
+      "match_mode": "contains_ci",
+      "sort_order": 40,
+      "description": "Переходные и архивные контракты со ставкой НДС 20%.",
+      "aliases": ["ндс 20%", "ндс (20%)", "в том числе ндс 20%", "в т.ч. ндс 20%"]
+    },
+    {
+      "canonical_key": "vat_reduced_10",
+      "match_mode": "contains_ci",
+      "sort_order": 45,
+      "description": "Льготная ставка НДС 10% (п. 2 ст. 164 НК РФ).",
+      "aliases": ["ндс 10%", "ндс (10%)", "в том числе ндс 10%"]
+    },
+    {
+      "canonical_key": "vat_usn_5",
+      "match_mode": "contains_ci",
+      "sort_order": 50,
+      "description": "Спецставка УСН НДС 5% (доход 20–272,5 млн руб. в 2026 г.).",
+      "aliases": ["ндс 5%", "ндс (5%)", "ндс по ставке 5%", "в том числе ндс 5%"]
+    },
+    {
+      "canonical_key": "vat_usn_7",
+      "match_mode": "contains_ci",
+      "sort_order": 55,
+      "description": "Спецставка УСН НДС 7% (доход 272,5–490,5 млн руб. в 2026 г.).",
+      "aliases": ["ндс 7%", "ндс (7%)", "ндс по ставке 7%", "в том числе ндс 7%"]
+    },
+    {
+      "canonical_key": "vat",
+      "match_mode": "contains_ci",
+      "sort_order": 60,
+      "description": "Общая метка НДС (если ставка указана в отдельной колонке rate).",
+      "aliases": ["ндс", "в том числе ндс", "в т.ч. ндс", "налог на добавленную стоимость"]
+    },
+    {
+      "canonical_key": "returnable_informational",
+      "match_mode": "contains_ci",
+      "sort_order": 65,
+      "description": "Справочные возвратные суммы за итогом — НИКОГДА не вычитать из базы НДС и суммы разделов!",
+      "aliases": ["возвратные суммы", "в том числе возвратные суммы", "возврат материалов", "за итогом: возвратные суммы", "справочно: возвратные суммы"]
+    },
+    {
+      "canonical_key": "direct_costs",
+      "match_mode": "contains_ci",
+      "sort_order": 70,
+      "description": "Прямые затраты (ПЗ).",
+      "aliases": ["итого прямые затраты", "прямые затраты", "всего прямые затраты"]
+    },
+    {
+      "canonical_key": "labor",
+      "match_mode": "contains_ci",
+      "sort_order": 75,
+      "description": "Оплата труда рабочих / ФОТ.",
+      "aliases": ["оплата труда рабочих", "фонд оплаты труда", "фот", "в том числе оплата труда", "озп"]
+    },
+    {
+      "canonical_key": "machinist_salary",
+      "match_mode": "contains_ci",
+      "sort_order": 78,
+      "description": "Оплата труда машинистов (ЗПМ / ОТм; в БИМ справочно внутри ЭМ, в РИМ — отдельная составляющая ПЗ).",
+      "aliases": ["оплата труда машинистов", "в том числе оплата труда машинистов", "зпм", "отм"]
+    },
+    {
+      "canonical_key": "machines",
+      "match_mode": "contains_ci",
+      "sort_order": 80,
+      "description": "Эксплуатация машин и механизмов.",
+      "aliases": ["эксплуатация машин", "эксплуатация машин и механизмов", "эм без зпм"]
+    },
+    {
+      "canonical_key": "materials",
+      "match_mode": "contains_ci",
+      "sort_order": 85,
+      "description": "Материальные ресурсы.",
+      "aliases": ["материалы", "материальные ресурсы", "итого материалы"]
+    },
+    {
+      "canonical_key": "equipment",
+      "match_mode": "contains_ci",
+      "sort_order": 88,
+      "description": "Оборудование (выделяется отдельно от СМР).",
+      "aliases": ["оборудование", "итого оборудование", "стоимость оборудования"]
+    },
+    {
+      "canonical_key": "overhead",
+      "match_mode": "contains_ci",
+      "sort_order": 90,
+      "description": "Накладные расходы (812/пр).",
+      "aliases": ["итого накладные расходы", "накладные расходы", "всего нр", "итого нр"]
+    },
+    {
+      "canonical_key": "profit",
+      "match_mode": "contains_ci",
+      "sort_order": 95,
+      "description": "Сметная прибыль (774/пр).",
+      "aliases": ["итого сметная прибыль", "сметная прибыль", "всего сп", "итого сп"]
+    },
+    {
+      "canonical_key": "contingency_reserve",
+      "match_mode": "contains_ci",
+      "sort_order": 98,
+      "description": "Резерв средств на непредвиденные работы и затраты (ССРСС, Приказ 42/пр).",
+      "aliases": ["резерв средств на непредвиденные работы и затраты", "непредвиденные затраты", "непредвиденные расходы"]
+    },
+    {
+      "canonical_key": "limited",
+      "match_mode": "contains_ci",
+      "sort_order": 100,
+      "description": "Лимитированные затраты (временные здания, зимнее удорожание, пусконаладка и пр.).",
+      "aliases": ["временные здания и сооружения", "зимнее удорожание", "лимитированные затраты", "прочие работы и затраты"]
+    }
+  ]
+}

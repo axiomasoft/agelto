@@ -1,0 +1,115 @@
+{
+  "code": "estimate_passport_fields",
+  "document_type": "estimate",
+  "kind": "prompt_aliases",
+  "applies_to_steps": ["extraction:passport", "extraction:column_mapper", "extraction:attached_full"],
+  "title": "Реквизиты паспорта сметы, акта КС-2/КС-3 и ВОР (421/пр 2026)",
+  "sort_order": 20,
+  "entries": [
+    {
+      "canonical_key": "estimate_number",
+      "match_mode": "semantic",
+      "sort_order": 10,
+      "description": "Номер локальной/объектной/сводной сметы (не путать с номером акта и договора).",
+      "aliases": ["Смета №", "Локальная смета №", "Локальный сметный расчет №", "ЛСР №", "ОС №", "ССРСС №"]
+    },
+    {
+      "canonical_key": "calc_method",
+      "match_mode": "semantic",
+      "sort_order": 15,
+      "description": "Метод определения сметной стоимости: base_index (БИМ), resource_index (РИМ), resource (РМ).",
+      "aliases": ["Составлен базисно-индексным методом", "БИМ", "Составлен ресурсно-индексным методом", "РИМ", "Составлен ресурсным методом", "Ресурсный метод"]
+    },
+    {
+      "canonical_key": "base_year",
+      "match_mode": "semantic",
+      "sort_order": 20,
+      "description": "Базовый год сметно-нормативной базы (напр. 2001 для ФЕР/ГЭСН, 2022 для ФСНБ-2022, 1984 для реставрации).",
+      "aliases": ["в ценах … г.", "в базисном уровне цен", "уровень цен по состоянию на 01.01.2000", "ФСНБ-2022", "ФЕР-2001"]
+    },
+    {
+      "canonical_key": "price_level",
+      "match_mode": "semantic",
+      "sort_order": 25,
+      "description": "Текстовое указание текущего уровня цен (квартал/месяц/год).",
+      "aliases": ["уровень цен", "Составлен в текущих ценах", "в ценах на … кв. … г.", "Текущий уровень цен"]
+    },
+    {
+      "canonical_key": "regulatory_base",
+      "match_mode": "semantic",
+      "sort_order": 30,
+      "description": "Наименование редакции сметных нормативов (цитата документа).",
+      "aliases": ["Наименование редакции сметных нормативов", "Сметно-нормативная база", "СНБ", "ФРСН"]
+    },
+    {
+      "canonical_key": "regulatory_amendments",
+      "match_mode": "semantic",
+      "sort_order": 35,
+      "description": "Реквизиты приказов Минстроя об утверждении дополнений и изменений к СНБ.",
+      "aliases": ["Реквизиты приказа Минстроя России об утверждении дополнений", "Дополнения и изменения к сметным нормативам", "Изм. к ФСНБ-2022"]
+    },
+    {
+      "canonical_key": "index_letter",
+      "match_mode": "semantic",
+      "sort_order": 40,
+      "description": "Реквизиты письма Минстроя об индексах изменения сметной стоимости / ГОСР.",
+      "aliases": ["Реквизиты письма Минстроя России об индексах", "Индексы изменения сметной стоимости", "Письмо Минстроя об индексах"]
+    },
+    {
+      "canonical_key": "document_number",
+      "match_mode": "semantic",
+      "sort_order": 45,
+      "description": "Номер акта КС-2 или справки КС-3.",
+      "aliases": ["Акт №", "Номер документа", "Справка №"]
+    },
+    {
+      "canonical_key": "document_date",
+      "match_mode": "semantic",
+      "sort_order": 50,
+      "description": "Дата составления документа (ISO YYYY-MM-DD).",
+      "aliases": ["от … г.", "Дата составления"]
+    },
+    {
+      "canonical_key": "period_start",
+      "match_mode": "semantic",
+      "sort_order": 55,
+      "description": "Начало отчётного периода акта КС-2 / справки КС-3.",
+      "aliases": ["Отчётный период с … по …", "Отчетный период | с"]
+    },
+    {
+      "canonical_key": "period_end",
+      "match_mode": "semantic",
+      "sort_order": 60,
+      "description": "Конец отчётного периода акта КС-2 / справки КС-3.",
+      "aliases": ["Отчётный период с … по …", "Отчетный период | по"]
+    },
+    {
+      "canonical_key": "contract_number",
+      "match_mode": "semantic",
+      "sort_order": 65,
+      "description": "Номер и дата договора подряда / государственного контракта.",
+      "aliases": ["Договор подряда (контракт)", "Государственный контракт №", "Муниципальный контракт №", "Договор №"]
+    },
+    {
+      "canonical_key": "labor_hours_workers",
+      "match_mode": "semantic",
+      "sort_order": 70,
+      "description": "Сводные затраты труда рабочих-строителей по смете (чел.-ч).",
+      "aliases": ["Трудозатраты рабочих, чел.-ч", "Затраты труда рабочих", "Трудозатраты рабочих-строителей"]
+    },
+    {
+      "canonical_key": "labor_hours_machinists",
+      "match_mode": "semantic",
+      "sort_order": 75,
+      "description": "Сводные затраты труда машинистов по смете (чел.-ч).",
+      "aliases": ["Затраты труда машинистов", "Трудозатраты машинистов, чел.-ч"]
+    },
+    {
+      "canonical_key": "tax_regime",
+      "match_mode": "semantic",
+      "sort_order": 80,
+      "description": "Применяемый режим НДС/УСН по ФЗ № 425-ФЗ (2026).",
+      "aliases": ["НДС 22%", "НДС 20%", "НДС 10%", "УСН", "Упрощенная система налогообложения", "НДС 5%", "НДС 7%", "НДС не облагается", "ст. 145 НК РФ"]
+    }
+  ]
+}

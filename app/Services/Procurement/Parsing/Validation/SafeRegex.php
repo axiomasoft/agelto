@@ -135,6 +135,57 @@ final class SafeRegex
         return $result;
     }
 
+    /**
+     * Проверяет «голое» тело регулярного выражения (без разделителей, напр. из БД-словарей)
+     * и возвращает безопасный PCRE-паттерн с разделителями.
+     */
+    public static function wrapBarePattern(string $body, string $flags = 'ui'): string
+    {
+        if ($body === '') {
+            throw new InvalidArgumentException('Regex pattern must be non-empty and at most 512 bytes.');
+        }
+
+        $pattern = '~'.self::escapeDelimiter($body, '~').'~'.$flags;
+        self::assertSafe($pattern);
+
+        return $pattern;
+    }
+
+    public static function assertSafeBody(string $body, string $flags = 'ui'): void
+    {
+        self::wrapBarePattern($body, $flags);
+    }
+
+    private static function escapeDelimiter(string $body, string $delimiter): string
+    {
+        $escaped = '';
+        $length = strlen($body);
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $body[$i];
+
+            if ($char === '\\') {
+                $escaped .= $char;
+                if ($i + 1 < $length) {
+                    $escaped .= $body[$i + 1];
+                    $i++;
+                }
+
+                continue;
+            }
+
+            if ($char === $delimiter) {
+                $escaped .= '\\'.$delimiter;
+
+                continue;
+            }
+
+            $escaped .= $char;
+        }
+
+        return $escaped;
+    }
+
     private static function withInlineLimits(string $pattern): string
     {
         if ($pattern === '') {

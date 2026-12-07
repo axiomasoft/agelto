@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Analyzers\Estimate;
 
-use App\Attributes\Ai\Alias;
 use App\Attributes\Ai\Description;
 use App\Dto\Procurement\Ai\Output\MoneyDecimal;
 use App\Enums\Procurement\Estimate\RowQualityReason;
@@ -61,7 +60,6 @@ final class EstimateRow extends Data
         #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
         public ?string $quantity = null,
         #[Description('цена за единицу на базисном уровне (decimal-строка) — пуста у ресурсной сметы (calc_method=resource), это законное состояние, а не потеря.')]
-        #[Alias(aliases: ['Цена в базисном уровне', 'Сметная стоимость в базисных ценах'])]
         #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
         public ?string $unit_price_base = null,
         #[Description('цена за единицу на текущем уровне (decimal-строка).')]
@@ -71,20 +69,16 @@ final class EstimateRow extends Data
         #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
         public ?string $total_price_base = null,
         #[Description('стоимость всего по строке на текущем уровне (decimal-строка).')]
-        #[Alias(aliases: ['Стоимость всего', 'Итого руб'])]
         #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
         public ?string $total_price_curr = null,
         #[Description('код индекса пересчёта позиции — второй множитель арифметики «базис × индекс ≈ текущая»; подпись индекса не хранится.')]
-        #[Alias(aliases: ['Индекс', 'Ин'])]
         public ?string $index_code = null,
         #[Description('значение индекса пересчёта позиции — второй множитель арифметики «базис × индекс ≈ текущая»; подпись индекса не хранится.')]
-        #[Alias(aliases: ['Индекс', 'Ин'])]
         #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
         public ?string $index_value = null,
         #[Description('собственный номер позиции, напечатанный в документе, если он есть (может быть дробным, напр. «9.1»); область — ЛЮБАЯ смета, не только акт. Отличается от row_index — синтетического монотонного якоря, который существует и для строк без напечатанного номера.')]
         public ?string $source_position_number = null,
         #[Description('подпись вида работ, к которому относится позиция — заполняет контракт LLM; бэкенд резолвит по имени ссылку prc_estimate_items.work_type_id, нормативы НР/СП и иерархия — только маппер .gsfx (см. EstimateWorkType, PassportResponse::$work_types).')]
-        #[Alias(aliases: ['НР', 'СП'])]
         public ?string $work_type_name = null,
         #[Description('ресурсы позиции (материалы/машины/труд/накладные).')]
         public array $resources = [],

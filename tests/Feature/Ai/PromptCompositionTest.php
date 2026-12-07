@@ -9,13 +9,19 @@ use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
 use App\Enums\Llm\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Schema\JsonSchemaGenerator;
-use App\Services\Procurement\Analyzers\Estimate\Core\EstimateStepDictionaries;
+use Database\Seeders\ParsingDictionarySeeder;
 use Database\Seeders\PromptSeeder;
 
 beforeEach(function (): void {
     app(PromptSeeder::class)->run();
+    app(ParsingDictionarySeeder::class)->run();
+});
+
+afterEach(function (): void {
+    app(ParsingDictionaryRepository::class)->invalidateAll();
 });
 
 test('композиция каждого шага непуста, а шаги, читающие документ, несут блок безопасности', function (): void {
@@ -44,7 +50,7 @@ test('часть правил каждого шага не превышает б
     $composer = app(PromptComposer::class);
 
     foreach ([...CorePromptStep::cases(), ...EstimatePromptStep::cases()] as $step) {
-        $rulesPart = $composer->compose(step: $step)->systemPart;
+        $rulesPart = $composer->compose(step: $step, includeDictionaries: false)->systemPart;
 
         expect(mb_strlen($rulesPart))->toBeLessThanOrEqual(12000);
     }
@@ -52,34 +58,25 @@ test('часть правил каждого шага не превышает б
 
 test('синонимы словарей доезжают до боевой системной части шага строк', function (): void {
     $step = EstimatePromptStep::ExtractionRows;
-    $dictionaries = app(EstimateStepDictionaries::class);
 
-    // Ровно то, что собирают боевые потребители шага (RowRangeChunkSource, WindowedChunkSource,
-    // DatasetExporter): обёртка ответа + словари, объявленные ТИПОМ. Список словарей руками сюда
-    // не переписывается — иначе тест был бы зелен по построению, .
     $systemPart = app(PromptComposer::class)
-        ->compose($step, [RowsChunkResponse::class, ...$dictionaries->forStep($step)])
+        ->compose($step, [RowsChunkResponse::class])
         ->systemPart;
 
     foreach (['Номер п/п', '№№ п/п', 'Шифр расценки и коды ресурсов', 'Единица измерения', 'Кол-во единиц', 'всего в текущем уровне цен'] as $headerSynonym) {
         expect($systemPart)->toContain($headerSynonym);
     }
 
-    // Словарь ресурсов приезжает ЗАМЫКАНИЕМ (RowsChunkResponse → EstimateRow → RowResource),
-    // а не объявлением — обе половины проверяются одним боевым составом.
     foreach (['ОТ(ЗТ)', 'ОТм(ЗТм)', 'ФССЦ'] as $resourceSynonym) {
         expect($systemPart)->toContain($resourceSynonym);
     }
 
-    // Форма носителя — выбранная OQ-2 (вариант C): типизированный рендер по атрибутам,
-    // а не PHP-исходник и не проза промта.
-    expect($systemPart)->toContain('- row_index: «№ п/п»')
+    expect($systemPart)->toContain('- position_no: «№ п/п»')
         ->and($systemPart)->toContain('- labor: «ЗП»');
 });
 
 test('системная часть ни одного шага не несёт исходника контракта ответа (шаг 3)', function (): void {
     $composer = app(PromptComposer::class);
-    $dictionaries = app(EstimateStepDictionaries::class);
 
     $steps = [
         [CorePromptStep::ScreeningClassify, ScreeningResult::class],
@@ -90,8 +87,7 @@ test('системная часть ни одного шага не несёт �
     ];
 
     foreach ($steps as [$step, $root]) {
-        // Состав — тот же, что у боевых потребителей шага: корень + словари, объявленные ТИПОМ.
-        $systemPart = $composer->compose($step, [$root, ...$dictionaries->forStep($step)])->systemPart;
+        $systemPart = $composer->compose($step, [$root])->systemPart;
 
         // Структуру контракта несёт ИСХОДЯЩАЯ СХЕМА (`response_schema` + `#[Description]`,
         // /). Маркер печати исходника v1 и его синтаксические следы в системной части
@@ -181,7 +177,7 @@ test('И3 — триггер пропуска в global остаётся зак�
         ->and(str_contains($globalPart, 'неоднозначн'))->toBeFalse();
 });
 
-test('печатный «№ п/п» не живёт в текстах промтов — словари только в #[Alias] и §2 спеки', function (): void {
+test('печатный «№ п/п» не живёт в текстах промтов — словари живут в БД (llm_parsing_dictionaries)', function (): void {
     $files = [
         ...glob(resource_path('ai/prompts/*/0-*.md')) ?: [],
         ...glob(resource_path('*/ai/prompts/*/0-*.md')) ?: [],

@@ -14,6 +14,7 @@ use App\Guards\Admin\Permissions\ExecutionTargetPermission;
 use App\Guards\Admin\Permissions\FixturePermission;
 use App\Guards\Admin\Permissions\IncidentPermission;
 use App\Guards\Admin\Permissions\OperationLogPermission;
+use App\Guards\Admin\Permissions\ParsingDictionaryPermission;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Guards\Admin\Permissions\PlatformCheckPermission;
 use App\Guards\Admin\Permissions\PlatformPermission;
@@ -69,6 +70,7 @@ final class OperatorRole extends BaseRole
             ExecutionTargetPermission::View,
             ExecutionTargetPermission::Update,
             ...$this->crud(PromptPermission::class),
+            ...$this->crud(ParsingDictionaryPermission::class),
             ...$this->crud(DatasetExamplePermission::class),
             // Прогоны: наблюдение + управление (возобновить/сброс), без create/delete.
             OperationLogPermission::ViewAny,

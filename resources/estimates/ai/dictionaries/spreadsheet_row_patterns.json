@@ -1,0 +1,94 @@
+{
+  "code": "spreadsheet_row_patterns",
+  "document_type": "estimate",
+  "kind": "row_patterns",
+  "applies_to_steps": [],
+  "title": "Паттерны классификации строк и детектор БИМ/РИМ для DeterministicSpreadsheetEstimateParser v2",
+  "sort_order": 60,
+  "entries": [
+    {
+      "canonical_key": "summary",
+      "match_mode": "regex",
+      "sort_order": 10,
+      "description": "Строки концовки сметы (итого/всего по смете, НДС 22%/20%/10%/5%/7%, компенсация УСН).",
+      "aliases": ["(?:итого|всего)\\s+по\\s+(?:смете|акту)", "всего\\s+с\\s+(?:учетом\\s+)?ндс", "^\\s*(?:в\\s+т\\.?\\s*ч\\.?\\s*)?ндс\\b", "компенсаци[яи]\\s+(?:затрат\\s+на\\s+уплату\\s+|входного\\s+)?ндс", "итого\\s+с\\s+(?:учетом\\s+)?компенсаци"]
+    },
+    {
+      "canonical_key": "returnable_row",
+      "match_mode": "regex",
+      "sort_order": 15,
+      "description": "Справочные возвратные суммы (НЕ включать в итог сметы и базу НДС).",
+      "aliases": ["возвратн(?:ые|ых)\\s+сумм", "возврат\\s+материалов"]
+    },
+    {
+      "canonical_key": "subtotal",
+      "match_mode": "regex",
+      "sort_order": 20,
+      "description": "Промежуточные итоги разделов/подразделов.",
+      "aliases": ["(?:итого|всего)\\s+по\\s+(?:под)?разделу", "^\\s*итого\\b"]
+    },
+    {
+      "canonical_key": "section",
+      "match_mode": "regex",
+      "sort_order": 30,
+      "description": "Заголовок раздела сметы.",
+      "aliases": ["^\\s*раздел\\b"]
+    },
+    {
+      "canonical_key": "subsection",
+      "match_mode": "regex",
+      "sort_order": 35,
+      "description": "Заголовок подраздела сметы.",
+      "aliases": ["^\\s*подраздел\\b"]
+    },
+    {
+      "canonical_key": "cost_element",
+      "match_mode": "regex",
+      "sort_order": 40,
+      "description": "Строки начислений НР/СП/ФОТ внутри позиции.",
+      "aliases": ["накладные\\s+расходы", "сметная\\s+прибыль", "^\\s*НР\\b", "^\\s*СП\\b", "^\\s*ФОТ\\b"]
+    },
+    {
+      "canonical_key": "equipment_row",
+      "match_mode": "regex",
+      "sort_order": 45,
+      "description": "Строки оборудования и ЗСР (ФОТ=НР=СП=0).",
+      "aliases": ["\\bоборудован\\w*", "\\bЗСР\\b", "заготовительно-складск"]
+    },
+    {
+      "canonical_key": "deductible_row",
+      "match_mode": "regex",
+      "sort_order": 48,
+      "description": "Маркеры вычитаемых/заменяемых ресурсов («с минусом»).",
+      "aliases": ["\\bисключ\\w*", "\\bзамена\\b", "за\\s+минусом"]
+    },
+    {
+      "canonical_key": "resource",
+      "match_mode": "regex",
+      "sort_order": 50,
+      "description": "Вложенные строки ресурсов расценки.",
+      "aliases": ["\\b(?:ресурс|материал|машин|труд|перевозк)\\w*", "^\\s*ТЦ_"]
+    },
+    {
+      "canonical_key": "bim_12col_col9_signature",
+      "match_mode": "contains_ci",
+      "sort_order": 60,
+      "description": "Сигнатура заголовка гр. 9 для детекции БИМ (Прил. 2 421/пр).",
+      "aliases": ["коэффициент", "коэф"]
+    },
+    {
+      "canonical_key": "rim_12col_col9_signature",
+      "match_mode": "contains_ci",
+      "sort_order": 65,
+      "description": "Сигнатура заголовка гр. 9 для детекции РИМ (Прил. 3 421/пр).",
+      "aliases": ["индекс", "госр"]
+    },
+    {
+      "canonical_key": "rim_12col_col10_signature",
+      "match_mode": "contains_ci",
+      "sort_order": 70,
+      "description": "Сигнатура заголовка гр. 10 для детекции РИМ (на единицу в текущем уровне цен).",
+      "aliases": ["текущем", "на единицу", "на ед."]
+    }
+  ]
+}

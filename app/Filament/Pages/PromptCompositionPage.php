@@ -81,7 +81,10 @@ final class PromptCompositionPage extends Page
 
     public function composedPrompt(): ComposedPrompt
     {
-        return app(PromptComposer::class)->compose(step: $this->selectedPromptStep());
+        return app(PromptComposer::class)->compose(
+            step: $this->selectedPromptStep(),
+            includeDictionaries: false,
+        );
     }
 
     /** @return Collection<int, Prompt> */

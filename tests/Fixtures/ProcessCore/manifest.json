@@ -75,8 +75,8 @@
             "provenance": "P3.14 current contract/prompt/schema/test hashes and legacy eval inventory. No paid model calls; unverified legacy labels are explicitly not canonical quality proof.",
             "captured_at": "2026-11-03",
             "contract_hashes_refreshed_at": "2026-12-08",
-            "previous_accepted_sha256": "6b93241ac3a7635f61a2c727059724b7d555f50837e2d40ef368da86d366d0df",
-            "sha256": "fe4e50be0a6f7920a1b74a7091172e9dad4333087e4ad65cac77c90afd45035f",
+            "previous_accepted_sha256": "fe4e50be0a6f7920a1b74a7091172e9dad4333087e4ad65cac77c90afd45035f",
+            "sha256": "ec32f5396404f5c6a18f835c872290df143721a4f0d4dce2089fc9c8607c2ace",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "f69e3afb3005add8f4e7c191c7b712a83cc4ffa3447565ea0c99baf234b0db2e",
+            "sha256": "91cc4e52385e19a3d741da7b200ae32060d8039154f5a3ccb0a305f77541db0e",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -1005,7 +1005,7 @@
                 "И1/И4 — правило полноты шага строк живёт дословным императивом",
                 "И2 — право на пустоту в global адресует значение поля, а не коллекцию ответа",
                 "И3 — триггер пропуска в global остаётся закрытым списком v2",
-                "печатный «№ п/п» не живёт в текстах промтов — словари только в #[Alias] и §2 спеки"
+                "печатный «№ п/п» не живёт в текстах промтов — словари живут в БД (llm_parsing_dictionaries)"
             ],
             "original_sha256": "abb089c5419e12b296532be2d65cc0d0d2f5138082881b2487784a240eae20d4",
             "before_polish_sha256": "abb089c5419e12b296532be2d65cc0d0d2f5138082881b2487784a240eae20d4"
@@ -2690,7 +2690,7 @@
                 "деактивированное правило выпадает из композиции и из prompt_version_set",
                 "у ключа берётся максимальная version среди активных",
                 "compose() добавляет блок словарей синонимов после правил",
-                "контракт без синонимов не добавляет пустого разделителя к правилам",
+                "шаг без словарей не добавляет пустого разделителя к правилам",
                 "compose() без правил и без схем возвращает пустую системную часть с детерминированным rules_hash",
                 "compose() детерминирован между вызовами (база rules_hash/implicit-cache)"
             ]
@@ -4442,10 +4442,9 @@
         {
             "path": "tests/Unit/Llm/ContractAttributeReaderTest.php",
             "scenarios": [
-                "отдаёт описание и алиасы для свойства, несущего оба атрибута",
+                "отдаёт описание для свойства с атрибутом Description",
                 "свойство без атрибутов не несёт ключа — не пустую строку и не исключение",
-                "вложенный контракт читается тем же ридером независимо от корня",
-                "caseAliases отдаёт синонимы кейсов enum через #[Alias], кейс без атрибута — без ключа"
+                "вложенный контракт читается тем же ридером независимо от корня"
             ]
         },
         {
@@ -4513,10 +4512,10 @@
         {
             "path": "tests/Unit/Llm/PromptContextGeneratorTest.php",
             "scenarios": [
-                "блок не несёт исходника контрактов — структура уехала в исходящую схему (шаг 3)",
-                "синонимы #[Alias] замыкания доезжают до блока — и словаря, и контрактов ответа",
-                "контракт без единого #[Alias] даёт пустой блок, а не заголовок без содержимого",
-                "классы идут по короткому имени, свойства — в порядке конструктора (единый порядок)",
+                "блок не несёт PHP-синтаксиса контрактов — словари приходят из БД",
+                "синонимы БД-словарей шага строк доезжают до блока в каноническом формате",
+                "шаг без активных словарей или без алиасов даёт пустой блок, а не заголовок без содержимого",
+                "словари и записи идут в строгом детерминированном порядке (sort_order, code/canonical_key)",
                 "вывод детерминирован между запусками (база rules_hash и implicit-cache префикса)",
                 "rulesHash — стабильный sha1 системной части, чувствительный к содержимому"
             ],
@@ -4681,8 +4680,7 @@
                 "RowsChunkResponse::structuralError() ловит немонотонный row_index",
                 "RowsChunkResponse::structuralError() возвращает null для валидного построчного диапазона",
                 "гидрирует ответ extract_totals (спека 08 §3.3)",
-                "гидрирует ответ discovery-прохода с маркерами границ смет (спека 08 §3.4)",
-                "гидрирует словарь синонимов заголовков таблицы позиций (спека 08 §2.1)"
+                "гидрирует ответ discovery-прохода с маркерами границ смет (спека 08 §3.4)"
             ],
             "original_sha256": "3803557a94274fbc251c4dee86dfb7e1be9ea033068278fddc2621caa196b899",
             "current_change_reason": "Semantic test naming and current reference refresh; historical provenance retained.",
@@ -4697,8 +4695,7 @@
                 "RowsChunkResponse::structuralError() ловит немонотонный row_index",
                 "RowsChunkResponse::structuralError() возвращает null для валидного построчного диапазона",
                 "гидрирует ответ extract_totals (спека 08 §3.3)",
-                "гидрирует ответ discovery-прохода с маркерами границ смет (спека 08 §3.4)",
-                "гидрирует словарь синонимов заголовков таблицы позиций (спека 08 §2.1)"
+                "гидрирует ответ discovery-прохода с маркерами границ смет (спека 08 §3.4)"
             ],
             "before_polish_sha256": "06f4c3f02b2d074c1fb043c716d54221c58ea216fc20f868978c24ae348b09ef"
         },

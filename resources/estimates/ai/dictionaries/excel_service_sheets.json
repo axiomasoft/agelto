@@ -1,0 +1,31 @@
+{
+  "code": "excel_service_sheets",
+  "document_type": "estimate",
+  "kind": "sheet_filter",
+  "applies_to_steps": [],
+  "title": "Служебные и скрытые листы Excel-выгрузок сметного ПО (R3 §3.1, §3.3)",
+  "sort_order": 50,
+  "entries": [
+    {
+      "canonical_key": "exclude_exact_ci",
+      "match_mode": "exact_ci",
+      "sort_order": 10,
+      "description": "Листы, исключаемые из печатного разбора после проверки sheet_state in (hidden, veryHidden).",
+      "aliases": ["RV_DATA", "Source", "Sourse", "SourceObSm", "SourseObsm", "SmtRes", "EtalonRes", "ClcRes", "Переменные", "Параметры", "Настройки", "Справочник", "Индексы_служ", "Титул", "Титульный лист", "Оглавление", "Реестр"]
+    },
+    {
+      "canonical_key": "exclude_regex_patterns",
+      "match_mode": "regex",
+      "sort_order": 20,
+      "description": "Регулярные выражения имён служебных листов (валидируются SafeRegex).",
+      "aliases": ["^RV_.*$", "^Source.*$", "^Sourse.*$", "^.*Res$", "^Переменн.*$", "^Служебн.*$", "^Справочн.*$"]
+    },
+    {
+      "canonical_key": "smeta_ru_structured_data",
+      "match_mode": "exact_ci",
+      "sort_order": 30,
+      "description": "Скрытые нормализованные листы ПК Smeta.ru — резервный источник позиций/ресурсов при отсутствии печатного бланка.",
+      "aliases": ["Source", "SourceObSm", "SmtRes", "EtalonRes", "ClcRes"]
+    }
+  ]
+}

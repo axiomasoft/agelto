@@ -256,7 +256,7 @@
         },
         {
             "path": "app/Services/Llm/Schema/ContractAttributeReader.php",
-            "sha256": "6e92b68987e81fc7b2d830da4e19b7499779d6608e87710dbc3fd4b54affe7d2",
+            "sha256": "8c89750194d0dd7bbb4b94c270f9a17730f44a03832bd8efd0409f3c3b5b4002",
             "original_sha256": "47830a73688354e92ca63b0205c7b7c543635ad9320be38bf7219547ccacc0f9",
             "before_polish_sha256": "47830a73688354e92ca63b0205c7b7c543635ad9320be38bf7219547ccacc0f9"
         },
@@ -278,7 +278,7 @@
         },
         {
             "path": "app/Services/Llm/Schema/PromptContextGenerator.php",
-            "sha256": "58e72e1b649b57949afe6ab8b789e076ddcf4933876585f8ffe2b2f65385e720",
+            "sha256": "3c3e5f7742c14c45a8d1ecd1e9e53d0085d2afde348fdb9c9137732633f84985",
             "original_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce",
             "before_polish_sha256": "b3a5920ee4ec17a7b2642407a3066eb5c90296b3b4272b00fa4f7160224649ce"
         },

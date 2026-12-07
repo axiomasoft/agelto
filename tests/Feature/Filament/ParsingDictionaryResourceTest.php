@@ -1,0 +1,187 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\CreateParsingDictionary;
+use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\EditParsingDictionary;
+use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ListParsingDictionaries;
+use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ViewParsingDictionary;
+use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\ParsingDictionaryResource;
+use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\RelationManagers\EntriesRelationManager;
+use App\Guards\Admin\Roles\AnalystRole;
+use App\Guards\Admin\Roles\OperatorRole;
+use App\Guards\Admin\Roles\SuperAdminRole;
+use App\Models\Llm\ParsingDictionary;
+use App\Models\Llm\ParsingDictionaryEntry;
+use App\Models\User;
+use App\Repositories\Llm\ParsingDictionaryRepository;
+use App\Services\Llm\Schema\PromptContextGenerator;
+use Database\Seeders\ParsingDictionarySeeder;
+use Filament\Infolists\Components\TextEntry;
+use Livewire\Livewire;
+
+use function Pest\Laravel\actingAs;
+use function Pest\Laravel\get;
+
+afterEach(function (): void {
+    app(ParsingDictionaryRepository::class)->invalidateAll();
+});
+
+test('ParsingDictionaryResource авторизуется через AzGuard для оператора и суперадмина, аналитику закрыт', function (): void {
+    $analyst = User::factory()->create();
+    $analyst->assignRole(AnalystRole::class);
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    $admin = User::factory()->create();
+    $admin->assignRole(SuperAdminRole::class);
+
+    $dictionary = ParsingDictionary::factory()->create();
+
+    actingAs($analyst);
+    expect(ParsingDictionaryResource::canViewAny())->toBeFalse()
+        ->and(ParsingDictionaryResource::canView($dictionary))->toBeFalse();
+    get(ParsingDictionaryResource::getUrl('index'))->assertForbidden();
+
+    actingAs($operator);
+    expect(ParsingDictionaryResource::canViewAny())->toBeTrue()
+        ->and(ParsingDictionaryResource::canView($dictionary))->toBeTrue()
+        ->and(ParsingDictionaryResource::canCreate())->toBeTrue()
+        ->and(ParsingDictionaryResource::canEdit($dictionary))->toBeTrue()
+        ->and(ParsingDictionaryResource::canDelete($dictionary))->toBeTrue()
+        ->and(ParsingDictionaryResource::canDeleteAny())->toBeFalse();
+    get(ParsingDictionaryResource::getUrl('index'))->assertOk();
+
+    actingAs($admin);
+    get(ParsingDictionaryResource::getUrl('index'))->assertOk();
+});
+
+test('ParsingDictionaryResource: список, создание, просмотр, редактирование и предпросмотр блока работают корректно', function (): void {
+    app(ParsingDictionarySeeder::class)->run();
+
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    actingAs($operator);
+
+    $headers = ParsingDictionary::query()->where('code', 'estimate_column_headers')->firstOrFail();
+    $generator = app(PromptContextGenerator::class);
+    $expectedBlock = $generator->previewDictionary($headers);
+    $expectedHash = $generator->rulesHash($expectedBlock);
+
+    Livewire::test(ListParsingDictionaries::class)
+        ->assertCanSeeTableRecords([$headers])
+        ->filterTable('kind', 'prompt_aliases')
+        ->assertCanSeeTableRecords([$headers])
+        ->mountTableAction('previewPromptBlock', $headers)
+        ->assertSchemaComponentStateSet('rules_hash', $expectedHash)
+        ->assertSchemaComponentExists('prompt_block', checkComponentUsing: static function (TextEntry $entry): bool {
+            expect((string) $entry->getState())->toContain('estimate_column_headers:')
+                ->toContain('- position_no: «№ п/п»');
+
+            return true;
+        });
+
+    Livewire::test(ListParsingDictionaries::class)
+        ->callAction('runGoldenEvalGate', data: [
+            'split' => 'all',
+            'dry_run' => true,
+        ])
+        ->assertHasNoActionErrors();
+
+    Livewire::test(CreateParsingDictionary::class)
+        ->fillForm([
+            'code' => 'custom_test_dictionary',
+            'title' => 'Пользовательский словарь',
+            'kind' => 'prompt_aliases',
+            'document_type' => 'estimate',
+            'applies_to_steps' => ['extraction:rows'],
+            'sort_order' => 90,
+            'is_active' => true,
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $created = ParsingDictionary::query()->where('code', 'custom_test_dictionary')->firstOrFail();
+
+    Livewire::test(ViewParsingDictionary::class, ['record' => $created->getKey()])
+        ->assertSee('custom_test_dictionary')
+        ->assertSee('Пользовательский словарь');
+
+    Livewire::test(EditParsingDictionary::class, ['record' => $created->getKey()])
+        ->fillForm([
+            'title' => 'Обновлённый пользовательский словарь',
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($created->refresh()->title)->toBe('Обновлённый пользовательский словарь');
+});
+
+test('EntriesRelationManager проверяет SafeRegex для match_mode=regex и правки алиасов сразу доезжают до PromptContextGenerator', function (): void {
+    app(ParsingDictionarySeeder::class)->run();
+
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    actingAs($operator);
+
+    $rowPatterns = ParsingDictionary::query()->where('code', 'spreadsheet_row_patterns')->firstOrFail();
+
+    // ReDoS-паттерн отклоняется на уровне формы Filament.
+    Livewire::test(EntriesRelationManager::class, [
+        'ownerRecord' => $rowPatterns,
+        'pageClass' => EditParsingDictionary::class,
+    ])
+        ->callTableAction('create', data: [
+            'canonical_key' => 'bad_regex_entry',
+            'match_mode' => 'regex',
+            'aliases' => ['(?:a|b)+'],
+            'sort_order' => 99,
+            'is_active' => true,
+        ])
+        ->assertHasTableActionErrors(['aliases']);
+
+    expect(ParsingDictionaryEntry::query()->where('canonical_key', 'bad_regex_entry')->exists())->toBeFalse();
+
+    // Валидный regex с optional (?:...)? принимается.
+    Livewire::test(EntriesRelationManager::class, [
+        'ownerRecord' => $rowPatterns,
+        'pageClass' => EditParsingDictionary::class,
+    ])
+        ->callTableAction('create', data: [
+            'canonical_key' => 'custom_optional_regex',
+            'match_mode' => 'regex',
+            'aliases' => ['^\s*(?:в\s+т\.?\s*ч\.?\s*)?ндс\b'],
+            'sort_order' => 99,
+            'is_active' => true,
+        ])
+        ->assertHasNoTableActionErrors();
+
+    expect(ParsingDictionaryEntry::query()->where('canonical_key', 'custom_optional_regex')->exists())->toBeTrue();
+
+    // Редактирование алиаса в EntriesRelationManager мгновенно обновляет PromptContextGenerator.
+    $columnHeaders = ParsingDictionary::query()->where('code', 'estimate_column_headers')->firstOrFail();
+    $positionEntry = ParsingDictionaryEntry::query()
+        ->where('dictionary_id', $columnHeaders->id)
+        ->where('canonical_key', 'position_no')
+        ->firstOrFail();
+
+    $generator = app(PromptContextGenerator::class);
+    // Прогреваем кэш до правки.
+    $before = $generator->generateForCode('estimate_column_headers');
+    expect($before)->not->toContain('АлиасЧерезFilament_P42');
+
+    Livewire::test(EntriesRelationManager::class, [
+        'ownerRecord' => $columnHeaders,
+        'pageClass' => EditParsingDictionary::class,
+    ])
+        ->callTableAction('edit', $positionEntry, data: [
+            'canonical_key' => 'position_no',
+            'match_mode' => 'semantic',
+            'aliases' => [...$positionEntry->aliases, 'АлиасЧерезFilament_P42'],
+            'sort_order' => $positionEntry->sort_order,
+            'is_active' => true,
+        ])
+        ->assertHasNoTableActionErrors();
+
+    expect($generator->generateForCode('estimate_column_headers'))
+        ->toContain('АлиасЧерезFilament_P42');
+});

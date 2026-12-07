@@ -2,74 +2,115 @@
 
 declare(strict_types=1);
 
-use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Dto\Procurement\Analyzers\Estimate\EstimateHeaderMap;
-use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
-use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
-use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
+use App\Enums\Llm\CorePromptStep;
+use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Models\Llm\ParsingDictionary;
+use App\Models\Llm\ParsingDictionaryEntry;
+use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Services\Llm\Schema\PromptContextGenerator;
+use Database\Seeders\ParsingDictionarySeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 
-test('блок не несёт исходника контрактов — структура уехала в исходящую схему (шаг 3)', function (): void {
-    $generator = new PromptContextGenerator;
+uses(RefreshDatabase::class);
 
-    $block = $generator->generate([RowsChunkResponse::class, EstimateHeaderMap::class]);
+afterEach(function (): void {
+    app(ParsingDictionaryRepository::class)->invalidateAll();
+});
 
-    // Маркер печати исходника v1 и его синтаксические следы: ни одного из них в системной части
-    // больше нет — второй носитель структуры снят.
+test('блок не несёт PHP-синтаксиса контрактов — словари приходят из БД', function (): void {
+    app(ParsingDictionarySeeder::class)->run();
+    $generator = app(PromptContextGenerator::class);
+
+    $block = $generator->generateForStep(EstimatePromptStep::ExtractionRows);
+
     foreach (['// --- Source:', 'final class', 'public function __construct', 'extends Data', '#[Description', '#[Alias'] as $marker) {
         expect($block)->not->toContain($marker);
     }
 });
 
-test('синонимы #[Alias] замыкания доезжают до блока — и словаря, и контрактов ответа', function (): void {
-    $generator = new PromptContextGenerator;
+test('синонимы БД-словарей шага строк доезжают до блока в каноническом формате', function (): void {
+    app(ParsingDictionarySeeder::class)->run();
+    $generator = app(PromptContextGenerator::class);
 
-    $block = $generator->generate([RowsChunkResponse::class, EstimateHeaderMap::class]);
+    $block = $generator->generateForStep(EstimatePromptStep::ExtractionRows);
 
-    // Словарь, объявленный ТИПОМ (обход от обёртки до него не достаёт).
-    expect($block)->toContain('EstimateHeaderMap:')
-        ->and($block)->toContain('- row_index: «№ п/п», «№», «поз», «Номер», «по порядку», «Номер п/п», «№№ п/п»');
-
-    // Замыкание обёртки ответа: свойства позиции и кейсы enum'а — единственное содержимое
-    // печатавшегося исходника, которого исходящая схема не переносит.
-    expect($block)->toContain('EstimateRow:')
-        ->and($block)->toContain('- index_code: «Индекс», «Ин»')
-        ->and($block)->toContain('ResourceType:')
-        ->and($block)->toContain('- labor: «ЗП», «ОТ», «ЗПМ», «Трудозатраты», «чел.час», «ОТ(ЗТ)», «ОТм(ЗТм)»');
+    expect($block)->toContain('estimate_column_headers:')
+        ->and($block)->toContain('- position_no: «№ п/п», «N п/п», «№ пп», «No п/п», «№», «п/п», «№№ п/п»')
+        ->and($block)->toContain('estimate_resource_types:')
+        ->and($block)->toContain('- labor: «ЗП», «ОТ», «ОЗП», «ЗПМ»');
 });
 
-test('контракт без единого #[Alias] даёт пустой блок, а не заголовок без содержимого', function (): void {
-    $generator = new PromptContextGenerator;
+test('шаг без активных словарей или без алиасов даёт пустой блок, а не заголовок без содержимого', function (): void {
+    $emptyDict = ParsingDictionary::factory()->create([
+        'code' => 'empty_dict',
+        'document_type' => 'estimate',
+        'applies_to_steps' => [EstimatePromptStep::ExtractionDiscovery->value],
+    ]);
+    ParsingDictionaryEntry::factory()->create([
+        'dictionary_id' => $emptyDict->id,
+        'canonical_key' => 'empty_entry',
+        'aliases' => [],
+    ]);
 
-    expect($generator->generate([ScreeningResult::class]))->toBe('')
-        ->and($generator->generate([TotalsResponse::class]))->toBe('')
-        ->and($generator->generate([]))->toBe('');
+    $generator = app(PromptContextGenerator::class);
+
+    expect($generator->generateForStep(CorePromptStep::ScreeningClassify))->toBe('')
+        ->and($generator->generateForStep(EstimatePromptStep::ExtractionTotals))->toBe('')
+        ->and($generator->generateForStep(EstimatePromptStep::ExtractionDiscovery))->toBe('');
 });
 
-test('классы идут по короткому имени, свойства — в порядке конструктора (единый порядок)', function (): void {
-    $generator = new PromptContextGenerator;
+test('словари и записи идут в строгом детерминированном порядке (sort_order, code/canonical_key)', function (): void {
+    $second = ParsingDictionary::factory()->create([
+        'code' => 'dict_b',
+        'document_type' => 'estimate',
+        'applies_to_steps' => [EstimatePromptStep::ExtractionRows->value],
+        'sort_order' => 20,
+    ]);
+    $first = ParsingDictionary::factory()->create([
+        'code' => 'dict_a',
+        'document_type' => 'estimate',
+        'applies_to_steps' => [EstimatePromptStep::ExtractionRows->value],
+        'sort_order' => 10,
+    ]);
 
-    $block = $generator->generate([PassportResponse::class, EstimateHeaderMap::class]);
+    ParsingDictionaryEntry::factory()->create([
+        'dictionary_id' => $first->id,
+        'canonical_key' => 'zeta',
+        'aliases' => ['Z1'],
+        'sort_order' => 20,
+    ]);
+    ParsingDictionaryEntry::factory()->create([
+        'dictionary_id' => $first->id,
+        'canonical_key' => 'alpha',
+        'aliases' => ['A1'],
+        'sort_order' => 10,
+    ]);
+    ParsingDictionaryEntry::factory()->create([
+        'dictionary_id' => $second->id,
+        'canonical_key' => 'beta',
+        'aliases' => ['B1'],
+        'sort_order' => 10,
+    ]);
 
-    preg_match_all('/^(\S+):$/m', $block, $classMatches);
-    expect($classMatches[1])->toBe(['EstimateHeaderMap', 'PassportResponse']);
+    $block = app(PromptContextGenerator::class)->generateForStep(EstimatePromptStep::ExtractionRows);
 
-    // Порядок свойств словаря — конструкторный (row_index → code → name → …), не алфавитный:
-    // тот же единый порядок, в котором свойства эмитятся в исходящую схему.
-    preg_match_all('/^- (\w+):/m', mb_substr($block, (int) mb_strpos($block, 'EstimateHeaderMap:'), (int) mb_strpos($block, 'PassportResponse:') - (int) mb_strpos($block, 'EstimateHeaderMap:')), $propertyMatches);
-    expect($propertyMatches[1])->toBe(['row_index', 'code', 'name', 'unit', 'quantity', 'total_price']);
+    preg_match_all('/^(\S+):$/m', $block, $dictMatches);
+    expect($dictMatches[1])->toBe(['dict_a', 'dict_b']);
+
+    preg_match_all('/^- (\w+):/m', mb_substr($block, (int) mb_strpos($block, 'dict_a:'), (int) mb_strpos($block, 'dict_b:') - (int) mb_strpos($block, 'dict_a:')), $entryMatches);
+    expect($entryMatches[1])->toBe(['alpha', 'zeta']);
 });
 
 test('вывод детерминирован между запусками (база rules_hash и implicit-cache префикса)', function (): void {
-    $generator = new PromptContextGenerator;
+    app(ParsingDictionarySeeder::class)->run();
+    $generator = app(PromptContextGenerator::class);
 
-    $classes = [PassportResponse::class, EstimateHeaderMap::class, ScreeningResult::class];
-
-    expect($generator->generate($classes))->toBe($generator->generate($classes));
+    expect($generator->generateForStep(EstimatePromptStep::ExtractionRows))
+        ->toBe($generator->generateForStep(EstimatePromptStep::ExtractionRows));
 });
 
 test('rulesHash — стабильный sha1 системной части, чувствительный к содержимому', function (): void {
-    $generator = new PromptContextGenerator;
+    $generator = app(PromptContextGenerator::class);
 
     $hash = $generator->rulesHash('система: правило A');
 

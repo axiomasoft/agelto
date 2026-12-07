@@ -17,6 +17,7 @@ use App\Filament\Pages\PromptCompositionPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
+use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\ParsingDictionaryResource;
 use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
 use App\Filament\Resources\Procurement\Ai\Providers\ProviderResource;
@@ -141,6 +142,7 @@ test('навигация и все страницы админки рендер�
         DatasetExampleResource::class => 'Закупки',
         ProviderResource::class => 'Настройка ИИ',
         PromptResource::class => 'Настройка ИИ',
+        ParsingDictionaryResource::class => 'Настройка ИИ',
         PromptSuggestionResource::class => 'Настройка ИИ',
         OperationLogResource::class => 'Сбор и обработка',
         ControlScopeResource::class => 'Сбор и обработка',

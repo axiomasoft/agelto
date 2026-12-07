@@ -17,6 +17,7 @@ final class BaseSeeder extends Seeder
             PlatformSeeder::class,
             LlmCatalogSeeder::class,
             PromptSeeder::class,
+            ParsingDictionarySeeder::class,
             EisPlatformSeeder::class,
             StatusMappingSeeder::class,
             Okpd2NodeSeeder::class,

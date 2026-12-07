@@ -19705,7 +19705,7 @@
             "replacements": [
                 {
                     "file": "tests/Unit/Llm/PromptContextGeneratorTest.php",
-                    "name": "блок не несёт исходника контрактов — структура уехала в исходящую схему (шаг 3)"
+                    "name": "блок не несёт PHP-синтаксиса контрактов — словари приходят из БД"
                 }
             ],
             "reason": "Semantic test title and path rename; behavioral assertion retained.",
@@ -19719,7 +19719,7 @@
             "replacements": [
                 {
                     "file": "tests/Unit/Llm/PromptContextGeneratorTest.php",
-                    "name": "классы идут по короткому имени, свойства — в порядке конструктора (единый порядок)"
+                    "name": "словари и записи идут в строгом детерминированном порядке (sort_order, code/canonical_key)"
                 }
             ],
             "reason": "Semantic test title and path rename; behavioral assertion retained.",
