@@ -39,11 +39,16 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
             throw new \InvalidArgumentException('Download progress required.');
         }
 
-        return new VersionedPayload(json_encode([
+        $payload = [
             'http_waf_failures' => $checkpoint->httpWafFailures,
             'varnish_empty_retries' => $checkpoint->varnishEmptyRetries,
             'desktop_task_id' => $checkpoint->desktopTaskId,
-        ], JSON_THROW_ON_ERROR), 1);
+        ];
+        if ($checkpoint->excludedEgressIds !== []) {
+            $payload['excluded_egress_ids'] = $checkpoint->excludedEgressIds;
+        }
+
+        return new VersionedPayload(json_encode($payload, JSON_THROW_ON_ERROR), 1);
     }
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
@@ -52,8 +57,9 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
         if ($d === []) {
             return new DownloadProgress;
         }
-        $keys = ['http_waf_failures', 'varnish_empty_retries', 'desktop_task_id'];
-        if (count($d) !== count($keys) || array_diff($keys, array_keys($d)) !== []) {
+        $required = ['http_waf_failures', 'varnish_empty_retries', 'desktop_task_id'];
+        $allowed = [...$required, 'excluded_egress_ids'];
+        if (array_diff($required, array_keys($d)) !== [] || array_diff(array_keys($d), $allowed) !== []) {
             throw new \InvalidArgumentException('Unknown download progress.');
         }
 
@@ -61,6 +67,7 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
             httpWafFailures: $this->integer($d['http_waf_failures']),
             varnishEmptyRetries: $this->integer($d['varnish_empty_retries']),
             desktopTaskId: $this->nullableText($d['desktop_task_id']),
+            excludedEgressIds: array_key_exists('excluded_egress_ids', $d) ? $this->textList($d['excluded_egress_ids']) : [],
         );
     }
 
@@ -98,8 +105,8 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
     public function decodeResult(VersionedPayload $payload): ValidatedStageResult
     {
         $d = $this->data($payload);
-        $required = ['document', 'generation', 'version', 'reservation', 'domain', 'token', 'owner_generation', 'ceiling', 'phase', 'disk', 'work', 'attempt', 'operation', 'hash', 'bytes', 'filename', 'mime', 'etag', 'last_modified', 'detected_extension'];
-        $allowed = [...$required, 'pre_catalogued_blob'];
+        $required = ['document', 'generation', 'version', 'reservation', 'domain', 'token', 'owner_generation', 'ceiling', 'phase', 'disk', 'work', 'attempt', 'operation', 'hash', 'bytes', 'filename', 'mime', 'etag', 'last_modified'];
+        $allowed = [...$required, 'detected_extension', 'pre_catalogued_blob'];
         if (array_diff($required, array_keys($d)) !== [] || array_diff(array_keys($d), $allowed) !== []) {
             throw new \InvalidArgumentException('Unknown download result fields.');
         }
@@ -148,7 +155,7 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
                 $this->text($d['mime']),
                 $this->nullableText($d['etag']),
                 $modified === null ? null : new \DateTimeImmutable($modified),
-                detectedExtension: $this->nullableText($d['detected_extension']),
+                detectedExtension: array_key_exists('detected_extension', $d) ? $this->nullableText($d['detected_extension']) : null,
             ),
             $preCataloguedBlob,
         );
@@ -194,5 +201,23 @@ final readonly class DownloadStageCodec implements StagePayloadCodec
     private function uuid(mixed $v): ?ProcessUuid
     {
         return $v === null ? null : new ProcessUuid($this->text($v));
+    }
+
+    /** @return list<string> */
+    private function textList(mixed $v): array
+    {
+        if (! is_array($v) || ! array_is_list($v)) {
+            throw new \InvalidArgumentException('String list required.');
+        }
+        $list = [];
+        foreach ($v as $item) {
+            $text = $this->text($item);
+            if ($text === '') {
+                throw new \InvalidArgumentException('Non-empty string required.');
+            }
+            $list[] = $text;
+        }
+
+        return $list;
     }
 }

@@ -53,8 +53,14 @@ final readonly class EisSummaryParser
         $dayPrecision = preg_match('/^\d{2}\.\d{2}\.\d{4}$/D', trim($updatedRaw)) === 1;
         $priceRaw = trim((string) ($mappedItem['initialPrice'] ?? $row['Начальная (максимальная) цена контракта'] ?? ''));
         $price = str_replace([' ', "\u{00A0}", "\u{202F}", ','], ['', '', '', '.'], $priceRaw);
-        if ($price !== '' && ! preg_match('/^\d{1,12}(?:\.\d{1,2})?$/D', $price)) {
-            throw new \UnexpectedValueException('Invalid EIS price.');
+        if ($price !== '') {
+            if (preg_match('/^\d{1,12}(?:\.\d+)?$/D', $price) !== 1 || ! is_numeric($price)) {
+                throw new \UnexpectedValueException('Invalid EIS price.');
+            }
+            $dotPos = strpos($price, '.');
+            if ($dotPos !== false && strlen($price) - $dotPos - 1 > 2) {
+                $price = bcadd($price, '0.005', 2);
+            }
         }
         // Include all source columns (not just identities), with stable column order.
         ksort($row, SORT_STRING);

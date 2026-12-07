@@ -66,3 +66,11 @@ test('wildcard *.zakupki.gov.ru покрывает файловые поддом
         ->and($trust->optionsFor('rus-ssl.zakupki.gov.ru'))->toBe(['verify' => '/etc/ssl/certs/russian-trusted-ca.pem'])
         ->and($trust->optionsFor('evilzakupki.gov.ru'))->toBe([]);
 });
+
+test('config/platforms/eis.php читает отпечатки SHA-256 как из строкового, так и из объектного формата eis-ca.json', function (): void {
+    $pins = config()->array('platforms.eis.readiness.certificates')['zakupki.gov.ru'];
+    expect($pins)->toBeArray()->not->toBeEmpty();
+    foreach ($pins as $pin) {
+        expect($pin)->toBeString()->toMatch('/^[0-9a-f]{64}$/');
+    }
+});

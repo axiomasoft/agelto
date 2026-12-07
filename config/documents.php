@@ -16,7 +16,12 @@ return [
     // Canonical storage addresses; immutable rows retain their recorded disk.
     'disk' => $documentsDisk,
     'fallback_disks' => [],
-    'allowed_hosts' => ['zakupki.gov.ru'],
+    'allowed_hosts' => [
+        'zakupki.gov.ru',
+        'filestore.zakupki.gov.ru',
+        'epz.zakupki.gov.ru',
+        'storage.zakupki.gov.ru',
+    ],
     'signature_bytes' => 8192,
     'inspection_max_bytes' => 104857600,
     'temporary_stale_seconds' => 86400,

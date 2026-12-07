@@ -8,18 +8,24 @@ use App\Services\Procurement\Health\PlatformCertificateCheck;
 use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
 use Illuminate\Support\Facades\Http;
 
-test('inspect отчитывается о 60d WARNING (05.01.2027) и 14d CRITICAL (20.02.2027) до стопа 06.03.2027', function (): void {
+test('inspect отчитывается о 60d WARNING (05.01.2027) и 14d CRITICAL (20.02.2027) до стопа 06.03.2027 с точными UTC-границами', function (): void {
     $health = app(PlatformCertificateCheck::class);
 
-    // 2027-01-04 00:00:00 UTC -> 61 days before 2027-03-06 11:25:19 UTC -> no warning yet
-    $beforeWarn = $health->inspect('eis', warnDays: 60, criticalDays: 14, now: new DateTimeImmutable('2027-01-04T00:00:00Z'));
+    // 2027-01-04 12:00:00 UTC -> still 61 calendar days before 2027-03-06 -> still OK (no warning yet)
+    $beforeWarn = $health->inspect('eis', warnDays: 60, criticalDays: 14, now: new DateTimeImmutable('2027-01-04T12:00:00Z'));
     $subCa2022Before = collect($beforeWarn)->firstWhere('fingerprintSha256', 'bbbde2103e790b999ec62bd03cf625a5a2e7c316e10afe6a490eedead8b3fd9b');
     expect($subCa2022Before)->toBeInstanceOf(PlatformCertificateStatus::class)
         ->and($subCa2022Before->daysRemaining)->toBe(61)
         ->and($subCa2022Before->expiringSoon)->toBeFalse()
         ->and($subCa2022Before->critical)->toBeFalse()
         ->and($subCa2022Before->expired)->toBeFalse()
+        ->and($subCa2022Before->serialNumber)->not->toBe('')
         ->and($subCa2022Before->keyAlgorithm)->toStartWith('RSA-');
+
+    $subCa2024 = collect($beforeWarn)->firstWhere('fingerprintSha256', '2155785036c900dbb5f1bb2a1569c80c55595bd6bf94867a29bbddbc7d88a3f2');
+    expect($subCa2024)->toBeInstanceOf(PlatformCertificateStatus::class)
+        ->and($subCa2024->serialNumber)->not->toBe('')
+        ->and($subCa2024->serialNumber)->not->toBe($subCa2022Before->serialNumber);
 
     // 2027-01-05 00:00:00 UTC -> 60 days -> WARNING
     $warn = $health->inspect('eis', warnDays: 60, criticalDays: 14, now: new DateTimeImmutable('2027-01-05T00:00:00Z'));
@@ -28,6 +34,14 @@ test('inspect отчитывается о 60d WARNING (05.01.2027) и 14d CRITIC
         ->and($subCa2022Warn->expiringSoon)->toBeTrue()
         ->and($subCa2022Warn->critical)->toBeFalse()
         ->and($subCa2022Warn->expired)->toBeFalse();
+
+    // 2027-02-19 12:00:00 UTC -> 15 calendar days -> still WARNING, NOT CRITICAL
+    $dayBeforeCritical = $health->inspect('eis', warnDays: 60, criticalDays: 14, now: new DateTimeImmutable('2027-02-19T12:00:00Z'));
+    $subCa2022BeforeCrit = collect($dayBeforeCritical)->firstWhere('fingerprintSha256', 'bbbde2103e790b999ec62bd03cf625a5a2e7c316e10afe6a490eedead8b3fd9b');
+    expect($subCa2022BeforeCrit->daysRemaining)->toBe(15)
+        ->and($subCa2022BeforeCrit->expiringSoon)->toBeTrue()
+        ->and($subCa2022BeforeCrit->critical)->toBeFalse()
+        ->and($subCa2022BeforeCrit->expired)->toBeFalse();
 
     // 2027-02-20 00:00:00 UTC -> 14 days -> CRITICAL
     $critical = $health->inspect('eis', warnDays: 60, criticalDays: 14, now: new DateTimeImmutable('2027-02-20T00:00:00Z'));
@@ -158,6 +172,8 @@ test('verifyLiveIssuerAndCrl проверяет текущий Issuer и fallbac
         config(['outbound.http.tls_bundles' => ['localhost' => $caFile]]);
         $result = app(PlatformCertificateCheck::class)->verifyLiveIssuerAndCrl('localhost', $port);
         expect($result['issuer_cn'])->toBe('localhost')
+            ->and($result['issuer_serial'])->not->toBeNull()
+            ->and($result['issuer_fingerprint_sha256'])->toMatch('/^[0-9a-f]{64}$/')
             ->and($result['crl_reachable'])->toBeTrue()
             ->and($result['crl_url'])->toBe(PlatformCertificateCheck::MIRROR_CRL_URL);
     } finally {
@@ -200,9 +216,16 @@ test('ProcessDiagnosticsInspector::caCertificates возвращает пред�
             ->and($findings['ca_cert_expiring:'.$sha256])
             ->toContain('CRITICAL')
             ->toContain('Expiring Test CA')
+            ->toContain('serial=')
             ->toContain($sha256);
     } finally {
         @unlink($cnf);
         @unlink($caFile);
     }
+});
+
+test('routes/console.php планирует еженедельную live-проверку process:platform-readiness eis', function (): void {
+    $console = file_get_contents(base_path('routes/console.php'));
+    expect($console)->toContain("Schedule::command('process:platform-readiness eis')")
+        ->and($console)->not->toContain("Schedule::command('process:platform-readiness eis --local')");
 });

@@ -20,5 +20,6 @@ final readonly class PlatformCertificateStatus
         public bool $expiringSoon,
         public bool $critical,
         public bool $expired,
+        public string $serialNumber = '',
     ) {}
 }

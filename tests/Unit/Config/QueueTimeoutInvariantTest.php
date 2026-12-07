@@ -7,7 +7,7 @@ use App\Services\Procurement\Process\Execution\StageQueueMap;
 
 test('скачивание и ревалидация имеют Horizon consumer с достаточным timeout', function (): void {
     $route = app(StageQueueMap::class)->forStage(StageCode::Download);
-    expect($route->jobTimeout)->toBe(320)->and($route->horizonTimeout)->toBe(340)
+    expect($route->jobTimeout)->toBe(360)->and($route->horizonTimeout)->toBe(380)
         ->and($route->retryAfter)->toBeGreaterThan($route->horizonTimeout)->and($route->leaseSeconds)->toBeGreaterThan($route->retryAfter);
 });
 

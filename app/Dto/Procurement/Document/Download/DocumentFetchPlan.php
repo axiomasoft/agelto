@@ -23,7 +23,7 @@ final readonly class DocumentFetchPlan
         if ($filename === '' || strlen($filename) > 1024 || ($expectedBytes !== null && $expectedBytes < 1)
             || $request->method !== 'GET' || $request->idempotency !== IdempotencyClass::ReadOnly
             || $request->trafficClass !== TrafficClass::Download || $request->profile->responseKind !== ResponseKind::Binary
-            || $request->profile->totalSeconds > 240) {
+            || $request->profile->totalSeconds > 300) {
             throw new \InvalidArgumentException('Invalid bounded document fetch plan.');
         }
     }

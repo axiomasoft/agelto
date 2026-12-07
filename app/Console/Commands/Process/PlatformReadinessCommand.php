@@ -46,15 +46,24 @@ final class PlatformReadinessCommand extends Command
         try {
             $installed = $certificates->check($code->value);
             foreach ($certificates->inspect($code->value) as $status) {
+                $this->line(sprintf(
+                    'CA %s (%s): serial=%s, sha256=%s, valid_to=%s UTC',
+                    $status->subjectCn,
+                    $status->host,
+                    $status->serialNumber !== '' ? $status->serialNumber : 'unknown',
+                    $status->fingerprintSha256,
+                    $status->validTo->format('Y-m-d H:i:s'),
+                ));
                 if ($status->expiringSoon) {
                     $severity = $status->critical ? 'CRITICAL' : 'WARNING';
                     $this->warn(sprintf(
-                        '[%s] CA сертификат %s (%s) истекает %s UTC (осталось %d дн., sha256=%s).',
+                        '[%s] CA сертификат %s (%s) истекает %s UTC (осталось %d дн., serial=%s, sha256=%s).',
                         $severity,
                         $status->subjectCn,
                         $status->host,
                         $status->validTo->format('Y-m-d H:i:s'),
                         $status->daysRemaining,
+                        $status->serialNumber !== '' ? $status->serialNumber : 'unknown',
                         $status->fingerprintSha256,
                     ));
                 }
@@ -109,7 +118,13 @@ final class PlatformReadinessCommand extends Command
             $endpointHost = strtolower((string) parse_url($endpoint->url, PHP_URL_HOST));
             if ($endpointHost !== '' && $trust->optionsFor($endpointHost) !== []) {
                 $live = $certificates->verifyLiveIssuerAndCrl($endpointHost);
-                $this->info('Текущий Issuer: '.$live['issuer_cn'].'; CRL: '.($live['crl_reachable'] ? ($live['crl_url'] ?? 'ok') : 'недоступен'));
+                $this->info(sprintf(
+                    'Текущий Issuer: %s (serial=%s, sha256=%s); CRL: %s',
+                    $live['issuer_cn'],
+                    $live['issuer_serial'] ?? 'unknown',
+                    $live['issuer_fingerprint_sha256'] ?? 'unknown',
+                    $live['crl_reachable'] ? ($live['crl_url'] ?? 'ok') : 'недоступен',
+                ));
                 if (! $live['crl_reachable']) {
                     $this->warn('Не удалось проверить доступность CRL (subca_ssl_rsa2024_dv.crl).');
                 }

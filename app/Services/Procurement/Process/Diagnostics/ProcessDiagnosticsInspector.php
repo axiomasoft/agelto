@@ -80,13 +80,14 @@ final readonly class ProcessDiagnosticsInspector
                 $severity = $status->critical || $status->expired ? 'CRITICAL' : 'WARNING';
                 $key = 'ca_cert_expiring:'.$status->fingerprintSha256;
                 $findings[$key] = sprintf(
-                    '[%s] ca_cert_expiring (%s): %s (%s) истекает %s UTC (осталось %d дн., sha256=%s)',
+                    '[%s] ca_cert_expiring (%s): %s (%s) истекает %s UTC (осталось %d дн., serial=%s, sha256=%s)',
                     $severity,
                     $status->host,
                     $status->subjectCn,
                     $status->keyAlgorithm,
                     $status->validTo->format('Y-m-d H:i:s'),
                     $status->daysRemaining,
+                    $status->serialNumber !== '' ? $status->serialNumber : 'unknown',
                     $status->fingerprintSha256,
                 );
             }

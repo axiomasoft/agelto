@@ -106,7 +106,7 @@ return [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
             'queue' => 'process-download',
-            'retry_after' => 390,
+            'retry_after' => 420,
             'block_for' => null,
             'after_commit' => false,
         ],

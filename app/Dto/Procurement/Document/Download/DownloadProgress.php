@@ -9,16 +9,25 @@ use App\Enums\Procurement\Process\Core\StageCode;
 
 final readonly class DownloadProgress implements StageCheckpoint
 {
+    /**
+     * @param  list<string>  $excludedEgressIds
+     */
     public function __construct(
         public int $httpWafFailures = 0,
         public int $varnishEmptyRetries = 0,
         public ?string $desktopTaskId = null,
+        public array $excludedEgressIds = [],
     ) {
         if ($httpWafFailures < 0 || $varnishEmptyRetries < 0) {
             throw new \InvalidArgumentException('Download progress counters cannot be negative.');
         }
         if ($desktopTaskId !== null && $desktopTaskId === '') {
             throw new \InvalidArgumentException('Desktop task ID cannot be empty.');
+        }
+        foreach ($excludedEgressIds as $egressId) {
+            if ($egressId === '') {
+                throw new \InvalidArgumentException('Excluded egress IDs must be non-empty strings.');
+            }
         }
     }
 

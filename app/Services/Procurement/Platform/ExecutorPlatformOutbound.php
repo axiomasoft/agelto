@@ -83,7 +83,7 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
                 fn ($handle) => $tx->run(fn () => $operations->renew($handle, $seconds)), $context->tick(...), $seconds, 15);
             try {
                 $single = new OutboundRequestPlan($plan->physicalRequestId, $plan->targetId, $plan->method,
-                    $plan->url, $plan->profile, $plan->trafficClass, $plan->idempotency, $plan->bodyHash, 1, $plan->adapterClaim);
+                    $plan->url, $plan->profile, $plan->trafficClass, $plan->idempotency, $plan->bodyHash, 1, $plan->adapterClaim, $plan->excludedEgressIds);
                 $gate = new CallerGate(new ProfileBindings([$binding], $routes->profileId));
                 $result = $this->executor->execute($single, $owner, $gate, $this->urls, $this->budget, $payload);
             } finally {
@@ -96,7 +96,7 @@ final readonly class ExecutorPlatformOutbound implements PlatformOutbound
                 && ! CallerSendFacts::needsProbe($routes, $plan->targetId->value, $profile)) {
                 $next = new OutboundRequestPlan(ProcessUuid::random(), $plan->targetId, $plan->method,
                     $plan->url, $plan->profile, $plan->trafficClass, $plan->idempotency, $plan->bodyHash,
-                    $plan->sendLimit === null ? null : $plan->sendLimit - 1, $plan->adapterClaim);
+                    $plan->sendLimit === null ? null : $plan->sendLimit - 1, $plan->adapterClaim, $plan->excludedEgressIds);
 
                 return $this->executor->execute($next, $context, $this->gate, $this->urls, $this->budget, $payload);
             }

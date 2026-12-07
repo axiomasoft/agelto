@@ -103,7 +103,11 @@ final readonly class PlatformCertificateCheck
 
                 $validFromTs = is_int($info['validFrom_time_t'] ?? null) ? $info['validFrom_time_t'] : 0;
                 $validToTs = is_int($info['validTo_time_t'] ?? null) ? $info['validTo_time_t'] : 0;
-                $daysRemaining = (int) floor(($validToTs - $nowTs) / 86400);
+                $validFrom = (new DateTimeImmutable('@'.$validFromTs))->setTimezone(new DateTimeZone('UTC'));
+                $validTo = (new DateTimeImmutable('@'.$validToTs))->setTimezone(new DateTimeZone('UTC'));
+                $nowDate = new DateTimeImmutable($clock->format('Y-m-d'), new DateTimeZone('UTC'));
+                $validToDate = new DateTimeImmutable($validTo->format('Y-m-d'), new DateTimeZone('UTC'));
+                $daysRemaining = (int) $nowDate->diff($validToDate)->format('%r%a');
                 $expired = $validToTs <= $nowTs;
                 $critical = $expired || $daysRemaining <= $resolvedCriticalDays;
                 $expiringSoon = $expired || $daysRemaining <= $resolvedWarnDays;
@@ -114,6 +118,7 @@ final readonly class PlatformCertificateCheck
                 $issuerCn = is_array($info['issuer'] ?? null) && is_string($info['issuer']['CN'] ?? null)
                     ? $info['issuer']['CN']
                     : 'unknown';
+                $serialNumber = $this->extractSerialNumber($info);
 
                 $found[] = $fingerprint;
                 $hostStatuses[] = new PlatformCertificateStatus(
@@ -121,13 +126,14 @@ final readonly class PlatformCertificateCheck
                     fingerprintSha256: $fingerprint,
                     subjectCn: $subjectCn,
                     issuerCn: $issuerCn,
-                    validFrom: (new DateTimeImmutable('@'.$validFromTs))->setTimezone(new DateTimeZone('UTC')),
-                    validTo: (new DateTimeImmutable('@'.$validToTs))->setTimezone(new DateTimeZone('UTC')),
+                    validFrom: $validFrom,
+                    validTo: $validTo,
                     daysRemaining: $daysRemaining,
                     keyAlgorithm: $keyAlgorithm,
                     expiringSoon: $expiringSoon,
                     critical: $critical,
                     expired: $expired,
+                    serialNumber: $serialNumber,
                 );
             }
 
@@ -147,7 +153,7 @@ final readonly class PlatformCertificateCheck
     /**
      * Live check of peer leaf issuer and Sub CA 2024 CRL availability.
      *
-     * @return array{issuer_cn: string, crl_reachable: bool, crl_url: ?string}
+     * @return array{issuer_cn: string, issuer_serial: ?string, issuer_fingerprint_sha256: ?string, crl_reachable: bool, crl_url: ?string}
      */
     public function verifyLiveIssuerAndCrl(string $host = 'zakupki.gov.ru', int $port = 443): array
     {
@@ -157,6 +163,7 @@ final readonly class PlatformCertificateCheck
             'verify_peer_name' => true,
             'peer_name' => $host,
             'capture_peer_cert' => true,
+            'capture_peer_cert_chain' => true,
         ];
         if (is_string($caFile) && $caFile !== '') {
             $sslOptions['cafile'] = $caFile;
@@ -193,6 +200,7 @@ final readonly class PlatformCertificateCheck
             $issuerCn = is_array($info['issuer'] ?? null) && is_string($info['issuer']['CN'] ?? null)
                 ? $info['issuer']['CN']
                 : 'unknown';
+            [$issuerSerial, $issuerFingerprint] = $this->resolveIssuingIntermediate($sslOptions['peer_certificate_chain'] ?? null, $peerCert, $info, $caFile);
         } finally {
             fclose($stream);
         }
@@ -214,9 +222,66 @@ final readonly class PlatformCertificateCheck
 
         return [
             'issuer_cn' => $issuerCn,
+            'issuer_serial' => $issuerSerial,
+            'issuer_fingerprint_sha256' => $issuerFingerprint,
             'crl_reachable' => $crlReachable,
             'crl_url' => $crlUrl,
         ];
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $leafInfo
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function resolveIssuingIntermediate(mixed $chain, \OpenSSLCertificate $leafCert, array $leafInfo, mixed $caFile): array
+    {
+        $issuerCert = null;
+        if (is_array($chain) && isset($chain[1]) && $chain[1] instanceof \OpenSSLCertificate) {
+            $issuerCert = $chain[1];
+        } elseif (is_string($caFile) && is_file($caFile)) {
+            $pem = @file_get_contents($caFile, length: 1_048_576);
+            if (is_string($pem) && preg_match_all('~-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----~', $pem, $matches)) {
+                foreach ($matches[0] as $block) {
+                    $candidate = openssl_x509_read($block);
+                    $candidateInfo = $candidate === false ? false : openssl_x509_parse($candidate);
+                    if ($candidate !== false && is_array($candidateInfo)
+                        && ($candidateInfo['subject'] ?? null) === ($leafInfo['issuer'] ?? null)) {
+                        $issuerCert = $candidate;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if ($issuerCert === null && ($leafInfo['subject'] ?? null) === ($leafInfo['issuer'] ?? null)) {
+            $issuerCert = $leafCert;
+        }
+
+        if ($issuerCert === null) {
+            return [null, null];
+        }
+
+        $issuerInfo = openssl_x509_parse($issuerCert);
+        $serial = is_array($issuerInfo) ? $this->extractSerialNumber($issuerInfo) : '';
+        $fingerprint = openssl_x509_fingerprint($issuerCert, 'sha256');
+
+        return [
+            $serial !== '' ? $serial : null,
+            is_string($fingerprint) && $fingerprint !== '' ? $fingerprint : null,
+        ];
+    }
+
+    /** @param array<mixed, mixed> $info */
+    private function extractSerialNumber(array $info): string
+    {
+        if (is_string($info['serialNumberHex'] ?? null) && $info['serialNumberHex'] !== '') {
+            return strtolower($info['serialNumberHex']);
+        }
+        if (is_string($info['serialNumber'] ?? null) || is_int($info['serialNumber'] ?? null)) {
+            return (string) $info['serialNumber'];
+        }
+
+        return '';
     }
 
     /**

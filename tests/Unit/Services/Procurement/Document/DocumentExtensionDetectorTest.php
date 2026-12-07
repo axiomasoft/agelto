@@ -68,6 +68,28 @@ test('определяет OOXML/ODS/GSFX/XLSB по структуре ZIP, OLE2
         @unlink($zipPath);
     }
 
+    // Seekable php://temp stream with > 8 KiB padding before Properties.txt and Data.xml
+    $paddedZipPath = tempnam(sys_get_temp_dir(), 'det-pad-');
+    assert(is_string($paddedZipPath));
+    $paddedZip = new ZipArchive;
+    $paddedZip->open($paddedZipPath, ZipArchive::OVERWRITE);
+    $paddedZip->addFromString('00-padding.bin', str_repeat('P', 12_288));
+    $paddedZip->addFromString('Properties.txt', '1');
+    $paddedZip->addFromString('Data.xml', '<root/>');
+    $paddedZip->close();
+    $zipBytes = file_get_contents($paddedZipPath);
+    @unlink($paddedZipPath);
+    assert(is_string($zipBytes));
+    $memStream = fopen('php://temp/maxmemory:2097152', 'r+b');
+    assert(is_resource($memStream));
+    fwrite($memStream, $zipBytes);
+    rewind($memStream);
+    try {
+        expect(DocumentExtensionDetector::fromContent('application/pdf', substr($zipBytes, 0, 8192), 'wrong.pdf', stream: $memStream))->toBe('gsfx');
+    } finally {
+        fclose($memStream);
+    }
+
     // OLE2 UTF-16LE directory stream inspection (overrides wrong filename .pdf or .doc)
     $oleHeader = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
     $workbookUtf16 = "W\x00o\x00r\x00k\x00b\x00o\x00o\x00k\x00";

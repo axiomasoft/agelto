@@ -18,6 +18,22 @@ final readonly class CardDomHelper
         LogChannel::Platforms->warning($message, $context);
     }
 
+    /** @param string|list<string> $terms */
+    public static function findSection(Crawler $crawler, string|array $terms, ?CardDomRule $rule = null): ?Crawler
+    {
+        foreach (is_array($terms) ? $terms : [$terms] as $term) {
+            if ($term === '') {
+                continue;
+            }
+            $section = self::titleSection($crawler, $term, $rule);
+            if ($section !== null) {
+                return $section;
+            }
+        }
+
+        return null;
+    }
+
     public static function titleSection(Crawler $crawler, string $term, ?CardDomRule $rule = null): ?Crawler
     {
         $labelSelectors = $rule?->labelSelectors !== null ? $rule->labelSelectors->selectors : ['span.section__title'];
@@ -183,22 +199,42 @@ final readonly class CardDomHelper
         return $expected;
     }
 
+    /** @param string|list<string> $financingTerm */
     public static function hasCompleteCommonInfoContainer(
         Crawler $crawler,
-        string $financingTerm,
+        string|array $financingTerm,
         int $parsedFinancingRows,
         int $parsedItems,
     ): bool {
         $itemTable = self::itemTables($crawler);
         $itemRows = self::itemRows($itemTable);
         $expectedItems = self::expectedItemCount($itemTable);
-        $financingTable = self::titleSection($crawler, $financingTerm)?->filter('table.tableBlock')->first();
-        $financingHeaders = $financingTable?->filter('tr.tableBlock__row th')->each(static fn (Crawler $th): string => trim($th->text())) ?? [];
-        $expectedFinancingRows = count(array_filter(
-            $financingHeaders,
-            static fn (string $header): bool => self::parseFiscalYear($header) !== null,
-        ));
-        $financingDataRows = $financingTable?->filter('tr')->reduce(static fn (Crawler $tr): bool => $tr->filter('th')->count() === 0)->count() ?? 0;
+        $financingTable = self::findSection($crawler, $financingTerm)?->filter('table.tableBlock')->first();
+        $headerNodes = $financingTable?->filter('tr.tableBlock__row th');
+        if ($headerNodes !== null && $headerNodes->count() === 0) {
+            $headerNodes = $financingTable->filter('tr th');
+        }
+        $financingHeaders = $headerNodes?->each(static fn (Crawler $th): string => trim($th->text())) ?? [];
+        $dataRows = $financingTable?->filter('tr')->reduce(static fn (Crawler $tr): bool => $tr->filter('th')->count() === 0 && $tr->filter('td')->count() > 0);
+        $financingDataRows = $dataRows?->count() ?? 0;
+
+        $yearIndices = [];
+        foreach ($financingHeaders as $index => $header) {
+            if (self::parseFiscalYear($header) !== null) {
+                $yearIndices[] = $index;
+            }
+        }
+        $expectedFinancingRows = 0;
+        if ($dataRows !== null) {
+            foreach ($dataRows as $rowNode) {
+                $cells = (new Crawler($rowNode))->filter('td')->each(static fn (Crawler $td): string => trim($td->text()));
+                foreach ($yearIndices as $index) {
+                    if (! array_key_exists($index, $cells) || ! in_array($cells[$index], ['', '-', '—'], true)) {
+                        $expectedFinancingRows++;
+                    }
+                }
+            }
+        }
 
         if ($crawler->filter('section.blockInfo__section')->count() === 0
             || $itemTable->count() === 0
@@ -206,7 +242,7 @@ final readonly class CardDomHelper
             || $expectedItems === null
             || $expectedItems !== $parsedItems
             || $financingTable === null
-            || $financingDataRows !== 1
+            || $financingDataRows < 1
             || $expectedFinancingRows !== $parsedFinancingRows) {
             self::logWarning('Вкладка common-info не подтверждает полный snapshot', [
                 'block_sections' => $crawler->filter('section.blockInfo__section')->count(),

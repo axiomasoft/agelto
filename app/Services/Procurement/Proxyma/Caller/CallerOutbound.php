@@ -188,7 +188,11 @@ final readonly class CallerOutbound
         $last = $ids === [] ? null : new ProcessUuid($ids[array_key_last($ids)]->value);
         if ($result instanceof X\ExecutionSucceeded) {
             try {
-                return new TransportSucceeded($this->response($result->response, $plan, $budget, $last), $last);
+                return new TransportSucceeded(
+                    $this->response($result->response, $plan, $budget, $last),
+                    $last,
+                    $this->resolveEgressId($last),
+                );
             } catch (ResponseDecodeFailed) {
                 return new TransportDeferred(
                     E\NetworkDeferralReason::AttemptsExhausted,
@@ -201,8 +205,17 @@ final readonly class CallerOutbound
             }
         }
         if ($result instanceof X\ExecutionDeferred) {
+            $partialResponse = null;
             if ($result->lastDeliveredResponse !== null && $result->lastDeliveredResponse->body instanceof X\BinaryBodyArtifact) {
-                $result->lastDeliveredResponse->body->close();
+                if ($last !== null && $result->lastDeliveredResponse->decodedBytes > 0) {
+                    try {
+                        $partialResponse = $this->response($result->lastDeliveredResponse, $plan, $budget, $last);
+                    } catch (ResponseDecodeFailed|ResponseLimitExceeded) {
+                        $partialResponse = null;
+                    }
+                } else {
+                    $result->lastDeliveredResponse->body->close();
+                }
                 $response = null;
             } else {
                 try {
@@ -215,7 +228,7 @@ final readonly class CallerOutbound
                 ? new FinalHttpResponseEvidence($last, $response->status, $response->body) : null;
 
             return new TransportDeferred(E\NetworkDeferralReason::tryFrom($result->reason->value) ?? E\NetworkDeferralReason::NoRoute,
-                new RetryAt($result->retryAt->value), $evidence, $last);
+                new RetryAt($result->retryAt->value), $evidence, $last, $partialResponse);
         }
 
         if ($result instanceof X\ExecutionBlocked && $result->reason === X\BlockedReason::EmptyProfile) {
@@ -297,5 +310,35 @@ final readonly class CallerOutbound
         }
 
         return new ResponseEnvelope($response->statusCode, $response->head->headers, $converted, $response->wireBytes, $response->decodedBytes);
+    }
+
+    private function resolveEgressId(?ProcessUuid $physical): ?string
+    {
+        if ($physical === null) {
+            return null;
+        }
+        $snapshotJson = DB::table(PackageSchema::tables()['attempts'])
+            ->where('tenant_key', TenantKey::SYSTEM)
+            ->where('physical_attempt_id', $physical->value)
+            ->value('snapshot');
+        if (! is_string($snapshotJson) || $snapshotJson === '') {
+            return null;
+        }
+        try {
+            $decoded = json_decode($snapshotJson, true, 16, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+        if (! is_array($decoded)) {
+            return null;
+        }
+        $egressKey = is_string($decoded['egress_key'] ?? null) && $decoded['egress_key'] !== '' ? $decoded['egress_key'] : null;
+        $endpointId = is_string($decoded['endpoint_id'] ?? null) && $decoded['endpoint_id'] !== '' ? $decoded['endpoint_id'] : null;
+        $routeId = is_string($decoded['route_id'] ?? null) && $decoded['route_id'] !== '' ? $decoded['route_id'] : null;
+        if ($egressKey !== null && $egressKey !== 'default' && ! str_starts_with($egressKey, 'pool:')) {
+            return $egressKey;
+        }
+
+        return $endpointId ?? $routeId ?? $egressKey;
     }
 }

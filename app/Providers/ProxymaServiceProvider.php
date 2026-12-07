@@ -73,13 +73,14 @@ final class ProxymaServiceProvider extends ServiceProvider
 
     public function register(): void
     {
-        $packmanPlugins = $this->app['config']->get('packman.plugins', []);
+        $config = $this->app->make(ConfigRepository::class);
+        $packmanPlugins = $config->get('packman.plugins', []);
         if (! is_array($packmanPlugins)) {
             $packmanPlugins = [];
         }
         if (! in_array(AgeltoExtensionPlugin::class, $packmanPlugins, true)) {
             $packmanPlugins[] = AgeltoExtensionPlugin::class;
-            $this->app['config']->set('packman.plugins', $packmanPlugins);
+            $config->set('packman.plugins', $packmanPlugins);
         }
 
         $this->app->register(PackageProxymaServiceProvider::class);
@@ -173,7 +174,8 @@ final class ProxymaServiceProvider extends ServiceProvider
         $this->app->bind(OutboundExecutor::class, static fn (Application $app, array $parameters): OutboundExecutor => new OutboundExecutor(
             $app->make(ConnectionScope::class), $app->make(CatalogQueries::class),
             ($parameters['policies'] ?? null) instanceof PolicyResolverContract ? $parameters['policies'] : $app->make(PolicyResolverContract::class),
-            $app->make(DestinationResolver::class), $app->make(RouteSelector::class),
+            $app->make(DestinationResolver::class),
+            ($parameters['selector'] ?? null) instanceof RouteSelector ? $parameters['selector'] : $app->make(RouteSelector::class),
             $app->make(ProxyResolver::class), $app->make(SecretResolver::class),
             $app->make(TlsTrustPolicy::class), $app->make(WireSealer::class),
             $app->make(OperationCommands::class), $app->make(ReservationService::class), $app->make(ClaimSend::class),
@@ -185,9 +187,16 @@ final class ProxymaServiceProvider extends ServiceProvider
         $this->app->scoped(DefinitionRegistry::class, function (): DefinitionRegistry {
             $registry = new DefinitionRegistry($this->app->make(SettingRegistry::class));
             $configuration = $this->app->make(ExtensionConfiguration::class);
-            $config = config('proxyma.extensions', []);
-            if (! is_array($config)) {
+            $rawConfig = config('proxyma.extensions', []);
+            if (! is_array($rawConfig)) {
                 throw new \LogicException('Proxyma extensions configuration must be an array.');
+            }
+            $config = [];
+            foreach ($rawConfig as $key => $value) {
+                if (! is_string($key)) {
+                    throw new \LogicException('Proxyma extensions configuration keys must be strings.');
+                }
+                $config[$key] = $value;
             }
             $configuration->register($registry, $config);
             $registry->freeze();

@@ -51,23 +51,68 @@ final class DocumentExtensionDetector
         return null;
     }
 
-    public static function fromContent(string $mime, ?string $contentHead = null, ?string $filename = null, ?string $localPath = null): ?string
+    /** @param resource|null $stream */
+    public static function fromContent(string $mime, ?string $contentHead = null, ?string $filename = null, ?string $localPath = null, mixed $stream = null): ?string
     {
         $normalizedMime = strtolower(trim(explode(';', $mime)[0]));
         $nameExtension = self::fromName($filename);
+        $tempPath = null;
 
-        if (is_string($contentHead) && $contentHead !== '') {
-            $bySignature = self::detectBySignature($contentHead, $normalizedMime, $nameExtension, $localPath);
-            if ($bySignature !== null) {
-                return $bySignature;
+        try {
+            if ($localPath === null && is_resource($stream)) {
+                $meta = stream_get_meta_data($stream);
+                $uri = $meta['uri'] ?? null;
+                if (is_string($uri) && $uri !== '' && is_file($uri)) {
+                    $localPath = $uri;
+                }
             }
-        } elseif ($localPath !== null && is_file($localPath)) {
-            $head = @file_get_contents($localPath, length: 8192);
-            if (is_string($head) && $head !== '') {
-                $bySignature = self::detectBySignature($head, $normalizedMime, $nameExtension, $localPath);
+
+            if ((! is_string($contentHead) || $contentHead === '') && is_resource($stream)) {
+                $meta = stream_get_meta_data($stream);
+                if ($meta['seekable'] === true && @rewind($stream)) {
+                    $read = @fread($stream, 8192);
+                    if (is_string($read) && $read !== '') {
+                        $contentHead = $read;
+                    }
+                }
+            }
+
+            if ($localPath === null && is_resource($stream) && is_string($contentHead) && $contentHead !== ''
+                && (str_starts_with($contentHead, 'PK') || str_starts_with($contentHead, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"))) {
+                $meta = stream_get_meta_data($stream);
+                if ($meta['seekable'] === true && @rewind($stream)) {
+                    $candidate = tempnam(sys_get_temp_dir(), 'ext-det-');
+                    if (is_string($candidate)) {
+                        $dest = @fopen($candidate, 'wb');
+                        if (is_resource($dest)) {
+                            @stream_copy_to_stream($stream, $dest);
+                            fclose($dest);
+                            $tempPath = $candidate;
+                            $localPath = $candidate;
+                        } else {
+                            @unlink($candidate);
+                        }
+                    }
+                }
+            }
+
+            if (is_string($contentHead) && $contentHead !== '') {
+                $bySignature = self::detectBySignature($contentHead, $normalizedMime, $nameExtension, $localPath);
                 if ($bySignature !== null) {
                     return $bySignature;
                 }
+            } elseif ($localPath !== null && is_file($localPath)) {
+                $head = @file_get_contents($localPath, length: 8192);
+                if (is_string($head) && $head !== '') {
+                    $bySignature = self::detectBySignature($head, $normalizedMime, $nameExtension, $localPath);
+                    if ($bySignature !== null) {
+                        return $bySignature;
+                    }
+                }
+            }
+        } finally {
+            if ($tempPath !== null) {
+                @unlink($tempPath);
             }
         }
 

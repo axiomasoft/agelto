@@ -16,6 +16,8 @@ use App\Dto\Procurement\Network\Control\OutboundOperationHandle;
 use App\Dto\Procurement\Network\Http\DecodedTextBody;
 use App\Dto\Procurement\Network\Http\ResponseEnvelope;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
+use App\Dto\Procurement\Parsing\Rules\CommonInfoRule;
+use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Dto\Procurement\Platform\Diagnostics\CursorEnvelope;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
@@ -37,6 +39,7 @@ use App\Services\Platforms\Eis\Card\EventJournalParser;
 use App\Services\Platforms\Eis\Card\PartiesParser;
 use App\Services\Platforms\Eis\Card\SupplierResultsParser;
 use App\Services\Platforms\Eis\Csv\EisCsvParser;
+use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Platforms\Eis\EisDetailSource;
 use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
@@ -326,4 +329,69 @@ test('логарифмический пивот EisListingPartitioner дости
 
     expect($depths)->toBeLessThanOrEqual(6)
         ->and($cursor->lowCents)->toBeGreaterThanOrEqual(10_000_000_000_000);
+});
+
+test('EisListingSource::parse нормализует CSV-цены с >2 десятичными знаками (10.125) через BCMath', function (): void {
+    $base = EisContractManifest::request();
+    $cursor = new EisListingCursor(day: '2026-10-31', dateField: 'publish', lowCents: 1000, highCents: 2000, filterHash: $base->filter->fingerprint());
+    $request = new ListingRequest(registry: 'fz44', filter: $base->filter, cursor: $cursor->envelope());
+    $header = 'Реестровый номер закупки;Наименование закупки;Этап закупки;Дата размещения;Дата обновления;Начальная (максимальная) цена контракта';
+    $row1 = '00042;Работы;Подача заявок;31.10.2026;31.10.2026;10,125';
+    $row2 = '00043;Услуги;Подача заявок;31.10.2026;31.10.2026;10.124';
+    $source = EisContractManifest::listing();
+
+    $page = $source->parse(request: $request, response: ContractRuntime::response("{$header}\n{$row1}\n{$row2}\n", 'text/csv'));
+    expect($page->assessment->reason)->toBe(AssessmentReason::Valid)
+        ->and($page->summaries->items)->toHaveCount(2)
+        ->and($page->summaries->items[0]->initialPrice)->toBe('10.13')
+        ->and($page->summaries->items[1]->initialPrice)->toBe('10.12');
+});
+
+test('CommonInfoParser поддерживает fallback-метку финансирования из правил и многострочные таблицы финансирования', function (): void {
+    $defaultRules = EisDefaultParsingRules::detail();
+    $customRules = new DetailRuleSetDto(
+        format: $defaultRules->format,
+        routes: $defaultRules->routes,
+        envelope: $defaultRules->envelope,
+        dom: $defaultRules->dom,
+        commonInfo: new CommonInfoRule(
+            fieldAliases: [
+                ...$defaultRules->commonInfo->fieldAliases,
+                'financing_total' => ['Несуществующий основной заголовок', 'Альтернативное финансирование'],
+            ],
+            dateFields: $defaultRules->commonInfo->dateFields,
+            moneyFields: $defaultRules->commonInfo->moneyFields,
+            dateParsing: $defaultRules->commonInfo->dateParsing,
+        ),
+        parties: $defaultRules->parties,
+        documents: $defaultRules->documents,
+        eventJournal: $defaultRules->eventJournal,
+        supplierResults: $defaultRules->supplierResults,
+    );
+
+    $html = <<<'HTML'
+        <section class="blockInfo__section"><span class="section__title">Альтернативное финансирование</span>
+          <table class="tableBlock">
+            <tr class="tableBlock__row"><th>2026 год</th><th>2027 год</th></tr>
+            <tr><td>100,00</td><td>200,00</td></tr>
+            <tr><td>50,00</td><td>75,00</td></tr>
+          </table>
+        </section>
+        <div id="positionKTRU">
+          <table class="tableBlock"><thead><tr><th>№</th><th>Код</th><th>Название</th><th>Количество</th><th>Сумма</th></tr></thead>
+            <tbody><tr><td>1</td><td>41.20</td><td>Работы</td><td>1</td><td>425,00</td></tr></tbody>
+            <tfoot><tr><td><span class="tableBlock__resultTitle">Итого (1 запись):</span></td></tr></tfoot></table>
+        </div>
+        HTML;
+
+    $snapshot = (new CommonInfoParser(rules: $customRules))->parse(html: $html, strict: true);
+
+    expect($snapshot->status)->toBe(DetailSnapshotStatus::Complete)
+        ->and($snapshot->commonInfo->financingRows)->toHaveCount(4)
+        ->and($snapshot->commonInfo->financingRows[0]->fiscalYear)->toBe(2026)
+        ->and($snapshot->commonInfo->financingRows[0]->amount)->toBe('100.00')
+        ->and($snapshot->commonInfo->financingRows[2]->fiscalYear)->toBe(2026)
+        ->and($snapshot->commonInfo->financingRows[2]->amount)->toBe('50.00')
+        ->and($snapshot->commonInfo->financingRows[3]->fiscalYear)->toBe(2027)
+        ->and($snapshot->commonInfo->financingRows[3]->amount)->toBe('75.00');
 });

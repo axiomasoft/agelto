@@ -56,26 +56,29 @@ final readonly class CommonInfoParser
             $termEtpUrl = $aliases['etp_url'][0] ?? self::TERM_ETP_URL;
             $termContactName = $aliases['contact_name'][0] ?? self::TERM_CONTACT_NAME;
             $termContactEmail = $aliases['contact_email'][0] ?? self::TERM_CONTACT_EMAIL;
-            $termFinancingTotal = $aliases['financing_total'][0] ?? self::TERM_FINANCING_TOTAL;
+            $financingTerms = array_values(array_unique(array_filter(
+                [...($aliases['financing_total'] ?? []), self::TERM_FINANCING_TOTAL],
+                static fn (string $term): bool => $term !== '',
+            )));
 
             $crawler = $html instanceof Crawler ? $html : new Crawler($html);
 
             $ikz = CardDomHelper::parseIkz($crawler, $termIkz, self::IKZ_LENGTH);
             $etp = CardDomHelper::parseEtp($crawler, $termEtpName, $termEtpUrl);
             $contactPerson = CardDomHelper::parseContactPerson($crawler, $termContactName, $termContactEmail);
-            $financingRows = $this->parseFinancingRows(crawler: $crawler, strict: $strict);
+            $financingRows = $this->parseFinancingRows(crawler: $crawler, strict: $strict, financingTerms: $financingTerms);
             $items = $this->parseItems(crawler: $crawler, strict: $strict);
 
             $this->warnIfBlockInfoSuppressed($crawler, $ikz, $etp, $contactPerson, $financingRows, $items);
 
             $isComplete = CardDomHelper::hasCompleteCommonInfoContainer(
                 crawler: $crawler,
-                financingTerm: $termFinancingTotal,
+                financingTerm: $financingTerms,
                 parsedFinancingRows: count($financingRows),
                 parsedItems: count($items),
             );
             if (! $isComplete) {
-                $this->drift?->record(new DriftSignal('common_info_incomplete', StageCode::Detail, $termFinancingTotal));
+                $this->drift?->record(new DriftSignal('common_info_incomplete', StageCode::Detail, $financingTerms[0] ?? self::TERM_FINANCING_TOTAL));
             }
             $initialPrice = $this->parseInitialPrice($crawler);
             if ($initialPrice === null && $this->dom !== null && $rules->envelope?->priceSelectors !== null) {
@@ -143,12 +146,13 @@ final readonly class CommonInfoParser
     }
 
     /**
+     * @param  list<string>  $financingTerms
      * @return list<FinancingRowData>
      */
-    private function parseFinancingRows(Crawler $crawler, bool $strict): array
+    private function parseFinancingRows(Crawler $crawler, bool $strict, array $financingTerms = [self::TERM_FINANCING_TOTAL]): array
     {
         try {
-            $section = CardDomHelper::titleSection($crawler, self::TERM_FINANCING_TOTAL);
+            $section = CardDomHelper::findSection($crawler, $financingTerms);
 
             if ($section === null) {
                 return [];
@@ -160,31 +164,31 @@ final readonly class CommonInfoParser
                 return [];
             }
 
-            $headers = $table->filter('tr.tableBlock__row th')->each(static fn (Crawler $th): string => trim($th->text()));
-            $dataRow = $table->filter('tr')->reduce(static fn (Crawler $tr): bool => $tr->filter('th')->count() === 0);
+            $headerNodes = $table->filter('tr.tableBlock__row th');
+            if ($headerNodes->count() === 0) {
+                $headerNodes = $table->filter('tr th');
+            }
+            $headers = $headerNodes->each(static fn (Crawler $th): string => trim($th->text()));
+            $dataRows = $table->filter('tr')->reduce(static fn (Crawler $tr): bool => $tr->filter('th')->count() === 0 && $tr->filter('td')->count() > 0);
 
-            if ($dataRow->count() === 0) {
+            if ($dataRows->count() === 0) {
                 return [];
             }
 
-            $values = $dataRow->first()->filter('td')->each(static fn (Crawler $td): string => trim($td->text()));
-
             $rows = [];
-
-            foreach ($headers as $index => $header) {
-                $year = CardDomHelper::parseFiscalYear($header);
-
-                if ($year === null) {
-                    continue;
+            foreach ($dataRows as $rowNode) {
+                $values = (new Crawler($rowNode))->filter('td')->each(static fn (Crawler $td): string => trim($td->text()));
+                foreach ($headers as $index => $header) {
+                    $year = CardDomHelper::parseFiscalYear($header);
+                    if ($year === null) {
+                        continue;
+                    }
+                    $amount = CardDomHelper::normalizeAmount($values[$index] ?? '');
+                    if ($amount === null) {
+                        continue;
+                    }
+                    $rows[] = new FinancingRowData(fiscalYear: $year, amount: $amount);
                 }
-
-                $amount = CardDomHelper::normalizeAmount($values[$index] ?? '');
-
-                if ($amount === null) {
-                    continue;
-                }
-
-                $rows[] = new FinancingRowData(fiscalYear: $year, amount: $amount);
             }
 
             return $rows;

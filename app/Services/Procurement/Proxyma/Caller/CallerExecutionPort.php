@@ -31,12 +31,16 @@ use Proxyma\Application\Admission\DemandQueue;
 use Proxyma\Application\Admission\OperationCommands;
 use Proxyma\Application\Admission\ReservationService;
 use Proxyma\Application\Execution\OutboundExecutor;
+use Proxyma\Application\Extensions\ExtensionRuntime;
 use Proxyma\Application\Health\ProbeCoordinator;
 use Proxyma\Application\Policy\PolicyResolver;
 use Proxyma\Application\Routing\RouteSelector;
+use Proxyma\Application\Routing\StrategyRegistry;
+use Proxyma\Configuration\ProxymaOptions;
+use Proxyma\Contracts\Admission\WorkBudget;
+use Proxyma\Contracts\Catalog\CandidateSnapshots;
 use Proxyma\Contracts\Execution\FiniteExecutionPort;
 use Proxyma\Contracts\Execution\PhysicalTransport;
-use Proxyma\Contracts\Admission\WorkBudget;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Domain\Execution as X;
@@ -202,8 +206,20 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
                     return true;
                 }
             }]);
-        $result = app()->makeWith(OutboundExecutor::class, ['policies' => new CallerPolicyResolver(app(PolicyResolver::class), $settings->panel),
-            'transport' => $transport])->executeAttempt($request, $packageContext, $routes, $attempt, $redirects);
+        $executorParams = [
+            'policies' => new CallerPolicyResolver(app(PolicyResolver::class), $settings->panel),
+            'transport' => $transport,
+        ];
+        if ($this->original->excludedEgressIds !== []) {
+            $executorParams['selector'] = new RouteSelector(
+                new EgressExcludingSnapshots(app(CandidateSnapshots::class), $this->original->excludedEgressIds),
+                app(StrategyRegistry::class),
+                app(ExtensionRuntime::class),
+                app(ProxymaOptions::class)->extensions->routeFilters,
+            );
+        }
+        $result = app()->makeWith(OutboundExecutor::class, $executorParams)
+            ->executeAttempt($request, $packageContext, $routes, $attempt, $redirects);
         if ($result instanceof X\ExecutionDeferred) {
             $this->cancelDeferredDemand($tenant, $operation, new X\Uuid($plan->physicalRequestId->value));
         }

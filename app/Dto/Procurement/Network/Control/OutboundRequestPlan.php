@@ -22,6 +22,9 @@ final readonly class OutboundRequestPlan
 {
     private const array METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
+    /**
+     * @param  list<string>  $excludedEgressIds
+     */
     public function __construct(
         public ProcessUuid $physicalRequestId,
         public ProcessUuid $targetId,
@@ -33,6 +36,7 @@ final readonly class OutboundRequestPlan
         public ?ContentHash $bodyHash = null,
         public ?int $sendLimit = null,
         public ?AdapterValidationClaim $adapterClaim = null,
+        public array $excludedEgressIds = [],
     ) {
         if (! in_array($method, self::METHODS, true)) {
             throw new \InvalidArgumentException('Unsupported outbound method.');

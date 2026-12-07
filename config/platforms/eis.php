@@ -6,8 +6,10 @@ use App\Services\Procurement\Document\CatalogDocumentAccess;
 // Config-only Definition policy, used by validation and explicit catalog sync.
 return [
     'readiness' => [
-        'certificates' => ['zakupki.gov.ru' => array_values(json_decode(
-            file_get_contents(__DIR__.'/eis-ca.json'), true, flags: JSON_THROW_ON_ERROR))],
+        'certificates' => ['zakupki.gov.ru' => array_values(array_map(
+            static fn (string|array $entry): string => is_array($entry) ? (string) $entry['sha256'] : $entry,
+            json_decode((string) file_get_contents(__DIR__.'/eis-ca.json'), true, flags: JSON_THROW_ON_ERROR),
+        ))],
         'direct_profile' => env('EIS_DIRECT_HEALTH_PROFILE', 'eis.direct-health'),
         'endpoint' => 'diagnostic',
         'selector' => 'form[action*="extendedsearch"], input[name="searchString"]',
@@ -111,7 +113,7 @@ return [
                 'code' => 'eis.document',
                 'connect_seconds' => 10,
                 'low_speed_seconds' => 30,
-                'total_seconds' => 240,
+                'total_seconds' => 300,
                 'max_entity_bytes' => 268435456,
                 'max_text_bytes' => null,
                 'redirects' => 3,

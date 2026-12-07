@@ -39,12 +39,18 @@ final class CallerSendFacts
             $settings = CallerPolicyContext::resolve($plan, $context);
             $policy = app(PolicyResolver::class)->resolveEffective($settings->subjects, new Uuid($target), $settings->slot, panelKey: $settings->panel, bypassCache: true);
             $profile = $policy->routeProfileId ?? app(BindingAdapter::class)->activeProfile($routes->profileId)->id;
-            $bindings = [];
+            $all = [];
+            $filtered = [];
             foreach (app(CatalogQueries::class)->routesForProfile(TenantKey::system(), $profile) as $route) {
                 if ($route->enabled && ! $route->isRetired()) {
-                    $bindings[] = new HttpRouteBinding(new ProcessUuid($route->id->value), credentialVersion: $route->credentialVersion);
+                    $binding = new HttpRouteBinding(new ProcessUuid($route->id->value), credentialVersion: $route->credentialVersion);
+                    $all[] = $binding;
+                    if (! EgressExcludingSnapshots::matchesRoute($route, $plan->excludedEgressIds)) {
+                        $filtered[] = $binding;
+                    }
                 }
             }
+            $bindings = $filtered !== [] ? $filtered : $all;
 
             return ['routes' => new ProfileBindings($bindings, $routes->profileId, $routes->random), 'profile' => $profile->value];
         });

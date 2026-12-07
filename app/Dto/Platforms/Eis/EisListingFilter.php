@@ -54,6 +54,9 @@ final readonly class EisListingFilter implements ListingFilter
         if ($this->sortBy !== 'UPDATE_DATE') {
             $query['sortBy'] = $this->sortBy;
         }
+        if (! $this->sortAscending) {
+            $query['sortDirection'] = 'false';
+        }
         ksort($query, SORT_STRING);
 
         return $query;

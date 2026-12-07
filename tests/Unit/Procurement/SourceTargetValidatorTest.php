@@ -14,6 +14,18 @@ test('trusted EIS document target принимается', function (): void {
     expect(true)->toBeTrue();
 });
 
+test('новые файловые поддомены ЕИС принимаются конфигурацией documents.allowed_hosts по умолчанию', function (string $host): void {
+    app(SourceTargetValidator::class)->assertDocumentUrl(
+        url: "https://{$host}/44fz/filestore/public/1.0/download/priz/file.html?uid=ok",
+    );
+
+    expect(true)->toBeTrue();
+})->with([
+    'filestore.zakupki.gov.ru',
+    'epz.zakupki.gov.ru',
+    'storage.zakupki.gov.ru',
+]);
+
 test('unsafe document target отклоняется до транспорта', function (string $url): void {
     config(['documents.allowed_hosts' => ['zakupki.gov.ru']]);
 

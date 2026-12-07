@@ -28,7 +28,10 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
     public function resolve(DownloadInput $input, ExecutionContext $execution, bool $refresh = false): DocumentFetchPlan|FetchBlocked
     {
         $row = LedgerRow::one("SELECT d.title,d.platform_id,d.access_descriptor::text AS descriptor,d.access_schema_version,
-            encode(i.access_policy_hash,'hex') AS access_hash FROM prc_documents d JOIN prc_operation_intents i ON i.id=?
+            p.detail_url AS procurement_detail_url,
+            encode(i.access_policy_hash,'hex') AS access_hash FROM prc_documents d
+            LEFT JOIN prc_procurements p ON p.id=d.procurement_id
+            JOIN prc_operation_intents i ON i.id=?
             WHERE d.id=? AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text AND i.stage='download'",
             [$input->acquisitionIntentId->value, $input->documentId]);
         if ($row === null || $row->int('access_schema_version') !== 1 || $row->string('access_hash') !== $input->accessPolicyHash->hex) {
@@ -67,7 +70,26 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
         }
         $profile = RequestProfile::fromArray($profiles[0]);
 
-        return new DocumentFetchPlan(new OutboundRequestPlan(new ProcessUuid((string) Str::uuid()), new ProcessUuid($target->string('id')),
-            'GET', $url, $profile, TrafficClass::Download, IdempotencyClass::ReadOnly), $row->string('title'));
+        $refererUrl = $row->nullableString('procurement_detail_url');
+        if ($refererUrl !== null) {
+            $refererUrl = trim($refererUrl);
+            if ($refererUrl === '' || preg_match('/[\r\n\x00]/', $refererUrl) === 1 || ! filter_var($refererUrl, FILTER_VALIDATE_URL)) {
+                $refererUrl = null;
+            }
+        }
+
+        return new DocumentFetchPlan(
+            new OutboundRequestPlan(
+                new ProcessUuid((string) Str::uuid()),
+                new ProcessUuid($target->string('id')),
+                'GET',
+                $url,
+                $profile,
+                TrafficClass::Download,
+                IdempotencyClass::ReadOnly,
+            ),
+            $row->string('title'),
+            refererUrl: $refererUrl,
+        );
     }
 }

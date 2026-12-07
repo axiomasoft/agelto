@@ -54,28 +54,49 @@ def _candidate_urls(entry_key: str, entry_value: str | dict) -> tuple[list[str],
     return deduped, fingerprint
 
 
-def _load_certificate_bytes(urls: list[str], source: Path | None, cached: dict[str, bytes], fingerprint: str) -> bytes:
+def _validate_certificate_candidate(data: bytes, fingerprint: str, source_label: str) -> bytes:
+    if len(data) > 65536:
+        raise ValueError(f"Oversized certificate from {source_label}")
+    der = data
+    if der.lstrip().startswith(b"-----BEGIN"):
+        der = ssl.PEM_cert_to_DER_cert(der.decode("ascii").strip())
+    if hashlib.sha256(der).hexdigest() != fingerprint:
+        raise ValueError(f"Unexpected certificate SHA-256 from {source_label} (expected {fingerprint})")
+    pem = ssl.DER_cert_to_PEM_cert(der).encode("ascii")
+    _assert_rsa_or_ec_without_gost(pem, source_label)
+    return pem
+
+
+def _load_validated_certificate_pem(urls: list[str], source: Path | None, cached: dict[str, bytes], fingerprint: str) -> bytes:
     if source is not None:
+        last_error: Exception | None = None
         for candidate in urls:
             local_file = source / Path(urlparse(candidate).path).name
-            if local_file.is_file():
-                return local_file.read_bytes()
+            if not local_file.is_file():
+                continue
+            try:
+                return _validate_certificate_candidate(local_file.read_bytes(), fingerprint, str(local_file))
+            except Exception as exc:
+                last_error = exc
+        if last_error is not None:
+            raise RuntimeError(f"Invalid certificate {fingerprint} in {source}: {last_error}") from last_error
         raise FileNotFoundError(f"Certificate {fingerprint} not found in {source} (tried {[Path(urlparse(u).path).name for u in urls]})")
 
     if fingerprint in cached:
-        return cached[fingerprint]
+        try:
+            return _validate_certificate_candidate(cached[fingerprint], fingerprint, f"cache:{fingerprint}")
+        except Exception:
+            pass
 
     last_error: Exception | None = None
     for candidate in urls:
         try:
             with urlopen(candidate, timeout=15) as response:
                 data = response.read(65537)
-            if len(data) > 65536:
-                raise ValueError(f"Oversized certificate from {candidate}")
-            return data
+            return _validate_certificate_candidate(data, fingerprint, candidate)
         except Exception as exc:
             last_error = exc
-    raise RuntimeError(f"Failed to download certificate {fingerprint} from all sources ({urls}): {last_error}") from last_error
+    raise RuntimeError(f"Failed to download valid certificate {fingerprint} from all sources ({urls}): {last_error}") from last_error
 
 
 def _assert_rsa_or_ec_without_gost(pem: bytes, source_label: str) -> None:
@@ -105,16 +126,7 @@ def prepare(source, destination):
     bundle = []
     for entry_key, entry_value in manifest.items():
         urls, fingerprint = _candidate_urls(entry_key, entry_value)
-        data = _load_certificate_bytes(urls, source, cached, fingerprint)
-        if len(data) > 65536:
-            raise ValueError(f"Oversized certificate from {urls[0]}")
-        if data.lstrip().startswith(b"-----BEGIN"):
-            data = ssl.PEM_cert_to_DER_cert(data.decode("ascii").strip())
-        if hashlib.sha256(data).hexdigest() != fingerprint:
-            raise ValueError(f"Unexpected certificate SHA-256 from {urls[0]} (expected {fingerprint})")
-        pem = ssl.DER_cert_to_PEM_cert(data).encode("ascii")
-        _assert_rsa_or_ec_without_gost(pem, urls[0])
-        bundle.append(pem)
+        bundle.append(_load_validated_certificate_pem(urls, source, cached, fingerprint))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as output:
         temporary = Path(output.name)

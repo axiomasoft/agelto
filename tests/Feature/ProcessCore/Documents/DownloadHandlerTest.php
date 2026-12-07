@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Acquisition\Fetch\FetchBlocked;
+use App\Dto\Procurement\Document\Download\DocumentFetchPlan;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\DownloadProgress;
@@ -11,32 +13,49 @@ use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
+use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\BinaryBodyArtifact;
+use App\Dto\Procurement\Network\Http\DecodedTextBody;
+use App\Dto\Procurement\Network\Http\FinalHttpResponseEvidence;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\ResponseEnvelope;
+use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
+use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierType;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierValue;
 use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Network\IdempotencyClass;
+use App\Enums\Procurement\Network\NetworkBlockedReason;
+use App\Enums\Procurement\Network\NetworkDeferralReason;
+use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Jobs\Procurement\Process\ExecuteWorkJob;
+use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Document\CatalogDocumentAccess;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\DownloadPolicy;
 use App\Services\Procurement\Document\DownloadStageCodec;
 use App\Services\Procurement\Document\RuntimeDownloadHandler;
+use App\Services\Procurement\Network\SourceCatalogSync;
+use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\StageRegistry;
@@ -51,6 +70,7 @@ use Proxyma\Contracts\Catalog\CatalogCommands;
 use Proxyma\Domain\Catalog as C;
 use Proxyma\Domain\Execution\Uuid as PxmUuid;
 use Proxyma\Domain\Policy\BindSubjectPolicyCommand;
+use Proxyma\Domain\Policy\BudgetConstraint;
 use Proxyma\Domain\Policy\SubjectRef;
 use Proxyma\Domain\Policy\TenantKey;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
@@ -59,6 +79,7 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\CallerFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
+use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
@@ -372,4 +393,434 @@ test('ProfileResolver::profileByKey и RuntimeDownloadHandler использую
 
     expect(DB::table('prc_process_work')->where('id', $work->id)->value('state'))->toBe('succeeded')
         ->and(DB::table('pxm_operations')->orderByDesc('created_at')->value('profile_id'))->toBe($profileId->value);
+});
+
+test('TransportDeferred с сохранёнными частичными байтами докачивается через Range и If-Range и собирает верный SHA-256', function (): void {
+    $fullPayload = "%PDF-1.4\n".str_repeat('R', 96)."\n%%EOF\n";
+    $firstHalf = substr($fullPayload, 0, 48);
+    $secondHalf = substr($fullPayload, 48);
+    $total = strlen($fullPayload);
+
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+
+    $calls = [];
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->twice()->andReturnUsing(
+        function (OutboundRequestPlan $plan, $ctx, HttpRequestPayload $payload) use (&$calls, $firstHalf, $secondHalf, $total) {
+            $calls[] = $payload->headers;
+            if (count($calls) === 1) {
+                return new TransportDeferred(
+                    NetworkDeferralReason::AttemptsExhausted,
+                    new RetryAt(now()->addSeconds(5)->toDateTimeImmutable()),
+                    null,
+                    LedgerFixtures::uuid(),
+                    new ResponseEnvelope(
+                        200,
+                        ['Content-Length' => [(string) $total], 'ETag' => ['"eis-trunc-1"'], 'Content-Type' => ['application/pdf']],
+                        makeBinaryArtifact($firstHalf),
+                        strlen($firstHalf),
+                        strlen($firstHalf),
+                    ),
+                );
+            }
+
+            return new TransportSucceeded(new ResponseEnvelope(
+                206,
+                [
+                    'Content-Range' => ['bytes 48-'.($total - 1).'/'.$total],
+                    'Content-Length' => [(string) strlen($secondHalf)],
+                    'ETag' => ['"eis-trunc-1"'],
+                    'Content-Type' => ['application/pdf'],
+                ],
+                makeBinaryArtifact($secondHalf),
+                strlen($secondHalf),
+                strlen($secondHalf),
+            ));
+        },
+    );
+
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $outcome = $handler->execute($input, $context);
+
+    expect($calls)->toHaveCount(2)
+        ->and($calls[1])->toHaveKey('range', 'bytes=48-')
+        ->and($calls[1])->toHaveKey('if-range', '"eis-trunc-1"')
+        ->and($outcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcome->result->artifact->sizeBytes)->toBe($total)
+        ->and($outcome->result->artifact->hash->hex)->toBe(hash('sha256', $fullPayload));
+});
+
+test('Varnish 0-byte 200 OK исключает отказавший RU egress на повторе и ротирует к другому маршруту', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+
+    $seenExclusions = [];
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->twice()->andReturnUsing(
+        function (OutboundRequestPlan $plan) use (&$seenExclusions) {
+            $seenExclusions[] = $plan->excludedEgressIds;
+            if (count($seenExclusions) === 1) {
+                return new TransportSucceeded(
+                    new ResponseEnvelope(200, ['Content-Type' => ['application/pdf']], makeBinaryArtifact(''), 0, 0),
+                    LedgerFixtures::uuid(),
+                    'ru-egress-1',
+                );
+            }
+
+            $pdf = "%PDF-1.4\nrotated-ok\n%%EOF\n";
+
+            return new TransportSucceeded(
+                new ResponseEnvelope(200, ['Content-Type' => ['application/pdf']], makeBinaryArtifact($pdf), strlen($pdf), strlen($pdf)),
+                LedgerFixtures::uuid(),
+                'ru-egress-2',
+            );
+        },
+    );
+
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+
+    $outcome1 = $handler->execute($input, $context);
+    expect($outcome1)->toBeInstanceOf(StageDeferred::class);
+    app(WorkFinalizer::class)->finish($context->lease(), $outcome1);
+    expect($context->lease()->checkpoint?->stageProgress?->excludedEgressIds)->toBe(['ru-egress-1']);
+
+    $lease2 = FinalizeFixtures::rerun($work);
+    $ctx2 = new ExecutionContext($lease2, app(WorkStoreRepository::class), app(ProcessClock::class),
+        Duration::seconds(300), Duration::seconds(480), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
+    $outcome2 = $handler->execute($input, $ctx2);
+
+    expect($outcome2)->toBeInstanceOf(StageSucceeded::class)
+        ->and($seenExclusions)->toBe([[], ['ru-egress-1']]);
+});
+
+test('обычные 403 и 429 (включая RateLimit TransportDeferred) инкрементируют httpWafFailures до эскалации', function (string $scenario): void {
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+
+    $nonRefreshAccess = new class($f) implements DocumentAccessResolver
+    {
+        public function __construct(private DownloadFixtures $fixture) {}
+
+        public function resolve(DownloadInput $input, ExecutionContext $execution, bool $refresh = false): DocumentFetchPlan|FetchBlocked
+        {
+            if ($refresh) {
+                return new FetchBlocked(NetworkBlockedReason::PolicyReview);
+            }
+
+            return $this->fixture->plan($this->fixture->path);
+        }
+    };
+
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->times(3)->andReturnUsing(function () use ($scenario) {
+        return match ($scenario) {
+            'http_403' => new TransportSucceeded(new ResponseEnvelope(403, ['Content-Type' => ['text/plain']], makeBinaryArtifact('forbidden'), 9, 9)),
+            'http_429' => new TransportSucceeded(new ResponseEnvelope(429, ['Content-Type' => ['text/plain']], makeBinaryArtifact('rate limit'), 10, 10)),
+            'rate_limit_deferred' => new TransportDeferred(
+                NetworkDeferralReason::RateLimit,
+                new RetryAt(now()->addSeconds(5)->toDateTimeImmutable()),
+                new FinalHttpResponseEvidence(LedgerFixtures::uuid(), 429, new DecodedTextBody('too many requests', 'UTF-8')),
+                LedgerFixtures::uuid(),
+            ),
+        };
+    });
+
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $nonRefreshAccess,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+
+    $o1 = $handler->execute($input, $context);
+    expect($o1)->toBeInstanceOf(StageDeferred::class)->and($o1->reason)->toBe(DeferralReason::TargetCooldown);
+    app(WorkFinalizer::class)->finish($context->lease(), $o1);
+    expect($context->lease()->checkpoint?->stageProgress?->httpWafFailures)->toBe(1);
+
+    $lease2 = FinalizeFixtures::rerun($work);
+    $ctx2 = new ExecutionContext($lease2, app(WorkStoreRepository::class), app(ProcessClock::class),
+        Duration::seconds(300), Duration::seconds(480), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
+    $o2 = $handler->execute($input, $ctx2);
+    expect($o2)->toBeInstanceOf(StageDeferred::class)->and($o2->reason)->toBe(DeferralReason::TargetCooldown);
+    app(WorkFinalizer::class)->finish($ctx2->lease(), $o2);
+    expect($ctx2->lease()->checkpoint?->stageProgress?->httpWafFailures)->toBe(2);
+
+    $lease3 = FinalizeFixtures::rerun($work);
+    $ctx3 = new ExecutionContext($lease3, app(WorkStoreRepository::class), app(ProcessClock::class),
+        Duration::seconds(300), Duration::seconds(480), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
+    $o3 = $handler->execute($input, $ctx3);
+    expect($o3)->toBeInstanceOf(StageDeferred::class)->and($o3->reason)->toBe(DeferralReason::WaitingRemoteJob);
+    expect(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->value('status'))->toBe('pending');
+})->with(['403' => 'http_403', '429' => 'http_429', 'rate_limit_deferred' => 'rate_limit_deferred']);
+
+test('крупный 403 (> 65 KiB) с Anubis HTML в префиксе немедленно эскалируется без refresh', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+
+    $largeAnubis = '<html><body><script id="anubis_challenge" src="/.within.website/x/cmd/anubis/static/main.js"></script>'
+        .str_repeat('X', 70_000).'</body></html>';
+
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->once()->andReturn(new TransportSucceeded(new ResponseEnvelope(
+        403,
+        ['Content-Type' => ['text/html; charset=utf-8']],
+        makeBinaryArtifact($largeAnubis),
+        strlen($largeAnubis),
+        strlen($largeAnubis),
+    )));
+
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $outcome = $handler->execute($input, $context);
+
+    expect($outcome)->toBeInstanceOf(StageDeferred::class)
+        ->and($outcome->reason)->toBe(DeferralReason::WaitingRemoteJob)
+        ->and($f->access->refreshes)->toBe(0);
+});
+
+test('повтор при активной desktopTaskId в checkpoint ожидает desktop-задачу без повторного HTTP', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+
+    $anubisHtml = '<html><body><script id="anubis_challenge" src="/.within.website/x/cmd/anubis/static/main.js"></script></body></html>';
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->once()->andReturn(new TransportSucceeded(new ResponseEnvelope(
+        200,
+        ['Content-Type' => ['text/html; charset=utf-8']],
+        makeBinaryArtifact($anubisHtml),
+        strlen($anubisHtml),
+        strlen($anubisHtml),
+    )));
+
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $first = $handler->execute($input, $context);
+    expect($first)->toBeInstanceOf(StageDeferred::class)->and($first->reason)->toBe(DeferralReason::WaitingRemoteJob);
+    app(WorkFinalizer::class)->finish($context->lease(), $first);
+
+    $lease2 = FinalizeFixtures::rerun($work);
+    $ctx2 = new ExecutionContext($lease2, app(WorkStoreRepository::class), app(ProcessClock::class),
+        Duration::seconds(300), Duration::seconds(480), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
+
+    $noHttpOutbound = Mockery::mock(PlatformOutbound::class);
+    $noHttpOutbound->shouldNotReceive('execute');
+    $retryHandler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $noHttpOutbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $second = $retryHandler->execute($input, $ctx2);
+
+    expect($second)->toBeInstanceOf(StageDeferred::class)
+        ->and($second->reason)->toBe(DeferralReason::WaitingRemoteJob);
+});
+
+test('GSFX ZIP с Properties.txt и Data.xml после 8 KiB и ошибочным именем .pdf определяется как gsfx', function (): void {
+    $zipPath = tempnam(sys_get_temp_dir(), 'gsfx-over-8k-');
+    assert(is_string($zipPath));
+    $zip = new ZipArchive;
+    $zip->open($zipPath, ZipArchive::OVERWRITE);
+    $zip->addFromString('00-padding.bin', random_bytes(12_288));
+    $zip->addFromString('Properties.txt', "Version=1\n");
+    $zip->addFromString('Data.xml', '<Estimate/>');
+    $zip->close();
+    $bytes = file_get_contents($zipPath);
+    @unlink($zipPath);
+    assert(is_string($bytes));
+
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->once()->andReturn(new TransportSucceeded(new ResponseEnvelope(
+        200,
+        ['Content-Type' => ['application/pdf'], 'Content-Disposition' => ['attachment; filename="estimate.pdf"']],
+        makeBinaryArtifact($bytes),
+        strlen($bytes),
+        strlen($bytes),
+    )));
+
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $outcome = $handler->execute($input, $context);
+
+    expect($outcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcome->result->metadata->detectedExtension)->toBe('gsfx');
+});
+
+test('DownloadStageCodec декодирует исторические v1 результаты без detected_extension как null', function (): void {
+    $codec = new DownloadStageCodec;
+    $legacyPayload = json_encode([
+        'document' => 10,
+        'generation' => 2,
+        'version' => 1,
+        'reservation' => LedgerFixtures::uuid()->value,
+        'domain' => LedgerFixtures::uuid()->value,
+        'token' => LedgerFixtures::uuid()->value,
+        'owner_generation' => 1,
+        'ceiling' => 1024,
+        'phase' => StoragePhase::Download->value,
+        'disk' => 'local',
+        'work' => null,
+        'attempt' => null,
+        'operation' => null,
+        'hash' => ContentHash::of('abc')->hex,
+        'bytes' => 3,
+        'filename' => 'legacy.pdf',
+        'mime' => 'application/pdf',
+        'etag' => '"v1"',
+        'last_modified' => null,
+    ], JSON_THROW_ON_ERROR);
+
+    $decoded = $codec->decodeResult(new VersionedPayload($legacyPayload, 1));
+    expect($decoded)->toBeInstanceOf(DownloadResult::class)
+        ->and($decoded->metadata->detectedExtension)->toBeNull()
+        ->and($decoded->metadata->filename)->toBe('legacy.pdf');
+});
+
+test('DocumentFetchPlan допускает таймаут 300s и отклоняет 301s, а CatalogDocumentAccess передаёт refererUrl закупки', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    $profile300 = TransportFixtures::profile(['response_kind' => 'binary', 'max_text_bytes' => null, 'charset_default' => null, 'total_seconds' => 300]);
+    $profile301 = TransportFixtures::profile(['response_kind' => 'binary', 'max_text_bytes' => null, 'charset_default' => null, 'total_seconds' => 301]);
+    $outbound300 = new OutboundRequestPlan(LedgerFixtures::uuid(), $f->network->target, 'GET', $this->wire->url('/doc'), $profile300, TrafficClass::Download, IdempotencyClass::ReadOnly);
+    $outbound301 = new OutboundRequestPlan(LedgerFixtures::uuid(), $f->network->target, 'GET', $this->wire->url('/doc'), $profile301, TrafficClass::Download, IdempotencyClass::ReadOnly);
+
+    expect(new DocumentFetchPlan($outbound300, 'big.pdf'))->toBeInstanceOf(DocumentFetchPlan::class)
+        ->and(fn () => new DocumentFetchPlan($outbound301, 'big.pdf'))->toThrow(InvalidArgumentException::class);
+
+    $procurement = Procurement::query()->findOrFail($f->document->procurement_id);
+    $referer = 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber=01234567890';
+    $procurement->update(['detail_url' => $referer]);
+
+    app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions($f->network->code, [
+        new SourceTargetDefinition('card', 'download', CanonicalOrigin::fromUrl($this->wire->url('/document')->reveal()), [$profile300]),
+    ]));
+    $docUrl = $this->wire->url('/document')->reveal();
+    $doc = Document::query()->findOrFail($f->document->id);
+    $doc->update(['access_descriptor' => json_encode(['url' => $docUrl, 'expires_at' => null], JSON_THROW_ON_ERROR)]);
+
+    [$input, $work, $context] = $f->running();
+    $plan = app(CatalogDocumentAccess::class)->resolve($input, $context);
+    expect($plan)->toBeInstanceOf(DocumentFetchPlan::class)
+        ->and($plan->refererUrl)->toBe($referer);
+});
+
+test('CallerOutbound и EgressExcludingSnapshots реально ротируют к другому RU egress при повторе 0-byte 200 OK', function (): void {
+    $registry = CallerFixtures::platform($this->wire);
+    CallerFixtures::healthReady();
+    $this->wire->respond('/document', '');
+    $this->wire->respond('/document', "%PDF-1.4\nrotated-real\n%%EOF", headers: ['Content-Type' => 'application/pdf']);
+
+    $tenant = TenantKey::system();
+    $actor = fn () => new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'two ru egresses', 0, PxmUuid::random()->value);
+    $route1Id = new PxmUuid(LedgerFixtures::uuid()->value);
+    $route2Id = new PxmUuid(LedgerFixtures::uuid()->value);
+    $catalog = app(CatalogCommands::class);
+    $catalog->upsertRoute(new C\UpsertRouteCommand($route1Id, $tenant, 'ru-route-1', C\RouteKind::Direct, null, true,
+        C\EgressIdentity::explicit('ru-ip-1'), null, false, $actor()));
+    $catalog->upsertRoute(new C\UpsertRouteCommand($route2Id, $tenant, 'ru-route-2', C\RouteKind::Direct, null, true,
+        C\EgressIdentity::explicit('ru-ip-2'), null, false, $actor()));
+
+    $profileId = new PxmUuid(LedgerFixtures::uuid()->value);
+    $catalog->upsertProfile(new C\UpsertRouteProfileCommand($profileId, $tenant, 'eis-download', [$route1Id, $route2Id], 'uniform_random', $actor()));
+
+    $origin = C\CanonicalOrigin::fromUrl($this->wire->url('/')->reveal());
+    $budgets = [];
+    foreach ([[$route1Id, 'ru-ip-1'], [$route2Id, 'ru-ip-2']] as [$rId, $egressKey]) {
+        $budgets[] = new BudgetConstraint($origin->routeScopeKey($rId), 10_000, 3, 2, true);
+        $budgets[] = new BudgetConstraint($origin->egressScopeKey(new C\EgressIdentity($egressKey)), 10_000, 3, 2, true);
+    }
+    $targetId = new PxmUuid(DB::table('prc_proxyma_target_links')->where('tenant_key', TenantKey::SYSTEM)->value('target_id'));
+    $targetRevision = (int) DB::table('pxm_targets')->where('tenant_key', TenantKey::SYSTEM)->where('id', $targetId->value)->value('revision');
+    $catalog->upsertTarget(new C\UpsertTargetCommand(
+        $targetId,
+        $tenant,
+        'source:'.$targetId->value,
+        $origin,
+        'default',
+        new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'two ru egresses target budgets', $targetRevision, PxmUuid::random()->value),
+        $budgets,
+    ));
+
+    $bind = app(BindingCommands::class);
+    foreach ([['platform', (string) $registry->platform_id], ['system', 'network']] as [$subjectType, $subjectId]) {
+        $bind->bindPolicy(new BindSubjectPolicyCommand(
+            new SubjectRef($tenant, $subjectType, $subjectId),
+            null,
+            'fixture-caller',
+            new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'clear fixture pin', 1, PxmUuid::random()->value),
+            panelKey: 'agelto.document',
+            slotKey: 'download',
+        ));
+    }
+    CallerFixtures::healthReady();
+
+    $procurement = Procurement::factory()->create(['platform_id' => $registry->platform_id, 'registry_id' => $registry->id]);
+    $ref = new DocumentReference(
+        new SourceIdentity(
+            new PlatformCode('eis'),
+            new SourceIdentifierType($procurement->source_identity_type),
+            new SourceIdentifierValue($procurement->source_identity_value),
+        ),
+        'fixture',
+        'rotate.pdf',
+        $this->wire->url('/document'),
+        new SourceDocumentKey('fixture:rotate', 1),
+    );
+    DB::transaction(fn () => app(DocumentCatalogRepository::class)->upsertReference($procurement, $ref, ContentHash::of('access')));
+    app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $this->wire->policy()]));
+    app()->forgetInstance(StageRegistry::class);
+    $this->artisan('process:sync-documents')->assertSuccessful();
+    expect(app(DocumentFeeder::class)->reconcile())->toBe(1);
+    $workId = DB::table('prc_process_work')->where('stage', 'download')->value('id');
+    expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
+
+    (new ExecuteWorkJob($workId, 1, LedgerFixtures::uuid()->value))
+        ->handle(app(WorkRunner::class));
+
+    expect(DB::table('prc_process_work')->where('id', $workId)->value('state'))->toBe('deferred');
+    $workRow = DB::table('prc_process_work')->where('id', $workId)->sole(['checkpoint']);
+    $envelope = json_decode($workRow->checkpoint, true, flags: JSON_THROW_ON_ERROR);
+    $cp = (new DownloadStageCodec)->decodeCheckpoint(new VersionedPayload(
+        json_encode($envelope['stage_progress']['payload'], JSON_THROW_ON_ERROR),
+        $envelope['stage_progress']['schema_version'],
+    ));
+    expect($cp)->toBeInstanceOf(DownloadProgress::class)
+        ->and($cp->varnishEmptyRetries)->toBe(1)
+        ->and($cp->excludedEgressIds)->toHaveCount(1);
+    $firstEgress = $cp->excludedEgressIds[0];
+    expect($firstEgress)->toBeIn(['ru-ip-1', 'ru-ip-2']);
+
+    DB::table('prc_process_work')->where('id', $workId)->update([
+        'state' => 'ready',
+        'reason_code' => null,
+        'due_at' => null,
+    ]);
+    expect(app(WorkFeeder::class)->tick('download'))->toBe(1);
+
+    (new ExecuteWorkJob($workId, 2, LedgerFixtures::uuid()->value))
+        ->handle(app(WorkRunner::class));
+
+    expect(DB::table('prc_process_work')->where('id', $workId)->value('state'))->toBe('succeeded');
+    $attempts = DB::table('pxm_attempts')->orderBy('created_at')->pluck('snapshot')->map(fn (string $s): string => json_decode($s, true)['egress_key'])->all();
+    expect($attempts)->toHaveCount(2)
+        ->and($attempts[0])->toBe($firstEgress)
+        ->and($attempts[1])->not->toBe($firstEgress)
+        ->and($attempts[1])->toBeIn(['ru-ip-1', 'ru-ip-2']);
 });

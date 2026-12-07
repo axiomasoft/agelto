@@ -2,11 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Dto\Platforms\Eis\EisListingFilter;
 use App\Dto\Platforms\Eis\EisSearchFilter;
+use App\Dto\Procurement\Platform\Diagnostics\CursorEnvelope;
 use App\Enums\Procurement\Crawler\ListingSortField;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Models\Procurement\Platform\Okpd2Node;
 use App\Models\Procurement\Platform\Platform;
+use App\Services\Platforms\Eis\EisListingPartitioner;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -119,4 +122,18 @@ test('EIS query bounds fresh reads to a source day as well as archive reads', fu
     $b = Q::query($profile, day: '2026-08-08');
     expect($a)->toBe($b)->and($a)->toMatchArray(['publishDateFrom' => '08.08.2026', 'publishDateTo' => '08.08.2026',
         'sortDirection' => 'false', 'registryNumberCsv' => 'on']);
+});
+
+test('EisListingFilter::fingerprint различает ascending и descending и сохраняет обратную совместимость снимков', function (): void {
+    $asc = new EisListingFilter(['123'], sortAscending: true);
+    $desc = new EisListingFilter(['123'], sortAscending: false);
+    $legacyEnvelope = new CursorEnvelope(
+        'eis.filter',
+        2,
+        json_encode(['ids' => ['123'], 'stages' => [], 'search' => null, 'morphology' => false, 'sortBy' => 'UPDATE_DATE'], JSON_THROW_ON_ERROR),
+    );
+    $restoredLegacy = (new EisListingPartitioner)->restoreFilter($legacyEnvelope);
+
+    expect($asc->fingerprint()->hex)->not->toBe($desc->fingerprint()->hex)
+        ->and($restoredLegacy->fingerprint()->hex)->toBe($asc->fingerprint()->hex);
 });

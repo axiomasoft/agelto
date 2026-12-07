@@ -43,7 +43,7 @@ test('valid policy неизменна и Definition использует тот 
             ->and($policy->sourceTimezone->getName())->toBe('Europe/Moscow')
             ->and($provider->definition()->endpoints)->toBe($policy->endpoints)
             ->and($policy->endpoints->get('listing')->profile->totalSeconds)->toBe(90)
-            ->and($policy->endpoints->get('document')->profile->totalSeconds)->toBe(240);
+            ->and($policy->endpoints->get('document')->profile->totalSeconds)->toBe(300);
         $config->set('platforms.eis.block_size', 0);
         expect($policy->blockSize)->toBe($size);
     }
