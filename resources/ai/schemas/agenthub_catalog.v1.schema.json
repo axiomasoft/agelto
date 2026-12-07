@@ -46,12 +46,12 @@
           "display_name": { "type": "string", "minLength": 1, "maxLength": 128 },
           "allowed_efforts": {
             "type": "array",
-            "items": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] },
+            "items": { "type": "string", "enum": ["none", "low", "medium", "high", "xhigh", "max"] },
             "uniqueItems": true
           },
           "default_effort": {
             "type": ["string", "null"],
-            "enum": ["low", "medium", "high", "xhigh", "max", null]
+            "enum": ["none", "low", "medium", "high", "xhigh", "max", null]
           },
           "capabilities": {
             "type": "object",
@@ -73,15 +73,63 @@
               "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
               "input_per_million_usd": { "type": "string" },
               "cached_input_per_million_usd": { "type": "string" },
-              "output_per_million_usd": { "type": "string" }
+              "output_per_million_usd": { "type": "string" },
+              "cache_write_30m_per_million_usd": { "type": ["string", "null"] },
+              "cache_write_12h_per_million_usd": { "type": ["string", "null"] },
+              "long_context_threshold_tokens": { "type": ["integer", "null"], "minimum": 1 },
+              "long_context_input_multiplier": { "type": ["string", "null"] },
+              "long_context_output_multiplier": { "type": ["string", "null"] },
+              "max_cost_usd": { "type": "string" }
             }
           },
           "quota_group": { "type": "string", "minLength": 1 },
           "billing_mode": { "type": "string", "enum": ["subscription_quota", "metered_api"] },
           "billing_tier": { "type": ["string", "null"] },
           "availability": { "type": "string", "enum": ["ready", "cooldown", "auth_expired", "disabled", "busy"] },
-          "cooldown_until": { "type": ["string", "null"], "format": "date-time" }
+          "cooldown_until": { "type": ["string", "null"], "format": "date-time" },
+          "quota_summary": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["active_inflight", "max_concurrency"],
+            "properties": {
+              "window_5h": {
+                "anyOf": [{ "$ref": "#/$defs/quota_window" }, { "type": "null" }]
+              },
+              "window_7d": {
+                "anyOf": [{ "$ref": "#/$defs/quota_window" }, { "type": "null" }]
+              },
+              "extra_windows": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/quota_window" }
+              },
+              "daily_budget_used_usd": {
+                "type": ["string", "null"],
+                "pattern": "^[0-9]+(\\.[0-9]+)?$"
+              },
+              "daily_budget_limit_usd": {
+                "type": ["string", "null"],
+                "pattern": "^[0-9]+(\\.[0-9]+)?$"
+              },
+              "active_inflight": { "type": "integer", "minimum": 0 },
+              "max_concurrency": { "type": "integer", "minimum": 1 },
+              "probed_at": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
         }
+      }
+    }
+  },
+  "$defs": {
+    "quota_window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window_seconds", "used_ratio", "remaining_ratio", "window_state"],
+      "properties": {
+        "window_seconds": { "type": "integer", "minimum": 1 },
+        "used_ratio": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "remaining_ratio": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "resets_at": { "type": ["string", "null"], "format": "date-time" },
+        "window_state": { "type": "string", "enum": ["UNKNOWN", "NOT_APPLICABLE", "ACTIVE"] }
       }
     }
   }

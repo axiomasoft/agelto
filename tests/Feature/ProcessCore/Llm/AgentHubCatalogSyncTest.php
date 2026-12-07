@@ -6,14 +6,19 @@ use App\Dto\Llm\AgentHub\ExecutionTargetSnapshot;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
+use App\Models\Llm\LlmAccountQuotaSnapshot;
 use App\Models\Llm\LlmModel;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use App\Services\Llm\AgentHub\AgentHubCatalogSynchronizer;
+use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
 use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use Database\Seeders\LlmCatalogSeeder;
+use GuzzleHttp\Psr7\Response as PsrResponse;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
@@ -437,4 +442,229 @@ test('AgentHub ExecutionTarget сохраняет явно переданные 
 
     expect(fn () => ExecutionTargetSnapshot::select($target, 'low', true))
         ->toThrow(InvalidArgumentException::class);
+});
+
+test('AgentHubCatalogSynchronizer синхронизирует quota_summary по композитному ключу, выставляет context_window_override и фильтрует запрещённые модели', function (): void {
+    (new LlmCatalogSeeder)->run();
+    Log::spy();
+
+    config([
+        'llm.agenthub.enabled' => true,
+        'llm.agenthub.connections.default.origin' => 'http://agenthub:8080',
+        'llm.agenthub.connections.default.credential_key' => 'agenthub_default',
+        'llm.credentials.agenthub_default' => 'fixture-token',
+    ]);
+
+    $payloadRev1 = [
+        'revision' => 10,
+        'observed_at' => '2026-12-08T01:00:00Z',
+        'targets' => [
+            [
+                'account_id' => '55555555-5555-4555-8555-555555555555',
+                'kind' => 'cli',
+                'provider' => 'agy',
+                'label' => 'agy-pro-1',
+                'model_id' => 'gemini-4-hydrogen',
+                'display_name' => 'Gemini 4 Hydrogen',
+                'allowed_efforts' => ['low', 'medium', 'high'],
+                'default_effort' => 'medium',
+                'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+                'quota_group' => 'gemini-pro',
+                'billing_mode' => 'subscription_quota',
+                'availability' => 'ready',
+                'cooldown_until' => null,
+                'quota_summary' => [
+                    'window_5h' => [
+                        'window_seconds' => 18000,
+                        'used_ratio' => 0.35,
+                        'remaining_ratio' => 0.65,
+                        'resets_at' => '2026-12-08T06:00:00Z',
+                        'window_state' => 'ACTIVE',
+                    ],
+                    'window_7d' => [
+                        'window_seconds' => 604800,
+                        'used_ratio' => 0.12,
+                        'remaining_ratio' => 0.88,
+                        'resets_at' => '2026-12-15T00:00:00Z',
+                        'window_state' => 'ACTIVE',
+                    ],
+                    'extra_windows' => [
+                        [
+                            'window_seconds' => 86400,
+                            'used_ratio' => 0.10,
+                            'remaining_ratio' => 0.90,
+                            'resets_at' => null,
+                            'window_state' => 'ACTIVE',
+                        ],
+                    ],
+                    'daily_budget_used_usd' => '1.250000',
+                    'daily_budget_limit_usd' => '25.000000',
+                    'active_inflight' => 2,
+                    'max_concurrency' => 6,
+                    'probed_at' => '2026-12-08T00:59:50Z',
+                ],
+            ],
+            [
+                'account_id' => '66666666-6666-4666-8666-666666666666',
+                'kind' => 'cli',
+                'provider' => 'codex',
+                'label' => 'codex-pro-1',
+                'model_id' => 'gpt-6.1-sol',
+                'display_name' => 'GPT-6.1 Sol',
+                'allowed_efforts' => ['low', 'medium', 'high'],
+                'default_effort' => 'medium',
+                'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+                'quota_group' => 'codex-pro',
+                'billing_mode' => 'subscription_quota',
+                'availability' => 'ready',
+                'cooldown_until' => null,
+            ],
+            [
+                'account_id' => '66666666-6666-4666-8666-666666666666',
+                'kind' => 'api',
+                'provider' => 'openai',
+                'label' => 'codex-pro-1',
+                'model_id' => 'gpt-6.1-terra',
+                'display_name' => 'GPT-6.1 Terra',
+                'allowed_efforts' => ['none', 'low', 'medium'],
+                'default_effort' => 'low',
+                'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+                'pricing' => ['currency' => 'USD', 'input_per_million_usd' => '0.50', 'output_per_million_usd' => '2.00'],
+                'quota_group' => 'openai-api',
+                'billing_mode' => 'metered_api',
+                'billing_tier' => 'paid_standard',
+                'availability' => 'ready',
+                'cooldown_until' => null,
+            ],
+            // Запрещённые модели и Free Tier должны отфильтровываться с warning без срыва sync:
+            [
+                'account_id' => '77777777-7777-4777-8777-777777777777',
+                'kind' => 'api',
+                'provider' => 'gemini',
+                'label' => 'banned-argon',
+                'model_id' => 'gemini-4-argon',
+                'display_name' => 'Gemini 4 Argon',
+                'allowed_efforts' => ['low'],
+                'default_effort' => 'low',
+                'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+                'quota_group' => 'gemini',
+                'billing_mode' => 'metered_api',
+                'billing_tier' => 'paid_standard',
+                'availability' => 'ready',
+                'cooldown_until' => null,
+            ],
+            [
+                'account_id' => '88888888-8888-4888-8888-888888888888',
+                'kind' => 'api',
+                'provider' => 'gemini',
+                'label' => 'banned-latest',
+                'model_id' => 'gemini-4-hydrogen-latest',
+                'display_name' => 'Gemini Latest',
+                'allowed_efforts' => ['low'],
+                'default_effort' => 'low',
+                'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+                'quota_group' => 'gemini',
+                'billing_mode' => 'metered_api',
+                'billing_tier' => 'paid_standard',
+                'availability' => 'ready',
+                'cooldown_until' => null,
+            ],
+            [
+                'account_id' => '99999999-9999-4999-8999-999999999999',
+                'kind' => 'api',
+                'provider' => 'gemini',
+                'label' => 'free-tier-gemini',
+                'model_id' => 'gemini-4-hydrogen',
+                'display_name' => 'Gemini Free',
+                'allowed_efforts' => ['low'],
+                'default_effort' => 'low',
+                'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+                'quota_group' => 'gemini',
+                'billing_mode' => 'metered_api',
+                'billing_tier' => 'free_noncommercial',
+                'availability' => 'ready',
+                'cooldown_until' => null,
+            ],
+        ],
+    ];
+
+    $payloadRev2 = $payloadRev1;
+    $payloadRev2['revision'] = 11;
+    $payloadRev2['observed_at'] = '2026-12-08T01:01:00Z';
+    $payloadRev2['targets'][0]['quota_summary']['window_5h']['used_ratio'] = 0.72;
+    $payloadRev2['targets'][0]['quota_summary']['active_inflight'] = 4;
+
+    $responses = [
+        new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode($payloadRev1, JSON_THROW_ON_ERROR))),
+        new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode($payloadRev2, JSON_THROW_ON_ERROR))),
+    ];
+
+    app()->bind(AgentHubCatalogTransport::class, static function () use (&$responses): AgentHubCatalogTransport {
+        return new class($responses) implements AgentHubCatalogTransport
+        {
+            /** @param array<int, Response> $responses */
+            public function __construct(private array &$responses) {}
+
+            public function catalog(AgentHubConnection $connection): Response
+            {
+                return array_shift($this->responses);
+            }
+        };
+    });
+
+    $sync = app(AgentHubCatalogSynchronizer::class);
+    expect($sync->sync())->toBe(3);
+
+    $agyAccount = LlmAccount::query()->where('label', 'agy-pro-1')->sole();
+    expect($agyAccount->active_inflight)->toBe(2)
+        ->and($agyAccount->max_concurrency)->toBe(6);
+
+    $snapshot = LlmAccountQuotaSnapshot::query()
+        ->where('account_id', $agyAccount->id)
+        ->where('quota_group', 'gemini-pro')
+        ->sole();
+
+    expect($snapshot->window_5h_state)->toBe('active')
+        ->and($snapshot->window_5h_used_fraction)->toBe(0.35)
+        ->and($snapshot->window_7d_state)->toBe('active')
+        ->and($snapshot->window_7d_used_fraction)->toBe(0.12)
+        ->and($snapshot->extra_windows)->toHaveCount(1)
+        ->and($snapshot->daily_budget_used_micros)->toBe(1_250_000)
+        ->and($snapshot->daily_budget_limit_micros)->toBe(25_000_000);
+
+    $agyTarget = ExecutionTarget::query()->where('account_id', $agyAccount->id)->sole();
+    $codexTarget = ExecutionTarget::query()->where('remote_model_id', 'gpt-6.1-sol')->sole();
+    $terraTarget = ExecutionTarget::query()->where('remote_model_id', 'gpt-6.1-terra')->sole();
+
+    expect($agyTarget->context_window_override)->toBe(512_000)
+        ->and($agyTarget->effectiveContextWindow())->toBe(512_000)
+        ->and($codexTarget->context_window_override)->toBe(500_000)
+        ->and($codexTarget->effectiveContextWindow())->toBe(500_000)
+        ->and($terraTarget->remote_model_id)->toBe('gpt-6.1-terra')
+        ->and(ExecutionTarget::query()->whereIn('remote_model_id', ['gemini-4-argon', 'gemini-4-hydrogen-latest'])->exists())->toBeFalse()
+        ->and(LlmAccount::query()->whereIn('label', ['banned-argon', 'banned-latest', 'free-tier-gemini'])->exists())->toBeFalse();
+
+    // Повторная синхронизация обновляет тот же composite snapshot (account_id, quota_group) без дублей.
+    expect($sync->sync())->toBe(3);
+    expect($agyAccount->fresh()->active_inflight)->toBe(4)
+        ->and($snapshot->fresh()->window_5h_used_fraction)->toBe(0.72)
+        ->and(LlmAccountQuotaSnapshot::query()->where('account_id', $agyAccount->id)->count())->toBe(1);
+
+    // Прямой вызов ExecutionTargetRepository::sync всё так же строго отвергает запрещённые модели.
+    expect(fn () => app(ExecutionTargetRepository::class)->sync('default', 99, '2026-12-08T02:00:00Z', [[
+        'account_id' => '77777777-7777-4777-8777-777777777777',
+        'kind' => 'api',
+        'provider' => 'gemini',
+        'label' => 'direct-banned',
+        'model_id' => 'gemini-4-argon',
+        'display_name' => 'Gemini 4 Argon',
+        'allowed_efforts' => ['low'],
+        'default_effort' => 'low',
+        'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+        'quota_group' => 'gemini',
+        'billing_mode' => 'metered_api',
+        'billing_tier' => 'paid_standard',
+        'availability' => 'ready',
+        'cooldown_until' => null,
+    ]]))->toThrow(InvalidArgumentException::class);
 });

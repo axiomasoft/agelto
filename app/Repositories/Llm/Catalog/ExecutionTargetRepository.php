@@ -15,16 +15,35 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
+ * @phpstan-type QuotaWindow array{
+ *     window_seconds: int,
+ *     used_ratio: int|float,
+ *     remaining_ratio: int|float,
+ *     resets_at?: ?string,
+ *     window_state: string
+ * }
+ * @phpstan-type QuotaSummary array{
+ *     window_5h?: QuotaWindow|null,
+ *     window_7d?: QuotaWindow|null,
+ *     extra_windows?: list<QuotaWindow>,
+ *     daily_budget_used_usd?: ?string,
+ *     daily_budget_limit_usd?: ?string,
+ *     active_inflight: int,
+ *     max_concurrency: int,
+ *     probed_at?: ?string
+ * }
  * @phpstan-type CatalogTarget array{
  *     account_id: string, model_id: string, kind: string, provider: string, label: string, display_name: string,
  *     allowed_efforts: list<string>, default_effort: ?string, capabilities: array<string, mixed>,
  *     pricing?: array<string, mixed>|null, quota_group: string, billing_mode: string, billing_tier?: ?string,
- *     availability: string, cooldown_until: ?string
+ *     availability: string, cooldown_until: ?string, quota_summary?: QuotaSummary|null
  * }
  */
 final class ExecutionTargetRepository
 {
     private const array VERIFIED_PAID_TIERS = ['paid_standard', 'prepay_paid', 'paid_prepay'];
+
+    private const array SYNCABLE_ACCOUNT_STATUSES = ['active', 'auth_expired', 'disabled'];
 
     public function selectable(string $id): ExecutionTarget
     {
@@ -72,15 +91,94 @@ final class ExecutionTargetRepository
                         'synced_at' => $observedAt,
                         'updated_at' => DB::raw('clock_timestamp()'),
                     ]);
+
+                DB::table('llm_accounts')
+                    ->whereIn('id', $accountIdsForConnection->all())
+                    ->update([
+                        'is_available_remote' => false,
+                        'last_synced_at' => $observedAt,
+                        'updated_at' => DB::raw('clock_timestamp()'),
+                    ]);
             }
 
             $rawBudget = config("llm.agenthub.connections.{$connection}.budget_account", 'agenthub-default');
             $budgetAccount = is_string($rawBudget) && $rawBudget !== '' ? $rawBudget : 'agenthub-default';
-            $update = [
+            $accountSummaries = $this->summarizeAccounts($targets);
+
+            /** @var array<string, LlmAccount> $syncedAccounts */
+            $syncedAccounts = [];
+            /** @var array<string, array<string, mixed>> $targetRows */
+            $targetRows = [];
+            /** @var array<string, array{account_id: string, model_id: string}> $quarantinedPairs */
+            $quarantinedPairs = [];
+            /** @var array<string, array<string, mixed>> $quotaRows */
+            $quotaRows = [];
+
+            foreach ($targets as $target) {
+                LlmModel::assertAllowedModelKey($target['model_id']);
+                if (($target['capabilities']['allows_free_tier_commercial'] ?? false) === true) {
+                    throw new \InvalidArgumentException('Commercial Free Tier target is prohibited.');
+                }
+
+                $normalizedPricing = self::normalizePricing($target['pricing'] ?? null);
+                $remoteAccountId = $target['account_id'];
+                $account = $syncedAccounts[$remoteAccountId] ??= $this->upsertAccount(
+                    $provider,
+                    $connection,
+                    $budgetAccount,
+                    $observedAt,
+                    $target,
+                    $accountSummaries[$remoteAccountId],
+                );
+                $model = $this->resolveOrCreateModel($target, $normalizedPricing);
+                $hasValidPricing = self::hasValidTargetLaunchPricing($target['billing_mode'], $normalizedPricing ?? $model->pricing);
+                $targetLocallyEnabled = $account->locally_enabled && $model->is_active && $hasValidPricing;
+                $pairKey = $account->id.'|'.$model->id;
+                if (! $targetLocallyEnabled) {
+                    $quarantinedPairs[$pairKey] = ['account_id' => $account->id, 'model_id' => $model->id];
+                } else {
+                    unset($quarantinedPairs[$pairKey]);
+                }
+
+                $targetRows[$pairKey] = [
+                    'id' => (string) Str::uuid7(),
+                    'account_id' => $account->id,
+                    'model_id' => $model->id,
+                    'remote_model_id' => $target['model_id'],
+                    'quota_group' => $target['quota_group'],
+                    'allowed_efforts' => CanonicalJson::encode($target['allowed_efforts']),
+                    'default_effort' => $target['default_effort'],
+                    'context_window_override' => self::resolveContextWindowOverride($target['provider'], $target['model_id']),
+                    'capabilities_override' => CanonicalJson::encode((object) $target['capabilities']),
+                    'pricing_override' => $normalizedPricing !== null ? CanonicalJson::encode((object) $normalizedPricing) : null,
+                    'availability' => $target['availability'],
+                    'cooldown_until' => $target['cooldown_until'],
+                    'priority' => $target['kind'] === 'cli' ? 10 : 60,
+                    'catalog_revision' => $revision,
+                    'synced_at' => $observedAt,
+                    'is_available_remote' => ! in_array($target['availability'], ExecutionTarget::UNAVAILABLE_FOR_NEW_RUNS, true),
+                    'locally_enabled' => $targetLocallyEnabled,
+                    'updated_at' => DB::raw('clock_timestamp()'),
+                ];
+
+                $quotaSummary = $target['quota_summary'] ?? null;
+                if (is_array($quotaSummary)) {
+                    $quotaRows[$account->id.'|'.$target['quota_group']] = $this->buildQuotaSnapshotRow(
+                        $account->id,
+                        $target['quota_group'],
+                        $quotaSummary,
+                        $target['cooldown_until'],
+                        $observedAt,
+                    );
+                }
+            }
+
+            $targetUpdate = [
                 'remote_model_id',
                 'quota_group',
                 'allowed_efforts',
                 'default_effort',
+                'context_window_override',
                 'capabilities_override',
                 'pricing_override',
                 'availability',
@@ -92,54 +190,36 @@ final class ExecutionTargetRepository
                 'updated_at',
             ];
 
-            foreach (array_chunk($targets, 500) as $batch) {
-                $rows = [];
-                $quarantinedPairs = [];
-                foreach ($batch as $target) {
-                    LlmModel::assertAllowedModelKey($target['model_id']);
-                    if (($target['capabilities']['allows_free_tier_commercial'] ?? false) === true) {
-                        throw new \InvalidArgumentException('Commercial Free Tier target is prohibited.');
-                    }
-
-                    $normalizedPricing = self::normalizePricing($target['pricing'] ?? null);
-                    $account = $this->upsertAccount($provider, $connection, $budgetAccount, $observedAt, $target);
-                    $model = $this->resolveOrCreateModel($target, $normalizedPricing);
-                    $hasValidPricing = self::hasValidTargetLaunchPricing($target['billing_mode'], $normalizedPricing ?? $model->pricing);
-                    $targetLocallyEnabled = $account->locally_enabled && $model->is_active && $hasValidPricing;
-                    if (! $targetLocallyEnabled) {
-                        $quarantinedPairs[] = ['account_id' => $account->id, 'model_id' => $model->id];
-                    }
-
-                    $rows[] = [
-                        'id' => (string) Str::uuid7(),
-                        'account_id' => $account->id,
-                        'model_id' => $model->id,
-                        'remote_model_id' => $target['model_id'],
-                        'quota_group' => $target['quota_group'],
-                        'allowed_efforts' => CanonicalJson::encode($target['allowed_efforts']),
-                        'default_effort' => $target['default_effort'],
-                        'capabilities_override' => CanonicalJson::encode((object) $target['capabilities']),
-                        'pricing_override' => $normalizedPricing !== null ? CanonicalJson::encode((object) $normalizedPricing) : null,
-                        'availability' => $target['availability'],
-                        'cooldown_until' => $target['cooldown_until'],
-                        'priority' => $target['kind'] === 'cli' ? 10 : 60,
-                        'catalog_revision' => $revision,
-                        'synced_at' => $observedAt,
-                        'is_available_remote' => ! in_array($target['availability'], ExecutionTarget::UNAVAILABLE_FOR_NEW_RUNS, true),
-                        'locally_enabled' => $targetLocallyEnabled,
+            foreach (array_chunk(array_values($targetRows), 500) as $batch) {
+                DB::table('llm_execution_targets')->upsert($batch, ['account_id', 'model_id'], $targetUpdate);
+            }
+            foreach ($quarantinedPairs as $pair) {
+                DB::table('llm_execution_targets')
+                    ->where('account_id', $pair['account_id'])
+                    ->where('model_id', $pair['model_id'])
+                    ->update([
+                        'locally_enabled' => false,
                         'updated_at' => DB::raw('clock_timestamp()'),
-                    ];
-                }
-                DB::table('llm_execution_targets')->upsert($rows, ['account_id', 'model_id'], $update);
-                foreach ($quarantinedPairs as $pair) {
-                    DB::table('llm_execution_targets')
-                        ->where('account_id', $pair['account_id'])
-                        ->where('model_id', $pair['model_id'])
-                        ->update([
-                            'locally_enabled' => false,
-                            'updated_at' => DB::raw('clock_timestamp()'),
-                        ]);
-                }
+                    ]);
+            }
+
+            $quotaUpdate = [
+                'window_5h_state',
+                'window_5h_used_fraction',
+                'window_5h_resets_at',
+                'window_7d_state',
+                'window_7d_used_fraction',
+                'window_7d_resets_at',
+                'extra_windows',
+                'daily_budget_used_micros',
+                'daily_budget_limit_micros',
+                'cooldown_until',
+                'probed_at',
+                'synced_at',
+            ];
+
+            foreach (array_chunk(array_values($quotaRows), 500) as $batch) {
+                DB::table('llm_account_quota_snapshots')->upsert($batch, ['account_id', 'quota_group'], $quotaUpdate);
             }
 
             $watermarks[$connection] = ['revision' => $revision, 'observed_at' => $observedAt];
@@ -148,13 +228,79 @@ final class ExecutionTargetRepository
         });
     }
 
-    /** @param CatalogTarget $target */
+    /**
+     * @param  list<CatalogTarget>  $targets
+     * @return array<string, array{status: string, cooldown_until: ?string, active_inflight: ?int, max_concurrency: ?int}>
+     */
+    private function summarizeAccounts(array $targets): array
+    {
+        /** @var array<string, array{availabilities: list<string>, cooldowns: list<string>, active_inflight: ?int, max_concurrency: ?int}> $grouped */
+        $grouped = [];
+
+        foreach ($targets as $target) {
+            $accountId = $target['account_id'];
+            $grouped[$accountId] ??= [
+                'availabilities' => [],
+                'cooldowns' => [],
+                'active_inflight' => null,
+                'max_concurrency' => null,
+            ];
+            $grouped[$accountId]['availabilities'][] = $target['availability'];
+            if (is_string($target['cooldown_until']) && $target['cooldown_until'] !== '') {
+                $grouped[$accountId]['cooldowns'][] = $target['cooldown_until'];
+            }
+            $summary = $target['quota_summary'] ?? null;
+            if (is_array($summary)) {
+                $grouped[$accountId]['active_inflight'] = max(
+                    $grouped[$accountId]['active_inflight'] ?? 0,
+                    (int) $summary['active_inflight'],
+                );
+                $grouped[$accountId]['max_concurrency'] = max(1, (int) $summary['max_concurrency']);
+            }
+        }
+
+        $result = [];
+        foreach ($grouped as $accountId => $data) {
+            $availabilities = $data['availabilities'];
+            $hasReady = in_array('ready', $availabilities, true) || in_array('busy', $availabilities, true);
+            $allCooldown = ! $hasReady && ! in_array('auth_expired', $availabilities, true) && ! in_array('disabled', $availabilities, true);
+            $allAuthExpired = array_values(array_unique($availabilities)) === ['auth_expired'];
+
+            $status = match (true) {
+                $hasReady, $allCooldown => 'active',
+                $allAuthExpired => 'auth_expired',
+                default => 'disabled',
+            };
+
+            $cooldownUntil = null;
+            if ($allCooldown && $data['cooldowns'] !== []) {
+                $cooldowns = $data['cooldowns'];
+                usort($cooldowns, static fn (string $a, string $b): int => new \DateTimeImmutable($a) <=> new \DateTimeImmutable($b));
+                $cooldownUntil = $cooldowns[0];
+            }
+
+            $result[$accountId] = [
+                'status' => $status,
+                'cooldown_until' => $cooldownUntil,
+                'active_inflight' => $data['active_inflight'],
+                'max_concurrency' => $data['max_concurrency'],
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  CatalogTarget  $target
+     * @param  array{status: string, cooldown_until: ?string, active_inflight: ?int, max_concurrency: ?int}  $summary
+     */
     private function upsertAccount(
         Provider $provider,
         string $connection,
         string $budgetAccount,
         string $observedAt,
         array $target,
+        array $summary,
     ): LlmAccount {
         $executionVia = $target['kind'] === 'cli' ? 'agenthub_cli' : 'agenthub_api';
         $rawTier = $target['billing_tier'] ?? null;
@@ -174,9 +320,19 @@ final class ExecutionTargetRepository
                 'execution_via' => $executionVia,
                 'remote_provider' => $target['provider'],
                 'billing_mode' => $target['billing_mode'],
+                'cooldown_until' => $summary['cooldown_until'],
                 'is_available_remote' => true,
                 'last_synced_at' => $observedAt,
             ];
+            if (in_array($existing->status, self::SYNCABLE_ACCOUNT_STATUSES, true)) {
+                $attributes['status'] = $summary['status'];
+            }
+            if ($summary['active_inflight'] !== null) {
+                $attributes['active_inflight'] = $summary['active_inflight'];
+            }
+            if ($summary['max_concurrency'] !== null) {
+                $attributes['max_concurrency'] = $summary['max_concurrency'];
+            }
             if ($existing->billing_mode !== $target['billing_mode']) {
                 if ($target['billing_mode'] === 'subscription_quota') {
                     $attributes['billing_tier'] = is_string($rawTier) && $rawTier !== '' ? $rawTier : 'subscription_pro';
@@ -228,13 +384,106 @@ final class ExecutionTargetRepository
             'budget_account_id' => $budgetAccount,
             'billing_mode' => $target['billing_mode'],
             'billing_tier' => $billingTier,
-            'status' => 'active',
+            'status' => $summary['status'],
+            'cooldown_until' => $summary['cooldown_until'],
+            'active_inflight' => $summary['active_inflight'] ?? 0,
+            'max_concurrency' => $summary['max_concurrency'] ?? 4,
             'is_available_remote' => true,
             'locally_enabled' => $locallyEnabled,
             'last_synced_at' => $observedAt,
         ]);
 
         return $created;
+    }
+
+    /**
+     * @param  QuotaSummary  $summary
+     * @return array<string, mixed>
+     */
+    private function buildQuotaSnapshotRow(
+        string $accountId,
+        string $quotaGroup,
+        array $summary,
+        ?string $cooldownUntil,
+        string $observedAt,
+    ): array {
+        $window5h = $this->parseQuotaWindow($summary['window_5h'] ?? null);
+        $window7d = $this->parseQuotaWindow($summary['window_7d'] ?? null);
+        $extraWindows = is_array($summary['extra_windows'] ?? null) ? $summary['extra_windows'] : [];
+
+        return [
+            'account_id' => $accountId,
+            'quota_group' => $quotaGroup,
+            'window_5h_state' => $window5h['state'],
+            'window_5h_used_fraction' => $window5h['used_fraction'],
+            'window_5h_resets_at' => $window5h['resets_at'],
+            'window_7d_state' => $window7d['state'],
+            'window_7d_used_fraction' => $window7d['used_fraction'],
+            'window_7d_resets_at' => $window7d['resets_at'],
+            'extra_windows' => CanonicalJson::encode($extraWindows),
+            'daily_budget_used_micros' => self::usdStringToMicros($summary['daily_budget_used_usd'] ?? null, allowZero: true),
+            'daily_budget_limit_micros' => self::usdStringToMicros($summary['daily_budget_limit_usd'] ?? null, allowZero: false),
+            'cooldown_until' => $cooldownUntil,
+            'probed_at' => $summary['probed_at'] ?? null,
+            'synced_at' => $observedAt,
+        ];
+    }
+
+    /**
+     * @param  QuotaWindow|null  $window
+     * @return array{state: string, used_fraction: ?float, resets_at: ?string}
+     */
+    private function parseQuotaWindow(?array $window): array
+    {
+        if ($window === null) {
+            return ['state' => 'unknown', 'used_fraction' => null, 'resets_at' => null];
+        }
+
+        $rawState = strtolower($window['window_state']);
+        $state = match ($rawState) {
+            'active', 'not_applicable', 'unknown' => $rawState,
+            default => 'unknown',
+        };
+
+        $usedFraction = null;
+        if ($state === 'active') {
+            $usedFraction = max(0.0, min(1.0, (float) $window['used_ratio']));
+        }
+
+        return [
+            'state' => $state,
+            'used_fraction' => $usedFraction,
+            'resets_at' => $window['resets_at'] ?? null,
+        ];
+    }
+
+    private static function usdStringToMicros(?string $usd, bool $allowZero): ?int
+    {
+        if ($usd === null || trim($usd) === '') {
+            return null;
+        }
+
+        $normalized = FinancialAmount::normalize(trim($usd));
+        $micros = (int) bcmul($normalized, '1000000', 0);
+
+        if ($micros < 0 || (! $allowZero && $micros === 0)) {
+            return null;
+        }
+
+        return $micros;
+    }
+
+    private static function resolveContextWindowOverride(string $provider, string $modelId): ?int
+    {
+        if ($provider === 'agy') {
+            return 512_000;
+        }
+
+        if ($provider === 'codex' && $modelId === 'gpt-6.1-sol') {
+            return 500_000;
+        }
+
+        return null;
     }
 
     /**
@@ -300,6 +549,8 @@ final class ExecutionTargetRepository
         $ratePairs = [
             ['input_per_1m', 'input_per_million_usd'],
             ['cached_input_per_1m', 'cached_input_per_million_usd'],
+            ['cache_write_30m_per_1m', 'cache_write_30m_per_million_usd'],
+            ['cache_write_12h_per_1m', 'cache_write_12h_per_million_usd'],
             ['output_per_1m', 'output_per_million_usd'],
             ['thinking_per_1m', 'thinking_per_million_usd'],
         ];

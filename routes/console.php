@@ -82,3 +82,31 @@ Schedule::command('process:platform-readiness eis')
     ->weekly()
     ->withoutOverlapping(10)
     ->when(static fn (): bool => $hasTable('prc_platforms'));
+
+// 1. Живая синхронизация каталога, статусов и квот 5h/7d из AgentHub:
+Schedule::command('llm:agenthub:sync')
+    ->everyMinute()
+    ->withoutOverlapping(2)
+    ->when(static fn (): bool => $hasTable('llm_execution_targets'));
+
+// 2. Сверка фактических расходов OpenAI (/v1/organization/costs):
+Schedule::command('llm:billing:sync')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->when(static fn (): bool => $hasTable('llm_accounts'));
+
+// 3. Очистка истёкших файлов провайдеров + legacy Gemini 3/2.5 Explicit Cache:
+Schedule::command('ai:caches prune')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(10)
+    ->when(static fn (): bool => $hasTable('llm_file_assets') || $hasTable('llm_context_caches'));
+
+// 4. Метрики Laravel Horizon:
+Schedule::command('horizon:snapshot')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(3);
+
+// 5. Сборка мусора /pipeline-tmp/tool_ctl_*:
+Schedule::command('documents:purge-temp')
+    ->hourly()
+    ->withoutOverlapping(20);

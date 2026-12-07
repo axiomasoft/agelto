@@ -14,6 +14,8 @@ return [
             'default' => [
                 'origin' => env('AGENTHUB_BASE_URL', ''),
                 'credential_key' => 'agenthub_default',
+                'webhook_secret_key' => 'agenthub_webhook_secret',
+                'webhook_url' => env('AGENTHUB_WEBHOOK_URL', ''),
                 'budget_account' => env('AGENTHUB_BUDGET_ACCOUNT', 'agenthub-default'),
                 'request_timeout_seconds' => (int) env('AGENTHUB_REQUEST_TIMEOUT', 60),
                 'poll_interval_seconds' => (int) env('AGENTHUB_POLL_INTERVAL', 5),

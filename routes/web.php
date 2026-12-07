@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Documentation\PrivateDocumentationController;
+use App\Http\Controllers\Llm\AgentHubWebhookController;
 use App\Http\Controllers\Procurement\DesktopDownloadController;
 use App\Http\Controllers\Procurement\DesktopWorkstationSyncController;
 use App\Http\Middleware\EnforceJsonDepthMiddleware;
@@ -46,3 +47,10 @@ Route::post('api/desktop/v1/downloads/{task}/upload', [DesktopDownloadController
     ->middleware(['throttle:120,1'])
     ->withoutMiddleware(['web'])
     ->name('desktop.v1.downloads.upload');
+
+Route::prefix('api/agenthub/v1')
+    ->middleware(['throttle:300,1'])
+    ->withoutMiddleware(['web'])
+    ->group(function (): void {
+        Route::post('webhook', [AgentHubWebhookController::class, 'handle'])->name('agenthub.v1.webhook');
+    });

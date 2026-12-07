@@ -19,6 +19,9 @@ use App\Pulse\Cards\PipelineStagesCard;
 use App\Pulse\Cards\ProcessPlatformHealthCard;
 use App\Services\Health\ApplicationReadiness;
 use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
+use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
+use App\Services\Llm\AgentHub\AgentHubWebhookWake;
+use App\Services\Llm\AgentHub\HttpAgentHubWebhookTransport;
 use App\Services\Llm\Contracts\PromptScopeRegistry;
 use App\Services\Llm\Contracts\UsageSource;
 use App\Services\Llm\Execution\ProviderCodecs;
@@ -42,6 +45,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
+use App\Services\Procurement\Extraction\Provider\AgentHubProcessWake;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
@@ -107,6 +111,8 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(AgentHubCatalogTransport::class, AgentHubNetwork::class);
+        $this->app->bind(AgentHubWebhookTransport::class, HttpAgentHubWebhookTransport::class);
+        $this->app->bind(AgentHubWebhookWake::class, AgentHubProcessWake::class);
         $this->app->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
         $this->app->singleton(ReceiptPolicies::class, static function (): ReceiptPolicies {
             $policies = new ReceiptPolicies;

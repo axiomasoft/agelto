@@ -82,4 +82,49 @@ final class AsyncOperationRepository
             [$ack?->jobId, $status, $delay, $httpStatus, $error, $physical, $ack?->jobId, $ack?->jobId,
                 '{'.implode(',', AsyncOperationStatus::terminalValues()).'}', $status, $status]);
     }
+
+    /**
+     * Records an inbound AgentHub webhook inside the caller's transaction, enforcing idempotent
+     * event deduplication and terminal status immutability.
+     *
+     * @return array{outcome: 'ignored'|'duplicate'|'updated', physical_call_id: ?string}
+     */
+    public function recordWebhook(string $connectionId, string $remoteJobId, string $eventId, AsyncOperationStatus $status): array
+    {
+        $row = ProviderRow::one(
+            'SELECT physical_call_id, remote_status, last_webhook_event_id::text AS last_webhook_event_id
+             FROM llm_async_operations
+             WHERE connection_id = ? AND remote_job_id = ?
+             FOR UPDATE',
+            [$connectionId, $remoteJobId],
+        );
+
+        if ($row === null) {
+            return ['outcome' => 'ignored', 'physical_call_id' => null];
+        }
+
+        $previousEventId = $row->nullableString('last_webhook_event_id');
+        if ($previousEventId !== null && strcasecmp($previousEventId, $eventId) === 0) {
+            return ['outcome' => 'duplicate', 'physical_call_id' => $row->string('physical_call_id')];
+        }
+
+        $physical = $row->string('physical_call_id');
+        $currentStatus = AsyncOperationStatus::tryFrom($row->string('remote_status'));
+        $nextStatus = ($currentStatus !== null && $currentStatus->isTerminal())
+            ? $currentStatus->value
+            : $status->value;
+
+        DB::update(
+            'UPDATE llm_async_operations
+             SET remote_status = ?,
+                 next_poll_at = clock_timestamp(),
+                 webhook_received_at = clock_timestamp(),
+                 last_webhook_event_id = ?::uuid,
+                 updated_at = clock_timestamp()
+             WHERE physical_call_id = ?',
+            [$nextStatus, $eventId, $physical],
+        );
+
+        return ['outcome' => 'updated', 'physical_call_id' => $physical];
+    }
 }
