@@ -12,6 +12,7 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use Closure;
 use Illuminate\Support\Facades\DB;
 
@@ -89,6 +90,7 @@ final class DaemonLoop
                 if ($this->currentTransactionLevel() > $baselineTxLevel) {
                     $this->purgeConnection();
                 }
+                ProcessSettingsReset::forgetAll();
                 $this->notifySupervisor('tick_start', $kindValue, $instance->value, $reportedError);
                 try {
                     $tick = $daemon->tick(heartbeat: $heartbeat);

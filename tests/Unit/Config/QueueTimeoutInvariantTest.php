@@ -46,8 +46,8 @@ test('final Horizon consumers and actual Compose grace match the Process timeout
     expect(config('queue.connections'))->not->toHaveKeys(['redis_prepare', 'redis_crawl_long']);
     foreach (['docker-compose.yml', 'docker-compose.prod.yml'] as $path) {
         $compose = file_get_contents(base_path($path));
-        expect($compose)->toContain('370s')->not->toContain('4200s');
+        expect($compose)->toContain('450s')->not->toContain('4200s');
     }
-    expect(collect($supervisors)->max('timeout'))->toBeLessThan(370);
+    expect(collect($supervisors)->max('timeout'))->toBeLessThan(450);
 
 });

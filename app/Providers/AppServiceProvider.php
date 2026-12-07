@@ -71,6 +71,8 @@ use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Execution\StageRegistry;
+use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
+use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use App\Services\Procurement\SourceTargetValidator;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
@@ -89,6 +91,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Doctor\Facades\Doctor;
 use Livewire\Livewire;
+use Spatie\LaravelSettings\Events\SettingsSaved;
 use Tests\Support\TestEnvironmentGuard;
 use Tests\Support\TestFilesystemIsolation;
 
@@ -279,6 +282,8 @@ class AppServiceProvider extends ServiceProvider
             }
         };
         Queue::looping($purgeLeakedQueueTransaction);
+        Queue::looping(static fn () => ProcessSettingsReset::forgetAll());
+        Event::listen(SettingsSaved::class, ProcessLaneSettingsSynchronizer::class);
         Event::listen(JobFailed::class, $purgeLeakedQueueTransaction);
         Event::listen(JobExceptionOccurred::class, $purgeLeakedQueueTransaction);
 

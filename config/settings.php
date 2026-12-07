@@ -2,6 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Settings\AlertingAndDiagnosticsSettings;
+use App\Settings\BudgetAndLimitsSettings;
+use App\Settings\DocumentAcquisitionSettings;
+use App\Settings\EstimateParsingSettings;
+use App\Settings\LlmRoutingSettings;
+use App\Settings\PipelineConcurrencySettings;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelSettings\SettingsCasts\DataCast;
 use Spatie\LaravelSettings\SettingsCasts\DateTimeInterfaceCast;
@@ -16,7 +22,12 @@ return [
      * put them (manually) here.
      */
     'settings' => [
-
+        PipelineConcurrencySettings::class,
+        LlmRoutingSettings::class,
+        EstimateParsingSettings::class,
+        DocumentAcquisitionSettings::class,
+        BudgetAndLimitsSettings::class,
+        AlertingAndDiagnosticsSettings::class,
     ],
 
     /*
@@ -76,16 +87,16 @@ return [
      * additional prefix.
      */
     'cache' => [
-        'enabled' => (bool) env('SETTINGS_CACHE_ENABLED', false),
-        'store' => null,
-        'prefix' => null,
+        'enabled' => (bool) env('SETTINGS_CACHE_ENABLED', true),
+        'store' => env('SETTINGS_CACHE_STORE', 'redis'),
+        'prefix' => 'agelto_settings:',
         'ttl' => null,
 
         /*
-         * When enabled, uses Laravel's memoized cache driver (requires Laravel 12.9+)
-         * to keep resolved values in memory during a single request.
+         * Keep memo disabled so long-lived Horizon workers and Process Core daemons
+         * always observe Filament settings updates immediately via Redis.
          */
-        'memo' => env('SETTINGS_CACHE_MEMO', false),
+        'memo' => false,
     ],
 
     /*

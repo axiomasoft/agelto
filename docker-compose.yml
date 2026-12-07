@@ -118,9 +118,9 @@ services:
       target: development-prepare
     restart: "no"
     stop_signal: SIGTERM
-    # Цепочка таймаутов Process Core: ExecuteWorkJob::$timeout (320s) < supervisor-process-download (340s)
-    # < stop_grace_period (370s) < redis_process_download.retry_after (390s).
-    stop_grace_period: 370s
+    # Цепочка таймаутов Process Core: ExecuteWorkJob::$timeout (400s) < supervisor-process-ai (420s)
+    # < stop_grace_period (450s) < process_ai.retry_after (480s).
+    stop_grace_period: 450s
     working_dir: /var/www/html
     command: ["php", "artisan", "horizon"]
     volumes:

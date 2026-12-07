@@ -70,14 +70,14 @@ return [
     // исполнения и DB lease claimed attempt в секундах.
     // StageQueueMap берёт те же bounds для job/Horizon timeout и retry_after.
     'stages' => [
-        'listing' => ['claim_visibility' => 300, 'slice' => 240, 'lease' => 360],
-        'detail' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 180],
-        'status_refresh' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 180],
+        'listing' => ['claim_visibility' => 300, 'slice' => 240, 'lease' => 420],
+        'detail' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
+        'status_refresh' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
         'download' => ['claim_visibility' => 300, 'slice' => 300, 'lease' => 420],
-        'prepare' => ['claim_visibility' => 300, 'slice' => 240, 'lease' => 360],
-        'screening' => ['claim_visibility' => 300, 'slice' => 270, 'lease' => 390],
-        'extraction' => ['claim_visibility' => 300, 'slice' => 270, 'lease' => 390],
-        'publication' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 180],
+        'prepare' => ['claim_visibility' => 300, 'slice' => 240, 'lease' => 420],
+        'screening' => ['claim_visibility' => 300, 'slice' => 270, 'lease' => 540],
+        'extraction' => ['claim_visibility' => 300, 'slice' => 270, 'lease' => 540],
+        'publication' => ['claim_visibility' => 120, 'slice' => 90, 'lease' => 240],
     ],
 
     // StageQueueMap: connection, queue и job timeout каждой stage. Horizon timeout и
@@ -90,8 +90,8 @@ return [
         'status_refresh' => ['connection' => 'process_short', 'queue' => 'process-acquisition', 'job_timeout' => 110],
         'download' => ['connection' => 'process_download', 'queue' => 'process-download', 'job_timeout' => 320],
         'prepare' => ['connection' => 'process_long', 'queue' => 'process-prepare', 'job_timeout' => 260],
-        'screening' => ['connection' => 'process_ai', 'queue' => 'process-ai', 'job_timeout' => 290],
-        'extraction' => ['connection' => 'process_ai', 'queue' => 'process-ai', 'job_timeout' => 290],
+        'screening' => ['connection' => 'process_ai', 'queue' => 'process-ai', 'job_timeout' => 400],
+        'extraction' => ['connection' => 'process_ai', 'queue' => 'process-ai', 'job_timeout' => 400],
         'publication' => ['connection' => 'process_short', 'queue' => 'process-publication', 'job_timeout' => 110],
     ],
 

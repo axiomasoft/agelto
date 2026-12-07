@@ -19,7 +19,7 @@ test('dev и prod разрешают четыре core daemon services на об
         '${IMAGE_TAG:?IMAGE_TAG is required}' => 'daemon-contract',
         '${IMAGE_TAG:+${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}agelto/app:}${IMAGE_TAG:-image-tag-required.invalid/agelto/app:unconfigured}' => 'agelto/app:daemon-contract',
         '${IMAGE_TAG:+${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}agelto/postgres:}${IMAGE_TAG:-image-tag-required.invalid/agelto/postgres:unconfigured}' => 'agelto/postgres:daemon-contract',
-        '${HORIZON_STOP_GRACE_PERIOD:-370s}' => '370s',
+        '${HORIZON_STOP_GRACE_PERIOD:-450s}' => '450s',
     ]));
     $services = $compose['services'];
     $app = $services['app'];
@@ -82,7 +82,7 @@ test('dev и prod разрешают четыре core daemon services на об
     $policy = app(DaemonPolicy::class);
     expect([$policy->maxRuntimeSeconds, $policy->memoryLimitMb, $policy->heartbeatSeconds, $policy->liveSeconds])
         ->toBe([3600, 256, 10, 30])
-        ->and((int) rtrim($services['horizon']['stop_grace_period'], 's'))->toBeGreaterThanOrEqual(370);
+        ->and((int) rtrim($services['horizon']['stop_grace_period'], 's'))->toBeGreaterThanOrEqual(450);
 })->with([
     'development' => ['docker-compose.yml', 'agelto_daemon_contract-app', 'no', [
         './:/var/www/html',

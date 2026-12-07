@@ -31,14 +31,14 @@ pest()->group('delivery-and-daemon-lifecycle', 'daemon-reconciliation');
 
 /** Маршруты очередей стадий: connection, queue, job timeout, Horizon timeout, retry_after, lease. */
 const ENVELOPE_ROUTES = [
-    'listing' => ['process_long', 'process-listing', 260, 280, 330, 360],
-    'detail' => ['process_short', 'process-acquisition', 110, 120, 150, 180],
-    'status_refresh' => ['process_short', 'process-acquisition', 110, 120, 150, 180],
+    'listing' => ['process_long', 'process-listing', 260, 280, 390, 420],
+    'detail' => ['process_short', 'process-acquisition', 110, 120, 210, 240],
+    'status_refresh' => ['process_short', 'process-acquisition', 110, 120, 210, 240],
     'download' => ['process_download', 'process-download', 320, 340, 390, 420],
-    'prepare' => ['process_long', 'process-prepare', 260, 280, 330, 360],
-    'screening' => ['process_ai', 'process-ai', 290, 310, 360, 390],
-    'extraction' => ['process_ai', 'process-ai', 290, 310, 360, 390],
-    'publication' => ['process_short', 'process-publication', 110, 120, 150, 180],
+    'prepare' => ['process_long', 'process-prepare', 260, 340, 390, 420],
+    'screening' => ['process_ai', 'process-ai', 400, 420, 480, 540],
+    'extraction' => ['process_ai', 'process-ai', 400, 420, 480, 540],
+    'publication' => ['process_short', 'process-publication', 110, 180, 210, 240],
 ];
 
 function envelopeMapFailure(): ?InvalidArgumentException
@@ -130,14 +130,14 @@ test('StageQueueMap отвергает расхождение конфигура
     expect(envelopeMapFailure())->toBeNull();
 
     // retry_after не выше Horizon timeout: Redis вернул бы ещё работающий job второму воркеру.
-    config()->set('queue.connections.process_short.retry_after', 120);
+    config()->set('queue.connections.process_short.retry_after', 180);
     expect(envelopeMapFailure()?->getMessage())->toContain('Invalid process queue map: process.queues.');
-    config()->set('queue.connections.process_short.retry_after', 150);
+    config()->set('queue.connections.process_short.retry_after', 210);
 
     // lease короче retry_after.
-    config()->set('process.stages.detail.lease', 140);
+    config()->set('process.stages.detail.lease', 200);
     expect(envelopeMapFailure()?->getMessage())->toBe('Invalid process queue map: process.queues.detail');
-    config()->set('process.stages.detail.lease', 180);
+    config()->set('process.stages.detail.lease', 240);
 
     // stage без маршрута.
     $queues = config('process.queues');

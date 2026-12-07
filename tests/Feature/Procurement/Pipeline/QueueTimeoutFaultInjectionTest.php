@@ -9,7 +9,7 @@ test('AI and preparation delivery bounds come from the same boot validated Stage
     $map = app(StageQueueMap::class);
     $prepare = $map->forStage(StageCode::Prepare);
     expect($prepare->jobTimeout)->toBe(260)->and($prepare->connection)->toBe('process_long')
-        ->and($prepare->queue)->toBe('process-prepare')->and($prepare->leaseSeconds)->toBe(360);
+        ->and($prepare->queue)->toBe('process-prepare')->and($prepare->leaseSeconds)->toBe(420);
     foreach ([StageCode::Screening, StageCode::Extraction] as $stage) {
         $lane = $map->forStage($stage);
         expect($lane->jobTimeout)->toBeLessThan($lane->leaseSeconds);

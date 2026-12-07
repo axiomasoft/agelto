@@ -138,11 +138,11 @@ services:
     # The FPM/Nginx base image uses SIGQUIT; Horizon listens for SIGTERM.
     stop_signal: SIGTERM
     # Цепочка таймаутов Process Core (config/horizon.php, config/queue.php, ExecuteWorkJob):
-    # ExecuteWorkJob::$timeout = 320s < max supervisor timeout (supervisor-process-download = 340s)
-    # < stop_grace_period (370s) < queue.retry_after (390s для process-download).
-    # stop_grace_period обязан быть больше самого длинного supervisor-таймаута (340s),
+    # ExecuteWorkJob::$timeout = 400s < max supervisor timeout (supervisor-process-ai = 420s)
+    # < stop_grace_period (450s) < queue.retry_after (480s для process-ai).
+    # stop_grace_period обязан быть больше самого длинного supervisor-таймаута (420s),
     # чтобы Docker не отправил SIGKILL раньше, чем horizon:terminate дождётся текущих jobs.
-    stop_grace_period: ${HORIZON_STOP_GRACE_PERIOD:-370s}
+    stop_grace_period: ${HORIZON_STOP_GRACE_PERIOD:-450s}
     working_dir: /var/www/html
     mem_limit: 6g
     cpus: 4.0
@@ -340,7 +340,7 @@ services:
     # очередь Horizon (до часа работы пайплайна). AOF everysec — канон 2026 (durability/
     # производительность); noeviction — очередь задач, ключи нельзя вытеснять под
     # memory-pressure как обычный кэш.
-    command: ["redis-server", "--aclfile", "/run/secrets/redis_acl", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--aclfile", "/run/secrets/redis_acl", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "1gb", "--maxmemory-policy", "noeviction"]
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
@@ -391,7 +391,7 @@ services:
     mem_limit: 512m
     cpus: 1.0
     pids_limit: 128
-    command: ["redis-server", "--aclfile", "/run/secrets/redis_acl", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--aclfile", "/run/secrets/redis_acl", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
     volumes:
       - redis_session_data:/data
       - ./docker/redis/entrypoint.sh:/usr/local/bin/agelto-redis-entrypoint:ro

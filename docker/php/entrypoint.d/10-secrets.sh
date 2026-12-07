@@ -53,9 +53,21 @@ export AGELTO_SECRETS_LOADED=1
 
 if [ "${AGELTO_ENTRYPOINT_PRELOAD:-0}" = "1" ]; then
     if [ "$(id -u)" = "0" ]; then
-        for writable_dir in /var/www/html/storage /var/www/html/bootstrap/cache; do
-            if [ -d "$writable_dir" ]; then
-                chown -R www-data:www-data "$writable_dir" 2>/dev/null || true
+        www_uid=$(id -u www-data 2>/dev/null || echo 33)
+        for writable_dir in \
+            /var/www/html/storage \
+            /var/www/html/storage/app \
+            /var/www/html/storage/logs \
+            /var/www/html/storage/framework \
+            /var/www/html/storage/framework/sessions \
+            /var/www/html/storage/framework/views \
+            /var/www/html/storage/framework/cache \
+            /var/www/html/bootstrap/cache; do
+            if [ ! -d "$writable_dir" ]; then
+                mkdir -p "$writable_dir" 2>/dev/null || true
+            fi
+            if [ -d "$writable_dir" ] && [ "$(stat -c '%u' "$writable_dir" 2>/dev/null || echo '')" != "$www_uid" ]; then
+                chown www-data:www-data "$writable_dir" 2>/dev/null || true
             fi
         done
         for extra_secret in initial_admin_password e2e_password; do

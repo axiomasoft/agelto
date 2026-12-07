@@ -54,6 +54,7 @@ $isolate = static function () use ($testingRoot): void {
         'DB_DATABASE' => 'agelto_test',
         'DB_URL' => '',
         'CACHE_STORE' => 'array',
+        'SETTINGS_CACHE_STORE' => 'array',
         'SESSION_DRIVER' => 'array',
         'QUEUE_CONNECTION' => $queue,
         'FILESYSTEM_DISK' => 'local',
