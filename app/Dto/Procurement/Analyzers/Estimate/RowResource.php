@@ -18,7 +18,7 @@ use Spatie\LaravelData\Data;
 final class RowResource extends Data
 {
     public function __construct(
-        #[Description('категория ресурса — material/machine/labor/overhead/other.')]
+        #[Description('категория ресурса — labor/machine/material/equipment/overhead/other.')]
         public ResourceType $resource_type,
         #[Description('наименование ресурса.')]
         public string $name,
@@ -40,5 +40,13 @@ final class RowResource extends Data
         #[Description('значение индекса пересчёта ресурса — второй множитель арифметики «базис × индекс ≈ текущая», не подпись индекса (она не хранится).')]
         #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
         public ?string $index_value = null,
+        #[Description('true для вычитаемого ресурса «с минусом».')]
+        public bool $is_deductible = false,
+        #[Description('стоимость доставки/перевозки ресурса (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $transport_cost = null,
+        #[Description('ЗСР ресурса (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $zsr_cost = null,
     ) {}
 }

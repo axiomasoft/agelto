@@ -287,7 +287,7 @@ test('разбор вложения восстанавливает потеря�
         $resource = Resource::query()->where('item_id', $item->id)->sole();
         expect(json_decode($item->analysis_provenance, true, flags: JSON_THROW_ON_ERROR)['source_location'])->toBe('Смета!A2')
             ->and([$item->unit_base, $item->unit_multiplier])->toBe(['м2', '100'])
-            ->and($resource->resource_type)->toBe(ResourceType::Other)
+            ->and($resource->resource_type)->toBe(ResourceType::Equipment)
             ->and([$resource->getAttribute('unit_base'), $resource->getAttribute('unit_multiplier')])->toBe(['м2', '100.000000']);
         $after = DB::table('prc_document_versions')->where('id', $basis->documentVersionId)->sole();
         expect([$after->published_analysis_run_id, $after->current_analysis_run_id, $after->analysis_generation])

@@ -29,6 +29,11 @@ final class RowAttributes extends Data
         'amount_since_start',
         'amount_since_year_start',
         'amount_reporting_period',
+        'is_deductible',
+        'vor_formula',
+        'vor_project_link',
+        'equipment_transport_cost',
+        'equipment_zsr_cost',
     ];
 
     /**
@@ -46,5 +51,17 @@ final class RowAttributes extends Data
         #[Description('КС-3 — стоимость за отчётный период (decimal-строка), заполняется только строкой row_type=summary_row.')]
         #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
         public ?string $amount_reporting_period = null,
+        #[Description('true для вычитаемых/исключаемых позиций «с минусом» (гл. XI 421/пр).')]
+        public bool $is_deductible = false,
+        #[Description('формула расчёта объёмов (графа 5 ВОР П11.1).')]
+        public ?string $vor_formula = null,
+        #[Description('ссылка на чертежи/спецификации/BIM/IFC (графа 6 ВОР П11.1).')]
+        public ?string $vor_project_link = null,
+        #[Description('стоимость доставки/перевозки оборудования (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $equipment_transport_cost = null,
+        #[Description('ЗСР оборудования (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $equipment_zsr_cost = null,
     ) {}
 }

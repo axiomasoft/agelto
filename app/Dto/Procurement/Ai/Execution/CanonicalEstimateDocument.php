@@ -145,7 +145,9 @@ final readonly class CanonicalEstimateDocument
                 'source_position_number' => $row['source_position_number'] ?? null, ...$evidence,
             ]];
             foreach ($row['resources'] ?? [] as $resource) {
-                $resources[] = ['row_index' => $index, 'resource_type' => (ResourceType::tryFrom($resource['resource_type']) ?? ResourceType::Other)->value,
+                $resourceType = ResourceType::tryFrom($resource['resource_type'])
+                    ?? throw new \InvalidArgumentException('Unsupported resource_type: '.$resource['resource_type']);
+                $resources[] = ['row_index' => $index, 'resource_type' => $resourceType->value,
                     'name' => $resource['name'], 'code' => $resource['code'] ?? null, 'unit' => $resource['unit'] ?? null,
                     ...UnitNormalizer::normalize($resource['unit'] ?? null),
                     'quantity' => $resource['quantity'] ?? null,

@@ -118,33 +118,37 @@ test('схема RowsChunkResponse раскладывает вложенные D
     $generator = new JsonSchemaGenerator;
 
     $schema = $generator->generate(RowsChunkResponse::class);
+    $rowDef = 'App_Dto_Procurement_Analyzers_Estimate_EstimateRow';
+    $resourceDef = 'App_Dto_Procurement_Analyzers_Estimate_RowResource';
+    $modifierDef = 'App_Dto_Procurement_Analyzers_Estimate_RowModifier';
+    $incompleteDef = 'App_Dto_Procurement_Analyzers_Estimate_IncompleteRow';
 
     expect($schema['properties']['rows']['type'])->toBe('array')
-        ->and($schema['properties']['rows']['items'])->toBe(['$ref' => '#/$defs/EstimateRow'])
-        ->and($schema['properties']['incomplete_items']['items'])->toBe(['$ref' => '#/$defs/IncompleteRow'])
-        ->and($schema['$defs'])->toHaveKeys(['EstimateRow', 'RowResource', 'RowModifier', 'IncompleteRow'])
-        ->and($schema['$defs']['EstimateRow']['properties']['row_type'])->toBe([
+        ->and($schema['properties']['rows']['items'])->toBe(['$ref' => '#/$defs/'.$rowDef])
+        ->and($schema['properties']['incomplete_items']['items'])->toBe(['$ref' => '#/$defs/'.$incompleteDef])
+        ->and($schema['$defs'])->toHaveKeys([$rowDef, $resourceDef, $modifierDef, $incompleteDef])
+        ->and($schema['$defs'][$rowDef]['properties']['row_type'])->toBe([
             'description' => 'section_header/subsection_header/item/subtotal/summary_row.',
             'type' => 'string',
             'enum' => ['section_header', 'subsection_header', 'item', 'subtotal', 'summary_row'],
         ])
-        ->and($schema['$defs']['EstimateRow']['properties']['resources']['items'])->toBe(['$ref' => '#/$defs/RowResource']);
+        ->and($schema['$defs'][$rowDef]['properties']['resources']['items'])->toBe(['$ref' => '#/$defs/'.$resourceDef]);
 });
 
 test('схема RowsChunkResponse несёт EstimateRow.quality как необязательное поле с description и RowQuality в $defs', function (): void {
     $generator = new JsonSchemaGenerator;
 
     $schema = $generator->generate(RowsChunkResponse::class);
+    $rowDef = 'App_Dto_Procurement_Analyzers_Estimate_EstimateRow';
+    $qualityDef = 'App_Dto_Procurement_Analyzers_Estimate_RowQuality';
 
-    expect($schema['$defs']['EstimateRow']['required'])->not->toContain('quality')
-        ->and($schema['$defs']['EstimateRow']['properties']['quality'])->toBe([
+    expect($schema['$defs'][$rowDef]['required'])->not->toContain('quality')
+        ->and($schema['$defs'][$rowDef]['properties']['quality'])->toBe([
             'description' => 'носитель неопределённости строки — причина, по которой перечисленные в нём поля этой строки нельзя считать надёжными; отсутствует/null на строке, прочитанной полностью.',
-            'anyOf' => [['$ref' => '#/$defs/RowQuality'], ['type' => 'null']],
+            'anyOf' => [['$ref' => '#/$defs/'.$qualityDef], ['type' => 'null']],
         ])
-        // remediation сохраняет замороженный provider-contract: новая backend-only причина
-        // RequiredFieldMissing исключена из схемы, а исторические значения остаются byte-for-byte.
-        ->and($schema['$defs']['RowQuality']['properties']['reason']['enum'])->toBe(['unreadable', 'arithmetic_mismatch', 'numbering_gap'])
-        ->and($schema['$defs']['RowQuality']['required'])->toBe(['reason', 'fields']);
+        ->and($schema['$defs'][$qualityDef]['properties']['reason']['enum'])->toBe(['unreadable'])
+        ->and($schema['$defs'][$qualityDef]['required'])->toBe(['reason', 'fields']);
 });
 
 test('схема PassportResponse несёт regulatory_base и вложенные regulatory_amendments/index_letter EstimatePassport', function (): void {
@@ -153,17 +157,30 @@ test('схема PassportResponse несёт regulatory_base и вложенны
     $schema = $generator->generate(PassportResponse::class);
 
     expect($schema['properties'])->toHaveKey('regulatory_base')
-        ->and($schema['$defs']['EstimatePassport']['properties'])->toHaveKeys(['regulatory_amendments', 'index_letter']);
+        ->and($schema['$defs']['App_Dto_Procurement_Analyzers_Estimate_EstimatePassport']['properties'])->toHaveKeys([
+            'regulatory_amendments',
+            'index_letter',
+            'form_variant',
+            'tax_regime',
+            'vat_rate',
+            'input_vat_compensation_amount',
+            'frsn_date',
+            'estimate_guid',
+            'unit_scale_rub',
+        ])
+        ->and($schema['$defs']['App_Dto_Procurement_Analyzers_Estimate_EstimatePassport']['properties']['tax_regime'])->toHaveKey('anyOf');
 });
 
 test('рекурсивный TotalLine.children резолвится через $ref без бесконечной рекурсии', function (): void {
     $generator = new JsonSchemaGenerator;
 
     $schema = $generator->generate(TotalsResponse::class);
+    $totalsBlockDef = 'App_Dto_Procurement_Analyzers_Estimate_EstimateTotalsBlock';
+    $totalLineDef = 'App_Dto_Procurement_Analyzers_Estimate_TotalLine';
 
-    expect($schema['$defs'])->toHaveKeys(['EstimateTotalsBlock', 'TotalLine'])
-        ->and($schema['$defs']['TotalLine']['properties']['children']['items'])->toBe(['$ref' => '#/$defs/TotalLine'])
-        ->and($schema['$defs']['TotalLine']['required'])->toBe(['label']);
+    expect($schema['$defs'])->toHaveKeys([$totalsBlockDef, $totalLineDef])
+        ->and($schema['$defs'][$totalLineDef]['properties']['children']['items'])->toBe(['$ref' => '#/$defs/'.$totalLineDef])
+        ->and($schema['$defs'][$totalLineDef]['required'])->toBe(['label']);
 
     // Сериализация не должна зацикливаться — само выполнение теста является гарантией.
     json_encode($schema, JSON_THROW_ON_ERROR);

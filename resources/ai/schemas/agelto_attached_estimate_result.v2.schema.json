@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agelto Attached Estimate Extraction Output v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["estimates"],
+  "properties": {
+    "estimates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ordinal", "estimate_number", "currency", "source_sheet_name",
+          "source_row_start", "source_row_end", "source_page_start", "source_page_end",
+          "total_amount", "passport", "rows", "totals"
+        ],
+        "properties": {
+          "ordinal": { "type": "integer", "description": "1-based порядковый номер сметы в документе." },
+          "estimate_number": { "type": ["string", "null"] },
+          "currency": { "type": "string", "description": "3-буквенный код ISO 4217, напр. RUB." },
+          "source_sheet_name": { "type": ["string", "null"] },
+          "source_row_start": { "type": ["integer", "null"] },
+          "source_row_end": { "type": ["integer", "null"] },
+          "source_page_start": { "type": ["integer", "null"], "description": "1-based начальная страница." },
+          "source_page_end": { "type": ["integer", "null"], "description": "1-based конечная страница." },
+          "total_amount": { "type": ["string", "null"], "description": "Итоговая сумма сметы десятичной строкой с точкой (null для ВОР)." },
+          "passport": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "estimate_type", "form_variant", "calc_method", "tax_regime",
+              "vat_rate", "input_vat_compensation_amount",
+              "base_year", "price_level", "regulatory_base", "regulatory_amendments",
+              "frsn_date", "index_letter", "estimate_guid",
+              "object_name", "address", "software",
+              "document_number", "document_date", "period_start", "period_end",
+              "contract_number", "contract_date",
+              "labor_hours_workers", "labor_hours_machinists",
+              "unit_scale_rub", "rows_expected"
+            ],
+            "properties": {
+              "estimate_type": {
+                "anyOf": [
+                  { "type": "string", "enum": ["local_estimate","act","ks3","vor","market_analysis","resource_calculation","defect_list","object_estimate","summary_estimate","commercial"] },
+                  { "type": "null" }
+                ]
+              },
+              "form_variant": {
+                "anyOf": [
+                  { "type": "string", "enum": ["bim_421_12col","rim_421_12col","mds_81_35_11col","resource_421_10col","ks2_okud_0322005","ks3_okud_0322001","vor_3_01","market_analysis_4_02","object_estimate_3_01","summary_estimate_3_01","commercial_freeform","other"] },
+                  { "type": "null" }
+                ]
+              },
+              "calc_method": {
+                "anyOf": [
+                  { "type": "string", "enum": ["base_index", "resource_index", "resource"] },
+                  { "type": "null" }
+                ]
+              },
+              "tax_regime": {
+                "anyOf": [
+                  { "type": "string", "enum": ["osno_vat_22","transitional_vat_20","reduced_vat_10","usn_no_vat_compensation","usn_vat_5","usn_vat_7","vat_exempt_no_compensation"] },
+                  { "type": "null" }
+                ]
+              },
+              "vat_rate": { "type": ["string", "null"], "description": "Фактическая ставка НДС в процентах как напечатано: '22', '20', '10', '7', '5', '0' или null." },
+              "input_vat_compensation_amount": { "type": ["string", "null"], "description": "Сумма компенсации входного НДС при УСН (если есть в концовке)." },
+              "base_year": { "type": ["integer", "null"] },
+              "price_level": { "type": ["string", "null"] },
+              "regulatory_base": { "type": ["string", "null"] },
+              "regulatory_amendments": { "type": ["string", "null"] },
+              "frsn_date": { "type": ["string", "null"], "description": "Дата редакции ФРСН из шапки (ISO YYYY-MM-DD, если определима)." },
+              "index_letter": { "type": ["string", "null"] },
+              "estimate_guid": { "type": ["string", "null"] },
+              "object_name": { "type": ["string", "null"] },
+              "address": { "type": ["string", "null"] },
+              "software": { "type": ["string", "null"] },
+              "document_number": { "type": ["string", "null"] },
+              "document_date": { "type": ["string", "null"], "description": "ISO YYYY-MM-DD." },
+              "period_start": { "type": ["string", "null"], "description": "ISO YYYY-MM-DD." },
+              "period_end": { "type": ["string", "null"], "description": "ISO YYYY-MM-DD." },
+              "contract_number": { "type": ["string", "null"] },
+              "contract_date": { "type": ["string", "null"], "description": "ISO YYYY-MM-DD." },
+              "labor_hours_workers": { "type": ["string", "null"] },
+              "labor_hours_machinists": { "type": ["string", "null"] },
+              "unit_scale_rub": { "type": "integer", "enum": [1, 1000] },
+              "rows_expected": { "type": ["integer", "null"] }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "row_index", "row_type", "source_position_number", "code", "name",
+                "unit", "quantity", "is_deductible",
+                "unit_price_base", "unit_price_curr",
+                "index_code", "index_value", "total_price_base", "total_price_curr",
+                "work_type_name", "vor_formula", "vor_project_link",
+                "equipment_costs", "modifiers", "ks3_amounts", "quality",
+                "source_location", "resources"
+              ],
+              "properties": {
+                "row_index": { "type": "integer" },
+                "row_type": { "type": "string", "enum": ["section_header", "subsection_header", "item", "subtotal", "summary_row"] },
+                "source_position_number": { "type": ["string", "null"] },
+                "code": { "type": ["string", "null"] },
+                "name": { "type": "string" },
+                "unit": { "type": ["string", "null"] },
+                "quantity": { "type": ["string", "null"] },
+                "is_deductible": { "type": "boolean", "description": "true для вычитаемых/исключаемых позиций «с минусом» и корректировочных строк (гл. XI 421/пр)." },
+                "unit_price_base": { "type": ["string", "null"] },
+                "unit_price_curr": { "type": ["string", "null"] },
+                "index_code": { "type": ["string", "null"] },
+                "index_value": { "type": ["string", "null"] },
+                "total_price_base": { "type": ["string", "null"] },
+                "total_price_curr": { "type": ["string", "null"] },
+                "work_type_name": { "type": ["string", "null"] },
+                "vor_formula": { "type": ["string", "null"], "description": "Формула расчёта объёмов (графа 5 ВОР П11.1)." },
+                "vor_project_link": { "type": ["string", "null"], "description": "Ссылка на чертежи/спецификации/BIM/IFC (графа 6 ВОР П11.1)." },
+                "equipment_costs": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["transport_cost", "zsr_cost"],
+                      "properties": {
+                        "transport_cost": { "type": ["string", "null"], "description": "Стоимость доставки/перевозки оборудования." },
+                        "zsr_cost": { "type": ["string", "null"], "description": "Заготовительно-складские расходы (ЗСР) оборудования." }
+                      }
+                    },
+                    { "type": "null" }
+                  ]
+                },
+                "modifiers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["code", "value", "kind"],
+                    "properties": {
+                      "code": { "type": ["string", "null"] },
+                      "value": { "type": "string" },
+                      "kind": {
+                        "anyOf": [
+                          { "type": "string", "enum": ["qty", "price", "correction", "winter", "recalculation", "other"] },
+                          { "type": "null" }
+                        ]
+                      }
+                    }
+                  }
+                },
+                "ks3_amounts": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["since_start", "since_year_start", "reporting_period"],
+                      "properties": {
+                        "since_start": { "type": ["string", "null"] },
+                        "since_year_start": { "type": ["string", "null"] },
+                        "reporting_period": { "type": ["string", "null"] }
+                      }
+                    },
+                    { "type": "null" }
+                  ]
+                },
+                "quality": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["reason", "fields"],
+                      "properties": {
+                        "reason": { "type": "string", "enum": ["unreadable"] },
+                        "fields": { "type": "array", "items": { "type": "string" } }
+                      }
+                    },
+                    { "type": "null" }
+                  ]
+                },
+                "source_location": { "type": "string" },
+                "resources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "resource_type", "code", "name", "unit", "quantity",
+                      "is_deductible", "price_base", "price_curr",
+                      "index_code", "index_value", "transport_cost", "zsr_cost"
+                    ],
+                    "properties": {
+                      "resource_type": { "type": "string", "enum": ["labor", "machine", "material", "equipment", "overhead", "other"] },
+                      "code": { "type": ["string", "null"] },
+                      "name": { "type": "string" },
+                      "unit": { "type": ["string", "null"] },
+                      "quantity": { "type": ["string", "null"] },
+                      "is_deductible": { "type": "boolean" },
+                      "price_base": { "type": ["string", "null"] },
+                      "price_curr": { "type": ["string", "null"] },
+                      "index_code": { "type": ["string", "null"] },
+                      "index_value": { "type": ["string", "null"] },
+                      "transport_cost": { "type": ["string", "null"] },
+                      "zsr_cost": { "type": ["string", "null"] }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["node_id", "parent_id", "label", "kind", "rate", "value", "chapter_number", "source_location"],
+              "properties": {
+                "node_id": { "type": "string" },
+                "parent_id": { "type": ["string", "null"] },
+                "label": { "type": "string" },
+                "kind": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "direct_costs", "labor", "machinist_salary", "materials", "machines", "equipment",
+                        "overhead", "profit", "limited", "contingency_reserve",
+                        "subtotal_no_vat", "input_vat_compensation", "subtotal_with_compensation",
+                        "vat", "grand_total", "returnable_informational", "additional", "other"
+                      ]
+                    },
+                    { "type": "null" }
+                  ]
+                },
+                "rate": { "type": ["string", "null"] },
+                "value": { "type": ["string", "null"] },
+                "chapter_number": { "type": ["integer", "null"] },
+                "source_location": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

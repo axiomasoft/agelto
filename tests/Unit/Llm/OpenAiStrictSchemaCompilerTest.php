@@ -7,11 +7,13 @@ use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
+use App\Exceptions\Llm\InvalidSchemaException;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
 use App\Services\Llm\Schema\JsonSchemaGenerator;
 use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
 use App\Services\Llm\Schema\ProviderSchemaCompiler;
+use Illuminate\Support\Facades\Log;
 
 /**
  * @param  array<string, mixed>  $node
@@ -52,11 +54,9 @@ function assertEveryObjectNodeIsStrict(array $node, string $path = '#'): void
 
 test('все схемы пайплайна смет компилируются в строгий формат с additionalProperties=false и полным required', function (string $dtoClass): void {
     $canonical = new CanonicalSchema((new JsonSchemaGenerator)->generate($dtoClass, canonical: true));
-    $strictCompiled = (new OpenAiStrictSchemaCompiler)->compile($canonical);
     $providerCompiled = (new ProviderSchemaCompiler)->compile($canonical);
     $strictified = (new OpenAiStrictSchemaCompiler)->strictify($providerCompiled->definition);
 
-    assertEveryObjectNodeIsStrict($strictCompiled->definition);
     assertEveryObjectNodeIsStrict($strictified);
 })->with([
     'ScreeningResult' => [ScreeningResult::class],
@@ -84,4 +84,84 @@ test('канонический валидатор и Spatie Data принима�
         ->and($dto->classification_note)->toBeNull()
         ->and($dto->document_type->value)->toBe('estimate')
         ->and($dto->estimate_cardinality->value)->toBe('single');
+});
+
+test('strictify сохраняет не-nullable поля с дефолтами (resources = [], is_deductible = false) без превращения в nullable', function (): void {
+    $canonical = new CanonicalSchema((new JsonSchemaGenerator)->generate(ExtractionOutput::class, canonical: true));
+    $providerCompiled = (new ProviderSchemaCompiler)->compile($canonical);
+    $strictified = (new OpenAiStrictSchemaCompiler)->strictify($providerCompiled->definition);
+
+    $rowProps = $strictified['properties']['rows']['items']['properties']['row']['properties'];
+    $resourceProps = $rowProps['resources']['items']['properties'];
+
+    expect($rowProps['resources']['type'])->toBe('array')
+        ->and($rowProps['resources'])->not->toHaveKey('anyOf')
+        ->and($strictified['properties']['rows']['items']['properties']['row']['required'])->toContain('resources')
+        ->and($resourceProps['is_deductible']['type'])->toBe('boolean')
+        ->and($rowProps['resources']['items']['required'])->toContain('is_deductible');
+});
+
+test('strictify и audit отклоняют нарушения OpenAI/Gemini FSM-лимитов через InvalidSchemaException', function (): void {
+    $compiler = new OpenAiStrictSchemaCompiler;
+
+    // 1. Запрещённый корневой anyOf
+    expect(fn () => $compiler->strictify([
+        'anyOf' => [
+            ['type' => 'object', 'properties' => ['a' => ['type' => 'string']]],
+            ['type' => 'null'],
+        ],
+    ]))->toThrow(InvalidSchemaException::class, 'root must be {"type": "object"}');
+
+    // 2. Запрещённые ключевые слова (oneOf / allOf / not / format / default / $id)
+    foreach (['oneOf' => [['type' => 'string']], 'allOf' => [['type' => 'string']], 'not' => ['type' => 'null'], 'format' => 'date', 'default' => 'x', '$id' => 'https://x'] as $kw => $val) {
+        expect(fn () => $compiler->strictify([
+            'type' => 'object',
+            'properties' => ['f' => ['type' => 'string', $kw => $val]],
+        ]))->toThrow(InvalidSchemaException::class, $kw);
+    }
+
+    // 3. Глубина > 10
+    $deep = ['type' => 'string'];
+    for ($i = 0; $i < 11; $i++) {
+        $deep = ['type' => 'object', 'properties' => ['nested' => $deep]];
+    }
+    expect(fn () => $compiler->strictify($deep))
+        ->toThrow(InvalidSchemaException::class, 'nesting depth');
+
+    // 4. Свыше 5000 properties
+    $manyProps = [];
+    for ($i = 0; $i < 5001; $i++) {
+        $manyProps["p{$i}"] = ['type' => 'string'];
+    }
+    expect(fn () => $compiler->strictify(['type' => 'object', 'properties' => $manyProps]))
+        ->toThrow(InvalidSchemaException::class, 'property count');
+
+    // 5. Свыше 1000 enum-значений
+    $tooManyEnums = array_map(static fn (int $i): string => "v{$i}", range(1, 1001));
+    expect(fn () => $compiler->strictify([
+        'type' => 'object',
+        'properties' => ['e' => ['type' => 'string', 'enum' => $tooManyEnums]],
+    ]))->toThrow(InvalidSchemaException::class, 'enum value count');
+
+    // 6. Превышение бюджета байтов Gemini FSM (14 KiB) в audit()
+    $largeProps = [];
+    for ($i = 0; $i < 250; $i++) {
+        $largeProps["field_with_long_name_{$i}"] = ['type' => 'string', 'description' => str_repeat('а', 40)];
+    }
+    $largeStrict = $compiler->strictify(['type' => 'object', 'properties' => $largeProps]);
+    expect(fn () => $compiler->audit($largeStrict, OpenAiStrictSchemaCompiler::GEMINI_FSM_WARN_BYTES))
+        ->toThrow(InvalidSchemaException::class, 'FSM budget');
+});
+
+test('strictify логирует warning при превышении порога 14 336 байт', function (): void {
+    Log::spy();
+
+    $largeProps = [];
+    for ($i = 0; $i < 250; $i++) {
+        $largeProps["field_with_long_name_{$i}"] = ['type' => 'string', 'description' => str_repeat('a', 40)];
+    }
+
+    (new OpenAiStrictSchemaCompiler)->strictify(['type' => 'object', 'properties' => $largeProps]);
+
+    Log::shouldHaveReceived('warning')->once();
 });

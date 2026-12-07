@@ -110,7 +110,9 @@ final readonly class JsonSchemaGenerator
         }
 
         if ($type->getName() === 'array') {
-            return $this->arraySchema($parameter, $constructor, $defs, $canonical);
+            $schema = $this->arraySchema($parameter, $constructor, $defs, $canonical);
+
+            return $this->allowsNull($parameter) ? $this->withNull($schema) : $schema;
         }
 
         $schema = $this->namedTypeSchema($type->getName(), $constructor->getDeclaringClass(), $defs, $canonical);
@@ -142,9 +144,15 @@ final readonly class JsonSchemaGenerator
      */
     private function enumSchema(string $enum): array
     {
+        $reflection = new ReflectionEnum($enum);
+        $backingType = $reflection->getBackingType();
+        $schemaType = $backingType instanceof ReflectionNamedType && $backingType->getName() === 'int'
+            ? 'integer'
+            : 'string';
+
         $values = [];
 
-        foreach (new ReflectionEnum($enum)->getCases() as $case) {
+        foreach ($reflection->getCases() as $case) {
             if ($case->getAttributes(ExcludeFromProviderSchema::class) !== []) {
                 continue;
             }
@@ -152,7 +160,7 @@ final readonly class JsonSchemaGenerator
             $values[] = $case->getBackingValue();
         }
 
-        return ['type' => 'string', 'enum' => $values];
+        return ['type' => $schemaType, 'enum' => $values];
     }
 
     /**
@@ -162,7 +170,7 @@ final readonly class JsonSchemaGenerator
      */
     private function dataClassRef(string $class, array &$defs, bool $canonical): array
     {
-        $key = new ReflectionClass($class)->getShortName();
+        $key = str_replace('\\', '_', ltrim($class, '\\'));
 
         if (! isset($defs[$key])) {
             // Резервируем ключ до рекурсивного вызова — TotalLine ссылается сама на себя (children).
@@ -204,7 +212,7 @@ final readonly class JsonSchemaGenerator
      */
     private function withNull(array $schema): array
     {
-        if (isset($schema['$ref'])) {
+        if (isset($schema['$ref']) || isset($schema['enum'])) {
             return ['anyOf' => [$schema, ['type' => 'null']]];
         }
 

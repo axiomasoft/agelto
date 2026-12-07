@@ -4,28 +4,27 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Estimate;
 
-use App\Attributes\Ai\Alias;
-
 /**
- * Классификация ресурса позиции сметы (перенос v1 EstimateResourceType + перенос словаря
- * синонимов, docs/dev/ai/estimate-extraction.md). #[Alias] на кейсах — часть системной
- * инструкции ЛЮБОГО шага, читающего построчные позиции (§2): LLM обязана сопоставлять русские
- * заголовки колонок/категории ресурсов с этими каноническими именами независимо от формулировки
- * в конкретном документе. Other — задел под ресурсы, не попадающие в 4 классических типа v1.
+ * Классификация ресурса позиции сметы. Синонимы перенесены в БД-словарь `estimate_resource_types`.
  */
 enum ResourceType: string
 {
-    #[Alias(aliases: ['ЗП', 'ОТ', 'ЗПМ', 'Трудозатраты', 'чел.час', 'ОТ(ЗТ)', 'ОТм(ЗТм)'])]
     case Labor = 'labor';
-
-    #[Alias(aliases: ['ЭМ', 'маш.час', 'Машины и механизмы', 'ФСЭМ'])]
     case Machine = 'machine';
-
-    #[Alias(aliases: ['МАТ', 'мат.ресурс', 'ФССЦ', 'прайс-листы', 'М'])]
     case Material = 'material';
-
-    #[Alias(aliases: ['НР', 'СП', 'Накладные расходы', 'Прибыль'])]
+    case Equipment = 'equipment';
     case Overhead = 'overhead';
-
     case Other = 'other';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Labor => 'Трудозатраты',
+            self::Machine => 'Машины и механизмы',
+            self::Material => 'Материалы',
+            self::Equipment => 'Оборудование',
+            self::Overhead => 'Накладные расходы',
+            self::Other => 'Прочее',
+        };
+    }
 }

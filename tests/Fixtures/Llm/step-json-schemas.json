@@ -1,7 +1,7 @@
 {
     "DiscoveryResponse": {
         "$defs": {
-            "DiscoveryMarkerLine": {
+            "App_Dto_Procurement_Analyzers_Estimate_DiscoveryMarkerLine": {
                 "type": "object",
                 "properties": {
                     "page": {
@@ -38,7 +38,7 @@
                 "description": "маркеры границ смет, найденные в текущем окне, в порядке страниц.",
                 "type": "array",
                 "items": {
-                    "$ref": "#/$defs/DiscoveryMarkerLine"
+                    "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_DiscoveryMarkerLine"
                 }
             }
         },
@@ -47,20 +47,30 @@
     },
     "PassportResponse": {
         "$defs": {
-            "EstimatePassport": {
+            "App_Dto_Procurement_Analyzers_Estimate_EstimatePassport": {
                 "type": "object",
                 "properties": {
                     "type": {
-                        "description": "тип сметного документа — local_estimate/act/resource_calculation/defect_list, если не уверена — null.",
-                        "type": [
-                            "string",
-                            "null"
-                        ],
-                        "enum": [
-                            "local_estimate",
-                            "act",
-                            "resource_calculation",
-                            "defect_list"
+                        "description": "тип сметного документа — local_estimate/act/ks3/vor/market_analysis/resource_calculation/defect_list/object_estimate/summary_estimate/commercial, если не уверена — null.",
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "local_estimate",
+                                    "act",
+                                    "ks3",
+                                    "vor",
+                                    "market_analysis",
+                                    "resource_calculation",
+                                    "defect_list",
+                                    "object_estimate",
+                                    "summary_estimate",
+                                    "commercial"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
                         ]
                     },
                     "reference": {
@@ -72,15 +82,19 @@
                     },
                     "target": {
                         "description": "направление объекта — construction/renovation/medical_equipment/engineering.",
-                        "type": [
-                            "string",
-                            "null"
-                        ],
-                        "enum": [
-                            "construction",
-                            "renovation",
-                            "medical_equipment",
-                            "engineering"
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "construction",
+                                    "renovation",
+                                    "medical_equipment",
+                                    "engineering"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
                         ]
                     },
                     "address": {
@@ -124,26 +138,103 @@
                             "string",
                             "null"
                         ]
+                    },
+                    "form_variant": {
+                        "description": "вариант печатной формы сметного документа (12-графка БИМ/РИМ, 11-графка МДС, КС-2, КС-3, ВОР и др.).",
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "bim_421_12col",
+                                    "rim_421_12col",
+                                    "mds_81_35_11col",
+                                    "resource_421_10col",
+                                    "ks2_okud_0322005",
+                                    "ks3_okud_0322001",
+                                    "vor_3_01",
+                                    "market_analysis_4_02",
+                                    "object_estimate_3_01",
+                                    "summary_estimate_3_01",
+                                    "commercial_freeform",
+                                    "other"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "tax_regime": {
+                        "description": "налоговый режим сметы по 425-ФЗ (osno_vat_22, transitional_vat_20, reduced_vat_10, usn_no_vat_compensation, usn_vat_5, usn_vat_7, vat_exempt_no_compensation).",
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "osno_vat_22",
+                                    "transitional_vat_20",
+                                    "reduced_vat_10",
+                                    "usn_no_vat_compensation",
+                                    "usn_vat_5",
+                                    "usn_vat_7",
+                                    "vat_exempt_no_compensation"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "vat_rate": {
+                        "description": "фактическая ставка НДС в процентах как напечатано: \"22\", \"20\", \"10\", \"7\", \"5\", \"0\" или null.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "input_vat_compensation_amount": {
+                        "description": "сумма компенсации входного НДС при УСН (если есть в концовке), decimal-строка.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "frsn_date": {
+                        "description": "дата редакции ФРСН из шапки (ISO YYYY-MM-DD, если определима).",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "estimate_guid": {
+                        "description": "GUID сметы из шапки или ГГЭ/ГСФХ-файла, если указан.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "unit_scale_rub": {
+                        "description": "масштаб рублей: 1 (руб.) или 1000 (тыс. руб.).",
+                        "type": "integer"
                     }
                 },
                 "required": [],
                 "additionalProperties": false
             },
-            "EstimateTotalsBlock": {
+            "App_Dto_Procurement_Analyzers_Estimate_EstimateTotalsBlock": {
                 "type": "object",
                 "properties": {
                     "footer": {
                         "description": "корневые итоговые строки сметы (рекурсивные — см. TotalLine.children).",
                         "type": "array",
                         "items": {
-                            "$ref": "#/$defs/TotalLine"
+                            "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_TotalLine"
                         }
                     }
                 },
                 "required": [],
                 "additionalProperties": false
             },
-            "EstimateWorkType": {
+            "App_Dto_Procurement_Analyzers_Estimate_EstimateWorkType": {
                 "type": "object",
                 "properties": {
                     "title": {
@@ -196,7 +287,7 @@
                         "description": "вложенные виды работ (группа → вид).",
                         "type": "array",
                         "items": {
-                            "$ref": "#/$defs/EstimateWorkType"
+                            "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_EstimateWorkType"
                         }
                     }
                 },
@@ -205,7 +296,7 @@
                 ],
                 "additionalProperties": false
             },
-            "TotalLine": {
+            "App_Dto_Procurement_Analyzers_Estimate_TotalLine": {
                 "type": "object",
                 "properties": {
                     "label": {
@@ -221,17 +312,34 @@
                     },
                     "kind": {
                         "description": "машиночитаемая пометка типа начисления, если модель распознаёт по label; иначе null — детерминированное доопределение по label этим планом не строится (долг).",
-                        "type": [
-                            "string",
-                            "null"
-                        ],
-                        "enum": [
-                            "overhead",
-                            "profit",
-                            "vat",
-                            "total",
-                            "additional",
-                            "other"
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "direct_costs",
+                                    "labor",
+                                    "machinist_salary",
+                                    "materials",
+                                    "machines",
+                                    "equipment",
+                                    "overhead",
+                                    "profit",
+                                    "limited",
+                                    "contingency_reserve",
+                                    "subtotal_no_vat",
+                                    "input_vat_compensation",
+                                    "subtotal_with_compensation",
+                                    "vat",
+                                    "grand_total",
+                                    "returnable_informational",
+                                    "total",
+                                    "additional",
+                                    "other"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
                         ]
                     },
                     "chapter_number": {
@@ -252,7 +360,7 @@
                         "description": "вложенные строки («в том числе»).",
                         "type": "array",
                         "items": {
-                            "$ref": "#/$defs/TotalLine"
+                            "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_TotalLine"
                         }
                     }
                 },
@@ -266,7 +374,7 @@
         "properties": {
             "passport": {
                 "description": "тип/обоснование/направление/адрес/программа-генератор/договор — прямое соответствие prc_estimates.passport (jsonb).",
-                "$ref": "#/$defs/EstimatePassport"
+                "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_EstimatePassport"
             },
             "estimate_number": {
                 "description": "номер/идентификатор сметы, если указан в документе.",
@@ -308,7 +416,7 @@
                 "description": "итоги/начисления, если документ виден целиком и подвал попал в контекст; иначе null — запрашиваются отдельно через extract_totals.",
                 "anyOf": [
                     {
-                        "$ref": "#/$defs/EstimateTotalsBlock"
+                        "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_EstimateTotalsBlock"
                     },
                     {
                         "type": "null"
@@ -317,13 +425,18 @@
             },
             "calc_method": {
                 "description": "метод расчёта сметы — базисно-индексный или ресурсный; документ не называет метод явно — null, бэкенд не подставляет значение по умолчанию.",
-                "type": [
-                    "string",
-                    "null"
-                ],
-                "enum": [
-                    "base_index",
-                    "resource"
+                "anyOf": [
+                    {
+                        "type": "string",
+                        "enum": [
+                            "base_index",
+                            "resource_index",
+                            "resource"
+                        ]
+                    },
+                    {
+                        "type": "null"
+                    }
                 ]
             },
             "labor_hours_workers": {
@@ -372,7 +485,7 @@
                 "description": "виды работ и их иерархия — заполняет ТОЛЬКО детерминированный маппер .gsfx (нормативы НР/СП, parent_id), LLM этот массив не порождает: боевой LLM-ответ всегда несёт пустой список — work_type_name отдельной позиции идёт полем EstimateRow::$work_type_name, не через этот массив.",
                 "type": "array",
                 "items": {
-                    "$ref": "#/$defs/EstimateWorkType"
+                    "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_EstimateWorkType"
                 }
             }
         },
@@ -383,7 +496,7 @@
     },
     "RowsChunkResponse": {
         "$defs": {
-            "EstimateRow": {
+            "App_Dto_Procurement_Analyzers_Estimate_EstimateRow": {
                 "type": "object",
                 "properties": {
                     "row_index": {
@@ -493,14 +606,14 @@
                         "description": "ресурсы позиции (материалы/машины/труд/накладные).",
                         "type": "array",
                         "items": {
-                            "$ref": "#/$defs/RowResource"
+                            "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_RowResource"
                         }
                     },
                     "attributes": {
                         "description": "фиксированная схема attributes (коэффициенты + КС-3, см. RowAttributes) — null, если строка не несёт ни коэффициентов, ни КС-3-разрезов.",
                         "anyOf": [
                             {
-                                "$ref": "#/$defs/RowAttributes"
+                                "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_RowAttributes"
                             },
                             {
                                 "type": "null"
@@ -511,7 +624,7 @@
                         "description": "носитель неопределённости строки — причина, по которой перечисленные в нём поля этой строки нельзя считать надёжными; отсутствует/null на строке, прочитанной полностью.",
                         "anyOf": [
                             {
-                                "$ref": "#/$defs/RowQuality"
+                                "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_RowQuality"
                             },
                             {
                                 "type": "null"
@@ -526,7 +639,7 @@
                 ],
                 "additionalProperties": false
             },
-            "IncompleteRow": {
+            "App_Dto_Procurement_Analyzers_Estimate_IncompleteRow": {
                 "type": "object",
                 "properties": {
                     "reason": {
@@ -562,14 +675,14 @@
                 ],
                 "additionalProperties": false
             },
-            "RowAttributes": {
+            "App_Dto_Procurement_Analyzers_Estimate_RowAttributes": {
                 "type": "object",
                 "properties": {
                     "modifiers": {
                         "description": "коэффициенты позиции.",
                         "type": "array",
                         "items": {
-                            "$ref": "#/$defs/RowModifier"
+                            "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_RowModifier"
                         }
                     },
                     "amount_since_start": {
@@ -592,12 +705,44 @@
                             "string",
                             "null"
                         ]
+                    },
+                    "is_deductible": {
+                        "description": "true для вычитаемых/исключаемых позиций «с минусом» (гл. XI 421/пр).",
+                        "type": "boolean"
+                    },
+                    "vor_formula": {
+                        "description": "формула расчёта объёмов (графа 5 ВОР П11.1).",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "vor_project_link": {
+                        "description": "ссылка на чертежи/спецификации/BIM/IFC (графа 6 ВОР П11.1).",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "equipment_transport_cost": {
+                        "description": "стоимость доставки/перевозки оборудования (decimal-строка).",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "equipment_zsr_cost": {
+                        "description": "ЗСР оборудования (decimal-строка).",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     }
                 },
                 "required": [],
                 "additionalProperties": false
             },
-            "RowModifier": {
+            "App_Dto_Procurement_Analyzers_Estimate_RowModifier": {
                 "type": "object",
                 "properties": {
                     "name": {
@@ -606,17 +751,21 @@
                     },
                     "kind": {
                         "description": "машиночитаемый род коэффициента — к количеству/к стоимости/поправочный/зимнее удорожание/пересчёт; свободный текст обоснования сюда не переносится — род выражается ЭТИМ полем, а не прозой (обоснование остаётся в code/name).",
-                        "type": [
-                            "string",
-                            "null"
-                        ],
-                        "enum": [
-                            "qty",
-                            "price",
-                            "correction",
-                            "winter",
-                            "recalculation",
-                            "other"
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "qty",
+                                    "price",
+                                    "correction",
+                                    "winter",
+                                    "recalculation",
+                                    "other"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
                         ]
                     },
                     "code": {
@@ -674,16 +823,14 @@
                 ],
                 "additionalProperties": false
             },
-            "RowQuality": {
+            "App_Dto_Procurement_Analyzers_Estimate_RowQuality": {
                 "type": "object",
                 "properties": {
                     "reason": {
                         "description": "причина, по которой перечисленные поля строки нельзя считать надёжными; модель вправе вернуть только unreadable — величину не удалось прочитать в источнике.",
                         "type": "string",
                         "enum": [
-                            "unreadable",
-                            "arithmetic_mismatch",
-                            "numbering_gap"
+                            "unreadable"
                         ]
                     },
                     "fields": {
@@ -700,16 +847,17 @@
                 ],
                 "additionalProperties": false
             },
-            "RowResource": {
+            "App_Dto_Procurement_Analyzers_Estimate_RowResource": {
                 "type": "object",
                 "properties": {
                     "resource_type": {
-                        "description": "категория ресурса — material/machine/labor/overhead/other.",
+                        "description": "категория ресурса — labor/machine/material/equipment/overhead/other.",
                         "type": "string",
                         "enum": [
                             "labor",
                             "machine",
                             "material",
+                            "equipment",
                             "overhead",
                             "other"
                         ]
@@ -766,6 +914,24 @@
                             "string",
                             "null"
                         ]
+                    },
+                    "is_deductible": {
+                        "description": "true для вычитаемого ресурса «с минусом».",
+                        "type": "boolean"
+                    },
+                    "transport_cost": {
+                        "description": "стоимость доставки/перевозки ресурса (decimal-строка).",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "zsr_cost": {
+                        "description": "ЗСР ресурса (decimal-строка).",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     }
                 },
                 "required": [
@@ -781,14 +947,14 @@
                 "description": "плоский список строк запрошенного диапазона/окна (включая заголовки разделов и промежуточные итоги).",
                 "type": "array",
                 "items": {
-                    "$ref": "#/$defs/EstimateRow"
+                    "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_EstimateRow"
                 }
             },
             "incomplete_items": {
                 "description": "буфер незавершённых строк на границе нарезки.",
                 "type": "array",
                 "items": {
-                    "$ref": "#/$defs/IncompleteRow"
+                    "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_IncompleteRow"
                 }
             }
         },
@@ -853,21 +1019,21 @@
     },
     "TotalsResponse": {
         "$defs": {
-            "EstimateTotalsBlock": {
+            "App_Dto_Procurement_Analyzers_Estimate_EstimateTotalsBlock": {
                 "type": "object",
                 "properties": {
                     "footer": {
                         "description": "корневые итоговые строки сметы (рекурсивные — см. TotalLine.children).",
                         "type": "array",
                         "items": {
-                            "$ref": "#/$defs/TotalLine"
+                            "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_TotalLine"
                         }
                     }
                 },
                 "required": [],
                 "additionalProperties": false
             },
-            "TotalLine": {
+            "App_Dto_Procurement_Analyzers_Estimate_TotalLine": {
                 "type": "object",
                 "properties": {
                     "label": {
@@ -883,17 +1049,34 @@
                     },
                     "kind": {
                         "description": "машиночитаемая пометка типа начисления, если модель распознаёт по label; иначе null — детерминированное доопределение по label этим планом не строится (долг).",
-                        "type": [
-                            "string",
-                            "null"
-                        ],
-                        "enum": [
-                            "overhead",
-                            "profit",
-                            "vat",
-                            "total",
-                            "additional",
-                            "other"
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "direct_costs",
+                                    "labor",
+                                    "machinist_salary",
+                                    "materials",
+                                    "machines",
+                                    "equipment",
+                                    "overhead",
+                                    "profit",
+                                    "limited",
+                                    "contingency_reserve",
+                                    "subtotal_no_vat",
+                                    "input_vat_compensation",
+                                    "subtotal_with_compensation",
+                                    "vat",
+                                    "grand_total",
+                                    "returnable_informational",
+                                    "total",
+                                    "additional",
+                                    "other"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
                         ]
                     },
                     "chapter_number": {
@@ -914,7 +1097,7 @@
                         "description": "вложенные строки («в том числе»).",
                         "type": "array",
                         "items": {
-                            "$ref": "#/$defs/TotalLine"
+                            "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_TotalLine"
                         }
                     }
                 },
@@ -928,7 +1111,7 @@
         "properties": {
             "totals": {
                 "description": "итоги/начисления сметы (дерево, см. EstimateTotalsBlock).",
-                "$ref": "#/$defs/EstimateTotalsBlock"
+                "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_EstimateTotalsBlock"
             }
         },
         "required": [

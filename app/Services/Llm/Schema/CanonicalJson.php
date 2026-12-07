@@ -4,25 +4,20 @@ declare(strict_types=1);
 
 namespace App\Services\Llm\Schema;
 
+use stdClass;
+
 /** Version 1: sorted object keys, ordered lists, exact strings, no float coercion. */
 final class CanonicalJson
 {
     /** @return array<string, mixed> */
     public static function decodeObject(string $json): array
     {
-        $decoded = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
-        if (! is_array($decoded) || ! str_starts_with(ltrim($json), '{')) {
+        $decoded = json_decode($json, false, flags: JSON_THROW_ON_ERROR);
+        if (! $decoded instanceof stdClass) {
             throw new \JsonException('Expected a JSON object.');
         }
-        $fields = [];
-        foreach ($decoded as $key => $value) {
-            if (! is_string($key)) {
-                throw new \JsonException('Expected named JSON fields.');
-            }
-            $fields[$key] = $value;
-        }
 
-        return $fields;
+        return self::objectToArray($decoded);
     }
 
     public static function encode(mixed $value, bool $unescapedLineTerminators = false): string
@@ -40,6 +35,29 @@ final class CanonicalJson
         return hash('sha256', self::encode($value, $unescapedLineTerminators));
     }
 
+    /** @return array<string, mixed> */
+    private static function objectToArray(stdClass $object): array
+    {
+        $fields = [];
+        foreach (get_object_vars($object) as $key => $value) {
+            $fields[(string) $key] = self::normalizeDecoded($value);
+        }
+
+        return $fields;
+    }
+
+    private static function normalizeDecoded(mixed $value): mixed
+    {
+        if ($value instanceof stdClass) {
+            return get_object_vars($value) === [] ? new stdClass : self::objectToArray($value);
+        }
+        if (is_array($value)) {
+            return array_map(self::normalizeDecoded(...), $value);
+        }
+
+        return $value;
+    }
+
     private static function sort(mixed $value): mixed
     {
         if (is_object($value)) {
@@ -50,6 +68,9 @@ final class CanonicalJson
         }
         if (! is_array($value)) {
             return $value;
+        }
+        if ($value === []) {
+            return [];
         }
         if (! array_is_list($value)) {
             ksort($value, SORT_STRING);

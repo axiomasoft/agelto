@@ -287,6 +287,7 @@ final class AdminPresentation
             'valid' => 'Пройдена',
             'suspicious' => 'Есть замечания',
             'invalid' => 'Есть существенные ошибки',
+            'arithmetic_discrepancy_flagged' => 'Расхождение арифметики',
         ],
     ];
 
@@ -324,6 +325,7 @@ final class AdminPresentation
             'valid' => 'success',
             'suspicious' => 'warning',
             'invalid' => 'danger',
+            'arithmetic_discrepancy_flagged' => 'danger',
         ],
         AnalysisStatus::class => [
             'pending' => 'gray',

@@ -14,7 +14,9 @@ use App\Attributes\Ai\ExcludeFromProviderSchema;
 enum RowQualityReason: string
 {
     case Unreadable = 'unreadable';
+    #[ExcludeFromProviderSchema]
     case ArithmeticMismatch = 'arithmetic_mismatch';
+    #[ExcludeFromProviderSchema]
     case NumberingGap = 'numbering_gap';
     #[ExcludeFromProviderSchema]
     case RequiredFieldMissing = 'required_field_missing';

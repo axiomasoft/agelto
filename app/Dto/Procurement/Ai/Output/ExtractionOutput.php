@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
+use App\Attributes\Ai\Description;
 use App\Services\Llm\Schema\SchemaConstraints;
 use Spatie\LaravelData\Data;
 
@@ -15,8 +16,10 @@ final class ExtractionOutput extends Data
      * @param  FlatTotalNode[]  $totals
      */
     public function __construct(
+        #[Description('извлечённые строки сметы с якорями.')]
         #[SchemaConstraints(['maxItems' => 4096])]
         public array $rows,
+        #[Description('плоское дерево итогов концевика.')]
         #[SchemaConstraints(['maxItems' => 4096])]
         public array $totals,
     ) {}

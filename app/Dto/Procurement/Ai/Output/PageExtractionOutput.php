@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Ai\Output;
 
+use App\Attributes\Ai\Description;
 use App\Services\Llm\Schema\SchemaConstraints;
 use Spatie\LaravelData\Data;
 
@@ -16,10 +17,13 @@ final class PageExtractionOutput extends Data
      * @param  int[]  $covered_pages
      */
     public function __construct(
+        #[Description('извлечённые строки сметы с якорями страниц.')]
         #[SchemaConstraints(['maxItems' => 4096])]
         public array $rows,
+        #[Description('плоское дерево итогов концевика.')]
         #[SchemaConstraints(['maxItems' => 4096])]
         public array $totals,
+        #[Description('0-based индексы полностью обработанных страниц окна.')]
         #[SchemaConstraints(['maxItems' => 4096])]
         public array $covered_pages,
     ) {}
