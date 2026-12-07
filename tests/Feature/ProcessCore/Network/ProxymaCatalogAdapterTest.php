@@ -184,8 +184,8 @@ test('слоты исключают финансовые настройки, а 
     $migrator = app('migrator');
     expect($migrator->getMigrationFiles($migrator->paths()))->toHaveKeys([
         '2026_11_09_000001_create_pxm_authority_tables',
-        '2026_11_10_000014_restore_binding_audit_type',
-        '2026_12_04_000016_allow_profile_health_audit',
+        '2026_11_10_000012_protect_health_facts',
+        '2026_11_10_000013_pin_health_claims',
     ]);
 });
 

@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Services\Procurement\Proxyma\Transport\AgeltoPhysicalHttpTransport;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Execution\RequestTimeoutPolicy;
 use Proxyma\Domain\Execution\ResponseProfile;
@@ -136,7 +135,7 @@ test('ограничивает распакованный ответ и осво
     $profile = new ResponseProfile('raw', maxWireBytes: 65536, maxEntityBytes: 8192, maxTextBytes: 8192);
     $prepared = $this->physicalPrepared('/gzip-large', responseProfile: $profile);
     $capability = $this->physicalCapability($prepared);
-    $transport = new AgeltoPhysicalHttpTransport($this->transactions->scope, $this->sealer);
+    $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer);
     $before = $this->openResponseSinks();
 
     $result = $transport->sendOnce($capability);
@@ -151,7 +150,7 @@ test('ограничивает распакованный ответ и осво
 test('ограничивает wire bytes и освобождает временный файл при отказе', function (): void {
     $profile = new ResponseProfile('raw', maxWireBytes: 64, maxEntityBytes: 8192, maxTextBytes: 8192);
     $capability = $this->physicalCapability($this->physicalPrepared('/large', responseProfile: $profile));
-    $transport = new AgeltoPhysicalHttpTransport($this->transactions->scope, $this->sealer);
+    $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer);
     $before = $this->openResponseSinks();
 
     $result = $transport->sendOnce($capability);

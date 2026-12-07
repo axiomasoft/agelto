@@ -1085,7 +1085,7 @@ def acceptance_runtime():
             "mixed worker/application images")
     installed = compose("exec", "-T", "app", "php", "-r", r'''
         $result = [];
-        foreach (['axiomasoft/proxyma', 'axiomasoft/proxyma-filament'] as $name) {
+        foreach (['axiomasoft/proxyma-core', 'axiomasoft/proxyma-filament'] as $name) {
             $base = '/var/www/html/vendor/'.$name;
             if (!is_dir($base) || is_link($base)) { throw new RuntimeException('unsafe installed package'); }
             $files = ['composer.json' => hash_file('sha256', $base.'/composer.json')];

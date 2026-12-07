@@ -27,17 +27,17 @@
         "host": "github.com",
         "path": "axiomasoft/proxyma"
       },
-      "commit": "5ce8b712a5b6cd564775ee8fc846f8b7f759a4da",
+      "commit": "43321b74ed12600ef784bd20e4f57e06e7aa722a",
       "packages": [
         {
-          "name": "axiomasoft/proxyma",
+          "name": "axiomasoft/proxyma-core",
           "path": "packages/core",
-          "version": "0.1.0"
+          "version": "1.0.0"
         },
         {
           "name": "axiomasoft/proxyma-filament",
           "path": "packages/filament",
-          "version": "0.1.0"
+          "version": "1.0.0"
         }
       ]
     }

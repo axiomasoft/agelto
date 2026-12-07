@@ -44,9 +44,9 @@ test('consumer ports реализуют native interfaces без runtime compati
         ->and(method_exists(OutboundExecutor::class, 'executeAttempt'))->toBeTrue();
 });
 
-test('согласованное transport exception разрешает cURL только в точном consumer классе', function (): void {
-    $path = 'app/Services/Procurement/Proxyma/Transport/AgeltoPhysicalHttpTransport.php';
-    expect(Rules::violations($path, '<?php curl_init();'))->not->toContain('direct_transport')
+test('consumer tree не имеет исключений для raw cURL и прямых DNS-вызовов', function (): void {
+    $path = 'app/Services/Procurement/Proxyma/Transport/CustomTransport.php';
+    expect(Rules::violations($path, '<?php curl_init();'))->toContain('direct_transport')
         ->and(Rules::violations('app/Services/Procurement/Proxyma/OtherTransport.php', '<?php curl_init();'))->toContain('direct_transport')
         ->and(Rules::violations($path, '<?php dns_get_record("fixture.test");'))->toContain('direct_transport');
 });

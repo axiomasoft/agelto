@@ -5,9 +5,9 @@ declare(strict_types=1);
 use App\Exceptions\Procurement\Crawler\OutboundRequestDeadlineExceeded;
 use App\Exceptions\Procurement\Crawler\SourceResponseLimitExceeded;
 use App\Services\Platforms\Eis\Csv\EisCsvParser;
-use App\Services\Procurement\Proxyma\Transport\CurlTransferState;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Domain\Execution\ResponseProfile;
+use Proxyma\Infrastructure\Http\CurlTransferState;
 use Tests\Support\Platforms\Eis\EisListingFactsFixtures as C;
 
 require_once dirname(__DIR__, 2).'/Support/ProcessCore/ProxymaReplay/ResponseFixtures.php';

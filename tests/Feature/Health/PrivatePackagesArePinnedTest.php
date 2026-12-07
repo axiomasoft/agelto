@@ -76,7 +76,7 @@ test('проверяет наличие каждого пакета из обо�
     $repositories = (new ReflectionMethod($diagnostic, 'readClosedManifest'))->invoke($diagnostic, $manifest);
     $packagesAreInstalled = new ReflectionMethod($diagnostic, 'packagesAreInstalled');
     $root = sys_get_temp_dir().'/vendor-install-'.bin2hex(random_bytes(8));
-    $directories = ['azguard', 'azguard-filament', 'proxyma', 'proxyma-filament'];
+    $directories = ['azguard', 'azguard-filament', 'proxyma-core', 'proxyma-filament'];
 
     try {
         $app->setBasePath($root);

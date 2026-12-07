@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Services\Procurement\Proxyma\Transport\AgeltoPhysicalHttpTransport;
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Recovery\Reconciler;
@@ -70,7 +69,7 @@ test('истекший срок запрещает отправку и осво�
     $candidate = $this->claims->claim($permit, $input, $wire);
     $capability = $this->claims->activate($candidate);
     $now = $candidate->conservativeLatestStartNs($wire->request->timeouts->totalWithCleanupMarginNs()) + 1;
-    $transport = new AgeltoPhysicalHttpTransport($this->transactions->scope, $this->sealer);
+    $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer);
     $before = $this->openResponseSinks();
 
     expect(fn () => $transport->sendOnce($capability))->toThrow(LogicException::class, 'expired');

@@ -35,9 +35,9 @@ docker run --rm --entrypoint sh "$image" -c '
     ! find /var/www/html -name .git -print -quit | grep -q .
     test -d /var/www/html/vendor/axiomasoft/azguard
     test -d /var/www/html/vendor/axiomasoft/azguard-filament
-    test -d /var/www/html/vendor/axiomasoft/proxyma
+    test -d /var/www/html/vendor/axiomasoft/proxyma-core
     test -d /var/www/html/vendor/axiomasoft/proxyma-filament
-    test ! -L /var/www/html/vendor/axiomasoft/proxyma
+    test ! -L /var/www/html/vendor/axiomasoft/proxyma-core
     test ! -L /var/www/html/vendor/axiomasoft/proxyma-filament
     ! find /var/www/html -name auth.json -o -name .env -o -name credentials -o -name id_ed25519 | grep -q .
 '

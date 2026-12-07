@@ -46,10 +46,8 @@ final class ProxymaOwnershipRules
             }
         }
         if (! $migration && preg_match('~^(?:app/Services/(?:Procurement|Platforms|Llm)/|app/Notifications/)~', $path)) {
-            $approvedCurl = $path === 'app/Services/Procurement/Proxyma/Transport/AgeltoPhysicalHttpTransport.php';
             if (array_intersect($dependencies, ['Illuminate\\Support\\Facades\\Http', 'Illuminate\\Http\\Client\\PendingRequest', 'GuzzleHttp\\Client', 'GuzzleHttp\\ClientInterface', 'Psr\\Http\\Client\\ClientInterface']) !== []
-                || preg_match('/(?:Facades\\\\Http|PendingRequest|GuzzleHttp\\\\Client\b|\b(?:dns_get_record|stream_socket_client|fsockopen)\s*\()/i', $code)
-                || (! $approvedCurl && preg_match('/\bcurl_[a-z_]+\s*\(/i', $code))) {
+                || preg_match('/(?:Facades\\\\Http|PendingRequest|GuzzleHttp\\\\Client\b|\b(?:dns_get_record|stream_socket_client|fsockopen|curl_[a-z_]+)\s*\()/i', $code)) {
                 $errors[] = 'direct_transport';
             }
         }

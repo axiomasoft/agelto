@@ -53,7 +53,8 @@ def load(path):
         for package in packages:
             require(isinstance(package, dict) and set(package) == {"name", "path", "version"}, "invalid package fields")
             name, subpath, version = (package[k] for k in ("name", "path", "version"))
-            expected = {"packages/core": f"axiomasoft/{key}", "packages/filament": f"axiomasoft/{key}-filament"}
+            core_name = "axiomasoft/proxyma-core" if key == "proxyma" else f"axiomasoft/{key}"
+            expected = {"packages/core": core_name, "packages/filament": f"axiomasoft/{key}-filament"}
             require(isinstance(subpath, str) and subpath in expected and name == expected[subpath]
                     and name not in names and subpath not in paths, "invalid/duplicate package or path traversal")
             require(isinstance(version, str)
@@ -100,7 +101,7 @@ def check_checkout(path, row, *, exact=True):
         actual = json.loads(file.read_text())
         require(actual.get("name") == package["name"], "vendor package name differs")
         if row["key"] == "proxyma" and package["path"] == "packages/filament":
-            require(actual.get("require", {}).get("axiomasoft/proxyma") in {"self.version", package["version"]},
+            require(actual.get("require", {}).get("axiomasoft/proxyma-core") in {"self.version", package["version"]},
                     "UI/core versions must match")
 
 

@@ -7881,10 +7881,6 @@
             "fqcn": "App\\Dto\\Procurement\\Network\\OutboundExecutionContext"
         },
         {
-            "path": "app/Services/Procurement/Proxyma/AgeltoPhysicalHttpTransport.php",
-            "fqcn": "App\\Services\\Procurement\\Proxyma\\AgeltoPhysicalHttpTransport"
-        },
-        {
             "path": "app/Repositories/Procurement/Process/AuthorityRepository.php",
             "fqcn": "App\\Repositories\\Procurement\\Process\\AuthorityRepository",
             "accepted_change_item": "Proxyma:P10.4",

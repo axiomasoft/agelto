@@ -1074,10 +1074,11 @@ class VendorDeliveryTest(unittest.TestCase):
             for suffix, folder in (("", "core"), ("-filament", "filament")):
                 directory = source / "packages" / folder
                 directory.mkdir(parents=True)
-                name = "axiomasoft/" + key + suffix
+                name = "axiomasoft/proxyma-core" if key == "proxyma" and suffix == "" else "axiomasoft/" + key + suffix
                 manifest = {"name": name, "description": "private fixture", "license": "proprietary"}
                 if suffix:
-                    manifest["require"] = {"axiomasoft/" + key: "self.version"}
+                    core_name = "axiomasoft/proxyma-core" if key == "proxyma" else "axiomasoft/" + key
+                    manifest["require"] = {core_name: "self.version"}
                 (directory / "composer.json").write_text(json.dumps(manifest) + "\n")
                 (directory / "payload.txt").write_text(key + folder)
                 packages.append({"name": name, "path": "packages/" + folder,
@@ -1247,7 +1248,7 @@ class VendorDeliveryTest(unittest.TestCase):
                        lambda p: p.update(version="0.2.0"),
                        lambda p: p["transport-options"].update(symlink=True)):
             value = copy.deepcopy(original)
-            mutate(next(p for p in value["packages"] if p["name"] == "axiomasoft/proxyma"))
+            mutate(next(p for p in value["packages"] if p["name"] == "axiomasoft/proxyma-core"))
             lockfile.write_text(json.dumps(value))
             with self.assertRaises(ValueError):
                 self.module.composer_contract(self.root, self.rows)

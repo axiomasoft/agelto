@@ -14,7 +14,7 @@ final class PrivatePackagesArePinned extends Diagnostic
 {
     private const array PackageVersions = [
         'azguard' => 'dev-main',
-        'proxyma' => '0.1.0',
+        'proxyma' => '1.0.0',
     ];
 
     public string $name = 'Private packages are pinned';
@@ -108,7 +108,7 @@ final class PrivatePackagesArePinned extends Diagnostic
     private function packageNames(array $packages, string $key): ?array
     {
         $expectedNames = [
-            'packages/core' => "axiomasoft/{$key}",
+            'packages/core' => $key === 'proxyma' ? 'axiomasoft/proxyma-core' : "axiomasoft/{$key}",
             'packages/filament' => "axiomasoft/{$key}-filament",
         ];
 

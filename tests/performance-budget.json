@@ -20,7 +20,6 @@
       "app/Services/Llm/Execution/ReceiptStore.php",
       "app/Services/Procurement/Extraction/Provider/AnalysisProviderSendGate.php",
       "app/Repositories/Llm/Request/FinancialReservationRepository.php",
-      "app/Services/Procurement/Proxyma/Transport/AgeltoPhysicalHttpTransport.php",
       "app/Services/Procurement/Network/UrlPolicy.php"
     ],
     "global_statement_floor": 88.22,

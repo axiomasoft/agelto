@@ -16,7 +16,6 @@ use App\Services\Procurement\Proxyma\Panel\AgeltoCatalogExtension;
 use App\Services\Procurement\Proxyma\Panel\AgeltoExtensionPlugin;
 use App\Services\Procurement\Proxyma\Panel\AgeltoTenantContext;
 use App\Services\Procurement\Proxyma\Panel\SyncBrowserProfileOnCatalogMutation;
-use App\Services\Procurement\Proxyma\Transport\AgeltoPhysicalHttpTransport;
 use App\Services\Procurement\Proxyma\Transport\TlsTrustAdapter;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
@@ -60,8 +59,10 @@ use Proxyma\Filament\Contracts\CatalogExtension;
 use Proxyma\Filament\ProxymaFilamentServiceProvider;
 use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
 use Proxyma\Infrastructure\Database\ConnectionScope;
+use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Infrastructure\Telemetry\OperationsTelemetry;
 use Proxyma\Laravel\ProxymaServiceProvider as PackageProxymaServiceProvider;
+use Psr\Log\LoggerInterface;
 
 final class ProxymaServiceProvider extends ServiceProvider
 {
@@ -82,7 +83,6 @@ final class ProxymaServiceProvider extends ServiceProvider
         }
 
         $this->app->register(PackageProxymaServiceProvider::class);
-        $this->bindAgeltoOverrides();
         $this->app->scoped(ProcessOwnerAuthority::class);
         $this->app->scoped(AdapterSendGuard::class);
         $this->app->bind(OwnerAuthority::class, fn () => $this->app->make(ProcessOwnerAuthority::class));
@@ -157,12 +157,19 @@ final class ProxymaServiceProvider extends ServiceProvider
                 definitions: $app->make(DefinitionRegistry::class),
             );
         });
-        $this->app->bind(PhysicalTransport::class, static fn (Application $app, array $parameters): AgeltoPhysicalHttpTransport => new AgeltoPhysicalHttpTransport(
-            $app->make(ConnectionScope::class), $app->make(WireSealer::class),
-            is_int($parameters['maxResponseBytes'] ?? null) ? $parameters['maxResponseBytes'] : 67_108_864,
-            ($parameters['cancelled'] ?? null) instanceof \Closure ? $parameters['cancelled'] : null,
-            directOnly: ($parameters['directOnly'] ?? false) === true,
-        ));
+        $this->app->bind(PhysicalTransport::class, static function (Application $app, array $parameters): PhysicalHttpTransport {
+            $logger = $app->bound('log') ? $app->make('log')->channel('network') : null;
+
+            return new PhysicalHttpTransport(
+                $app->make(ConnectionScope::class),
+                $app->make(WireSealer::class),
+                is_int($parameters['maxResponseBytes'] ?? null) ? $parameters['maxResponseBytes'] : 67_108_864,
+                ($parameters['cancelled'] ?? null) instanceof \Closure ? $parameters['cancelled'] : null,
+                directOnly: ($parameters['directOnly'] ?? false) === true,
+                tempDir: is_string($parameters['tempDir'] ?? null) ? $parameters['tempDir'] : $app->storagePath('app/private/proxyma-tmp'),
+                logger: $logger instanceof LoggerInterface ? $logger : null,
+            );
+        });
         $this->app->bind(OutboundExecutor::class, static fn (Application $app, array $parameters): OutboundExecutor => new OutboundExecutor(
             $app->make(ConnectionScope::class), $app->make(CatalogQueries::class),
             ($parameters['policies'] ?? null) instanceof PolicyResolverContract ? $parameters['policies'] : $app->make(PolicyResolverContract::class),

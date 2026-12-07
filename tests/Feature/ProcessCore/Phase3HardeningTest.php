@@ -14,8 +14,6 @@ use App\Services\Procurement\Parsing\ParsingRuleManager;
 use App\Services\Procurement\Parsing\Validation\SafeRegex;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
-use App\Services\Procurement\Proxyma\Transport\AgeltoPhysicalHttpTransport;
-use App\Services\Procurement\Proxyma\Transport\CurlTransferState;
 use App\Services\Procurement\Screening\PdfPageSlicer;
 use App\Support\Time\Monotonic;
 use Illuminate\Database\DatabaseTransactionsManager;
@@ -30,7 +28,9 @@ use Proxyma\Domain\Execution\TransportFailure;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\ConnectionScope;
+use Proxyma\Infrastructure\Http\CurlTransferState;
 use Proxyma\Infrastructure\Http\DnsResolver;
+use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Tests\Support\ProcessCore\DownloadFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
@@ -160,8 +160,8 @@ test('PdfPageSlicer, TextGridRenderer и ConvertXlsxToPdfCommand выполня�
     }
 });
 
-test('AgeltoPhysicalHttpTransport относит CONNECT 502/503/504 к ProxyConnect, а ProxyResolver блокирует RFC 9637/9780/6890 адреса', function (): void {
-    $transport = app(AgeltoPhysicalHttpTransport::class);
+test('PhysicalHttpTransport относит CONNECT 502/503/504 к ProxyConnect, а ProxyResolver блокирует RFC 9637/9780/6890 адреса', function (): void {
+    $transport = app(PhysicalHttpTransport::class);
     $method = new ReflectionMethod($transport, 'classifyFailure');
 
     $wire = (new ReflectionClass(SealedWire::class))->newInstanceWithoutConstructor();
@@ -172,10 +172,10 @@ test('AgeltoPhysicalHttpTransport относит CONNECT 502/503/504 к ProxyCon
     $state = new CurlTransferState(new ResponseProfile, app(ConnectionScope::class), 65536);
 
     foreach ([502, 503, 504] as $proxyStatus) {
-        expect($method->invoke($transport, $state, $wire, null, CURLE_RECV_ERROR, $proxyStatus, 0))
+        expect($method->invoke($transport, $state, $wire, null, CURLE_RECV_ERROR, $proxyStatus))
             ->toBe(TransportFailure::ProxyConnect);
     }
-    expect($method->invoke($transport, $state, $wire, null, CURLE_RECV_ERROR, 200, 0))
+    expect($method->invoke($transport, $state, $wire, null, CURLE_RECV_ERROR, 200))
         ->toBe(TransportFailure::Connect);
 
     $noTxScope = new ConnectionScope(new SQLiteConnection(new PDO('sqlite::memory:')), app(DatabaseTransactionsManager::class));
