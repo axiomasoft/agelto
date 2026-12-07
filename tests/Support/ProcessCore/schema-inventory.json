@@ -35777,9 +35777,9 @@
             "at": "P2.18",
             "columns": {
                 "listing_kind": {
-                    "type": "prc_acquisition_kind",
+                    "type": "text",
                     "nullable": false,
-                    "definition": "listing_kind prc_acquisition_kind NOT NULL"
+                    "definition": "listing_kind text NOT NULL DEFAULT 'fresh'"
                 },
                 "profile_version": {
                     "type": "bigint",

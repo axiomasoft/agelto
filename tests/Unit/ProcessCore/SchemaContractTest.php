@@ -10,11 +10,13 @@ use Tests\Support\ProcessCore\ContractFixtures;
 
 test('состояния PHP совпадают с ENUM схемы и не включают события попытки', function () {
     $inventory = json_decode(file_get_contents(base_path('tests/Support/ProcessCore/schema-inventory.json')), true, flags: JSON_THROW_ON_ERROR);
-    $stateType = $inventory['carriers']['prc_process_work']['columns']['state']['type'];
+    $baselineColumns = array_column($inventory['baseline']['tables']['prc_process_work']['columns'], null, 'column_name');
 
-    expect(array_column(WorkState::cases(), 'value'))
-        ->toBe($inventory['conventions']['work_states'])
-        ->toBe($inventory['baseline']['enums'][$stateType]);
+    expect($inventory['baseline']['enums'])->toBe([])
+        ->and($inventory['carriers']['prc_process_work']['columns']['state']['type'])->toBe('text')
+        ->and($baselineColumns['state']['udt_name'])->toBe('text')
+        ->and($baselineColumns['stage']['udt_name'])->toBe('text')
+        ->and(array_column(WorkState::cases(), 'value'))->toBe($inventory['conventions']['work_states']);
 
     foreach (['partial', 'recovered', 'stale', 'duplicate_delivery'] as $event) {
         expect(fn () => WorkState::from($event))->toThrow(ValueError::class);
@@ -27,16 +29,19 @@ test('полный enum стадий не активирует будущую с
 
     expect(array_column(StageCode::cases(), 'value'))
         ->toBe($inventory['conventions']['stages'])
-        ->toBe(array_keys($inventory['subjects']));
+        ->toBe(array_keys($inventory['subjects']))
+        ->toBe(array_column($inventory['staging'], null, 'at')['P3.13']['supported']);
     expect($inventory['staging'][0]['supported'])->toBe([])
         ->and($inventory['staging'][0]['active'])->toBe([])
         ->and($initial['supported'])->toBe(['listing', 'detail', 'status_refresh', 'download'])
         ->and($initial['fixture_only'])->toBe($initial['supported'])
-        ->and($initial['active'])->toBe([]);
+        ->and($initial['active'])->toBe([])
+        ->and($inventory['baseline']['enums'])->toBe([]);
 
     foreach (['prc_process_work', 'prc_operation_intents', 'prc_process_reservations', 'prc_process_handler_holds'] as $table) {
-        $stageType = $inventory['carriers'][$table]['columns']['stage']['type'];
-        expect($inventory['baseline']['enums'][$stageType])->toBe(array_column($inventory['staging'], null, 'at')['P3.13']['supported']);
+        $columns = array_column($inventory['baseline']['tables'][$table]['columns'], null, 'column_name');
+        expect($inventory['carriers'][$table]['columns']['stage']['type'])->toBe('text')
+            ->and($columns['stage']['udt_name'])->toBe('text');
     }
 
     // activates the complete AI stage set on its canonical carriers; completes the final legacy cutover.

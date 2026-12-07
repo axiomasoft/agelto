@@ -1577,7 +1577,7 @@ Profile/version/listing kind select typed capabilities through registered Platfo
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
-| listing_kind | prc_acquisition_kind | no | listing_kind prc_acquisition_kind NOT NULL |
+| listing_kind | text | no | listing_kind text NOT NULL DEFAULT 'fresh' |
 | profile_version | bigint | no | profile_version bigint NOT NULL DEFAULT 1 |
 
 Remove at this cutover: mode, source_method, fallback_method, execution_lane, stop_policy, options.

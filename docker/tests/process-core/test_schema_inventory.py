@@ -265,6 +265,21 @@ class SchemaInventoryTest(unittest.TestCase):
         actual["catalog"]["enums"]["llm_remote_provider"] = ["openai"]
         self.assertRejected("real PG ENUM types must be empty", actual=actual)
 
+    def test_missing_or_non_array_enums_in_baseline_and_catalog_fail(self):
+        del self.inventory["baseline"]["enums"]
+        self.assertRejected("baseline.enums must be present")
+        self.inventory = copy.deepcopy(self.original)
+        self.inventory["baseline"]["enums"] = None
+        self.assertRejected("baseline.enums must be present")
+
+        self.inventory = copy.deepcopy(self.original)
+        actual = self.baseline_actual()
+        del actual["catalog"]["enums"]
+        self.assertRejected("catalog.enums must be present", actual=actual)
+        actual = self.baseline_actual()
+        actual["catalog"]["enums"] = None
+        self.assertRejected("catalog.enums must be present", actual=actual)
+
     def test_missing_work_check_and_index_fail(self):
         work = self.inventory["carriers"]["prc_process_work"]
         work["constraints"] = [c for c in work["constraints"] if "prc_process_work_owner_check" not in c]

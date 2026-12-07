@@ -233,7 +233,10 @@ final class SchemaInventory
             $require($value === $expected, 'target FK contract differs: '.$label);
         }
 
-        $enums = $inventory['baseline']['enums'] ?? [];
+        $baselineRoot = $inventory['baseline'] ?? null;
+        $hasBaselineEnums = is_array($baselineRoot) && array_key_exists('enums', $baselineRoot) && is_array($baselineRoot['enums']);
+        $require($hasBaselineEnums, 'baseline.enums must be present as an array');
+        $enums = $hasBaselineEnums ? $baselineRoot['enums'] : [];
         $require($enums === [], 'PG ENUM types are forbidden in baseline.enums');
         $work = $carriers['prc_process_work'] ?? [];
         $require(($work['columns']['state']['type'] ?? null) === 'text', 'work state column must be text');
@@ -361,9 +364,12 @@ final class SchemaInventory
 
     private static function checkCatalog(array $baseline, array $enums, array $actual, callable $require): void
     {
-        $catalog = $actual['catalog'];
-        $require(($catalog['enums'] ?? []) === [], 'real PG ENUM types must be empty');
-        $require(self::canonicalizeMaps($catalog['enums'] ?? []) === self::canonicalizeMaps($enums), 'real ENUM labels differ from inventory');
+        $catalog = $actual['catalog'] ?? null;
+        $hasCatalogEnums = is_array($catalog) && array_key_exists('enums', $catalog) && is_array($catalog['enums']);
+        $require($hasCatalogEnums, 'catalog.enums must be present as an array');
+        $catalogEnums = $hasCatalogEnums ? $catalog['enums'] : [];
+        $require($catalogEnums === [], 'real PG ENUM types must be empty');
+        $require(self::canonicalizeMaps($catalogEnums) === self::canonicalizeMaps($enums), 'real ENUM labels differ from inventory');
         $children = array_map(static fn (array $p): string => preg_replace('/^public\./', '', $p['child']), $catalog['partitions']);
         preg_match_all('/CREATE TABLE public\.(\w+) \(\n[\s\S]*?\n\)[^;]*;/', $actual['schema'], $matches, PREG_SET_ORDER);
         $definitions = [];
