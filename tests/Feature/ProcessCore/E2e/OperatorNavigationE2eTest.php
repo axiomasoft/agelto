@@ -70,15 +70,15 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
-use Proxyma\Contracts\Authorizer;
-use Proxyma\Contracts\CatalogMutationFence;
-use Proxyma\Contracts\TenantContextResolver;
-use Proxyma\Filament\Pages\AttemptsPage;
-use Proxyma\Filament\Pages\AuditPage;
-use Proxyma\Filament\Pages\BindingsPage;
-use Proxyma\Filament\Pages\BudgetsPage;
-use Proxyma\Filament\Pages\HealthPage;
-use Proxyma\Filament\Pages\PolicyInspector;
+use Proxyma\Contracts\Authorization\Authorizer;
+use Proxyma\Contracts\Catalog\CatalogMutationFence;
+use Proxyma\Contracts\Authorization\TenantContextResolver;
+use Proxyma\Filament\Pages\Operations\AttemptsPage;
+use Proxyma\Filament\Pages\Operations\AuditPage;
+use Proxyma\Filament\Pages\Policy\BindingsPage;
+use Proxyma\Filament\Pages\Budgets\BudgetsPage;
+use Proxyma\Filament\Pages\Health\HealthPage;
+use Proxyma\Filament\Pages\Policy\PolicyInspector;
 use Proxyma\Filament\Resources\Pages\Endpoints;
 use Proxyma\Filament\Resources\Pages\RouteProfiles;
 use Proxyma\Filament\Resources\Pages\Routes;
@@ -215,7 +215,7 @@ test('навигация и все страницы админки рендер�
     foreach (array_keys($expectedResources) as $resourceClass) {
         $this->get($resourceClass::getUrl('index'))->assertOk();
     }
-    $this->get('/admin/proxyma-routes')->assertNotFound();
+    $this->get('/admin/proxyma/routes')->assertForbidden();
 
     foreach ([
         Dashboard::getUrl(),

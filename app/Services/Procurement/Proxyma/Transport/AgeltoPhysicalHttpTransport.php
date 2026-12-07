@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Log;
 use LogicException;
 use Proxyma\Application\Execution\ResponseDecoder;
 use Proxyma\Application\Execution\WireSealer;
-use Proxyma\Contracts\PhysicalTransport;
+use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Execution\AttemptResult;

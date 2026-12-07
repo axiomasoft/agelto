@@ -9,7 +9,7 @@ require_once __DIR__.'/DestinationFixtures.php';
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\QuotaService;
 use Proxyma\Application\Admission\ReservationService;
-use Proxyma\Contracts\CatalogQueries;
+use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Execution\DemandPurpose;
 use Proxyma\Domain\Execution\OperationCorrelation;
 use Proxyma\Domain\Execution\OwnerRef;

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Proxyma\Transport;
 
 use App\Services\Procurement\SourceTlsTrust;
-use Proxyma\Contracts\TlsTrustPolicy;
+use Proxyma\Contracts\Security\TlsTrustPolicy;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Execution\TlsTrustConfiguration;
 use Proxyma\Domain\Execution\Uuid;

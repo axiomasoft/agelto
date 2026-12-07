@@ -7,7 +7,7 @@ namespace App\Services\Procurement\Proxyma\Panel;
 use App\Services\Procurement\Proxyma\Caller\AdapterSendGuard;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use Proxyma\Application\Extensions\DefinitionRegistry;
-use Proxyma\Contracts\ExtensionProvider;
+use Proxyma\Contracts\Extensions\ExtensionProvider;
 use Proxyma\Domain\Execution\AdmissionLockTier;
 use Proxyma\Domain\Panels\ExtensionDefinition;
 use Proxyma\Domain\Panels\ExtensionKind;

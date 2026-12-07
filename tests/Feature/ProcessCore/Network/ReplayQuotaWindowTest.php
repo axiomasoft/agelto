@@ -7,7 +7,7 @@ use Proxyma\Application\Admission\TrafficSharePolicy;
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Health\ProbeCoordinator;
 use Proxyma\Application\Recovery\CompletionCoordinator;
-use Proxyma\Contracts\CandidateSnapshots;
+use Proxyma\Contracts\Catalog\CandidateSnapshots;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Admission\DemandWait;
 use Proxyma\Domain\Admission\NeedsReplan;
@@ -249,7 +249,7 @@ test('quota configuration versioned, audited и idempotent; конфликт н�
     $invalid = new CatalogMutationActor($actor->actor, 'missing expected revision', null, 'invalid-quota-config');
     expect(fn () => $this->quota->configure($this->tenant, $this->originBudget, 1, 1, 2, $invalid))->toThrow(AdmissionRejected::class, 'invalid_quota_actor');
     expect($this->quotaCounts())->toBe($windows)->and($this->accounting())->toBe($before);
-    $migration = require (getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma')).'/database/migrations/2026_11_10_000008_add_fixed_window_quotas.php';
+    $migration = require (getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma-core')).'/database/migrations/2026_11_10_000008_add_fixed_window_quotas.php';
     expect(fn () => $migration->down())->toThrow(LogicException::class, 'history');
 });
 
@@ -309,7 +309,7 @@ test('upgrade сохраняет legacy window usage, долги и consumed ф�
     // The migration materializes the current quota window; keep its clock in the same hour
     // as the legacy rows so a wall-clock rollover cannot create an extra window mid-test.
     $this->sqlClock('2030-01-01T12:00:00Z');
-    $migration = require (getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma')).'/database/migrations/2026_11_10_000008_add_fixed_window_quotas.php';
+    $migration = require (getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma-core')).'/database/migrations/2026_11_10_000008_add_fixed_window_quotas.php';
     $migration->down();
     $now = DatabaseClock::now($this->db);
     $window = new FixedWindow('hour', $now);

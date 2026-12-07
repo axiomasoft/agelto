@@ -31,18 +31,18 @@ use Proxyma\Application\Execution\WireSealer;
 use Proxyma\Application\Extensions\DefinitionRegistry;
 use Proxyma\Application\Policy\PolicyResolver;
 use Proxyma\Application\Routing\RouteSelector;
-use Proxyma\Contracts\Authorizer;
-use Proxyma\Contracts\BindingCommands;
-use Proxyma\Contracts\CatalogCommands;
-use Proxyma\Contracts\CatalogMutationFence;
-use Proxyma\Contracts\CatalogQueries;
-use Proxyma\Contracts\DestinationResolver;
-use Proxyma\Contracts\ExtensionProvider;
-use Proxyma\Contracts\PolicyCommands;
-use Proxyma\Contracts\SecretResolver;
-use Proxyma\Contracts\TenantContextResolver;
-use Proxyma\Contracts\TlsTrustPolicy;
-use Proxyma\Contracts\WorkBudget;
+use Proxyma\Contracts\Authorization\Authorizer;
+use Proxyma\Contracts\Bindings\BindingCommands;
+use Proxyma\Contracts\Catalog\CatalogCommands;
+use Proxyma\Contracts\Catalog\CatalogMutationFence;
+use Proxyma\Contracts\Catalog\CatalogQueries;
+use Proxyma\Contracts\Execution\DestinationResolver;
+use Proxyma\Contracts\Extensions\ExtensionProvider;
+use Proxyma\Contracts\Policy\PolicyCommands;
+use Proxyma\Contracts\Security\SecretResolver;
+use Proxyma\Contracts\Authorization\TenantContextResolver;
+use Proxyma\Contracts\Security\TlsTrustPolicy;
+use Proxyma\Contracts\Admission\WorkBudget;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Admission\DemandWait;
 use Proxyma\Domain\Admission\ReservationInput;
@@ -88,7 +88,7 @@ final class ProxymaCallerFixtures implements ExtensionProvider
             throw new \LogicException('Caller fixtures require isolated agelto_test.');
         }
         ProxymaFixtures::resetAuthority();
-        $package = base_path('vendor/axiomasoft/proxyma');
+        $package = is_dir(base_path('vendor/axiomasoft/proxyma-core')) ? base_path('vendor/axiomasoft/proxyma-core') : base_path('vendor/axiomasoft/proxyma');
         // RefreshDatabase удаляет tables/migration records, но PostgreSQL trigger functions остаются.
         // Guard выше и stopped serial rig ограничивают cleanup только disposable package schema.
         if (! DB::table('migrations')->where('migration', '2026_11_09_000001_create_pxm_authority_tables')->exists()) {
@@ -255,9 +255,18 @@ final class ProxymaCallerFixtures implements ExtensionProvider
         DB::connection()->setTransactionManager(app('db.transactions'));
         // Historical parity cases разрешают retries/redirects явно; endpoint caller bounds остаются верхним пределом.
         config(['proxyma.wire.digest_key' => 'fixture-only-caller-hmac-key-32-bytes', 'proxyma.policy.project_defaults' => [
-            'route.allow_direct' => true, 'retry.max_attempts' => 5, 'http.max_redirects' => 3],
-            'proxyma.extensions.approved_providers.caller-fixture' => self::class,
-            'proxyma.extensions.providers' => ['agelto', 'caller-fixture']]);
+            'route.allow_direct' => true, 'retry.max_attempts' => 5, 'http.max_redirects' => 3]]);
+        app()->scoped(DefinitionRegistry::class, function (): DefinitionRegistry {
+            $registry = new DefinitionRegistry(app(\Proxyma\Application\Policy\SettingRegistry::class));
+            $configuration = app(\Proxyma\Application\Extensions\ExtensionConfiguration::class);
+            $config = config('proxyma.extensions', []);
+            $configuration->register($registry, is_array($config) ? $config : []);
+            (new self)->register($registry);
+            $registry->freeze();
+            $configuration->validate($registry, is_array($config) ? $config : []);
+
+            return $registry;
+        });
         app()->instance(TenantContextResolver::class, new class implements TenantContextResolver
         {
             public function resolve(): P\TenantContext

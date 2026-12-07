@@ -68,6 +68,15 @@ function declaredAdminRouteExtensions(): array
         ['procurement/platform/parsing-rule-sets', 'filament.admin.resources.procurement.platform.parsing-rule-sets.index', 'App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Pages\ListParsingRuleSets'],
         ['procurement/platform/parsing-rule-sets/create', 'filament.admin.resources.procurement.platform.parsing-rule-sets.create', 'App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Pages\CreateParsingRuleSet'],
         ['procurement/platform/parsing-rule-sets/{record}', 'filament.admin.resources.procurement.platform.parsing-rule-sets.view', 'App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Pages\ViewParsingRuleSet'],
+        ['proxyma/attempts', 'filament.admin.pages.proxyma.attempts', 'Proxyma\Filament\Pages\Operations\AttemptsPage'],
+        ['proxyma/audit', 'filament.admin.pages.proxyma.audit', 'Proxyma\Filament\Pages\Operations\AuditPage'],
+        ['proxyma/bindings', 'filament.admin.pages.proxyma.bindings', 'Proxyma\Filament\Pages\Policy\BindingsPage'],
+        ['proxyma/budgets', 'filament.admin.pages.proxyma.budgets', 'Proxyma\Filament\Pages\Budgets\BudgetsPage'],
+        ['proxyma/endpoints', 'filament.admin.pages.proxyma.endpoints', 'Proxyma\Filament\Resources\Pages\Endpoints'],
+        ['proxyma/health', 'filament.admin.pages.proxyma.health', 'Proxyma\Filament\Pages\Health\HealthPage'],
+        ['proxyma/policy-inspector', 'filament.admin.pages.proxyma.policy-inspector', 'Proxyma\Filament\Pages\Policy\PolicyInspector'],
+        ['proxyma/profiles', 'filament.admin.pages.proxyma.profiles', 'Proxyma\Filament\Resources\Pages\RouteProfiles'],
+        ['proxyma/routes', 'filament.admin.pages.proxyma.routes', 'Proxyma\Filament\Resources\Pages\Routes'],
     ];
 
     return array_map(
@@ -104,7 +113,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(58)
+        ->toHaveCount(67)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

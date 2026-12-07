@@ -9,7 +9,7 @@ require_once __DIR__.'/DestinationFixtures.php';
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Execution\WireSealer;
-use Proxyma\Contracts\PhysicalTransport;
+use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Catalog\CredentialRef;
 use Proxyma\Domain\Catalog\EgressIdentity;
 use Proxyma\Domain\Catalog\RouteKind;

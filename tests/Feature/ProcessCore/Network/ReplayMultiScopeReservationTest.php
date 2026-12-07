@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Health\ProbeCoordinator;
-use Proxyma\Contracts\PolicyCommands;
+use Proxyma\Contracts\Policy\PolicyCommands;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Admission\DemandWait;
 use Proxyma\Domain\Admission\ReservationDeferred;

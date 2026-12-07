@@ -67,7 +67,7 @@ final class ProxymaUpgradeFixtures
                 DB::statement('DROP FUNCTION '.$function->proname.'() CASCADE');
             }
         }
-        $root = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma');
+        $root = getenv('PROXYMA_CANDIDATE_CORE') ?: (is_dir(base_path('vendor/axiomasoft/proxyma-core')) ? base_path('vendor/axiomasoft/proxyma-core') : base_path('vendor/axiomasoft/proxyma'));
         $paths = [...glob($root.'/database/migrations/*.php'), ...glob($root.'/src/Laravel/Migrations/*.php')];
         usort($paths, static fn (string $a, string $b): int => basename($a) <=> basename($b));
         self::apply($paths);

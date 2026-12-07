@@ -17,7 +17,7 @@ use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Execution\WireSealer;
-use Proxyma\Contracts\PhysicalTransport;
+use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\AuthorizedWireRequest;

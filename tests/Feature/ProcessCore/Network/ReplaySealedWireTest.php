@@ -7,8 +7,8 @@ use Proxyma\Application\Admission\AuthorityLocker;
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Execution\WireSealer;
-use Proxyma\Contracts\OwnerAuthority;
-use Proxyma\Contracts\PolicyCommands;
+use Proxyma\Contracts\Admission\OwnerAuthority;
+use Proxyma\Contracts\Policy\PolicyCommands;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Catalog\EgressIdentity;
 use Proxyma\Domain\Catalog\Route;
@@ -175,7 +175,7 @@ test('refusal после latestStart не возвращает charge и не р
         ->and($this->table('permits')->value('state'))->toBe('unknown_after_authorization')
         ->and($this->table('attempts')->value('dispatch_outcome'))->toBe('not_dispatched')
         ->and($this->table('attempts')->value('dispatch_refused_at'))->not->toBeNull();
-    $migration = require (getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma')).'/database/migrations/2026_11_10_000007_add_dispatch_refusal_evidence.php';
+    $migration = require (getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma-core')).'/database/migrations/2026_11_10_000007_add_dispatch_refusal_evidence.php';
     expect(fn () => $migration->down())->toThrow(LogicException::class, 'history prevents rollback');
     expect(fn () => $this->claims->claim($permit, $input, $wire))->toThrow(AdmissionRejected::class, 'already_claimed');
     expect(fn () => $this->claims->activate($candidate))->toThrow(LogicException::class);

@@ -29,7 +29,7 @@ use App\Services\Procurement\Proxyma\Transport\TlsTrustAdapter;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Extensions\DefinitionRegistry;
-use Proxyma\Contracts\CatalogQueries;
+use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\Target;
 use Proxyma\Domain\Execution\AdmissionLockTier;

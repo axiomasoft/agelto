@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Proxyma\Contracts\PolicyCommands;
+use Proxyma\Contracts\Policy\PolicyCommands;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\EgressIdentity;
 use Proxyma\Domain\Catalog\RouteKind;

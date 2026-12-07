@@ -9,7 +9,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Authorization\AuthorizationDenied;
-use Proxyma\Contracts\Authorizer;
+use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;

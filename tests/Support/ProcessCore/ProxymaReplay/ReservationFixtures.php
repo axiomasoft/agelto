@@ -7,7 +7,7 @@ namespace Proxyma\Tests\Support;
 use Proxyma\Application\Admission\ReservationService;
 use Proxyma\Application\Extensions\DefinitionRegistry;
 use Proxyma\Application\Policy\SettingRegistry;
-use Proxyma\Contracts\BudgetScopeContributor;
+use Proxyma\Contracts\Admission\BudgetScopeContributor;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Domain\Execution\WireRequest;

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 use Proxyma\Application\Routing\RouteSelector;
 use Proxyma\Application\Routing\StrategyRegistry;
-use Proxyma\Contracts\CandidateSnapshots;
-use Proxyma\Contracts\RandomIndex;
+use Proxyma\Contracts\Catalog\CandidateSnapshots;
+use Proxyma\Contracts\Routing\RandomIndex;
 use Proxyma\Domain\Execution\RouteSelectionContext;
 use Proxyma\Domain\Execution\Uuid;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;

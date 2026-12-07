@@ -25,6 +25,7 @@ use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
+use Proxyma\Filament\ProxymaPlugin;
 
 class AdminPanelProvider extends PanelProvider
 {
@@ -48,7 +49,9 @@ class AdminPanelProvider extends PanelProvider
                     panels: false,
                     doctor: false,
                 ),
-                // \Proxyma\Filament\ProxymaPlugin::make(),
+                ProxymaPlugin::make()
+                    ->navigationGroup('Прокси')
+                    ->operationsNavigationGroup('Прокси · Диагностика'),
             ])
             // Ресурсы раскладываются по доменным подпапкам (зеркало app/Models/**);
             // discoverResources рекурсивен — подхватывает вложенные namespace.
@@ -63,11 +66,13 @@ class AdminPanelProvider extends PanelProvider
             ])
             // Стабильный порядок навигации; ресурсы используют только эти группы.
             ->navigationGroups([
-                NavigationGroup::make('Закупки'),
-                NavigationGroup::make('Площадки'),
-                NavigationGroup::make('Сбор и обработка'),
-                NavigationGroup::make('Настройка ИИ'),
-                NavigationGroup::make('Система'),
+                'Закупки' => NavigationGroup::make('Закупки'),
+                'Площадки' => NavigationGroup::make('Площадки'),
+                'Сбор и обработка' => NavigationGroup::make('Сбор и обработка'),
+                'Настройка ИИ' => NavigationGroup::make('Настройка ИИ'),
+                'Прокси' => NavigationGroup::make('Прокси'),
+                'Прокси · Диагностика' => NavigationGroup::make('Прокси · Диагностика')->collapsed(),
+                'Система' => NavigationGroup::make('Система'),
             ])
             ->navigationItems([
                 NavigationItem::make('Документация')

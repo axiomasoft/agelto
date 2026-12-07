@@ -76,22 +76,24 @@ test('назначает всем обнаруженным ресурсам ос
 });
 
 test('фиксирует точный порядок групп и application pages', function (): void {
-    $groups = array_map(
+    $groups = array_values(array_map(
         static fn (NavigationGroup|string $group): ?string => $group instanceof NavigationGroup
             ? $group->getLabel()
             : $group,
         Filament::getPanel('admin')->getNavigationGroups(),
-    );
+    ));
 
     expect($groups)->toBe([
         'Закупки',
         'Площадки',
         'Сбор и обработка',
         'Настройка ИИ',
+        'Прокси',
+        'Прокси · Диагностика',
         'Система',
     ])->and(Dashboard::getNavigationLabel())->toBe('Обзор')
         ->and(Dashboard::getNavigationSort())->toBe(-100)
-        ->and(Filament::getPanel('admin')->getPages())->not->toContain(RouteProfiles::class, Endpoints::class, Routes::class)
+        ->and(Filament::getPanel('admin')->getPages())->toContain(RouteProfiles::class, Endpoints::class, Routes::class)
         ->and(Filament::getPanel('admin')->getPlugin('azguard')->hasEditor('roles'))->toBeFalse()
         ->and(PromptCompositionPage::getNavigationGroup())->toBe('Настройка ИИ')
         ->and(PromptCompositionPage::getNavigationLabel())->toBe('Сборка инструкции')

@@ -80,12 +80,12 @@ test('прямые admin URL повторно проверяют роль, а н
 
     actingAs($operator);
     $this->get('/admin/azguard-roles')->assertNotFound();
-    $this->get('/admin/proxyma-routes')->assertNotFound();
+    $this->get('/admin/proxyma/routes')->assertForbidden();
 
     actingAs($superAdmin);
     $this->get('/admin/procurement/platform/platforms')->assertOk();
     $this->get('/admin/azguard-roles')->assertNotFound();
-    $this->get('/admin/proxyma-routes')->assertNotFound();
+    $this->get('/admin/proxyma/routes')->assertForbidden();
 });
 
 test('Dashboard, FinalPromptPage и LlmSpendChartWidget авторизуются через AzGuard для оператора и аналитика и закрыты без права', function () {

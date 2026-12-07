@@ -11,14 +11,14 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Application\Execution\ProxyResolver;
-use Proxyma\Contracts\Authorizer;
-use Proxyma\Contracts\BindingCommands;
-use Proxyma\Contracts\CatalogCommands;
-use Proxyma\Contracts\CatalogMutationFence;
-use Proxyma\Contracts\DestinationResolver;
-use Proxyma\Contracts\PolicyCommands;
-use Proxyma\Contracts\SecretResolver;
-use Proxyma\Contracts\TenantContextResolver;
+use Proxyma\Contracts\Authorization\Authorizer;
+use Proxyma\Contracts\Bindings\BindingCommands;
+use Proxyma\Contracts\Catalog\CatalogCommands;
+use Proxyma\Contracts\Catalog\CatalogMutationFence;
+use Proxyma\Contracts\Execution\DestinationResolver;
+use Proxyma\Contracts\Policy\PolicyCommands;
+use Proxyma\Contracts\Security\SecretResolver;
+use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
@@ -52,7 +52,7 @@ final class ProxymaProviderFixtures
     public function __construct(public object $provider, ?int $proxyPort = null, ?\Closure $beforeActivate = null, string $providerCode = 'fixture-provider')
     {
         self::guard();
-        $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma');
+        $package = getenv('PROXYMA_CANDIDATE_CORE') ?: (is_dir(base_path('vendor/axiomasoft/proxyma-core')) ? base_path('vendor/axiomasoft/proxyma-core') : base_path('vendor/axiomasoft/proxyma'));
         if (! DB::table('migrations')->where('migration', '2026_11_09_000001_create_pxm_authority_tables')->exists()) {
             foreach (DB::select("SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                 WHERE n.nspname='public' AND p.proname LIKE 'pxm\\_%' ESCAPE '\\' AND p.prorettype='trigger'::regtype AND p.pronargs=0") as $function) {

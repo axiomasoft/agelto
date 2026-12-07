@@ -7,7 +7,7 @@ namespace Proxyma\Tests\Support;
 use DateTimeImmutable;
 use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Application\Execution\ProxyResolver;
-use Proxyma\Contracts\CatalogQueries;
+use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Admission\DemandWait;
 use Proxyma\Domain\Catalog\CredentialRef;
 use Proxyma\Domain\Catalog\Endpoint;

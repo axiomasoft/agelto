@@ -31,12 +31,29 @@
         },
         {
             "type": "path",
+            "url": "local/vendors/packman/packages/*",
+            "options": {
+                "symlink": false,
+                "reference": "config",
+                "versions": {
+                    "axiomasoft/packman": "0.1.2",
+                    "axiomasoft/packman-schema": "0.1.2",
+                    "axiomasoft/packman-plugins": "0.1.2",
+                    "axiomasoft/packman-panels": "0.1.2",
+                    "axiomasoft/packman-filament": "0.1.2",
+                    "axiomasoft/packman-testkit": "0.1.2",
+                    "axiomasoft/packman-devtools": "0.1.2"
+                }
+            }
+        },
+        {
+            "type": "path",
             "url": "local/vendors/proxyma/packages/core",
             "options": {
                 "symlink": false,
                 "reference": "config",
                 "versions": {
-                    "axiomasoft/proxyma": "0.1.0"
+                    "axiomasoft/proxyma-core": "1.0.0"
                 }
             }
         },
@@ -47,7 +64,7 @@
                 "symlink": false,
                 "reference": "config",
                 "versions": {
-                    "axiomasoft/proxyma-filament": "0.1.0"
+                    "axiomasoft/proxyma-filament": "1.0.0"
                 }
             }
         }
@@ -55,8 +72,8 @@
     "require": {
         "axiomasoft/azguard": "dev-main",
         "axiomasoft/azguard-filament": "dev-main",
-        "axiomasoft/proxyma": "0.1.0",
-        "axiomasoft/proxyma-filament": "0.1.0",
+        "axiomasoft/proxyma-core": "1.0.0",
+        "axiomasoft/proxyma-filament": "1.0.0",
         "filament/filament": "^5.0",
         "laravel/framework": "^13.0",
         "laravel/horizon": "^5.47",
@@ -143,7 +160,7 @@
     "extra": {
         "laravel": {
             "dont-discover": [
-                "axiomasoft/proxyma",
+                "axiomasoft/proxyma-core",
                 "axiomasoft/proxyma-filament"
             ]
         }

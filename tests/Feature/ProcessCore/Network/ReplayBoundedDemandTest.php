@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Connection;
 use Proxyma\Application\Authorization\AuthorizationDenied;
-use Proxyma\Contracts\WorkBudget;
+use Proxyma\Contracts\Admission\WorkBudget;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Admission\DemandWait;
 use Proxyma\Domain\Admission\QueueLimits;

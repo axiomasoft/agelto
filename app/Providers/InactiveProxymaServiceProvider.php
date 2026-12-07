@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Services\Procurement\Proxyma\Transport\AgeltoPhysicalHttpTransport;
-use Composer\InstalledVersions;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\DatabaseManager;
-use Illuminate\Support\Facades\Config;
+use Illuminate\Support\ServiceProvider;
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Admission\OperationCommands;
 use Proxyma\Application\Admission\ReservationService;
@@ -25,26 +24,36 @@ use Proxyma\Application\Policy\PolicyResolver;
 use Proxyma\Application\Policy\SettingRegistry;
 use Proxyma\Application\Recovery\CompletionCoordinator;
 use Proxyma\Application\Routing\RouteSelector;
-use Proxyma\Contracts\CatalogQueries;
-use Proxyma\Contracts\DestinationResolver;
-use Proxyma\Contracts\OutcomePolicy;
-use Proxyma\Contracts\PhysicalTransport;
-use Proxyma\Contracts\PolicyResolver as PolicyResolverContract;
-use Proxyma\Contracts\SecretResolver;
-use Proxyma\Contracts\TlsTrustPolicy;
-use Proxyma\Domain\Panels\ExtensionKind;
+use Proxyma\Contracts\Catalog\CatalogQueries;
+use Proxyma\Contracts\Execution\DestinationResolver;
+use Proxyma\Contracts\Execution\OutcomePolicy;
+use Proxyma\Contracts\Execution\PhysicalTransport;
+use Proxyma\Contracts\Policy\PolicyResolver as PolicyResolverContract;
+use Proxyma\Contracts\Security\SecretResolver;
+use Proxyma\Contracts\Security\TlsTrustPolicy;
 use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Telemetry\OperationsTelemetry;
-use Proxyma\Laravel\Console;
 use Proxyma\Laravel\ProxymaServiceProvider;
 
 /** Package services with Agelto-owned scheduling and scoped extension definitions. */
-final class InactiveProxymaServiceProvider extends ProxymaServiceProvider
+final class InactiveProxymaServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        parent::register();
+        $this->app->register(ProxymaServiceProvider::class);
+        $this->bindAgeltoOverrides();
+    }
+
+    public function boot(): void
+    {
+        $this->app->booted(function (): void {
+            $this->bindAgeltoOverrides();
+        });
+    }
+
+    private function bindAgeltoOverrides(): void
+    {
         $this->app->bind(PolicyResolver::class, static function (Application $app): PolicyResolver {
             $configuration = $app->make(ConfigRepository::class);
             $config = $configuration->get('proxyma.policy', []);
@@ -108,45 +117,5 @@ final class InactiveProxymaServiceProvider extends ProxymaServiceProvider
 
             return $registry;
         });
-    }
-
-    public function boot(): void
-    {
-        $this->app->booted(function (): void {
-            $registry = $this->app->make(DefinitionRegistry::class);
-            $outcomes = $this->app->make(OutcomePolicyRegistry::class);
-            /** @var list<string> $policyIds */
-            $policyIds = Config::array(key: 'proxyma.extensions.outcome_policies', default: []);
-
-            foreach ($registry->selectExtensions(kind: ExtensionKind::OutcomePolicy, ids: $policyIds) as $definition) {
-                $policy = $definition->implementation;
-                assert($policy instanceof OutcomePolicy);
-                $outcomes->register(key: $definition->id, policy: $policy, priority: $definition->priority);
-            }
-            $outcomes->freeze();
-        });
-
-        if ($this->app->runningInConsole()) {
-            $packagePath = InstalledVersions::getInstallPath('axiomasoft/proxyma')
-                ?? throw new \LogicException('Proxyma package migration path is unavailable.');
-            $providerDirectory = realpath($packagePath.'/src/Laravel')
-                ?: throw new \LogicException('Proxyma package provider directory is unavailable.');
-            // Laravel deduplicates literal paths. Match the upstream provider's registration.
-            $this->loadMigrationsFrom([
-                $providerDirectory.'/../../database/migrations',
-                $providerDirectory.'/Migrations',
-            ]);
-
-            $this->commands([
-                Console\ReconcileCommand::class,
-                Console\TransportDoctorCommand::class,
-                Console\DoctorCommand::class,
-                Console\DiagnoseCommand::class,
-                Console\PruneCommand::class,
-                Console\MetricsCommand::class,
-                Console\HealthResetCommand::class,
-                Console\ProbeCommand::class,
-            ]);
-        }
     }
 }

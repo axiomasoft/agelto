@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Database\Connection;
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Recovery\CompletionCoordinator;
-use Proxyma\Contracts\LockedCompletionReducer;
+use Proxyma\Contracts\Execution\LockedCompletionReducer;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\EgressIdentity;

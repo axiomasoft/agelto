@@ -10,11 +10,11 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use PDO;
-use Proxyma\Contracts\Authorizer;
-use Proxyma\Contracts\CatalogCommands;
-use Proxyma\Contracts\CatalogMutationFence;
-use Proxyma\Contracts\OwnerAuthority;
-use Proxyma\Contracts\TlsTrustPolicy;
+use Proxyma\Contracts\Authorization\Authorizer;
+use Proxyma\Contracts\Catalog\CatalogCommands;
+use Proxyma\Contracts\Catalog\CatalogMutationFence;
+use Proxyma\Contracts\Admission\OwnerAuthority;
+use Proxyma\Contracts\Security\TlsTrustPolicy;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
@@ -83,7 +83,7 @@ trait NativePackageReplay
             config('proxyma.tls.origin_bundles', []), config('proxyma.tls.proxy_bundles', [])));
         $this->tenant = new TenantKey('acme');
         $this->useTenant($this->tenant);
-        $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma');
+        $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma-core');
         $paths = [...glob($package.'/database/migrations/*.php'), ...glob($package.'/src/Laravel/Migrations/*.php')];
         usort($paths, static fn (string $a, string $b): int => basename($a) <=> basename($b));
         if (! $this->db->getSchemaBuilder()->hasTable('migrations')) {

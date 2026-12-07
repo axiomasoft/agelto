@@ -7,7 +7,7 @@ namespace App\Services\Procurement\Proxyma\Catalog;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Models\Procurement\Proxyma\TargetLink;
 use Illuminate\Database\Query\Builder;
-use Proxyma\Contracts\CatalogQueries;
+use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\Target;
 use Proxyma\Domain\Execution\Uuid;

@@ -7,7 +7,7 @@ namespace App\Services\Llm\Execution;
 use App\Enums\Llm\ProviderTransportFailure;
 use App\Support\Time\Monotonic;
 use Illuminate\Support\Facades\DB;
-use Proxyma\Contracts\PhysicalTransport;
+use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\AuthorizedWireRequest;
 use Proxyma\Domain\Execution\RawResponseBody;

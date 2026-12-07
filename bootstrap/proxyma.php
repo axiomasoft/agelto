@@ -16,9 +16,9 @@ use Proxyma\Infrastructure\Security\SecretRedactor;
     }
 
     $fixes = [
-        ProxyResolver::class => ['ProxyResolver.php', 'e9a8d1ee60c8fb71992cfba019b38b351da69e4c543e84709c94c297b68c4ec8'],
-        DnsResolver::class => ['DnsResolver.php', 'f0deeb50b149be29cb02197c0fe51a05767ca3702376ee1457f4961f7ed3ca3e'],
-        SecretRedactor::class => ['SecretRedactor.php', '8d1579919eac74a26629f68d9b3732debe9a7dd20c12b549b07c643dd9084697'],
+        ProxyResolver::class => ['ProxyResolver.php', '7be4d23291bd83679d4a9fc0d68d662391e482bf86b3e32fe80aa523c5d0dbe8'],
+        DnsResolver::class => ['DnsResolver.php', 'd842af01d39e31dc85d86dc3d262139508715537d20ef7cdac5555daaaee86c0'],
+        SecretRedactor::class => ['SecretRedactor.php', '75e5c163e872cffcf99094f26c513e28617697da45ff68d8343497bdee667595'],
     ];
 
     $classMap = [];

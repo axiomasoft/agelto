@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Application\Execution\OutboundExecutor;
-use Proxyma\Contracts\DestinationResolver;
-use Proxyma\Contracts\PhysicalTransport;
+use Proxyma\Contracts\Execution\DestinationResolver;
+use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\AuthorizedWireRequest;

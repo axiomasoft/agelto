@@ -16,7 +16,7 @@ use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Policy\PolicyResolver;
-use Proxyma\Contracts\CatalogQueries;
+use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;

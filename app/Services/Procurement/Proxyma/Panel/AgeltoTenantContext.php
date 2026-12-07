@@ -6,7 +6,7 @@ namespace App\Services\Procurement\Proxyma\Panel;
 
 use App\Services\Procurement\Proxyma\Caller\RuntimeCaller;
 use App\Services\Procurement\Proxyma\Catalog\ProxymaMaintenanceContext;
-use Proxyma\Contracts\TenantContextResolver;
+use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Domain\Policy\TenantContext;
 
 final readonly class AgeltoTenantContext implements TenantContextResolver

@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Proxyma\Application\Catalog\RotateCredentials;
-use Proxyma\Contracts\CatalogCommands;
+use Proxyma\Contracts\Catalog\CatalogCommands;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\EgressIdentity;

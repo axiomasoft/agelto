@@ -8,7 +8,7 @@ use App\Models\Procurement\Proxyma\NetworkAuthority;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Catalog\CatalogConflict;
-use Proxyma\Contracts\CatalogMutationFence;
+use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 
 /** Selector блокируется раньше catalog locks, переключение ждёт завершения редактора. */

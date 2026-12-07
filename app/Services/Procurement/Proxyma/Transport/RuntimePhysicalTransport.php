@@ -7,7 +7,7 @@ namespace App\Services\Procurement\Proxyma\Transport;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Services\Procurement\Proxyma\Caller\RuntimeCaller;
-use Proxyma\Contracts\PhysicalTransport;
+use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\AuthorizedWireRequest;

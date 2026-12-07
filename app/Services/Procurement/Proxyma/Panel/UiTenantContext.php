@@ -7,7 +7,7 @@ namespace App\Services\Procurement\Proxyma\Panel;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Proxyma\Application\Authorization\AuthorizationDenied;
-use Proxyma\Contracts\TenantContextResolver;
+use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Policy\TenantContext;
 use Proxyma\Domain\Policy\TenantKey;

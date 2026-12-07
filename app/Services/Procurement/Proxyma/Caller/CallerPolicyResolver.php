@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Proxyma\Caller;
 
 use Proxyma\Application\Policy\PolicyResolver as Resolver;
-use Proxyma\Contracts\PolicyResolver;
+use Proxyma\Contracts\Policy\PolicyResolver;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\EffectivePolicySnapshot;
 use Proxyma\Domain\Policy\PolicyExplanation;

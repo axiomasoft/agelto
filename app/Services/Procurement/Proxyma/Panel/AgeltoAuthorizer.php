@@ -6,7 +6,7 @@ namespace App\Services\Procurement\Proxyma\Panel;
 
 use App\Services\Procurement\Proxyma\Caller\RuntimeCaller;
 use App\Services\Procurement\Proxyma\Catalog\ProxymaMaintenanceContext;
-use Proxyma\Contracts\Authorizer;
+use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;

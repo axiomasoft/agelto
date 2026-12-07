@@ -10,7 +10,7 @@ use Proxyma\Application\Catalog\CatalogConflict;
 use Proxyma\Application\Catalog\CatalogInvalidMutation;
 use Proxyma\Application\Catalog\CatalogStorageFailure;
 use Proxyma\Application\Catalog\RotateCredentials;
-use Proxyma\Contracts\SecretResolver;
+use Proxyma\Contracts\Security\SecretResolver;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Catalog\CredentialRef;
 use Proxyma\Domain\Catalog\EgressIdentity;
@@ -45,7 +45,7 @@ beforeEach(function (): void {
 });
 
 test('encrypted store migration изолирована и обратима вместе с package schema', function (): void {
-    $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma');
+    $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma-core');
     $options = ['--database' => 'proxyma_replay', '--path' => [$package.'/database/migrations', $package.'/src/Laravel/Migrations'],
         '--realpath' => true, '--force' => true];
     $this->artisan('migrate:rollback', $options)->assertExitCode(0);
