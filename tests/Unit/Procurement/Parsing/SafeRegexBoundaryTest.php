@@ -48,3 +48,14 @@ test('ошибка выполнения не меняет лимиты PCRE вы
         ->and(ini_get('pcre.backtrack_limit'))->toBe($backtrack)
         ->and(ini_get('pcre.recursion_limit'))->toBe($recursion);
 });
+
+test('разрешает безопасный квантификатор ? на группах и альтернациях при сохранении защиты от ReDoS', function (): void {
+    SafeRegex::assertSafe('/(?:ООО|ИП)?\s*(?<name>[А-Яа-яA-Za-z]+)(?:\s+\d+)?/u');
+    $pattern = RegexPattern::fromString('/^(?:№\s*)?(\d+)(?:\s+от\s+\d{2}\.\d{2}\.\d{4})?$/u', 1);
+    $matches = [];
+    expect(SafeRegex::match($pattern, '№ 12345 от 01.02.2026', $matches))->toBeTrue()
+        ->and($matches[1])->toBe('12345');
+
+    expect(fn () => SafeRegex::assertSafe('/((a|b)?)+/'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => SafeRegex::assertSafe('/((a+)?)+/'))->toThrow(InvalidArgumentException::class);
+});

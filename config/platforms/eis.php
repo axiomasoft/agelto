@@ -32,23 +32,31 @@ return [
         // помечается «не обойдено» в отчёте команды.
         'max_requests' => 20,
     ],
-    'documents_allowed_hosts' => ['zakupki.gov.ru'],
+    'documents_allowed_hosts' => [
+        'zakupki.gov.ru',
+        'filestore.zakupki.gov.ru',
+        'epz.zakupki.gov.ru',
+        'storage.zakupki.gov.ru',
+    ],
 
     'block_size' => 500,
     'document_access_resolver' => CatalogDocumentAccess::class,
     'source_timezone' => env('EIS_SOURCE_TIMEZONE', 'Europe/Moscow'),
     'budgets' => [
-        // Консервативные начальные значения, не гарантируют отсутствие блокировки ЕИС.
-        'origin_budget' => ['rate_per_minute' => 6, 'burst' => 1, 'max_inflight' => 1],
-        // Ограничение каждого маршрута к источнику, включая повторы и перенаправления.
-        'route_origin_budget' => ['rate_per_minute' => 2, 'burst' => 1, 'max_inflight' => 1],
-        // Лимит внешнего IP (egress_id), чтобы два маршрута с одним IP не удваивали квоту.
-        'egress_origin_budget' => ['rate_per_minute' => 2, 'burst' => 1, 'max_inflight' => 1],
+        // Агрегатный лимит origin https://zakupki.gov.ru:443 при пуле >= 3 RU egress IP Proxyma:
+        // допускает 4 параллельных скачивания + 2 слота на listing/detail.
+        'origin_budget' => ['rate_per_minute' => 180, 'burst' => 6, 'max_inflight' => 6],
+        // Лимит одного маршрута Proxyma к ЕИС (<= 2 параллельных скачивания на маршрут).
+        'route_origin_budget' => ['rate_per_minute' => 60, 'burst' => 3, 'max_inflight' => 2],
+        // Лимит одного внешнего RU IP (egress_id): строго <= 2 одновременных потока на IP
+        // (ниже эмпирического порога Varnish 3 потока/IP и <= 1 req/s при пороге 4-5 req/s).
+        'egress_origin_budget' => ['rate_per_minute' => 60, 'burst' => 3, 'max_inflight' => 2],
     ],
     'stage_route_profiles' => [
         'listing' => env('EIS_LISTING_ROUTE_PROFILE', 'eis-listing'),
         'detail' => env('EIS_DETAIL_ROUTE_PROFILE', 'eis-detail'),
         'status_refresh' => env('EIS_STATUS_ROUTE_PROFILE', 'eis-detail'),
+        'download' => env('EIS_DOWNLOAD_ROUTE_PROFILE', 'eis-download'),
     ],
     'listing_bounds' => [
         'max_blocks' => 12,
@@ -101,15 +109,15 @@ return [
             'url' => 'https://zakupki.gov.ru/',
             'profile' => [
                 'code' => 'eis.document',
-                'connect_seconds' => 5,
+                'connect_seconds' => 10,
                 'low_speed_seconds' => 30,
                 'total_seconds' => 240,
                 'max_entity_bytes' => 268435456,
                 'max_text_bytes' => null,
                 'redirects' => 3,
-                'attempts' => 3,
+                'attempts' => 4,
                 'distinct_routes' => 2,
-                'delays_ms' => [200, 600],
+                'delays_ms' => [1000, 2000, 4000],
                 'response_kind' => 'binary',
                 'charset_default' => null,
                 'version' => 1,

@@ -4,18 +4,57 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Health;
 
+use App\Dto\Procurement\Health\PlatformCertificateStatus;
 use App\Services\Procurement\SourceTlsTrust;
+use App\Settings\AlertingAndDiagnosticsSettings;
+use DateTimeImmutable;
+use DateTimeZone;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 final readonly class PlatformCertificateCheck
 {
+    public const string DEFAULT_CRL_URL = 'http://nuc-cdp.digital.gov.ru/cdp/subca_ssl_rsa2024_dv.crl';
+
+    public const string MIRROR_CRL_URL = 'http://nuc-cdp.voskhod.ru/cdp23/subca_ssl_rsa2024_dv.crl';
+
     public function __construct(private SourceTlsTrust $trust) {}
 
     /** @return list<string> SHA-256 fingerprints of installed platform CAs */
     public function check(string $platform): array
     {
-        $requirements = config()->array("platforms.{$platform}.readiness.certificates", []);
+        $statuses = $this->inspect($platform);
         $installed = [];
+
+        foreach ($statuses as $status) {
+            if ($status->expired || $status->validFrom->getTimestamp() > time()) {
+                throw new InvalidArgumentException("Invalid or expired CA certificate for {$status->host}.");
+            }
+            $installed[] = $status->fingerprintSha256;
+        }
+
+        return $installed;
+    }
+
+    /**
+     * @return list<PlatformCertificateStatus>
+     */
+    public function inspect(
+        string $platform,
+        ?int $warnDays = null,
+        ?int $criticalDays = null,
+        ?DateTimeImmutable $now = null,
+    ): array {
+        $requirements = config()->array("platforms.{$platform}.readiness.certificates", []);
+        [$resolvedWarnDays, $resolvedCriticalDays] = $this->resolveThresholds($warnDays, $criticalDays);
+        $clock = ($now ?? new DateTimeImmutable('now', new DateTimeZone('UTC')))
+            ->setTimezone(new DateTimeZone('UTC'));
+        $nowTs = $clock->getTimestamp();
+
+        $statuses = [];
         foreach ($requirements as $host => $expected) {
             if (! is_string($host) || ! is_array($expected) || $expected === [] || ! array_is_list($expected)) {
                 throw new InvalidArgumentException('Malformed platform certificate policy.');
@@ -44,32 +83,192 @@ final readonly class PlatformCertificateCheck
             if (! $count || trim((string) preg_replace($pattern, '', $pem)) !== '') {
                 throw new InvalidArgumentException("Invalid CA bundle for {$host}.");
             }
+
             $found = [];
-            $now = time();
+            $hostStatuses = [];
             foreach ($matches[0] as $block) {
                 $certificate = openssl_x509_read($block);
                 $info = $certificate === false ? false : openssl_x509_parse($certificate);
                 $extensions = is_array($info) ? ($info['extensions'] ?? null) : null;
                 $constraints = is_array($extensions) ? ($extensions['basicConstraints'] ?? null) : null;
-                if (! is_array($info) || $info['validFrom_time_t'] > $now || $info['validTo_time_t'] <= $now
-                    || ! is_string($constraints) || ! str_contains($constraints, 'CA:TRUE')) {
+                if ($certificate === false || ! is_array($info) || ! is_string($constraints) || ! str_contains($constraints, 'CA:TRUE')) {
                     throw new InvalidArgumentException("Invalid or expired CA certificate for {$host}.");
                 }
+
+                $keyAlgorithm = $this->assertAllowedKeyAlgorithm($certificate, $info, $host);
                 $fingerprint = openssl_x509_fingerprint($block, 'sha256');
                 if ($fingerprint === false) {
                     throw new InvalidArgumentException("Unreadable certificate for {$host}.");
                 }
+
+                $validFromTs = is_int($info['validFrom_time_t'] ?? null) ? $info['validFrom_time_t'] : 0;
+                $validToTs = is_int($info['validTo_time_t'] ?? null) ? $info['validTo_time_t'] : 0;
+                $daysRemaining = (int) floor(($validToTs - $nowTs) / 86400);
+                $expired = $validToTs <= $nowTs;
+                $critical = $expired || $daysRemaining <= $resolvedCriticalDays;
+                $expiringSoon = $expired || $daysRemaining <= $resolvedWarnDays;
+
+                $subjectCn = is_array($info['subject'] ?? null) && is_string($info['subject']['CN'] ?? null)
+                    ? $info['subject']['CN']
+                    : 'unknown';
+                $issuerCn = is_array($info['issuer'] ?? null) && is_string($info['issuer']['CN'] ?? null)
+                    ? $info['issuer']['CN']
+                    : 'unknown';
+
                 $found[] = $fingerprint;
+                $hostStatuses[] = new PlatformCertificateStatus(
+                    host: $host,
+                    fingerprintSha256: $fingerprint,
+                    subjectCn: $subjectCn,
+                    issuerCn: $issuerCn,
+                    validFrom: (new DateTimeImmutable('@'.$validFromTs))->setTimezone(new DateTimeZone('UTC')),
+                    validTo: (new DateTimeImmutable('@'.$validToTs))->setTimezone(new DateTimeZone('UTC')),
+                    daysRemaining: $daysRemaining,
+                    keyAlgorithm: $keyAlgorithm,
+                    expiringSoon: $expiringSoon,
+                    critical: $critical,
+                    expired: $expired,
+                );
             }
+
             sort($expected);
             sort($found);
             if ($expected !== $found) {
                 $missing = implode(', ', array_diff($expected, $found));
                 throw new InvalidArgumentException("Installed CA fingerprints differ for {$host}. Missing SHA-256: ".($missing ?: 'none (unexpected or duplicate certificate)'));
             }
-            array_push($installed, ...$found);
+
+            array_push($statuses, ...$hostStatuses);
         }
 
-        return $installed;
+        return $statuses;
+    }
+
+    /**
+     * Live check of peer leaf issuer and Sub CA 2024 CRL availability.
+     *
+     * @return array{issuer_cn: string, crl_reachable: bool, crl_url: ?string}
+     */
+    public function verifyLiveIssuerAndCrl(string $host = 'zakupki.gov.ru', int $port = 443): array
+    {
+        $caFile = $this->trust->optionsFor($host)['verify'] ?? null;
+        $sslOptions = [
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+            'peer_name' => $host,
+            'capture_peer_cert' => true,
+        ];
+        if (is_string($caFile) && $caFile !== '') {
+            $sslOptions['cafile'] = $caFile;
+        }
+
+        $context = stream_context_create(['ssl' => $sslOptions]);
+        $errno = 0;
+        $errstr = '';
+        $stream = @stream_socket_client(
+            "ssl://{$host}:{$port}",
+            $errno,
+            $errstr,
+            10,
+            STREAM_CLIENT_CONNECT,
+            $context,
+        );
+        if (! is_resource($stream)) {
+            throw new InvalidArgumentException("TLS handshake failed for {$host}:{$port} ({$errstr}).");
+        }
+
+        try {
+            $params = stream_context_get_params($stream);
+            $options = $params['options'];
+            $sslOptions = is_array($options['ssl'] ?? null) ? $options['ssl'] : [];
+            $peerCert = $sslOptions['peer_certificate'] ?? null;
+            if (! $peerCert instanceof \OpenSSLCertificate) {
+                throw new InvalidArgumentException("Peer certificate unavailable for {$host}:{$port}.");
+            }
+            $info = openssl_x509_parse($peerCert);
+            if (! is_array($info)) {
+                throw new InvalidArgumentException("Unreadable peer certificate for {$host}:{$port}.");
+            }
+            $this->assertAllowedKeyAlgorithm($peerCert, $info, $host);
+            $issuerCn = is_array($info['issuer'] ?? null) && is_string($info['issuer']['CN'] ?? null)
+                ? $info['issuer']['CN']
+                : 'unknown';
+        } finally {
+            fclose($stream);
+        }
+
+        $crlReachable = false;
+        $crlUrl = null;
+        foreach ([self::DEFAULT_CRL_URL, self::MIRROR_CRL_URL] as $candidateUrl) {
+            try {
+                $response = Http::timeout(10)->get($candidateUrl);
+                if ($response->successful() && $response->body() !== '') {
+                    $crlReachable = true;
+                    $crlUrl = $candidateUrl;
+                    break;
+                }
+            } catch (\Throwable) {
+                // Try fallback CRL mirror.
+            }
+        }
+
+        return [
+            'issuer_cn' => $issuerCn,
+            'crl_reachable' => $crlReachable,
+            'crl_url' => $crlUrl,
+        ];
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $info
+     */
+    private function assertAllowedKeyAlgorithm(\OpenSSLCertificate $certificate, array $info, string $host): string
+    {
+        $rawSn = $info['signatureTypeSN'] ?? '';
+        $rawLn = $info['signatureTypeLN'] ?? '';
+        $signatureSn = strtolower(is_string($rawSn) ? $rawSn : '');
+        $signatureLn = strtolower(is_string($rawLn) ? $rawLn : '');
+        if (str_contains($signatureSn, 'gost')
+            || str_contains($signatureLn, 'gost')
+            || str_contains($signatureLn, '1.2.643.')) {
+            throw new InvalidArgumentException("Unsupported non-RSA/EC (e.g. GOST) CA certificate for {$host}.");
+        }
+
+        $publicKey = @openssl_pkey_get_public($certificate);
+        if ($publicKey === false) {
+            throw new InvalidArgumentException("Unsupported non-RSA/EC (e.g. GOST) CA certificate for {$host}.");
+        }
+        $details = openssl_pkey_get_details($publicKey);
+        if (! is_array($details) || ! in_array($details['type'] ?? null, [OPENSSL_KEYTYPE_RSA, OPENSSL_KEYTYPE_EC], true)) {
+            throw new InvalidArgumentException("Unsupported non-RSA/EC (e.g. GOST) CA certificate for {$host}.");
+        }
+
+        $bits = is_int($details['bits'] ?? null) ? $details['bits'] : 0;
+
+        return match ($details['type']) {
+            OPENSSL_KEYTYPE_RSA => $bits > 0 ? "RSA-{$bits}" : 'RSA',
+            OPENSSL_KEYTYPE_EC => $bits > 0 ? "EC-{$bits}" : 'EC',
+        };
+    }
+
+    /** @return array{0: int, 1: int} */
+    private function resolveThresholds(?int $warnDays, ?int $criticalDays): array
+    {
+        $resolvedWarn = $warnDays;
+        $resolvedCritical = $criticalDays;
+
+        if ($resolvedWarn === null || $resolvedCritical === null) {
+            try {
+                if (Schema::hasTable('prc_settings')) {
+                    $settings = app(AlertingAndDiagnosticsSettings::class);
+                    $resolvedWarn ??= $settings->ca_cert_expiry_warn_days;
+                    $resolvedCritical ??= $settings->ca_cert_expiry_critical_days;
+                }
+            } catch (MissingSettings|QueryException) {
+                // Fall back to baseline thresholds when settings table is not initialized.
+            }
+        }
+
+        return [$resolvedWarn ?? 60, $resolvedCritical ?? 14];
     }
 }

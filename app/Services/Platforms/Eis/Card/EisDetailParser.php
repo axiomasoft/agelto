@@ -9,6 +9,7 @@ use App\Dto\Procurement\Details\DocumentsSnapshot;
 use App\Dto\Procurement\Details\JournalEntryData;
 use App\Dto\Procurement\Details\SupplierResultsData;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
+use Symfony\Component\DomCrawler\Crawler;
 
 final readonly class EisDetailParser
 {
@@ -26,28 +27,29 @@ final readonly class EisDetailParser
         return $this->rules;
     }
 
-    public function commonInfo(string $html, bool $strict = false): CommonInfoSnapshot
+    public function commonInfo(string|Crawler $html, bool $strict = false): CommonInfoSnapshot
     {
-        $parties = $this->parties->parse(html: $html, strict: $strict);
+        $crawler = $html instanceof Crawler ? $html : new Crawler($html);
+        $partiesResult = $this->parties->parseWithReconciliation(html: $crawler, strict: $strict);
 
-        return $this->common->parse(html: $html, strict: $strict)->withParties(
-            parties: $parties,
-            partiesComplete: $this->parties->authorizesReconciliation(html: $html, parties: $parties, strict: $strict),
+        return $this->common->parse(html: $crawler, strict: $strict)->withParties(
+            parties: $partiesResult['parties'],
+            partiesComplete: $partiesResult['complete'],
         );
     }
 
-    public function documents(string $html, bool $strict = false): DocumentsSnapshot
+    public function documents(string|Crawler $html, bool $strict = false): DocumentsSnapshot
     {
         return $this->documentsParser->parse(html: $html, strict: $strict);
     }
 
     /** @return list<JournalEntryData> */
-    public function eventJournal(string $html, bool $strict = false): array
+    public function eventJournal(string|Crawler $html, bool $strict = false): array
     {
         return $this->journal->parse(html: $html, strict: $strict);
     }
 
-    public function supplierResults(string $html, bool $strict = false): SupplierResultsData
+    public function supplierResults(string|Crawler $html, bool $strict = false): SupplierResultsData
     {
         return $this->results->parse(html: $html, strict: $strict);
     }

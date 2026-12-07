@@ -292,10 +292,10 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $partiesComplete = false;
             try {
                 [$complete, $count, $partHash] = match ($tab) {
-                    'common-info' => $this->parseCommonInfoTab($body, $dom, $fetchedAt, $common, $parties, $title, $stage, $parts, $partiesComplete),
-                    'documents' => [...$this->parseDocumentsTab($body, $request, $documents), $partHash],
-                    'event-journal' => [...$this->parseEventJournalTab($body, $dom, $events), $partHash],
-                    default => [...$this->parseSupplierResultsTab($body, $dom, $results), $partHash],
+                    'common-info' => $this->parseCommonInfoTab($dom, $fetchedAt, $common, $parties, $title, $stage, $parts, $partiesComplete),
+                    'documents' => [...$this->parseDocumentsTab($dom, $request, $documents), $partHash],
+                    'event-journal' => [...$this->parseEventJournalTab($dom, $events), $partHash],
+                    default => [...$this->parseSupplierResultsTab($dom, $results), $partHash],
                 };
             } catch (\InvalidArgumentException|\UnexpectedValueException $failure) {
                 CardDomHelper::logWarning('Вкладка карточки ЕИС отклонена строгим контрактом парсера', [
@@ -335,7 +335,6 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
      * @return array{0: bool, 1: int, 2: ContentHash}
      */
     private function parseCommonInfoTab(
-        string $body,
         Crawler $dom,
         \DateTimeImmutable $fetchedAt,
         CommonInfoData &$common,
@@ -346,7 +345,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         bool &$partiesComplete,
     ): array {
         $rules = $this->rules ?? EisDefaultParsingRules::detail();
-        $snapshot = $this->parser->commonInfo($body, strict: true);
+        $snapshot = $this->parser->commonInfo($dom, strict: true);
         $common = $snapshot->commonInfo;
         $parties = $snapshot->parties;
         $complete = $snapshot->authorizesCommonInfoReconciliation();
@@ -378,9 +377,9 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
      * @param  list<DocumentReference>  $documents
      * @return array{0: bool, 1: int}
      */
-    private function parseDocumentsTab(string $body, DetailRequest $request, array &$documents): array
+    private function parseDocumentsTab(Crawler $dom, DetailRequest $request, array &$documents): array
     {
-        $snapshot = $this->parser->documents($body, strict: true);
+        $snapshot = $this->parser->documents($dom, strict: true);
         $complete = $snapshot->authorizesReconciliation();
         foreach ($snapshot->documents as $document) {
             if ($document->sourceUrl === null || $document->externalId === null || $document->title === '') {
@@ -400,10 +399,10 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
      * @param  list<JournalEntryData>  $events
      * @return array{0: bool, 1: int}
      */
-    private function parseEventJournalTab(string $body, Crawler $dom, array &$events): array
+    private function parseEventJournalTab(Crawler $dom, array &$events): array
     {
         $rules = $this->rules ?? EisDefaultParsingRules::detail();
-        $events = $this->parser->eventJournal($body, strict: true);
+        $events = $this->parser->eventJournal($dom, strict: true);
         $count = count($events);
         $rows = $this->firstMatching($dom, $rules->eventJournal?->rowSelectors, 'table#event tbody tr');
         $complete = $rows->count() > 0
@@ -418,10 +417,10 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
      *
      * @return array{0: bool, 1: int}
      */
-    private function parseSupplierResultsTab(string $body, Crawler $dom, ?SupplierResultsData &$results): array
+    private function parseSupplierResultsTab(Crawler $dom, ?SupplierResultsData &$results): array
     {
         $rules = $this->rules ?? EisDefaultParsingRules::detail();
-        $results = $this->parser->supplierResults($body, strict: true);
+        $results = $this->parser->supplierResults($dom, strict: true);
         $count = count($results->bids);
         // An unrecognized/empty layout is partial, never an implicit NotApplicable.
         $tables = $this->firstMatching($dom, $rules->supplierResults?->containerSelectors, 'div[id^="supplier-def-result-participant-table-"] table.tableBlock');

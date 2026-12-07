@@ -60,6 +60,15 @@ final readonly class EisDefaultParsingRules
             || mb_stripos($body, 'Не удалось подтвердить, что запрос выполнен пользователем') !== false;
     }
 
+    public static function isAnubisResponse(string $body, ?string $setCookie = null): bool
+    {
+        if (self::isAnubisHtml($body)) {
+            return true;
+        }
+
+        return $setCookie !== null && preg_match('/techaro\.lol-anubis-/i', $setCookie) === 1;
+    }
+
     public static function isTransientErrorHtml(string $body): bool
     {
         if ($body === '' || str_contains($body, 'cardMainInfo__purchaseLink')) {

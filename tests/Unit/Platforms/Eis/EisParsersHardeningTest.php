@@ -38,6 +38,7 @@ use App\Services\Platforms\Eis\Card\PartiesParser;
 use App\Services\Platforms\Eis\Card\SupplierResultsParser;
 use App\Services\Platforms\Eis\Csv\EisCsvParser;
 use App\Services\Platforms\Eis\EisDetailSource;
+use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
 use App\Services\Procurement\Network\ResponseDecoder;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
@@ -292,3 +293,37 @@ test('неуспешный HTTP ответ карточки и отсутств�
     'http 500' => [500, '<html>error</html>', Completeness::Unavailable, 'недоступный HTTP-ответ'],
     'http 200 без номера закупки' => [200, '<html><body>stub</body></html>', Completeness::Partial, 'идентификатор закупки'],
 ]);
+
+test('BCMath фильтр копеек корректно сравнивает цены с >2 знаками после запятой (10.125 не становится 1125 коп.)', function (): void {
+    $source = EisContractManifest::listing();
+    $method = new ReflectionMethod($source, 'priceWithinCursorBounds');
+    $method->setAccessible(true);
+
+    // 10.125 RUB = 1012.5 kopecks -> fits [1012, 1013], must NOT match buggy 1125 kopecks [1125, 1125]
+    expect($method->invoke($source, '10.125', 1012, 1013))->toBeTrue()
+        ->and($method->invoke($source, '10.125', 1125, 1125))->toBeFalse()
+        ->and($method->invoke($source, '10.125', 1000, 1012))->toBeFalse()
+        ->and($method->invoke($source, '10.5', 1050, 1050))->toBeTrue()
+        ->and($method->invoke($source, '9007199254740993.01', 100, null))->toBeTrue();
+});
+
+test('логарифмический пивот EisListingPartitioner достигает триллиона рублей без переполнения maxDepth', function (): void {
+    $partitioner = new EisListingPartitioner;
+    $filterHash = EisContractManifest::request()->filter->fingerprint();
+    $cursor = new EisListingCursor(day: '2026-10-31', dateField: 'publish', lowCents: 0, highCents: null, filterHash: $filterHash);
+
+    $depths = 0;
+    while ($cursor->highCents === null && $depths < 10) {
+        $split = $partitioner->split($cursor->envelope(), 1 + $depths * 2);
+        expect($split->children)->toHaveCount(2);
+        $right = EisListingCursor::decode($split->children[1]);
+        $cursor = $right;
+        $depths++;
+        if ($cursor->lowCents >= 10_000_000_000_000) {
+            break;
+        }
+    }
+
+    expect($depths)->toBeLessThanOrEqual(6)
+        ->and($cursor->lowCents)->toBeGreaterThanOrEqual(10_000_000_000_000);
+});

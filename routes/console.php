@@ -78,3 +78,6 @@ Schedule::command('process:diagnostics')
     ->everyFiveMinutes()
     ->withoutOverlapping(5)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
+Schedule::command('process:platform-readiness eis --local')
+    ->weekly()
+    ->withoutOverlapping(10);

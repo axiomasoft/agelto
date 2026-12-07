@@ -8,11 +8,13 @@ use App\Dto\Procurement\Acquisition\Fetch\FetchBlocked;
 use App\Dto\Procurement\Acquisition\Fetch\FetchDeferred;
 use App\Dto\Procurement\Document\Download\DocumentFetchPlan;
 use App\Dto\Procurement\Document\Download\DocumentHead;
+use App\Dto\Procurement\Document\Download\DownloadProgress;
 use App\Dto\Procurement\Document\Download\DownloadReservations;
 use App\Dto\Procurement\Document\Download\DownloadResult;
 use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\BinaryBodyArtifact;
+use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\ResponseEnvelope;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
@@ -39,13 +41,23 @@ use App\Services\Procurement\Platform\FetchOutcomeBridge;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Files\MimeDetector;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use League\Flysystem\FilesystemException;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /** Source access ends at verified immutable bytes. Publication is exclusively WorkFinalizer's job. */
 final readonly class DownloadHandler implements StageHandler
 {
+    private const int MAX_VARNISH_EMPTY_RETRIES = 3;
+
+    private const int MAX_RANGE_RESUME_ATTEMPTS = 3;
+
     public function __construct(private DocumentAccessResolver $access, private PlatformOutbound $outbound,
         private DownloadStorageRepository $storage, private DocumentVersionRepository $versions,
         private BlobStore $blobs, private ArtifactGarbageCollector $gc, private FetchOutcomeBridge $bridge,
@@ -74,6 +86,15 @@ final readonly class DownloadHandler implements StageHandler
         if ($plan->request->profile->maxEntityBytes > $this->policy->maxBytes) {
             throw new \LogicException('Document profile exceeds the reserved stream ceiling.');
         }
+
+        $rawProgress = $execution->lease()->checkpoint?->stageProgress;
+        $progress = $rawProgress instanceof DownloadProgress ? $rawProgress : new DownloadProgress;
+        $settings = $this->acquisitionSettings();
+
+        if ($settings['transportMode'] === 'browser_only') {
+            return $this->escalateToBrowser($input, $plan, $progress, $execution, $settings['routeProfileKey']);
+        }
+
         $reservations = $this->storage->reserve($execution->lease());
         if ($reservations instanceof StageBlocked) {
             return $reservations;
@@ -83,8 +104,15 @@ final readonly class DownloadHandler implements StageHandler
         }
         $binary = null;
         $stream = null;
+        $stagingStream = null;
         $published = false;
         $refreshed = false;
+        $rangeOffset = null;
+        $rangeTotal = null;
+        $rangeEtag = null;
+        $rangeRetries = 0;
+        $sessionCookies = [];
+
         try {
             $initialSends = $this->storage->sends($execution->lease());
             $sendCeiling = $plan->request->sendLimit ?? $plan->request->maxAttempts() * ($plan->request->profile->redirects + 1);
@@ -97,7 +125,8 @@ final readonly class DownloadHandler implements StageHandler
                 $bounded = new OutboundRequestPlan($request->physicalRequestId, $request->targetId, $request->method, $request->url,
                     $request->profile, $request->trafficClass, $request->idempotency, $request->bodyHash,
                     min($remaining, $request->sendLimit ?? $remaining), $request->adapterClaim);
-                $outcome = $this->outbound->execute($bounded, $execution);
+                $payload = $this->buildRequestPayload($plan, $rangeOffset, $rangeEtag, $sessionCookies);
+                $outcome = $this->outbound->execute($bounded, $execution, $payload);
                 if ($outcome instanceof TransportDeferred) {
                     return $this->bridge->failure(new FetchDeferred($outcome->reason, $outcome->retryAt));
                 }
@@ -109,6 +138,20 @@ final readonly class DownloadHandler implements StageHandler
                 }
                 $binary = $outcome->response->body;
                 $response = $outcome->response;
+                $sessionCookies = $this->mergeSessionCookies($sessionCookies, $response);
+                $setCookies = implode("\n", $response->headers['set-cookie'] ?? []);
+
+                if (EisDefaultParsingRules::isAnubisResponse('', $setCookies !== '' ? $setCookies : null)) {
+                    return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
+                }
+
+                if ($response->status === 403 && $binary->bytes > 0 && $binary->bytes <= 65536) {
+                    $peek = $this->peekHead($binary);
+                    if (EisDefaultParsingRules::isAnubisResponse($peek, $setCookies !== '' ? $setCookies : null)) {
+                        return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
+                    }
+                }
+
                 if (! $refreshed && in_array($response->status, [401, 403, 410], true)) {
                     if (! $this->removeBinary($binary)) {
                         throw new ArtifactUnavailable('Cannot clean expired reference response.');
@@ -126,6 +169,116 @@ final readonly class DownloadHandler implements StageHandler
 
                     continue;
                 }
+
+                if ($response->status === 200 && $binary->bytes === 0) {
+                    return $this->handleVarnishEmpty($input, $plan, $progress, $execution, $settings);
+                }
+
+                if (in_array($response->status, [429, 434], true)) {
+                    return $this->handleWafStatus($input, $plan, $response->status, $progress, $execution, $settings);
+                }
+
+                if (in_array($response->status, [500, 502, 503, 504], true)) {
+                    ProcessLog::deliveryWarning('download_deferred', [
+                        'stage' => 'download',
+                        'reason' => 'transient_server_error',
+                        'http_status' => $response->status,
+                    ]);
+
+                    return $this->defer(DeferralReason::TargetCooldown);
+                }
+
+                if ($rangeOffset !== null && $rangeTotal !== null && is_resource($stagingStream)) {
+                    $resumeStep = $this->handleResumedChunk(
+                        $plan,
+                        $response,
+                        $binary,
+                        $stagingStream,
+                        $rangeOffset,
+                        $rangeTotal,
+                        $rangeEtag,
+                        $rangeRetries,
+                        $execution,
+                    );
+                    if ($resumeStep === 'continue') {
+                        if (! $this->removeBinary($binary)) {
+                            throw new ArtifactUnavailable('Cannot clean staged partial chunk.');
+                        }
+                        $binary = null;
+
+                        continue;
+                    }
+                    if ($resumeStep instanceof StageOutcome) {
+                        return $resumeStep;
+                    }
+                    if ($resumeStep === 'complete') {
+                        if (! is_int($rangeTotal)) {
+                            throw new ArtifactUnavailable('Partial download total size missing.');
+                        }
+                        $finalBytes = $rangeTotal;
+                        $finalHash = $this->hashStream($stagingStream);
+                        if (($plan->expectedBytes !== null && $plan->expectedBytes !== $finalBytes)
+                            || ($plan->expectedHash !== null && $plan->expectedHash->hex !== $finalHash)) {
+                            return new StageBlocked(BlockedReason::PolicyReview);
+                        }
+                        if (! @rewind($stagingStream)) {
+                            throw new ArtifactUnavailable('Staged stream cannot be rewound.');
+                        }
+                        [$mime, $prefix] = $this->detectSafeMime($stagingStream, $setCookies !== '' ? $setCookies : null, $input, $plan, $progress, $execution, $settings);
+                        if ($mime instanceof StageOutcome) {
+                            return $mime;
+                        }
+
+                        return $this->persistVerifiedStream($head, $plan, $reservations, $response, $stagingStream, $finalBytes, $finalHash, $mime, $prefix, $execution, $published);
+                    }
+                    // 'full_200' falls through to standard 200 validation below.
+                }
+
+                $truncation = $this->checkFullResponseTruncation($response, $binary);
+                if ($truncation === 'resume') {
+                    if ($rangeRetries < self::MAX_RANGE_RESUME_ATTEMPTS && $binary->bytes < $this->policy->maxBytes) {
+                        $expectedTotal = (int) $response->header('Content-Length');
+                        if ($expectedTotal <= $this->policy->maxBytes) {
+                            if (! is_resource($stagingStream)) {
+                                $stagingStream = fopen('php://temp/maxmemory:2097152', 'r+b');
+                                if (! is_resource($stagingStream)) {
+                                    throw new ArtifactUnavailable('Cannot open download staging stream.');
+                                }
+                            } else {
+                                ftruncate($stagingStream, 0);
+                                rewind($stagingStream);
+                            }
+                            $chunkStream = Storage::disk($binary->artifact->disk)->readStream($binary->artifact->key);
+                            if (! is_resource($chunkStream)) {
+                                throw new ArtifactUnavailable('Downloaded stream unavailable.');
+                            }
+                            try {
+                                $this->copyStream($chunkStream, $stagingStream, $execution);
+                            } finally {
+                                fclose($chunkStream);
+                            }
+                            $rangeOffset = $binary->bytes;
+                            $rangeTotal = $expectedTotal;
+                            $rangeEtag = $response->header('ETag');
+                            $rangeRetries++;
+                            if (! $this->removeBinary($binary)) {
+                                throw new ArtifactUnavailable('Cannot clean truncated response chunk.');
+                            }
+                            $binary = null;
+
+                            continue;
+                        }
+                    }
+
+                    ProcessLog::deliveryWarning('download_deferred', [
+                        'stage' => 'download',
+                        'reason' => 'content_length_mismatch',
+                        'bytes' => $binary->bytes,
+                    ]);
+
+                    return $this->defer(DeferralReason::TargetCooldown);
+                }
+
                 $validationFailure = $this->validateResponse($plan, $response, $binary);
                 if ($validationFailure !== null) {
                     return $validationFailure;
@@ -134,12 +287,12 @@ final readonly class DownloadHandler implements StageHandler
                 if (! is_resource($stream)) {
                     throw new ArtifactUnavailable('Downloaded stream unavailable.');
                 }
-                [$mime, $prefix] = $this->detectSafeMime($stream);
+                [$mime, $prefix] = $this->detectSafeMime($stream, $setCookies !== '' ? $setCookies : null, $input, $plan, $progress, $execution, $settings);
                 if ($mime instanceof StageOutcome) {
                     return $mime;
                 }
 
-                return $this->persistVerifiedDownload($head, $plan, $reservations, $response, $binary, $stream, $mime, $prefix, $execution, $published);
+                return $this->persistVerifiedStream($head, $plan, $reservations, $response, $stream, $binary->bytes, $binary->artifact->sha256->hex, $mime, $prefix, $execution, $published);
             }
         } catch (ArtifactUnavailable|FilesystemException $failure) {
             ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
@@ -148,6 +301,9 @@ final readonly class DownloadHandler implements StageHandler
         } finally {
             if (is_resource($stream)) {
                 fclose($stream);
+            }
+            if (is_resource($stagingStream)) {
+                fclose($stagingStream);
             }
             // A failed delete retains the temporary charge. An uncertain writer is never released.
             try {
@@ -165,6 +321,383 @@ final readonly class DownloadHandler implements StageHandler
                 }
             }
             // Successful staged original remains charged until guarded transfer or orphan GC.
+        }
+    }
+
+    /**
+     * @param  array<string, string>  $sessionCookies
+     */
+    private function buildRequestPayload(DocumentFetchPlan $plan, ?int $rangeOffset, ?string $rangeEtag, array $sessionCookies): HttpRequestPayload
+    {
+        $headers = [
+            'user-agent' => config()->string('outbound.http.user_agent'),
+            'referer' => $plan->refererUrl ?? 'https://zakupki.gov.ru/',
+            'accept' => '*/*',
+        ];
+        if ($rangeOffset !== null && $rangeOffset > 0) {
+            $headers['range'] = 'bytes='.$rangeOffset.'-';
+            if ($rangeEtag !== null && $rangeEtag !== '') {
+                $headers['if-range'] = $rangeEtag;
+            }
+        }
+        if ($sessionCookies !== []) {
+            $pairs = [];
+            foreach ($sessionCookies as $name => $value) {
+                $pairs[] = $name.'='.$value;
+            }
+            $headers['cookie'] = implode('; ', $pairs);
+        }
+
+        return new HttpRequestPayload(headers: $headers);
+    }
+
+    /**
+     * @param  array<string, string>  $existing
+     * @return array<string, string>
+     */
+    private function mergeSessionCookies(array $existing, ResponseEnvelope $response): array
+    {
+        foreach ($response->headers['set-cookie'] ?? [] as $line) {
+            $cookiePart = explode(';', $line, 2)[0];
+            $eqPos = strpos($cookiePart, '=');
+            if ($eqPos === false || $eqPos === 0) {
+                continue;
+            }
+            $name = trim(substr($cookiePart, 0, $eqPos));
+            $value = trim(substr($cookiePart, $eqPos + 1));
+            if ($name !== '' && preg_match('/[\r\n\x00]/', $name.$value) !== 1) {
+                $existing[$name] = $value;
+            }
+        }
+
+        return $existing;
+    }
+
+    /**
+     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     */
+    private function handleVarnishEmpty(
+        DownloadInput $input,
+        DocumentFetchPlan $plan,
+        DownloadProgress $progress,
+        ExecutionContext $execution,
+        array $settings,
+    ): StageOutcome {
+        $nextRetries = $progress->varnishEmptyRetries + 1;
+        $nextProgress = new DownloadProgress($progress->httpWafFailures, $nextRetries, $progress->desktopTaskId);
+        $execution->checkpoint($nextProgress);
+
+        if ($nextRetries <= self::MAX_VARNISH_EMPTY_RETRIES) {
+            $delaySeconds = 2 ** ($nextRetries - 1);
+            ProcessLog::deliveryWarning('download_deferred', [
+                'stage' => 'download',
+                'reason' => 'varnish_empty_200_ok',
+                'retry' => $nextRetries,
+                'delay_seconds' => $delaySeconds,
+            ]);
+
+            return new StageDeferred(
+                DeferralReason::TargetCooldown,
+                new RetryAt($this->clock->dbNow()->value->modify("+{$delaySeconds} seconds")),
+            );
+        }
+
+        if ($settings['transportMode'] === 'http_then_browser_fallback') {
+            return $this->escalateToBrowser($input, $plan, $nextProgress, $execution, $settings['routeProfileKey']);
+        }
+
+        ProcessLog::deliveryWarning('download_blocked', [
+            'stage' => 'download',
+            'reason' => 'empty_body_retries_exhausted',
+            'http_status' => 200,
+            'bytes' => 0,
+        ]);
+
+        return new StageBlocked(BlockedReason::PolicyReview);
+    }
+
+    /**
+     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     */
+    private function handleAnubis(
+        DownloadInput $input,
+        DocumentFetchPlan $plan,
+        DownloadProgress $progress,
+        ExecutionContext $execution,
+        array $settings,
+    ): StageDeferred {
+        ProcessLog::deliveryWarning('download_deferred', [
+            'stage' => 'download',
+            'reason' => 'anubis_pow_detected',
+        ]);
+
+        if ($settings['anubisImmediate'] && $settings['transportMode'] === 'http_then_browser_fallback') {
+            return $this->escalateToBrowser($input, $plan, $progress, $execution, $settings['routeProfileKey']);
+        }
+
+        return new StageDeferred(
+            DeferralReason::TargetCooldown,
+            new RetryAt($this->clock->dbNow()->value->modify('+60 seconds')),
+        );
+    }
+
+    /**
+     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
+     */
+    private function handleWafStatus(
+        DownloadInput $input,
+        DocumentFetchPlan $plan,
+        int $status,
+        DownloadProgress $progress,
+        ExecutionContext $execution,
+        array $settings,
+    ): StageOutcome {
+        $nextFailures = $progress->httpWafFailures + 1;
+        $nextProgress = new DownloadProgress($nextFailures, $progress->varnishEmptyRetries, $progress->desktopTaskId);
+        $execution->checkpoint($nextProgress);
+
+        if ($nextFailures >= $settings['maxHttpFailures']) {
+            if ($settings['transportMode'] === 'http_then_browser_fallback') {
+                return $this->escalateToBrowser($input, $plan, $nextProgress, $execution, $settings['routeProfileKey']);
+            }
+
+            ProcessLog::deliveryWarning('download_blocked', [
+                'stage' => 'download',
+                'reason' => 'waf_retries_exhausted',
+                'http_status' => $status,
+            ]);
+
+            return new StageBlocked(BlockedReason::PolicyReview);
+        }
+
+        $delaySeconds = [30, 60, 120][min($nextFailures - 1, 2)];
+        ProcessLog::deliveryWarning('download_deferred', [
+            'stage' => 'download',
+            'reason' => 'waf_rate_limited',
+            'http_status' => $status,
+            'waf_failures' => $nextFailures,
+            'delay_seconds' => $delaySeconds,
+        ]);
+
+        return new StageDeferred(
+            DeferralReason::TargetCooldown,
+            new RetryAt($this->clock->dbNow()->value->modify("+{$delaySeconds} seconds")),
+        );
+    }
+
+    private function escalateToBrowser(
+        DownloadInput $input,
+        DocumentFetchPlan $plan,
+        DownloadProgress $progress,
+        ExecutionContext $execution,
+        string $routeProfileKey,
+    ): StageDeferred {
+        $taskId = $progress->desktopTaskId ?? (string) Str::uuid();
+        $workId = $execution->lease()->workId->value->value;
+
+        if (Schema::hasTable('prc_desktop_download_tasks')
+            && DB::table('prc_process_work')->where('id', $workId)->exists()) {
+            $existing = DB::table('prc_desktop_download_tasks')
+                ->where('work_id', $workId)
+                ->whereIn('status', ['pending', 'leased', 'uploaded'])
+                ->value('id');
+            if (is_string($existing)) {
+                $taskId = $existing;
+            } else {
+                DB::table('prc_desktop_download_tasks')->insert([
+                    'id' => $taskId,
+                    'work_id' => $workId,
+                    'document_id' => $input->documentId,
+                    'source_url' => $plan->request->url->reveal(),
+                    'referer_url' => $plan->refererUrl,
+                    'expected_filename' => $plan->filename,
+                    'route_profile_key' => $routeProfileKey,
+                    'max_bytes' => $plan->request->profile->maxEntityBytes,
+                    'status' => 'pending',
+                ]);
+            }
+        }
+
+        $execution->checkpoint(new DownloadProgress(
+            $progress->httpWafFailures,
+            $progress->varnishEmptyRetries,
+            $taskId,
+        ));
+
+        return new StageDeferred(
+            DeferralReason::WaitingRemoteJob,
+            new RetryAt($this->clock->dbNow()->value->modify('+60 seconds')),
+        );
+    }
+
+    /**
+     * @param  resource  $stagingStream
+     *
+     * @param-out int|null  $rangeOffset
+     * @param-out int|null  $rangeTotal
+     */
+    private function handleResumedChunk(
+        DocumentFetchPlan $plan,
+        ResponseEnvelope $response,
+        BinaryBodyArtifact $binary,
+        $stagingStream,
+        ?int &$rangeOffset,
+        ?int &$rangeTotal,
+        ?string &$rangeEtag,
+        int &$rangeRetries,
+        ExecutionContext $execution,
+    ): string|StageOutcome {
+        if ($response->status === 200) {
+            ftruncate($stagingStream, 0);
+            rewind($stagingStream);
+            $rangeOffset = null;
+            $rangeTotal = null;
+            $rangeEtag = null;
+
+            return 'full_200';
+        }
+
+        if ($response->status !== 206 || $binary->bytes < 1) {
+            ftruncate($stagingStream, 0);
+            rewind($stagingStream);
+            $rangeOffset = null;
+
+            return $this->defer(DeferralReason::TargetCooldown);
+        }
+
+        $contentRange = $this->parseContentRange($response->header('Content-Range'));
+        if ($contentRange === null
+            || $contentRange['start'] !== $rangeOffset
+            || $contentRange['total'] !== $rangeTotal
+            || $contentRange['end'] !== $rangeOffset + $binary->bytes - 1
+            || $contentRange['end'] >= $rangeTotal) {
+            ftruncate($stagingStream, 0);
+            rewind($stagingStream);
+            $rangeOffset = null;
+
+            return $this->defer(DeferralReason::TargetCooldown);
+        }
+
+        $chunkStream = Storage::disk($binary->artifact->disk)->readStream($binary->artifact->key);
+        if (! is_resource($chunkStream)) {
+            throw new ArtifactUnavailable('Partial download stream unavailable.');
+        }
+        try {
+            $copied = $this->copyStream($chunkStream, $stagingStream, $execution);
+        } finally {
+            fclose($chunkStream);
+        }
+        if ($copied !== $binary->bytes) {
+            throw new ArtifactUnavailable('Partial download chunk size mismatch.');
+        }
+        $rangeOffset += $copied;
+
+        if ($rangeOffset < $rangeTotal) {
+            if ($rangeRetries >= self::MAX_RANGE_RESUME_ATTEMPTS) {
+                return $this->defer(DeferralReason::TargetCooldown);
+            }
+            $rangeRetries++;
+
+            return 'continue';
+        }
+
+        return 'complete';
+    }
+
+    private function checkFullResponseTruncation(ResponseEnvelope $response, BinaryBodyArtifact $binary): ?string
+    {
+        if ($response->status !== 200 || $binary->bytes < 1) {
+            return null;
+        }
+        $encoding = $response->header('Content-Encoding');
+        if ($encoding !== null && $encoding !== 'identity') {
+            return null;
+        }
+        $length = $response->header('Content-Length');
+        if ($length === null || ! ctype_digit($length)) {
+            return null;
+        }
+        $expectedTotal = (int) $length;
+        if ($binary->bytes < $expectedTotal) {
+            $acceptRanges = strtolower(trim($response->header('Accept-Ranges') ?? ''));
+
+            return $acceptRanges !== 'none' ? 'resume' : null;
+        }
+
+        return null;
+    }
+
+    /** @return array{start: int, end: int, total: int}|null */
+    private function parseContentRange(?string $header): ?array
+    {
+        if ($header === null || preg_match('~^bytes\s+(\d+)-(\d+)/(\d+)$~i', trim($header), $m) !== 1) {
+            return null;
+        }
+
+        return [
+            'start' => (int) $m[1],
+            'end' => (int) $m[2],
+            'total' => (int) $m[3],
+        ];
+    }
+
+    /**
+     * @param  resource  $source
+     * @param  resource  $destination
+     */
+    private function copyStream($source, $destination, ExecutionContext $execution): int
+    {
+        $total = 0;
+        while (! feof($source)) {
+            $execution->tick();
+            $chunk = fread($source, 65536);
+            if ($chunk === false) {
+                throw new ArtifactUnavailable('Failed reading download chunk.');
+            }
+            if ($chunk === '') {
+                continue;
+            }
+            if (fwrite($destination, $chunk) !== strlen($chunk)) {
+                throw new ArtifactUnavailable('Failed writing staging chunk.');
+            }
+            $total += strlen($chunk);
+        }
+
+        return $total;
+    }
+
+    /** @param resource $stream */
+    private function hashStream($stream): string
+    {
+        if (! @rewind($stream)) {
+            throw new ArtifactUnavailable('Staging stream cannot be rewound.');
+        }
+        $ctx = hash_init('sha256');
+        while (! feof($stream)) {
+            $chunk = fread($stream, 65536);
+            if ($chunk === false) {
+                throw new ArtifactUnavailable('Failed hashing staging stream.');
+            }
+            if ($chunk !== '') {
+                hash_update($ctx, $chunk);
+            }
+        }
+
+        return hash_final($ctx);
+    }
+
+    private function peekHead(BinaryBodyArtifact $binary): string
+    {
+        $stream = Storage::disk($binary->artifact->disk)->readStream($binary->artifact->key);
+        if (! is_resource($stream)) {
+            return '';
+        }
+        try {
+            $head = fread($stream, 8192);
+
+            return is_string($head) ? $head : '';
+        } finally {
+            fclose($stream);
         }
     }
 
@@ -209,10 +742,18 @@ final readonly class DownloadHandler implements StageHandler
 
     /**
      * @param  resource  $stream
+     * @param  array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string}  $settings
      * @return array{0: string|StageOutcome, 1: string}
      */
-    private function detectSafeMime($stream): array
-    {
+    private function detectSafeMime(
+        $stream,
+        ?string $setCookies,
+        DownloadInput $input,
+        DocumentFetchPlan $plan,
+        DownloadProgress $progress,
+        ExecutionContext $execution,
+        array $settings,
+    ): array {
         $prefix = fread($stream, 8192);
         if ($prefix === false) {
             throw new ArtifactUnavailable('Downloaded stream unreadable.');
@@ -222,7 +763,10 @@ final readonly class DownloadHandler implements StageHandler
         }
         $mime = MimeDetector::of($prefix);
         if (in_array($mime, ['text/html', 'application/xhtml+xml'], true) || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix)) {
-            if (EisDefaultParsingRules::isAnubisHtml($prefix) || EisDefaultParsingRules::isTransientErrorHtml($prefix)) {
+            if (EisDefaultParsingRules::isAnubisResponse($prefix, $setCookies)) {
+                return [$this->handleAnubis($input, $plan, $progress, $execution, $settings), $prefix];
+            }
+            if (EisDefaultParsingRules::isTransientErrorHtml($prefix)) {
                 ProcessLog::deliveryWarning('download_deferred', [
                     'stage' => 'download',
                     'reason' => 'waf_or_transient_html_rejected',
@@ -244,20 +788,21 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /** @param resource $stream */
-    private function persistVerifiedDownload(
+    private function persistVerifiedStream(
         DocumentHead $head,
         DocumentFetchPlan $plan,
         DownloadReservations $reservations,
         ResponseEnvelope $response,
-        BinaryBodyArtifact $binary,
         $stream,
+        int $expectedBytes,
+        string $expectedSha256,
         string $mime,
         string $prefix,
         ExecutionContext $execution,
         bool &$published,
     ): StageSucceeded {
         $artifact = $this->blobs->put($reservations->durable, $stream, $reservations->temporary, $execution, cleanupTemporary: false);
-        if ($artifact->sizeBytes !== $binary->bytes || $artifact->hash->hex !== $binary->artifact->sha256->hex) {
+        if ($artifact->sizeBytes !== $expectedBytes || $artifact->hash->hex !== $expectedSha256) {
             throw new ArtifactUnavailable('Transport artifact checksum or size mismatch.');
         }
         $this->blobs->verifyExisting($artifact, $execution);
@@ -280,11 +825,22 @@ final readonly class DownloadHandler implements StageHandler
         if ($disposition === null || $disposition === '') {
             return $safeFallback;
         }
-        $raw = preg_match('/filename\*\s*=\s*UTF-8\'\'([^;\r\n]+)/i', $disposition, $m) === 1
-            ? rawurldecode(trim($m[1], " \t\"'"))
-            : (preg_match('/filename\s*=\s*"([^"\r\n]+)"/i', $disposition, $m) === 1
-                || preg_match('/filename\s*=\s*([^;\s\r\n]+)/i', $disposition, $m) === 1
-                ? rawurldecode(trim($m[1], " \t\"'")) : '');
+        $raw = '';
+        if (preg_match('/filename\*\s*=\s*(?:UTF-8|utf-8)\'[^\']*\'([^;\r\n]+)/i', $disposition, $m) === 1) {
+            $raw = rawurldecode(trim($m[1], " \t\"'"));
+        } elseif (preg_match('/filename\s*=\s*"([^"\r\n]+)"/i', $disposition, $m) === 1
+            || preg_match('/filename\s*=\s*([^;\s\r\n]+)/i', $disposition, $m) === 1) {
+            $raw = trim($m[1], " \t\"'");
+            if (preg_match('/%[0-9A-Fa-f]{2}/', $raw) === 1) {
+                $decoded = rawurldecode($raw);
+                if (mb_check_encoding($decoded, 'UTF-8')) {
+                    $raw = $decoded;
+                }
+            }
+        }
+        if ($raw !== '' && ! mb_check_encoding($raw, 'UTF-8')) {
+            $raw = @mb_convert_encoding($raw, 'UTF-8', 'Windows-1251');
+        }
         $candidate = $this->sanitizeFilename($raw);
 
         return $candidate !== null && pathinfo($candidate, PATHINFO_EXTENSION) !== ''
@@ -312,5 +868,31 @@ final readonly class DownloadHandler implements StageHandler
     private function defer(DeferralReason $reason): StageDeferred
     {
         return new StageDeferred($reason, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+    }
+
+    /** @return array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string} */
+    private function acquisitionSettings(): array
+    {
+        try {
+            if (Schema::hasTable('prc_settings')) {
+                $settings = app(DocumentAcquisitionSettings::class);
+
+                return [
+                    'transportMode' => $settings->eis_download_transport_mode,
+                    'maxHttpFailures' => $settings->eis_http_failures_before_browser_fallback,
+                    'anubisImmediate' => $settings->eis_anubis_immediate_browser_fallback,
+                    'routeProfileKey' => $settings->eis_download_route_profile,
+                ];
+            }
+        } catch (MissingSettings|QueryException) {
+            // Fall back to safe defaults in isolated unit contexts without seeded settings.
+        }
+
+        return [
+            'transportMode' => 'http_then_browser_fallback',
+            'maxHttpFailures' => 3,
+            'anubisImmediate' => true,
+            'routeProfileKey' => config()->string('outbound.routing.default_profile', 'default'),
+        ];
     }
 }

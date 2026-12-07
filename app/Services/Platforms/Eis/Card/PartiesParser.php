@@ -38,7 +38,13 @@ final readonly class PartiesParser
     ) {}
 
     /** @return list<PartyData> */
-    public function parse(string $html, bool $strict = false): array
+    public function parse(string|Crawler $html, bool $strict = false): array
+    {
+        return $this->parseWithReconciliation($html, $strict)['parties'];
+    }
+
+    /** @return array{parties: list<PartyData>, complete: bool} */
+    public function parseWithReconciliation(string|Crawler $html, bool $strict = false): array
     {
         try {
             $snapshot = $this->snapshot($html);
@@ -47,22 +53,22 @@ final readonly class PartiesParser
                 CardDomHelper::logWarning('Вкладка common-info не содержит подтверждённый полный набор сторон.');
             }
 
-            return $snapshot['parties'];
+            return $snapshot;
         } catch (\UnexpectedValueException $exception) {
             CardDomHelper::logWarning($exception->getMessage());
 
-            return [];
+            return ['parties' => [], 'complete' => false];
         } catch (\Throwable $exception) {
             if ($strict) {
                 throw $exception;
             }
 
-            return [];
+            return ['parties' => [], 'complete' => false];
         }
     }
 
     /** @param list<PartyData> $parties */
-    public function authorizesReconciliation(string $html, array $parties, bool $strict = false): bool
+    public function authorizesReconciliation(string|Crawler $html, array $parties, bool $strict = false): bool
     {
         try {
             $snapshot = $this->snapshot($html);
@@ -81,10 +87,10 @@ final readonly class PartiesParser
     }
 
     /** @return array{parties: list<PartyData>, complete: bool} */
-    private function snapshot(string $html): array
+    private function snapshot(string|Crawler $html): array
     {
         $rules = $this->rules ?? EisDefaultParsingRules::detail();
-        $crawler = new Crawler($html);
+        $crawler = $html instanceof Crawler ? $html : new Crawler($html);
         $table = $this->firstMatching($crawler, $rules->parties?->customerSectionSelectors, 'section.organizations-block table.parties-table');
 
         // The lot layout contains its own tables for goods and purchasing requirements.

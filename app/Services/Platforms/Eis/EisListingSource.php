@@ -85,7 +85,9 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             $pageParam => (string) $cursor->firstRow, $pageSizeParam => (string) ($cursor->firstRow + $this->policy->blockSize - 1),
             'fz44' => EisDefaultParsingRules::LISTING_QUERY_FLAGS['fz44'],
             'sortBy' => $filter->sortBy,
-            'sortDirection' => EisDefaultParsingRules::LISTING_QUERY_FLAGS['sortDirection'],
+            'sortDirection' => $filter instanceof EisListingFilter
+                ? ($filter->sortAscending ? 'true' : 'false')
+                : EisDefaultParsingRules::LISTING_QUERY_FLAGS['sortDirection'],
             $cursor->dateField.'DateFrom' => $day, $cursor->dateField.'DateTo' => $day,
             'priceFromGeneral' => EisListingCursor::decimal($cursor->lowCents),
             ...($cursor->highCents !== null
@@ -181,9 +183,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
                 $dateValue = $row[$dateColumn];
                 $priceMatches = true;
                 if ($summary->initialPrice !== null) {
-                    $price = explode('.', $summary->initialPrice);
-                    $cents = (int) $price[0] * 100 + (int) str_pad($price[1] ?? '', 2, '0');
-                    $priceMatches = $cents >= $cursor->lowCents && ($cursor->highCents === null || $cents <= $cursor->highCents);
+                    $priceMatches = $this->priceWithinCursorBounds($summary->initialPrice, $cursor->lowCents, $cursor->highCents);
                 }
                 if (! str_starts_with(trim($dateValue), $day) || ! $priceMatches
                     || ! $filter->acceptsStage($summary->sourceStage)) {
@@ -271,5 +271,17 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         }
 
         return $dateField === 'publish' ? 'Дата размещения' : 'Дата обновления';
+    }
+
+    private function priceWithinCursorBounds(string $initialPrice, int $lowCents, ?int $highCents): bool
+    {
+        $normalized = trim($initialPrice);
+        if (! is_numeric($normalized) || preg_match('/^\d+(?:\.\d+)?$/D', $normalized) !== 1) {
+            return false;
+        }
+        $cents = bcmul($normalized, '100', 6);
+
+        return bccomp($cents, (string) $lowCents, 6) >= 0
+            && ($highCents === null || bccomp($cents, (string) $highCents, 6) <= 0);
     }
 }

@@ -196,7 +196,7 @@ test('открытый курсор и явный миллиард имеют р
         ->and($planner->streamKey(registryId: 1, cursor: $finite->envelope(), accessPolicy: $access, adapterVersion: '1')->hex)->not->toBe($openStream->hex);
 
     [$left, $right] = array_map(EisListingCursor::decode(...), $planner->split(cursor: $open->envelope(), allocatedPartitions: 1)->children);
-    expect($left->highCents)->toBe(100_000)->and($right->lowCents)->toBe(100_001)->and($right->highCents)->toBeNull();
+    expect($left->highCents)->toBe(3_162_277_660)->and($right->lowCents)->toBe(3_162_277_661)->and($right->highCents)->toBeNull();
 });
 
 test('исторические партиции журнала, протокола и награждения переживают откат публикации карточки', function (): void {

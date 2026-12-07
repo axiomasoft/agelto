@@ -37,12 +37,12 @@ final readonly class DocumentsParser
         private ?DriftCollector $drift = null,
     ) {}
 
-    public function parse(string $html, bool $strict = false): DocumentsSnapshot
+    public function parse(string|Crawler $html, bool $strict = false): DocumentsSnapshot
     {
         try {
             $rules = $this->rules ?? EisDefaultParsingRules::detail();
             $docRule = $rules->documents;
-            $crawler = new Crawler($html);
+            $crawler = $html instanceof Crawler ? $html : new Crawler($html);
             $block = $this->firstMatching($crawler, $docRule?->containerSelectors, 'div.blockFilesTabDocs');
 
             if ($block->count() === 0) {
@@ -59,9 +59,13 @@ final readonly class DocumentsParser
             $incomplete = false;
 
             if ($this->extractor !== null && $docRule !== null && $docRule->itemSelectors !== null) {
-                $dom = new \DOMDocument;
-                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET | LIBXML_COMPACT);
-                $extracted = $this->extractor->extract(new \DOMXPath($dom), $docRule);
+                $ownerDocument = $crawler->getNode(0)?->ownerDocument;
+                if (! $ownerDocument instanceof \DOMDocument) {
+                    $ownerDocument = new \DOMDocument;
+                    $rawHtml = is_string($html) ? $html : $crawler->html();
+                    @$ownerDocument->loadHTML('<?xml encoding="UTF-8">'.$rawHtml, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET | LIBXML_COMPACT);
+                }
+                $extracted = $this->extractor->extract(new \DOMXPath($ownerDocument), $docRule);
                 $expectedItemsCount = $this->firstMatching($block, $docRule->itemSelectors, 'div.attachment')->count();
                 if (count($extracted) < $expectedItemsCount) {
                     $incomplete = true;
@@ -129,7 +133,8 @@ final readonly class DocumentsParser
     {
         foreach ($block->filter('a[href]') as $node) {
             $link = new Crawler($node);
-            if ($link->attr('href') === $href) {
+            $linkHref = $link->attr('href');
+            if ($linkHref === $href || (is_string($linkHref) && $this->absoluteUrl($linkHref) === $href)) {
                 return $link->attr('title');
             }
         }
@@ -208,7 +213,7 @@ final readonly class DocumentsParser
                 $uids[$uid] = true;
             }
         }
-        $incomplete = $unidentified > 0 || count($uids) !== count($recognized) || array_diff(array_keys($uids), $recognized) !== [];
+        $incomplete = $unidentified > 0 || array_diff(array_keys($uids), $recognized) !== [];
         if ($incomplete) {
             CardDomHelper::logWarning('На вкладке documents есть нераспознанные ссылки filestore; snapshot неполный', [
                 'filestore_uids' => count($uids),
@@ -228,10 +233,11 @@ final readonly class DocumentsParser
 
     private function externalIdFromHref(?string $href): ?string
     {
-        if ($href === null) {
+        if ($href === null || $href === '') {
             return null;
         }
 
+        $path = parse_url($href, PHP_URL_PATH);
         $query = parse_url($href, PHP_URL_QUERY);
 
         if (! is_string($query)) {
@@ -240,11 +246,37 @@ final readonly class DocumentsParser
 
         parse_str($query, $params);
 
+        if (is_string($path)) {
+            if (preg_match('~^/223/([a-z0-9]+)/public/download/download\.html$~i', $path, $m) === 1
+                && isset($params['id']) && is_string($params['id']) && ctype_digit($params['id'])) {
+                return '223:'.strtolower($m[1]).':'.$params['id'];
+            }
+
+            if (preg_match('~^/epz/main/public/download/downloadDocument\.html$~i', $path) === 1
+                && isset($params['id']) && is_string($params['id']) && $params['id'] !== '') {
+                return 'epz:'.$params['id'];
+            }
+
+            if (preg_match('~^/pgz/documentdownload$~i', $path) === 1
+                && isset($params['documentId']) && is_string($params['documentId']) && $params['documentId'] !== '') {
+                return 'pgz:'.$params['documentId'];
+            }
+
+            if (preg_match('~^/44fz/filestore/public/1\.0/download/([a-z0-9]+)/file\.html$~i', $path) === 1
+                && isset($params['uid']) && is_string($params['uid']) && $params['uid'] !== '') {
+                return $params['uid'];
+            }
+        }
+
         return isset($params['uid']) && is_string($params['uid']) && $params['uid'] !== '' ? $params['uid'] : null;
     }
 
     private function absoluteUrl(string $href): string
     {
+        if (str_starts_with($href, '//')) {
+            return 'https:'.$href;
+        }
+
         if (str_starts_with($href, 'http://') || str_starts_with($href, 'https://')) {
             return $href;
         }

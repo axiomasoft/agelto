@@ -44,6 +44,15 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
             throw new \InvalidArgumentException('Unsupported document descriptor schema.');
         }
         $url = new SafeUrl($descriptor['url']);
+        $host = strtolower((string) parse_url($url->reveal(), PHP_URL_HOST));
+        if (in_array($host, [
+            'lk.zakupki.gov.ru',
+            'eruz.zakupki.gov.ru',
+            'int.zakupki.gov.ru',
+            'int44-ttls-cert.zakupki.gov.ru',
+        ], true)) {
+            return new FetchBlocked(NetworkBlockedReason::PolicyReview);
+        }
         $target = $this->catalog->targetForCall($row->int('platform_id'), null, 'download', $url->origin->value());
         if ($target === null) {
             return new FetchBlocked(NetworkBlockedReason::ConfigurationHold);

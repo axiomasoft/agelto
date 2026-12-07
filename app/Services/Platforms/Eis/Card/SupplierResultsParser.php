@@ -52,11 +52,11 @@ final readonly class SupplierResultsParser
      */
     private const array PROTOCOL_TYPE_MAP = EisDefaultParsingRules::PROTOCOL_TYPE_MAP;
 
-    public function parse(string $html, bool $strict = false): SupplierResultsData
+    public function parse(string|Crawler $html, bool $strict = false): SupplierResultsData
     {
         try {
             $rules = $this->rules ?? EisDefaultParsingRules::detail();
-            $crawler = new Crawler($html);
+            $crawler = $html instanceof Crawler ? $html : new Crawler($html);
             $protocol = $this->parseProtocol(CardDomHelper::readDefinitionValue($crawler, self::TERM_PROTOCOL, $rules->dom));
             $bids = $this->parseBids($crawler, $rules);
             $formedAt = $this->parseDateTime(CardDomHelper::readDefinitionValue($crawler, self::TERM_FORMED_AT, $rules->dom));

@@ -20,7 +20,7 @@ test('EIS query preserves stages search morphology inclusive prices and classifi
     $query = Q::query($profile, day: '2025-03-15');
     expect($query)->toMatchArray(['pc' => 'on', 'searchString' => 'ремонт кровли', 'morphology' => 'on',
         'priceFromGeneral' => '100000.00', 'priceToGeneral' => '5000000.00', 'okpd2Ids' => '123', 'okpd2IdsWithNested' => 'on',
-        'from' => '1', 'to' => '500', 'sortBy' => 'UPDATE_DATE', 'sortDirection' => 'true'])
+        'from' => '1', 'to' => '500', 'sortBy' => 'UPDATE_DATE', 'sortDirection' => 'false'])
         ->not->toHaveKey('af')->not->toHaveKey('ca')->not->toHaveKey('pa');
 });
 
@@ -41,7 +41,7 @@ test('EIS query uses a bounded source day with inclusive pagination and kopeck p
     $profile = F::create(AcquisitionKind::Archive);
     $query = Q::query($profile, day: '2024-03-15', firstRow: 501, lowCents: 10001, highCents: 20099);
     expect($query)->toMatchArray(['publishDateFrom' => '15.03.2024', 'publishDateTo' => '15.03.2024',
-        'from' => '501', 'to' => '1000', 'priceFromGeneral' => '100.01', 'priceToGeneral' => '200.99', 'sortDirection' => 'true'])
+        'from' => '501', 'to' => '1000', 'priceFromGeneral' => '100.01', 'priceToGeneral' => '200.99', 'sortDirection' => 'false'])
         ->not->toHaveKey('updateDateFrom')->not->toHaveKey('updateDateTo');
 });
 
@@ -102,13 +102,13 @@ test('EIS query rejects unresolved classifier before HTTP', function (): void {
         ->and(DB::table('pxm_attempts')->count())->toBe(0);
 });
 
-test('EIS query pins declared sort field and always scans partition in ascending order', function (): void {
+test('EIS query pins declared sort field and propagates sortAscending into sortDirection', function (): void {
     $profile = F::create();
     foreach ([null => 'UPDATE_DATE', 'updated' => 'UPDATE_DATE', 'published' => 'PUBLISH_DATE'] as $field => $expected) {
         foreach ([false, true] as $ascending) {
             $profile->update(['filter' => new EisSearchFilter(okpd2Codes: ['43'],
                 sortField: $field === '' ? null : ListingSortField::from($field), sortAscending: $ascending)]);
-            expect(Q::query($profile))->toMatchArray(['sortBy' => $expected, 'sortDirection' => 'true']);
+            expect(Q::query($profile))->toMatchArray(['sortBy' => $expected, 'sortDirection' => $ascending ? 'true' : 'false']);
         }
     }
 });
@@ -118,5 +118,5 @@ test('EIS query bounds fresh reads to a source day as well as archive reads', fu
     $a = Q::query($profile, day: '2026-08-08');
     $b = Q::query($profile, day: '2026-08-08');
     expect($a)->toBe($b)->and($a)->toMatchArray(['publishDateFrom' => '08.08.2026', 'publishDateTo' => '08.08.2026',
-        'sortDirection' => 'true', 'registryNumberCsv' => 'on']);
+        'sortDirection' => 'false', 'registryNumberCsv' => 'on']);
 });

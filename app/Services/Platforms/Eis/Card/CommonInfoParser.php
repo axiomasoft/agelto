@@ -46,7 +46,7 @@ final readonly class CommonInfoParser
         private ?DriftCollector $drift = null,
     ) {}
 
-    public function parse(string $html, bool $strict = false): CommonInfoSnapshot
+    public function parse(string|Crawler $html, bool $strict = false): CommonInfoSnapshot
     {
         try {
             $rules = $this->rules ?? EisDefaultParsingRules::detail();
@@ -58,7 +58,7 @@ final readonly class CommonInfoParser
             $termContactEmail = $aliases['contact_email'][0] ?? self::TERM_CONTACT_EMAIL;
             $termFinancingTotal = $aliases['financing_total'][0] ?? self::TERM_FINANCING_TOTAL;
 
-            $crawler = new Crawler($html);
+            $crawler = $html instanceof Crawler ? $html : new Crawler($html);
 
             $ikz = CardDomHelper::parseIkz($crawler, $termIkz, self::IKZ_LENGTH);
             $etp = CardDomHelper::parseEtp($crawler, $termEtpName, $termEtpUrl);
@@ -79,7 +79,10 @@ final readonly class CommonInfoParser
             }
             $initialPrice = $this->parseInitialPrice($crawler);
             if ($initialPrice === null && $this->dom !== null && $rules->envelope?->priceSelectors !== null) {
-                $xpath = $this->dom->loadHtml($html);
+                $ownerDocument = $crawler->getNode(0)?->ownerDocument;
+                $xpath = $ownerDocument instanceof \DOMDocument
+                    ? new \DOMXPath($ownerDocument)
+                    : $this->dom->loadHtml(is_string($html) ? $html : $crawler->html());
                 $initialPrice = CardDomHelper::normalizeMoney($this->dom->firstText($xpath, $rules->envelope->priceSelectors) ?? '');
             }
 

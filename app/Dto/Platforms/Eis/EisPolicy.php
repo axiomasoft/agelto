@@ -132,8 +132,8 @@ final readonly class EisPolicy
             $this->egressOriginBudget = null;
         }
         $stageProfiles = $root['stage_route_profiles'] ?? [];
-        if (! is_array($stageProfiles) || array_diff(array_keys($stageProfiles), ['listing', 'detail', 'status_refresh']) !== []) {
-            throw new InvalidPlatformDefinition('platforms.eis.stage_route_profiles: expected map of listing/detail/status_refresh.');
+        if (! is_array($stageProfiles) || array_diff(array_keys($stageProfiles), ['listing', 'detail', 'status_refresh', 'download']) !== []) {
+            throw new InvalidPlatformDefinition('platforms.eis.stage_route_profiles: expected map of listing/detail/status_refresh/download.');
         }
         $resolvedProfiles = [];
         foreach ($stageProfiles as $stage => $profileKey) {

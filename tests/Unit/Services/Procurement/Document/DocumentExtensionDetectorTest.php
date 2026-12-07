@@ -38,3 +38,57 @@ test('определяет реальное расширение по сигна
         ->and(DocumentExtensionDetector::fromContent('application/vnd.ms-excel', "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1...", 'table.doc'))->toBe('xls')
         ->and(DocumentExtensionDetector::fromContent('application/msword', "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1...", 'document'))->toBe('doc');
 });
+
+test('определяет OOXML/ODS/GSFX/XLSB по структуре ZIP, OLE2 по UTF-16LE потокам, XML/GGE/ARPS и ЭЦП CMS', function (): void {
+    // ZIP local header inspection for xl/workbook.xml even with misleading filename and generic MIME
+    $buildZipLocal = static function (string $entryName, string $payload = ''): string {
+        return "PK\x03\x04".str_repeat("\0", 14).pack('VV', strlen($payload), strlen($payload))
+            .pack('vv', strlen($entryName), 0).$entryName.$payload;
+    };
+
+    expect(DocumentExtensionDetector::fromContent('application/download', $buildZipLocal('xl/workbook.xml'), 'fake.pdf'))->toBe('xlsx')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $buildZipLocal('xl/workbook.bin'), 'fake.bin'))->toBe('xlsb')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $buildZipLocal('word/document.xml'), 'fake.pdf'))->toBe('docx')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $buildZipLocal('ppt/presentation.xml'), 'fake.bin'))->toBe('pptx')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $buildZipLocal('mimetype', 'application/vnd.oasis.opendocument.spreadsheet'), 'fake.zip'))->toBe('ods')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $buildZipLocal('mimetype', 'application/vnd.oasis.opendocument.text'), 'fake.zip'))->toBe('odt')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $buildZipLocal('Properties.txt').$buildZipLocal('Data.xml'), 'smeta.bin'))->toBe('gsfx');
+
+    // Real ZipArchive central directory check via temporary file
+    $zipPath = tempnam(sys_get_temp_dir(), 'det-zip-');
+    assert(is_string($zipPath));
+    $zip = new ZipArchive;
+    $zip->open($zipPath, ZipArchive::OVERWRITE);
+    $zip->addFromString('Properties.txt', '1');
+    $zip->addFromString('Data.xml', '<root/>');
+    $zip->close();
+    try {
+        expect(DocumentExtensionDetector::fromContent('application/download', "PK\x03\x04", 'unknown.bin', $zipPath))->toBe('gsfx');
+    } finally {
+        @unlink($zipPath);
+    }
+
+    // OLE2 UTF-16LE directory stream inspection (overrides wrong filename .pdf or .doc)
+    $oleHeader = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
+    $workbookUtf16 = "W\x00o\x00r\x00k\x00b\x00o\x00o\x00k\x00";
+    $wordDocUtf16 = "W\x00o\x00r\x00d\x00D\x00o\x00c\x00u\x00m\x00e\x00n\x00t\x00";
+    $pptUtf16 = "P\x00o\x00w\x00e\x00r\x00P\x00o\x00i\x00n\x00t\x00 \x00D\x00o\x00c\x00u\x00m\x00e\x00n\x00t\x00";
+    expect(DocumentExtensionDetector::fromContent('application/download', $oleHeader.$workbookUtf16, 'wrong.pdf'))->toBe('xls')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $oleHeader.$wordDocUtf16, 'wrong.xls'))->toBe('doc')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $oleHeader.$pptUtf16, 'wrong.bin'))->toBe('ppt')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $oleHeader, 'estimate.xls'))->toBe('xls');
+
+    // XML / GGE / ARPS / CMS
+    $ggeXml = "\xEF\xBB\xBF<?xml version=\"1.0\" encoding=\"UTF-8\"?><?xml-stylesheet type=\"text/xsl\" href=\"style.xsl\"?><LocalEstimate><Name>1</Name></LocalEstimate>";
+    $gsXml = '<?xml version="1.0"?><Document ProgramVersion="GRAND 2026"></Document>';
+    $arpsWin1251 = mb_convert_encoding("0#comment\n1#АРПС 1.10#\n", 'Windows-1251', 'UTF-8');
+    $cmsDer = "\x30\x82\x01\x00\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02".str_repeat("\0", 16);
+    $cmsPem = "-----BEGIN CMS-----\nMII...\n-----END CMS-----";
+
+    expect(DocumentExtensionDetector::fromContent('application/download', $ggeXml, 'smeta.bin'))->toBe('gge')
+        ->and(DocumentExtensionDetector::fromContent('application/download', $gsXml, 'smeta.bin'))->toBe('xml')
+        ->and(DocumentExtensionDetector::fromContent('text/plain', "1#АРПС 1.10#\n", 'smeta.txt'))->toBe('arps')
+        ->and(DocumentExtensionDetector::fromContent('text/plain', $arpsWin1251, 'smeta.txt'))->toBe('arps')
+        ->and(DocumentExtensionDetector::fromContent('application/octet-stream', $cmsDer, 'sign.p7s'))->toBe('p7s')
+        ->and(DocumentExtensionDetector::fromContent('application/octet-stream', $cmsPem, 'sign.bin'))->toBe('sig');
+});

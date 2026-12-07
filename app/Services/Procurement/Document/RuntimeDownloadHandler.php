@@ -15,8 +15,10 @@ use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
+use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
@@ -27,6 +29,10 @@ use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
+use App\Settings\DocumentAcquisitionSettings;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Schema;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /** Each operation gets its own transfer counters and the sole recorded physical-send gate. */
 final readonly class RuntimeDownloadHandler implements StageHandler
@@ -40,8 +46,12 @@ final readonly class RuntimeDownloadHandler implements StageHandler
         }
         $platform = LedgerRow::one('SELECT p.id, p.code FROM prc_documents d JOIN prc_platforms p ON p.id=d.platform_id WHERE d.id=?', [$input->documentId])
             ?? throw new \LogicException('Missing document platform.');
+        $platformCode = $platform->string('code');
+        $profileKey = $this->resolveDownloadRouteProfileKey($platformCode);
         try {
-            $routePolicy = $this->routes->profile();
+            $routePolicy = $profileKey !== null && $profileKey !== '' && $this->routes->snapshot(key: $profileKey) !== null
+                ? $this->routes->profileByKey($profileKey)
+                : $this->routes->profile();
         } catch (OutboundUnavailable $unavailable) {
             $outcome = $unavailable->outcome;
 
@@ -50,7 +60,7 @@ final readonly class RuntimeDownloadHandler implements StageHandler
                     ? new FetchDeferred($outcome->reason, $outcome->retryAt)
                     : new FetchBlocked($outcome->reason));
         }
-        $definition = $this->platforms->get(new PlatformCode($platform->string('code')));
+        $definition = $this->platforms->get(new PlatformCode($platformCode));
         if (! $definition->documents instanceof SupportedDocumentAccessCapability) {
             return new StageBlocked(BlockedReason::HandlerNotActivated);
         }
@@ -59,8 +69,8 @@ final readonly class RuntimeDownloadHandler implements StageHandler
             throw new \LogicException('Invalid registered document access resolver.');
         }
         $origins = [];
-        foreach ($this->platforms->all() as $definition) {
-            array_push($origins, ...$definition->sourceTargets->origins());
+        foreach ($this->platforms->all() as $registered) {
+            array_push($origins, ...$registered->sourceTargets->origins());
         }
         $outbound = new ExecutorPlatformOutbound(app(CallerOutbound::class),
             app()->makeWith(CallerGate::class, ['routes' => $this->routes->outboundRoutes($routePolicy)]),
@@ -68,5 +78,30 @@ final readonly class RuntimeDownloadHandler implements StageHandler
             $routePolicy, $platform->int('id'));
 
         return app()->makeWith(DownloadHandler::class, ['access' => $access, 'outbound' => $outbound])->execute($input, $execution);
+    }
+
+    private function resolveDownloadRouteProfileKey(string $platformCode): ?string
+    {
+        try {
+            $definition = $this->platforms->get(new PlatformCode($platformCode));
+        } catch (InvalidPlatformDefinition) {
+            return null;
+        }
+
+        $stageProfile = $definition->stageRouteProfileKey(StageCode::Download);
+        if ($stageProfile !== null) {
+            try {
+                if (Schema::hasTable('prc_settings')) {
+                    $configured = trim(app(DocumentAcquisitionSettings::class)->eis_download_route_profile);
+                    if ($configured !== '') {
+                        return $configured;
+                    }
+                }
+            } catch (MissingSettings|QueryException) {
+                // Fall back to static platform definition when settings are absent.
+            }
+        }
+
+        return $stageProfile;
     }
 }

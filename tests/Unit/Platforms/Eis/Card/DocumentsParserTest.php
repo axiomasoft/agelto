@@ -89,3 +89,25 @@ test('parse отклоняет абсолютную ссылку вне allowlis
     expect($snapshot->status)->toBe(DetailSnapshotStatus::Failed)
         ->and($snapshot->documents)->toBe([]);
 });
+
+test('parse поддерживает 223-ФЗ, все 44-ФЗ подсистемы, legacy pgz и protocol-relative ссылки', function (): void {
+    $html = <<<'HTML'
+        <div class="blockFilesTabDocs">
+          <div class="attachment"><span class="section__value"><a href="/223/purchase/public/download/download.html?id=998877&amp;epz=true" title="Документация 223-ФЗ.docx">Документация 223-ФЗ.docx</a></span></div>
+          <div class="attachment"><span class="section__value"><a href="//zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=AABBCCDDEEFF00112233445566778899" title="Контракт.pdf">Контракт.pdf</a></span></div>
+          <div class="attachment"><span class="section__value"><a href="/pgz/documentdownload?documentId=445566" title="Архив.zip">Архив.zip</a></span></div>
+          <div class="attachment"><span class="section__value"><a href="/epz/main/public/download/downloadDocument.html?id=778899" title="Приказ.pdf">Приказ.pdf</a></span></div>
+        </div>
+        HTML;
+
+    $snapshot = app(DocumentsParser::class)->parse($html);
+
+    expect($snapshot->status)->toBe(DetailSnapshotStatus::Complete)
+        ->and($snapshot->documents)->toHaveCount(4)
+        ->and($snapshot->documents[0]->externalId)->toBe('223:purchase:998877')
+        ->and($snapshot->documents[0]->sourceUrl)->toBe('https://zakupki.gov.ru:443/223/purchase/public/download/download.html?id=998877&epz=true')
+        ->and($snapshot->documents[1]->externalId)->toBe('AABBCCDDEEFF00112233445566778899')
+        ->and($snapshot->documents[1]->sourceUrl)->toBe('https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=AABBCCDDEEFF00112233445566778899')
+        ->and($snapshot->documents[2]->externalId)->toBe('pgz:445566')
+        ->and($snapshot->documents[3]->externalId)->toBe('epz:778899');
+});

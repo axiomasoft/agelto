@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Process\Diagnostics;
 
 use App\Enums\Procurement\Ai\AnalysisStep;
+use App\Services\Procurement\Health\PlatformCertificateCheck;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\SecretRedactor;
 use Illuminate\Support\Str;
@@ -17,6 +18,7 @@ final readonly class ProcessDiagnosticsInspector
         private ProcessLedgerInspector $ledger,
         private StageQueueInspector $stageQueues,
         private ?RedisMemoryInspector $redisMemory = null,
+        private ?PlatformCertificateCheck $certificates = null,
     ) {}
 
     /**
@@ -43,6 +45,7 @@ final readonly class ProcessDiagnosticsInspector
             'daemon_health' => $this->daemonHealth(...),
             'stage_queues' => $this->stageQueueCoverage(...),
             'redis_memory' => $this->redisMemory(...),
+            'ca_cert_expiring' => $this->caCertificates(...),
         ];
 
         $findings = [];
@@ -54,6 +57,38 @@ final readonly class ProcessDiagnosticsInspector
                 $exceptionClass = $e::class;
                 $safeMessage = Str::limit(SecretRedactor::text($e->getMessage()), 160);
                 $findings[$key] = "Ошибка выполнения диагностической проверки ({$key}): {$exceptionClass} — {$safeMessage}";
+            }
+        }
+
+        return $findings;
+    }
+
+    /** @return array<string, string> */
+    public function caCertificates(): array
+    {
+        $checker = $this->certificates ?? app(PlatformCertificateCheck::class);
+        $findings = [];
+
+        foreach (array_keys(config()->array('platforms.definitions', [])) as $platformCode) {
+            if (! is_string($platformCode) || $platformCode === '') {
+                continue;
+            }
+            foreach ($checker->inspect($platformCode) as $status) {
+                if (! $status->expiringSoon && ! $status->expired) {
+                    continue;
+                }
+                $severity = $status->critical || $status->expired ? 'CRITICAL' : 'WARNING';
+                $key = 'ca_cert_expiring:'.$status->fingerprintSha256;
+                $findings[$key] = sprintf(
+                    '[%s] ca_cert_expiring (%s): %s (%s) истекает %s UTC (осталось %d дн., sha256=%s)',
+                    $severity,
+                    $status->host,
+                    $status->subjectCn,
+                    $status->keyAlgorithm,
+                    $status->validTo->format('Y-m-d H:i:s'),
+                    $status->daysRemaining,
+                    $status->fingerprintSha256,
+                );
             }
         }
 

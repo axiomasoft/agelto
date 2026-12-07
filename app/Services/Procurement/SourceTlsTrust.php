@@ -27,6 +27,22 @@ final readonly class SourceTlsTrust
 
         $bundle = $bundles[$host] ?? null;
 
+        if ($bundle === null && $host !== '') {
+            foreach ($bundles as $pattern => $candidate) {
+                if (! is_string($pattern)) {
+                    continue;
+                }
+                $normalizedPattern = strtolower(trim($pattern));
+                if (str_starts_with($normalizedPattern, '*.')) {
+                    $suffix = substr($normalizedPattern, 1);
+                    if ($suffix !== '.' && str_ends_with($host, $suffix) && strlen($host) > strlen($suffix)) {
+                        $bundle = $candidate;
+                        break;
+                    }
+                }
+            }
+        }
+
         if ($bundle === null) {
             return [];
         }

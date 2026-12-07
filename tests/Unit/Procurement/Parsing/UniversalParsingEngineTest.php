@@ -18,8 +18,10 @@ use App\Dto\Procurement\Parsing\Rules\ListingColumnsRule;
 use App\Enums\Procurement\Parsing\DriftSeverity;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\ProcurementEventType;
+use App\Services\Procurement\Parsing\Engine\UniversalDocumentListExtractor;
 use App\Services\Procurement\Platform\Contracts\CardUrlRouter;
 use App\Services\Procurement\Platform\Contracts\DocumentListExtractor;
+use App\Services\Procurement\Platform\Contracts\DocumentUrlPolicy;
 use App\Services\Procurement\Platform\Contracts\DomExtractor;
 use App\Services\Procurement\Platform\Contracts\DriftCollector;
 use App\Services\Procurement\Platform\Contracts\EventTableExtractor;
@@ -176,4 +178,49 @@ test('табличный маппер не добавляет отсутству
     expect($mapped['items'])->toHaveCount(1)
         ->and($mapped['items'][0])->toBe(['external_id' => '0123', 'title' => 'Ремонт крыши'])
         ->and(array_key_exists('customer_name', $mapped['items'][0]))->toBeFalse();
+});
+
+test('UniversalDomExtractor корректно обрабатывает CSS-объединения .a, .b и UniversalDocumentListExtractor не роняет список из-за одной сторонней ссылки или даты в заголовке', function (): void {
+    $dom = app(DomExtractor::class);
+    $html = <<<'HTML'
+    <html><body>
+      <div class="wrapper">
+        <span class="alpha">First</span>
+        <span class="beta">Second</span>
+      </div>
+      <div class="docs">
+        <div class="doc-item"><a href="https://zakupki.gov.ru/files/estimate.pdf" class="doc-link">Смета от 01.02.2026</a></div>
+        <div class="doc-item"><a href="https://external-etp.example.test/files/doc.pdf" class="doc-link">Сторонняя ссылка</a></div>
+        <div class="doc-item"><a href="//zakupki.gov.ru/files/spec.pdf" class="doc-link">Спецификация от 05.03.2026</a></div>
+      </div>
+    </body></html>
+    HTML;
+
+    $xpath = $dom->loadHtml($html);
+    $wrappers = $dom->queryAll($xpath, SelectorChain::fromArray(['.wrapper']));
+    expect($wrappers)->toHaveCount(1);
+    $unionTexts = $dom->allTexts($xpath, SelectorChain::fromArray(['.alpha, .beta']), $wrappers[0]);
+    expect($unionTexts)->toBe(['First', 'Second']);
+
+    $policy = new class implements DocumentUrlPolicy
+    {
+        public function assertDocumentUrl(string $url): void
+        {
+            if (parse_url($url, PHP_URL_HOST) !== 'zakupki.gov.ru') {
+                throw new InvalidArgumentException('Host not allowed.');
+            }
+        }
+    };
+    $extractor = new UniversalDocumentListExtractor($dom, $policy);
+    $extracted = $extractor->extract($xpath, new DocumentsRule(
+        containerSelectors: SelectorChain::fromArray(['.docs']),
+        itemSelectors: SelectorChain::fromArray(['.doc-item']),
+        titleSelectors: SelectorChain::fromArray(['.doc-link']),
+        urlSelectors: SelectorChain::fromArray(['.doc-link']),
+        allowedExtensions: ['pdf'],
+    ));
+
+    expect($extracted)->toHaveCount(2)
+        ->and($extracted[0]['url'])->toBe('https://zakupki.gov.ru/files/estimate.pdf')
+        ->and($extracted[1]['url'])->toBe('https://zakupki.gov.ru/files/spec.pdf');
 });

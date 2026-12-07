@@ -15,7 +15,7 @@ final class DocumentExtensionDetector
     ];
 
     private const array ZIP_CONTAINER_EXTENSIONS = [
-        'docx', 'xlsx', 'pptx', 'odt', 'ods', 'gsfx', 'zip',
+        'docx', 'xlsx', 'xlsb', 'pptx', 'odt', 'ods', 'gsfx', 'zip',
     ];
 
     private const array OLE2_EXTENSIONS = [
@@ -23,7 +23,7 @@ final class DocumentExtensionDetector
     ];
 
     private const array TEXT_EXTENSIONS = [
-        'csv', 'txt', 'xml', 'sig', 'json',
+        'csv', 'txt', 'xml', 'gge', 'arps', 'sig', 'p7s', 'json',
     ];
 
     public static function fromName(?string $name, ?string $url = null): ?string
@@ -51,21 +51,30 @@ final class DocumentExtensionDetector
         return null;
     }
 
-    public static function fromContent(string $mime, ?string $contentHead = null, ?string $filename = null): ?string
+    public static function fromContent(string $mime, ?string $contentHead = null, ?string $filename = null, ?string $localPath = null): ?string
     {
         $normalizedMime = strtolower(trim(explode(';', $mime)[0]));
         $nameExtension = self::fromName($filename);
 
         if (is_string($contentHead) && $contentHead !== '') {
-            $bySignature = self::detectBySignature($contentHead, $normalizedMime, $nameExtension);
+            $bySignature = self::detectBySignature($contentHead, $normalizedMime, $nameExtension, $localPath);
             if ($bySignature !== null) {
                 return $bySignature;
+            }
+        } elseif ($localPath !== null && is_file($localPath)) {
+            $head = @file_get_contents($localPath, length: 8192);
+            if (is_string($head) && $head !== '') {
+                $bySignature = self::detectBySignature($head, $normalizedMime, $nameExtension, $localPath);
+                if ($bySignature !== null) {
+                    return $bySignature;
+                }
             }
         }
 
         return match ($normalizedMime) {
             'application/pdf' => 'pdf',
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+            'application/vnd.ms-excel.sheet.binary.macroenabled.12' => 'xlsb',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
             'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
             'application/vnd.oasis.opendocument.spreadsheet' => 'ods',
@@ -84,9 +93,10 @@ final class DocumentExtensionDetector
             'application/zip', 'application/x-zip-compressed' => in_array($nameExtension, self::ZIP_CONTAINER_EXTENSIONS, true)
                 ? $nameExtension
                 : 'zip',
-            'application/xml', 'text/xml' => 'xml',
+            'application/xml', 'text/xml' => $nameExtension === 'gge' ? 'gge' : 'xml',
             'text/csv', 'application/csv' => 'csv',
             'application/json' => 'json',
+            'application/pkcs7-signature', 'application/x-pkcs7-signature' => $nameExtension === 'p7s' ? 'p7s' : 'sig',
             'text/plain' => in_array($nameExtension, self::TEXT_EXTENSIONS, true)
                 ? $nameExtension
                 : 'txt',
@@ -94,7 +104,7 @@ final class DocumentExtensionDetector
         };
     }
 
-    private static function detectBySignature(string $contentHead, string $normalizedMime, ?string $nameExtension): ?string
+    private static function detectBySignature(string $contentHead, string $normalizedMime, ?string $nameExtension, ?string $localPath = null): ?string
     {
         return match (true) {
             str_starts_with($contentHead, '%PDF-') => 'pdf',
@@ -106,14 +116,25 @@ final class DocumentExtensionDetector
             str_starts_with(ltrim($contentHead), '{\\rtf') => 'rtf',
             str_starts_with($contentHead, "7z\xbc\xaf'\x1c") => '7z',
             str_starts_with($contentHead, "Rar!\x1a\x07\0"), str_starts_with($contentHead, "Rar!\x1a\x07\x01\0") => 'rar',
-            str_starts_with($contentHead, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => self::resolveOle2Extension($normalizedMime, $nameExtension),
-            str_starts_with($contentHead, 'PK') => self::resolveZipExtension($normalizedMime, $nameExtension),
-            default => null,
+            str_starts_with($contentHead, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => self::resolveOle2Extension($contentHead, $normalizedMime, $nameExtension, $localPath),
+            str_starts_with($contentHead, "PK\x03\x04"), str_starts_with($contentHead, "PK\x05\x06"), str_starts_with($contentHead, 'PK') => self::resolveZipExtension($contentHead, $normalizedMime, $nameExtension, $localPath),
+            default => self::detectStructuredTextOrCms($contentHead, $nameExtension),
         };
     }
 
-    private static function resolveOle2Extension(string $normalizedMime, ?string $nameExtension): string
+    private static function resolveOle2Extension(string $contentHead, string $normalizedMime, ?string $nameExtension, ?string $localPath = null): string
     {
+        $byStream = self::inspectOle2Streams($contentHead);
+        if ($byStream === null && $localPath !== null && is_file($localPath)) {
+            $sample = @file_get_contents($localPath, length: 524288);
+            if (is_string($sample) && $sample !== '') {
+                $byStream = self::inspectOle2Streams($sample);
+            }
+        }
+        if ($byStream !== null) {
+            return $byStream;
+        }
+
         $byMime = match ($normalizedMime) {
             'application/vnd.ms-excel' => 'xls',
             'application/vnd.ms-powerpoint' => 'ppt',
@@ -128,10 +149,31 @@ final class DocumentExtensionDetector
         return in_array($nameExtension, self::OLE2_EXTENSIONS, true) ? $nameExtension : 'doc';
     }
 
-    private static function resolveZipExtension(string $normalizedMime, ?string $nameExtension): string
+    private static function inspectOle2Streams(string $bytes): ?string
     {
+        $workbookUtf16 = "W\x00o\x00r\x00k\x00b\x00o\x00o\x00k\x00";
+        $bookUtf16 = "B\x00o\x00o\x00k\x00";
+        $wordDocUtf16 = "W\x00o\x00r\x00d\x00D\x00o\x00c\x00u\x00m\x00e\x00n\x00t\x00";
+        $pptUtf16 = "P\x00o\x00w\x00e\x00r\x00P\x00o\x00i\x00n\x00t\x00 \x00D\x00o\x00c\x00u\x00m\x00e\x00n\x00t\x00";
+
+        return match (true) {
+            str_contains($bytes, $workbookUtf16), str_contains($bytes, $bookUtf16) => 'xls',
+            str_contains($bytes, $wordDocUtf16) => 'doc',
+            str_contains($bytes, $pptUtf16) => 'ppt',
+            default => null,
+        };
+    }
+
+    private static function resolveZipExtension(string $contentHead, string $normalizedMime, ?string $nameExtension, ?string $localPath = null): string
+    {
+        $byArchive = self::inspectZipEntries($contentHead, $localPath);
+        if ($byArchive !== null) {
+            return $byArchive;
+        }
+
         $byMime = match ($normalizedMime) {
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+            'application/vnd.ms-excel.sheet.binary.macroenabled.12' => 'xlsb',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
             'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
             'application/vnd.oasis.opendocument.spreadsheet' => 'ods',
@@ -144,6 +186,158 @@ final class DocumentExtensionDetector
         }
 
         return in_array($nameExtension, self::ZIP_CONTAINER_EXTENSIONS, true) ? $nameExtension : 'zip';
+    }
+
+    private static function inspectZipEntries(string $contentHead, ?string $localPath = null): ?string
+    {
+        $entries = [];
+        $mimetypePayload = null;
+
+        if ($localPath !== null && is_file($localPath) && class_exists(\ZipArchive::class)) {
+            $zip = new \ZipArchive;
+            if ($zip->open($localPath) === true) {
+                try {
+                    for ($i = 0; $i < $zip->numFiles; $i++) {
+                        $name = $zip->getNameIndex($i);
+                        if (is_string($name)) {
+                            $entries[] = strtolower($name);
+                            if (strtolower($name) === 'mimetype') {
+                                $rawMime = $zip->getFromIndex($i, 128);
+                                if (is_string($rawMime)) {
+                                    $mimetypePayload = trim($rawMime);
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    $zip->close();
+                }
+            }
+        }
+
+        if ($entries === []) {
+            $entries = self::extractZipHeaderEntryNames($contentHead);
+            if (str_contains($contentHead, 'mimetypeapplication/vnd.oasis.opendocument.spreadsheet')) {
+                $mimetypePayload = 'application/vnd.oasis.opendocument.spreadsheet';
+            } elseif (str_contains($contentHead, 'mimetypeapplication/vnd.oasis.opendocument.text')) {
+                $mimetypePayload = 'application/vnd.oasis.opendocument.text';
+            }
+        }
+
+        if ($mimetypePayload === 'application/vnd.oasis.opendocument.spreadsheet') {
+            return 'ods';
+        }
+        if ($mimetypePayload === 'application/vnd.oasis.opendocument.text') {
+            return 'odt';
+        }
+
+        $entrySet = array_fill_keys($entries, true);
+
+        return match (true) {
+            isset($entrySet['xl/workbook.xml']) => 'xlsx',
+            isset($entrySet['xl/workbook.bin']) => 'xlsb',
+            isset($entrySet['word/document.xml']) => 'docx',
+            isset($entrySet['ppt/presentation.xml']) => 'pptx',
+            isset($entrySet['properties.txt']) && isset($entrySet['data.xml']) => 'gsfx',
+            default => null,
+        };
+    }
+
+    /** @return list<string> */
+    private static function extractZipHeaderEntryNames(string $bytes): array
+    {
+        $names = [];
+        $len = strlen($bytes);
+
+        // Local file headers: PK\x03\x04 (filename length @ +26, extra length @ +28, name @ +30)
+        $offset = 0;
+        while (($pos = strpos($bytes, "PK\x03\x04", $offset)) !== false) {
+            if ($pos + 30 > $len) {
+                break;
+            }
+            $unpacked = unpack('vnameLen', substr($bytes, $pos + 26, 2));
+            $nameLen = is_array($unpacked) && is_int($unpacked['nameLen'] ?? null) ? $unpacked['nameLen'] : 0;
+            if ($nameLen > 0 && $nameLen <= 512 && $pos + 30 + $nameLen <= $len) {
+                $names[] = strtolower(substr($bytes, $pos + 30, $nameLen));
+            }
+            $offset = $pos + 4;
+        }
+
+        // Central directory headers: PK\x01\x02 (filename length @ +28, name @ +46)
+        $offset = 0;
+        while (($pos = strpos($bytes, "PK\x01\x02", $offset)) !== false) {
+            if ($pos + 46 > $len) {
+                break;
+            }
+            $unpacked = unpack('vnameLen', substr($bytes, $pos + 28, 2));
+            $nameLen = is_array($unpacked) && is_int($unpacked['nameLen'] ?? null) ? $unpacked['nameLen'] : 0;
+            if ($nameLen > 0 && $nameLen <= 512 && $pos + 46 + $nameLen <= $len) {
+                $names[] = strtolower(substr($bytes, $pos + 46, $nameLen));
+            }
+            $offset = $pos + 4;
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    private static function detectStructuredTextOrCms(string $contentHead, ?string $nameExtension): ?string
+    {
+        if (str_contains($contentHead, '-----BEGIN CMS-----') || str_contains($contentHead, '-----BEGIN PKCS7-----')) {
+            return $nameExtension === 'p7s' ? 'p7s' : 'sig';
+        }
+
+        // ASN.1 DER SEQUENCE + PKCS#7 signedData OID 1.2.840.113549.1.7.2
+        if (strlen($contentHead) >= 16
+            && $contentHead[0] === "\x30"
+            && in_array($contentHead[1], ["\x80", "\x81", "\x82", "\x83", "\x84"], true)
+            && str_contains($contentHead, "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02")) {
+            return $nameExtension === 'p7s' ? 'p7s' : 'sig';
+        }
+
+        if (str_contains($contentHead, '1#АРПС 1.10#')
+            || str_contains($contentHead, "1#\xc0\xd0\xcf\xd1 1.10#")
+            || str_contains($contentHead, "1#\x80\x90\x8f\x91 1.10#")) {
+            return 'arps';
+        }
+
+        $text = self::normalizeXmlPrefix($contentHead);
+        if ($text !== null) {
+            if (preg_match('/^<(LocalEstimate|QuantityTakeoff|ObjectEstimate|SummaryEstimate)\b/i', $text) === 1) {
+                return 'gge';
+            }
+            if (preg_match('/^<Construction\b/i', $text) === 1 && str_contains($text, 'noNamespaceSchemaLocation')) {
+                return 'gge';
+            }
+            if (preg_match('/^<(Document|Chapters)\b/i', $text) === 1 || str_starts_with(ltrim($contentHead), '<?xml') || str_starts_with(ltrim($text), '<')) {
+                if (preg_match('/^<[A-Za-z_][A-Za-z0-9:_-]*\b/', $text) === 1 && ! preg_match('/^<(?:!doctype|html|head|body|form)\b/i', $text)) {
+                    return 'xml';
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static function normalizeXmlPrefix(string $contentHead): ?string
+    {
+        $text = $contentHead;
+        if (str_starts_with($text, "\xEF\xBB\xBF")) {
+            $text = substr($text, 3);
+        } elseif (str_starts_with($text, "\xFF\xFE")) {
+            $text = @mb_convert_encoding(substr($text, 2), 'UTF-8', 'UTF-16LE');
+        } elseif (str_starts_with($text, "\xFE\xFF")) {
+            $text = @mb_convert_encoding(substr($text, 2), 'UTF-8', 'UTF-16BE');
+        }
+
+        $trimmed = ltrim($text);
+        if (! str_starts_with($trimmed, '<')) {
+            return null;
+        }
+
+        // Strip XML declarations, processing instructions, comments and DOCTYPE.
+        $stripped = preg_replace('/^(?:<\?.*?\?>|<!--.*?-->|<!DOCTYPE[^>]*>|\s)+/is', '', $trimmed);
+
+        return is_string($stripped) ? ltrim($stripped) : $trimmed;
     }
 
     private static function normalize(string $raw): ?string

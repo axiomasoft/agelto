@@ -37,7 +37,7 @@ final readonly class AcquisitionConfiguration
         }
         $normalized = [];
         foreach ($stageRouteProfiles as $stage => $binding) {
-            if (! in_array($stage, ['listing', 'detail', 'status_refresh'], true)
+            if (! in_array($stage, ['listing', 'detail', 'status_refresh', 'download'], true)
                 || $binding['route_policy_version'] < 1) {
                 throw new \InvalidArgumentException('Invalid stage route profile binding.');
             }

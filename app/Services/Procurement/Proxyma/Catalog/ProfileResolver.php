@@ -39,6 +39,16 @@ final readonly class ProfileResolver
         return new ProfileBindings($bindings, new ProcessUuid($snapshot->string('id')));
     }
 
+    public function profileByKey(string $profileKey): ProfileBindings
+    {
+        $snapshot = $this->packageSnapshot(null, $profileKey);
+        if ($snapshot === null) {
+            throw new OutboundUnavailable(new TransportBlocked(NetworkBlockedReason::ConfigurationHold));
+        }
+
+        return $this->profile(new ProcessUuid($snapshot->string('id')));
+    }
+
     public function outboundRoutes(ProfileBindings $policy): ProfileBindings
     {
         return $policy;

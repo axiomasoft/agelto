@@ -37,18 +37,22 @@ final readonly class EventJournalParser
     /**
      * @return list<JournalEntryData>
      */
-    public function parse(string $html, bool $strict = false): array
+    public function parse(string|Crawler $html, bool $strict = false): array
     {
         try {
             $rules = $this->rules ?? EisDefaultParsingRules::detail();
-            $crawler = new Crawler($html);
+            $crawler = $html instanceof Crawler ? $html : new Crawler($html);
             $journalRule = $rules->eventJournal;
             $entries = [];
 
             if ($this->extractor !== null && $journalRule !== null && $journalRule->rowSelectors !== null && $journalRule->descriptionSelectors !== null) {
-                $dom = new \DOMDocument;
-                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET | LIBXML_COMPACT);
-                $extracted = $this->extractor->extract(new \DOMXPath($dom), $journalRule);
+                $ownerDocument = $crawler->getNode(0)?->ownerDocument;
+                if (! $ownerDocument instanceof \DOMDocument) {
+                    $ownerDocument = new \DOMDocument;
+                    $rawHtml = is_string($html) ? $html : $crawler->html();
+                    @$ownerDocument->loadHTML('<?xml encoding="UTF-8">'.$rawHtml, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET | LIBXML_COMPACT);
+                }
+                $extracted = $this->extractor->extract(new \DOMXPath($ownerDocument), $journalRule);
                 foreach ($extracted as $item) {
                     $occurredAt = $item['date'] !== null ? $this->parseDate($item['date']) : null;
                     $text = trim($item['description']);

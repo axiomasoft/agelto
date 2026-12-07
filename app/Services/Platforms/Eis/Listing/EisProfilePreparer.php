@@ -53,7 +53,8 @@ final readonly class EisProfilePreparer implements AcquisitionProfilePreparer
             }
         }
         $typed = new EisListingFilter(array_values($ids), $stages, $filter->searchString,
-            $filter->morphology, $filter->sortField === ListingSortField::Published ? 'PUBLISH_DATE' : 'UPDATE_DATE');
+            $filter->morphology, $filter->sortField === ListingSortField::Published ? 'PUBLISH_DATE' : 'UPDATE_DATE',
+            $filter->sortAscending);
         $clock = LedgerRow::one('SELECT clock_timestamp()::text AS now') ?? throw new \LogicException('Missing DB clock.');
         $now = new \DateTimeImmutable($clock->string('now'));
         $initial = $from ?? $filter->publishedFrom?->toDateTimeImmutable();

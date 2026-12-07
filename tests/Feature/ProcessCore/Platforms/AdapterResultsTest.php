@@ -193,8 +193,8 @@ test('деление цены сохраняет каждую копейку в 
     $eis = adapterResultFixtureEis();
     parse_str((string) parse_url($eis->plan(new ListingRequest('fz44', $filter, $unboundedLeft))->url->reveal(), PHP_URL_QUERY), $leftQuery);
     parse_str((string) parse_url($eis->plan(new ListingRequest('fz44', $filter, $unboundedRight))->url->reveal(), PHP_URL_QUERY), $rightQuery);
-    expect($leftQuery)->toHaveKey('priceFromGeneral', '100000.00')->toHaveKey('priceToGeneral', '200000.00')
-        ->and($rightQuery)->toHaveKey('priceFromGeneral', '200000.01')->not->toHaveKey('priceToGeneral');
+    expect($leftQuery)->toHaveKey('priceFromGeneral', '100000.00')->toHaveKey('priceToGeneral', '316227766.02')
+        ->and($rightQuery)->toHaveKey('priceFromGeneral', '316227766.03')->not->toHaveKey('priceToGeneral');
     $aboveOneBillion = str_replace('1250000,50', '2500000000,50', adapterResultFixtureCsv());
     expect($eis->parse(new ListingRequest('fz44', $filter, $unboundedRight), adapterResultFixtureResponse($aboveOneBillion))->assessment->usable())->toBeTrue();
 

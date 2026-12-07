@@ -50,3 +50,19 @@ test('в app/ нет verify со значением false ни в одном ф�
 
     expect($violations)->toBe([]);
 });
+
+test('wildcard *.zakupki.gov.ru покрывает файловые поддомены и отклоняет похожие домены', function (): void {
+    config([
+        'outbound.http.tls_bundles' => [
+            'zakupki.gov.ru' => '/etc/ssl/certs/russian-trusted-ca.pem',
+            '*.zakupki.gov.ru' => '/etc/ssl/certs/russian-trusted-ca.pem',
+        ],
+    ]);
+
+    $trust = new SourceTlsTrust;
+    expect($trust->optionsFor('filestore.zakupki.gov.ru'))->toBe(['verify' => '/etc/ssl/certs/russian-trusted-ca.pem'])
+        ->and($trust->optionsFor('epz.zakupki.gov.ru'))->toBe(['verify' => '/etc/ssl/certs/russian-trusted-ca.pem'])
+        ->and($trust->optionsFor('storage.zakupki.gov.ru'))->toBe(['verify' => '/etc/ssl/certs/russian-trusted-ca.pem'])
+        ->and($trust->optionsFor('rus-ssl.zakupki.gov.ru'))->toBe(['verify' => '/etc/ssl/certs/russian-trusted-ca.pem'])
+        ->and($trust->optionsFor('evilzakupki.gov.ru'))->toBe([]);
+});

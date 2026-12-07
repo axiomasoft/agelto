@@ -162,7 +162,7 @@ final class SafeRegex
             throw new InvalidArgumentException('Regex pattern contains consecutive unbounded wildcards.');
         }
 
-        if (preg_match('/\([^()]*\|[^()]*\)[+*?{]/', $body) === 1) {
+        if (preg_match('/\([^()]*\|[^()]*\)[+*{]/', $body) === 1) {
             throw new InvalidArgumentException('Regex pattern contains quantified alternation group.');
         }
 
@@ -240,19 +240,19 @@ final class SafeRegex
                 }
                 $closed = array_pop($groupStack);
                 $next = $i + 1 < $length ? $body[$i + 1] : '';
-                $groupQuantified = $next === '+' || $next === '*' || $next === '?' || $next === '{';
+                $groupRepeated = $next === '+' || $next === '*' || $next === '{';
 
-                if ($groupQuantified && $closed['hasQuantifier']) {
+                if ($groupRepeated && $closed['hasQuantifier']) {
                     throw new InvalidArgumentException('Regex pattern must not contain nested quantifiers.');
                 }
 
-                if ($groupQuantified && $closed['hasAlternation']) {
+                if ($groupRepeated && $closed['hasAlternation']) {
                     throw new InvalidArgumentException('Regex pattern contains quantified alternation group.');
                 }
 
                 if ($groupStack !== []) {
                     $topIndex = count($groupStack) - 1;
-                    if ($groupQuantified || $closed['hasQuantifier']) {
+                    if ($groupRepeated || $closed['hasQuantifier']) {
                         $groupStack[$topIndex]['hasQuantifier'] = true;
                     }
                     if ($closed['hasAlternation']) {

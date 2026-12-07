@@ -151,11 +151,10 @@ final class UniversalDomExtractor implements DomExtractor
      */
     private function querySelector(DOMXPath $xpath, string $cssSelector, ?DOMNode $context): array
     {
-        $prefix = $context !== null ? 'descendant-or-self::' : 'descendant-or-self::';
-        $expr = $this->converter->toXPath($cssSelector, $prefix);
-
-        if ($context !== null) {
-            $expr = './/'.ltrim($expr, './');
+        try {
+            $expr = $this->converter->toXPath($cssSelector, 'descendant-or-self::');
+        } catch (\Throwable) {
+            return [];
         }
 
         $result = @$xpath->query($expr, $context);

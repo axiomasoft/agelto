@@ -16,7 +16,7 @@ final readonly class EisListingFilter implements ListingFilter
      * @param  list<string>  $stages
      */
     public function __construct(public array $okpd2Ids, public array $stages = [], public ?string $search = null,
-        public bool $morphology = false, public string $sortBy = 'UPDATE_DATE')
+        public bool $morphology = false, public string $sortBy = 'UPDATE_DATE', public bool $sortAscending = true)
     {
         CollectionGuard::check($okpd2Ids, 'string', 256);
         CollectionGuard::check($stages, 'string', 4);

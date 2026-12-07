@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Parsing\Engine;
 
 use App\Dto\Procurement\Parsing\Rules\DocumentsRule;
+use App\Services\Procurement\Document\DocumentExtensionDetector;
 use App\Services\Procurement\Platform\Contracts\DocumentListExtractor;
 use App\Services\Procurement\Platform\Contracts\DocumentUrlPolicy;
 use App\Services\Procurement\Platform\Contracts\DomExtractor;
@@ -56,18 +57,25 @@ final class UniversalDocumentListExtractor implements DocumentListExtractor
         );
 
         $results = [];
+        $lastPolicyFailure = null;
 
         foreach ($items as $itemNode) {
             $title = $rule->titleSelectors !== null ? $this->dom->firstText($xpath, $rule->titleSelectors, $itemNode) : null;
             $rawUrl = $rule->urlSelectors !== null
                 ? $this->dom->firstAttribute($xpath, $rule->urlSelectors, 'href', $itemNode)
                 : null;
-            $url = $this->sanitizeDocumentUrl($rawUrl);
+            try {
+                $url = $this->sanitizeDocumentUrl($rawUrl);
+            } catch (\InvalidArgumentException|\DomainException $failure) {
+                $lastPolicyFailure = $failure;
+
+                continue;
+            }
             if ($url === null) {
                 continue;
             }
 
-            if ($allowedExtensions !== [] && ! $this->matchesAllowedExtension($url, $title, $allowedExtensions)) {
+            if ($allowedExtensions !== [] && ! $this->matchesAllowedExtension($url, $allowedExtensions)) {
                 continue;
             }
 
@@ -84,27 +92,25 @@ final class UniversalDocumentListExtractor implements DocumentListExtractor
             ];
         }
 
+        if ($results === [] && $lastPolicyFailure !== null) {
+            throw $lastPolicyFailure;
+        }
+
         return $results;
     }
 
     /**
      * @param  list<string>  $allowedExtensions
      */
-    private function matchesAllowedExtension(?string $url, ?string $title, array $allowedExtensions): bool
+    private function matchesAllowedExtension(?string $url, array $allowedExtensions): bool
     {
-        foreach ([$url, $title] as $candidate) {
-            if ($candidate === null) {
-                continue;
-            }
-            $path = parse_url($candidate, PHP_URL_PATH);
-            $source = is_string($path) && $path !== '' ? $path : $candidate;
-            $ext = mb_strtolower(pathinfo($source, PATHINFO_EXTENSION));
-            if ($ext !== '' && in_array($ext, $allowedExtensions, true)) {
-                return true;
-            }
+        if ($url === null || $url === '') {
+            return false;
         }
 
-        return false;
+        $ext = DocumentExtensionDetector::fromName(null, $url);
+
+        return $ext !== null && in_array($ext, $allowedExtensions, true);
     }
 
     private function sanitizeDocumentUrl(?string $rawUrl): ?string
@@ -114,8 +120,12 @@ final class UniversalDocumentListExtractor implements DocumentListExtractor
         }
 
         $url = trim($rawUrl);
-        if ($url === '' || str_starts_with($url, '//')) {
+        if ($url === '') {
             return null;
+        }
+
+        if (str_starts_with($url, '//')) {
+            $url = 'https:'.$url;
         }
 
         if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $url) === 1 && ! str_starts_with(strtolower($url), 'https://')) {

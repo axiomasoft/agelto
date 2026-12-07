@@ -20,6 +20,7 @@ use App\Services\Procurement\Network\StandaloneOutboundClient;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
+use App\Services\Procurement\SourceTlsTrust;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -31,7 +32,7 @@ use Symfony\Component\DomCrawler\Crawler;
 final class PlatformReadinessCommand extends Command
 {
     public function handle(PlatformRegistry $registry, PlatformCertificateCheck $certificates,
-        StandaloneOutboundClient $outbound, ProfileResolver $profiles): int
+        StandaloneOutboundClient $outbound, ProfileResolver $profiles, SourceTlsTrust $trust): int
     {
         try {
             $code = new PlatformCode((string) $this->argument('platform'));
@@ -44,6 +45,20 @@ final class PlatformReadinessCommand extends Command
 
         try {
             $installed = $certificates->check($code->value);
+            foreach ($certificates->inspect($code->value) as $status) {
+                if ($status->expiringSoon) {
+                    $severity = $status->critical ? 'CRITICAL' : 'WARNING';
+                    $this->warn(sprintf(
+                        '[%s] CA сертификат %s (%s) истекает %s UTC (осталось %d дн., sha256=%s).',
+                        $severity,
+                        $status->subjectCn,
+                        $status->host,
+                        $status->validTo->format('Y-m-d H:i:s'),
+                        $status->daysRemaining,
+                        $status->fingerprintSha256,
+                    ));
+                }
+            }
             $this->info('Проверено сертификатов площадки: '.count($installed));
             if ($this->option('local')) {
                 return self::SUCCESS;
@@ -91,6 +106,14 @@ final class PlatformReadinessCommand extends Command
                 return self::FAILURE;
             }
             $this->info('Прямая проверка прошла. Физическая попытка '.$result->physicalRequestId?->value);
+            $endpointHost = strtolower((string) parse_url($endpoint->url, PHP_URL_HOST));
+            if ($endpointHost !== '' && $trust->optionsFor($endpointHost) !== []) {
+                $live = $certificates->verifyLiveIssuerAndCrl($endpointHost);
+                $this->info('Текущий Issuer: '.$live['issuer_cn'].'; CRL: '.($live['crl_reachable'] ? ($live['crl_url'] ?? 'ok') : 'недоступен'));
+                if (! $live['crl_reachable']) {
+                    $this->warn('Не удалось проверить доступность CRL (subca_ssl_rsa2024_dv.crl).');
+                }
+            }
 
             return self::SUCCESS;
         } catch (ModelNotFoundException) {

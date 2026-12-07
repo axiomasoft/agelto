@@ -30,11 +30,16 @@ final readonly class EisListingPartitioner implements ListingFilterCodec, Listin
 
     public function restoreFilter(CursorEnvelope $snapshot): EisListingFilter
     {
-        if ($snapshot->codecId !== 'eis.filter' || ! in_array($snapshot->schemaVersion, [1, 2], true)) {
+        if ($snapshot->codecId !== 'eis.filter' || ! in_array($snapshot->schemaVersion, [1, 2, 3], true)) {
             throw new \InvalidArgumentException('Unsupported EIS filter snapshot.');
         }
         $v = json_decode($snapshot->serializedPayload, true, 16, JSON_THROW_ON_ERROR);
-        if (! is_array($v) || count($v) !== ($snapshot->schemaVersion === 1 ? 3 : 5) || ! is_array($v['ids'] ?? null) || ! is_array($v['stages'] ?? null)
+        $validCounts = match ($snapshot->schemaVersion) {
+            1 => [3],
+            2 => [5, 6],
+            default => [6],
+        };
+        if (! is_array($v) || ! in_array(count($v), $validCounts, true) || ! is_array($v['ids'] ?? null) || ! is_array($v['stages'] ?? null)
             || ! array_key_exists('search', $v) || ($v['search'] !== null && ! is_string($v['search']))) {
             throw new \InvalidArgumentException('Invalid EIS filter snapshot.');
         }
@@ -54,21 +59,25 @@ final readonly class EisListingPartitioner implements ListingFilterCodec, Listin
         /** @var list<string> $stages */
         $stages = $v['stages'];
 
-        if ($snapshot->schemaVersion === 2 && (! is_bool($v['morphology'] ?? null) || ! is_string($v['sortBy'] ?? null))) {
+        if ($snapshot->schemaVersion >= 2 && (! is_bool($v['morphology'] ?? null) || ! is_string($v['sortBy'] ?? null))) {
             throw new \InvalidArgumentException('Invalid EIS filter options.');
+        }
+        if (array_key_exists('sortAscending', $v) && ! is_bool($v['sortAscending'])) {
+            throw new \InvalidArgumentException('Invalid EIS filter sortAscending.');
         }
 
         $morphology = $snapshot->schemaVersion === 1 ? false : $v['morphology'];
         $sortBy = $snapshot->schemaVersion === 1 ? 'UPDATE_DATE' : $v['sortBy'];
+        $sortAscending = $snapshot->schemaVersion === 1 ? true : ($v['sortAscending'] ?? true);
 
-        return new EisListingFilter($ids, $stages, $v['search'], $morphology, $sortBy);
+        return new EisListingFilter($ids, $stages, $v['search'], $morphology, $sortBy, $sortAscending);
     }
 
     public function snapshot(EisListingFilter $filter): CursorEnvelope
     {
         return new CursorEnvelope('eis.filter', 2, json_encode(['ids' => $filter->okpd2Ids,
             'stages' => $filter->stages, 'search' => $filter->search, 'morphology' => $filter->morphology,
-            'sortBy' => $filter->sortBy], JSON_THROW_ON_ERROR));
+            'sortBy' => $filter->sortBy, 'sortAscending' => $filter->sortAscending], JSON_THROW_ON_ERROR));
     }
 
     /** Pure bounded root allocation; the unallocated tail is explicit, never silently dropped. */
@@ -143,9 +152,14 @@ final readonly class EisListingPartitioner implements ListingFilterCodec, Listin
         if ($width <= $this->policy->minIntervalCents || $partition->depth >= $this->policy->maxDepth || $allocatedPartitions + 2 > $this->policy->maxPartitions) {
             return new PartitionResult([], AssessmentReason::Overflow);
         }
-        $mid = $high === null
-            ? min(EisListingCursor::MAX_PRICE_CENTS - 1, max($low * 2, $low + $this->policy->minIntervalCents))
-            : $low + intdiv($width, 2);
+        if ($high === null) {
+            // Logarithmic (geometric-mean) pivot avoids starting near 1 RUB and overflowing maxDepth.
+            $anchor = max($low, $this->policy->minIntervalCents);
+            $geoMid = (int) round(sqrt((float) $anchor * (float) EisListingCursor::MAX_PRICE_CENTS));
+            $mid = min(EisListingCursor::MAX_PRICE_CENTS - 1, max($low + $this->policy->minIntervalCents, $geoMid));
+        } else {
+            $mid = $low + intdiv($width, 2);
+        }
 
         return new PartitionResult(array_map(static fn (array $range): CursorEnvelope => (new EisListingCursor(
             day: $partition->day, dateField: $partition->dateField, lowCents: $range[0], highCents: $range[1],
