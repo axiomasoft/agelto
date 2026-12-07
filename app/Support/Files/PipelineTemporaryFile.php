@@ -118,11 +118,84 @@ final class PipelineTemporaryFile
                 return storage_path('app/private/'.self::Directory);
             }
 
-            if (is_string($configured) && $configured !== '' && $configured !== storage_path('app/private/pipeline-tmp')) {
-                return rtrim($configured, '/');
+            $testingRoot = self::testingRoot();
+            if (is_string($configured)) {
+                $confined = self::confineToTestingRoot($configured, $testingRoot);
+                if ($confined !== null) {
+                    return $confined;
+                }
             }
+
+            return $testingRoot.'/'.self::Directory;
         }
 
         return rtrim(sys_get_temp_dir(), '/').'/'.self::Directory;
+    }
+
+    private static function testingRoot(): string
+    {
+        $testingTemp = config('testing.temp_root');
+        if (is_string($testingTemp) && $testingTemp !== '') {
+            return rtrim($testingTemp, '/');
+        }
+
+        return rtrim(sys_get_temp_dir(), '/');
+    }
+
+    private static function confineToTestingRoot(string $candidate, string $testingRoot): ?string
+    {
+        $normalizedRoot = self::normalizeAbsolutePath($testingRoot);
+        $normalizedCandidate = self::normalizeAbsolutePath($candidate);
+        if ($normalizedRoot === null || $normalizedCandidate === null) {
+            return null;
+        }
+
+        if ($normalizedCandidate !== $normalizedRoot && ! str_starts_with($normalizedCandidate, $normalizedRoot.'/')) {
+            return null;
+        }
+
+        $realRoot = realpath($normalizedRoot);
+        if ($realRoot !== false) {
+            $probe = $normalizedCandidate;
+            while ($probe !== '/' && ! file_exists($probe)) {
+                $parent = dirname($probe);
+                if ($parent === $probe) {
+                    break;
+                }
+                $probe = $parent;
+            }
+            $realProbe = realpath($probe);
+            if ($realProbe === false || ($realProbe !== $realRoot && ! str_starts_with($realProbe, $realRoot.'/'))) {
+                return null;
+            }
+        }
+
+        return $normalizedCandidate;
+    }
+
+    private static function normalizeAbsolutePath(string $path): ?string
+    {
+        $trimmed = trim($path);
+        if ($trimmed === '' || ! str_starts_with($trimmed, '/')) {
+            return null;
+        }
+
+        $parts = [];
+        foreach (explode('/', $trimmed) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                if ($parts === []) {
+                    return null;
+                }
+                array_pop($parts);
+
+                continue;
+            }
+            $parts[] = $segment;
+        }
+
+        return '/'.implode('/', $parts);
     }
 }

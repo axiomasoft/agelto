@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Process\Execution;
 use App\Dto\Procurement\Process\Authority\FairnessCursor;
 use App\Dto\Procurement\Process\Authority\LaneLoad;
 use App\Dto\Procurement\Process\Authority\ScopeDefinition;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Governance\HandlerEligibility;
@@ -58,14 +59,11 @@ final class WorkFeeder
     /** Один tick parent lane; возвращает число committed admissions. */
     public function tick(string $parentLane): int
     {
-        $stages = array_values(array_filter(
-            $this->policy->stagesOfParentLane($parentLane),
-            fn (StageCode $code): bool => SchemaSupportedStages::supports($code) && $this->registry->handlerVersion($code) !== null,
-        ));
+        $stages = $this->supportedStages($parentLane);
         if ($stages === []) {
             return 0;
         }
-        $laneKeys = array_values(array_unique(array_merge(...array_map(fn (StageCode $code): array => $this->policy->requiredLanes($code), $stages))));
+        $laneKeys = $this->requiredLanes($stages);
         $parent = $this->lanes->loads($laneKeys)[$parentLane] ?? null;
         if ($parent === null || $parent->outstanding > $parent->lowWatermark) {
             return 0;
@@ -92,6 +90,71 @@ final class WorkFeeder
         }
 
         return $granted;
+    }
+
+    /**
+     * Targeted fenced admission for work-scoped feeder wakes so competing candidates cannot
+     * starve a woken work item while still enforcing every lane, cohort, and authority fence.
+     *
+     * @param  list<WorkId>  $workIds
+     */
+    public function admitTargeted(string $parentLane, array $workIds): int
+    {
+        if ($workIds === []) {
+            return 0;
+        }
+        $stages = $this->supportedStages($parentLane);
+        if ($stages === []) {
+            return 0;
+        }
+        $laneKeys = $this->requiredLanes($stages);
+        $granted = 0;
+
+        foreach ($workIds as $workId) {
+            $passes = self::PASSES_PER_GRANT;
+            while ($passes-- > 0) {
+                $loads = $this->lanes->loads($laneKeys);
+                $current = $loads[$parentLane] ?? null;
+                if ($current === null || $current->outstanding >= $current->maxOutstanding) {
+                    return $granted;
+                }
+                $eligible = $this->eligibleCohorts($stages, $loads);
+                if ($eligible === []) {
+                    break;
+                }
+                $result = $this->admissions->admit($workId, $current->cursor, count($eligible));
+                if ($result->status === AdmissionStatus::Admitted) {
+                    $granted++;
+                    break;
+                }
+                if (! in_array($result->status, [AdmissionStatus::CursorMoved, AdmissionStatus::SnapshotChanged], true)) {
+                    break;
+                }
+            }
+        }
+
+        return $granted;
+    }
+
+    /** @return list<StageCode> */
+    private function supportedStages(string $parentLane): array
+    {
+        return array_values(array_filter(
+            $this->policy->stagesOfParentLane($parentLane),
+            fn (StageCode $code): bool => SchemaSupportedStages::supports($code) && $this->registry->handlerVersion($code) !== null,
+        ));
+    }
+
+    /**
+     * @param  list<StageCode>  $stages
+     * @return list<string>
+     */
+    private function requiredLanes(array $stages): array
+    {
+        return array_values(array_unique(array_merge(...array_map(
+            fn (StageCode $code): array => $this->policy->requiredLanes($code),
+            $stages,
+        ))));
     }
 
     /**

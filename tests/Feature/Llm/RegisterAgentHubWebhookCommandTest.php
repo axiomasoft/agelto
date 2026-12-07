@@ -317,3 +317,85 @@ test('AgentHubConnection применяет LlmRoutingSettings::agenthub_webhook
     expect($withoutWebhooksCustom->webhooksEnabled)->toBeFalse()
         ->and($withoutWebhooksCustom->pollInterval)->toBe(3);
 });
+
+test('llm:agenthub:register-webhook применяет ?connection= к --url, отклоняет конфликты и печатает webhook_secret_key подключения', function (): void {
+    config([
+        'llm.agenthub.enabled' => true,
+        'llm.agenthub.connections.default.origin' => 'http://agenthub-primary:8080',
+        'llm.agenthub.connections.default.credential_key' => 'agenthub_default',
+        'llm.agenthub.connections.default.webhook_secret_key' => 'agenthub_webhook_secret',
+        'llm.agenthub.connections.secondary' => [
+            'origin' => 'http://agenthub-secondary:8080',
+            'credential_key' => 'agenthub_secondary',
+            'webhook_secret_key' => 'agenthub_secondary_webhook_secret',
+            'budget_account' => 'agenthub-secondary',
+        ],
+        'llm.credentials.agenthub_default' => 'token-default',
+        'llm.credentials.agenthub_secondary' => 'token-secondary',
+    ]);
+
+    Provider::query()->updateOrCreate(
+        ['code' => 'agenthub'],
+        [
+            'driver' => 'agenthub',
+            'transport_kind' => 'agenthub_gateway',
+            'is_active' => true,
+            'connection_config' => [],
+        ],
+    );
+
+    $signingSecret = str_repeat('cd', 24);
+    Http::fake([
+        'http://agenthub-secondary:8080/v1/webhooks' => Http::sequence()
+            ->push(['data' => []], 200)
+            ->push([
+                'id' => '55555555-5555-4555-8555-555555555555',
+                'url' => 'http://agelto/api/agenthub/v1/webhook?connection=secondary',
+                'enabled' => true,
+                'signing_secret' => $signingSecret,
+            ], 201),
+    ]);
+
+    // Конфликтующий query-параметр connection=... в --url должен отклоняться до HTTP-вызовов.
+    $this->artisan('llm:agenthub:register-webhook', [
+        '--connection' => 'secondary',
+        '--url' => 'http://agelto/api/agenthub/v1/webhook?connection=other',
+    ])->assertExitCode(2);
+
+    $this->artisan('llm:agenthub:register-webhook', [
+        '--connection' => 'default',
+        '--url' => 'http://agelto/api/agenthub/v1/webhook?connection=secondary',
+    ])->assertExitCode(2);
+
+    Http::assertNothingSent();
+
+    $this->artisan('llm:agenthub:register-webhook', [
+        '--connection' => 'secondary',
+        '--url' => 'http://agelto/api/agenthub/v1/webhook',
+    ])
+        ->expectsOutputToContain('agenthub_secondary_webhook_secret')
+        ->expectsOutputToContain('AGENTHUB_SECONDARY_WEBHOOK_SECRET='.$signingSecret)
+        ->doesntExpectOutputToContain('AGENTHUB_WEBHOOK_SECRET')
+        ->assertExitCode(0);
+
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
+        && $request->url() === 'http://agenthub-secondary:8080/v1/webhooks'
+        && $request->data()['url'] === 'http://agelto/api/agenthub/v1/webhook?connection=secondary');
+});
+
+test('AgentHubConnection безопасно откатывается к config при пустой группе настроек llm_routing', function (): void {
+    config([
+        'llm.agenthub.enabled' => true,
+        'llm.agenthub.connections.default.origin' => 'http://agenthub:8080',
+        'llm.agenthub.connections.default.credential_key' => 'agenthub_default',
+        'llm.agenthub.connections.default.poll_interval_seconds' => 7,
+        'llm.credentials.agenthub_default' => 'token-empty-settings',
+    ]);
+
+    DB::table('prc_settings')->where('group', 'llm_routing')->delete();
+    app()->forgetInstance(LlmRoutingSettings::class);
+
+    $connection = AgentHubConnection::configured('default');
+    expect($connection->webhooksEnabled)->toBeTrue()
+        ->and($connection->pollInterval)->toBe(7);
+});

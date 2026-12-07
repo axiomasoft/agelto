@@ -10,6 +10,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -49,14 +50,15 @@ final readonly class AgentHubProcessWake implements AgentHubWebhookWake
 
         $workId = $work->string('id');
         $state = $work->string('state');
+        $reasonCode = $work->nullableString('reason_code');
         $stage = StageCode::from($work->string('stage'));
 
-        if ($state === WorkState::Deferred->value) {
+        if ($state === WorkState::Deferred->value && $reasonCode === DeferralReason::WaitingRemoteJob->value) {
             $updated = LedgerRow::one(
                 "UPDATE prc_process_work
                  SET state = 'ready', reason_code = NULL, due_at = NULL,
                      transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-                 WHERE id = ? AND state = 'deferred'
+                 WHERE id = ? AND state = 'deferred' AND reason_code = 'waiting_remote_job'
                  RETURNING transition_seq",
                 [$workId],
             );

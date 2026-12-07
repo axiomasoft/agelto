@@ -43,3 +43,35 @@ test('stale sweeper удаляет файлы и workspaces старше без�
         PipelineTemporaryFile::deleteDirectory($freshWorkspace);
     }
 });
+
+test('в testing-окружении PipelineTemporaryFile игнорирует внешний PIPELINE_TEMP_DIR и path traversal за пределы process temp root', function (): void {
+    $previous = config('documents.temporary_directory');
+    $sharedExternal = '/tmp/agelto-shared-external-'.bin2hex(random_bytes(6));
+    mkdir($sharedExternal, 0700, true);
+    $protectedFile = $sharedExternal.'/keep.txt';
+    file_put_contents($protectedFile, 'must-survive');
+    touch($protectedFile, time() - 7200);
+
+    try {
+        config(['documents.temporary_directory' => $sharedExternal]);
+        $created = PipelineTemporaryFile::create(prefix: 'iso_', extension: 'tmp');
+
+        expect(str_starts_with($created, rtrim(sys_get_temp_dir(), '/').'/'))->toBeTrue()
+            ->and(str_starts_with($created, $sharedExternal.'/'))->toBeFalse();
+
+        expect(PipelineTemporaryFile::purgeOlderThan(seconds: 60))->toBeGreaterThanOrEqual(0)
+            ->and(is_file($protectedFile))->toBeTrue();
+
+        @unlink($created);
+
+        // Path traversal из testing temp root тоже должен отклоняться.
+        config(['documents.temporary_directory' => sys_get_temp_dir().'/../../outside-escape']);
+        $createdAfterTraversal = PipelineTemporaryFile::create(prefix: 'iso_trav_', extension: 'tmp');
+        expect(str_starts_with($createdAfterTraversal, rtrim(sys_get_temp_dir(), '/').'/'))->toBeTrue();
+        @unlink($createdAfterTraversal);
+    } finally {
+        config(['documents.temporary_directory' => $previous]);
+        @unlink($protectedFile);
+        @rmdir($sharedExternal);
+    }
+});

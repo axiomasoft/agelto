@@ -77,6 +77,10 @@ final readonly class AgentHubWebhookController
                 return ['body' => ['duplicate' => true], 'status' => 200];
             }
 
+            if ($result['outcome'] === 'buffered') {
+                return ['body' => ['ok' => true, 'buffered' => true, 'work_woken' => false], 'status' => 202];
+            }
+
             $physicalCallId = $result['physical_call_id'];
             $woken = $physicalCallId !== null && $this->wake->wakeForPhysicalCall($physicalCallId);
 

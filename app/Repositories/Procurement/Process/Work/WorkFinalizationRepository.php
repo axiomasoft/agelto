@@ -520,6 +520,7 @@ final readonly class WorkFinalizationRepository
              WHERE r.work_id = ?
                AND r.recovery_active = true
                AND (o.remote_status = ANY(?::text[]) OR o.webhook_received_at IS NOT NULL)
+               AND (o.next_poll_at IS NULL OR o.next_poll_at <= clock_timestamp())
              LIMIT 1',
             [$workId->value->value, $terminalPgArray],
         ) !== null;

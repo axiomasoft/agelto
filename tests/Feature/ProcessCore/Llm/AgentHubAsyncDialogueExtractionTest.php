@@ -983,16 +983,47 @@ test('полный путь callback -> wake -> receipt -> result заверша
 
         $operation = DB::table('llm_async_operations')->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")->sole();
         $physical = $operation->physical_call_id;
-        $raw = json_encode(['estimates' => [[
-            'ordinal' => 1, 'currency' => 'RUB', 'total_amount' => '200.00', 'source_sheet_name' => 'Смета',
+        $raw = json_encode(['estimates' => [agentHubV2Estimate([
+            'total_amount' => '200.00',
+            'source_sheet_name' => 'Смета',
             'rows' => [
-                ['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел', 'source_location' => 'Смета!A1'],
-                ['row_index' => 2, 'row_type' => 'item', 'name' => 'Монтаж', 'source_location' => 'Смета!A2', 'quantity' => '2',
-                    'unit' => '100 м2', 'unit_price_curr' => '100.00', 'total_price_curr' => '200.00',
-                    'resources' => [['resource_type' => 'equipment', 'name' => 'Оборудование', 'unit' => '100 м2']]],
+                agentHubV2Row(['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел', 'source_location' => 'Смета!A1']),
+                agentHubV2Row([
+                    'row_index' => 2,
+                    'row_type' => 'item',
+                    'name' => 'Монтаж',
+                    'source_location' => 'Смета!A2',
+                    'quantity' => '2',
+                    'unit' => '100 м2',
+                    'unit_price_curr' => '100.00',
+                    'total_price_curr' => '200.00',
+                    'resources' => [[
+                        'resource_type' => 'equipment',
+                        'code' => null,
+                        'name' => 'Оборудование',
+                        'unit' => '100 м2',
+                        'quantity' => null,
+                        'is_deductible' => false,
+                        'price_base' => null,
+                        'price_curr' => null,
+                        'index_code' => null,
+                        'index_value' => null,
+                        'transport_cost' => null,
+                        'zsr_cost' => null,
+                    ]],
+                ]),
             ],
-            'totals' => [['node_id' => 'total', 'parent_id' => null, 'label' => 'Итого', 'value' => '200.00', 'source_location' => 'Смета!F3']],
-        ]]], JSON_THROW_ON_ERROR);
+            'totals' => [[
+                'node_id' => 'total',
+                'parent_id' => null,
+                'label' => 'Итого',
+                'kind' => null,
+                'rate' => null,
+                'value' => '200.00',
+                'chapter_number' => null,
+                'source_location' => 'Смета!F3',
+            ]],
+        ])]], JSON_THROW_ON_ERROR);
         $receiptPath = '/v1/jobs/'.AgentHubFixtures::JOB.'/receipt';
         $resultPath = '/v1/jobs/'.AgentHubFixtures::JOB.'/result';
         AgentHubFixtures::json($wire, $receiptPath, agentHubDialogueReceipt($physical, $operation->request_hash, $raw));
@@ -1031,6 +1062,53 @@ test('полный путь callback -> wake -> receipt -> result заверша
         expect($finish($claimed->lease, $finalOutcome)->state?->value)->toBe('succeeded')
             ->and(DB::table('llm_async_operations')->where('physical_call_id', $physical)->soleValue('terminal_receipt_body'))->not->toBeNull()
             ->and(array_column($wire->receipts(), 'path'))->toBe(['/v1/catalog', '/v1/files', '/v1/jobs', $receiptPath, $resultPath]);
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('при ошибке 503 чтения результата терминальной задачи WorkFinalizer и FeederDaemon уважают next_poll_at backoff', function (): void {
+    $wire = new WireFixture;
+    try {
+        [$run, $work, $lease] = agentHubDialogueWork($wire);
+        agentHubDialogueUpload($wire, $run);
+        AgentHubFixtures::json($wire, '/v1/jobs', ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED'], 202, 'POST');
+        AgentHubFixtures::tickRemote(ProcessUuid::random()->value);
+
+        $finish = app(WorkFinalizer::class)->finish(...);
+        $firstOutcome = agentHubDialogueExtract($run, $lease);
+        expect($firstOutcome)->toBeInstanceOf(StageDeferred::class);
+        $finish($lease, $firstOutcome);
+
+        $operation = DB::table('llm_async_operations')->selectRaw("physical_call_id, encode(request_sha256, 'hex') AS request_hash")->sole();
+        $physical = $operation->physical_call_id;
+        $raw = json_encode(['estimates' => []], JSON_THROW_ON_ERROR);
+        AgentHubFixtures::json($wire, '/v1/jobs/'.AgentHubFixtures::JOB.'/receipt', agentHubDialogueReceipt($physical, $operation->request_hash, $raw));
+        AgentHubFixtures::json($wire, '/v1/jobs/'.AgentHubFixtures::JOB.'/result', ['error' => 'temporarily unavailable'], 503);
+
+        // Переводим операцию в терминальный статус completed с наступившим сроком опроса и имитируем 503 на /result.
+        DB::table('llm_async_operations')->where('physical_call_id', $physical)->update([
+            'remote_status' => 'completed',
+            'next_poll_at' => DB::raw("clock_timestamp() - interval '1 second'"),
+        ]);
+        AgentHubFixtures::tickRemote($physical);
+        $retryLease = FinalizeFixtures::rerun($work);
+
+        $retryOutcome = agentHubDialogueExtract($run, $retryLease);
+        expect($retryOutcome)->toBeInstanceOf(StageDeferred::class)
+            ->and($retryOutcome->reason)->toBe(DeferralReason::WaitingRemoteJob)
+            ->and((bool) DB::scalar('SELECT next_poll_at > clock_timestamp() FROM llm_async_operations WHERE physical_call_id = ?', [$physical]))->toBeTrue();
+
+        $finish($retryLease, $retryOutcome);
+
+        $workRow = ExecutionFixtures::work($work);
+        expect($workRow->state)->toBe('deferred')
+            ->and($workRow->reason_code)->toBe('waiting_remote_job')
+            ->and((bool) DB::scalar('SELECT due_at > clock_timestamp() FROM prc_process_work WHERE id = ?', [$work->value->value]))->toBeTrue();
+
+        app(FeederDaemon::class)->tick();
+
+        expect(ExecutionFixtures::work($work)->state)->toBe('deferred');
     } finally {
         $wire->stop();
     }

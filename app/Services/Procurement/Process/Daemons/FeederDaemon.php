@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Execution\ClaimedOutboxMessage;
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\OutboxKind;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
@@ -94,6 +95,7 @@ final class FeederDaemon implements ProcessDaemon
                 }
             }
             $parentByLane = array_column($this->process->lanes(), 'parentKey', 'key');
+            $decodedWakes = $this->decodeWakes(wakes: $wakes, parentByLane: $parentByLane);
             $failedLanes = [];
             foreach ($parentByLane as $lane => $parent) {
                 if ($parent !== null) {
@@ -101,6 +103,10 @@ final class FeederDaemon implements ProcessDaemon
                 }
                 $heartbeat?->__invoke();
                 try {
+                    $targets = $decodedWakes['targets'][$lane] ?? [];
+                    if ($targets !== []) {
+                        $granted += $this->feeder->admitTargeted($lane, array_values($targets));
+                    }
                     $granted += $this->feeder->tick($lane);
                 } catch (\Throwable $failure) {
                     $failedLanes[$lane] = true;
@@ -114,7 +120,7 @@ final class FeederDaemon implements ProcessDaemon
                 }
             }
             $heartbeat?->__invoke();
-            $consumed = $this->consume(wakes: $wakes, parentByLane: $parentByLane, failedLanes: $failedLanes);
+            $consumed = $this->consume(decoded: $decodedWakes, failedLanes: $failedLanes);
             if ($firstFailure !== null) {
                 throw $firstFailure;
             }
@@ -141,26 +147,60 @@ final class FeederDaemon implements ProcessDaemon
     /**
      * @param  list<ClaimedOutboxMessage>  $wakes
      * @param  array<string, ?string>  $parentByLane
-     * @param  array<string, true>  $failedLanes
+     * @return array{
+     *     valid: list<array{wake: ClaimedOutboxMessage, parentLane: string}>,
+     *     invalid: list<array{wake: ClaimedOutboxMessage, reason: string}>,
+     *     targets: array<string, array<string, WorkId>>
+     * }
      */
-    private function consume(array $wakes, array $parentByLane, array $failedLanes): int
+    private function decodeWakes(array $wakes, array $parentByLane): array
     {
-        $accepted = [];
+        $valid = [];
+        $invalid = [];
+        $targets = [];
+
         foreach ($wakes as $wake) {
             if ($wake->payload->schemaVersion !== 1) {
-                $this->quarantine(wake: $wake, reason: 'schema_unsupported');
+                $invalid[] = ['wake' => $wake, 'reason' => 'schema_unsupported'];
 
                 continue;
             }
             try {
-                $lane = $this->codec->decodeFeederWake($wake->payload);
+                $decoded = $this->codec->decodeFeederWakeTarget($wake->payload);
             } catch (\InvalidArgumentException) {
-                $this->quarantine(wake: $wake, reason: 'payload_invalid');
+                $invalid[] = ['wake' => $wake, 'reason' => 'payload_invalid'];
 
                 continue;
             }
-            if (! isset($failedLanes[$parentByLane[$lane] ?? $lane])) {
-                $accepted[] = $wake;
+            $lane = $decoded['lane'];
+            $parentLane = $parentByLane[$lane] ?? $lane;
+            $valid[] = ['wake' => $wake, 'parentLane' => $parentLane];
+            if ($decoded['workId'] !== null) {
+                $targets[$parentLane][$decoded['workId']->value->value] = $decoded['workId'];
+            }
+        }
+
+        return ['valid' => $valid, 'invalid' => $invalid, 'targets' => $targets];
+    }
+
+    /**
+     * @param  array{
+     *     valid: list<array{wake: ClaimedOutboxMessage, parentLane: string}>,
+     *     invalid: list<array{wake: ClaimedOutboxMessage, reason: string}>,
+     *     targets: array<string, array<string, WorkId>>
+     * }  $decoded
+     * @param  array<string, true>  $failedLanes
+     */
+    private function consume(array $decoded, array $failedLanes): int
+    {
+        foreach ($decoded['invalid'] as $item) {
+            $this->quarantine(wake: $item['wake'], reason: $item['reason']);
+        }
+
+        $accepted = [];
+        foreach ($decoded['valid'] as $item) {
+            if (! isset($failedLanes[$item['parentLane']])) {
+                $accepted[] = $item['wake'];
             }
         }
 

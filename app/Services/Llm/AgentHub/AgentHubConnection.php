@@ -51,9 +51,7 @@ final readonly class AgentHubConnection
         $canonical = $scheme.'://'.strtolower($parts['host']).':'.$port;
 
         $configuredPoll = self::positiveInteger($settings['poll_interval_seconds'] ?? 5);
-        $routing = self::routingSettings();
-        $webhooksEnabled = $routing !== null ? $routing->agenthub_webhooks_enabled : true;
-        $pollInterval = self::resolvePollInterval($configuredPoll, $routing);
+        ['webhooksEnabled' => $webhooksEnabled, 'pollInterval' => $pollInterval] = self::resolveRouting($configuredPoll);
 
         return new self($id, $canonical, $account, $token,
             self::positiveInteger($settings['request_timeout_seconds'] ?? 60),
@@ -63,43 +61,38 @@ final readonly class AgentHubConnection
             $webhooksEnabled);
     }
 
-    private static function routingSettings(): ?LlmRoutingSettings
+    /** @return array{webhooksEnabled: bool, pollInterval: int} */
+    private static function resolveRouting(int $configuredPoll): array
     {
         if (! function_exists('app')) {
-            return null;
+            return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll];
         }
 
         $container = app();
         if (! $container->bound(LlmRoutingSettings::class) && ! $container->bound('db')) {
-            return null;
+            return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll];
         }
 
         try {
-            return $container->make(LlmRoutingSettings::class);
+            $routing = $container->make(LlmRoutingSettings::class);
+            $webhooksEnabled = $routing->agenthub_webhooks_enabled;
+            $settingPoll = max(1, $routing->agenthub_poll_interval_seconds);
         } catch (\Throwable $exception) {
             if ($exception instanceof MissingSettings
                 || $exception instanceof QueryException
                 || $exception instanceof \PDOException) {
-                return null;
+                return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll];
             }
 
             throw $exception;
         }
-    }
 
-    private static function resolvePollInterval(int $configuredPoll, ?LlmRoutingSettings $routing): int
-    {
-        if ($routing === null) {
-            return $configuredPoll;
-        }
-
-        $settingPoll = max(1, $routing->agenthub_poll_interval_seconds);
-
-        if ($routing->agenthub_webhooks_enabled) {
-            return max($configuredPoll, $settingPoll);
-        }
-
-        return min($configuredPoll, $settingPoll);
+        return [
+            'webhooksEnabled' => $webhooksEnabled,
+            'pollInterval' => $webhooksEnabled
+                ? max($configuredPoll, $settingPoll)
+                : min($configuredPoll, $settingPoll),
+        ];
     }
 
     private static function positiveInteger(mixed $value): int

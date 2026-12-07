@@ -84,7 +84,7 @@ final readonly class OutboxRepository
     public function enqueueWorkFeederWake(ProcessUuid $messageId, string $laneKey, WorkId $workId): void
     {
         CallerTransaction::require('Work-scoped feeder wake outbox insert');
-        $payload = $this->codec->encodeFeederWake($laneKey);
+        $payload = $this->codec->encodeFeederWake($laneKey, $workId);
         DB::insert(
             "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at)
              VALUES (?, ?, 'feeder_wake', ?::jsonb, ?, clock_timestamp())",

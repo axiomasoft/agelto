@@ -206,10 +206,15 @@ final class ProcessPayloadCodec
         ]);
     }
 
-    /** Typed feeder_wake payload: только parent lane key, без work IDs и payload. */
-    public function encodeFeederWake(string $laneKey): VersionedPayload
+    /** Typed feeder_wake payload: parent lane key plus optional targeted work_id for fenced admission. */
+    public function encodeFeederWake(string $laneKey, ?WorkId $workId = null): VersionedPayload
     {
-        return $this->payload(['lane_key' => self::checkLaneKey($laneKey)]);
+        $payload = ['lane_key' => self::checkLaneKey($laneKey)];
+        if ($workId !== null) {
+            $payload['work_id'] = $workId->value->value;
+        }
+
+        return $this->payload($payload);
     }
 
     /** Strict обратный разбор work_wake: неизвестные ключи, stage и схема отвергаются, не угадываются. */
@@ -230,10 +235,22 @@ final class ProcessPayloadCodec
     /** @return string канонический parent/child lane key */
     public function decodeFeederWake(VersionedPayload $payload): string
     {
-        $reader = $this->required($payload);
-        $reader->keys(['lane_key']);
+        return $this->decodeFeederWakeTarget($payload)['lane'];
+    }
 
-        return self::checkLaneKey($reader->string('lane_key'));
+    /** @return array{lane: string, workId: ?WorkId} */
+    public function decodeFeederWakeTarget(VersionedPayload $payload): array
+    {
+        $reader = $this->required($payload);
+        $keys = ['lane_key'];
+        $workId = null;
+        if (property_exists($reader->object, 'work_id')) {
+            $keys[] = 'work_id';
+            $workId = new WorkId($this->uuid($reader, 'work_id'));
+        }
+        $reader->keys($keys);
+
+        return ['lane' => self::checkLaneKey($reader->string('lane_key')), 'workId' => $workId];
     }
 
     /** Projection payload (`project:<event_id>`): только event_id, источником факта остаётся ledger event. */

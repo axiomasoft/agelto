@@ -180,7 +180,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | PARSING:W1 | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
 | `2026_11_30_100000_create_llm_execution_targets_and_async.php` | create and alter | AgentHub bridge | Cache catalog targets, track asynchronous calls and commit immutable attached document results. |
 | `2026_12_06_100000_create_prc_desktop_workstations_tables.php` | create | Desktop workstation sync | Create desktop workstation registrations, 1:1 Proxyma profile bindings and idempotent capture inbox. |
-| `2026_12_08_100000_add_webhook_event_ids_to_llm_async_operations.php` | alter | P2.3 | Add bounded durable webhook_event_ids jsonb deduplication column to llm_async_operations. |
+| `2026_12_08_100000_add_webhook_event_ids_to_llm_async_operations.php` | alter | P2.3 | Add durable webhook_event_ids jsonb deduplication column to llm_async_operations seeded from last_webhook_event_id. |
 | `2026_12_08_100001_create_prc_desktop_download_tasks_table.php` | create | P0.3 | Create prc_desktop_download_tasks table for dual-plane MV3 desktop downloads. |
 | `2026_12_08_100002_create_llm_parsing_dictionaries_tables.php` | create | P0.3 | Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables. |
 

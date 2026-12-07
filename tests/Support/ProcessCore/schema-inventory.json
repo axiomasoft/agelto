@@ -884,10 +884,10 @@
         },
         {
             "path": "database/migrations/2026_12_08_100000_add_webhook_event_ids_to_llm_async_operations.php",
-            "sha256": "d87eb7815b78f9452bc905f5b4597c16158c696838daccde0759eec69ca64195",
+            "sha256": "3d7a6d7b4296fca9a646cd12946e354f03e850b9e67f8ab18ac7587ab4e81658",
             "action": "alter",
             "owner_item": "P2.3",
-            "reason": "Add bounded durable webhook_event_ids jsonb deduplication column to llm_async_operations."
+            "reason": "Add durable webhook_event_ids jsonb deduplication column to llm_async_operations seeded from last_webhook_event_id."
         },
         {
             "path": "database/migrations/2026_12_08_100001_create_prc_desktop_download_tasks_table.php",
