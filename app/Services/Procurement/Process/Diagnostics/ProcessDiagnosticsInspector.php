@@ -16,6 +16,7 @@ final readonly class ProcessDiagnosticsInspector
         private PipelineDiagnosticsInspector $pipeline,
         private ProcessLedgerInspector $ledger,
         private StageQueueInspector $stageQueues,
+        private ?RedisMemoryInspector $redisMemory = null,
     ) {}
 
     /**
@@ -41,6 +42,7 @@ final readonly class ProcessDiagnosticsInspector
             'handler_holds' => $this->handlerHolds(...),
             'daemon_health' => $this->daemonHealth(...),
             'stage_queues' => $this->stageQueueCoverage(...),
+            'redis_memory' => $this->redisMemory(...),
         ];
 
         $findings = [];
@@ -152,6 +154,12 @@ final readonly class ProcessDiagnosticsInspector
     public function stageQueueCoverage(): array
     {
         return $this->stageQueues->stageQueueCoverage();
+    }
+
+    /** @return array<string, string> */
+    public function redisMemory(): array
+    {
+        return ($this->redisMemory ?? app(RedisMemoryInspector::class))->redisMemoryUsage();
     }
 
     /** @return StageQueueReport */

@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
-use Spatie\LaravelSettings\Settings;
-
-final class BudgetAndLimitsSettings extends Settings
+final class BudgetAndLimitsSettings extends AgeltoSettings
 {
     public string $global_daily_spend_cap_usd;
 

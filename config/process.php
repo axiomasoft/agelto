@@ -31,6 +31,7 @@ return [
         'failure_rate_window_hours' => (int) env('AI_PIPELINE_FAILURE_RATE_WINDOW_HOURS', 1),
         'failure_rate_threshold_percent' => (float) env('AI_PIPELINE_FAILURE_RATE_THRESHOLD_PERCENT', 50.0),
         'no_completions_minutes' => (int) env('AI_PIPELINE_NO_COMPLETIONS_MINUTES', 120),
+        'redis_memory_warn_percent' => (float) env('AI_REDIS_MEMORY_WARN_PERCENT', 80.0),
     ],
 
     'diagnostics' => [

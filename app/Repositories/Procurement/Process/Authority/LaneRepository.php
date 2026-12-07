@@ -77,13 +77,13 @@ final readonly class LaneRepository
             $parentId = $policy->parentKey === null
                 ? null
                 : ($rows[$policy->parentKey]->id ?? throw new \InvalidArgumentException('Lane parent must be synced with its child: '.$policy->key));
-            $limits = [$policy->maxOutstanding, $policy->maxRunning, $policy->lowWatermark, $policy->refillMax, $policyVersion];
+            $baseLimits = [$policy->maxOutstanding, $policy->maxRunning, $policy->lowWatermark, $policy->refillMax];
             if (! isset($rows[$policy->key])) {
                 DB::insert(
                     'INSERT INTO prc_process_lanes
                        (id, lane_key, parent_lane_id, max_outstanding, max_running, low_watermark, refill_max, policy_version)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (lane_key) DO NOTHING',
-                    [Str::lower((string) Str::uuid()), $policy->key, $parentId, ...$limits],
+                    [Str::lower((string) Str::uuid()), $policy->key, $parentId, ...$baseLimits, $policyVersion],
                 );
                 $rows[$policy->key] = Lane::query()->where('lane_key', $policy->key)->lockForUpdate()->sole();
             }
@@ -91,10 +91,16 @@ final readonly class LaneRepository
             if ($row->parent_lane_id !== $parentId) {
                 throw new \LogicException('Lane topology is immutable: '.$policy->key);
             }
-            if ([$row->max_outstanding, $row->max_running, $row->low_watermark, $row->refill_max, $row->policy_version] !== $limits) {
+            $currentLimits = [$row->max_outstanding, $row->max_running, $row->low_watermark, $row->refill_max];
+            $limitsMatch = $currentLimits === $baseLimits;
+            $targetPolicyVersion = $limitsMatch
+                ? max($row->policy_version, $policyVersion)
+                : max($row->policy_version + 1, $policyVersion);
+
+            if (! $limitsMatch || $row->policy_version !== $targetPolicyVersion) {
                 DB::update(
                     'UPDATE prc_process_lanes SET max_outstanding = ?, max_running = ?, low_watermark = ?, refill_max = ?, policy_version = ? WHERE id = ?',
-                    [...$limits, $row->id],
+                    [...$baseLimits, $targetPolicyVersion, $row->id],
                 );
             }
         }

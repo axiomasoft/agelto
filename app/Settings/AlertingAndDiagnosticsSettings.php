@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
-use Spatie\LaravelSettings\Settings;
-
-final class AlertingAndDiagnosticsSettings extends Settings
+final class AlertingAndDiagnosticsSettings extends AgeltoSettings
 {
     public bool $telegram_alerts_enabled;
 

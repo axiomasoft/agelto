@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
-use Spatie\LaravelSettings\Settings;
-
-final class PipelineConcurrencySettings extends Settings
+final class PipelineConcurrencySettings extends AgeltoSettings
 {
     public bool $auto_download_enabled;
 

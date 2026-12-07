@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
-use Spatie\LaravelSettings\Settings;
-
-final class LlmRoutingSettings extends Settings
+final class LlmRoutingSettings extends AgeltoSettings
 {
     public string $triage_model_key;
 

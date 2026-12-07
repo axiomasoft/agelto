@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
-use Spatie\LaravelSettings\Settings;
-
-final class EstimateParsingSettings extends Settings
+final class EstimateParsingSettings extends AgeltoSettings
 {
     public int $screening_preview_head_pages;
 
@@ -88,7 +86,7 @@ final class EstimateParsingSettings extends Settings
             'max_estimates_per_document' => ['required', 'integer', 'min:1', 'max:100'],
             'pdf_vision_ocr_ratio_threshold' => ['required', 'numeric', 'min:0.05', 'max:1.0'],
             'default_vat_rate' => ['required', 'numeric', 'min:0', 'max:0.30'],
-            'allowed_vat_rates' => ['required', 'array', 'min:1'],
+            'allowed_vat_rates' => ['required', 'array', 'list', 'min:1'],
             'allowed_vat_rates.*' => ['required', 'numeric', 'min:0', 'max:0.30'],
             'usn_compensation_nr_share' => ['required', 'string', 'regex:/^0\.\d{1,6}$/'],
             'usn_compensation_sp_share' => ['required', 'string', 'regex:/^0\.\d{1,6}$/'],

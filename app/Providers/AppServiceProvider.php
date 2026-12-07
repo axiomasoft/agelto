@@ -73,6 +73,7 @@ use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
+use App\Services\Procurement\Process\Policy\ValidateSavingSettings;
 use App\Services\Procurement\SourceTargetValidator;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
@@ -91,7 +92,9 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Doctor\Facades\Doctor;
 use Livewire\Livewire;
+use Spatie\LaravelSettings\Events\SavingSettings;
 use Spatie\LaravelSettings\Events\SettingsSaved;
+use Spatie\LaravelSettings\Support\SettingsCacheFactory;
 use Tests\Support\TestEnvironmentGuard;
 use Tests\Support\TestFilesystemIsolation;
 
@@ -283,7 +286,20 @@ class AppServiceProvider extends ServiceProvider
         };
         Queue::looping($purgeLeakedQueueTransaction);
         Queue::looping(static fn () => ProcessSettingsReset::forgetAll());
+        Event::listen(SavingSettings::class, ValidateSavingSettings::class);
+        Event::forget(SettingsSaved::class);
         Event::listen(SettingsSaved::class, ProcessLaneSettingsSynchronizer::class);
+        Event::listen(SettingsSaved::class, static function (SettingsSaved $event): void {
+            $settings = $event->settings;
+
+            DB::afterCommit(static function () use ($settings): void {
+                $cache = app(SettingsCacheFactory::class)->build($settings::repository());
+
+                if ($cache->isEnabled()) {
+                    $cache->put($settings);
+                }
+            });
+        });
         Event::listen(JobFailed::class, $purgeLeakedQueueTransaction);
         Event::listen(JobExceptionOccurred::class, $purgeLeakedQueueTransaction);
 

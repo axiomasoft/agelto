@@ -2,6 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Process\Primitives\SubjectKey;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Process\Diagnostics\InvariantScan;
+use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
@@ -11,11 +19,17 @@ use App\Settings\DocumentAcquisitionSettings;
 use App\Settings\EstimateParsingSettings;
 use App\Settings\LlmRoutingSettings;
 use App\Settings\PipelineConcurrencySettings;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use Spatie\LaravelSettings\Support\SettingsCacheFactory;
+use Tests\Support\ProcessCore\ExecutionFixtures;
+use Tests\Support\ProcessCore\FinalizeFixtures;
+use Tests\Support\ProcessCore\LedgerFixtures;
 
 test('all 6 Spatie Settings classes load exact defaults from prc_settings after migrate:fresh', function (): void {
     $concurrency = app(PipelineConcurrencySettings::class);
@@ -253,4 +267,264 @@ test('all 6 Settings rules() validate defaults and reject invalid values', funct
     $badAlerting = app(AlertingAndDiagnosticsSettings::class)->toArray();
     $badAlerting['ca_cert_expiry_critical_days'] = 90;
     expect(Validator::make($badAlerting, AlertingAndDiagnosticsSettings::rules())->fails())->toBeTrue();
+});
+
+test('ensureBaseline reads saved PipelineConcurrencySettings on first boot and preserves operator limits and policy_version on re-run', function (): void {
+    // (a) Saving concurrency settings BEFORE ensureBaseline() yields saved limits on first boot.
+    $settings = app(PipelineConcurrencySettings::class);
+    $settings->download_max_parallel = 7;
+    $settings->prepare_max_parallel = 5;
+    $settings->analysis_max_parallel_documents = 12;
+    $settings->publication_max_parallel = 4;
+    $settings->save();
+
+    app(ProcessAuthoritySync::class)->ensureBaseline();
+
+    $initial = DB::table('prc_process_lanes')
+        ->whereIn('lane_key', ['download', 'prepare', 'analysis', 'analysis.screening', 'analysis.extraction', 'publication'])
+        ->get()
+        ->keyBy('lane_key');
+
+    expect([$initial['download']->max_running, $initial['download']->max_outstanding, $initial['download']->low_watermark, $initial['download']->refill_max])
+        ->toBe([7, 14, 7, 7])
+        ->and([$initial['prepare']->max_running, $initial['prepare']->max_outstanding])
+        ->toBe([5, 10])
+        ->and([$initial['analysis']->max_running, $initial['analysis.screening']->max_running, $initial['analysis.extraction']->max_running])
+        ->toBe([12, 12, 12])
+        ->and([$initial['publication']->max_running, $initial['publication']->max_outstanding])
+        ->toBe([4, 8]);
+
+    // (b) Editing settings AFTER ensureBaseline(), then calling ensureBaseline() again preserves saved limits AND policy_version.
+    ProcessSettingsReset::forgetAll();
+    $updated = app(PipelineConcurrencySettings::class);
+    $updated->download_max_parallel = 6;
+    $updated->save();
+
+    $beforeReconcile = DB::table('prc_process_lanes')->get()->keyBy('lane_key');
+    expect($beforeReconcile['download']->policy_version)->toBe($initial['download']->policy_version + 1)
+        ->and($beforeReconcile['prepare']->policy_version)->toBe($initial['prepare']->policy_version);
+
+    app(ProcessAuthoritySync::class)->ensureBaseline();
+
+    $afterReconcile = DB::table('prc_process_lanes')->get()->keyBy('lane_key');
+    expect($afterReconcile['download']->max_running)->toBe(6)
+        ->and($afterReconcile['download']->max_outstanding)->toBe(12)
+        ->and($afterReconcile['download']->policy_version)->toBe($beforeReconcile['download']->policy_version)
+        ->and($afterReconcile['prepare']->max_running)->toBe(5)
+        ->and($afterReconcile['prepare']->policy_version)->toBe($beforeReconcile['prepare']->policy_version);
+});
+
+test('SavingSettings rejects invalid rules and Horizon ceiling violations before mutating prc_settings, lanes, or cache', function (): void {
+    config()->set('settings.cache.enabled', true);
+    config()->set('settings.cache.store', 'array');
+
+    app(ProcessAuthoritySync::class)->ensureBaseline();
+
+    // Seed settings cache with committed initial values.
+    ProcessSettingsReset::forgetAll();
+    $initialConcurrency = app(PipelineConcurrencySettings::class);
+    expect($initialConcurrency->download_max_parallel)->toBe(4);
+    app(SettingsCacheFactory::class)->build($initialConcurrency::repository())->put($initialConcurrency);
+
+    // 1. Horizon ceiling violation (> maxProcesses - 1 = 9) via save()
+    $initialConcurrency->download_max_parallel = (int) config('horizon.defaults.supervisor-process-download.maxProcesses');
+    expect(fn () => $initialConcurrency->save())->toThrow(ValidationException::class);
+
+    // 2. Rules validation failure (min:1 violated) via save()
+    ProcessSettingsReset::forgetAll();
+    $reloaded = app(PipelineConcurrencySettings::class);
+    $reloaded->download_max_parallel = 0;
+    expect(fn () => $reloaded->save())->toThrow(ValidationException::class);
+
+    // Verify prc_settings, prc_process_lanes, and cache all retained original values.
+    $rawPayload = DB::table('prc_settings')
+        ->where('group', PipelineConcurrencySettings::group())
+        ->where('name', 'download_max_parallel')
+        ->value('payload');
+    expect(json_decode((string) $rawPayload, true, 512, JSON_THROW_ON_ERROR))->toBe(4)
+        ->and(DB::table('prc_process_lanes')->where('lane_key', 'download')->value('max_running'))->toBe(4);
+
+    $cached = app(SettingsCacheFactory::class)->build($reloaded::repository())->get(PipelineConcurrencySettings::class);
+    expect($cached)->not->toBeNull()
+        ->and($cached?->download_max_parallel)->toBe(4);
+
+    ProcessSettingsReset::forgetAll();
+    expect(app(PipelineConcurrencySettings::class)->download_max_parallel)->toBe(4);
+});
+
+test('lane sync failure rolls back prc_settings and prc_process_lanes atomically and never pollutes settings cache', function (): void {
+    config()->set('settings.cache.enabled', true);
+    config()->set('settings.cache.store', 'array');
+
+    app(ProcessAuthoritySync::class)->ensureBaseline();
+    ProcessSettingsReset::forgetAll();
+    $initial = app(PipelineConcurrencySettings::class);
+    app(SettingsCacheFactory::class)->build($initial::repository())->put($initial);
+
+    $beforeLaneVersion = DB::table('prc_process_lanes')->where('lane_key', 'download')->value('policy_version');
+    $injected = false;
+
+    DB::listen(static function (QueryExecuted $query) use (&$injected): void {
+        if (! $injected && str_contains($query->sql, 'UPDATE prc_process_lanes')) {
+            $injected = true;
+            throw new RuntimeException('Simulated prc_process_lanes write failure');
+        }
+    });
+
+    $initial->download_max_parallel = 6;
+    expect(fn () => $initial->save())->toThrow(RuntimeException::class, 'Simulated prc_process_lanes write failure');
+    expect($injected)->toBeTrue();
+
+    $rawPayload = DB::table('prc_settings')
+        ->where('group', PipelineConcurrencySettings::group())
+        ->where('name', 'download_max_parallel')
+        ->value('payload');
+    $lane = DB::table('prc_process_lanes')->where('lane_key', 'download')->first();
+    $cached = app(SettingsCacheFactory::class)->build($initial::repository())->get(PipelineConcurrencySettings::class);
+
+    expect(json_decode((string) $rawPayload, true, 512, JSON_THROW_ON_ERROR))->toBe(4)
+        ->and($lane?->max_running)->toBe(4)
+        ->and($lane?->policy_version)->toBe($beforeLaneVersion)
+        ->and($cached)->not->toBeNull()
+        ->and($cached?->download_max_parallel)->toBe(4);
+
+    ProcessSettingsReset::forgetAll();
+    expect(app(PipelineConcurrencySettings::class)->download_max_parallel)->toBe(4);
+});
+
+test('lowering a busy lane below active running reservations is rejected atomically and InvariantScan never pauses the system', function (): void {
+    FinalizeFixtures::authority([StageCode::Download]);
+    ExecutionFixtures::ensureWorkScopes(StageCode::Download, 'manual');
+
+    for ($i = 0; $i < 4; $i++) {
+        $document = Document::factory()->create();
+        $intent = LedgerFixtures::uuid();
+        app(WorkStoreRepository::class)->storeIntent(
+            id: $intent,
+            intentKey: LedgerFixtures::hash("busy-lane-intent-{$i}"),
+            stage: StageCode::Download,
+            subject: new SubjectKey(SubjectKind::Document, $document->id),
+            semanticPolicyHash: LedgerFixtures::hash('semantic'),
+            accessPolicyHash: LedgerFixtures::hash('access'),
+            cycleSeq: 1,
+            expectedHeadGeneration: 1,
+            state: IntentState::Active,
+        );
+        $work = ExecutionFixtures::store(LedgerFixtures::downloadInput($document->id, $intent), 'manual', 100);
+        FinalizeFixtures::running($work);
+    }
+
+    $downloadLaneId = DB::table('prc_process_lanes')->where('lane_key', 'download')->value('id');
+    expect(DB::table('prc_process_reservations')->where('lane_id', $downloadLaneId)->where('state', 'running')->count())->toBe(4);
+
+    $settings = app(PipelineConcurrencySettings::class);
+    $settings->download_max_parallel = 2;
+
+    expect(fn () => $settings->save())->toThrow(ValidationException::class);
+
+    $rawPayload = DB::table('prc_settings')
+        ->where('group', PipelineConcurrencySettings::group())
+        ->where('name', 'download_max_parallel')
+        ->value('payload');
+
+    expect(json_decode((string) $rawPayload, true, 512, JSON_THROW_ON_ERROR))->toBe(4)
+        ->and(DB::table('prc_process_lanes')->where('lane_key', 'download')->value('max_running'))->toBe(4)
+        ->and(app(InvariantScan::class)->reconcile())->toBe(0)
+        ->and(DB::table('prc_control_scopes')->where('scope_key', 'system')->value('desired_mode'))->toBe('enabled')
+        ->and(DB::table('prc_process_incidents')->count())->toBe(0);
+});
+
+test('identical re-save and feeder_batch_limit-only edits preserve policy_version on all unchanged lanes', function (): void {
+    app(ProcessAuthoritySync::class)->ensureBaseline();
+
+    $initialVersions = DB::table('prc_process_lanes')->pluck('policy_version', 'lane_key')->all();
+
+    // Identical re-save
+    $settings = app(PipelineConcurrencySettings::class);
+    $settings->save();
+    expect(DB::table('prc_process_lanes')->pluck('policy_version', 'lane_key')->all())->toBe($initialVersions);
+
+    // feeder_batch_limit-only edit
+    $settings->feeder_batch_limit = 50;
+    $settings->save();
+    expect(DB::table('prc_process_lanes')->pluck('policy_version', 'lane_key')->all())->toBe($initialVersions);
+
+    // Single-lane edit bumps only download
+    $settings->download_max_parallel = 6;
+    $settings->save();
+    $afterDownloadEdit = DB::table('prc_process_lanes')->pluck('policy_version', 'lane_key')->all();
+    expect($afterDownloadEdit['download'])->toBe($initialVersions['download'] + 1)
+        ->and($afterDownloadEdit['prepare'])->toBe($initialVersions['prepare'])
+        ->and($afterDownloadEdit['analysis'])->toBe($initialVersions['analysis'])
+        ->and($afterDownloadEdit['analysis.screening'])->toBe($initialVersions['analysis.screening'])
+        ->and($afterDownloadEdit['analysis.extraction'])->toBe($initialVersions['analysis.extraction'])
+        ->and($afterDownloadEdit['publication'])->toBe($initialVersions['publication']);
+});
+
+test('EstimateParsingSettings normalizes allowed_vat_rates lists to floats and rejects invalid lists via save()', function (): void {
+    $parsing = app(EstimateParsingSettings::class);
+    $parsing->allowed_vat_rates = ['vat' => 0.22];
+    expect(fn () => $parsing->save())->toThrow(ValidationException::class);
+
+    ProcessSettingsReset::forgetAll();
+    $parsing = app(EstimateParsingSettings::class);
+    $parsing->allowed_vat_rates = ['not-a-number'];
+    expect(fn () => $parsing->save())->toThrow(ValidationException::class);
+
+    ProcessSettingsReset::forgetAll();
+    $parsing = app(EstimateParsingSettings::class);
+    $parsing->allowed_vat_rates = ['0.22', 0.2, 0];
+    $parsing->save();
+
+    $rawPayload = DB::table('prc_settings')
+        ->where('group', EstimateParsingSettings::group())
+        ->where('name', 'allowed_vat_rates')
+        ->value('payload');
+
+    expect($parsing->allowed_vat_rates)->toBe([0.22, 0.2, 0.0])
+        ->and(json_decode((string) $rawPayload, true, 512, JSON_THROW_ON_ERROR))->toBe([0.22, 0.2, 0]);
+
+    ProcessSettingsReset::forgetAll();
+    $reloaded = app(EstimateParsingSettings::class);
+    expect($reloaded->allowed_vat_rates)->toEqual([0.22, 0.2, 0.0]);
+});
+
+test('DocumentAcquisitionSettings allows empty skip extension and filename pattern lists via save()', function (): void {
+    $acquisition = app(DocumentAcquisitionSettings::class);
+    $acquisition->skip_extensions = [];
+    $acquisition->skip_filename_patterns = [];
+    $acquisition->save();
+
+    ProcessSettingsReset::forgetAll();
+    $reloaded = app(DocumentAcquisitionSettings::class);
+    expect($reloaded->skip_extensions)->toBe([])
+        ->and($reloaded->skip_filename_patterns)->toBe([]);
+});
+
+test('ProcessDiagnosticsInspector alerts when Redis memory exceeds 80 percent of maxmemory', function (): void {
+    config()->set('queue.default', 'redis');
+    config()->set('queue.connections.redis.connection', 'default');
+    config()->set('cache.default', 'array');
+    config()->set('settings.cache.enabled', false);
+    config()->set('session.driver', 'array');
+
+    $belowThreshold = Mockery::mock();
+    $belowThreshold->shouldReceive('info')->with('memory')->once()->andReturn([
+        'used_memory' => 800 * 1024 * 1024,
+        'maxmemory' => 1000 * 1024 * 1024,
+    ]);
+
+    Redis::shouldReceive('connection')->with('default')->once()->andReturn($belowThreshold);
+    expect(app(ProcessDiagnosticsInspector::class)->redisMemory())->toBe([]);
+
+    $aboveThreshold = Mockery::mock();
+    $aboveThreshold->shouldReceive('info')->with('memory')->once()->andReturn([
+        'used_memory' => 850 * 1024 * 1024,
+        'maxmemory' => 1000 * 1024 * 1024,
+    ]);
+
+    Redis::shouldReceive('connection')->with('default')->once()->andReturn($aboveThreshold);
+    $findings = app(ProcessDiagnosticsInspector::class)->redisMemory();
+    expect($findings)->toHaveKey('redis_memory_default')
+        ->and($findings['redis_memory_default'])->toContain('85.0%');
 });

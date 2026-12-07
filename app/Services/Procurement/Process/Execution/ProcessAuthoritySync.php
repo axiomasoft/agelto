@@ -12,6 +12,10 @@ use App\Repositories\Procurement\Process\Authority\HandlerAuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\LaneRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
+use App\Settings\PipelineConcurrencySettings;
+use Illuminate\Support\Facades\Schema;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
  * Идемпотентная boot/catalog материализация authority rows до первой работы:
@@ -40,11 +44,67 @@ final readonly class ProcessAuthoritySync
         $this->transaction->run(fn () => $this->controls->ensureScopes($scopes));
 
         $lanes = array_values(array_filter($this->policy->lanes(), static fn (LanePolicy $lane): bool => in_array($lane->key, $required, true)));
+        $lanes = $this->applyConcurrencySettings($lanes);
         $this->transaction->run(fn () => $this->lanes->syncLanes(policies: $lanes, policyVersion: $this->policy->policyVersion));
     }
 
     public function registerHandler(StageCode $stage, string $handlerVersion): HandlerAuthoritySnapshot
     {
         return $this->transaction->run(fn (): HandlerAuthoritySnapshot => $this->handlers->register(stage: $stage, handlerVersion: $handlerVersion));
+    }
+
+    /**
+     * Applies persisted `PipelineConcurrencySettings` to managed lanes when running
+     * with the configured policy version; falls back to `config/process.php` if settings
+     * have not been migrated yet.
+     *
+     * @param  list<LanePolicy>  $lanes
+     * @return list<LanePolicy>
+     */
+    private function applyConcurrencySettings(array $lanes): array
+    {
+        $configuredVersion = config('process.policy_version', 1);
+        if (! is_int($configuredVersion) || $this->policy->policyVersion !== $configuredVersion) {
+            return $lanes;
+        }
+
+        $settings = $this->loadConcurrencySettings();
+        if ($settings === null) {
+            return $lanes;
+        }
+
+        $targets = ProcessLaneSettingsSynchronizer::laneTargets($settings);
+
+        return array_map(static function (LanePolicy $lane) use ($targets): LanePolicy {
+            if (! isset($targets[$lane->key])) {
+                return $lane;
+            }
+
+            $maxRunning = $targets[$lane->key];
+
+            return new LanePolicy(
+                key: $lane->key,
+                parentKey: $lane->parentKey,
+                maxOutstanding: $maxRunning * 2,
+                maxRunning: $maxRunning,
+                lowWatermark: $maxRunning,
+                refillMax: $maxRunning,
+            );
+        }, $lanes);
+    }
+
+    private function loadConcurrencySettings(): ?PipelineConcurrencySettings
+    {
+        try {
+            if (! Schema::hasTable('prc_settings')) {
+                return null;
+            }
+
+            app()->forgetInstance(PipelineConcurrencySettings::class);
+
+            return app(PipelineConcurrencySettings::class);
+        } catch (MissingSettings) {
+            return null;
+        }
     }
 }

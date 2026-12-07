@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
-use Spatie\LaravelSettings\Settings;
-
-final class DocumentAcquisitionSettings extends Settings
+final class DocumentAcquisitionSettings extends AgeltoSettings
 {
     public string $eis_download_transport_mode;
 
@@ -71,9 +69,9 @@ final class DocumentAcquisitionSettings extends Settings
             'prepare_ocr_languages' => ['required', 'string', 'min:2', 'max:64'],
             'prepare_artifact_max_bytes' => ['required', 'integer', 'min:1048576', 'max:33554432'],
             'prepare_quality_threshold' => ['required', 'numeric', 'min:0', 'max:1.0'],
-            'skip_extensions' => ['required', 'array'],
+            'skip_extensions' => ['present', 'array', 'list'],
             'skip_extensions.*' => ['required', 'string'],
-            'skip_filename_patterns' => ['required', 'array'],
+            'skip_filename_patterns' => ['present', 'array', 'list'],
             'skip_filename_patterns.*' => ['required', 'string'],
         ];
     }
