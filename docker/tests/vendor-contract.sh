@@ -29,7 +29,7 @@ bash "$root_dir/docker/scripts/vendor-sync.sh" --check --composer-check
 image='agelto/vendor-contract:validation'
 docker build --target application -t "$image" -f "$root_dir/docker/php/Dockerfile" "$root_dir"
 ! docker history --no-trunc "$image" | grep -E '(token@|password=|secret=)'
-docker run --rm --entrypoint sh "$image" -c '
+docker run --rm --entrypoint sh "$image" -ec '
     test ! -e /var/www/html/local/vendors/azguard
     test ! -e /var/www/html/local/vendors/proxyma
     ! find /var/www/html -name .git -print -quit | grep -q .

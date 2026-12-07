@@ -45,8 +45,8 @@ class PackageDiscoveryCacheTest(unittest.TestCase):
             installed.mkdir(parents=True)
             (root / "composer.json").write_text(json.dumps({
                 "extra": {"laravel": {"dont-discover": [
-                    "axiomasoft/proxyma", "axiomasoft/proxyma-filament"]}}}))
-            packages = [( "axiomasoft/proxyma", core), ("axiomasoft/proxyma-filament", ui),
+                    "axiomasoft/proxyma-core", "axiomasoft/proxyma-filament"]}}}))
+            packages = [("axiomasoft/proxyma-core", core), ("axiomasoft/proxyma-filament", ui),
                         ("fixture/stable", "FixtureStableProvider")]
             (installed / "installed.json").write_text(json.dumps({
                 "packages": [{"name": name, "extra": {"laravel": {"providers": [provider]}}}

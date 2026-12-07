@@ -19,6 +19,7 @@ use App\Support\Time\Monotonic;
 use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Database\SQLiteConnection;
 use Proxyma\Application\Execution\ProxyResolver;
+use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Execution\ProxyDestination;
@@ -37,10 +38,6 @@ use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 use Tests\Support\ProcessCore\ProxymaFixtures;
 
 test('tool_supervisor.py блокирует запись в /dev/shm, socket(AF_NETLINK), чтение /proc/<ppid>/environ и запрещённый --ro-dir', function (): void {
-    if (PHP_OS_FAMILY !== 'Linux') {
-        $this->markTestSkipped('Linux only.');
-    }
-
     $dir = storage_path('app/testing/phase3-sbx-'.bin2hex(random_bytes(6)));
     mkdir($dir, 0700, true);
     $probe = $dir.'/probe.py';
@@ -160,14 +157,18 @@ test('PdfPageSlicer, TextGridRenderer и ConvertXlsxToPdfCommand выполня�
     }
 });
 
-test('PhysicalHttpTransport относит CONNECT 502/503/504 к ProxyConnect, а ProxyResolver блокирует RFC 9637/9780/6890 адреса', function (): void {
-    $transport = app(PhysicalHttpTransport::class);
+test('PhysicalHttpTransport относит CONNECT 502/503/504 к ProxyConnect, CURLE_SSL_CONNECT_ERROR (verify=0) к Connect, а ProxyResolver блокирует RFC 9637/9780/6890 адреса', function (): void {
+    $transport = app(PhysicalTransport::class);
+    expect($transport)->toBeInstanceOf(PhysicalHttpTransport::class);
     $method = new ReflectionMethod($transport, 'classifyFailure');
 
     $wire = (new ReflectionClass(SealedWire::class))->newInstanceWithoutConstructor();
     $proxy = (new ReflectionClass(ProxyDestination::class))->newInstanceWithoutConstructor();
     $wireRef = new ReflectionProperty(SealedWire::class, 'proxy');
     $wireRef->setValue($wire, $proxy);
+
+    $directWire = (new ReflectionClass(SealedWire::class))->newInstanceWithoutConstructor();
+    $wireRef->setValue($directWire, null);
 
     $state = new CurlTransferState(new ResponseProfile, app(ConnectionScope::class), 65536);
 
@@ -177,6 +178,15 @@ test('PhysicalHttpTransport относит CONNECT 502/503/504 к ProxyConnect, 
     }
     expect($method->invoke($transport, $state, $wire, null, CURLE_RECV_ERROR, 200))
         ->toBe(TransportFailure::Connect);
+
+    expect($method->invoke($transport, $state, $directWire, null, CURLE_SSL_CONNECT_ERROR, 0, 0))
+        ->toBe(TransportFailure::Connect)
+        ->and($method->invoke($transport, $state, $wire, null, CURLE_SSL_CONNECT_ERROR, 200, 0))
+        ->toBe(TransportFailure::Connect)
+        ->and($method->invoke($transport, $state, $wire, null, CURLE_SSL_CONNECT_ERROR, 0, 0))
+        ->toBe(TransportFailure::ProxyConnect)
+        ->and($method->invoke($transport, $state, $directWire, null, CURLE_SSL_CONNECT_ERROR, 0, 20))
+        ->toBe(TransportFailure::Tls);
 
     $noTxScope = new ConnectionScope(new SQLiteConnection(new PDO('sqlite::memory:')), app(DatabaseTransactionsManager::class));
 

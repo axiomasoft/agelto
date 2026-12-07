@@ -89,7 +89,7 @@ final class ProxymaCallerFixtures implements ExtensionProvider
         if (getenv('PROCESS_CORE_TEST') !== '1' || DB::selectOne('SELECT current_database() AS db')->db !== $expectedDb) {
             throw new \LogicException('Caller fixtures require isolated agelto_test.');
         }
-        $package = is_dir(base_path('vendor/axiomasoft/proxyma-core')) ? base_path('vendor/axiomasoft/proxyma-core') : base_path('vendor/axiomasoft/proxyma');
+        $package = base_path('vendor/axiomasoft/proxyma-core');
         // RefreshDatabase удаляет tables/migration records, но PostgreSQL trigger functions остаются.
         // Guard выше и stopped serial rig ограничивают cleanup только disposable package schema.
         if (! DB::table('migrations')->where('migration', '2026_11_09_000001_create_pxm_authority_tables')->exists()) {
