@@ -21,6 +21,18 @@ final readonly class PromptContextGenerator
 {
     private const string HEADER = 'Словари синонимов. Слева — каноническое имя поля или значения контракта, справа — как та же величина может называться в документе. Сопоставляй по смыслу, а не по написанию; список синонимов не исчерпывающий.';
 
+    /**
+     * Дополнительные поля контракта, разделяющие общую колонку документа с основной записью
+     * (без увеличения канонического числа seed-записей в JSON/БД).
+     *
+     * @var array<string, array<string, list<string>>>
+     */
+    private const array COMPANION_CANONICAL_KEYS = [
+        'estimate_column_headers' => [
+            'index_value' => ['index_code'],
+        ],
+    ];
+
     public function __construct(
         private ParsingDictionaryRepository $dictionaries,
     ) {}
@@ -48,13 +60,16 @@ final readonly class PromptContextGenerator
      */
     public function previewDictionary(ParsingDictionary $dictionary): string
     {
-        $dictionary->load(['entries' => static function ($query): void {
-            $query->where('is_active', true)
-                ->orderBy('sort_order')
-                ->orderBy('canonical_key');
-        }]);
+        $id = $dictionary->getKey();
+        if (! is_int($id) && ! (is_string($id) && ctype_digit($id))) {
+            return $dictionary->relationLoaded('entries')
+                ? $this->renderDictionaries([$this->dictionaries->serializeDictionary($dictionary)])
+                : '';
+        }
 
-        return $this->renderDictionaries([$this->dictionaries->serializeDictionary($dictionary)]);
+        $payload = $this->dictionaries->findForPreview((int) $id);
+
+        return $payload === null ? '' : $this->renderDictionaries([$payload]);
     }
 
     /**
@@ -74,6 +89,12 @@ final readonly class PromptContextGenerator
 
         foreach ($dictionaries as $dictionary) {
             $lines = [];
+            $existingKeys = [];
+            foreach ($dictionary['entries'] as $entry) {
+                $existingKeys[$entry['canonical_key']] = true;
+            }
+
+            $companionsMap = self::COMPANION_CANONICAL_KEYS[$dictionary['code']] ?? [];
 
             foreach ($dictionary['entries'] as $entry) {
                 $synonyms = $entry['aliases'];
@@ -85,6 +106,12 @@ final readonly class PromptContextGenerator
                 $note = is_string($entry['description']) && trim($entry['description']) !== ''
                     ? ' — '.trim($entry['description'])
                     : '';
+
+                foreach ($companionsMap[$entry['canonical_key']] ?? [] as $companionKey) {
+                    if (! isset($existingKeys[$companionKey])) {
+                        $lines[] = "- {$companionKey}: {$quoted}{$note}";
+                    }
+                }
 
                 $lines[] = "- {$entry['canonical_key']}: {$quoted}{$note}";
             }

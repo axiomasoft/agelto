@@ -119,3 +119,18 @@ test('rulesHash — стабильный sha1 системной части, ч�
         ->and($generator->rulesHash('система: правило A'))->toBe($hash)
         ->and($generator->rulesHash('система: правило B'))->not->toBe($hash);
 });
+
+test('previewDictionary работает через репозиторий даже для неактивного словаря и сохраняет index_code/index_value', function (): void {
+    app(ParsingDictionarySeeder::class)->run();
+
+    $headers = ParsingDictionary::query()->where('code', 'estimate_column_headers')->firstOrFail();
+    $headers->update(['is_active' => false]);
+
+    $generator = app(PromptContextGenerator::class);
+    $preview = $generator->previewDictionary($headers);
+
+    expect($generator->generateForCode('estimate_column_headers'))->toBe('')
+        ->and($preview)->toContain('estimate_column_headers:')
+        ->and($preview)->toContain('- index_code: «Индексы», «Индекс», «Ин»')
+        ->and($preview)->toContain('- index_value: «Индексы», «Индекс», «Ин»');
+});

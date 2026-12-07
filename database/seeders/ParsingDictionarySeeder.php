@@ -6,6 +6,7 @@ namespace Database\Seeders;
 
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
+use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Services\Procurement\Parsing\Validation\SafeRegex;
 use Illuminate\Database\Seeder;
 use RuntimeException;
@@ -92,5 +93,9 @@ final class ParsingDictionarySeeder extends Seeder
                 );
             }
         }
+
+        // DatabaseSeeder использует WithoutModelEvents, поэтому observer не срабатывает при сидировании —
+        // сбрасываем версионный кэш явным образом после всех записей.
+        app(ParsingDictionaryRepository::class)->invalidateAll();
     }
 }

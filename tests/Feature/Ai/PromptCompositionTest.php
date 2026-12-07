@@ -72,6 +72,8 @@ test('синонимы словарей доезжают до боевой си�
     }
 
     expect($systemPart)->toContain('- position_no: «№ п/п»')
+        ->and($systemPart)->toContain('- index_code: «Индексы», «Индекс», «Ин»')
+        ->and($systemPart)->toContain('- index_value: «Индексы», «Индекс», «Ин»')
         ->and($systemPart)->toContain('- labor: «ЗП»');
 });
 

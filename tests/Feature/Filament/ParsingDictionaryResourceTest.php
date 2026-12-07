@@ -13,11 +13,14 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
+use App\Models\Procurement\Ai\EvalRun;
 use App\Models\User;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Services\Llm\Schema\PromptContextGenerator;
 use Database\Seeders\ParsingDictionarySeeder;
 use Filament\Infolists\Components\TextEntry;
+use Illuminate\Console\Command;
+use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
@@ -85,7 +88,10 @@ test('ParsingDictionaryResource: список, создание, просмот�
             'split' => 'all',
             'dry_run' => true,
         ])
-        ->assertHasNoActionErrors();
+        ->assertHasNoActionErrors()
+        ->assertNotified('Пробный прогон / симуляция без метрик — шлюз не оценён')
+        ->assertNotNotified('Golden Eval Gate завершён успешно')
+        ->assertNotNotified('Golden Eval Gate пройден');
 
     Livewire::test(CreateParsingDictionary::class)
         ->fillForm([
@@ -184,4 +190,47 @@ test('EntriesRelationManager проверяет SafeRegex для match_mode=rege
 
     expect($generator->generateForCode('estimate_column_headers'))
         ->toContain('АлиасЧерезFilament_P42');
+});
+
+test('Golden Eval Gate сообщает о симуляции при dry-run/пустых метриках и подтверждает проход только при реальных метриках', function (): void {
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    actingAs($operator);
+
+    // Пустой датасет при dry_run=false всё равно уходит в dry-run (metrics=null) -> симуляция, не pass!
+    Livewire::test(ListParsingDictionaries::class)
+        ->callAction('runGoldenEvalGate', data: [
+            'split' => 'tune',
+            'dry_run' => false,
+        ])
+        ->assertHasNoActionErrors()
+        ->assertNotified('Пробный прогон / симуляция без метрик — шлюз не оценён')
+        ->assertNotNotified('Golden Eval Gate пройден');
+
+    // Только реальный прогон с непустыми метриками и ci_status=pass даёт вердикт пройденного шлюза.
+    app(ConsoleKernel::class)->registerCommand(new class extends Command
+    {
+        protected $signature = 'estimate:eval:run {--split=all} {--dry-run}';
+
+        public function handle(): int
+        {
+            EvalRun::factory()->create([
+                'provider' => 'gemini',
+                'model' => 'gemini-2.5-pro',
+                'metrics' => ['overall' => ['f1' => 0.94, 'row_coverage' => 0.99]],
+                'ci_status' => 'pass',
+            ]);
+            $this->info('Live eval completed.');
+
+            return 0;
+        }
+    });
+
+    Livewire::test(ListParsingDictionaries::class)
+        ->callAction('runGoldenEvalGate', data: [
+            'split' => 'tune',
+            'dry_run' => false,
+        ])
+        ->assertHasNoActionErrors()
+        ->assertNotified('Golden Eval Gate пройден');
 });

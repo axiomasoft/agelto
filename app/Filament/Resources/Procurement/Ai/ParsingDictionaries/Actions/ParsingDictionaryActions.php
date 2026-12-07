@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Actions;
 
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Llm\ParsingDictionary;
+use App\Models\Procurement\Ai\EvalRun;
 use App\Services\Llm\Schema\PromptContextGenerator;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -84,6 +85,8 @@ final class ParsingDictionaryActions
 
                 $split = is_string($data['split'] ?? null) ? $data['split'] : 'tune';
                 $dryRun = (bool) ($data['dry_run'] ?? true);
+                $maxId = EvalRun::query()->max('id');
+                $latestRunIdBefore = is_numeric($maxId) ? (int) $maxId : 0;
 
                 try {
                     $exitCode = Artisan::call('estimate:eval:run', [
@@ -101,17 +104,55 @@ final class ParsingDictionaryActions
                     return;
                 }
 
-                $notification = Notification::make()
-                    ->title($exitCode === 0 ? 'Golden Eval Gate завершён успешно' : "Golden Eval Gate завершился с кодом {$exitCode}")
-                    ->body($output !== '' ? mb_substr($output, 0, 500) : null);
+                $body = $output !== '' ? mb_substr($output, 0, 500) : null;
 
-                if ($exitCode === 0) {
-                    $notification->success();
-                } else {
-                    $notification->warning();
+                if ($exitCode !== 0) {
+                    Notification::make()
+                        ->title("Golden Eval Gate завершился с кодом {$exitCode}")
+                        ->body($body)
+                        ->warning()
+                        ->send();
+
+                    return;
                 }
 
-                $notification->send();
+                $latestRun = EvalRun::query()
+                    ->where('id', '>', $latestRunIdBefore)
+                    ->orderByDesc('id')
+                    ->first();
+
+                $isSimulation = $latestRun === null
+                    || $dryRun
+                    || $latestRun->provider === 'dry-run'
+                    || $latestRun->metrics === null
+                    || $latestRun->metrics->isEmpty()
+                    || str_contains(mb_strtolower($output), 'dry-run');
+
+                if ($isSimulation) {
+                    Notification::make()
+                        ->title('Пробный прогон / симуляция без метрик — шлюз не оценён')
+                        ->body($body)
+                        ->info()
+                        ->send();
+
+                    return;
+                }
+
+                if ($latestRun->ci_status === 'pass') {
+                    Notification::make()
+                        ->title('Golden Eval Gate пройден')
+                        ->body($body)
+                        ->success()
+                        ->send();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->title("Golden Eval Gate не пройден ({$latestRun->ci_status})")
+                    ->body($body)
+                    ->warning()
+                    ->send();
             });
     }
 }
