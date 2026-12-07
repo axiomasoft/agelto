@@ -14,7 +14,8 @@ use App\Services\Llm\Execution\ReceiptPolicy;
 
 final class AgentHubReceiptPolicy implements ReceiptPolicy
 {
-    public function assess(OperationPurpose $purpose, int $httpStatus, string $body): ReceiptAssessment
+    /** @param array<string, string|list<string>> $headers */
+    public function assess(OperationPurpose $purpose, int $httpStatus, string $body, array $headers = []): ReceiptAssessment
     {
         $unknown = new ReceiptAssessment(ReceiptOutcome::Unknown, null, 'agenthub/1:charge_unproven');
         if ($purpose !== OperationPurpose::Generate) {

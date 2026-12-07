@@ -17,9 +17,11 @@ use App\Enums\Llm\ProviderErrorKind;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\LlmModel;
 use App\Services\Llm\Execution\AssetRecoveryPolicy;
+use App\Services\Llm\Execution\HeaderAwareReceiptPolicy;
 
-final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
+final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, HeaderAwareReceiptPolicy
 {
     public const string PREPAY_402_CODE = 'gemini_prepay_402';
 
@@ -145,7 +147,14 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
         return $resource;
     }
 
-    public function assess(OperationPurpose $purpose, int $httpStatus, string $body): ReceiptAssessment
+    /** @param array<string, string|list<string>> $headers */
+    public function assessWithHeaders(OperationPurpose $purpose, int $httpStatus, string $body, array $headers = []): ReceiptAssessment
+    {
+        return $this->assess($purpose, $httpStatus, $body, $headers);
+    }
+
+    /** @param array<string, string|list<string>> $headers */
+    public function assess(OperationPurpose $purpose, int $httpStatus, string $body, array $headers = []): ReceiptAssessment
     {
         // HTTP 402 Payment Required: Gemini Prepay exhaustion stops all API keys in billing_group_id immediately.
         if ($httpStatus === 402) {
@@ -169,7 +178,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
         }
 
         if ($httpStatus === 429) {
-            $classification = $this->classifyHttpError(429, $body);
+            $classification = $this->classifyHttpError(429, $body, $headers);
             if ($classification->kind === ProviderErrorKind::DailyQuotaExhausted) {
                 try {
                     LogChannel::Process->warning('llm.provider_client_rejected', [
@@ -189,11 +198,13 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
                 );
             }
 
-            return self::nonbillable(ReceiptOutcome::NonbillableRetry, 429);
+            return self::nonbillable(ReceiptOutcome::NonbillableRetry, 429, $classification->retryAfterSeconds);
         }
 
         if ($httpStatus === 503 || ($httpStatus === 404 && $purpose === OperationPurpose::Lookup)) {
-            return self::nonbillable(ReceiptOutcome::NonbillableRetry, $httpStatus);
+            $retryAfter = $httpStatus === 503 ? $this->classifyHttpError(503, $body, $headers)->retryAfterSeconds : null;
+
+            return self::nonbillable(ReceiptOutcome::NonbillableRetry, $httpStatus, $retryAfter);
         }
 
         $unknown = new ReceiptAssessment(
@@ -235,6 +246,9 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
                 return $unknown;
             }
             $model = self::provenance($value['modelVersion'] ?? null);
+            if ($model !== null && self::isBannedReportedModel($model)) {
+                return $unknown;
+            }
             $candidate = is_array($candidates) ? ($candidates[0] ?? null) : null;
             $finish = self::provenance(is_array($candidate) ? ($candidate['finishReason'] ?? null) : null) ?? $blockReason;
             $rawUsage = $value['usageMetadata'] ?? null;
@@ -328,6 +342,9 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
             return $unknown;
         }
         $model = self::provenance($value['model'] ?? null);
+        if ($model !== null && self::isBannedReportedModel($model)) {
+            return $unknown;
+        }
         $incompleteDetails = is_array($value['incomplete_details'] ?? null) ? $value['incomplete_details'] : [];
         $finish = match ($status) {
             'completed' => 'STOP',
@@ -392,10 +409,18 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
         );
     }
 
-    private static function nonbillable(ReceiptOutcome $outcome, int $status): ReceiptAssessment
+    private static function nonbillable(ReceiptOutcome $outcome, int $status, ?int $retryAfterSeconds = null): ReceiptAssessment
     {
         return new ReceiptAssessment(outcome: $outcome, cost: '0', policyEvidence: "gemini-assets/2:http_{$status}_{$outcome->value}",
-            usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false));
+            usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
+            retryAfterSeconds: $retryAfterSeconds);
+    }
+
+    private static function isBannedReportedModel(string $model): bool
+    {
+        $normalized = str_starts_with($model, 'models/') ? substr($model, 7) : $model;
+
+        return LlmModel::isBannedModelKey($normalized);
     }
 
     /** @param array<array-key, mixed> $value */
@@ -516,7 +541,15 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
                 throw new OperationDenied('file_metadata_invalid');
             }
 
-            return new ProviderFileAsset($key, $metadata['uri'], $metadata['state'], $metadata['expirationTime']);
+            $rawSize = $metadata['sizeBytes'] ?? null;
+            $fileSizeBytes = null;
+            if (is_int($rawSize) && $rawSize > 0) {
+                $fileSizeBytes = $rawSize;
+            } elseif (is_string($rawSize) && preg_match('/^[1-9]\d{0,15}$/D', $rawSize) === 1) {
+                $fileSizeBytes = (int) $rawSize;
+            }
+
+            return new ProviderFileAsset($key, $metadata['uri'], $metadata['state'], $metadata['expirationTime'], $fileSizeBytes);
         }
         if (($metadata['model'] ?? null) !== 'models/'.$key->context->model
             || ! is_string($metadata['name'] ?? null) || preg_match('~^cachedContents/[a-zA-Z0-9_-]+$~D', $metadata['name']) !== 1

@@ -12,4 +12,5 @@ enum OperationPurpose: string
     case CacheStorage = 'cache_storage';
     case FileUpload = 'file_upload';
     case Lookup = 'lookup';
+    case Delete = 'delete';
 }

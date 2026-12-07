@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Llm\Execution;
 
 use App\Dto\Llm\Requests\ProviderCall;
+use App\Dto\Llm\Requests\ReceiptAssessment;
 use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Enums\Llm\ReceiptOutcome;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Llm\ReceiptUnavailable;
 use App\Services\Llm\Schema\CanonicalJson;
@@ -24,16 +26,28 @@ final readonly class ReceiptStore
 
     public function __construct(private ReceiptPolicies $policies) {}
 
-    public function put(ProviderCall $call, int $status, string $body): VerifiedReceipt
+    /** @param array<string, string|list<string>> $headers */
+    public function put(ProviderCall $call, int $status, string $body, array $headers = []): VerifiedReceipt
     {
         TransactionGuard::forbidActive('Receipt object I/O', null, 'Receipt object I/O is forbidden inside DB transactions.');
         if (! $call->claimed || $status < 100 || $status > 599 || strlen($body) > self::MAX_BYTES - 4096) {
             throw new OperationDenied('invalid_receipt_capture');
         }
-        $bytes = CanonicalJson::encode(['version' => 1, 'physical_call_id' => $call->authorization->physicalCallId,
-            'logical_request_id' => $call->authorization->logicalRequestId, 'request_epoch' => $call->authorization->requestEpoch,
-            'send_authorization_token' => $call->authorization->sendAuthorizationToken, 'purpose' => $call->purpose->value,
-            'status' => $status, 'body' => $body]);
+        $normalizedHeaders = self::normalizePersistedHeaders($headers);
+        $envelope = [
+            'version' => 1,
+            'physical_call_id' => $call->authorization->physicalCallId,
+            'logical_request_id' => $call->authorization->logicalRequestId,
+            'request_epoch' => $call->authorization->requestEpoch,
+            'send_authorization_token' => $call->authorization->sendAuthorizationToken,
+            'purpose' => $call->purpose->value,
+            'status' => $status,
+            'body' => $body,
+        ];
+        if ($normalizedHeaders !== []) {
+            $envelope['headers'] = $normalizedHeaders;
+        }
+        $bytes = CanonicalJson::encode($envelope);
         $expectedHash = hash('sha256', $bytes);
         $disk = Storage::disk($call->receiptDisk);
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
@@ -110,18 +124,96 @@ final readonly class ReceiptStore
                 || ($value['request_epoch'] ?? null) !== $call->authorization->requestEpoch
                 || ($value['send_authorization_token'] ?? null) !== $call->authorization->sendAuthorizationToken
                 || ($value['purpose'] ?? null) !== $call->purpose->value || ! is_int($value['status'] ?? null) || ! is_string($value['body'] ?? null)
-                || count($value) !== 8 || $value['status'] < 100 || $value['status'] > 599
+                || $value['status'] < 100 || $value['status'] > 599
                 || strlen($value['body']) > self::MAX_BYTES - 4096 || ! $call->claimed
                 || CanonicalJson::encode($value) !== $bytes) {
                 throw new ReceiptUnavailable('Receipt identity/codec mismatch.');
             }
+            $expectedFieldCount = array_key_exists('headers', $value) ? 9 : 8;
+            if (count($value) !== $expectedFieldCount) {
+                throw new ReceiptUnavailable('Receipt identity/codec mismatch.');
+            }
+            $headers = self::extractPersistedHeaders($value['headers'] ?? null);
+            if ($expectedFieldCount === 9 && $headers === null) {
+                throw new ReceiptUnavailable('Receipt identity/codec mismatch.');
+            }
+            $persistedHeaders = $headers ?? [];
             $bytes = '';
 
-            return new VerifiedReceipt($call, $hash, $value['status'], $value['body'], $call->recordedAssessment
-                ?? $this->policies->assess($call->context->provider, $call->purpose, $value['status'], $value['body']));
+            $assessment = $call->recordedAssessment;
+            if ($assessment === null) {
+                $assessment = $this->policies->assess($call->context->provider, $call->purpose, $value['status'], $value['body'], $persistedHeaders);
+            } elseif ($persistedHeaders !== [] && $assessment->retryAfterSeconds === null && $assessment->outcome === ReceiptOutcome::NonbillableRetry) {
+                $reassessed = $this->policies->assess($call->context->provider, $call->purpose, $value['status'], $value['body'], $persistedHeaders);
+                if ($reassessed->retryAfterSeconds !== null) {
+                    $assessment = new ReceiptAssessment(
+                        outcome: $assessment->outcome,
+                        cost: $assessment->cost,
+                        policyEvidence: $assessment->policyEvidence,
+                        usage: $assessment->usage,
+                        resolvedModelVersion: $assessment->resolvedModelVersion,
+                        finishReason: $assessment->finishReason,
+                        retryAfterSeconds: $reassessed->retryAfterSeconds,
+                    );
+                }
+            }
+
+            return new VerifiedReceipt($call, $hash, $value['status'], $value['body'], $assessment);
         } catch (\JsonException $failure) {
             throw new ReceiptUnavailable('Partial receipt is not evidence.', previous: $failure);
         }
+    }
+
+    /**
+     * @param  array<string, string|list<string>>  $headers
+     * @return array<string, list<string>>
+     */
+    private static function normalizePersistedHeaders(array $headers): array
+    {
+        $normalized = [];
+        foreach ($headers as $name => $rawValue) {
+            $lower = strtolower(trim($name));
+            if ($lower !== 'retry-after') {
+                continue;
+            }
+            $values = is_array($rawValue) ? $rawValue : [$rawValue];
+            $clean = [];
+            foreach ($values as $item) {
+                if ($item !== '' && strlen($item) <= 256 && preg_match('/[\r\n\x00]/', $item) !== 1) {
+                    $clean[] = $item;
+                }
+            }
+            if ($clean !== []) {
+                $normalized[$lower] = $clean;
+            }
+        }
+
+        return $normalized;
+    }
+
+    /** @return array<string, list<string>>|null */
+    private static function extractPersistedHeaders(mixed $raw): ?array
+    {
+        if ($raw === null) {
+            return [];
+        }
+        if (! is_array($raw) || $raw === []) {
+            return null;
+        }
+        $extracted = [];
+        foreach ($raw as $name => $values) {
+            if (! is_string($name) || ! is_array($values) || ! array_is_list($values) || $values === []) {
+                return null;
+            }
+            foreach ($values as $v) {
+                if (! is_string($v) || $v === '' || strlen($v) > 256) {
+                    return null;
+                }
+            }
+            $extracted[$name] = $values;
+        }
+
+        return $extracted;
     }
 
     public function verifyStorageContract(string $diskName = 'local'): void

@@ -6,8 +6,13 @@ namespace App\Dto\Llm\Cache;
 
 final readonly class ProviderFileAsset
 {
-    public function __construct(public FileAssetKey $key, public string $uri, public string $state, public string $expiresAt)
-    {
+    public function __construct(
+        public FileAssetKey $key,
+        public string $uri,
+        public string $state,
+        public string $expiresAt,
+        public ?int $fileSizeBytes = null,
+    ) {
         $url = parse_url($uri);
         $validHttps = is_array($url)
             && ($url['scheme'] ?? null) === 'https'
@@ -17,7 +22,8 @@ final readonly class ProviderFileAsset
 
         if ((! $validHttps && ! $validOpenAi)
             || ! in_array($state, ['PROCESSING', 'ACTIVE', 'FAILED'], true)
-            || strtotime($expiresAt) === false) {
+            || strtotime($expiresAt) === false
+            || ($fileSizeBytes !== null && $fileSizeBytes < 1)) {
             throw new \InvalidArgumentException('Invalid provider file metadata.');
         }
     }

@@ -41,7 +41,7 @@ test('OpenAiReceiptPolicy классифицирует 429 JSON error.code (bala
         ], JSON_THROW_ON_ERROR);
     }
 
-    $assessment = $policy->assess(OperationPurpose::Generate, 429, $body);
+    $assessment = $policy->assess(OperationPurpose::Generate, 429, $body, ['Retry-After' => '45']);
     $classification = $policy->classifyHttpError(429, $body, ['Retry-After' => '45']);
 
     expect($assessment->outcome)->toBe($expectedOutcome)
@@ -51,9 +51,11 @@ test('OpenAiReceiptPolicy классифицирует 429 JSON error.code (bala
         ->and($classification->shouldFailFast)->toBe($expectedFailFast);
 
     if ($expectedKind === ProviderErrorKind::TransientRateLimit) {
-        expect($classification->retryAfterSeconds)->toBe(45);
+        expect($classification->retryAfterSeconds)->toBe(45)
+            ->and($assessment->retryAfterSeconds)->toBe(45);
     } else {
-        expect($classification->retryAfterSeconds)->toBeNull();
+        expect($classification->retryAfterSeconds)->toBeNull()
+            ->and($assessment->retryAfterSeconds)->toBeNull();
     }
 })->with([
     'credit_balance_exhausted' => ['credit_balance_exhausted', ReceiptOutcome::BilledError, ProviderErrorKind::BalanceExhausted, true],
@@ -277,4 +279,22 @@ test('GeminiAssetReceiptPolicy логирует warning llm.gemini_usage_mismatc
     $assessment = $policy->assess(OperationPurpose::Generate, 200, $mismatchBody);
     expect($assessment->outcome)->toBe(ReceiptOutcome::Success)
         ->and($assessment->usage?->thinking)->toBe(0);
+});
+
+test('GeminiAssetReceiptPolicy отклоняет запрещённый gemini-4-argon в ответе и сохраняет Retry-After на 429', function (): void {
+    $policy = new GeminiAssetReceiptPolicy;
+
+    $argonBody = json_encode([
+        'modelVersion' => 'gemini-4-argon',
+        'candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '{}']]]]],
+        'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 20],
+    ], JSON_THROW_ON_ERROR);
+    expect($policy->assess(OperationPurpose::Generate, 200, $argonBody)->outcome)->toBe(ReceiptOutcome::Unknown);
+
+    $rateLimit429 = json_encode([
+        'error' => ['code' => 429, 'status' => 'RESOURCE_EXHAUSTED'],
+    ], JSON_THROW_ON_ERROR);
+    $rateAssessment = $policy->assess(OperationPurpose::Generate, 429, $rateLimit429, ['Retry-After' => '30']);
+    expect($rateAssessment->outcome)->toBe(ReceiptOutcome::NonbillableRetry)
+        ->and($rateAssessment->retryAfterSeconds)->toBe(30);
 });

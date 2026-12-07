@@ -60,7 +60,7 @@ final readonly class OpenAiCostsClient
             throw new \InvalidArgumentException('Sliding window days must be between 1 and 180.');
         }
         $end = ($asOf ?? CarbonImmutable::now('UTC'))->utc();
-        $start = $end->subDays($windowDays)->startOfDay();
+        $start = $end->subDays($windowDays);
 
         return $this->fetchDailyCosts(
             adminKey: $adminKey,

@@ -20,6 +20,7 @@ use App\Enums\Llm\AuthHeaderScheme;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
+use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderGenerationInput;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Providers\OpenAiResponsesClient;
@@ -39,7 +40,12 @@ function makeResponsesPlan(
     array $thinking = [],
     array $files = [],
     array $inlineFiles = [],
+    ?string $plannedCacheTtlOverride = null,
 ): ProviderOperationPlan {
+    $expectedPrefixReuses = is_int($options['expected_prefix_reuses'] ?? null) ? $options['expected_prefix_reuses'] : 1;
+    $requestedCacheTtl = is_string($options['prompt_cache_ttl'] ?? null) ? $options['prompt_cache_ttl'] : null;
+    $plannedCacheTtl = $plannedCacheTtlOverride ?? OpenAiResponsesClient::resolvePlannedCacheTtl($expectedPrefixReuses, $requestedCacheTtl);
+
     $context = new PinnedLlmContext(
         provider: 'openai',
         account: 'openai-primary',
@@ -73,6 +79,7 @@ function makeResponsesPlan(
         longContextThresholdTokens: 272_000,
         longContextInputMultiplier: '2.0',
         longContextOutputMultiplier: '1.5',
+        plannedCacheTtl: $plannedCacheTtl,
     );
     $schema = (new ProviderSchemaCompiler)->compile(new CanonicalSchema((new JsonSchemaGenerator)->generate(ScreeningResult::class, canonical: true)));
     $identity = new RequestIdentity(
@@ -386,4 +393,145 @@ test('OpenAiStrictSchemaCompiler валидирует жёсткие лимит�
     $longEnums = array_map(static fn (int $n): string => str_repeat('a', 60).$n, range(1, 260));
     expect(fn () => $compiler->strictify(['type' => 'object', 'properties' => ['code' => ['type' => 'string', 'enum' => $longEnums]], 'required' => ['code']]))
         ->toThrow(InvalidArgumentException::class, 'enum string length');
+});
+
+test('OpenAiResponsesClient отклоняет несогласованный plannedCacheTtl между PricingSnapshot и wire-опциями, а при N=1 игнорирует breakpoint', function (): void {
+    $client = new OpenAiResponsesClient;
+
+    // N=1 resolves plannedCacheTtl='none' even if prompt_cache_ttl='30m' is passed -> explicit without breakpoint
+    $n1Plan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 1, 'prompt_cache_ttl' => '30m'],
+        thinking: ['effort' => 'low'],
+    );
+    expect($n1Plan->pricing->plannedCacheTtl)->toBe('none');
+    $n1Decoded = json_decode($client->compileGeneration($n1Plan, 'https://api.openai.com')->body, true, flags: JSON_THROW_ON_ERROR);
+    expect($n1Decoded['prompt_cache_options'])->toBe(['mode' => 'explicit'])
+        ->and(array_key_exists('prompt_cache_breakpoint', $n1Decoded['input'][0]['content'][0]))->toBeFalse();
+
+    // Mismatched TTL: PricingSnapshot reserved 'none' while wire wants N=4 ('30m') -> rejected
+    $underReservedPlan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 4, 'prompt_cache_ttl' => '30m'],
+        thinking: ['effort' => 'low'],
+        plannedCacheTtlOverride: 'none',
+    );
+    expect(fn () => $client->compileGeneration($underReservedPlan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, 'plannedCacheTtl');
+
+    // Mismatched TTL: PricingSnapshot reserved '30m' while wire wants '12h' -> rejected
+    $cheaperReservedPlan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 4, 'prompt_cache_ttl' => '12h'],
+        thinking: ['effort' => 'low'],
+        plannedCacheTtlOverride: '30m',
+    );
+    expect(fn () => $client->compileGeneration($cheaperReservedPlan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, 'plannedCacheTtl');
+
+    // Mismatched TTL: PricingSnapshot reserved '30m' while wire is N=1 ('none') -> rejected
+    $overReservedN1Plan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 1],
+        thinking: ['effort' => 'low'],
+        plannedCacheTtlOverride: '30m',
+    );
+    expect(fn () => $client->compileGeneration($overReservedN1Plan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, 'plannedCacheTtl');
+});
+
+test('OpenAiResponsesClient отклоняет background=true и проверяет суммарный лимит 50 MiB across uploaded и inline PDF', function (): void {
+    $client = new OpenAiResponsesClient;
+
+    // background=true MUST be rejected until async Responses polling exists
+    $bgPlan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'background' => true],
+        thinking: ['effort' => 'low'],
+    );
+    expect(fn () => $client->compileGeneration($bgPlan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, 'background');
+
+    // Two 30 MiB uploaded PDFs -> 60 MiB > 50 MiB aggregate limit -> rejected
+    $baseContext = new PinnedLlmContext('openai', 'openai-primary', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $pdf30a = new ProviderFileAsset(
+        key: new FileAssetKey($baseContext, str_repeat('1', 64), 'application/pdf'),
+        uri: 'openai://files/file-30m-a',
+        state: 'ACTIVE',
+        expiresAt: gmdate('c', time() + 86400),
+        fileSizeBytes: 30 * 1024 * 1024,
+    );
+    $pdf30b = new ProviderFileAsset(
+        key: new FileAssetKey($baseContext, str_repeat('2', 64), 'application/pdf'),
+        uri: 'openai://files/file-30m-b',
+        state: 'ACTIVE',
+        expiresAt: gmdate('c', time() + 86400),
+        fileSizeBytes: 30 * 1024 * 1024,
+    );
+    $twoUploadedPlan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096],
+        thinking: ['effort' => 'low'],
+        files: [$pdf30a, $pdf30b],
+    );
+    expect(fn () => $client->compileGeneration($twoUploadedPlan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, '50 MiB');
+
+    // 30 MiB uploaded + 25 MiB inline -> 55 MiB > 50 MiB -> rejected
+    $inline25 = InlineFileAttachment::fromBytes('big.pdf', "%PDF-1.7\n".str_repeat('X', 25 * 1024 * 1024));
+    $mixedPlan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096],
+        thinking: ['effort' => 'low'],
+        files: [$pdf30a],
+        inlineFiles: [$inline25],
+    );
+    expect(fn () => $client->compileGeneration($mixedPlan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, '50 MiB');
+});
+
+test('OpenAiResponsesClient компилирует POST /v1/responses/input_tokens с идентичным input/text и декодирует legacy Chat Completions при recovery', function (): void {
+    $client = new OpenAiResponsesClient;
+    $plan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096, 'expected_prefix_reuses' => 3, 'prompt_cache_ttl' => '30m'],
+        thinking: ['effort' => 'low'],
+    );
+
+    $genWire = $client->compileGeneration($plan, 'https://api.openai.com');
+    $countWire = $client->compileInputTokenCount($plan, 'https://api.openai.com');
+
+    $genBody = json_decode($genWire->body, true, flags: JSON_THROW_ON_ERROR);
+    $countBody = json_decode($countWire->body, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($countWire->method)->toBe('POST')
+        ->and($countWire->endpoint)->toBe('https://api.openai.com/v1/responses/input_tokens')
+        ->and($countWire->authScheme)->toBe(AuthHeaderScheme::Bearer)
+        ->and($countBody['model'])->toBe($genBody['model'])
+        ->and($countBody['input'])->toBe($genBody['input'])
+        ->and($countBody['text'])->toBe($genBody['text'])
+        ->and($countBody['reasoning'])->toBe($genBody['reasoning'])
+        ->and(array_key_exists('max_output_tokens', $countBody))->toBeFalse()
+        ->and(array_key_exists('store', $countBody))->toBeFalse();
+
+    // Backwards-compatible legacy Chat Completions receipt decoding through ProviderCodecs('openai')
+    $legacyBody = json_encode([
+        'id' => 'chatcmpl-legacy-1',
+        'object' => 'chat.completion',
+        'model' => 'gpt-4.1-mini-2025-04-14',
+        'choices' => [[
+            'index' => 0,
+            'finish_reason' => 'stop',
+            'message' => [
+                'role' => 'assistant',
+                'content' => '{"legacy":true}',
+            ],
+        ]],
+    ], JSON_THROW_ON_ERROR);
+    $legacyReceipt = makeResponsesReceipt($legacyBody, 'gpt-4.1-mini');
+    $decoded = ProviderCodecs::default()->for('openai')->decodeGeneration($legacyReceipt);
+
+    expect($decoded->finishReason)->toBe('STOP')
+        ->and($decoded->modelJson)->toBe('{"legacy":true}')
+        ->and($decoded->unexpectedContent)->toBeFalse();
 });

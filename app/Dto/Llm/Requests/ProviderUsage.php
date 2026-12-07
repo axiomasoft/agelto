@@ -42,16 +42,33 @@ final readonly class ProviderUsage
 
     public function json(): string
     {
-        return CanonicalJson::encode([
+        $payload = [
             'uncached_input' => $this->uncachedInput,
             'cached_input' => $this->cachedInput,
-            'cache_write_30m' => $this->cacheWrite30m,
-            'cache_write_12h' => $this->cacheWrite12h,
             'output' => $this->output,
             'thinking' => $this->thinking,
             'cache_storage_token_hours' => $this->cacheStorageTokenHours,
             'unknown' => $this->unknown,
-        ]);
+        ];
+        if ($this->cacheWrite30m > 0 || $this->cacheWrite12h > 0) {
+            $payload['cache_write_30m'] = $this->cacheWrite30m;
+            $payload['cache_write_12h'] = $this->cacheWrite12h;
+        }
+
+        return CanonicalJson::encode($payload);
+    }
+
+    public static function schemaVersionForJson(?string $json): ?int
+    {
+        if ($json === null) {
+            return null;
+        }
+        $decoded = json_decode($json, associative: true, depth: 8, flags: JSON_THROW_ON_ERROR);
+        if (! is_array($decoded)) {
+            throw new \InvalidArgumentException('Invalid provider usage codec.');
+        }
+
+        return (array_key_exists('cache_write_30m', $decoded) || array_key_exists('cache_write_12h', $decoded)) ? 2 : 1;
     }
 
     public static function restore(string $json): self

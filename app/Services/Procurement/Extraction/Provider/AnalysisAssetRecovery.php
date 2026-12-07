@@ -43,7 +43,7 @@ final readonly class AnalysisAssetRecovery
         $purpose = match ($call->purpose) {
             OperationPurpose::FileUpload => ProviderOperationPurpose::File,
             OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh, OperationPurpose::CacheStorage => ProviderOperationPurpose::Cache,
-            OperationPurpose::Lookup => ProviderOperationPurpose::Lookup,
+            OperationPurpose::Lookup, OperationPurpose::Delete => ProviderOperationPurpose::Lookup,
             OperationPurpose::Generate => ProviderOperationPurpose::Generation,
         };
         $receipt = $this->receipts->inspect($call);

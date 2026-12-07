@@ -16,6 +16,7 @@ use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\LlmModel;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderWireRequest;
@@ -288,18 +289,27 @@ final readonly class RequestRepository
         }
         $assessment = $receipt->assessment;
         $unknown = $assessment->outcome === ReceiptOutcome::Unknown;
+        if (! $unknown && $assessment->resolvedModelVersion !== null) {
+            self::assertReportedModelMatchesPinned(
+                provider: $call->context->provider,
+                pinnedModel: $call->context->model,
+                reportedModel: $assessment->resolvedModelVersion,
+            );
+        }
         $usage = $assessment->usage;
         $amount = $unknown ? null : ($assessment->cost ?? ($usage === null || $usage->unknown
             ? $call->upperBound : $this->actualCost(call: $call, usage: $usage)));
         if ($amount !== null) {
             $this->finance->settleLocked($call, $amount, $receipt->hash);
         }
+        $usageJson = $assessment->usage?->json();
+        $usageSchemaVersion = ProviderUsage::schemaVersionForJson($usageJson);
         DB::update("UPDATE llm_provider_calls SET receipt_state='verified',receipt_key=receipt_upload_key,receipt_hash=decode(?,'hex'),receipt_schema_version=1,
             http_status=?,response_at=clock_timestamp(),outcome=?,charge_evidence=?,cost_actual=?,usage_status=?,usage=?::jsonb,usage_schema_version=?,
             resolved_model_version=?,finish_reason=? WHERE physical_call_id=?", [
             $receipt->hash, $receipt->status, $assessment->outcome->value, $assessment->policyEvidence, $amount,
             $unknown || ($assessment->usage->unknown ?? true) ? 'unknown' : 'known',
-            $assessment->usage?->json(), $assessment->usage === null ? null : (($assessment->usage->cacheWrite30m > 0 || $assessment->usage->cacheWrite12h > 0) ? 2 : 1), $assessment->resolvedModelVersion, $assessment->finishReason, $call->authorization->physicalCallId,
+            $usageJson, $usageSchemaVersion, $assessment->resolvedModelVersion, $assessment->finishReason, $call->authorization->physicalCallId,
         ]);
         $state = match ($assessment->outcome) {
             ReceiptOutcome::Success => 'completed',
@@ -317,6 +327,35 @@ final readonly class RequestRepository
         ) ?? throw new OperationDenied('reservation_identity_mismatch');
 
         return PricingSnapshot::restore($row->string('pricing_snapshot'))->calculateActualCost($usage);
+    }
+
+    private static function assertReportedModelMatchesPinned(string $provider, string $pinnedModel, string $reportedModel): void
+    {
+        $stripModelsPrefix = static fn (string $model): string => str_starts_with($model, 'models/')
+            ? substr($model, 7)
+            : $model;
+
+        $normalizedPinned = $stripModelsPrefix($pinnedModel);
+        $normalizedReported = $stripModelsPrefix($reportedModel);
+
+        if (LlmModel::isBannedModelKey($normalizedReported) || LlmModel::isBannedModelKey($reportedModel)) {
+            throw new OperationDenied('reported_model_mismatch');
+        }
+
+        if (! in_array($provider, ['gemini', 'openai'], true)) {
+            return;
+        }
+
+        if ($normalizedReported === $normalizedPinned) {
+            return;
+        }
+
+        if ($provider === 'openai'
+            && preg_match('/^'.preg_quote($normalizedPinned, '/').'-\d{4}-\d{2}-\d{2}$/D', $normalizedReported) === 1) {
+            return;
+        }
+
+        throw new OperationDenied('reported_model_mismatch');
     }
 
     /** A command creates an audited durable replay intent, never releases the old obligation. */

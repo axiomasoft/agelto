@@ -322,3 +322,77 @@ test('PricingSnapshot::fromModel собирает v2 snapshot прямо из м
         ->and($snapshot->tierMultiplier)->toBe('0.6')
         ->and($snapshot->plannedCacheTtl)->toBe('30m');
 });
+
+test('PricingSnapshot v1 сохраняет округление вверх (0.5 microUSD -> 1 microUSD), а v2 использует HALF_EVEN (0.5 -> 0, 1.5 -> 2)', function (): void {
+    $v1Json = json_encode([
+        'bound_evidence' => 'legacy:v1',
+        'cache_create_charge' => 0,
+        'currency' => 'USD',
+        'fixed_charge' => 0,
+        'input_max_tokens' => 10_000,
+        'input_per_million' => 500_000,
+        'output_max_tokens' => 1_000,
+        'output_per_million' => 0,
+        'purpose' => 'generate',
+        'storage_per_token_hour' => 0,
+        'storage_token_hours_max' => 0,
+        'thinking_included_in_output' => true,
+        'thinking_max_tokens' => 0,
+        'thinking_per_million' => 0,
+        'units' => 'microcurrency_per_million_tokens',
+        'upper_bound' => '0.00500000',
+        'valid_until' => '2027-12-31T23:59:59Z',
+        'version' => 'catalog/1',
+    ], JSON_THROW_ON_ERROR);
+
+    $v1 = PricingSnapshot::restore($v1Json);
+    $v2 = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 10_000,
+        outputMaxTokens: 1_000,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 500_000,
+        outputPerMillion: 0,
+        thinkingPerMillion: 0,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'catalog:v2',
+        validUntil: '2027-12-31T23:59:59Z',
+        schemaVersion: 2,
+    );
+
+    // 1 token * 500_000 / 1M = 0.5 microUSD
+    $halfMicroUsage = new ProviderUsage(1, 0, 0, 0, 0, false);
+    // 3 tokens * 500_000 / 1M = 1.5 microUSD
+    $onePointFiveMicroUsage = new ProviderUsage(3, 0, 0, 0, 0, false);
+    // 5 tokens * 500_000 / 1M = 2.5 microUSD
+    $twoPointFiveMicroUsage = new ProviderUsage(5, 0, 0, 0, 0, false);
+
+    expect($v1->calculateActualCostMicros($halfMicroUsage))->toBe(1)
+        ->and($v1->calculateActualCost($halfMicroUsage))->toBe('0.00000100')
+        ->and($v1->calculateActualCostMicros($onePointFiveMicroUsage))->toBe(2)
+        ->and($v1->calculateActualCostMicros($twoPointFiveMicroUsage))->toBe(3)
+        ->and($v2->calculateActualCostMicros($halfMicroUsage))->toBe(0)
+        ->and($v2->calculateActualCost($halfMicroUsage))->toBe('0.00000000')
+        ->and($v2->calculateActualCostMicros($onePointFiveMicroUsage))->toBe(2)
+        ->and($v2->calculateActualCostMicros($twoPointFiveMicroUsage))->toBe(2);
+});
+
+test('ProviderUsage round-trip с нулевыми cache-write счётчиками строго согласован с schema_version', function (): void {
+    $zeroCacheWrite = new ProviderUsage(100, 50, 20, 10, 0, false);
+    $zeroJson = $zeroCacheWrite->json();
+
+    expect(ProviderUsage::schemaVersionForJson($zeroJson))->toBe(1)
+        ->and(ProviderUsage::restore($zeroJson))->toEqual($zeroCacheWrite);
+
+    $withCacheWrite = new ProviderUsage(100, 50, 20, 10, 0, false, cacheWrite30m: 25);
+    $v2Json = $withCacheWrite->json();
+
+    expect(ProviderUsage::schemaVersionForJson($v2Json))->toBe(2)
+        ->and(ProviderUsage::restore($v2Json))->toEqual($withCacheWrite);
+});

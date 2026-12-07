@@ -23,12 +23,13 @@ final readonly class RequestLedger
         return $this->requests->authorize($plan, $attempt, $generation, $periodId, $ids, $wire);
     }
 
-    public function capture(ProviderCall $call, int $status, string $body): VerifiedReceipt
+    /** @param array<string, string|list<string>> $headers */
+    public function capture(ProviderCall $call, int $status, string $body, array $headers = []): VerifiedReceipt
     {
         if ($call->context->provider === 'agenthub' && $status === 202) {
             throw new OperationDenied('async_ack_is_not_terminal_receipt');
         }
-        $receipt = $this->receipts->put($call, $status, $body);
+        $receipt = $this->receipts->put($call, $status, $body, $headers);
         DB::transaction(fn () => $this->requests->acceptReceiptLocked($receipt));
 
         return $receipt;

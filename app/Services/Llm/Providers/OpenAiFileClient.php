@@ -114,12 +114,12 @@ final readonly class OpenAiFileClient
         string $fileId,
         ?ProviderCapabilities $capabilities = null,
     ): ProviderWireRequest {
-        $this->assertPlan($plan, OperationPurpose::Lookup, $capabilities);
+        $this->assertPlan($plan, OperationPurpose::Delete, $capabilities);
         $key->assertContext($plan->context);
         self::assertFileId($fileId);
 
         if ($plan->identity->inputHash !== $key->hash) {
-            throw new OperationDenied('asset_lookup_identity_drift');
+            throw new OperationDenied('asset_delete_identity_drift');
         }
 
         $resolvedOrigin = rtrim($this->origin, '/');

@@ -161,6 +161,9 @@ final readonly class GeminiAssetClient
     private function assertPlan(ProviderOperationPlan $plan, ProviderCapabilities $capabilities, OperationPurpose $purpose): void
     {
         LlmModel::assertAllowedModelKey($plan->context->model);
+        if (GeminiGenerateContentClient::isGemini4($plan->context->model) && $plan->context->apiVersion !== 'v1') {
+            throw new OperationDenied('gemini4_requires_ga_v1');
+        }
         $capabilities->assertContext($plan->context, 'generateContent');
         if ($plan->identity->purpose !== $purpose || $plan->generation !== null || strtotime($plan->pricing->validUntil) <= time()) {
             throw new OperationDenied('asset_operation_configuration_hold');

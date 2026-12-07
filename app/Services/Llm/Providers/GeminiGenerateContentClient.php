@@ -22,6 +22,7 @@ final readonly class GeminiGenerateContentClient
         'top_p',
         'top_k',
         'media_resolution',
+        'api_surface',
     ];
 
     private const array GEMINI4_THINKING_LEVELS = ['low', 'medium', 'high', 'xhigh'];
@@ -95,6 +96,14 @@ final readonly class GeminiGenerateContentClient
         LlmModel::assertAllowedModelKey($context->model);
 
         $isGemini4 = self::isGemini4($context->model);
+        if ($isGemini4 && $context->apiVersion !== 'v1') {
+            throw new \InvalidArgumentException('Gemini 4 requires GA v1 endpoint; v1beta is not permitted.');
+        }
+
+        $apiSurface = $context->options['api_surface'] ?? null;
+        if ($apiSurface !== null && ! in_array($apiSurface, ['generate_content', 'generateContent'], true)) {
+            throw new \InvalidArgumentException('Unsupported pinned Gemini generateContent api_surface.');
+        }
 
         $max = $context->options['max_output_tokens'] ?? null;
         $temperature = $context->options['temperature'] ?? null;

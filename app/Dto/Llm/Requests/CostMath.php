@@ -137,7 +137,11 @@ final class CostMath
         $outPico = self::exactMul($outPico, $longOutMult);
 
         $tokensPico = self::exactMul(self::exactAdd($inPico, $outPico), $effectiveTier);
-        $tokenMicros = self::divideHalfEvenInt($tokensPico, self::MICROS_PER_USD);
+        // Preserve original v1 upward-rounding settlement semantics for restored v1 snapshots;
+        // v2 snapshots (schema_version >= 2) use exact PHP_ROUND_HALF_EVEN.
+        $tokenMicros = $p->schemaVersion < 2
+            ? self::toIntChecked(self::divideCeilStr($tokensPico, self::MICROS_PER_USD), 'Calculated actual cost microUSD exceeds 64-bit integer range.')
+            : self::divideHalfEvenInt($tokensPico, self::MICROS_PER_USD);
 
         // Fixed and storage charges (0 for Gemini 4 Implicit Caching; >0 for legacy Gemini explicit cache)
         $storageMicros = bcmul((string) $u->cacheStorageTokenHours, (string) $p->storagePerTokenHour, 0);

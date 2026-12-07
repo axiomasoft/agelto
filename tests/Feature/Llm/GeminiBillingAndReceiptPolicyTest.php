@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
+use App\Dto\Llm\Requests\RequestIdentity;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\Provider;
 use App\Repositories\Llm\LlmCallReadRepository;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
@@ -15,6 +18,7 @@ use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Llm\Execution\RequestLedger;
 use App\Services\Llm\LlmSpendReporter;
 use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
+use App\Services\Llm\Providers\OpenAiReceiptPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\FinancialFixtures;
@@ -176,4 +180,142 @@ test('повторная авторизация возвращает тольк�
         ->and(FinancialFixtures::claim($operation))->toBeTrue()
         ->and($authorize)->toThrow(OperationDenied::class, 'already_claimed')
         ->and(DB::table('llm_budget_reservations')->count())->toBe(1);
+});
+
+test('RequestRepository и ReceiptStore сохраняют Retry-After на 429 при захвате и recovery и проверяют модель при settlement', function (): void {
+    Provider::factory()->create(['code' => 'gemini', 'is_active' => true]);
+    Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
+    app(ReceiptPolicies::class)->register('gemini', new GeminiAssetReceiptPolicy);
+    app(ReceiptPolicies::class)->register('openai', new OpenAiReceiptPolicy);
+
+    $requests = app(RequestRepository::class);
+    $ledger = app(RequestLedger::class);
+    $store = app(ReceiptStore::class);
+
+    // 1. Transient 429 preserves Retry-After across normal capture AND receipt recovery
+    $oaiContext = new PinnedLlmContext('openai', 'fixture-account', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $oaiPricing = new PricingSnapshot('USD', 'catalog/2', OperationPurpose::Generate, 1000, 4096, 1000, true, 1_000_000, 5_000_000, 5_000_000, 0, 0, 0, 0, 'fixture', '2027-12-31T23:59:59Z');
+    $ratePlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('1', 64), str_repeat('2', 64), OperationPurpose::Generate, 0, LedgerFixtures::uuid()->value),
+        $oaiContext,
+        $oaiPricing,
+        'corr-429',
+    );
+    $rateOp = DB::transaction(fn () => $requests->authorize($ratePlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($rateOp))->toBeTrue();
+
+    $rateBody = '{"error":{"message":"Rate limit reached","type":"tokens","code":"rate_limit_exceeded"}}';
+    $captured = $ledger->capture($requests->get($rateOp->physicalCallId), 429, $rateBody, ['Retry-After' => ['45']]);
+    $recovered = $store->inspect($requests->get($rateOp->physicalCallId));
+
+    expect($captured->assessment->outcome)->toBe(ReceiptOutcome::NonbillableRetry)
+        ->and($captured->assessment->retryAfterSeconds)->toBe(45)
+        ->and($recovered?->assessment->outcome)->toBe(ReceiptOutcome::NonbillableRetry)
+        ->and($recovered?->assessment->retryAfterSeconds)->toBe(45);
+
+    // 2. models/ prefix permitted on Gemini, dated snapshot suffix permitted on OpenAI
+    $gemContext = new PinnedLlmContext('gemini', 'fixture-account', 'v1', 'gemini-4-hydrogen', 'catalog/2', ['max_output_tokens' => 4096], ['level' => 'medium']);
+    $gemPricing = new PricingSnapshot('USD', 'catalog/2', OperationPurpose::Generate, 1000, 4096, 1000, false, 1_500_000, 7_500_000, 7_500_000, 0, 0, 0, 0, 'fixture', '2027-12-31T23:59:59Z');
+
+    $prefixedGemPlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('7', 64), str_repeat('8', 64), OperationPurpose::Generate, 0, LedgerFixtures::uuid()->value),
+        $gemContext,
+        $gemPricing,
+        'corr-gem-prefix',
+    );
+    $prefixedGemOp = DB::transaction(fn () => $requests->authorize($prefixedGemPlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($prefixedGemOp))->toBeTrue();
+    $prefixedGemBody = json_encode([
+        'modelVersion' => 'models/gemini-4-hydrogen',
+        'candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '{}']]]]],
+        'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 20],
+    ], JSON_THROW_ON_ERROR);
+    $prefixedReceipt = $ledger->capture($requests->get($prefixedGemOp->physicalCallId), 200, $prefixedGemBody);
+    expect($prefixedReceipt->assessment->outcome)->toBe(ReceiptOutcome::Success)
+        ->and($requests->get($prefixedGemOp->physicalCallId)->requestState)->toBe('completed');
+
+    $datedOaiPlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('9', 64), str_repeat('a', 64), OperationPurpose::Generate, 0, LedgerFixtures::uuid()->value),
+        $oaiContext,
+        $oaiPricing,
+        'corr-oai-dated',
+    );
+    $datedOaiOp = DB::transaction(fn () => $requests->authorize($datedOaiPlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($datedOaiOp))->toBeTrue();
+    $datedOaiBody = json_encode([
+        'id' => 'resp_1',
+        'object' => 'response',
+        'status' => 'completed',
+        'model' => 'gpt-6.1-terra-2026-11-17',
+        'output' => [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => '{}']]]],
+        'usage' => ['input_tokens' => 100, 'output_tokens' => 20],
+    ], JSON_THROW_ON_ERROR);
+    $datedReceipt = $ledger->capture($requests->get($datedOaiOp->physicalCallId), 200, $datedOaiBody);
+    $datedRow = DB::table('llm_provider_calls')->where('physical_call_id', $datedOaiOp->physicalCallId)->sole();
+    expect($datedReceipt->assessment->outcome)->toBe(ReceiptOutcome::Success)
+        ->and($requests->get($datedOaiOp->physicalCallId)->requestState)->toBe('completed')
+        ->and($datedRow->usage_schema_version)->toBe(1)
+        ->and(count(json_decode((string) $datedRow->usage, true, flags: JSON_THROW_ON_ERROR)))->toBe(6);
+
+    // 2b. Cache-write > 0 serializes 8 v2 fields and stores usage_schema_version = 2
+    $v2UsagePlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('b', 64), str_repeat('c', 64), OperationPurpose::Generate, 0, LedgerFixtures::uuid()->value),
+        $oaiContext,
+        $oaiPricing,
+        'corr-oai-v2-usage',
+    );
+    $v2UsageOp = DB::transaction(fn () => $requests->authorize($v2UsagePlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($v2UsageOp))->toBeTrue();
+    $v2UsageBody = json_encode([
+        'id' => 'resp_2',
+        'object' => 'response',
+        'status' => 'completed',
+        'model' => 'gpt-6.1-terra',
+        'output' => [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => '{}']]]],
+        'usage' => [
+            'input_tokens' => 200,
+            'input_tokens_details' => ['cached_tokens' => 0, 'cache_write_tokens' => ['ttl_30m_tokens' => 50]],
+            'output_tokens' => 20,
+        ],
+    ], JSON_THROW_ON_ERROR);
+    $ledger->capture($requests->get($v2UsageOp->physicalCallId), 200, $v2UsageBody);
+    $v2Row = DB::table('llm_provider_calls')->where('physical_call_id', $v2UsageOp->physicalCallId)->sole();
+    expect($v2Row->usage_schema_version)->toBe(2)
+        ->and(count(json_decode((string) $v2Row->usage, true, flags: JSON_THROW_ON_ERROR)))->toBe(8);
+
+    // 3. Receipt reporting wrong Gemini model throws OperationDenied('reported_model_mismatch') on settlement
+    $wrongGemPlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('5', 64), str_repeat('6', 64), OperationPurpose::Generate, 0, LedgerFixtures::uuid()->value),
+        $gemContext,
+        $gemPricing,
+        'corr-gem-wrong',
+    );
+    $wrongGemOp = DB::transaction(fn () => $requests->authorize($wrongGemPlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($wrongGemOp))->toBeTrue();
+    $wrongGemBody = json_encode([
+        'modelVersion' => 'gemini-4-neon',
+        'candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '{}']]]]],
+        'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 20],
+    ], JSON_THROW_ON_ERROR);
+    expect(fn () => $ledger->capture($requests->get($wrongGemOp->physicalCallId), 200, $wrongGemBody))
+        ->toThrow(OperationDenied::class, 'reported_model_mismatch');
+
+    // 4. Receipt reporting banned gemini-4-argon is never settled as Success (placed last as unknown increments account unknown count)
+    $gemMismatchPlan = new ProviderOperationPlan(
+        new RequestIdentity(str_repeat('3', 64), str_repeat('4', 64), OperationPurpose::Generate, 0, LedgerFixtures::uuid()->value),
+        $gemContext,
+        $gemPricing,
+        'corr-gem-mismatch',
+    );
+    $gemMismatchOp = DB::transaction(fn () => $requests->authorize($gemMismatchPlan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(FinancialFixtures::claim($gemMismatchOp))->toBeTrue();
+
+    $argonBody = json_encode([
+        'modelVersion' => 'gemini-4-argon',
+        'candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => '{}']]]]],
+        'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 20],
+    ], JSON_THROW_ON_ERROR);
+    $argonReceipt = $ledger->capture($requests->get($gemMismatchOp->physicalCallId), 200, $argonBody);
+    expect($argonReceipt->assessment->outcome)->toBe(ReceiptOutcome::Unknown)
+        ->and($requests->get($gemMismatchOp->physicalCallId)->requestState)->toBe('unknown');
 });

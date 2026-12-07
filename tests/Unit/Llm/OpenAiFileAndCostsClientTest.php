@@ -73,15 +73,18 @@ test('OpenAiFileClient собирает multipart/form-data POST /v1/files (purp
         ->and($wire->body)->toContain('Content-Type: application/pdf')
         ->and($wire->body)->toContain($largePdf);
 
-    // Lookup and Delete
+    // Lookup and Delete (Delete MUST use OperationPurpose::Delete, never Lookup!)
     $lookupPlan = makeOpenAiFilePlan(OperationPurpose::Lookup, $key->hash);
+    $deletePlan = makeOpenAiFilePlan(OperationPurpose::Delete, $key->hash);
     $lookupWire = $client->lookupFile($lookupPlan, $key, 'file-abc123XYZ', $caps);
-    $deleteWire = $client->deleteFile($lookupPlan, $key, 'file-abc123XYZ', $caps);
+    $deleteWire = $client->deleteFile($deletePlan, $key, 'file-abc123XYZ', $caps);
 
     expect($lookupWire->method)->toBe('GET')
         ->and($lookupWire->endpoint)->toBe('https://api.openai.com/v1/files/file-abc123XYZ')
         ->and($deleteWire->method)->toBe('DELETE')
-        ->and($deleteWire->endpoint)->toBe('https://api.openai.com/v1/files/file-abc123XYZ');
+        ->and($deleteWire->endpoint)->toBe('https://api.openai.com/v1/files/file-abc123XYZ')
+        ->and(fn () => $client->deleteFile($lookupPlan, $key, 'file-abc123XYZ', $caps))
+        ->toThrow(OperationDenied::class, 'asset_operation_configuration_hold');
 
     // Hash mismatch rejected
     expect(fn () => $client->uploadPdf($uploadPlan, $key, 'tampered bytes', 'doc.pdf', $caps))
@@ -118,8 +121,25 @@ test('OpenAiFileClient собирает multipart/form-data POST /v1/files (purp
     $asset = $policy->assetMetadata($key, $receipt);
     expect($asset)->toBeInstanceOf(ProviderFileAsset::class)
         ->and($asset->uri)->toBe('openai://files/file-abc123XYZ')
+        ->and($asset->fileSizeBytes)->toBe(strlen($largePdf))
         ->and($asset->usable())->toBeTrue()
         ->and($policy->assetResource($receipt))->toBe('openai://files/file-abc123XYZ');
+
+    // Delete receipt (deleted: true) MUST be assessed as file_deleted and NEVER return ACTIVE
+    $deleteBody = json_encode([
+        'id' => 'file-abc123XYZ',
+        'object' => 'file',
+        'deleted' => true,
+    ], JSON_THROW_ON_ERROR);
+    $deleteAssessment = $policy->assess(OperationPurpose::Delete, 200, $deleteBody);
+    expect($deleteAssessment->outcome)->toBe(ReceiptOutcome::Success)
+        ->and($deleteAssessment->policyEvidence)->toBe('openai/2:file_deleted');
+
+    $deleteCall = new ProviderCall($auth, OperationPurpose::Delete, str_repeat('a', 64), $key->hash, $context, 'USD', '00000000-0000-4000-8000-000000000014', '0.00000000', 'completed', true, '00000000-0000-4000-8000-000000000015', 'local', 'r.json', hash('sha256', $deleteBody), 'success', $deleteAssessment);
+    $deleteReceipt = new VerifiedReceipt($deleteCall, hash('sha256', $deleteBody), 200, $deleteBody, $deleteAssessment);
+    $deletedAsset = $policy->assetMetadata($key, $deleteReceipt);
+    expect($deletedAsset->state)->toBe('FAILED')
+        ->and($deletedAsset->usable())->toBeFalse();
 });
 
 test('OpenAiCostsClient проходит пагинацию next_page, передаёт repeated group_by и агрегирует расходы строго в BCMath HALF_EVEN', function (): void {
@@ -196,9 +216,10 @@ JSON;
     $asOf = CarbonImmutable::parse('2025-12-08T12:00:00Z');
     $report = $client->fetchSlidingWindowCosts('sk-admin-secret-token', asOf: $asOf, windowDays: 7);
 
-    // Sliding 7-day window: start = 2025-12-01 00:00:00Z (1764547200), end = 2025-12-08 12:00:00Z
-    expect($report->startUnix)->toBe(CarbonImmutable::parse('2025-12-01T00:00:00Z')->getTimestamp())
+    // Exact sliding 7-day window: start = end - 7 days (2025-12-01 12:00:00Z), end = 2025-12-08 12:00:00Z
+    expect($report->startUnix)->toBe($asOf->subDays(7)->getTimestamp())
         ->and($report->endUnix)->toBe($asOf->getTimestamp())
+        ->and($report->endUnix - $report->startUnix)->toBe(7 * 86400)
         ->and($report->pagesFetched)->toBe(2)
         ->and($capturedAuth)->toBe(['Bearer sk-admin-secret-token', 'Bearer sk-admin-secret-token'])
         ->and($capturedUrls[0])->toContain('bucket_width=1d')

@@ -57,13 +57,94 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
         private ?OpenAiStrictSchemaCompiler $schemaCompiler = null,
     ) {}
 
+    /**
+     * Resolves the effective prompt-cache TTL once before cost reservation and wire sealing.
+     * Enforces N=1 -> 'none' (explicit mode without breakpoints) and N>=2 -> '30m' or '12h' (unless 'none').
+     */
+    public static function resolvePlannedCacheTtl(int $expectedPrefixReuses = 1, ?string $requestedCacheTtl = null): string
+    {
+        if ($expectedPrefixReuses < 1) {
+            throw new \InvalidArgumentException('Invalid expected_prefix_reuses option.');
+        }
+        if ($requestedCacheTtl !== null && ! in_array($requestedCacheTtl, self::ALLOWED_CACHE_TTLS, true)) {
+            throw new \InvalidArgumentException('Invalid prompt_cache_ttl option.');
+        }
+        if ($expectedPrefixReuses < 2 || $requestedCacheTtl === 'none') {
+            return 'none';
+        }
+
+        return $requestedCacheTtl ?? '30m';
+    }
+
     public function compileGeneration(ProviderOperationPlan $plan, string $origin): ProviderWireRequest
     {
         $resolvedOrigin = rtrim($origin !== '' ? $origin : $this->defaultOrigin, '/');
         $context = $plan->context;
         $input = $plan->generation;
 
-        if ($plan->identity->purpose !== OperationPurpose::Generate || $input === null
+        if ($plan->identity->purpose !== OperationPurpose::Generate || $input === null) {
+            throw new \InvalidArgumentException('Unsupported pinned OpenAI Responses operation/options.');
+        }
+
+        $payload = $this->buildGenerationPayload($plan);
+
+        return new ProviderWireRequest(
+            operation: $plan,
+            method: 'POST',
+            endpoint: $resolvedOrigin.'/'.$context->apiVersion.'/responses',
+            allowedOrigin: $resolvedOrigin,
+            body: CanonicalJson::encode($payload),
+            capabilities: $input->capabilities,
+            authScheme: AuthHeaderScheme::Bearer,
+        );
+    }
+
+    /**
+     * Compiles a preflight token-count request (POST /v1/responses/input_tokens) sharing the exact
+     * serialized input, instructions, tools, text schema, and reasoning fields as generation.
+     */
+    public function compileInputTokenCount(ProviderOperationPlan $plan, string $origin = ''): ProviderWireRequest
+    {
+        $resolvedOrigin = rtrim($origin !== '' ? $origin : $this->defaultOrigin, '/');
+        $context = $plan->context;
+        $input = $plan->generation;
+
+        if (! in_array($plan->identity->purpose, [OperationPurpose::Generate, OperationPurpose::Lookup], true)
+            || $input === null) {
+            throw new \InvalidArgumentException('Unsupported pinned OpenAI Responses input_tokens operation.');
+        }
+
+        $generationPayload = $this->buildGenerationPayload($plan);
+        $payload = [
+            'model' => $generationPayload['model'],
+            'input' => $generationPayload['input'],
+        ];
+        foreach (['instructions', 'tools', 'text', 'reasoning'] as $sharedKey) {
+            if (array_key_exists($sharedKey, $generationPayload)) {
+                $payload[$sharedKey] = $generationPayload[$sharedKey];
+            }
+        }
+
+        return new ProviderWireRequest(
+            operation: $plan,
+            method: 'POST',
+            endpoint: $resolvedOrigin.'/'.$context->apiVersion.'/responses/input_tokens',
+            allowedOrigin: $resolvedOrigin,
+            body: CanonicalJson::encode($payload),
+            capabilities: $input->capabilities,
+            authScheme: AuthHeaderScheme::Bearer,
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildGenerationPayload(ProviderOperationPlan $plan): array
+    {
+        $context = $plan->context;
+        $input = $plan->generation;
+
+        if ($input === null
             || preg_match('/^v[0-9]+(?:alpha|beta)?$/D', $context->apiVersion) !== 1
             || preg_match('/^[a-zA-Z0-9][a-zA-Z0-9._\/:-]*$/D', $context->model) !== 1
             || array_diff(array_keys($context->options), self::ALLOWED_OPTIONS) !== []
@@ -114,6 +195,15 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             throw new \InvalidArgumentException('Invalid prompt_cache_ttl option.');
         }
 
+        $plannedCacheTtl = self::resolvePlannedCacheTtl($expectedPrefixReuses, $requestedCacheTtl);
+        if ($plannedCacheTtl !== $plan->pricing->plannedCacheTtl) {
+            throw new \InvalidArgumentException(sprintf(
+                "OpenAI Responses plannedCacheTtl mismatch: wire resolved '%s' while PricingSnapshot reserved '%s'.",
+                $plannedCacheTtl,
+                $plan->pricing->plannedCacheTtl,
+            ));
+        }
+
         $fileDetail = $context->options['file_detail'] ?? 'high';
         if ($fileDetail !== 'high') {
             throw new \InvalidArgumentException("Unsupported OpenAI input_file detail '{$fileDetail}': detail='low' is prohibited.");
@@ -133,28 +223,29 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
         if ($background !== null && ! is_bool($background)) {
             throw new \InvalidArgumentException('Invalid background option.');
         }
+        if ($background === true) {
+            throw new \InvalidArgumentException('OpenAI Responses background=true is not supported until async Responses polling exists.');
+        }
 
         $includeEncryptedReasoning = $context->options['include_encrypted_reasoning'] ?? false;
         if (! is_bool($includeEncryptedReasoning)) {
             throw new \InvalidArgumentException('Invalid include_encrypted_reasoning option.');
         }
 
-        $enableCacheBreakpoint = $expectedPrefixReuses >= 2 && $requestedCacheTtl !== 'none';
-        $activeCacheTtl = is_string($requestedCacheTtl) && $requestedCacheTtl !== 'none' ? $requestedCacheTtl : '30m';
-
         $developerPart = [
             'type' => 'input_text',
             'text' => $input->system->content,
         ];
-        if ($enableCacheBreakpoint) {
-            $developerPart['prompt_cache_breakpoint'] = ['ttl' => $activeCacheTtl];
-            $promptCacheOptions = ['mode' => 'explicit', 'ttl' => $activeCacheTtl];
+        if ($expectedPrefixReuses >= 2 && $plannedCacheTtl !== 'none') {
+            $developerPart['prompt_cache_breakpoint'] = ['ttl' => $plannedCacheTtl];
+            $promptCacheOptions = ['mode' => 'explicit', 'ttl' => $plannedCacheTtl];
         } else {
             // N=1 (or ttl=none): explicit mode WITHOUT breakpoints avoids GPT-6 +25% implicit cache write tax.
             $promptCacheOptions = ['mode' => 'explicit'];
         }
 
         $userContent = [];
+        $totalAttachmentBytes = 0;
         if ($input->files !== []) {
             if ($input->capabilities !== null) {
                 $input->capabilities->assertContext($context, 'responses');
@@ -167,6 +258,12 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
                 if (! $file->usable()) {
                     throw new OperationDenied('file_asset_unavailable');
                 }
+                if ($file->fileSizeBytes !== null) {
+                    $totalAttachmentBytes += $file->fileSizeBytes;
+                    if ($totalAttachmentBytes > InlineFileAttachment::MAX_DECODED_BYTES) {
+                        throw new \InvalidArgumentException('Total PDF attachment size exceeds 50 MiB OpenAI Responses limit.');
+                    }
+                }
                 $fileId = OpenAiFileClient::extractFileId($file->uri);
                 $userContent[] = [
                     'type' => 'input_file',
@@ -176,11 +273,10 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             }
         }
 
-        $totalInlineBytes = 0;
         foreach ($input->inlineFiles as $inlineFile) {
-            $totalInlineBytes += $inlineFile->decodedBytes;
-            if ($totalInlineBytes > InlineFileAttachment::MAX_DECODED_BYTES) {
-                throw new \InvalidArgumentException('Total inline PDF attachment size exceeds 50 MiB OpenAI Responses limit.');
+            $totalAttachmentBytes += $inlineFile->decodedBytes;
+            if ($totalAttachmentBytes > InlineFileAttachment::MAX_DECODED_BYTES) {
+                throw new \InvalidArgumentException('Total PDF attachment size exceeds 50 MiB OpenAI Responses limit.');
             }
             $userContent[] = [
                 'type' => 'input_file',
@@ -252,15 +348,7 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             $payload['include'] = ['reasoning.encrypted_content'];
         }
 
-        return new ProviderWireRequest(
-            operation: $plan,
-            method: 'POST',
-            endpoint: $resolvedOrigin.'/'.$context->apiVersion.'/responses',
-            allowedOrigin: $resolvedOrigin,
-            body: CanonicalJson::encode($payload),
-            capabilities: $input->capabilities,
-            authScheme: AuthHeaderScheme::Bearer,
-        );
+        return $payload;
     }
 
     public function decodeGeneration(VerifiedReceipt $receipt): GenerationResponse
@@ -268,6 +356,11 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
         $value = json_decode($receipt->body, associative: true, depth: 64, flags: JSON_THROW_ON_ERROR);
         if (! is_array($value)) {
             return new GenerationResponse('', 'UNSUPPORTED', true);
+        }
+
+        // Preserve backwards-compatible decoding for stored historical Chat Completions receipts during recovery.
+        if (! array_key_exists('output', $value) && is_array($value['choices'] ?? null)) {
+            return (new OpenAiChatCompletionsClient($this->defaultOrigin, $this->schemaCompiler))->decodeGeneration($receipt);
         }
 
         $status = $value['status'] ?? null;

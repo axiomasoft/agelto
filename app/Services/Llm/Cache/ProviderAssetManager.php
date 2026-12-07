@@ -38,7 +38,7 @@ final readonly class ProviderAssetManager
     public function restore(FileAssetKey|ContextCacheKey $key, VerifiedReceipt $receipt): ProviderFileAsset|ContextCacheAsset
     {
         if ($receipt->assessment->outcome !== ReceiptOutcome::Success || $receipt->status !== 200
-            || ! in_array($receipt->call->purpose, [OperationPurpose::FileUpload, OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh, OperationPurpose::Lookup], true)) {
+            || ! in_array($receipt->call->purpose, [OperationPurpose::FileUpload, OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh, OperationPurpose::Lookup, OperationPurpose::Delete], true)) {
             throw new OperationDenied('successful_asset_receipt_required');
         }
         $asset = $this->policies->assetMetadata($key, $receipt);
@@ -51,7 +51,7 @@ final readonly class ProviderAssetManager
     public function prepareRecovery(VerifiedReceipt $receipt): ProviderFileAsset|ContextCacheAsset
     {
         if ($receipt->assessment->outcome !== ReceiptOutcome::Success || $receipt->status !== 200
-            || ! in_array($receipt->call->purpose, [OperationPurpose::FileUpload, OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh, OperationPurpose::Lookup], true)) {
+            || ! in_array($receipt->call->purpose, [OperationPurpose::FileUpload, OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh, OperationPurpose::Lookup, OperationPurpose::Delete], true)) {
             throw new OperationDenied('successful_asset_receipt_required');
         }
         $key = $this->assets->recoveryKey($receipt->call, $this->policies->assetResource($receipt));

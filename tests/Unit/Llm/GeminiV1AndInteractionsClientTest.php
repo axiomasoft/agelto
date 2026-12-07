@@ -8,16 +8,23 @@ use App\Dto\Llm\Cache\ContextCacheKey;
 use App\Dto\Llm\Cache\FileAssetKey;
 use App\Dto\Llm\Cache\ProviderCapabilities;
 use App\Dto\Llm\Cache\ProviderFileAsset;
+use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\PromptSnapshot;
+use App\Dto\Llm\Requests\ProviderCall;
+use App\Dto\Llm\Requests\ProviderUsage;
+use App\Dto\Llm\Requests\ReceiptAssessment;
 use App\Dto\Llm\Requests\RequestIdentity;
+use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Llm\AuthHeaderScheme;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
 use App\Exceptions\Llm\OperationDenied;
+use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderGenerationInput;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Providers\GeminiAssetClient;
@@ -203,29 +210,72 @@ test('GeminiAssetClient работает на GA /upload/v1/files и /v1/files/ 
         ->toThrow(OperationDenied::class);
 });
 
-test('GeminiInteractionsClient компилирует POST /v1/interactions с processing.page_options, lowercase thinking_level и декодирует ответ', function (): void {
+test('GeminiGenerateContentClient и GeminiAssetClient требуют GA v1 для Gemini 4 (отклоняют v1beta), но разрешают ссылки на существующие v1beta file URIs', function (): void {
+    $genClient = new GeminiGenerateContentClient;
+    $assetClient = new GeminiAssetClient;
+    $pdfBytes = "%PDF-1.7\ngemini4 v1beta check\n";
+
+    // Generation with v1beta on Gemini 4 MUST be rejected
+    $v1betaGenPlan = makeGemini4Plan(model: 'gemini-4-hydrogen', apiVersion: 'v1beta', thinking: ['level' => 'medium']);
+    expect(fn () => $genClient->compile($v1betaGenPlan))
+        ->toThrow(InvalidArgumentException::class, 'GA v1');
+
+    // Upload and Lookup with v1beta on Gemini 4 MUST be rejected
+    $v1betaContext = new PinnedLlmContext('gemini', 'gemini-primary', 'v1beta', 'gemini-4-hydrogen', 'catalog/2', ['max_output_tokens' => 65_536], ['level' => 'medium']);
+    $v1betaCaps = new ProviderCapabilities($v1betaContext, 'generateContent', 'catalog/2', '2027-12-31T23:59:59Z', true, false, true, 4096, 52_428_800, 172800, 'v1beta blocked');
+    $v1betaKey = new FileAssetKey($v1betaContext, hash('sha256', $pdfBytes), 'application/pdf');
+    $v1betaUploadPlan = makeGemini4Plan(model: 'gemini-4-hydrogen', apiVersion: 'v1beta', purpose: OperationPurpose::FileUpload, inputHash: $v1betaKey->hash);
+    $v1betaLookupPlan = makeGemini4Plan(model: 'gemini-4-hydrogen', apiVersion: 'v1beta', purpose: OperationPurpose::Lookup, inputHash: $v1betaKey->hash);
+
+    expect(fn () => $assetClient->upload($v1betaUploadPlan, $v1betaCaps, $v1betaKey, $pdfBytes))
+        ->toThrow(OperationDenied::class, 'gemini4_requires_ga_v1')
+        ->and(fn () => $assetClient->lookup($v1betaLookupPlan, $v1betaCaps, $v1betaKey, 'files/oldv1beta'))
+        ->toThrow(OperationDenied::class, 'gemini4_requires_ga_v1');
+
+    // Already-created v1beta file URI can still be referenced on GA v1 Gemini 4 generation
+    $v1Context = new PinnedLlmContext('gemini', 'gemini-primary', 'v1', 'gemini-4-hydrogen', 'catalog/2', ['max_output_tokens' => 65_536], ['level' => 'medium']);
+    $v1Caps = new ProviderCapabilities($v1Context, 'generateContent', 'catalog/2', '2027-12-31T23:59:59Z', true, false, true, 4096, 52_428_800, 172800, 'gemini 4 v1');
+    $legacyUriAsset = new ProviderFileAsset(
+        key: new FileAssetKey($v1Context, hash('sha256', $pdfBytes), 'application/pdf'),
+        uri: 'https://generativelanguage.googleapis.com/v1beta/files/legacyv1betafile',
+        state: 'ACTIVE',
+        expiresAt: gmdate('c', time() + 86400),
+    );
+    $v1WithLegacyUri = makeGemini4Plan(model: 'gemini-4-hydrogen', apiVersion: 'v1', thinking: ['level' => 'medium'], files: [$legacyUriAsset], capabilities: $v1Caps);
+    $wire = $genClient->compile($v1WithLegacyUri);
+    $decoded = json_decode($wire->body, true, flags: JSON_THROW_ON_ERROR);
+    expect($wire->endpoint)->toBe('https://generativelanguage.googleapis.com/v1/models/gemini-4-hydrogen:generateContent')
+        ->and($decoded['contents'][0]['parts'][0]['fileData']['fileUri'])->toBe('https://generativelanguage.googleapis.com/v1beta/files/legacyv1betafile');
+});
+
+test('GeminiInteractionsClient компилирует POST /v1/interactions с owned ACTIVE файлом, processing.page_options и декодируется через ProviderCodecs', function (): void {
     $client = new GeminiInteractionsClient;
+    $pdfBytes = "%PDF-1.7\n300-page estimate\n";
     $context = new PinnedLlmContext(
         provider: 'gemini',
         account: 'gemini-primary',
         apiVersion: 'v1',
         model: 'gemini-4-hydrogen',
         routePolicyVersion: 'catalog/2',
-        options: ['max_output_tokens' => 65_536, 'temperature' => '0.5'],
+        options: ['max_output_tokens' => 65_536, 'temperature' => '0.5', 'api_surface' => 'interactions'],
         thinking: ['level' => 'XHIGH'],
     );
     $caps = new ProviderCapabilities($context, 'interactions', 'catalog/2', '2027-12-31T23:59:59Z', true, false, true, 4096, 52_428_800, 172800, 'gemini 4 interactions');
+    $fileKey = new FileAssetKey($context, hash('sha256', $pdfBytes), 'application/pdf');
+    $activeFile = new ProviderFileAsset($fileKey, 'https://generativelanguage.googleapis.com/v1/files/pdf300pages', 'ACTIVE', gmdate('c', time() + 86400));
+
     $plan = makeGemini4Plan(
         model: 'gemini-4-hydrogen',
         apiVersion: 'v1',
-        options: ['max_output_tokens' => 65_536, 'temperature' => '0.5'],
+        options: ['max_output_tokens' => 65_536, 'temperature' => '0.5', 'api_surface' => 'interactions'],
         thinking: ['level' => 'XHIGH'],
+        files: [$activeFile],
         capabilities: $caps,
     );
 
     $wire = $client->compilePageSlice(
         plan: $plan,
-        fileUri: 'https://generativelanguage.googleapis.com/v1/files/pdf300pages',
+        file: $activeFile,
         startPage: 11,
         endPage: 20,
         contentLayers: ['page_image', 'page_text'],
@@ -265,17 +315,34 @@ test('GeminiInteractionsClient компилирует POST /v1/interactions с p
         ->and($decoded['response_format']['mime_type'])->toBe('application/json')
         ->and($decoded['response_format']['schema'])->toBeArray();
 
-    // Decode Interactions response
-    $completed = $client->decode(json_encode([
+    // Round-trip compilation & decoding of a completed Interactions receipt through ProviderCodecs
+    $codecs = ProviderCodecs::default();
+    $codecWire = $codecs->for('gemini')->compileGeneration($plan, 'https://generativelanguage.googleapis.com');
+    expect($codecWire->endpoint)->toBe('https://generativelanguage.googleapis.com/v1/interactions');
+
+    $interactionsBody = json_encode([
+        'model' => 'gemini-4-hydrogen',
         'status' => 'completed',
         'outputs' => [
             ['type' => 'thought', 'text' => 'internal reasoning'],
             ['type' => 'text', 'text' => '{"ok":true}'],
         ],
-    ], JSON_THROW_ON_ERROR));
-    expect($completed->finishReason)->toBe('STOP')
-        ->and($completed->modelJson)->toBe('{"ok":true}')
-        ->and($completed->unexpectedContent)->toBeFalse();
+    ], JSON_THROW_ON_ERROR);
+    $auth = new AuthorizedProviderOperation(
+        '00000000-0000-4000-8000-000000000030',
+        '00000000-0000-4000-8000-000000000031',
+        1,
+        'tok',
+        '00000000-0000-4000-8000-000000000032',
+        1,
+        '00000000-0000-4000-8000-000000000033',
+    );
+    $call = new ProviderCall($auth, OperationPurpose::Generate, str_repeat('a', 64), str_repeat('b', 64), $context, 'USD', '00000000-0000-4000-8000-000000000034', '0.10000000', 'completed', true, '00000000-0000-4000-8000-000000000035', 'local', 'r.json', hash('sha256', $interactionsBody), 'success', new ReceiptAssessment(ReceiptOutcome::Success, null, 'gemini-assets/2:interactions_reported_usage', new ProviderUsage(100, 0, 20, 0, 0, false)));
+    $receipt = new VerifiedReceipt($call, hash('sha256', $interactionsBody), 200, $interactionsBody, $call->recordedAssessment);
+    $codecDecoded = $codecs->for('gemini')->decodeGeneration($receipt);
+    expect($codecDecoded->finishReason)->toBe('STOP')
+        ->and($codecDecoded->modelJson)->toBe('{"ok":true}')
+        ->and($codecDecoded->unexpectedContent)->toBeFalse();
 
     $incomplete = $client->decode(json_encode([
         'status' => 'incomplete',
@@ -285,7 +352,31 @@ test('GeminiInteractionsClient компилирует POST /v1/interactions с p
     expect($incomplete->finishReason)->toBe('MAX_TOKENS')
         ->and($incomplete->unexpectedContent)->toBeFalse();
 
-    // Invalid page range and banned model rejected
-    expect(fn () => $client->compilePageSlice($plan, 'https://generativelanguage.googleapis.com/v1/files/pdf300pages', 20, 10))
+    // Reject raw unverified URI / empty files / inactive / expired / unbound assets
+    $emptyFilesPlan = makeGemini4Plan(model: 'gemini-4-hydrogen', apiVersion: 'v1', options: ['max_output_tokens' => 65_536, 'temperature' => '0.5', 'api_surface' => 'interactions'], thinking: ['level' => 'XHIGH'], files: [], capabilities: $caps);
+    expect(fn () => $client->compilePageSlice($emptyFilesPlan, 'https://generativelanguage.googleapis.com/v1/files/pdf300pages', 1, 5))
+        ->toThrow(OperationDenied::class, 'file_asset_unavailable');
+
+    expect(fn () => $client->compilePageSlice($plan, 'https://generativelanguage.googleapis.com/v1/files/unverified-raw', 1, 5))
+        ->toThrow(OperationDenied::class, 'file_asset_unavailable');
+
+    $processingAsset = new ProviderFileAsset($fileKey, 'https://generativelanguage.googleapis.com/v1/files/pdf300pages', 'PROCESSING', gmdate('c', time() + 86400));
+    $processingPlan = makeGemini4Plan(model: 'gemini-4-hydrogen', apiVersion: 'v1', options: ['max_output_tokens' => 65_536, 'temperature' => '0.5', 'api_surface' => 'interactions'], thinking: ['level' => 'XHIGH'], files: [$processingAsset], capabilities: $caps);
+    expect(fn () => $client->compilePageSlice($processingPlan, $processingAsset, 1, 5))
+        ->toThrow(OperationDenied::class, 'file_asset_unavailable');
+
+    $expiredAsset = new ProviderFileAsset($fileKey, 'https://generativelanguage.googleapis.com/v1/files/pdf300pages', 'ACTIVE', gmdate('c', time() - 60));
+    $expiredPlan = makeGemini4Plan(model: 'gemini-4-hydrogen', apiVersion: 'v1', options: ['max_output_tokens' => 65_536, 'temperature' => '0.5', 'api_surface' => 'interactions'], thinking: ['level' => 'XHIGH'], files: [$expiredAsset], capabilities: $caps);
+    expect(fn () => $client->compilePageSlice($expiredPlan, $expiredAsset, 1, 5))
+        ->toThrow(OperationDenied::class, 'file_asset_unavailable');
+
+    $otherAccountContext = new PinnedLlmContext('gemini', 'gemini-other-account', 'v1', 'gemini-4-hydrogen', 'catalog/2', ['max_output_tokens' => 65_536], ['level' => 'xhigh']);
+    $unboundAsset = new ProviderFileAsset(new FileAssetKey($otherAccountContext, hash('sha256', $pdfBytes), 'application/pdf'), 'https://generativelanguage.googleapis.com/v1/files/pdf300pages', 'ACTIVE', gmdate('c', time() + 86400));
+    $unboundPlan = makeGemini4Plan(model: 'gemini-4-hydrogen', apiVersion: 'v1', options: ['max_output_tokens' => 65_536, 'temperature' => '0.5', 'api_surface' => 'interactions'], thinking: ['level' => 'XHIGH'], files: [$unboundAsset], capabilities: $caps);
+    expect(fn () => $client->compilePageSlice($unboundPlan, $unboundAsset, 1, 5))
+        ->toThrow(InvalidArgumentException::class, 'different provider/account/API');
+
+    // Invalid page range rejected
+    expect(fn () => $client->compilePageSlice($plan, $activeFile, 20, 10))
         ->toThrow(InvalidArgumentException::class, 'page_options');
 });

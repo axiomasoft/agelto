@@ -27,11 +27,19 @@ final class ReceiptPolicies
         $this->policies[$provider] = $policy;
     }
 
-    public function assess(string $provider, OperationPurpose $purpose, int $status, string $body): ReceiptAssessment
+    /** @param array<string, string|list<string>> $headers */
+    public function assess(string $provider, OperationPurpose $purpose, int $status, string $body, array $headers = []): ReceiptAssessment
     {
-        return isset($this->policies[$provider])
-            ? $this->policies[$provider]->assess($purpose, $status, $body)
-            : new ReceiptAssessment(ReceiptOutcome::Unknown, null, 'unregistered_response_policy');
+        if (! isset($this->policies[$provider])) {
+            return new ReceiptAssessment(ReceiptOutcome::Unknown, null, 'unregistered_response_policy');
+        }
+
+        $policy = $this->policies[$provider];
+        if ($policy instanceof HeaderAwareReceiptPolicy) {
+            return $policy->assessWithHeaders($purpose, $status, $body, $headers);
+        }
+
+        return $policy->assess($purpose, $status, $body);
     }
 
     public function assetMetadata(FileAssetKey|ContextCacheKey $key, VerifiedReceipt $receipt): ProviderFileAsset|ContextCacheAsset

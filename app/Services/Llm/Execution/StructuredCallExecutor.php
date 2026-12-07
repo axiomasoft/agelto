@@ -79,7 +79,7 @@ final readonly class StructuredCallExecutor
         try {
             if ($outcome->status !== null && ($body = $outcome->body()) !== null) {
                 try {
-                    $receipt = $this->ledger->capture($this->requests->get($operation->physicalCallId), $outcome->status, $body);
+                    $receipt = $this->ledger->capture($this->requests->get($operation->physicalCallId), $outcome->status, $body, $outcome->headers);
                     if ($wire->assetKey !== null && $receipt->assessment->outcome === ReceiptOutcome::Success) {
                         $this->assets->restore($wire->assetKey, $receipt);
                     }

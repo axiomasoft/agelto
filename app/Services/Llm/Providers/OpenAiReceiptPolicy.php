@@ -16,9 +16,11 @@ use App\Enums\Llm\ProviderErrorKind;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\LlmModel;
 use App\Services\Llm\Execution\AssetRecoveryPolicy;
+use App\Services\Llm\Execution\HeaderAwareReceiptPolicy;
 
-final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
+final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderAwareReceiptPolicy
 {
     private const array BALANCE_EXHAUSTED_CODES = [
         'credit_balance_exhausted',
@@ -162,14 +164,23 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
         );
     }
 
-    public function assess(OperationPurpose $purpose, int $httpStatus, string $body): ReceiptAssessment
+    /** @param array<string, string|list<string>> $headers */
+    public function assessWithHeaders(OperationPurpose $purpose, int $httpStatus, string $body, array $headers = []): ReceiptAssessment
+    {
+        return $this->assess($purpose, $httpStatus, $body, $headers);
+    }
+
+    /** @param array<string, string|list<string>> $headers */
+    public function assess(OperationPurpose $purpose, int $httpStatus, string $body, array $headers = []): ReceiptAssessment
     {
         if ($httpStatus === 503) {
-            return self::nonbillable(503);
+            $classification = $this->classifyHttpError(503, $body, $headers);
+
+            return self::nonbillable(503, $classification->retryAfterSeconds);
         }
 
         if ($httpStatus === 429) {
-            $classification = $this->classifyHttpError($httpStatus, $body);
+            $classification = $this->classifyHttpError($httpStatus, $body, $headers);
             if ($classification->kind === ProviderErrorKind::BalanceExhausted) {
                 $code = $classification->providerCode ?? 'credit_balance_exhausted';
                 self::logClientRejection($purpose, 429, $code);
@@ -183,7 +194,7 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
                 return self::zeroBilledError("openai/2:http_429_spend_limit_exceeded:{$code}");
             }
 
-            return self::nonbillable(429);
+            return self::nonbillable(429, $classification->retryAfterSeconds);
         }
 
         if ($httpStatus === 402) {
@@ -192,7 +203,7 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
             return self::zeroBilledError('openai/2:http_402_balance_exhausted');
         }
 
-        if ($httpStatus === 404 && $purpose === OperationPurpose::Lookup) {
+        if ($httpStatus === 404 && in_array($purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true)) {
             return self::nonbillable(404);
         }
 
@@ -234,8 +245,8 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
             return $unknown;
         }
 
-        if (in_array($purpose, [OperationPurpose::FileUpload, OperationPurpose::Lookup], true)) {
-            return $this->assessFileAssetResponse($value, $unknown);
+        if (in_array($purpose, [OperationPurpose::FileUpload, OperationPurpose::Lookup, OperationPurpose::Delete], true)) {
+            return $this->assessFileAssetResponse($purpose, $value, $unknown);
         }
 
         if ($this->isResponsesApiEnvelope($value)) {
@@ -267,6 +278,14 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
         }
 
         $uri = OpenAiFileClient::toProviderUri($value['id']);
+        $fileSizeBytes = is_int($value['bytes'] ?? null) && $value['bytes'] > 0 ? $value['bytes'] : null;
+        if (($value['deleted'] ?? null) === true) {
+            return new ProviderFileAsset($key, $uri, 'FAILED', gmdate('c', 0), $fileSizeBytes);
+        }
+        if ($receipt->call->purpose === OperationPurpose::Delete) {
+            throw new OperationDenied('file_metadata_invalid');
+        }
+
         $rawStatus = is_string($value['status'] ?? null) ? strtolower($value['status']) : 'processed';
         $state = match ($rawStatus) {
             'processed', 'uploaded' => 'ACTIVE',
@@ -279,24 +298,19 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
             ? $value['expires_at']
             : (is_int($value['created_at'] ?? null) ? $value['created_at'] + 30 * 86400 : time() + 30 * 86400);
 
-        return new ProviderFileAsset($key, $uri, $state, gmdate('c', $expiresAtUnix));
+        return new ProviderFileAsset($key, $uri, $state, gmdate('c', $expiresAtUnix), $fileSizeBytes);
     }
 
     /** @param array<array-key, mixed> $value */
-    private function assessFileAssetResponse(array $value, ReceiptAssessment $unknown): ReceiptAssessment
+    private function assessFileAssetResponse(OperationPurpose $purpose, array $value, ReceiptAssessment $unknown): ReceiptAssessment
     {
-        if (($value['object'] ?? null) === 'file'
-            && is_string($value['id'] ?? null)
-            && preg_match('/^file-[a-zA-Z0-9_-]+$/D', $value['id']) === 1) {
-            return new ReceiptAssessment(
-                outcome: ReceiptOutcome::Success,
-                cost: '0',
-                policyEvidence: 'openai/2:file_asset_metadata',
-                usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
-            );
+        if (($value['object'] ?? null) !== 'file'
+            || ! is_string($value['id'] ?? null)
+            || preg_match('/^file-[a-zA-Z0-9_-]+$/D', $value['id']) !== 1) {
+            return $unknown;
         }
 
-        if (($value['object'] ?? null) === 'file' && ($value['deleted'] ?? null) === true) {
+        if (($value['deleted'] ?? null) === true) {
             return new ReceiptAssessment(
                 outcome: ReceiptOutcome::Success,
                 cost: '0',
@@ -305,7 +319,16 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
             );
         }
 
-        return $unknown;
+        if ($purpose === OperationPurpose::Delete) {
+            return $unknown;
+        }
+
+        return new ReceiptAssessment(
+            outcome: ReceiptOutcome::Success,
+            cost: '0',
+            policyEvidence: 'openai/2:file_asset_metadata',
+            usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
+        );
     }
 
     /** @param array<array-key, mixed> $value */
@@ -324,6 +347,9 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
         }
 
         $model = self::provenance($value['model'] ?? null);
+        if ($model !== null && LlmModel::isBannedModelKey($model)) {
+            return $unknown;
+        }
         $finishReason = self::mapResponsesFinishReason($value);
         $rawUsage = $value['usage'] ?? null;
 
@@ -358,6 +384,9 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
             return $unknown;
         }
         $model = self::provenance($value['model'] ?? null);
+        if ($model !== null && LlmModel::isBannedModelKey($model)) {
+            return $unknown;
+        }
         $choice = $choices[0] ?? null;
         $rawFinish = is_array($choice) ? ($choice['finish_reason'] ?? null) : null;
         $finishReason = self::mapFinishReason($rawFinish);
@@ -398,13 +427,14 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy
         return in_array($signal, self::SPEND_LIMIT_CODES, true) || str_ends_with($signal, '_spend_limit_exceeded');
     }
 
-    private static function nonbillable(int $status): ReceiptAssessment
+    private static function nonbillable(int $status, ?int $retryAfterSeconds = null): ReceiptAssessment
     {
         return new ReceiptAssessment(
             outcome: ReceiptOutcome::NonbillableRetry,
             cost: '0',
             policyEvidence: "openai/1:http_{$status}_known_nonbillable_retry",
             usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
+            retryAfterSeconds: $retryAfterSeconds,
         );
     }
 

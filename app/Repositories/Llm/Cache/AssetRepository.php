@@ -31,7 +31,13 @@ final readonly class AssetRepository
             return null;
         }
 
-        return new ProviderFileAsset($key, $row->string('provider_uri'), $row->string('state'), $row->string('expires_at'));
+        return new ProviderFileAsset(
+            $key,
+            $row->string('provider_uri'),
+            $row->string('state'),
+            $row->string('expires_at'),
+            $row->nullableInt('file_size_bytes'),
+        );
     }
 
     public function findCache(ContextCacheKey $key): ?ContextCacheAsset
@@ -53,7 +59,7 @@ final readonly class AssetRepository
         foreach (['llm_file_assets' => 'provider_uri', 'llm_context_caches' => 'provider_name'] as $table => $column) {
             $query = DB::table($table)->where('provider_id', $provider->int('id'))
                 ->where('account_id', $call->context->account)->where('api_surface', $call->context->apiVersion);
-            if ($call->purpose === OperationPurpose::Lookup) {
+            if (in_array($call->purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true)) {
                 $query->where($column, $resource);
             } else {
                 $query->where('creation_token', $call->authorization->physicalCallId);
@@ -67,7 +73,7 @@ final readonly class AssetRepository
                 if ($key instanceof ContextCacheKey && $row->string('model') !== $call->context->model) {
                     throw new OperationDenied('asset_operation_identity_drift');
                 }
-                if ($call->purpose !== OperationPurpose::Lookup || $key->hash === $call->inputHash) {
+                if (! in_array($call->purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true) || $key->hash === $call->inputHash) {
                     $keys[] = $key;
                 }
             }
@@ -130,7 +136,7 @@ final readonly class AssetRepository
         $key = $asset->key;
         $this->assertCall($key, $call, lookup: true);
         $row = $this->row($this->query($key)->lockForUpdate()) ?? throw new OperationDenied('asset_creation_missing');
-        if ($call->purpose !== OperationPurpose::Lookup && $row->nullableString('creation_token') !== $call->authorization->physicalCallId) {
+        if (! in_array($call->purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true) && $row->nullableString('creation_token') !== $call->authorization->physicalCallId) {
             throw new OperationDenied('asset_creation_owner_drift');
         }
         if ($call->purpose === OperationPurpose::Lookup && $row->nullableString('expires_at') !== null
@@ -138,10 +144,19 @@ final readonly class AssetRepository
             throw new OperationDenied('asset_lookup_cannot_extend_ttl');
         }
         if ($asset instanceof ProviderFileAsset) {
-            if ($call->purpose === OperationPurpose::Lookup && $row->nullableString('provider_uri') !== $asset->uri) {
+            if (in_array($call->purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true) && $row->nullableString('provider_uri') !== $asset->uri) {
                 throw new OperationDenied('asset_lookup_identity_drift');
             }
-            $this->query($key)->update(['provider_uri' => $asset->uri, 'state' => $asset->state, 'expires_at' => $asset->expiresAt]);
+            if ($call->purpose === OperationPurpose::Delete || $asset->state === 'FAILED' && strtotime($asset->expiresAt) <= time()) {
+                $this->query($key)->update(['state' => 'expired', 'expires_at' => DB::raw('clock_timestamp()')]);
+
+                return;
+            }
+            $update = ['provider_uri' => $asset->uri, 'state' => $asset->state, 'expires_at' => $asset->expiresAt];
+            if ($asset->fileSizeBytes !== null) {
+                $update['file_size_bytes'] = $asset->fileSizeBytes;
+            }
+            $this->query($key)->update($update);
         } else {
             if ($call->purpose === OperationPurpose::Lookup && $row->nullableString('provider_name') !== $asset->name) {
                 throw new OperationDenied('asset_lookup_identity_drift');
@@ -161,11 +176,11 @@ final readonly class AssetRepository
         }
     }
 
-    /** A verified lookup 404 invalidates a handle, never authorizes a new operation by itself. */
+    /** A verified lookup 404 or delete invalidates a handle, never authorizes a new operation by itself. */
     public function expire(FileAssetKey|ContextCacheKey $key, ProviderCall $call): void
     {
         $this->assertCall($key, $call, lookup: true);
-        if ($call->purpose !== OperationPurpose::Lookup) {
+        if (! in_array($call->purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true)) {
             throw new OperationDenied('asset_lookup_required');
         }
         $this->query($key)->update([$key instanceof FileAssetKey ? 'state' : 'creation_state' => 'expired', 'expires_at' => DB::raw('clock_timestamp()')]);
@@ -194,7 +209,7 @@ final readonly class AssetRepository
                     ->whereColumn(first: 'c.account_id', operator: "{$table}.account_id")
                     ->whereColumn(first: 'c.api_surface', operator: "{$table}.api_surface")
                     ->where(function (Builder $operations) use ($table): void {
-                        $operations->where(column: 'r.purpose', operator: OperationPurpose::Lookup->value)
+                        $operations->whereIn(column: 'r.purpose', values: [OperationPurpose::Lookup->value, OperationPurpose::Delete->value])
                             ->orWhereColumn(first: 'c.physical_call_id', operator: "{$table}.creation_token");
                     });
             })
@@ -206,7 +221,7 @@ final readonly class AssetRepository
         $key instanceof FileAssetKey ? $key->assertContext($call->context) : null;
         if ($key instanceof ContextCacheKey && $key->context != $call->context
             || ! in_array($call->purpose, $key instanceof FileAssetKey
-                ? [OperationPurpose::FileUpload, ...($lookup ? [OperationPurpose::Lookup] : [])]
+                ? [OperationPurpose::FileUpload, ...($lookup ? [OperationPurpose::Lookup, OperationPurpose::Delete] : [])]
                 : [OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh, ...($lookup ? [OperationPurpose::Lookup] : [])], true)) {
             throw new OperationDenied('asset_operation_identity_drift');
         }

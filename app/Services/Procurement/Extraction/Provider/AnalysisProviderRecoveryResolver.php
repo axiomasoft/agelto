@@ -183,7 +183,7 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
             OperationPurpose::Generate => ProviderOperationPurpose::Generation,
             OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh, OperationPurpose::CacheStorage => ProviderOperationPurpose::Cache,
             OperationPurpose::FileUpload => ProviderOperationPurpose::File,
-            OperationPurpose::Lookup => ProviderOperationPurpose::Lookup,
+            OperationPurpose::Lookup, OperationPurpose::Delete => ProviderOperationPurpose::Lookup,
         };
     }
 }
