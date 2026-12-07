@@ -15,6 +15,14 @@ use Illuminate\Support\Str;
 /** Pure immutable wire, without credentials or any authority to send it. */
 final readonly class ProviderWireRequest
 {
+    private const int MAX_JSON_BODY_BYTES = 8_650_752;
+
+    /** Covers 50 MiB PDF uploads plus multipart headers/boundaries. */
+    private const int MAX_FILE_UPLOAD_BODY_BYTES = 53_477_376;
+
+    /** Covers up to 50 MiB inline base64-encoded PDF payloads plus JSON envelope. */
+    private const int MAX_INLINE_PDF_JSON_BODY_BYTES = 73_400_320;
+
     private const array ALLOWED_JSON_HEADERS = [
         'OpenAI-Organization',
         'OpenAI-Project',
@@ -42,13 +50,18 @@ final readonly class ProviderWireRequest
     ) {
         $url = parse_url($endpoint);
         $origin = parse_url($allowedOrigin);
+        $maxBodyBytes = $this->maxBodyBytes($operation);
+        $queryAllowed = ! isset($url['query'])
+            || $url['query'] === 'updateMask=ttl'
+            || preg_match('/^api-version=[a-zA-Z0-9._-]+$/D', $url['query']) === 1;
+
         if (! in_array($method, ['POST', 'GET', 'PATCH', 'DELETE'], true) || ! is_array($url) || ! is_array($origin)
             || ! isset($url['scheme'], $url['host']) || isset($url['user']) || isset($url['pass'])
-            || isset($url['query']) && $url['query'] !== 'updateMask=ttl' || isset($url['fragment'])
+            || ! $queryAllowed || isset($url['fragment'])
             || array_diff_key($origin, array_flip(['scheme', 'host', 'port'])) !== []
             || $url['scheme'] !== ($origin['scheme'] ?? null) || $url['host'] !== ($origin['host'] ?? null)
             || ($url['port'] ?? null) !== ($origin['port'] ?? null)
-            || ! in_array($url['scheme'], ['http', 'https'], true) || strlen($body) > 8_650_752) {
+            || ! in_array($url['scheme'], ['http', 'https'], true) || strlen($body) > $maxBodyBytes) {
             throw new \InvalidArgumentException('Invalid sealed wire origin/method/body.');
         }
         if ($contentType === 'application/json') {
@@ -57,16 +70,15 @@ final readonly class ProviderWireRequest
             } elseif (! in_array($method, ['GET', 'DELETE'], true)) {
                 throw new \InvalidArgumentException('Missing sealed JSON body.');
             }
-            foreach ($headers as $headerName => $headerValue) {
-                if (! in_array($headerName, self::ALLOWED_JSON_HEADERS, true)
-                    || $headerValue === ''
-                    || preg_match('/[\r\n\x00]/', $headerValue) === 1) {
-                    throw new \InvalidArgumentException('Unsupported JSON wire headers.');
-                }
-            }
-        } elseif ($operation->identity->purpose !== OperationPurpose::FileUpload || $method !== 'POST'
-            || preg_match('/^multipart\/related; boundary=agelto-[a-f0-9]{64}$/D', $contentType) !== 1
-            || $headers !== ['X-Goog-Upload-Protocol' => 'multipart']) {
+            $this->assertAllowedHeaders($headers);
+        } elseif ($operation->identity->purpose === OperationPurpose::FileUpload && $method === 'POST'
+            && preg_match('/^multipart\/related; boundary=agelto-[a-f0-9]{64}$/D', $contentType) === 1
+            && $headers === ['X-Goog-Upload-Protocol' => 'multipart']) {
+            // Valid Gemini Files API multipart/related upload.
+        } elseif ($operation->identity->purpose === OperationPurpose::FileUpload && $method === 'POST'
+            && preg_match('/^multipart\/form-data; boundary=agelto-[a-f0-9]{64}$/D', $contentType) === 1) {
+            $this->assertAllowedHeaders($headers);
+        } else {
             throw new \InvalidArgumentException('Unsupported sealed media wire.');
         }
         $this->bodyHash = hash('sha256', $body);
@@ -118,5 +130,29 @@ final readonly class ProviderWireRequest
     public function __debugInfo(): array
     {
         return ['fingerprint' => $this->fingerprint];
+    }
+
+    private function maxBodyBytes(ProviderOperationPlan $operation): int
+    {
+        if ($operation->identity->purpose === OperationPurpose::FileUpload) {
+            return self::MAX_FILE_UPLOAD_BODY_BYTES;
+        }
+        if ($operation->generation !== null && $operation->generation->inlineFiles !== []) {
+            return self::MAX_INLINE_PDF_JSON_BODY_BYTES;
+        }
+
+        return self::MAX_JSON_BODY_BYTES;
+    }
+
+    /** @param array<string, string> $headers */
+    private function assertAllowedHeaders(array $headers): void
+    {
+        foreach ($headers as $headerName => $headerValue) {
+            if (! in_array($headerName, self::ALLOWED_JSON_HEADERS, true)
+                || $headerValue === ''
+                || preg_match('/[\r\n\x00]/', $headerValue) === 1) {
+                throw new \InvalidArgumentException('Unsupported JSON wire headers.');
+            }
+        }
     }
 }

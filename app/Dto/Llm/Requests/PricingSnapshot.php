@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace App\Dto\Llm\Requests;
 
 use App\Enums\Llm\OperationPurpose;
+use App\Models\Llm\LlmModel;
 use App\Services\Llm\Schema\CanonicalJson;
 
-/** Integer microcurrency; rates are per million tokens, storage per token-hour. */
+/**
+ * Immutable pricing snapshot (Schema v2 with v1 backwards compatibility).
+ * Rates are integer microcurrency per 1,000,000 tokens; storage is per token-hour.
+ */
 final readonly class PricingSnapshot
 {
     public string $json;
@@ -15,7 +19,19 @@ final readonly class PricingSnapshot
     /** @var numeric-string */
     public string $upperBound;
 
-    public int $schemaVersion;
+    /** @var numeric-string */
+    public string $longContextInputMultiplier;
+
+    /** @var numeric-string */
+    public string $longContextOutputMultiplier;
+
+    /** @var numeric-string */
+    public string $tierMultiplier;
+
+    /** @var numeric-string */
+    public string $regionalMultiplier;
+
+    public string $plannedCacheTtl;
 
     public function __construct(
         public string $currency,
@@ -35,23 +51,37 @@ final readonly class PricingSnapshot
         public string $boundEvidence,
         public string $validUntil,
         public ?int $cachedInputPerMillion = null,
-        int $schemaVersion = 1,
+        public int $schemaVersion = 1,
         public ?int $cacheWrite30mPerMillion = null,
         public ?int $cacheWrite12hPerMillion = null,
         public ?int $longContextThresholdTokens = null,
-        public ?string $longContextInputMultiplier = null,
-        public ?string $longContextOutputMultiplier = null,
+        ?string $longContextInputMultiplier = null,
+        ?string $longContextOutputMultiplier = null,
         public ?string $serviceTier = null,
-        public ?string $tierMultiplier = null,
-        public ?string $regionalMultiplier = null,
-        public ?string $plannedCacheTtl = null,
+        ?string $tierMultiplier = null,
+        ?string $regionalMultiplier = null,
+        ?string $plannedCacheTtl = null,
     ) {
+        $resolvedPlannedTtl = $plannedCacheTtl ?? 'none';
         if (preg_match('/^[A-Z]{3}$/D', $currency) !== 1 || $version === '' || $boundEvidence === ''
-            || strtotime($validUntil) === false || $schemaVersion < 1) {
+            || strtotime($validUntil) === false || ! in_array($schemaVersion, [1, 2], true)
+            || ! in_array($resolvedPlannedTtl, ['none', '30m', '12h'], true)) {
             throw new \InvalidArgumentException('pricing_configuration_hold');
         }
-        $bounded = [$inputMaxTokens, $outputMaxTokens, $thinkingMaxTokens, $inputPerMillion, $outputPerMillion,
-            $thinkingPerMillion, $fixedCharge, $cacheCreateCharge, $storageTokenHoursMax, $storagePerTokenHour];
+        $this->plannedCacheTtl = $resolvedPlannedTtl;
+
+        $bounded = [
+            $inputMaxTokens,
+            $outputMaxTokens,
+            $thinkingMaxTokens,
+            $inputPerMillion,
+            $outputPerMillion,
+            $thinkingPerMillion,
+            $fixedCharge,
+            $cacheCreateCharge,
+            $storageTokenHoursMax,
+            $storagePerTokenHour,
+        ];
         foreach ([$cachedInputPerMillion, $cacheWrite30mPerMillion, $cacheWrite12hPerMillion] as $optionalRate) {
             if ($optionalRate !== null) {
                 $bounded[] = $optionalRate;
@@ -62,76 +92,115 @@ final readonly class PricingSnapshot
                 throw new \InvalidArgumentException('Unbounded pricing.');
             }
         }
-        if ($longContextThresholdTokens !== null && ($longContextThresholdTokens < 1 || $longContextThresholdTokens > 1_000_000_000)) {
-            throw new \InvalidArgumentException('Invalid long-context threshold.');
-        }
-        foreach ([$longContextInputMultiplier, $longContextOutputMultiplier, $tierMultiplier, $regionalMultiplier] as $multiplier) {
-            self::normalizeMultiplier($multiplier);
+        if ($longContextThresholdTokens !== null && ($longContextThresholdTokens < 1 || $longContextThresholdTokens > 1_000_000_000_000)) {
+            throw new \InvalidArgumentException('Unbounded pricing.');
         }
         if ($serviceTier !== null && ($serviceTier === '' || strlen($serviceTier) > 32)) {
             throw new \InvalidArgumentException('Invalid service tier.');
         }
-        if ($plannedCacheTtl !== null && ! in_array($plannedCacheTtl, ['none', '30m', '12h'], true)) {
-            throw new \InvalidArgumentException('Invalid planned cache TTL.');
-        }
 
-        $hasV2Fields = $cacheWrite30mPerMillion !== null
-            || $cacheWrite12hPerMillion !== null
-            || $longContextThresholdTokens !== null
-            || $longContextInputMultiplier !== null
-            || $longContextOutputMultiplier !== null
-            || $serviceTier !== null
-            || $tierMultiplier !== null
-            || $regionalMultiplier !== null
-            || $plannedCacheTtl !== null;
-        $this->schemaVersion = $hasV2Fields ? max(2, $schemaVersion) : $schemaVersion;
+        $this->longContextInputMultiplier = self::validatedMultiplier($longContextInputMultiplier ?? '1.0', 'long_context_input_multiplier');
+        $this->longContextOutputMultiplier = self::validatedMultiplier($longContextOutputMultiplier ?? '1.0', 'long_context_output_multiplier');
+        $this->tierMultiplier = self::validatedMultiplier($tierMultiplier ?? '1.0', 'tier_multiplier');
+        $this->regionalMultiplier = self::validatedMultiplier($regionalMultiplier ?? '1.0', 'regional_multiplier');
 
-        $longContextActive = $longContextThresholdTokens !== null && $inputMaxTokens > $longContextThresholdTokens;
-        $inputLongMult = self::normalizeMultiplier($longContextActive ? $longContextInputMultiplier : null);
-        $outputLongMult = self::normalizeMultiplier($longContextActive ? $longContextOutputMultiplier : null);
-        $commonMult = bcmul(self::normalizeMultiplier($tierMultiplier), self::normalizeMultiplier($regionalMultiplier), 8);
-
-        $effectiveInputRate = match ($plannedCacheTtl) {
-            '30m' => max($inputPerMillion, $cacheWrite30mPerMillion ?? $inputPerMillion),
-            '12h' => max($inputPerMillion, $cacheWrite12hPerMillion ?? $inputPerMillion),
-            default => $inputPerMillion,
-        };
-
-        $inputCost = bcmul(bcmul((string) $inputMaxTokens, (string) $effectiveInputRate, 8), bcmul($inputLongMult, $commonMult, 8), 8);
-        $outputCost = bcmul(bcmul((string) $outputMaxTokens, (string) $outputPerMillion, 8), bcmul($outputLongMult, $commonMult, 8), 8);
-        $thinkingCost = $thinkingIncludedInOutput
-            ? '0.00000000'
-            : bcmul(bcmul((string) $thinkingMaxTokens, (string) $thinkingPerMillion, 8), bcmul($outputLongMult, $commonMult, 8), 8);
-
-        $tokens = bcadd(bcadd($inputCost, $outputCost, 8), $thinkingCost, 8);
-        $micros = bcadd(self::ceilMicros($tokens), bcadd((string) $fixedCharge, (string) $cacheCreateCharge, 0), 0);
-        $micros = bcadd($micros, bcmul((string) $storageTokenHoursMax, (string) $storagePerTokenHour, 0), 0);
-        if (bccomp($micros, '1000000000000000') > 0) {
+        $micros = CostMath::upperBoundMicros($this, $this->plannedCacheTtl);
+        if (bccomp($micros, '1000000000000000', 0) > 0) {
             throw new \InvalidArgumentException('Unbounded pricing.');
         }
         $this->upperBound = bcdiv($micros, '1000000', 8);
-        $encoded = ['version' => $version, 'currency' => $currency, 'purpose' => $purpose->value,
-            'units' => 'microcurrency_per_million_tokens', 'input_max_tokens' => $inputMaxTokens, 'output_max_tokens' => $outputMaxTokens,
-            'thinking_max_tokens' => $thinkingMaxTokens, 'thinking_included_in_output' => $thinkingIncludedInOutput,
-            'input_per_million' => $inputPerMillion, 'output_per_million' => $outputPerMillion, 'thinking_per_million' => $thinkingPerMillion,
-            'fixed_charge' => $fixedCharge, 'cache_create_charge' => $cacheCreateCharge, 'storage_token_hours_max' => $storageTokenHoursMax,
-            'storage_per_token_hour' => $storagePerTokenHour, 'bound_evidence' => $boundEvidence, 'valid_until' => $validUntil, 'upper_bound' => $this->upperBound];
+
+        $encoded = [
+            'version' => $version,
+            'currency' => $currency,
+            'purpose' => $purpose->value,
+            'units' => 'microcurrency_per_million_tokens',
+            'input_max_tokens' => $inputMaxTokens,
+            'output_max_tokens' => $outputMaxTokens,
+            'thinking_max_tokens' => $thinkingMaxTokens,
+            'thinking_included_in_output' => $thinkingIncludedInOutput,
+            'input_per_million' => $inputPerMillion,
+            'output_per_million' => $outputPerMillion,
+            'thinking_per_million' => $thinkingPerMillion,
+            'fixed_charge' => $fixedCharge,
+            'cache_create_charge' => $cacheCreateCharge,
+            'storage_token_hours_max' => $storageTokenHoursMax,
+            'storage_per_token_hour' => $storagePerTokenHour,
+            'bound_evidence' => $boundEvidence,
+            'valid_until' => $validUntil,
+            'upper_bound' => $this->upperBound,
+        ];
         if ($cachedInputPerMillion !== null) {
             $encoded['cached_input_per_million'] = $cachedInputPerMillion;
         }
-        if ($this->schemaVersion >= 2) {
-            $encoded['schema_version'] = $this->schemaVersion;
-            $encoded['cache_write_30m_per_million'] = $cacheWrite30mPerMillion;
-            $encoded['cache_write_12h_per_million'] = $cacheWrite12hPerMillion;
-            $encoded['long_context_threshold_tokens'] = $longContextThresholdTokens;
-            $encoded['long_context_input_multiplier'] = $longContextInputMultiplier;
-            $encoded['long_context_output_multiplier'] = $longContextOutputMultiplier;
-            $encoded['service_tier'] = $serviceTier;
-            $encoded['tier_multiplier'] = $tierMultiplier;
-            $encoded['regional_multiplier'] = $regionalMultiplier;
-            $encoded['planned_cache_ttl'] = $plannedCacheTtl;
+        if ($schemaVersion >= 2) {
+            $encoded['schema_version'] = $schemaVersion;
+            $encoded['long_context_input_multiplier'] = $this->longContextInputMultiplier;
+            $encoded['long_context_output_multiplier'] = $this->longContextOutputMultiplier;
+            $encoded['tier_multiplier'] = $this->tierMultiplier;
+            $encoded['regional_multiplier'] = $this->regionalMultiplier;
+            $encoded['planned_cache_ttl'] = $this->plannedCacheTtl;
+            if ($cacheWrite30mPerMillion !== null) {
+                $encoded['cache_write_30m_per_million'] = $cacheWrite30mPerMillion;
+            }
+            if ($cacheWrite12hPerMillion !== null) {
+                $encoded['cache_write_12h_per_million'] = $cacheWrite12hPerMillion;
+            }
+            if ($longContextThresholdTokens !== null) {
+                $encoded['long_context_threshold_tokens'] = $longContextThresholdTokens;
+            }
+            if ($serviceTier !== null) {
+                $encoded['service_tier'] = $serviceTier;
+            }
         }
         $this->json = CanonicalJson::encode($encoded);
+    }
+
+    public static function fromModel(
+        LlmModel $model,
+        OperationPurpose $purpose,
+        int $inputMaxTokens,
+        int $outputMaxTokens,
+        int $thinkingMaxTokens,
+        string $boundEvidence,
+        string $validUntil,
+        string $tierMultiplier = '1.0',
+        string $regionalMultiplier = '1.0',
+        string $plannedCacheTtl = 'none',
+        string $version = 'catalog/2',
+        ?string $serviceTier = null,
+    ): self {
+        $currency = is_string($model->pricing['currency'] ?? null) ? $model->pricing['currency'] : 'USD';
+
+        return new self(
+            currency: $currency,
+            version: $version,
+            purpose: $purpose,
+            inputMaxTokens: $inputMaxTokens,
+            outputMaxTokens: $outputMaxTokens,
+            thinkingMaxTokens: $thinkingMaxTokens,
+            thinkingIncludedInOutput: $model->thinkingIncludedInOutput(),
+            inputPerMillion: $model->inputPer1mMicros(),
+            outputPerMillion: $model->outputPer1mMicros(),
+            thinkingPerMillion: $model->thinkingPer1mMicros(),
+            fixedCharge: 0,
+            cacheCreateCharge: 0,
+            storageTokenHoursMax: 0,
+            storagePerTokenHour: 0,
+            boundEvidence: $boundEvidence,
+            validUntil: $validUntil,
+            cachedInputPerMillion: $model->cachedInputPer1mMicros(),
+            schemaVersion: 2,
+            cacheWrite30mPerMillion: $model->cacheWrite30mPer1mMicros(),
+            cacheWrite12hPerMillion: $model->cacheWrite12hPer1mMicros(),
+            longContextThresholdTokens: $model->long_context_threshold_tokens,
+            longContextInputMultiplier: $model->longContextInputMultiplier(),
+            longContextOutputMultiplier: $model->longContextOutputMultiplier(),
+            serviceTier: $serviceTier,
+            tierMultiplier: $tierMultiplier,
+            regionalMultiplier: $regionalMultiplier,
+            plannedCacheTtl: $plannedCacheTtl,
+        );
     }
 
     public static function restore(string $json): self
@@ -140,6 +209,10 @@ final readonly class PricingSnapshot
         if (! is_array($data)) {
             throw new \InvalidArgumentException('Invalid pricing snapshot.');
         }
+
+        $schemaVersion = array_key_exists('schema_version', $data)
+            ? self::intField($data, 'schema_version')
+            : 1;
 
         return new self(
             currency: self::stringField($data, 'currency'),
@@ -158,73 +231,42 @@ final readonly class PricingSnapshot
             storagePerTokenHour: self::intField($data, 'storage_per_token_hour'),
             boundEvidence: self::stringField($data, 'bound_evidence'),
             validUntil: self::stringField($data, 'valid_until'),
-            cachedInputPerMillion: self::nullableIntField($data, 'cached_input_per_million'),
-            schemaVersion: array_key_exists('schema_version', $data) ? self::intField($data, 'schema_version') : 1,
-            cacheWrite30mPerMillion: self::nullableIntField($data, 'cache_write_30m_per_million'),
-            cacheWrite12hPerMillion: self::nullableIntField($data, 'cache_write_12h_per_million'),
-            longContextThresholdTokens: self::nullableIntField($data, 'long_context_threshold_tokens'),
-            longContextInputMultiplier: self::nullableStringField($data, 'long_context_input_multiplier'),
-            longContextOutputMultiplier: self::nullableStringField($data, 'long_context_output_multiplier'),
+            cachedInputPerMillion: self::optionalIntField($data, 'cached_input_per_million'),
+            schemaVersion: $schemaVersion,
+            cacheWrite30mPerMillion: self::optionalIntField($data, 'cache_write_30m_per_million'),
+            cacheWrite12hPerMillion: self::optionalIntField($data, 'cache_write_12h_per_million'),
+            longContextThresholdTokens: self::optionalIntField($data, 'long_context_threshold_tokens'),
+            longContextInputMultiplier: self::optionalStringField($data, 'long_context_input_multiplier', '1.0'),
+            longContextOutputMultiplier: self::optionalStringField($data, 'long_context_output_multiplier', '1.0'),
             serviceTier: self::nullableStringField($data, 'service_tier'),
-            tierMultiplier: self::nullableStringField($data, 'tier_multiplier'),
-            regionalMultiplier: self::nullableStringField($data, 'regional_multiplier'),
-            plannedCacheTtl: self::nullableStringField($data, 'planned_cache_ttl'),
+            tierMultiplier: self::optionalStringField($data, 'tier_multiplier', '1.0'),
+            regionalMultiplier: self::optionalStringField($data, 'regional_multiplier', '1.0'),
+            plannedCacheTtl: self::optionalStringField($data, 'planned_cache_ttl', 'none'),
         );
     }
 
     /** @return numeric-string */
     public function calculateActualCost(ProviderUsage $usage): string
     {
-        $cachedRate = $this->cachedInputPerMillion ?? $this->inputPerMillion;
-        $totalInput = $usage->uncachedInput + $usage->cachedInput;
-        $longContextActive = $this->longContextThresholdTokens !== null && $totalInput > $this->longContextThresholdTokens;
-        $inputLongMult = self::normalizeMultiplier($longContextActive ? $this->longContextInputMultiplier : null);
-        $outputLongMult = self::normalizeMultiplier($longContextActive ? $this->longContextOutputMultiplier : null);
-        $commonMult = bcmul(self::normalizeMultiplier($this->tierMultiplier), self::normalizeMultiplier($this->regionalMultiplier), 8);
-        $inputMult = bcmul($inputLongMult, $commonMult, 8);
-        $outputMult = bcmul($outputLongMult, $commonMult, 8);
+        return CostMath::actualCostUsd($this, $usage);
+    }
 
-        $uncachedTokens = bcmul(bcmul((string) $usage->uncachedInput, (string) $this->inputPerMillion, 8), $inputMult, 8);
-        $cachedTokens = bcmul(bcmul((string) $usage->cachedInput, (string) $cachedRate, 8), $inputMult, 8);
-        $output = (string) $usage->output;
-        $thinking = (string) $usage->thinking;
-        if ($this->thinkingIncludedInOutput) {
-            $output = bcadd($output, $thinking, 0);
-            $thinking = '0';
-        }
-        $outputCost = bcmul(bcmul($output, (string) $this->outputPerMillion, 8), $outputMult, 8);
-        $thinkingCost = bcmul(bcmul($thinking, (string) $this->thinkingPerMillion, 8), $outputMult, 8);
-        $tokens = bcadd(bcadd($uncachedTokens, $cachedTokens, 8), bcadd($outputCost, $thinkingCost, 8), 8);
-        $micros = self::ceilMicros($tokens);
-        $charges = bcadd((string) $this->fixedCharge, (string) $this->cacheCreateCharge, 0);
-        $storage = bcmul((string) $usage->cacheStorageTokenHours, (string) $this->storagePerTokenHour, 0);
-
-        return bcdiv(bcadd(bcadd($micros, $charges, 0), $storage, 0), '1000000', 8);
+    public function calculateActualCostMicros(ProviderUsage $usage): int
+    {
+        return CostMath::actualCostMicros($this, $usage);
     }
 
     /** @return numeric-string */
-    private static function normalizeMultiplier(?string $multiplier): string
+    private static function validatedMultiplier(string $value, string $field): string
     {
-        if ($multiplier === null) {
-            return '1.0';
+        if (! is_numeric($value)
+            || preg_match('/^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})?$/D', $value) !== 1
+            || bccomp($value, '0', 6) <= 0
+            || bccomp($value, '100', 6) > 0) {
+            throw new \InvalidArgumentException('Invalid pricing multiplier field: '.$field);
         }
 
-        if (preg_match('/^\d+(?:\.\d+)?$/D', $multiplier) !== 1 || ! is_numeric($multiplier)
-            || bccomp($multiplier, '0', 8) <= 0 || bccomp($multiplier, '1000', 8) > 0) {
-            throw new \InvalidArgumentException('Invalid pricing multiplier.');
-        }
-
-        return $multiplier;
-    }
-
-    /** @return numeric-string */
-    private static function ceilMicros(string $tokenNanocents): string
-    {
-        $normalized = is_numeric($tokenNanocents) ? $tokenNanocents : '0';
-        $quotient = bcdiv($normalized, '1000000', 0);
-        $remainder = bcsub($normalized, bcmul($quotient, '1000000', 8), 8);
-
-        return bccomp($remainder, '0', 8) > 0 ? bcadd($quotient, '1', 0) : $quotient;
+        return $value;
     }
 
     /** @param array<mixed> $data */
@@ -249,6 +291,16 @@ final readonly class PricingSnapshot
     }
 
     /** @param array<mixed> $data */
+    private static function optionalStringField(array $data, string $key, string $default): string
+    {
+        if (! array_key_exists($key, $data) || $data[$key] === null) {
+            return $default;
+        }
+
+        return self::stringField($data, $key);
+    }
+
+    /** @param array<mixed> $data */
     private static function intField(array $data, string $key): int
     {
         $value = $data[$key] ?? null;
@@ -260,7 +312,7 @@ final readonly class PricingSnapshot
     }
 
     /** @param array<mixed> $data */
-    private static function nullableIntField(array $data, string $key): ?int
+    private static function optionalIntField(array $data, string $key): ?int
     {
         if (! array_key_exists($key, $data) || $data[$key] === null) {
             return null;

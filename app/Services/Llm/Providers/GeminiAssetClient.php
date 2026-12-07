@@ -11,11 +11,16 @@ use App\Dto\Llm\Cache\FileAssetKey;
 use App\Dto\Llm\Cache\ProviderCapabilities;
 use App\Enums\Llm\OperationPurpose;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\LlmModel;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Schema\CanonicalJson;
 
-/** Pure REST codec; every returned wire needs its own financial and joint network claim. */
+/**
+ * Pure REST codec for Gemini Files API (GA /upload/v1/files, /v1/files/{id})
+ * and legacy Gemini 2.5/3 Explicit Context Cache (/v1beta/cachedContents).
+ * NEVER emits cachedContents for Gemini 4 or when explicitCache === false.
+ */
 final readonly class GeminiAssetClient
 {
     public function __construct(private string $origin = 'https://generativelanguage.googleapis.com') {}
@@ -36,11 +41,25 @@ final readonly class GeminiAssetClient
             .CanonicalJson::encode(['file' => ['displayName' => $key->contentHash]])
             ."\r\n--".$boundary."\r\nContent-Type: ".$key->mime."\r\n\r\n".$bytes."\r\n--".$boundary."--\r\n";
 
-        return new ProviderWireRequest($plan, 'POST', $this->origin.'/upload/v1beta/files', $this->origin, $body,
-            'multipart/related; boundary='.$boundary, ['X-Goog-Upload-Protocol' => 'multipart'], $key, $capabilities);
+        $resolvedOrigin = rtrim($this->origin, '/');
+
+        return new ProviderWireRequest(
+            operation: $plan,
+            method: 'POST',
+            endpoint: $resolvedOrigin.'/upload/'.$plan->context->apiVersion.'/files',
+            allowedOrigin: $resolvedOrigin,
+            body: $body,
+            contentType: 'multipart/related; boundary='.$boundary,
+            headers: ['X-Goog-Upload-Protocol' => 'multipart'],
+            assetKey: $key,
+            capabilities: $capabilities,
+        );
     }
 
-    /** Unknown reuse, ineligible size or unavailable explicit cache selects the implicit path before creating any intent. */
+    /**
+     * Gemini 4 models (and any model with explicitCache === false) ALWAYS return null without creating
+     * a cachedContents wire intent, relying strictly on Files API + free Implicit Caching (-95%).
+     */
     public function createCache(ProviderOperationPlan $plan, ProviderCapabilities $capabilities, CachePrefix $prefix,
         int $tokens, ?int $expectedReuses, int $savedMicrosPerReuse, int $ttlSeconds): ?ProviderWireRequest
     {
@@ -48,7 +67,11 @@ final readonly class GeminiAssetClient
         if ($prefix->key->context != $plan->context || $tokens < 0 || $savedMicrosPerReuse < 0) {
             throw new OperationDenied('cache_identity_drift');
         }
-        if (! $capabilities->explicitCache || $tokens < $capabilities->minimumCacheTokens || $expectedReuses === null || $expectedReuses < 1) {
+        if (! $capabilities->explicitCache
+            || GeminiGenerateContentClient::isGemini4($plan->context->model)
+            || $tokens < $capabilities->minimumCacheTokens
+            || $expectedReuses === null
+            || $expectedReuses < 1) {
             return null;
         }
         $this->assertTtl($plan, $capabilities, $tokens, $ttlSeconds);
@@ -61,32 +84,57 @@ final readonly class GeminiAssetClient
             }
         }
 
-        return new ProviderWireRequest($plan, 'POST', $this->origin.'/v1beta/cachedContents', $this->origin,
-            CanonicalJson::encode(['model' => 'models/'.$plan->context->model, 'ttl' => $ttlSeconds.'s',
+        $resolvedOrigin = rtrim($this->origin, '/');
+
+        return new ProviderWireRequest(
+            operation: $plan,
+            method: 'POST',
+            endpoint: $resolvedOrigin.'/'.$plan->context->apiVersion.'/cachedContents',
+            allowedOrigin: $resolvedOrigin,
+            body: CanonicalJson::encode([
+                'model' => 'models/'.$plan->context->model,
+                'ttl' => $ttlSeconds.'s',
                 'systemInstruction' => ['parts' => [['text' => $prefix->system->content]]],
-                'contents' => [['role' => 'user', 'parts' => GeminiGenerateContentClient::fileParts($prefix)]]]), assetKey: $prefix->key, capabilities: $capabilities);
+                'contents' => [['role' => 'user', 'parts' => GeminiGenerateContentClient::fileParts($prefix)]],
+            ]),
+            assetKey: $prefix->key,
+            capabilities: $capabilities,
+        );
     }
 
-    /** Explicit caller operation only. There is no automatic TTL refresh. */
+    /** Explicit caller operation only. Forbidden on Gemini 4 and models without explicitCache. */
     public function refreshCache(ProviderOperationPlan $plan, ProviderCapabilities $capabilities, ContextCacheAsset $cache,
         int $tokens, int $ttlSeconds): ProviderWireRequest
     {
         $this->assertPlan($plan, $capabilities, OperationPurpose::CacheRefresh);
-        if (! $capabilities->explicitCache || $cache->key->context != $plan->context || preg_match('~^cachedContents/[a-zA-Z0-9_-]+$~D', $cache->name) !== 1) {
+        if (! $capabilities->explicitCache
+            || GeminiGenerateContentClient::isGemini4($plan->context->model)
+            || $cache->key->context != $plan->context
+            || preg_match('~^cachedContents/[a-zA-Z0-9_-]+$~D', $cache->name) !== 1) {
             throw new OperationDenied('cache_identity_drift');
         }
         $this->assertTtl($plan, $capabilities, $tokens, $ttlSeconds);
 
-        return new ProviderWireRequest($plan, 'PATCH', $this->origin.'/v1beta/'.$cache->name.'?updateMask=ttl', $this->origin,
-            CanonicalJson::encode(['ttl' => $ttlSeconds.'s']), assetKey: $cache->key, capabilities: $capabilities);
+        $resolvedOrigin = rtrim($this->origin, '/');
+
+        return new ProviderWireRequest(
+            operation: $plan,
+            method: 'PATCH',
+            endpoint: $resolvedOrigin.'/'.$plan->context->apiVersion.'/'.$cache->name.'?updateMask=ttl',
+            allowedOrigin: $resolvedOrigin,
+            body: CanonicalJson::encode(['ttl' => $ttlSeconds.'s']),
+            assetKey: $cache->key,
+            capabilities: $capabilities,
+        );
     }
 
     public function lookup(ProviderOperationPlan $plan, ProviderCapabilities $capabilities, FileAssetKey|ContextCacheKey $key, string $resource): ProviderWireRequest
     {
         $this->assertPlan($plan, $capabilities, OperationPurpose::Lookup);
+        $isCachedContent = str_starts_with($resource, 'cachedContents/');
         if (preg_match('~^(files/[a-z0-9-]+|cachedContents/[a-zA-Z0-9_-]+)$~D', $resource) !== 1
             || str_starts_with($resource, 'files/') && ! $capabilities->files
-            || str_starts_with($resource, 'cachedContents/') && ! $capabilities->explicitCache) {
+            || $isCachedContent && (! $capabilities->explicitCache || GeminiGenerateContentClient::isGemini4($plan->context->model))) {
             throw new OperationDenied('asset_lookup_unsupported');
         }
 
@@ -97,12 +145,23 @@ final readonly class GeminiAssetClient
             throw new OperationDenied('asset_lookup_identity_drift');
         }
 
-        return new ProviderWireRequest($plan, 'GET', $this->origin.'/v1beta/'.$resource, $this->origin, '', assetKey: $key, capabilities: $capabilities);
+        $resolvedOrigin = rtrim($this->origin, '/');
+
+        return new ProviderWireRequest(
+            operation: $plan,
+            method: 'GET',
+            endpoint: $resolvedOrigin.'/'.$plan->context->apiVersion.'/'.$resource,
+            allowedOrigin: $resolvedOrigin,
+            body: '',
+            assetKey: $key,
+            capabilities: $capabilities,
+        );
     }
 
     private function assertPlan(ProviderOperationPlan $plan, ProviderCapabilities $capabilities, OperationPurpose $purpose): void
     {
-        $capabilities->assertContext($plan->context);
+        LlmModel::assertAllowedModelKey($plan->context->model);
+        $capabilities->assertContext($plan->context, 'generateContent');
         if ($plan->identity->purpose !== $purpose || $plan->generation !== null || strtotime($plan->pricing->validUntil) <= time()) {
             throw new OperationDenied('asset_operation_configuration_hold');
         }

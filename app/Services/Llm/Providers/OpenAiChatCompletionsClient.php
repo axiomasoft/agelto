@@ -14,9 +14,11 @@ use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
 
-/** Narrow codec for OpenAI & OpenAI-compatible Chat Completions API. No HTTP, retry or mutable state. */
+/** Narrow codec for OpenAI-compatible Chat Completions API gateways (vLLM/LiteLLM). No HTTP, retry or mutable state. */
 final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
 {
+    private const array ALLOWED_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
     public function __construct(
         private string $defaultOrigin = 'https://api.openai.com',
         private ?OpenAiStrictSchemaCompiler $schemaCompiler = null,
@@ -38,11 +40,13 @@ final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
         $temperature = $context->options['temperature'] ?? null;
         if (! is_int($max) || $max < 1
             || ($temperature !== null && ((! is_string($temperature) && ! is_int($temperature))
-                || ! is_numeric((string) $temperature) || (float) $temperature < 0 || (float) $temperature > 2))) {
+                || ! is_numeric((string) $temperature)
+                || bccomp((string) $temperature, '0', 6) < 0
+                || bccomp((string) $temperature, '2', 6) > 0))) {
             throw new \InvalidArgumentException('Invalid pinned OpenAI generation bounds.');
         }
         $effort = $context->thinking['effort'] ?? $context->thinking['level'] ?? null;
-        if ($effort !== null && (! is_string($effort) || ! in_array($effort, ['minimal', 'low', 'medium', 'high', 'xhigh'], true))) {
+        if ($effort !== null && (! is_string($effort) || ! in_array($effort, self::ALLOWED_EFFORTS, true))) {
             throw new \InvalidArgumentException('Invalid pinned OpenAI reasoning effort.');
         }
 
@@ -66,8 +70,8 @@ final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
             ],
             'max_completion_tokens' => $max,
         ];
-        if ($temperature !== null) {
-            $payload['temperature'] = (float) $temperature;
+        if ($temperature !== null && ($effort === null || $effort === 'none')) {
+            $payload['temperature'] = is_int($temperature) ? $temperature : (float) $temperature;
         }
         if ($effort !== null) {
             $payload['reasoning_effort'] = $effort;
@@ -114,7 +118,9 @@ final readonly class OpenAiChatCompletionsClient implements ProviderWireCodec
         };
         $content = $message['content'] ?? null;
         if (! is_string($content)) {
-            return new GenerationResponse('', $finishReason, true);
+            $unexpected = ! in_array($finishReason, ['MAX_TOKENS', 'SAFETY'], true);
+
+            return new GenerationResponse('', $finishReason, $unexpected);
         }
 
         return new GenerationResponse($content, $finishReason);

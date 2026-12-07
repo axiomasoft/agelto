@@ -10,6 +10,8 @@ use App\Exceptions\Llm\OperationDenied;
 /** Explicit, account-scoped catalog snapshot. No inference from a provider/model name. */
 final readonly class ProviderCapabilities
 {
+    public const int MAX_ALLOWED_FILE_BYTES = 52_428_800;
+
     public function __construct(
         public PinnedLlmContext $context,
         public string $apiSurface,
@@ -24,16 +26,18 @@ final readonly class ProviderCapabilities
         public string $evidence,
     ) {
         if ($version === '' || $evidence === '' || strtotime($validUntil) === false
-            || $minimumCacheTokens < 1 || $maximumFileBytes < 1 || $maximumFileBytes > 8_388_608
+            || $minimumCacheTokens < 1 || $maximumFileBytes < 1 || $maximumFileBytes > self::MAX_ALLOWED_FILE_BYTES
             || $maximumTtlSeconds < 1 || $maximumTtlSeconds > 172800) {
             throw new OperationDenied('capability_configuration_hold');
         }
     }
 
-    public function assertContext(PinnedLlmContext $context): void
+    public function assertContext(PinnedLlmContext $context, string $expectedSurface = 'generateContent'): void
     {
-        if ($context != $this->context || $this->apiSurface !== 'generateContent'
-            || $context->apiVersion !== 'v1beta' || strtotime($this->validUntil) <= time()) {
+        if ($context != $this->context
+            || $this->apiSurface !== $expectedSurface
+            || ! in_array($context->apiVersion, ['v1', 'v1beta'], true)
+            || strtotime($this->validUntil) <= time()) {
             throw new OperationDenied('capability_configuration_hold');
         }
     }

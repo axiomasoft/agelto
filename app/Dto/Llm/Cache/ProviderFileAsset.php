@@ -9,9 +9,15 @@ final readonly class ProviderFileAsset
     public function __construct(public FileAssetKey $key, public string $uri, public string $state, public string $expiresAt)
     {
         $url = parse_url($uri);
-        if (! is_array($url) || ($url['scheme'] ?? null) !== 'https' || ! isset($url['host'])
-            || isset($url['user']) || isset($url['pass']) || isset($url['query']) || isset($url['fragment'])
-            || ! in_array($state, ['PROCESSING', 'ACTIVE', 'FAILED'], true) || strtotime($expiresAt) === false) {
+        $validHttps = is_array($url)
+            && ($url['scheme'] ?? null) === 'https'
+            && isset($url['host'])
+            && ! isset($url['user'], $url['pass'], $url['query'], $url['fragment']);
+        $validOpenAi = preg_match('/^openai:\/\/files\/file-[a-zA-Z0-9_-]+$/D', $uri) === 1;
+
+        if ((! $validHttps && ! $validOpenAi)
+            || ! in_array($state, ['PROCESSING', 'ACTIVE', 'FAILED'], true)
+            || strtotime($expiresAt) === false) {
             throw new \InvalidArgumentException('Invalid provider file metadata.');
         }
     }

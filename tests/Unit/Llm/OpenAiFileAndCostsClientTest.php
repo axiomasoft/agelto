@@ -1,0 +1,245 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Dto\Llm\Cache\FileAssetKey;
+use App\Dto\Llm\Cache\ProviderCapabilities;
+use App\Dto\Llm\Cache\ProviderFileAsset;
+use App\Dto\Llm\Requests\AuthorizedProviderOperation;
+use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Requests\PricingSnapshot;
+use App\Dto\Llm\Requests\ProviderCall;
+use App\Dto\Llm\Requests\RequestIdentity;
+use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Enums\Llm\AuthHeaderScheme;
+use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ReceiptOutcome;
+use App\Exceptions\Llm\OperationDenied;
+use App\Services\Llm\Billing\OpenAiCostsClient;
+use App\Services\Llm\Execution\ProviderOperationPlan;
+use App\Services\Llm\Providers\OpenAiFileClient;
+use App\Services\Llm\Providers\OpenAiReceiptPolicy;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+
+function makeOpenAiFilePlan(OperationPurpose $purpose, string $inputHash): ProviderOperationPlan
+{
+    $context = new PinnedLlmContext('openai', 'openai-primary', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $pricing = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: $purpose,
+        inputMaxTokens: 0,
+        outputMaxTokens: 4096,
+        thinkingMaxTokens: 0,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 0,
+        outputPerMillion: 0,
+        thinkingPerMillion: 0,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'openai:files:free',
+        validUntil: '2027-12-31T23:59:59Z',
+    );
+
+    return new ProviderOperationPlan(
+        identity: new RequestIdentity(str_repeat('a', 64), $inputHash, $purpose, 0, '00000000-0000-4000-8000-000000000099'),
+        context: $context,
+        pricing: $pricing,
+        consumerCorrelationId: 'corr-oai-file-1',
+    );
+}
+
+test('OpenAiFileClient собирает multipart/form-data POST /v1/files (purpose=user_data), поддерживает >8MiB и lookup/delete', function (): void {
+    $client = new OpenAiFileClient;
+    // 9 MiB PDF verifies ProviderWireRequest ceiling was raised from 8 MiB to 51 MiB.
+    $largePdf = "%PDF-1.7\n".str_repeat('A', 9 * 1024 * 1024);
+    $context = new PinnedLlmContext('openai', 'openai-primary', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $caps = new ProviderCapabilities($context, 'responses', 'catalog/2', '2027-12-31T23:59:59Z', true, false, false, 1024, 52_428_800, 43200, 'openai files 50MB');
+    $key = new FileAssetKey($context, hash('sha256', $largePdf), 'application/pdf');
+    $uploadPlan = makeOpenAiFilePlan(OperationPurpose::FileUpload, $key->hash);
+
+    $wire = $client->uploadPdf($uploadPlan, $key, $largePdf, '../unsafe/сметный файл.pdf', $caps);
+
+    expect($wire->method)->toBe('POST')
+        ->and($wire->endpoint)->toBe('https://api.openai.com/v1/files')
+        ->and($wire->authScheme)->toBe(AuthHeaderScheme::Bearer)
+        ->and($wire->contentType)->toStartWith('multipart/form-data; boundary=agelto-')
+        ->and($wire->body)->toContain('name="purpose"')
+        ->and($wire->body)->toContain('user_data')
+        ->and($wire->body)->toContain('Content-Type: application/pdf')
+        ->and($wire->body)->toContain($largePdf);
+
+    // Lookup and Delete
+    $lookupPlan = makeOpenAiFilePlan(OperationPurpose::Lookup, $key->hash);
+    $lookupWire = $client->lookupFile($lookupPlan, $key, 'file-abc123XYZ', $caps);
+    $deleteWire = $client->deleteFile($lookupPlan, $key, 'file-abc123XYZ', $caps);
+
+    expect($lookupWire->method)->toBe('GET')
+        ->and($lookupWire->endpoint)->toBe('https://api.openai.com/v1/files/file-abc123XYZ')
+        ->and($deleteWire->method)->toBe('DELETE')
+        ->and($deleteWire->endpoint)->toBe('https://api.openai.com/v1/files/file-abc123XYZ');
+
+    // Hash mismatch rejected
+    expect(fn () => $client->uploadPdf($uploadPlan, $key, 'tampered bytes', 'doc.pdf', $caps))
+        ->toThrow(OperationDenied::class, 'immutable_file_or_capability_mismatch');
+
+    // OpenAiReceiptPolicy parses file upload receipt and produces ProviderFileAsset
+    $policy = new OpenAiReceiptPolicy;
+    $uploadBody = json_encode([
+        'id' => 'file-abc123XYZ',
+        'object' => 'file',
+        'bytes' => strlen($largePdf),
+        'created_at' => 1_765_000_000,
+        'expires_at' => time() + 86400,
+        'filename' => 'document.pdf',
+        'purpose' => 'user_data',
+        'status' => 'processed',
+    ], JSON_THROW_ON_ERROR);
+    $assessment = $policy->assess(OperationPurpose::FileUpload, 200, $uploadBody);
+    expect($assessment->outcome)->toBe(ReceiptOutcome::Success)
+        ->and($assessment->cost)->toBe('0.00000000');
+
+    $auth = new AuthorizedProviderOperation(
+        '00000000-0000-4000-8000-000000000010',
+        '00000000-0000-4000-8000-000000000011',
+        1,
+        'tok',
+        '00000000-0000-4000-8000-000000000012',
+        1,
+        '00000000-0000-4000-8000-000000000013',
+    );
+    $call = new ProviderCall($auth, OperationPurpose::FileUpload, str_repeat('a', 64), $key->hash, $context, 'USD', '00000000-0000-4000-8000-000000000014', '0.00000000', 'completed', true, '00000000-0000-4000-8000-000000000015', 'local', 'r.json', hash('sha256', $uploadBody), 'success', $assessment);
+    $receipt = new VerifiedReceipt($call, hash('sha256', $uploadBody), 200, $uploadBody, $assessment);
+
+    $asset = $policy->assetMetadata($key, $receipt);
+    expect($asset)->toBeInstanceOf(ProviderFileAsset::class)
+        ->and($asset->uri)->toBe('openai://files/file-abc123XYZ')
+        ->and($asset->usable())->toBeTrue()
+        ->and($policy->assetResource($receipt))->toBe('openai://files/file-abc123XYZ');
+});
+
+test('OpenAiCostsClient проходит пагинацию next_page, передаёт repeated group_by и агрегирует расходы строго в BCMath HALF_EVEN', function (): void {
+    $page1Json = <<<'JSON'
+{
+  "object": "page",
+  "data": [
+    {
+      "object": "bucket",
+      "start_time": 1764547200,
+      "end_time": 1764633600,
+      "results": [
+        {
+          "object": "organization.costs.result",
+          "amount": {"value": 0.1234565, "currency": "usd"},
+          "line_item": "gpt-6.1-terra, input",
+          "project_id": "proj_a",
+          "api_key_id": "key_1"
+        },
+        {
+          "object": "organization.costs.result",
+          "amount": {"value": 5e-7, "currency": "usd"},
+          "line_item": "gpt-6.1-terra, input_cache_write_30m",
+          "project_id": "proj_a",
+          "api_key_id": "key_1"
+        }
+      ]
+    }
+  ],
+  "has_more": true,
+  "next_page": "cursor_page_2"
+}
+JSON;
+
+    $page2Json = <<<'JSON'
+{
+  "object": "page",
+  "data": [
+    {
+      "object": "bucket",
+      "start_time": 1764633600,
+      "end_time": 1764720000,
+      "results": [
+        {
+          "object": "organization.costs.result",
+          "amount": {"value": "1.0000035", "currency": "usd"},
+          "line_item": "gpt-6.2-sol, output",
+          "project_id": "proj_b",
+          "api_key_id": "key_2"
+        }
+      ]
+    }
+  ],
+  "has_more": false,
+  "next_page": null
+}
+JSON;
+
+    $capturedUrls = [];
+    $capturedAuth = [];
+
+    Http::fake(function (Request $request) use ($page1Json, $page2Json, &$capturedUrls, &$capturedAuth) {
+        $capturedUrls[] = $request->url();
+        $capturedAuth[] = $request->header('Authorization')[0] ?? '';
+
+        if (str_contains($request->url(), 'page=cursor_page_2')) {
+            return Http::response($page2Json, 200, ['Content-Type' => 'application/json']);
+        }
+
+        return Http::response($page1Json, 200, ['Content-Type' => 'application/json']);
+    });
+
+    $client = new OpenAiCostsClient(origin: 'https://api.openai.com', http: Http::getFacadeRoot());
+    $asOf = CarbonImmutable::parse('2025-12-08T12:00:00Z');
+    $report = $client->fetchSlidingWindowCosts('sk-admin-secret-token', asOf: $asOf, windowDays: 7);
+
+    // Sliding 7-day window: start = 2025-12-01 00:00:00Z (1764547200), end = 2025-12-08 12:00:00Z
+    expect($report->startUnix)->toBe(CarbonImmutable::parse('2025-12-01T00:00:00Z')->getTimestamp())
+        ->and($report->endUnix)->toBe($asOf->getTimestamp())
+        ->and($report->pagesFetched)->toBe(2)
+        ->and($capturedAuth)->toBe(['Bearer sk-admin-secret-token', 'Bearer sk-admin-secret-token'])
+        ->and($capturedUrls[0])->toContain('bucket_width=1d')
+        ->and($capturedUrls[0])->toContain('limit=180')
+        ->and($capturedUrls[0])->toContain('group_by=project_id&group_by=api_key_id&group_by=line_item')
+        ->and($capturedUrls[0])->not->toContain('page=')
+        ->and($capturedUrls[1])->toContain('page=cursor_page_2');
+
+    // Exact BCMath math:
+    // Day 1 (2025-12-01): 0.1234565 + 0.0000005 = 0.1234570 -> 123_457 micros
+    // Day 2 (2025-12-02): 1.0000035 -> HALF_EVEN 1_000_004 micros (3.5 -> 4 even!)
+    // Total exact USD: 0.1234570 + 1.0000035 = 1.1234605 -> HALF_EVEN 1_123_460 micros (0.5 -> 0 even!)
+    expect($report->byDayMicros)->toBe([
+        '2025-12-01' => 123_457,
+        '2025-12-02' => 1_000_004,
+    ])
+        ->and($report->byProjectMicros)->toBe([
+            'proj_a' => 123_457,
+            'proj_b' => 1_000_004,
+        ])
+        ->and($report->byApiKeyMicros)->toBe([
+            'key_1' => 123_457,
+            'key_2' => 1_000_004,
+        ])
+        ->and($report->totalCostMicros)->toBe(1_123_460)
+        ->and($report->totalCostUsd)->toBe('1.12346000')
+        ->and($report->buckets)->toHaveCount(2);
+});
+
+test('OpenAiCostsClient защищается от зацикливания next_page курсора и не-USD валюты', function (): void {
+    Http::fake([
+        'https://api.openai.com/v1/organization/costs*' => Http::response(json_encode([
+            'object' => 'page',
+            'data' => [],
+            'has_more' => true,
+            'next_page' => 'loop_cursor',
+        ], JSON_THROW_ON_ERROR), 200),
+    ]);
+
+    $client = new OpenAiCostsClient(origin: 'https://api.openai.com', http: Http::getFacadeRoot());
+
+    expect(fn () => $client->fetchDailyCosts('sk-admin-key', 1_764_547_200, 1_764_633_600))
+        ->toThrow(RuntimeException::class, 'repeated next_page cursor');
+});

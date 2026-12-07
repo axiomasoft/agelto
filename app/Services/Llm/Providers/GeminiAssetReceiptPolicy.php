@@ -8,10 +8,12 @@ use App\Dto\Llm\Cache\ContextCacheAsset;
 use App\Dto\Llm\Cache\ContextCacheKey;
 use App\Dto\Llm\Cache\FileAssetKey;
 use App\Dto\Llm\Cache\ProviderFileAsset;
+use App\Dto\Llm\Requests\ProviderErrorClassification;
 use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\ReceiptAssessment;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ProviderErrorKind;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Llm\OperationDenied;
@@ -19,6 +21,115 @@ use App\Services\Llm\Execution\AssetRecoveryPolicy;
 
 final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
 {
+    public const string PREPAY_402_CODE = 'gemini_prepay_402';
+
+    public const string PREPAY_402_POLICY_EVIDENCE = 'gemini-assets/2:http_402_prepay_balance_exhausted';
+
+    /**
+     * Classifies a Gemini HTTP error response (including HTTP 402 Prepay exhaustion with
+     * pauseBillingGroup=true, 429 PerDay/limit:0 QuotaFailure, 400 FAILED_PRECONDITION file processing)
+     * so P2.4 SmartTargetResolver can pause billing_group_id and trigger immediate failover.
+     *
+     * @param  array<string, string|list<string>>  $headers
+     */
+    public function classifyHttpError(int $httpStatus, string $body, array $headers = [], ?int $nowTimestamp = null): ProviderErrorClassification
+    {
+        $retryAfter = ProviderErrorClassification::parseRetryAfterSeconds($headers, $nowTimestamp);
+
+        if ($httpStatus === 402) {
+            return new ProviderErrorClassification(
+                kind: ProviderErrorKind::BalanceExhausted,
+                providerCode: self::PREPAY_402_CODE,
+                retryAfterSeconds: null,
+                pauseBillingGroup: true,
+                shouldFailFast: true,
+            );
+        }
+
+        $error = null;
+        try {
+            $decoded = json_decode($body, associative: true, flags: JSON_THROW_ON_ERROR);
+            if (is_array($decoded) && is_array($decoded['error'] ?? null)) {
+                $error = $decoded['error'];
+            }
+        } catch (\JsonException) {
+            // Non-JSON bodies fall back to HTTP status classification.
+        }
+
+        $grpcStatus = is_array($error) && is_string($error['status'] ?? null) ? $error['status'] : null;
+        $message = is_array($error) && is_string($error['message'] ?? null) ? $error['message'] : '';
+
+        if ($httpStatus === 429) {
+            $dailyQuotaId = is_array($error) ? self::detectDailyOrZeroQuotaViolation($error) : null;
+            if ($dailyQuotaId !== null) {
+                return new ProviderErrorClassification(
+                    kind: ProviderErrorKind::DailyQuotaExhausted,
+                    providerCode: $dailyQuotaId,
+                    retryAfterSeconds: null,
+                    pauseBillingGroup: false,
+                    shouldFailFast: true,
+                );
+            }
+
+            return new ProviderErrorClassification(
+                kind: ProviderErrorKind::TransientRateLimit,
+                providerCode: $grpcStatus ?? 'RESOURCE_EXHAUSTED',
+                retryAfterSeconds: $retryAfter,
+                pauseBillingGroup: false,
+                shouldFailFast: false,
+            );
+        }
+
+        if ($httpStatus === 503) {
+            return new ProviderErrorClassification(
+                kind: ProviderErrorKind::ServiceUnavailable,
+                providerCode: $grpcStatus ?? 'UNAVAILABLE',
+                retryAfterSeconds: $retryAfter,
+                pauseBillingGroup: false,
+                shouldFailFast: false,
+            );
+        }
+
+        if (in_array($httpStatus, [401, 403], true)) {
+            return new ProviderErrorClassification(
+                kind: ProviderErrorKind::AuthExpired,
+                providerCode: $grpcStatus,
+                retryAfterSeconds: null,
+                pauseBillingGroup: false,
+                shouldFailFast: true,
+            );
+        }
+
+        if ($httpStatus === 400 && $grpcStatus === 'FAILED_PRECONDITION'
+            && preg_match('/\b(?:PROCESSING|not in an ACTIVE state)\b/i', $message) === 1) {
+            return new ProviderErrorClassification(
+                kind: ProviderErrorKind::FileProcessing,
+                providerCode: 'FAILED_PRECONDITION',
+                retryAfterSeconds: 3,
+                pauseBillingGroup: false,
+                shouldFailFast: false,
+            );
+        }
+
+        if (in_array($httpStatus, [400, 404], true)) {
+            return new ProviderErrorClassification(
+                kind: ProviderErrorKind::ClientRejected,
+                providerCode: $grpcStatus,
+                retryAfterSeconds: null,
+                pauseBillingGroup: false,
+                shouldFailFast: true,
+            );
+        }
+
+        return new ProviderErrorClassification(
+            kind: ProviderErrorKind::Unknown,
+            providerCode: $grpcStatus,
+            retryAfterSeconds: null,
+            pauseBillingGroup: false,
+            shouldFailFast: false,
+        );
+    }
+
     public function assetResource(VerifiedReceipt $receipt): string
     {
         $value = json_decode($receipt->body, associative: true, depth: 64, flags: JSON_THROW_ON_ERROR);
@@ -36,11 +147,67 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
 
     public function assess(OperationPurpose $purpose, int $httpStatus, string $body): ReceiptAssessment
     {
-        if (in_array($httpStatus, [429, 503], true) || ($httpStatus === 404 && $purpose === OperationPurpose::Lookup)) {
+        // HTTP 402 Payment Required: Gemini Prepay exhaustion stops all API keys in billing_group_id immediately.
+        if ($httpStatus === 402) {
+            try {
+                LogChannel::Process->warning('llm.gemini_prepay_exhausted', [
+                    'provider' => 'gemini',
+                    'purpose' => $purpose->value,
+                    'http_status' => 402,
+                    'provider_code' => self::PREPAY_402_CODE,
+                    'pause_billing_group' => true,
+                ]);
+            } catch (\Throwable) {
+            }
+
+            return new ReceiptAssessment(
+                outcome: ReceiptOutcome::BilledError,
+                cost: '0',
+                policyEvidence: self::PREPAY_402_POLICY_EVIDENCE,
+                usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
+            );
+        }
+
+        if ($httpStatus === 429) {
+            $classification = $this->classifyHttpError(429, $body);
+            if ($classification->kind === ProviderErrorKind::DailyQuotaExhausted) {
+                try {
+                    LogChannel::Process->warning('llm.provider_client_rejected', [
+                        'provider' => 'gemini',
+                        'purpose' => $purpose->value,
+                        'http_status' => 429,
+                        'quota_id' => $classification->providerCode,
+                    ]);
+                } catch (\Throwable) {
+                }
+
+                return new ReceiptAssessment(
+                    outcome: ReceiptOutcome::BilledError,
+                    cost: '0',
+                    policyEvidence: 'gemini-assets/2:http_429_daily_quota_exhausted',
+                    usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: false),
+                );
+            }
+
+            return self::nonbillable(ReceiptOutcome::NonbillableRetry, 429);
+        }
+
+        if ($httpStatus === 503 || ($httpStatus === 404 && $purpose === OperationPurpose::Lookup)) {
             return self::nonbillable(ReceiptOutcome::NonbillableRetry, $httpStatus);
         }
-        $unknown = new ReceiptAssessment(outcome: ReceiptOutcome::Unknown, cost: null, policyEvidence: 'gemini-assets/2:charge_unproven',
-            usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: true));
+
+        $unknown = new ReceiptAssessment(
+            outcome: ReceiptOutcome::Unknown,
+            cost: null,
+            policyEvidence: 'gemini-assets/2:charge_unproven',
+            usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: 0, unknown: true),
+        );
+
+        // 500, 502, 504 remain Unknown to protect against double-billing.
+        if (in_array($httpStatus, [500, 502, 504], true)) {
+            return $unknown;
+        }
+
         try {
             $value = json_decode($body, associative: true, flags: JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
@@ -52,10 +219,14 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
         if ($httpStatus !== 200) {
             return self::assessError(purpose: $purpose, status: $httpStatus, value: $value) ?? $unknown;
         }
-        if (array_key_exists('error', $value)) {
+        if (($value['error'] ?? null) !== null) {
             return $unknown;
         }
         if ($purpose === OperationPurpose::Generate) {
+            if (is_array($value['outputs'] ?? null) && is_string($value['status'] ?? null)) {
+                return self::assessInteractionsGeneration($value, $unknown);
+            }
+
             $candidates = $value['candidates'] ?? null;
             $feedback = $value['promptFeedback'] ?? null;
             $blockReason = is_array($feedback) ? self::provenance($feedback['blockReason'] ?? null) : null;
@@ -115,6 +286,112 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
             usage: new ProviderUsage(uncachedInput: 0, cachedInput: 0, output: 0, thinking: 0, cacheStorageTokenHours: $tokenHours, unknown: ! $storageKnown));
     }
 
+    /** @param array<array-key, mixed> $error */
+    private static function detectDailyOrZeroQuotaViolation(array $error): ?string
+    {
+        $details = $error['details'] ?? null;
+        if (! is_array($details)) {
+            return null;
+        }
+
+        foreach ($details as $detail) {
+            if (! is_array($detail)) {
+                continue;
+            }
+            $violations = $detail['violations'] ?? null;
+            if (! is_array($violations)) {
+                continue;
+            }
+            foreach ($violations as $violation) {
+                if (! is_array($violation)) {
+                    continue;
+                }
+                $quotaId = is_string($violation['quotaId'] ?? null) ? $violation['quotaId'] : '';
+                $quotaValue = $violation['quotaValue'] ?? ($violation['limit'] ?? null);
+                $isZeroLimit = $quotaValue === 0 || $quotaValue === '0';
+                $isPerDay = $quotaId !== '' && stripos($quotaId, 'PerDay') !== false;
+
+                if ($isPerDay || $isZeroLimit) {
+                    return $quotaId !== '' ? $quotaId : 'quota_limit_zero';
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** @param array<array-key, mixed> $value */
+    private static function assessInteractionsGeneration(array $value, ReceiptAssessment $unknown): ReceiptAssessment
+    {
+        $status = $value['status'] ?? null;
+        if (! in_array($status, ['completed', 'incomplete'], true)) {
+            return $unknown;
+        }
+        $model = self::provenance($value['model'] ?? null);
+        $incompleteDetails = is_array($value['incomplete_details'] ?? null) ? $value['incomplete_details'] : [];
+        $finish = match ($status) {
+            'completed' => 'STOP',
+            'incomplete' => match ($value['incomplete_reason'] ?? ($incompleteDetails['reason'] ?? null)) {
+                'max_tokens', 'max_output_tokens', 'MAX_TOKENS' => 'MAX_TOKENS',
+                'safety', 'content_filter', 'SAFETY' => 'SAFETY',
+                default => null,
+            },
+        };
+        $rawUsage = $value['usage'] ?? null;
+        if ($rawUsage === null) {
+            return new ReceiptAssessment(
+                outcome: ReceiptOutcome::Success,
+                cost: null,
+                policyEvidence: 'gemini-assets/2:interactions_unknown_usage_conservative_bound',
+                usage: $unknown->usage,
+                resolvedModelVersion: $model,
+                finishReason: $finish,
+            );
+        }
+        $usage = self::interactionsUsage($rawUsage);
+
+        return $usage === null ? $unknown : new ReceiptAssessment(
+            outcome: ReceiptOutcome::Success,
+            cost: null,
+            policyEvidence: 'gemini-assets/2:interactions_reported_usage',
+            usage: $usage,
+            resolvedModelVersion: $model,
+            finishReason: $finish,
+        );
+    }
+
+    private static function interactionsUsage(mixed $value): ?ProviderUsage
+    {
+        if (! is_array($value)) {
+            return null;
+        }
+        $input = $value['total_input_tokens'] ?? null;
+        $cached = $value['total_cached_tokens'] ?? 0;
+        $output = $value['total_output_tokens'] ?? null;
+        $thinking = $value['total_thought_tokens'] ?? 0;
+        $total = $value['total_tokens'] ?? null;
+
+        if (! is_int($input) || ! is_int($cached) || ! is_int($output) || ! is_int($thinking)
+            || $cached > $input
+            || min($input, $cached, $output, $thinking) < 0
+            || max($input, $cached, $output, $thinking) > 1_000_000_000) {
+            return null;
+        }
+
+        if (is_int($total) && $total !== $input + $output + $thinking) {
+            self::logUsageMismatch($total, $input, 0, $output, $thinking, 'interactions');
+        }
+
+        return new ProviderUsage(
+            uncachedInput: $input - $cached,
+            cachedInput: $cached,
+            output: $output,
+            thinking: $thinking,
+            cacheStorageTokenHours: 0,
+            unknown: false,
+        );
+    }
+
     private static function nonbillable(ReceiptOutcome $outcome, int $status): ReceiptAssessment
     {
         return new ReceiptAssessment(outcome: $outcome, cost: '0', policyEvidence: "gemini-assets/2:http_{$status}_{$outcome->value}",
@@ -140,7 +417,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
             return self::nonbillable(ReceiptOutcome::NonbillableCacheMiss, $status);
         }
 
-        if (in_array($status, [400, 401, 402, 403], true)) {
+        if (in_array($status, [400, 401, 403], true)) {
             try {
                 LogChannel::Process->warning('llm.provider_client_rejected', [
                     'provider' => 'gemini',
@@ -162,20 +439,61 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
             return null;
         }
         $prompt = $value['promptTokenCount'] ?? null;
+        $toolUsePrompt = $value['toolUsePromptTokenCount'] ?? 0;
         $cached = $value['cachedContentTokenCount'] ?? 0;
         $thinking = $value['thoughtsTokenCount'] ?? 0;
         $total = $value['totalTokenCount'] ?? null;
-        $zeroOutputProvenByTotal = is_int($prompt) && is_int($thinking) && is_int($total) && $total === $prompt + $thinking;
-        $output = array_key_exists('candidatesTokenCount', $value)
-            ? $value['candidatesTokenCount']
-            : (($allowZeroOutput || $zeroOutputProvenByTotal) ? 0 : null);
-        if (! is_int($prompt) || ! is_int($cached) || ! is_int($output) || ! is_int($thinking) || $cached > $prompt
-            || min($prompt, $cached, $output, $thinking) < 0 || max($prompt, $cached, $output, $thinking) > 1_000_000_000) {
+
+        if (! is_int($prompt) || ! is_int($toolUsePrompt) || ! is_int($cached) || ! is_int($thinking)) {
             return null;
         }
 
-        return new ProviderUsage(uncachedInput: $prompt - $cached, cachedInput: $cached, output: $output, thinking: $thinking,
-            cacheStorageTokenHours: 0, unknown: false);
+        $totalPrompt = $prompt + $toolUsePrompt;
+        $zeroOutputProvenByTotal = is_int($total) && $total === $totalPrompt + $thinking;
+        $output = array_key_exists('candidatesTokenCount', $value)
+            ? $value['candidatesTokenCount']
+            : (($allowZeroOutput || $zeroOutputProvenByTotal) ? 0 : null);
+
+        if (! is_int($output) || $cached > $totalPrompt
+            || min($prompt, $toolUsePrompt, $cached, $output, $thinking) < 0
+            || max($totalPrompt, $cached, $output, $thinking) > 1_000_000_000) {
+            return null;
+        }
+
+        if (is_int($total) && $total !== $totalPrompt + $output + $thinking) {
+            self::logUsageMismatch($total, $prompt, $toolUsePrompt, $output, $thinking, 'generate_content');
+        }
+
+        return new ProviderUsage(
+            uncachedInput: $totalPrompt - $cached,
+            cachedInput: $cached,
+            output: $output,
+            thinking: $thinking,
+            cacheStorageTokenHours: 0,
+            unknown: false,
+        );
+    }
+
+    private static function logUsageMismatch(
+        int $reportedTotal,
+        int $prompt,
+        int $toolUsePrompt,
+        int $output,
+        int $thinking,
+        string $surface,
+    ): void {
+        try {
+            LogChannel::Process->warning('llm.gemini_usage_mismatch', [
+                'surface' => $surface,
+                'reported_total_tokens' => $reportedTotal,
+                'computed_sum_tokens' => $prompt + $toolUsePrompt + $output + $thinking,
+                'prompt_tokens' => $prompt,
+                'tool_use_prompt_tokens' => $toolUsePrompt,
+                'output_tokens' => $output,
+                'thinking_tokens' => $thinking,
+            ]);
+        } catch (\Throwable) {
+        }
     }
 
     private static function provenance(mixed $value): ?string
@@ -193,7 +511,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy
         }
         if ($key instanceof FileAssetKey) {
             if (($metadata['mimeType'] ?? null) !== $key->mime || ! is_string($metadata['uri'] ?? null)
-                || preg_match('~^https://generativelanguage\.googleapis\.com/v1beta/files/[a-z0-9-]+$~D', $metadata['uri']) !== 1
+                || preg_match('~^https://generativelanguage\.googleapis\.com/v1(?:beta)?/files/[a-z0-9-]+$~D', $metadata['uri']) !== 1
                 || ! is_string($metadata['state'] ?? null) || ! is_string($metadata['expirationTime'] ?? null)) {
                 throw new OperationDenied('file_metadata_invalid');
             }

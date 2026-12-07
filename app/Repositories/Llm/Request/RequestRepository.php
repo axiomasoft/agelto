@@ -299,7 +299,7 @@ final readonly class RequestRepository
             resolved_model_version=?,finish_reason=? WHERE physical_call_id=?", [
             $receipt->hash, $receipt->status, $assessment->outcome->value, $assessment->policyEvidence, $amount,
             $unknown || ($assessment->usage->unknown ?? true) ? 'unknown' : 'known',
-            $assessment->usage?->json(), $assessment->usage === null ? null : 1, $assessment->resolvedModelVersion, $assessment->finishReason, $call->authorization->physicalCallId,
+            $assessment->usage?->json(), $assessment->usage === null ? null : (($assessment->usage->cacheWrite30m > 0 || $assessment->usage->cacheWrite12h > 0) ? 2 : 1), $assessment->resolvedModelVersion, $assessment->finishReason, $call->authorization->physicalCallId,
         ]);
         $state = match ($assessment->outcome) {
             ReceiptOutcome::Success => 'completed',

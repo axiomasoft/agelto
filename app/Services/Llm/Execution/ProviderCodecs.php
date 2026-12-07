@@ -9,6 +9,7 @@ use App\Services\Llm\Contracts\ProviderWireCodec;
 use App\Services\Llm\Providers\AgentHubWireCodec;
 use App\Services\Llm\Providers\GeminiWireCodec;
 use App\Services\Llm\Providers\OpenAiChatCompletionsClient;
+use App\Services\Llm\Providers\OpenAiResponsesClient;
 use Illuminate\Container\Attributes\Singleton;
 
 /** Fail closed until the owning provider package explicitly registers its wire codec. */
@@ -23,7 +24,7 @@ final class ProviderCodecs
         $registry = new self;
         $registry->register('gemini', new GeminiWireCodec);
         $registry->register('agenthub', new AgentHubWireCodec);
-        $registry->register('openai', new OpenAiChatCompletionsClient);
+        $registry->register('openai', new OpenAiResponsesClient);
         $registry->register('openai_compatible', new OpenAiChatCompletionsClient);
 
         return $registry;

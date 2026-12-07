@@ -1,0 +1,216 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Llm\Providers;
+
+use App\Dto\Llm\Requests\GenerationResponse;
+use App\Enums\Llm\AuthHeaderScheme;
+use App\Enums\Llm\OperationPurpose;
+use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\LlmModel;
+use App\Services\Llm\Execution\ProviderOperationPlan;
+use App\Services\Llm\Execution\ProviderWireRequest;
+use App\Services\Llm\Schema\CanonicalJson;
+
+/**
+ * Pure wire codec for Google Gemini 4 Interactions API (POST /v1/interactions).
+ * Supports static PDF page slicing via processing.page_options (start_page, end_page, content_layers),
+ * strictly lowercase thinking_level, thinking_summaries='none', response_format JSON Schema,
+ * and strict omission of temperature/top_p/top_k on Gemini 4 models.
+ */
+final readonly class GeminiInteractionsClient
+{
+    private const array ALLOWED_OPTIONS = [
+        'max_output_tokens',
+        'temperature',
+        'top_p',
+        'top_k',
+    ];
+
+    private const array ALLOWED_THINKING_LEVELS = ['low', 'medium', 'high', 'xhigh'];
+
+    private const array ALLOWED_CONTENT_LAYERS = ['page_image', 'page_text'];
+
+    private const array ALLOWED_RESOLUTIONS = ['low', 'medium', 'high'];
+
+    public function __construct(private string $origin = 'https://generativelanguage.googleapis.com') {}
+
+    /**
+     * Compiles a sealed POST /v1/interactions request targeting an explicit page slice of an uploaded PDF.
+     *
+     * @param  array<array-key, string>  $contentLayers
+     */
+    public function compilePageSlice(
+        ProviderOperationPlan $plan,
+        string $fileUri,
+        int $startPage,
+        int $endPage,
+        array $contentLayers = ['page_image', 'page_text'],
+        string $resolution = 'high',
+        string $mimeType = 'application/pdf',
+    ): ProviderWireRequest {
+        $context = $plan->context;
+        $input = $plan->generation;
+
+        if ($plan->identity->purpose !== OperationPurpose::Generate || $input === null
+            || $context->apiVersion !== 'v1'
+            || preg_match('/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/D', $context->model) !== 1
+            || array_diff(array_keys($context->options), self::ALLOWED_OPTIONS) !== []
+            || array_diff(array_keys($context->thinking), ['level', 'effort']) !== []) {
+            throw new \InvalidArgumentException('Unsupported pinned Gemini Interactions operation/options.');
+        }
+
+        LlmModel::assertAllowedModelKey($context->model);
+
+        $max = $context->options['max_output_tokens'] ?? null;
+        if (! is_int($max) || $max < 1) {
+            throw new \InvalidArgumentException('Invalid pinned Gemini Interactions max_output_tokens.');
+        }
+
+        if (preg_match('~^https://generativelanguage\.googleapis\.com/v1(?:beta)?/files/[a-z0-9-]+$~D', $fileUri) !== 1) {
+            throw new OperationDenied('file_asset_unavailable');
+        }
+        if ($startPage < 1 || $endPage < $startPage) {
+            throw new \InvalidArgumentException('Invalid Interactions page_options range: require 1 <= startPage <= endPage.');
+        }
+        if ($contentLayers === [] || ! array_is_list($contentLayers)) {
+            throw new \InvalidArgumentException('Interactions page_options requires non-empty content_layers.');
+        }
+        foreach ($contentLayers as $layer) {
+            if (! in_array($layer, self::ALLOWED_CONTENT_LAYERS, true)) {
+                throw new \InvalidArgumentException("Unsupported Interactions content_layer '{$layer}'.");
+            }
+        }
+        if (! in_array($resolution, self::ALLOWED_RESOLUTIONS, true)) {
+            throw new \InvalidArgumentException("Unsupported Interactions document resolution '{$resolution}'.");
+        }
+        if (preg_match('~^[a-z0-9.+-]+/[a-z0-9.+-]+$~D', $mimeType) !== 1) {
+            throw new \InvalidArgumentException('Invalid Interactions document mimeType.');
+        }
+
+        if ($input->capabilities !== null) {
+            $input->capabilities->assertContext($context, 'interactions');
+            if (! $input->capabilities->files) {
+                throw new OperationDenied('files_unsupported');
+            }
+        }
+
+        $rawLevel = $context->thinking['level'] ?? $context->thinking['effort'] ?? null;
+        $generationConfig = [
+            'max_output_tokens' => $max,
+        ];
+
+        if ($rawLevel !== null) {
+            if (! is_string($rawLevel)) {
+                throw new \InvalidArgumentException('Invalid pinned Gemini Interactions thinking_level.');
+            }
+            $normalizedLevel = strtolower($rawLevel);
+            if (! in_array($normalizedLevel, self::ALLOWED_THINKING_LEVELS, true)) {
+                throw new \InvalidArgumentException("Invalid Gemini Interactions thinking_level '{$rawLevel}'.");
+            }
+            // Interactions API strictly requires lowercase thinking_level and thinking_summaries='none'.
+            $generationConfig['thinking_level'] = $normalizedLevel;
+            $generationConfig['thinking_summaries'] = 'none';
+        }
+
+        // temperature / top_p / top_k are strictly omitted on Gemini 4 models.
+
+        $payload = [
+            'model' => $context->model,
+            'system_instruction' => $input->system->content,
+            'input' => [
+                [
+                    'type' => 'document',
+                    'uri' => $fileUri,
+                    'mime_type' => $mimeType,
+                    'resolution' => $resolution,
+                    'processing' => [
+                        'type' => 'static',
+                        'page_options' => [
+                            'start_page' => $startPage,
+                            'end_page' => $endPage,
+                            'content_layers' => array_values(array_unique($contentLayers)),
+                        ],
+                    ],
+                ],
+                [
+                    'type' => 'text',
+                    'text' => $input->user,
+                ],
+            ],
+            'generation_config' => $generationConfig,
+            'response_format' => [
+                'type' => 'text',
+                'mime_type' => 'application/json',
+                'schema' => $input->schema->definition,
+            ],
+        ];
+
+        $resolvedOrigin = rtrim($this->origin, '/');
+
+        return new ProviderWireRequest(
+            operation: $plan,
+            method: 'POST',
+            endpoint: $resolvedOrigin.'/v1/interactions',
+            allowedOrigin: $resolvedOrigin,
+            body: CanonicalJson::encode($payload),
+            capabilities: $input->capabilities,
+            authScheme: AuthHeaderScheme::XGoogApiKey,
+        );
+    }
+
+    public function decode(string $body): GenerationResponse
+    {
+        $value = json_decode($body, associative: true, depth: 64, flags: JSON_THROW_ON_ERROR);
+        if (! is_array($value)) {
+            return new GenerationResponse('', 'UNSUPPORTED', true);
+        }
+
+        $status = $value['status'] ?? null;
+        if ($status === 'incomplete') {
+            $incompleteDetails = is_array($value['incomplete_details'] ?? null) ? $value['incomplete_details'] : [];
+            $reasonRaw = $value['incomplete_reason'] ?? ($incompleteDetails['reason'] ?? null);
+            $reason = match ($reasonRaw) {
+                'max_tokens', 'max_output_tokens', 'MAX_TOKENS' => 'MAX_TOKENS',
+                'safety', 'content_filter', 'SAFETY' => 'SAFETY',
+                default => 'UNSUPPORTED',
+            };
+
+            return new GenerationResponse('', $reason, $reason === 'UNSUPPORTED');
+        }
+
+        if ($status !== 'completed') {
+            return new GenerationResponse('', 'UNSUPPORTED', true);
+        }
+
+        $outputs = $value['outputs'] ?? null;
+        if (! is_array($outputs) || ! array_is_list($outputs)) {
+            return new GenerationResponse('', 'UNSUPPORTED', true);
+        }
+
+        $text = '';
+        foreach ($outputs as $output) {
+            if (! is_array($output)) {
+                return new GenerationResponse('', 'UNSUPPORTED', true);
+            }
+            $type = $output['type'] ?? null;
+            if ($type === 'thought') {
+                continue;
+            }
+            if ($type === 'refusal') {
+                return new GenerationResponse('', 'REFUSAL');
+            }
+            if ($type === 'text') {
+                if (! is_string($output['text'] ?? null)) {
+                    return new GenerationResponse('', 'UNSUPPORTED', true);
+                }
+                $text .= $output['text'];
+            } else {
+                return new GenerationResponse('', 'UNSUPPORTED', true);
+            }
+        }
+
+        return new GenerationResponse($text, 'STOP');
+    }
+}

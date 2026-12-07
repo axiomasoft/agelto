@@ -55,8 +55,8 @@ test('Gemini списывает использованные токены по �
         ->and(DB::table('llm_budget_periods')->soleValue('spent'))->toBe($cost)
         ->and(DB::table('llm_budget_periods')->soleValue('reserved'))->toBe('0.00000000');
 })->with([
-    'отдельный тариф размышлений' => [false, '0.00117100', 1171],
-    'размышления по тарифу вывода' => [true, '0.00116100', 1161],
+    'отдельный тариф размышлений' => [false, '0.00117000', 1170],
+    'размышления по тарифу вывода' => [true, '0.00116000', 1160],
 ]);
 
 test('доказанный бесплатный ответ освобождает резерв и допускает следующий вызов', function (OperationPurpose $purpose, int $status, string $body, ReceiptOutcome $outcome): void {

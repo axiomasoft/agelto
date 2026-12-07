@@ -147,7 +147,8 @@ test('клиент компилирует wire-запрос для моделе�
     'gpt-4.1-mini без temperature' => ['gpt-4.1-mini', ['max_output_tokens' => 4096], [], null, false],
     'gpt-4.1 с temperature' => ['gpt-4.1', ['max_output_tokens' => 8192, 'temperature' => '0.2'], [], null, true],
     'gpt-4o без reasoning' => ['gpt-4o', ['max_output_tokens' => 4096], [], null, false],
-    'o4-mini с reasoning_effort' => ['o4-mini', ['max_output_tokens' => 16384], ['effort' => 'medium'], 'medium', false],
+    'o4-mini с reasoning_effort и без temperature' => ['o4-mini', ['max_output_tokens' => 16384, 'temperature' => '0.5'], ['effort' => 'medium'], 'medium', false],
+    'gpt-6-luna с effort none сохраняет temperature' => ['gpt-6-luna', ['max_output_tokens' => 4096, 'temperature' => 0], ['effort' => 'none'], 'none', true],
 ]);
 
 test('клиент декодирует finish_reason, refusal и tool_calls в канонический GenerationResponse', function (
@@ -175,11 +176,17 @@ test('клиент декодирует finish_reason, refusal и tool_calls в 
         '{"ok":',
         false,
     ],
+    'length с null content не блокирует split' => [
+        json_encode(['choices' => [['finish_reason' => 'length', 'message' => ['content' => null]]]], JSON_THROW_ON_ERROR),
+        'MAX_TOKENS',
+        '',
+        false,
+    ],
     'content_filter' => [
         json_encode(['choices' => [['finish_reason' => 'content_filter', 'message' => ['content' => null]]]], JSON_THROW_ON_ERROR),
         'SAFETY',
         '',
-        true,
+        false,
     ],
     'refusal' => [
         json_encode(['choices' => [['finish_reason' => 'stop', 'message' => ['content' => null, 'refusal' => 'Policy refusal']]]], JSON_THROW_ON_ERROR),

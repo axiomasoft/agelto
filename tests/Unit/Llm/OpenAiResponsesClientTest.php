@@ -1,0 +1,389 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Dto\Llm\Cache\FileAssetKey;
+use App\Dto\Llm\Cache\ProviderFileAsset;
+use App\Dto\Llm\Requests\AuthorizedProviderOperation;
+use App\Dto\Llm\Requests\InlineFileAttachment;
+use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Requests\PricingSnapshot;
+use App\Dto\Llm\Requests\PromptSnapshot;
+use App\Dto\Llm\Requests\ProviderCall;
+use App\Dto\Llm\Requests\ProviderUsage;
+use App\Dto\Llm\Requests\ReceiptAssessment;
+use App\Dto\Llm\Requests\RequestIdentity;
+use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Dto\Llm\Schema\CanonicalSchema;
+use App\Dto\Procurement\Ai\Screening\ScreeningResult;
+use App\Enums\Llm\AuthHeaderScheme;
+use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Llm\TaskPurpose;
+use App\Services\Llm\Execution\ProviderGenerationInput;
+use App\Services\Llm\Execution\ProviderOperationPlan;
+use App\Services\Llm\Providers\OpenAiResponsesClient;
+use App\Services\Llm\Schema\JsonSchemaGenerator;
+use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
+use App\Services\Llm\Schema\ProviderSchemaCompiler;
+
+/**
+ * @param  array<string, bool|int|string|null>  $options
+ * @param  array<string, bool|int|string|null>  $thinking
+ * @param  list<ProviderFileAsset>  $files
+ * @param  list<InlineFileAttachment>  $inlineFiles
+ */
+function makeResponsesPlan(
+    string $model,
+    array $options = ['max_output_tokens' => 4096],
+    array $thinking = [],
+    array $files = [],
+    array $inlineFiles = [],
+): ProviderOperationPlan {
+    $context = new PinnedLlmContext(
+        provider: 'openai',
+        account: 'openai-primary',
+        apiVersion: 'v1',
+        model: $model,
+        routePolicyVersion: 'catalog/2',
+        options: $options,
+        thinking: $thinking,
+    );
+    $pricing = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 128_000,
+        outputMaxTokens: 16_384,
+        thinkingMaxTokens: 16_384,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 1_000_000,
+        outputPerMillion: 5_000_000,
+        thinkingPerMillion: 5_000_000,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'catalog:'.$model,
+        validUntil: '2027-12-31T23:59:59Z',
+        cachedInputPerMillion: 50_000,
+        schemaVersion: 2,
+        cacheWrite30mPerMillion: 1_250_000,
+        cacheWrite12hPerMillion: 2_500_000,
+        longContextThresholdTokens: 272_000,
+        longContextInputMultiplier: '2.0',
+        longContextOutputMultiplier: '1.5',
+    );
+    $schema = (new ProviderSchemaCompiler)->compile(new CanonicalSchema((new JsonSchemaGenerator)->generate(ScreeningResult::class, canonical: true)));
+    $identity = new RequestIdentity(
+        recipeHash: str_repeat('a', 64),
+        inputHash: str_repeat('b', 64),
+        purpose: OperationPurpose::Generate,
+        semanticReaskOrdinal: 0,
+        replayIntentId: '00000000-0000-4000-8000-000000000001',
+    );
+
+    return new ProviderOperationPlan(
+        identity: $identity,
+        context: $context,
+        pricing: $pricing,
+        consumerCorrelationId: 'corr-responses-1',
+        generation: new ProviderGenerationInput(
+            system: new PromptSnapshot('Reusable developer instructions and dictionaries.', 1),
+            user: 'Analyze the estimate page.',
+            schema: $schema,
+            files: $files,
+            purpose: TaskPurpose::Screening,
+            inlineFiles: $inlineFiles,
+        ),
+    );
+}
+
+function makeResponsesReceipt(string $body, string $model = 'gpt-6.1-terra'): VerifiedReceipt
+{
+    $context = new PinnedLlmContext('openai', 'openai-primary', 'v1', $model, 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $auth = new AuthorizedProviderOperation(
+        logicalRequestId: '00000000-0000-4000-8000-000000000010',
+        physicalCallId: '00000000-0000-4000-8000-000000000011',
+        requestEpoch: 1,
+        sendAuthorizationToken: 'token',
+        ownerAttemptId: '00000000-0000-4000-8000-000000000012',
+        ownerWorkGeneration: 1,
+        reservationId: '00000000-0000-4000-8000-000000000013',
+    );
+    $call = new ProviderCall(
+        authorization: $auth,
+        purpose: OperationPurpose::Generate,
+        recipeHash: str_repeat('a', 64),
+        inputHash: str_repeat('b', 64),
+        context: $context,
+        currency: 'USD',
+        periodId: '00000000-0000-4000-8000-000000000014',
+        upperBound: '0.10000000',
+        requestState: 'authorized',
+        claimed: true,
+        receiptId: '00000000-0000-4000-8000-000000000015',
+        receiptDisk: 'local',
+        receiptUploadKey: 'receipt.json',
+        receiptHash: hash('sha256', $body),
+        outcome: 'succeeded',
+        recordedAssessment: null,
+    );
+    $assessment = new ReceiptAssessment(
+        outcome: ReceiptOutcome::Success,
+        cost: null,
+        policyEvidence: 'openai/2:responses_reported_usage',
+        usage: new ProviderUsage(100, 0, 20, 0, 0, false),
+    );
+
+    return new VerifiedReceipt($call, hash('sha256', $body), 200, $body, $assessment);
+}
+
+test('gpt-6-luna при N=1 и effort=none шлёт POST /v1/responses, developer в input[0], store=false, temperature=0 и explicit без breakpoint', function (): void {
+    $client = new OpenAiResponsesClient;
+    $plan = makeResponsesPlan(
+        model: 'gpt-6-luna',
+        options: ['max_output_tokens' => 4096, 'temperature' => 0, 'expected_prefix_reuses' => 1],
+        thinking: ['effort' => 'none'],
+    );
+    $wire = $client->compileGeneration($plan, 'https://api.openai.com');
+    $decoded = json_decode($wire->body, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($wire->method)->toBe('POST')
+        ->and($wire->endpoint)->toBe('https://api.openai.com/v1/responses')
+        ->and($wire->authScheme)->toBe(AuthHeaderScheme::Bearer)
+        ->and($decoded['model'])->toBe('gpt-6-luna')
+        ->and($decoded['store'])->toBeFalse()
+        ->and(array_key_exists('instructions', $decoded))->toBeFalse()
+        ->and($decoded['input'][0]['role'])->toBe('developer')
+        ->and($decoded['input'][0]['content'][0]['type'])->toBe('input_text')
+        ->and(array_key_exists('prompt_cache_breakpoint', $decoded['input'][0]['content'][0]))->toBeFalse()
+        ->and($decoded['prompt_cache_options'])->toBe(['mode' => 'explicit'])
+        ->and(array_key_exists('prompt_cache_key', $decoded))->toBeFalse()
+        ->and(array_key_exists('prompt_cache_retention', $decoded))->toBeFalse()
+        ->and($decoded['reasoning'])->toBe(['effort' => 'none'])
+        ->and($decoded['temperature'])->toBe(0)
+        ->and($decoded['text']['format']['type'])->toBe('json_schema')
+        ->and($decoded['text']['format']['strict'])->toBeTrue()
+        ->and($decoded['text']['format']['schema']['additionalProperties'])->toBeFalse()
+        ->and($client->isUncachedGenerationBody($wire->body))->toBeTrue();
+});
+
+test('при N>=2 добавляется prompt_cache_breakpoint строго в input[0] developer (30m и 12h), но не на user/PDF', function (string $ttl): void {
+    $client = new OpenAiResponsesClient;
+    $plan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: [
+            'max_output_tokens' => 8192,
+            'expected_prefix_reuses' => 4,
+            'prompt_cache_ttl' => $ttl,
+            'temperature' => 0,
+            'top_p' => '0.9',
+        ],
+        thinking: ['effort' => 'low'],
+    );
+    $wire = $client->compileGeneration($plan, 'https://api.openai.com');
+    $decoded = json_decode($wire->body, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($decoded['prompt_cache_options'])->toBe(['mode' => 'explicit', 'ttl' => $ttl])
+        ->and($decoded['input'][0]['role'])->toBe('developer')
+        ->and($decoded['input'][0]['content'][0]['prompt_cache_breakpoint'])->toBe(['ttl' => $ttl])
+        ->and(array_key_exists('prompt_cache_breakpoint', $decoded['input'][1]['content'][0]))->toBeFalse()
+        ->and(array_key_exists('temperature', $decoded))->toBeFalse()
+        ->and(array_key_exists('top_p', $decoded))->toBeFalse()
+        ->and($decoded['reasoning'])->toBe(['effort' => 'low'])
+        ->and($client->isUncachedGenerationBody($wire->body))->toBeFalse();
+})->with(['30m', '12h']);
+
+test('temperature и top_p всегда вырезаются при effort != none, а gpt-6.2-sol/astra отклоняют effort=none', function (): void {
+    $client = new OpenAiResponsesClient;
+
+    // gpt-6-luna with effort=medium MUST omit temperature and top_p
+    $lunaReasoning = makeResponsesPlan(
+        model: 'gpt-6-luna',
+        options: ['max_output_tokens' => 4096, 'temperature' => '0.2', 'top_p' => '0.8'],
+        thinking: ['effort' => 'medium'],
+    );
+    $decoded = json_decode($client->compileGeneration($lunaReasoning, 'https://api.openai.com')->body, true, flags: JSON_THROW_ON_ERROR);
+    expect(array_key_exists('temperature', $decoded))->toBeFalse()
+        ->and(array_key_exists('top_p', $decoded))->toBeFalse()
+        ->and($decoded['reasoning'])->toBe(['effort' => 'medium']);
+
+    // gpt-6.2-sol and gpt-6.2-astra MUST reject effort=none
+    foreach (['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.2-astra'] as $model) {
+        $badPlan = makeResponsesPlan(model: $model, thinking: ['effort' => 'none']);
+        expect(fn () => $client->compileGeneration($badPlan, 'https://api.openai.com'))
+            ->toThrow(InvalidArgumentException::class, 'none');
+    }
+
+    // gpt-6.2-sol with effort=high + include_encrypted_reasoning=true
+    $solPlan = makeResponsesPlan(
+        model: 'gpt-6.2-sol',
+        options: ['max_output_tokens' => 16_384, 'temperature' => 0, 'include_encrypted_reasoning' => true],
+        thinking: ['effort' => 'high'],
+    );
+    $solBody = json_decode($client->compileGeneration($solPlan, 'https://api.openai.com')->body, true, flags: JSON_THROW_ON_ERROR);
+    expect(array_key_exists('temperature', $solBody))->toBeFalse()
+        ->and($solBody['include'])->toBe(['reasoning.encrypted_content'])
+        ->and($solBody['reasoning'])->toBe(['effort' => 'high']);
+});
+
+test('OpenAiResponsesClient поддерживает input_file (file_id и base64 PDF) с detail=high и запрещает detail=low и бан-модели', function (): void {
+    $client = new OpenAiResponsesClient;
+    $pdfBytes = "%PDF-1.7\nestimate page 1\n";
+
+    $baseContext = new PinnedLlmContext('openai', 'openai-primary', 'v1', 'gpt-6.1-terra', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $fileAsset = new ProviderFileAsset(
+        key: new FileAssetKey($baseContext, hash('sha256', $pdfBytes), 'application/pdf'),
+        uri: 'openai://files/file-pdf123456',
+        state: 'ACTIVE',
+        expiresAt: gmdate('c', time() + 86400),
+    );
+    $inlinePdf = InlineFileAttachment::fromBytes('smeta.pdf', $pdfBytes);
+
+    $plan = makeResponsesPlan(
+        model: 'gpt-6.1-terra',
+        options: ['max_output_tokens' => 4096],
+        thinking: ['effort' => 'low'],
+        files: [$fileAsset],
+        inlineFiles: [$inlinePdf],
+    );
+
+    $wire = $client->compileGeneration($plan, 'https://api.openai.com');
+    $decoded = json_decode($wire->body, true, flags: JSON_THROW_ON_ERROR);
+    $userContent = $decoded['input'][1]['content'];
+
+    expect($userContent)->toHaveCount(3)
+        ->and($userContent[0])->toBe([
+            'detail' => 'high',
+            'file_id' => 'file-pdf123456',
+            'type' => 'input_file',
+        ])
+        ->and($userContent[1])->toBe([
+            'detail' => 'high',
+            'file_data' => 'data:application/pdf;base64,'.base64_encode($pdfBytes),
+            'filename' => 'smeta.pdf',
+            'type' => 'input_file',
+        ])
+        ->and($userContent[2]['type'])->toBe('input_text');
+
+    // detail=low MUST be rejected
+    expect(fn () => InlineFileAttachment::fromBytes('smeta.pdf', $pdfBytes, detail: 'low'))
+        ->toThrow(InvalidArgumentException::class, 'low');
+
+    $lowDetailPlan = makeResponsesPlan('gpt-6.1-terra', ['max_output_tokens' => 4096, 'file_detail' => 'low'], ['effort' => 'low']);
+    expect(fn () => $client->compileGeneration($lowDetailPlan, 'https://api.openai.com'))
+        ->toThrow(InvalidArgumentException::class, 'low');
+
+    // Banned models MUST be rejected
+    foreach (['gpt-6.1-tera', 'gemini-4-argon', 'gpt-6-luna-latest'] as $banned) {
+        $bannedPlan = makeResponsesPlan($banned);
+        expect(fn () => $client->compileGeneration($bannedPlan, 'https://api.openai.com'))
+            ->toThrow(InvalidArgumentException::class);
+    }
+});
+
+test('OpenAiResponsesClient декодирует completed (с reasoning item), refusal, incomplete (без парсинга обрывка) и function_call', function (
+    string $body,
+    string $expectedFinish,
+    string $expectedJson,
+    bool $expectedUnexpected,
+): void {
+    $client = new OpenAiResponsesClient;
+    $response = $client->decodeGeneration(makeResponsesReceipt($body));
+
+    expect($response->finishReason)->toBe($expectedFinish)
+        ->and($response->modelJson)->toBe($expectedJson)
+        ->and($response->unexpectedContent)->toBe($expectedUnexpected);
+})->with([
+    'completed with reasoning + output_text' => [
+        json_encode([
+            'id' => 'resp_1',
+            'object' => 'response',
+            'status' => 'completed',
+            'error' => null,
+            'output' => [
+                ['type' => 'reasoning', 'id' => 'rs_1', 'summary' => []],
+                ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => '{"ok":true}']]],
+            ],
+        ], JSON_THROW_ON_ERROR),
+        'STOP',
+        '{"ok":true}',
+        false,
+    ],
+    'completed with refusal' => [
+        json_encode([
+            'status' => 'completed',
+            'error' => null,
+            'output' => [
+                ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'refusal', 'refusal' => 'Cannot comply']]],
+            ],
+        ], JSON_THROW_ON_ERROR),
+        'REFUSAL',
+        '',
+        false,
+    ],
+    'incomplete max_output_tokens drops partial JSON cleanly' => [
+        json_encode([
+            'status' => 'incomplete',
+            'incomplete_details' => ['reason' => 'max_output_tokens'],
+            'output' => [
+                ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => '{"rows":[']]],
+            ],
+        ], JSON_THROW_ON_ERROR),
+        'MAX_TOKENS',
+        '',
+        false,
+    ],
+    'incomplete content_filter' => [
+        json_encode([
+            'status' => 'incomplete',
+            'incomplete_details' => ['reason' => 'content_filter'],
+            'output' => [],
+        ], JSON_THROW_ON_ERROR),
+        'SAFETY',
+        '',
+        false,
+    ],
+    'unexpected function_call' => [
+        json_encode([
+            'status' => 'completed',
+            'output' => [
+                ['type' => 'function_call', 'name' => 'exec'],
+            ],
+        ], JSON_THROW_ON_ERROR),
+        'UNSUPPORTED',
+        '',
+        true,
+    ],
+]);
+
+test('OpenAiStrictSchemaCompiler валидирует жёсткие лимиты OpenAI Structured Outputs (root object, depth<=10, oneOf/allOf/not, enums)', function (): void {
+    $compiler = new OpenAiStrictSchemaCompiler;
+
+    // Root anyOf rejected
+    expect(fn () => $compiler->strictify(['anyOf' => [['type' => 'object', 'properties' => []], ['type' => 'null']]]))
+        ->toThrow(InvalidArgumentException::class, 'root');
+
+    // Forbidden keywords oneOf / allOf / not rejected
+    expect(fn () => $compiler->strictify(['type' => 'object', 'properties' => ['x' => ['oneOf' => [['type' => 'string']]]]]))
+        ->toThrow(InvalidArgumentException::class, 'oneOf');
+
+    // Nesting depth > 10 rejected
+    $deep = ['type' => 'string'];
+    for ($i = 0; $i < 11; $i++) {
+        $deep = ['type' => 'object', 'properties' => ['nested' => $deep], 'required' => ['nested']];
+    }
+    expect(fn () => $compiler->strictify($deep))
+        ->toThrow(InvalidArgumentException::class, 'nesting depth');
+
+    // > 1000 enum values rejected
+    $tooManyEnums = array_map(static fn (int $n): string => 'v'.$n, range(1, 1001));
+    expect(fn () => $compiler->strictify(['type' => 'object', 'properties' => ['code' => ['type' => 'string', 'enum' => $tooManyEnums]], 'required' => ['code']]))
+        ->toThrow(InvalidArgumentException::class, 'enum');
+
+    // > 250 enums with > 15_000 total chars rejected
+    $longEnums = array_map(static fn (int $n): string => str_repeat('a', 60).$n, range(1, 260));
+    expect(fn () => $compiler->strictify(['type' => 'object', 'properties' => ['code' => ['type' => 'string', 'enum' => $longEnums]], 'required' => ['code']]))
+        ->toThrow(InvalidArgumentException::class, 'enum string length');
+});
