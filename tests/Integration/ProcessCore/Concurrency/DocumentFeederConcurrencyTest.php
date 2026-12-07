@@ -34,6 +34,14 @@ afterEach(function (): void {
 test('два feeder W10 W20 ограничивают reservations трёх cohorts и running C без Redis authority', function (int $width): void {
     $limits = ['max_outstanding' => $width, 'max_running' => 10, 'low_watermark' => intdiv($width, 2), 'refill_max' => intdiv($width, 2)];
     FinalizeFixtures::authority([StageCode::Screening], ['analysis' => $limits, 'analysis.screening' => $limits]);
+    DB::table('prc_process_lanes')
+        ->whereIn('lane_key', ['analysis', 'analysis.screening'])
+        ->update($limits);
+    foreach (['analysis', 'analysis.screening'] as $laneKey) {
+        $lane = DB::table('prc_process_lanes')->where('lane_key', $laneKey)->sole();
+        expect([$lane->max_outstanding, $lane->max_running, $lane->low_watermark, $lane->refill_max])
+            ->toBe([$limits['max_outstanding'], $limits['max_running'], $limits['low_watermark'], $limits['refill_max']]);
+    }
     foreach (['manual', 'platform:aaa', 'platform:bbb'] as $cohort) {
         for ($i = 0; $i < $width; $i++) {
             DocumentFeederFixtures::analysis($cohort);
@@ -69,6 +77,10 @@ test('два feeder W10 W20 ограничивают reservations трёх cohor
 
 test('age900 сохраняет старый analysis перед новым ingress внутри выбранного cohort', function (): void {
     FinalizeFixtures::authority([StageCode::Screening], ['analysis' => ['refill_max' => 1]]);
+    DB::table('prc_process_lanes')
+        ->where('lane_key', 'analysis')
+        ->update(['refill_max' => 1]);
+    expect(DB::table('prc_process_lanes')->where('lane_key', 'analysis')->value('refill_max'))->toBe(1);
     $old = DocumentFeederFixtures::analysis('manual');
     ExecutionFixtures::age($old, 1000);
     $new = DocumentFeederFixtures::analysis('manual');

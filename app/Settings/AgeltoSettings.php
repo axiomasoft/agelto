@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
+use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use Illuminate\Support\Facades\DB;
 use Spatie\LaravelSettings\Settings;
 
@@ -24,6 +25,7 @@ abstract class AgeltoSettings extends Settings
 
         try {
             return DB::transaction(function (): self {
+                ProcessLaneSettingsSynchronizer::acquireTransactionLock();
                 parent::save();
 
                 return $this;

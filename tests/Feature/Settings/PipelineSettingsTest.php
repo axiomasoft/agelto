@@ -7,10 +7,13 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Models\Procurement\Document\Document;
+use App\Repositories\Procurement\Process\Authority\InvariantRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Diagnostics\InvariantScan;
 use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
+use App\Services\Procurement\Process\Execution\WorkFeeder;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use App\Settings\AlertingAndDiagnosticsSettings;
@@ -27,6 +30,7 @@ use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Spatie\LaravelSettings\Support\SettingsCacheFactory;
+use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -84,7 +88,7 @@ test('all 6 Spatie Settings classes load exact defaults from prc_settings after 
         ->and($parsing->max_estimates_per_document)->toBe(20)
         ->and($parsing->pdf_vision_ocr_ratio_threshold)->toBe(0.50)
         ->and($parsing->default_vat_rate)->toBe(0.22)
-        ->and($parsing->allowed_vat_rates)->toEqual([0.22, 0.20, 0.10, 0.07, 0.05, 0.0])
+        ->and($parsing->allowed_vat_rates)->toBe([0.22, 0.20, 0.10, 0.07, 0.05, 0.0])
         ->and($parsing->usn_compensation_nr_share)->toBe('0.1712')
         ->and($parsing->usn_compensation_sp_share)->toBe('0.15')
         ->and($parsing->usn_input_vat_rate)->toBe('0.22')
@@ -486,7 +490,7 @@ test('EstimateParsingSettings normalizes allowed_vat_rates lists to floats and r
 
     ProcessSettingsReset::forgetAll();
     $reloaded = app(EstimateParsingSettings::class);
-    expect($reloaded->allowed_vat_rates)->toEqual([0.22, 0.2, 0.0]);
+    expect($reloaded->allowed_vat_rates)->toBe([0.22, 0.2, 0.0]);
 });
 
 test('DocumentAcquisitionSettings allows empty skip extension and filename pattern lists via save()', function (): void {
@@ -527,4 +531,269 @@ test('ProcessDiagnosticsInspector alerts when Redis memory exceeds 80 percent of
     $findings = app(ProcessDiagnosticsInspector::class)->redisMemory();
     expect($findings)->toHaveKey('redis_memory_default')
         ->and($findings['redis_memory_default'])->toContain('85.0%');
+});
+
+test('ensureBaseline clamps max_outstanding to active reservations on populated pre-upgrade lane with zero invariant violations', function (): void {
+    FinalizeFixtures::authority([StageCode::Download]);
+    ExecutionFixtures::ensureWorkScopes(StageCode::Download, 'manual');
+
+    // Simulate pre-upgrade download lane (max_outstanding=20) with 9 active reservations while
+    // migrated PipelineConcurrencySettings default (download_max_parallel=4) targets max_outstanding=8.
+    DB::table('prc_process_lanes')->where('lane_key', 'download')->update([
+        'max_outstanding' => 20,
+        'max_running' => 4,
+        'low_watermark' => 10,
+        'refill_max' => 10,
+    ]);
+
+    for ($i = 0; $i < 9; $i++) {
+        $document = Document::factory()->create();
+        $intent = LedgerFixtures::uuid();
+        app(WorkStoreRepository::class)->storeIntent(
+            id: $intent,
+            intentKey: LedgerFixtures::hash("preupgrade-busy-lane-{$i}"),
+            stage: StageCode::Download,
+            subject: new SubjectKey(SubjectKind::Document, $document->id),
+            semanticPolicyHash: LedgerFixtures::hash('semantic'),
+            accessPolicyHash: LedgerFixtures::hash('access'),
+            cycleSeq: 1,
+            expectedHeadGeneration: 1,
+            state: IntentState::Active,
+        );
+        ExecutionFixtures::store(LedgerFixtures::downloadInput($document->id, $intent), 'manual', 100);
+    }
+
+    app(WorkFeeder::class)->tick('download');
+    app(WorkFeeder::class)->tick('download');
+
+    $downloadLaneId = DB::table('prc_process_lanes')->where('lane_key', 'download')->value('id');
+    expect(DB::table('prc_process_reservations')->where('lane_id', $downloadLaneId)->count())->toBe(9);
+
+    app(ProcessAuthoritySync::class)->ensureBaseline();
+
+    $reconciled = DB::table('prc_process_lanes')->where('lane_key', 'download')->sole();
+    $violations = app(ProcessTransaction::class)->run(
+        static fn (): array => app(InvariantRepository::class)->readBatch(50),
+    );
+
+    expect($reconciled->max_outstanding)->toBe(9)
+        ->and($reconciled->max_running)->toBe(4)
+        ->and($reconciled->low_watermark)->toBe(4)
+        ->and($reconciled->refill_max)->toBe(4)
+        ->and($violations)->toBe([])
+        ->and(app(InvariantScan::class)->reconcile())->toBe(0)
+        ->and(DB::table('prc_control_scopes')->where('scope_key', 'system')->value('desired_mode'))->toBe('enabled')
+        ->and(DB::table('prc_process_incidents')->count())->toBe(0);
+});
+
+test('ensureBaseline falls back cleanly to config defaults when prc_settings exists without pipeline_concurrency rows', function (): void {
+    DB::table('prc_settings')->where('group', PipelineConcurrencySettings::group())->delete();
+    ProcessSettingsReset::forgetAll();
+
+    app(ProcessAuthoritySync::class)->ensureBaseline();
+
+    $lanes = DB::table('prc_process_lanes')->get()->keyBy('lane_key');
+
+    expect([$lanes['download']->max_outstanding, $lanes['download']->max_running, $lanes['download']->low_watermark, $lanes['download']->refill_max])
+        ->toBe([20, 4, 10, 10])
+        ->and([$lanes['prepare']->max_outstanding, $lanes['prepare']->max_running, $lanes['prepare']->low_watermark, $lanes['prepare']->refill_max])
+        ->toBe([10, 2, 5, 5])
+        ->and([$lanes['analysis']->max_outstanding, $lanes['analysis']->max_running])
+        ->toBe([20, 10])
+        ->and([$lanes['publication']->max_outstanding, $lanes['publication']->max_running])
+        ->toBe([10, 2]);
+});
+
+test('ensureBaseline waits on shared PostgreSQL advisory lock during concurrent settings save and observes committed DB value bypassing cache', function (): void {
+    try {
+        ConcurrentTransactions::execute(<<<'PHP'
+            \Tests\Support\ProcessCore\ExecutionFixtures::truncateLedger();
+            \Illuminate\Support\Facades\DB::table('prc_settings')
+                ->where('group', \App\Settings\PipelineConcurrencySettings::group())
+                ->where('name', 'download_max_parallel')
+                ->update(['payload' => json_encode(4, JSON_THROW_ON_ERROR)]);
+            config()->set('settings.cache.enabled', true);
+            config()->set('settings.cache.store', 'redis');
+            app(\Spatie\LaravelSettings\Support\SettingsCacheFactory::class)
+                ->build(\App\Settings\PipelineConcurrencySettings::repository())
+                ->clear();
+            app(\App\Services\Procurement\Process\Policy\ProcessSettingsReset::class)::forgetAll();
+            app(\App\Services\Procurement\Process\Execution\ProcessAuthoritySync::class)->ensureBaseline();
+            // Seed Redis cache with stale 4 before the concurrent update to prove ensureBaseline bypasses cache.
+            $cached = app(\App\Settings\PipelineConcurrencySettings::class);
+            app(\Spatie\LaravelSettings\Support\SettingsCacheFactory::class)
+                ->build(\App\Settings\PipelineConcurrencySettings::repository())
+                ->put($cached);
+            return ['seeded' => $cached->download_max_parallel];
+        PHP);
+
+        $saver = <<<'PHP'
+            config()->set('settings.cache.enabled', true);
+            config()->set('settings.cache.store', 'redis');
+            return \Tests\Support\ProcessCore\FinalizeFixtures::holdUntilWaiter(static function (): array {
+                $settings = app(\App\Settings\PipelineConcurrencySettings::class);
+                $settings->download_max_parallel = 6;
+                $settings->save();
+                return [
+                    'saved' => $settings->download_max_parallel,
+                    'pid' => \Illuminate\Support\Facades\DB::selectOne('SELECT pg_backend_pid() AS pid')->pid,
+                ];
+            });
+        PHP;
+
+        $reconciler = <<<'PHP'
+            config()->set('settings.cache.enabled', true);
+            config()->set('settings.cache.store', 'redis');
+            $staleCached = app(\App\Settings\PipelineConcurrencySettings::class)->download_max_parallel;
+            return \Tests\Support\ProcessCore\FinalizeFixtures::afterHolder(static function () use ($staleCached): array {
+                app(\App\Services\Procurement\Process\Execution\ProcessAuthoritySync::class)->ensureBaseline();
+                $lane = \Illuminate\Support\Facades\DB::table('prc_process_lanes')->where('lane_key', 'download')->sole();
+                return [
+                    'stale_cached_before' => $staleCached,
+                    'max_running' => $lane->max_running,
+                    'max_outstanding' => $lane->max_outstanding,
+                    'pid' => \Illuminate\Support\Facades\DB::selectOne('SELECT pg_backend_pid() AS pid')->pid,
+                ];
+            });
+        PHP;
+
+        $results = ConcurrentTransactions::concurrently([
+            'saver' => $saver,
+            'reconciler' => $reconciler,
+        ]);
+
+        expect($results['saver']['pid'])->not->toBe($results['reconciler']['pid'])
+            ->and($results['saver']['saved'])->toBe(6)
+            ->and($results['reconciler']['stale_cached_before'])->toBe(4)
+            ->and($results['reconciler']['max_running'])->toBe(6)
+            ->and($results['reconciler']['max_outstanding'])->toBe(12);
+    } finally {
+        ConcurrentTransactions::execute(<<<'PHP'
+            \Tests\Support\ProcessCore\ExecutionFixtures::truncateLedger();
+            \Illuminate\Support\Facades\DB::table('prc_settings')
+                ->where('group', \App\Settings\PipelineConcurrencySettings::group())
+                ->where('name', 'download_max_parallel')
+                ->update(['payload' => json_encode(4, JSON_THROW_ON_ERROR)]);
+            config()->set('settings.cache.enabled', true);
+            config()->set('settings.cache.store', 'redis');
+            app(\Spatie\LaravelSettings\Support\SettingsCacheFactory::class)
+                ->build(\App\Settings\PipelineConcurrencySettings::repository())
+                ->clear();
+            return ['cleaned' => true];
+        PHP);
+    }
+});
+
+test('afterCommit settings cache ignores post-save object mutations inside an outer transaction', function (): void {
+    try {
+        $result = ConcurrentTransactions::execute(<<<'PHP'
+            config()->set('settings.cache.enabled', true);
+            config()->set('settings.cache.store', 'redis');
+            $cache = app(\Spatie\LaravelSettings\Support\SettingsCacheFactory::class)
+                ->build(\App\Settings\PipelineConcurrencySettings::repository());
+            $cache->clear();
+            \App\Services\Procurement\Process\Policy\ProcessSettingsReset::forgetAll();
+
+            \Illuminate\Support\Facades\DB::transaction(static function (): void {
+                $settings = app(\App\Settings\PipelineConcurrencySettings::class);
+                $settings->download_max_parallel = 6;
+                $settings->save();
+                // Mutate without saving again before outer transaction commits.
+                $settings->download_max_parallel = 7;
+            });
+
+            $cachedAfterCommit = $cache->get(\App\Settings\PipelineConcurrencySettings::class);
+            \App\Services\Procurement\Process\Policy\ProcessSettingsReset::forgetAll();
+            $fromCacheReload = app(\App\Settings\PipelineConcurrencySettings::class)->download_max_parallel;
+
+            $cache->clear();
+            \App\Services\Procurement\Process\Policy\ProcessSettingsReset::forgetAll();
+            $fromDbReload = app(\App\Settings\PipelineConcurrencySettings::class)->download_max_parallel;
+
+            return [
+                'cached' => $cachedAfterCommit?->download_max_parallel,
+                'from_cache_reload' => $fromCacheReload,
+                'from_db_reload' => $fromDbReload,
+            ];
+        PHP);
+
+        expect($result)->toBe([
+            'cached' => 6,
+            'from_cache_reload' => 6,
+            'from_db_reload' => 6,
+        ]);
+    } finally {
+        ConcurrentTransactions::execute(<<<'PHP'
+            \Tests\Support\ProcessCore\ExecutionFixtures::truncateLedger();
+            \Illuminate\Support\Facades\DB::table('prc_settings')
+                ->where('group', \App\Settings\PipelineConcurrencySettings::group())
+                ->where('name', 'download_max_parallel')
+                ->update(['payload' => json_encode(4, JSON_THROW_ON_ERROR)]);
+            config()->set('settings.cache.enabled', true);
+            config()->set('settings.cache.store', 'redis');
+            app(\Spatie\LaravelSettings\Support\SettingsCacheFactory::class)
+                ->build(\App\Settings\PipelineConcurrencySettings::repository())
+                ->clear();
+            return ['cleaned' => true];
+        PHP);
+    }
+});
+
+test('cold settings load inside an uncommitted transaction does not poison Redis cache on rollback', function (): void {
+    try {
+        $result = ConcurrentTransactions::execute(<<<'PHP'
+            config()->set('settings.cache.enabled', true);
+            config()->set('settings.cache.store', 'redis');
+            $cache = app(\Spatie\LaravelSettings\Support\SettingsCacheFactory::class)
+                ->build(\App\Settings\PipelineConcurrencySettings::repository());
+            $cache->clear();
+            \App\Services\Procurement\Process\Policy\ProcessSettingsReset::forgetAll();
+
+            $cacheBeforeTx = $cache->get(\App\Settings\PipelineConcurrencySettings::class);
+
+            \Illuminate\Support\Facades\DB::beginTransaction();
+            \Illuminate\Support\Facades\DB::table('prc_settings')
+                ->where('group', \App\Settings\PipelineConcurrencySettings::group())
+                ->where('name', 'download_max_parallel')
+                ->update(['payload' => json_encode(8, JSON_THROW_ON_ERROR)]);
+            \App\Services\Procurement\Process\Policy\ProcessSettingsReset::forgetAll();
+            $insideTxValue = app(\App\Settings\PipelineConcurrencySettings::class)->download_max_parallel;
+            \Illuminate\Support\Facades\DB::rollBack();
+
+            $cacheAfterRollback = $cache->get(\App\Settings\PipelineConcurrencySettings::class);
+            \App\Services\Procurement\Process\Policy\ProcessSettingsReset::forgetAll();
+            $afterRollbackValue = app(\App\Settings\PipelineConcurrencySettings::class)->download_max_parallel;
+            $cacheAfterCleanLoad = $cache->get(\App\Settings\PipelineConcurrencySettings::class);
+
+            return [
+                'cache_before_tx' => $cacheBeforeTx,
+                'inside_tx_value' => $insideTxValue,
+                'cache_after_rollback' => $cacheAfterRollback,
+                'after_rollback_value' => $afterRollbackValue,
+                'cache_after_clean_load' => $cacheAfterCleanLoad?->download_max_parallel,
+            ];
+        PHP);
+
+        expect($result)->toBe([
+            'cache_before_tx' => null,
+            'inside_tx_value' => 8,
+            'cache_after_rollback' => null,
+            'after_rollback_value' => 4,
+            'cache_after_clean_load' => 4,
+        ]);
+    } finally {
+        ConcurrentTransactions::execute(<<<'PHP'
+            \Tests\Support\ProcessCore\ExecutionFixtures::truncateLedger();
+            \Illuminate\Support\Facades\DB::table('prc_settings')
+                ->where('group', \App\Settings\PipelineConcurrencySettings::group())
+                ->where('name', 'download_max_parallel')
+                ->update(['payload' => json_encode(4, JSON_THROW_ON_ERROR)]);
+            config()->set('settings.cache.enabled', true);
+            config()->set('settings.cache.store', 'redis');
+            app(\Spatie\LaravelSettings\Support\SettingsCacheFactory::class)
+                ->build(\App\Settings\PipelineConcurrencySettings::repository())
+                ->clear();
+            return ['cleaned' => true];
+        PHP);
+    }
 });

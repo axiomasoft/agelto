@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Settings;
 
+use App\Settings\Casts\FloatListCast;
+use Spatie\LaravelSettings\SettingsCasts\SettingsCast;
+
 final class EstimateParsingSettings extends AgeltoSettings
 {
     public int $screening_preview_head_pages;
@@ -64,6 +67,14 @@ final class EstimateParsingSettings extends AgeltoSettings
     public static function group(): string
     {
         return 'estimate_parsing';
+    }
+
+    /** @return array<string, class-string<SettingsCast>> */
+    public static function casts(): array
+    {
+        return [
+            'allowed_vat_rates' => FloatListCast::class,
+        ];
     }
 
     /** @return array<string, list<string>> */

@@ -37,6 +37,11 @@ final readonly class ProcessLaneSettingsSynchronizer
 
     public function __construct(private ProcessTransaction $transaction) {}
 
+    public static function acquireTransactionLock(): void
+    {
+        DB::selectOne("SELECT pg_advisory_xact_lock(hashtextextended('agelto.process_lanes_settings_sync', 0))");
+    }
+
     /** @return array<string, int> */
     public static function laneTargets(PipelineConcurrencySettings $settings): array
     {
@@ -68,6 +73,8 @@ final readonly class ProcessLaneSettingsSynchronizer
         $placeholders = LedgerRow::placeholders(count($keys));
 
         $this->transaction->run(static function () use ($laneTargets, $keys, $placeholders): void {
+            self::acquireTransactionLock();
+
             $rows = LedgerRow::all(
                 "SELECT id, lane_key, max_running, max_outstanding, low_watermark, refill_max
                  FROM prc_process_lanes

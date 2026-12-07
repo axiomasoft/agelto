@@ -93,6 +93,7 @@ use Illuminate\Support\ServiceProvider;
 use Laravel\Doctor\Facades\Doctor;
 use Livewire\Livewire;
 use Spatie\LaravelSettings\Events\SavingSettings;
+use Spatie\LaravelSettings\Events\SettingsLoaded;
 use Spatie\LaravelSettings\Events\SettingsSaved;
 use Spatie\LaravelSettings\Support\SettingsCacheFactory;
 use Tests\Support\TestEnvironmentGuard;
@@ -287,16 +288,35 @@ class AppServiceProvider extends ServiceProvider
         Queue::looping($purgeLeakedQueueTransaction);
         Queue::looping(static fn () => ProcessSettingsReset::forgetAll());
         Event::listen(SavingSettings::class, ValidateSavingSettings::class);
+        Event::forget(SettingsLoaded::class);
+        Event::listen(SettingsLoaded::class, static function (SettingsLoaded $event): void {
+            if ($event->loadedFromCache || DB::connection()->transactionLevel() > 0) {
+                return;
+            }
+
+            $cache = app(SettingsCacheFactory::class)->build($event->settings::repository());
+
+            if ($cache->isEnabled()) {
+                $cache->put($event->settings);
+            }
+        });
         Event::forget(SettingsSaved::class);
         Event::listen(SettingsSaved::class, ProcessLaneSettingsSynchronizer::class);
         Event::listen(SettingsSaved::class, static function (SettingsSaved $event): void {
-            $settings = $event->settings;
+            $settingsClass = $event->settings::class;
+            $repository = $event->settings::repository();
+            $snapshot = serialize($event->settings);
 
-            DB::afterCommit(static function () use ($settings): void {
-                $cache = app(SettingsCacheFactory::class)->build($settings::repository());
+            DB::afterCommit(static function () use ($settingsClass, $repository, $snapshot): void {
+                $cache = app(SettingsCacheFactory::class)->build($repository);
 
-                if ($cache->isEnabled()) {
-                    $cache->put($settings);
+                if (! $cache->isEnabled()) {
+                    return;
+                }
+
+                $committed = unserialize($snapshot);
+                if ($committed instanceof $settingsClass) {
+                    $cache->put($committed);
                 }
             });
         });

@@ -73,6 +73,27 @@ final readonly class LaneRepository
             $rows[$row->lane_key] = $row;
         }
 
+        /** @var array<string, array{outstanding: int, running: int}> $reservationsByLaneId */
+        $reservationsByLaneId = [];
+        if ($rows !== []) {
+            $laneIds = array_map(static fn (Lane $row): string => $row->id, array_values($rows));
+            $idPlaceholders = LedgerRow::placeholders(count($laneIds));
+            foreach (LedgerRow::all(
+                "SELECT lane_id,
+                        count(*) AS outstanding,
+                        count(*) FILTER (WHERE state = 'running') AS running
+                 FROM prc_process_reservations
+                 WHERE lane_id IN ({$idPlaceholders})
+                 GROUP BY lane_id",
+                $laneIds,
+            ) as $reservationRow) {
+                $reservationsByLaneId[$reservationRow->string('lane_id')] = [
+                    'outstanding' => $reservationRow->int('outstanding'),
+                    'running' => $reservationRow->int('running'),
+                ];
+            }
+        }
+
         foreach ($policies as $policy) {
             $parentId = $policy->parentKey === null
                 ? null
@@ -91,8 +112,15 @@ final readonly class LaneRepository
             if ($row->parent_lane_id !== $parentId) {
                 throw new \LogicException('Lane topology is immutable: '.$policy->key);
             }
+
+            // Never lower a busy lane below its active reservation count during boot/upgrade reconciliation.
+            $active = $reservationsByLaneId[$row->id] ?? ['outstanding' => 0, 'running' => 0];
+            $effectiveMaxRunning = max($policy->maxRunning, $active['running']);
+            $effectiveMaxOutstanding = max($policy->maxOutstanding, $active['outstanding'], $effectiveMaxRunning);
+            $effectiveLimits = [$effectiveMaxOutstanding, $effectiveMaxRunning, $policy->lowWatermark, $policy->refillMax];
+
             $currentLimits = [$row->max_outstanding, $row->max_running, $row->low_watermark, $row->refill_max];
-            $limitsMatch = $currentLimits === $baseLimits;
+            $limitsMatch = $currentLimits === $effectiveLimits;
             $targetPolicyVersion = $limitsMatch
                 ? max($row->policy_version, $policyVersion)
                 : max($row->policy_version + 1, $policyVersion);
@@ -100,7 +128,7 @@ final readonly class LaneRepository
             if (! $limitsMatch || $row->policy_version !== $targetPolicyVersion) {
                 DB::update(
                     'UPDATE prc_process_lanes SET max_outstanding = ?, max_running = ?, low_watermark = ?, refill_max = ?, policy_version = ? WHERE id = ?',
-                    [...$baseLimits, $targetPolicyVersion, $row->id],
+                    [...$effectiveLimits, $targetPolicyVersion, $row->id],
                 );
             }
         }

@@ -14,6 +14,8 @@ use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Settings\PipelineConcurrencySettings;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -43,9 +45,12 @@ final readonly class ProcessAuthoritySync
         }
         $this->transaction->run(fn () => $this->controls->ensureScopes($scopes));
 
-        $lanes = array_values(array_filter($this->policy->lanes(), static fn (LanePolicy $lane): bool => in_array($lane->key, $required, true)));
-        $lanes = $this->applyConcurrencySettings($lanes);
-        $this->transaction->run(fn () => $this->lanes->syncLanes(policies: $lanes, policyVersion: $this->policy->policyVersion));
+        $baseLanes = array_values(array_filter($this->policy->lanes(), static fn (LanePolicy $lane): bool => in_array($lane->key, $required, true)));
+        $this->transaction->run(function () use ($baseLanes): void {
+            ProcessLaneSettingsSynchronizer::acquireTransactionLock();
+            $lanes = $this->applyConcurrencySettings($baseLanes);
+            $this->lanes->syncLanes(policies: $lanes, policyVersion: $this->policy->policyVersion);
+        });
     }
 
     public function registerHandler(StageCode $stage, string $handlerVersion): HandlerAuthoritySnapshot
@@ -68,12 +73,10 @@ final readonly class ProcessAuthoritySync
             return $lanes;
         }
 
-        $settings = $this->loadConcurrencySettings();
-        if ($settings === null) {
+        $targets = $this->loadLaneTargetsFromDatabase();
+        if ($targets === null) {
             return $lanes;
         }
-
-        $targets = ProcessLaneSettingsSynchronizer::laneTargets($settings);
 
         return array_map(static function (LanePolicy $lane) use ($targets): LanePolicy {
             if (! isset($targets[$lane->key])) {
@@ -93,17 +96,22 @@ final readonly class ProcessAuthoritySync
         }, $lanes);
     }
 
-    private function loadConcurrencySettings(): ?PipelineConcurrencySettings
+    /** @return array<string, int>|null */
+    private function loadLaneTargetsFromDatabase(): ?array
     {
         try {
             if (! Schema::hasTable('prc_settings')) {
                 return null;
             }
 
-            app()->forgetInstance(PipelineConcurrencySettings::class);
-
-            return app(PipelineConcurrencySettings::class);
-        } catch (MissingSettings) {
+            return DB::transaction(static function (): array {
+                // Instantiate directly rather than resolving through the container so
+                // ensureBaseline() always bypasses Redis cache and reads committed DB rows
+                // after acquiring the advisory lock, while eagerly triggering MissingSettings
+                // inside the fallback try/catch.
+                return ProcessLaneSettingsSynchronizer::laneTargets(new PipelineConcurrencySettings);
+            });
+        } catch (MissingSettings|QueryException) {
             return null;
         }
     }
