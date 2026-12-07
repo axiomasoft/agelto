@@ -39,6 +39,7 @@ use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Document\ArtifactRepository;
+use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\DownloadStorageRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -677,6 +678,7 @@ final readonly class DownloadHandler implements StageHandler
             return $this->defer(DeferralReason::StorageUnavailable);
         }
 
+        $taskId = $task->string('id');
         $blob = ArtifactRepository::reference($blobRow);
         $recordedSize = $task->nullableInt('uploaded_size_bytes');
         $recordedSha = $task->nullableString('uploaded_sha256_hex');
@@ -688,6 +690,12 @@ final readonly class DownloadHandler implements StageHandler
             || $blob->sizeBytes < 1
             || $blob->sizeBytes > $this->policy->maxBytes
         ) {
+            app(DesktopDownloadTaskRepository::class)->markUploadedRejected(
+                $taskId,
+                'uploaded_blob_integrity_mismatch',
+                'Uploaded blob metadata disagreed with task record or policy max_bytes.',
+            );
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 
@@ -695,6 +703,12 @@ final readonly class DownloadHandler implements StageHandler
             ($plan->expectedBytes !== null && $plan->expectedBytes !== $blob->sizeBytes)
             || ($plan->expectedHash !== null && $plan->expectedHash->hex !== $blob->hash->hex)
         ) {
+            app(DesktopDownloadTaskRepository::class)->markUploadedRejected(
+                $taskId,
+                'expected_digest_or_size_mismatch',
+                'Uploaded blob disagreed with fetch plan expected size or SHA-256.',
+            );
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 
@@ -713,6 +727,12 @@ final readonly class DownloadHandler implements StageHandler
             || EisDefaultParsingRules::isAnubisHtml($prefix)
             || EisDefaultParsingRules::isTransientErrorHtml($prefix)
         ) {
+            app(DesktopDownloadTaskRepository::class)->markUploadedRejected(
+                $taskId,
+                'anubis_or_html_payload',
+                'Uploaded blob failed HTML/Anubis content inspection.',
+            );
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 
@@ -944,25 +964,17 @@ final readonly class DownloadHandler implements StageHandler
 
         if (Schema::hasTable('prc_desktop_download_tasks')
             && DB::table('prc_process_work')->where('id', $workId)->exists()) {
-            $existing = DB::table('prc_desktop_download_tasks')
-                ->where('work_id', $workId)
-                ->whereIn('status', ['pending', 'leased', 'uploaded'])
-                ->value('id');
-            if (is_string($existing)) {
-                $taskId = $existing;
-            } else {
-                DB::table('prc_desktop_download_tasks')->insert([
-                    'id' => $taskId,
-                    'work_id' => $workId,
-                    'document_id' => $input->documentId,
-                    'source_url' => $plan->request->url->reveal(),
-                    'referer_url' => $plan->refererUrl,
-                    'expected_filename' => $plan->filename,
-                    'route_profile_key' => $routeProfileKey,
-                    'max_bytes' => $plan->request->profile->maxEntityBytes,
-                    'status' => 'pending',
-                ]);
-            }
+            $task = app(DesktopDownloadTaskRepository::class)->enqueueForWork(
+                workId: $execution->lease()->workId->value,
+                documentId: $input->documentId,
+                sourceUrl: $plan->request->url->reveal(),
+                refererUrl: $plan->refererUrl,
+                expectedFilename: $plan->filename,
+                routeProfileKey: $routeProfileKey,
+                maxBytes: $plan->request->profile->maxEntityBytes,
+                taskId: $taskId,
+            );
+            $taskId = $task->id;
         }
 
         $execution->checkpoint(new DownloadProgress(

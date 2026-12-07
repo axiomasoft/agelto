@@ -91,6 +91,7 @@ final readonly class ArtifactGcRepository
             if ($row->int('deletion_generation') !== $deletion->generation || $row->nullableString('deletion_marked_at') === null || $this->referenced($blob)) {
                 return false;
             }
+            DB::delete("DELETE FROM prc_desktop_download_tasks WHERE uploaded_blob_id = ? AND status = 'consumed'", [$blob->id->value]);
             DB::delete('DELETE FROM prc_document_blobs WHERE id=?', [$blob->id->value]);
             DB::update('UPDATE prc_storage_domains SET accounted_durable_bytes=accounted_durable_bytes-? WHERE id=?', [$blob->sizeBytes, $blob->domainId->value]);
 

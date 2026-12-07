@@ -251,11 +251,12 @@ final readonly class DesktopWorkstationSyncService
     }
 
     /**
-     * Проверяет, что профиль привязан к станции, подтверждён как `applied` и работает в режиме `proxy`.
+     * Проверяет, что профиль привязан к станции, подтверждён как `applied`, работает в режиме `proxy`
+     * и (если указан `routeProfileKey`) входит в запрошенный пул маршрутов Proxyma.
      *
-     * @return 'eligible'|'missing'|'not_applied'|'blocked'
+     * @return 'eligible'|'missing'|'not_applied'|'blocked'|'wrong_route_profile'
      */
-    public function downloadProfileEligibility(string $workstationId, string $profileName): string
+    public function downloadProfileEligibility(string $workstationId, string $profileName, ?string $routeProfileKey = null): string
     {
         $this->assertValidProfileName($profileName);
 
@@ -280,10 +281,20 @@ final readonly class DesktopWorkstationSyncService
         }
 
         $routeId = self::nullableStr($binding->route_id);
+        $wsRouteProfileKey = self::nullableStr($binding->route_profile_key);
+
+        if ($routeProfileKey !== null) {
+            if ($wsRouteProfileKey !== null && $wsRouteProfileKey !== '' && $wsRouteProfileKey !== $routeProfileKey) {
+                return 'wrong_route_profile';
+            }
+            if ($routeId === null || ! in_array($routeId, $this->activeProfileProxyRouteIds($routeProfileKey), true)) {
+                return 'wrong_route_profile';
+            }
+        }
+
         $removedFromProfile = false;
-        $routeProfileKey = self::nullableStr($binding->route_profile_key);
-        if ((bool) $binding->auto_managed && $routeProfileKey !== null && $routeProfileKey !== '' && $routeId !== null) {
-            $removedFromProfile = ! in_array($routeId, $this->activeProfileProxyRouteIds($routeProfileKey), true);
+        if ((bool) $binding->auto_managed && $wsRouteProfileKey !== null && $wsRouteProfileKey !== '' && $routeId !== null) {
+            $removedFromProfile = ! in_array($routeId, $this->activeProfileProxyRouteIds($wsRouteProfileKey), true);
         }
 
         $descriptor = $this->computeDesiredDescriptor(

@@ -9,6 +9,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
@@ -24,6 +25,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -88,6 +90,7 @@ final readonly class DesktopDownloadController
                 'allowed_redirect_hosts' => $this->allowedRedirectHosts($claimed['source_url']),
                 'max_bytes' => $claimed['max_bytes'],
                 'lease_until' => $claimed['lease_until'],
+                'lease_attempt' => $claimed['attempts'],
                 'preferred_tier' => 'mv3_loopback',
             ],
         ], 200, self::NO_STORE);
@@ -103,17 +106,19 @@ final readonly class DesktopDownloadController
         /** @var array<string, mixed> $validated */
         $validated = $request->validate([
             'profile_name' => ['required', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
+            'lease_attempt' => ['required', 'integer', 'min:1'],
             'bytes_transferred' => ['nullable', 'integer', 'min:0'],
             'lease_seconds' => ['nullable', 'integer', 'min:60', 'max:600'],
         ]);
 
         $profileName = is_string($validated['profile_name'] ?? null) ? $validated['profile_name'] : '';
+        $leaseAttempt = is_int($validated['lease_attempt'] ?? null) ? $validated['lease_attempt'] : 0;
         $bytesTransferred = is_int($validated['bytes_transferred'] ?? null) ? $validated['bytes_transferred'] : null;
         $leaseSeconds = is_int($validated['lease_seconds'] ?? null)
             ? $validated['lease_seconds']
             : $this->defaultLeaseSeconds();
 
-        $result = $this->tasks->renewLease($task, $workstation['id'], $profileName, $leaseSeconds, $bytesTransferred);
+        $result = $this->tasks->renewLease($task, $workstation['id'], $profileName, $leaseAttempt, $leaseSeconds, $bytesTransferred);
 
         return match ($result['outcome']) {
             'not_found' => $this->jsonError('Download task not found.', 404),
@@ -149,13 +154,17 @@ final readonly class DesktopDownloadController
         }
 
         $rawProfile = $request->header('X-Profile-Name');
-        $profileName = null;
-        if (is_string($rawProfile) && $rawProfile !== '') {
-            if (preg_match('/^[a-z0-9-]{1,48}$/', $rawProfile) !== 1) {
-                return $this->jsonError('Invalid X-Profile-Name header.', 422, 'invalid_profile_name');
-            }
-            $profileName = $rawProfile;
+        if (! is_string($rawProfile) || preg_match('/^[a-z0-9-]{1,48}$/', $rawProfile) !== 1) {
+            return $this->jsonError('Valid X-Profile-Name header is required.', 422, 'invalid_profile_name');
         }
+        $profileName = $rawProfile;
+
+        $rawLeaseAttempt = $request->header('X-Desktop-Lease-Attempt');
+        $trimmedLeaseAttempt = is_string($rawLeaseAttempt) ? trim($rawLeaseAttempt) : '';
+        if ($trimmedLeaseAttempt === '' || ! ctype_digit($trimmedLeaseAttempt) || (int) $trimmedLeaseAttempt < 1) {
+            return $this->jsonError('Valid positive X-Desktop-Lease-Attempt header is required.', 422, 'invalid_lease_attempt');
+        }
+        $leaseAttempt = (int) $trimmedLeaseAttempt;
 
         $decodedFilename = null;
         $rawFilenameB64 = $request->header('X-Filename-Base64');
@@ -167,49 +176,58 @@ final readonly class DesktopDownloadController
             $decodedFilename = $this->sanitizeFilename($decoded);
         }
 
-        $preCheck = $this->tasks->checkUploadOwnership($task, $workstation['id'], $profileName);
-        if ($preCheck['outcome'] !== 'ok') {
-            return match ($preCheck['outcome']) {
-                'not_found' => $this->jsonError('Download task not found.', 404),
-                'forbidden' => $this->jsonError('Download task belongs to another workstation or profile.', 403),
-                'conflict' => $this->jsonError('Download task lease is inactive or expired.', 409),
-            };
+        // Атомарная сериализация upload по task_id до чтения потока и S3 PUT (исключает двойной S3 PUT при перекрытии запросов).
+        $lockAcquired = LedgerRow::one(
+            "SELECT pg_try_advisory_lock(hashtextextended('agelto.desktop_upload:' || ?, 0)) AS acquired",
+            [$task],
+        )?->bool('acquired') === true;
+        if (! $lockAcquired) {
+            return $this->jsonError('Another upload is already in progress for this task.', 409, 'upload_in_progress');
         }
 
-        $taskMaxBytes = $preCheck['max_bytes'] ?? $this->maxDownloadBytes();
-        $effectiveMaxBytes = min($taskMaxBytes, $this->maxDownloadBytes());
-
-        $contentLengthHeader = $request->header('Content-Length');
-        if (is_string($contentLengthHeader) && $contentLengthHeader !== '') {
-            $trimmedLen = trim($contentLengthHeader);
-            if (! ctype_digit($trimmedLen)) {
-                return $this->jsonError('Invalid Content-Length header.', 422, 'invalid_content_length');
-            }
-            $declaredLength = (int) $trimmedLen;
-            if ($declaredLength === 0) {
-                return $this->jsonError('Empty upload payload.', 422, 'empty_payload');
-            }
-            if ($declaredLength > $effectiveMaxBytes) {
-                return $this->jsonError('Payload exceeds max_bytes ceiling.', 413, 'payload_too_large');
-            }
-        }
-
-        // getContent(asResource: true) открывает php://input без буферизации в RAM в prod,
-        // а в HTTP-тестах Laravel отдаёт потоковый ресурс тестового тела.
-        $inputStream = $request->getContent(asResource: true);
-        if (! is_resource($inputStream)) {
-            return $this->jsonError('Request input stream unavailable.', 422, 'stream_unavailable');
-        }
-
-        $spool = tmpfile();
-        if (! is_resource($spool)) {
-            fclose($inputStream);
-
-            return $this->jsonError('Temporary upload spool unavailable.', 503, 'spool_unavailable');
-        }
-
+        $inputStream = null;
+        $spool = null;
         $reservation = null;
         try {
+            $preCheck = $this->tasks->checkUploadOwnership($task, $workstation['id'], $profileName, $leaseAttempt);
+            if ($preCheck['outcome'] !== 'ok') {
+                return match ($preCheck['outcome']) {
+                    'not_found' => $this->jsonError('Download task not found.', 404),
+                    'forbidden' => $this->jsonError('Download task belongs to another workstation or profile.', 403),
+                    'conflict' => $this->jsonError('Download task lease is inactive or expired.', 409),
+                };
+            }
+
+            $taskMaxBytes = $preCheck['max_bytes'] ?? $this->maxDownloadBytes();
+            $effectiveMaxBytes = min($taskMaxBytes, $this->maxDownloadBytes());
+
+            $contentLengthHeader = $request->header('Content-Length');
+            if (is_string($contentLengthHeader) && $contentLengthHeader !== '') {
+                $trimmedLen = trim($contentLengthHeader);
+                if (! ctype_digit($trimmedLen)) {
+                    return $this->jsonError('Invalid Content-Length header.', 422, 'invalid_content_length');
+                }
+                $declaredLength = (int) $trimmedLen;
+                if ($declaredLength === 0) {
+                    return $this->jsonError('Empty upload payload.', 422, 'empty_payload');
+                }
+                if ($declaredLength > $effectiveMaxBytes) {
+                    return $this->jsonError('Payload exceeds max_bytes ceiling.', 413, 'payload_too_large');
+                }
+            }
+
+            // getContent(asResource: true) открывает php://input без буферизации в RAM в prod,
+            // а в HTTP-тестах Laravel отдаёт потоковый ресурс тестового тела.
+            $inputStream = $request->getContent(asResource: true);
+            if (! is_resource($inputStream)) {
+                return $this->jsonError('Request input stream unavailable.', 422, 'stream_unavailable');
+            }
+
+            $spool = tmpfile();
+            if (! is_resource($spool)) {
+                return $this->jsonError('Temporary upload spool unavailable.', 503, 'spool_unavailable');
+            }
+
             try {
                 $hashed = BoundedStreamHasher::process(
                     source: $inputStream,
@@ -272,6 +290,7 @@ final readonly class DesktopDownloadController
                 taskId: $task,
                 workstationId: $workstation['id'],
                 profileName: $profileName,
+                leaseAttempt: $leaseAttempt,
                 verified: $verified,
                 filename: $resolvedFilename,
                 mime: $detectedMime,
@@ -296,8 +315,12 @@ final readonly class DesktopDownloadController
                 'detected_extension' => $detectedExtension,
             ], 200, self::NO_STORE);
         } finally {
-            fclose($spool);
-            fclose($inputStream);
+            if (is_resource($spool)) {
+                fclose($spool);
+            }
+            if (is_resource($inputStream)) {
+                fclose($inputStream);
+            }
             if ($reservation !== null) {
                 try {
                     $this->gc->cleanup($reservation);
@@ -305,6 +328,7 @@ final readonly class DesktopDownloadController
                     ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
                 }
             }
+            DB::select("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))", [$task]);
         }
     }
 
@@ -321,18 +345,21 @@ final readonly class DesktopDownloadController
             'detail' => ['nullable', 'string', 'max:2000'],
             'retryable' => ['required', 'boolean'],
             'recommend_tier2' => ['nullable', 'boolean'],
-            'profile_name' => ['nullable', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
+            'profile_name' => ['required', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
+            'lease_attempt' => ['required', 'integer', 'min:1'],
         ]);
 
         $errorCode = is_string($validated['error_code'] ?? null) ? $validated['error_code'] : '';
         $detail = is_string($validated['detail'] ?? null) ? $validated['detail'] : null;
         $retryable = (bool) ($validated['retryable'] ?? false);
-        $profileName = is_string($validated['profile_name'] ?? null) ? $validated['profile_name'] : null;
+        $profileName = is_string($validated['profile_name'] ?? null) ? $validated['profile_name'] : '';
+        $leaseAttempt = is_int($validated['lease_attempt'] ?? null) ? $validated['lease_attempt'] : 0;
 
         $result = $this->tasks->markFailOrRequeue(
             taskId: $task,
             workstationId: $workstation['id'],
             profileName: $profileName,
+            leaseAttempt: $leaseAttempt,
             errorCode: $errorCode,
             detail: $detail,
             retryable: $retryable,

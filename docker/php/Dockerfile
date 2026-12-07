@@ -11,8 +11,8 @@ USER root
 # extension requirement stay enforced. Drop it once a tagged mpdf release allows PHP 8.6.
 ENV DEBIAN_FRONTEND=noninteractive \
     COMPOSER_IGNORE_PLATFORM_REQ=php+ \
-    PHP_UPLOAD_MAX_FILE_SIZE=200M \
-    PHP_POST_MAX_SIZE=200M \
+    PHP_UPLOAD_MAX_FILE_SIZE=260M \
+    PHP_POST_MAX_SIZE=260M \
     PHP_MAX_EXECUTION_TIME=300
 
 # `apt-get upgrade` takes Debian security fixes released after the pinned base digest, so

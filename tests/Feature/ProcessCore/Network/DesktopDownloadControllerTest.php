@@ -3,10 +3,15 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Document\Download\DownloadResult;
+use App\Dto\Procurement\Network\Http\BinaryBodyArtifact;
+use App\Dto\Procurement\Network\Http\ResponseEnvelope;
+use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
@@ -15,6 +20,7 @@ use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\DownloadPolicy;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
@@ -24,6 +30,7 @@ use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use League\Flysystem\FilesystemAdapter as FlysystemAdapter;
 use Proxyma\Contracts\Catalog\CatalogCommands;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
@@ -32,14 +39,17 @@ use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Catalog\UpsertEndpointCommand;
 use Proxyma\Domain\Catalog\UpsertRouteCommand;
+use Proxyma\Domain\Catalog\UpsertRouteProfileCommand;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
+use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\DownloadFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
+use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ProxymaFixtures;
 
 beforeEach(function (): void {
@@ -65,16 +75,20 @@ afterEach(function (): void {
 });
 
 /**
- * Создаёт активную рабочую станцию с привязанным и подтверждённым proxy-профилем.
+ * Создаёт активную рабочую станцию с привязанным и подтверждённым proxy-профилем в указанном пуле Proxyma.
  *
- * @return array{workstation_id: string, name: string, route_profile_key: ?string, token: string, profile_name: string}
+ * @return array{workstation_id: string, name: string, route_profile_key: ?string, token: string, profile_name: string, route_id: string}
  */
-function provisionAppliedWorkstation(string $wsName, string $profileName): array
-{
-    $makeActor = static fn (): CatalogMutationActor => new CatalogMutationActor(
+function provisionAppliedWorkstation(
+    string $wsName,
+    string $profileName,
+    ?string $wsRouteProfileKey = 'eis-download',
+    string $memberPoolKey = 'eis-download',
+): array {
+    $makeActor = static fn (int $expectedRevision = 0): CatalogMutationActor => new CatalogMutationActor(
         new ActorRef('worker', 'fixture-caller'),
         'desktop download test',
-        expectedRevision: 0,
+        expectedRevision: $expectedRevision,
         idempotencyKey: 'desktop-dl-'.Str::uuid(),
     );
 
@@ -105,15 +119,68 @@ function provisionAppliedWorkstation(string $wsName, string $profileName): array
         $makeActor(),
     ));
 
+    $tables = PackageSchema::tables();
+    $existingProfile = DB::table($tables['route_profiles'])
+        ->where('tenant_key', TenantKey::SYSTEM)
+        ->where('profile_key', $memberPoolKey)
+        ->first(['id', 'revision']);
+    if ($existingProfile !== null) {
+        $existingMembers = DB::table($tables['route_profile_members'])
+            ->where('tenant_key', TenantKey::SYSTEM)
+            ->where('profile_id', $existingProfile->id)
+            ->orderBy('position')
+            ->pluck('route_id')
+            ->map(static fn (mixed $id): Uuid => new Uuid((string) $id))
+            ->all();
+        $commands->upsertProfile(new UpsertRouteProfileCommand(
+            new Uuid((string) $existingProfile->id),
+            TenantKey::system(),
+            $memberPoolKey,
+            [...$existingMembers, $routeId],
+            'uniform_random',
+            $makeActor((int) $existingProfile->revision),
+        ));
+    } else {
+        $commands->upsertProfile(new UpsertRouteProfileCommand(
+            Uuid::random(),
+            TenantKey::system(),
+            $memberPoolKey,
+            [$routeId],
+            'uniform_random',
+            $makeActor(),
+        ));
+    }
+
     $sync = app(DesktopWorkstationSyncService::class);
-    $ws = $sync->registerWorkstation($wsName);
+    $ws = $sync->registerWorkstation($wsName, $wsRouteProfileKey);
     $binding = $sync->bindProfile($ws['workstation_id'], $profileName, $routeId->value);
     $sync->recordAck($ws['workstation_id'], $profileName, $binding['desired_generation'], 'applied');
 
     return [
         ...$ws,
         'profile_name' => $profileName,
+        'route_id' => $routeId->value,
     ];
+}
+
+/**
+ * Инструментирует fake S3 disk для точного подсчёта вызовов put() (включая ветку S3 в BlobStore).
+ */
+function instrumentFakeS3PutCounter(int &$putCalls, ?Closure $onPut = null): void
+{
+    $baseDisk = Storage::fake('s3');
+    $mockDisk = Mockery::mock($baseDisk)->makePartial();
+    $mockDisk->shouldReceive('getAdapter')->andReturn(Mockery::mock(FlysystemAdapter::class));
+    $mockDisk->shouldReceive('put')->andReturnUsing(function (string $path, mixed $contents, mixed $options = []) use (&$putCalls, $baseDisk, $onPut): bool {
+        $putCalls++;
+        if ($onPut !== null) {
+            $onPut($path, $contents, $options);
+        }
+
+        return $baseDisk->put($path, $contents);
+    });
+    Storage::set('s3', $mockDisk);
+    config()->set('filesystems.disks.s3', ['driver' => 's3', 'http' => ['timeout' => 15]]);
 }
 
 function seedPendingDesktopTask(
@@ -142,7 +209,8 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
-    Storage::fake('s3');
+    $s3PutCalls = 0;
+    instrumentFakeS3PutCounter($s3PutCalls);
 
     [$input, $work, $context] = $f->running();
     // Переводим work в deferred (WaitingRemoteJob), как делает DownloadHandler при эскалации.
@@ -170,8 +238,10 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     $claimResp->assertOk()
         ->assertJsonPath('task.id', $taskId)
         ->assertJsonPath('task.document_id', $f->document->id)
+        ->assertJsonPath('task.lease_attempt', 1)
         ->assertJsonPath('task.preferred_tier', 'mv3_loopback')
         ->assertJsonPath('task.expected_filename', 'Смета_01.pdf');
+    $leaseAttempt = (int) $claimResp->json('task.lease_attempt');
     expect($claimResp->headers->get('Cache-Control'))->toContain('no-store')
         ->and($claimResp->json('task.allowed_redirect_hosts'))->toContain('zakupki.gov.ru', 'filestore.zakupki.gov.ru');
 
@@ -184,6 +254,7 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     $initialLeaseUntil = DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('lease_until');
     $hbResp = $this->withToken($ws['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => $ws['profile_name'],
+        'lease_attempt' => $leaseAttempt,
         'bytes_transferred' => 524288,
         'lease_seconds' => 300,
     ]);
@@ -209,6 +280,7 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
             'HTTP_X_CONTENT_SHA256' => $sha256,
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
             'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => (string) $leaseAttempt,
             'HTTP_X_FILENAME_BASE64' => $encodedFilename,
             'HTTP_X_HTTP_CONTENT_TYPE' => 'application/pdf',
         ],
@@ -226,6 +298,7 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     expect(Str::isUuid((string) $blobId))->toBeTrue();
 
     // Проверяем: ровно 1 объект в S3, ровно 1 prc_document_blobs, work разбужен в ready + feeder_wake в outbox.
+    expect($s3PutCalls)->toBe(1);
     $s3Files = Storage::disk('s3')->allFiles();
     expect($s3Files)->toHaveCount(1);
     $blobObjectKey = $s3Files[0];
@@ -273,7 +346,8 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     // Finalizer публикует версию документа и переводит задачу в consumed без второго S3 PUT.
     app(WorkFinalizer::class)->finish($ctx2->lease(), $outcome);
 
-    expect(Storage::disk('s3')->allFiles())->toBe([$blobObjectKey])
+    expect($s3PutCalls)->toBe(1)
+        ->and(Storage::disk('s3')->allFiles())->toBe([$blobObjectKey])
         ->and(stat(Storage::disk('s3')->path($blobObjectKey))['ino'])->toBe($blobFileInode)
         ->and(DB::table('prc_storage_reservations')->count())->toBe(1)
         ->and(DB::table('prc_document_blobs')->count())->toBe(1)
@@ -281,7 +355,7 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
         ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->value('blob_id'))->toBe($blobId);
 });
 
-test('отклоняет чужую станцию/профиль (403) и просроченную или неактивную аренду (409), а также перехватывает истёкшую аренду', function (): void {
+test('отклоняет пропущенный профиль/attempt (422), чужую станцию/профиль (403), просроченную и перехваченную аренду (409)', function (): void {
     $f = new DownloadFixtures($this->wire);
     $ws1 = provisionAppliedWorkstation('ws-owner-1', 'pxm-own1');
     $ws2 = provisionAppliedWorkstation('ws-other-2', 'pxm-oth2');
@@ -291,6 +365,7 @@ test('отклоняет чужую станцию/профиль (403) и пр�
     // Пока задача pending (не leased) -> heartbeat / upload / fail возвращают 409.
     $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => $ws1['profile_name'],
+        'lease_attempt' => 1,
     ])->assertStatus(409);
 
     $this->call(
@@ -301,19 +376,68 @@ test('отклоняет чужую станцию/профиль (403) и пр�
             'CONTENT_TYPE' => 'application/octet-stream',
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws1['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
         ],
         content: '%PDF-1.4 test',
     )->assertStatus(409);
 
-    // Станция 1 забирает задачу.
-    $this->withToken($ws1['token'])->postJson('/api/desktop/v1/downloads/next', [
+    // Станция 1 забирает задачу (lease_attempt = 1).
+    $claim1 = $this->withToken($ws1['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws1['profile_name'],
         'route_profile_key' => 'eis-download',
     ])->assertOk();
+    expect($claim1->json('task.lease_attempt'))->toBe(1);
+
+    // Пропущенный profile_name или lease_attempt -> 422 на heartbeat, upload и fail.
+    $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
+        'lease_attempt' => 1,
+    ])->assertStatus(422);
+    $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
+        'profile_name' => $ws1['profile_name'],
+    ])->assertStatus(422);
+
+    $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
+            'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
+        ],
+        content: '%PDF-1.4 test',
+    )->assertStatus(422)->assertJsonPath('code', 'invalid_profile_name');
+
+    $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
+            'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws1['profile_name'],
+        ],
+        content: '%PDF-1.4 test',
+    )->assertStatus(422)->assertJsonPath('code', 'invalid_lease_attempt');
+
+    $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/fail", [
+        'error_code' => 'proxy_error',
+        'retryable' => true,
+        'lease_attempt' => 1,
+    ])->assertStatus(422);
+    $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/fail", [
+        'error_code' => 'proxy_error',
+        'retryable' => true,
+        'profile_name' => $ws1['profile_name'],
+    ])->assertStatus(422);
 
     // Чужая станция 2 получает 403 на heartbeat, upload и fail.
     $this->withToken($ws2['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => $ws2['profile_name'],
+        'lease_attempt' => 1,
     ])->assertStatus(403);
 
     $this->call(
@@ -324,6 +448,8 @@ test('отклоняет чужую станцию/профиль (403) и пр�
             'CONTENT_TYPE' => 'application/octet-stream',
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws2['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
         ],
         content: '%PDF-1.4 test',
     )->assertStatus(403);
@@ -331,11 +457,35 @@ test('отклоняет чужую станцию/профиль (403) и пр�
     $this->withToken($ws2['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/fail", [
         'error_code' => 'proxy_error',
         'retryable' => true,
+        'profile_name' => $ws2['profile_name'],
+        'lease_attempt' => 1,
     ])->assertStatus(403);
 
-    // Неправильный профиль на той же станции тоже получает 403.
+    // Неправильный профиль на той же станции тоже получает 403 на heartbeat, upload и fail.
     $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => 'other-profile',
+        'lease_attempt' => 1,
+    ])->assertStatus(403);
+
+    $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
+            'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => 'other-profile',
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
+        ],
+        content: '%PDF-1.4 test',
+    )->assertStatus(403);
+
+    $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/fail", [
+        'error_code' => 'proxy_error',
+        'retryable' => true,
+        'profile_name' => 'other-profile',
+        'lease_attempt' => 1,
     ])->assertStatus(403);
 
     // Просрочиваем аренду станции 1 в БД -> 409 на heartbeat, upload и fail.
@@ -343,6 +493,7 @@ test('отклоняет чужую станцию/профиль (403) и пр�
 
     $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
         'profile_name' => $ws1['profile_name'],
+        'lease_attempt' => 1,
     ])->assertStatus(409);
 
     $this->call(
@@ -353,6 +504,8 @@ test('отклоняет чужую станцию/профиль (403) и пр�
             'CONTENT_TYPE' => 'application/octet-stream',
             'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws1['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
         ],
         content: '%PDF-1.4 test',
     )->assertStatus(409);
@@ -360,16 +513,53 @@ test('отклоняет чужую станцию/профиль (403) и пр�
     $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/fail", [
         'error_code' => 'browser_timeout',
         'retryable' => true,
+        'profile_name' => $ws1['profile_name'],
+        'lease_attempt' => 1,
     ])->assertStatus(409);
 
-    // Станция 2 перехватывает истёкшую аренду; attempts становится 2.
+    // Та же станция и тот же профиль перехватывают истёкшую аренду (attempts = 2);
+    // старый lease_attempt=1 на той же станции+профиле получает 409!
+    $reclaimSame = $this->withToken($ws1['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws1['profile_name'],
+        'route_profile_key' => 'eis-download',
+    ])->assertOk();
+    expect($reclaimSame->json('task.lease_attempt'))->toBe(2);
+
+    $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/heartbeat", [
+        'profile_name' => $ws1['profile_name'],
+        'lease_attempt' => 1,
+    ])->assertStatus(409);
+
+    $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws1['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_CONTENT_SHA256' => hash('sha256', '%PDF-1.4 test'),
+            'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws1['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
+        ],
+        content: '%PDF-1.4 test',
+    )->assertStatus(409);
+
+    $this->withToken($ws1['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/fail", [
+        'error_code' => 'stale_lease',
+        'retryable' => false,
+        'profile_name' => $ws1['profile_name'],
+        'lease_attempt' => 1,
+    ])->assertStatus(409);
+
+    // Снова просрочиваем аренду -> станция 2 перехватывает; attempts становится 3.
+    DB::update("UPDATE prc_desktop_download_tasks SET lease_until = clock_timestamp() - interval '5 seconds' WHERE id = ?", [$taskId]);
     $this->withToken($ws2['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws2['profile_name'],
         'route_profile_key' => 'eis-download',
-    ])->assertOk()->assertJsonPath('task.id', $taskId);
+    ])->assertOk()->assertJsonPath('task.id', $taskId)->assertJsonPath('task.lease_attempt', 3);
 
     $reclaimed = DB::table('prc_desktop_download_tasks')->where('id', $taskId)->first();
-    expect($reclaimed->attempts)->toBe(2)
+    expect($reclaimed->attempts)->toBe(3)
         ->and($reclaimed->assigned_workstation_id)->toBe($ws2['workstation_id'])
         ->and($reclaimed->assigned_profile_name)->toBe($ws2['profile_name']);
 });
@@ -380,15 +570,17 @@ test('отклоняет превышение max_bytes (413), пустое те
     config()->set('documents.disk', 's3');
     config()->set('documents.download.disk', 's3');
     config()->set('documents.download.max_bytes', 268435456);
-    Storage::fake('s3');
+    $s3PutCalls = 0;
+    instrumentFakeS3PutCounter($s3PutCalls);
 
     [$input, $work, $context] = $f->running();
     $taskId = seedPendingDesktopTask($f, $work, maxBytes: 1024);
 
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+    $claim = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'],
         'route_profile_key' => 'eis-download',
     ])->assertOk();
+    $attempt = (string) $claim->json('task.lease_attempt');
 
     // 1. Превышение max_bytes по Content-Length -> 413.
     $oversized = "%PDF-1.4\n".str_repeat('A', 2048);
@@ -401,6 +593,8 @@ test('отклоняет превышение max_bytes (413), пустое те
             'CONTENT_LENGTH' => (string) strlen($oversized),
             'HTTP_X_CONTENT_SHA256' => hash('sha256', $oversized),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
         ],
         content: $oversized,
     )->assertStatus(413)->assertJsonPath('code', 'payload_too_large');
@@ -414,6 +608,8 @@ test('отклоняет превышение max_bytes (413), пустое те
             'CONTENT_TYPE' => 'application/octet-stream',
             'HTTP_X_CONTENT_SHA256' => hash('sha256', $oversized),
             'HTTP_X_TRANSFER_MODE' => 'chrome_downloads',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
         ],
         content: $oversized,
     )->assertStatus(413)->assertJsonPath('code', 'payload_too_large');
@@ -427,6 +623,8 @@ test('отклоняет превышение max_bytes (413), пустое те
             'CONTENT_TYPE' => 'application/octet-stream',
             'HTTP_X_CONTENT_SHA256' => hash('sha256', ''),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
         ],
         content: '',
     )->assertStatus(422)->assertJsonPath('code', 'empty_payload');
@@ -441,6 +639,8 @@ test('отклоняет превышение max_bytes (413), пустое те
             'CONTENT_TYPE' => 'application/octet-stream',
             'HTTP_X_CONTENT_SHA256' => str_repeat('0', 64),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
         ],
         content: $validBytes,
     )->assertStatus(422)->assertJsonPath('code', 'sha256_mismatch');
@@ -455,6 +655,8 @@ test('отклоняет превышение max_bytes (413), пустое те
             'CONTENT_TYPE' => 'application/octet-stream',
             'HTTP_X_CONTENT_SHA256' => hash('sha256', $anubisHtml),
             'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
         ],
         content: $anubisHtml,
     )->assertStatus(422)->assertJsonPath('code', 'anubis_or_html_payload');
@@ -477,7 +679,7 @@ test('fail с retryable=true переводит обратно в pending до 3
     );
 
     // Попытка 1 -> retryable fail возвращает в pending, work остаётся deferred.
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+    $c1 = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'],
         'route_profile_key' => 'eis-download',
     ])->assertOk();
@@ -486,21 +688,24 @@ test('fail с retryable=true переводит обратно в pending до 3
         'detail' => 'slow channel',
         'retryable' => true,
         'profile_name' => $ws['profile_name'],
+        'lease_attempt' => $c1->json('task.lease_attempt'),
     ])->assertOk()->assertJson(['task_id' => $taskId, 'status' => 'pending', 'attempts' => 1]);
     expect(DB::table('prc_process_work')->where('id', $work->value->value)->value('state'))->toBe('deferred');
 
     // Попытка 2 -> retryable fail возвращает в pending.
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+    $c2 = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'],
         'route_profile_key' => 'eis-download',
     ])->assertOk();
     $this->withToken($ws['token'])->postJson("/api/desktop/v1/downloads/{$taskId}/fail", [
         'error_code' => 'proxy_error',
         'retryable' => true,
+        'profile_name' => $ws['profile_name'],
+        'lease_attempt' => $c2->json('task.lease_attempt'),
     ])->assertOk()->assertJson(['task_id' => $taskId, 'status' => 'pending', 'attempts' => 2]);
 
     // Попытка 3 (attempts == 3) -> даже с retryable=true переходит в failed и будит work.
-    $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+    $c3 = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'],
         'route_profile_key' => 'eis-download',
     ])->assertOk();
@@ -508,6 +713,8 @@ test('fail с retryable=true переводит обратно в pending до 3
         'error_code' => 'anubis_blocked',
         'detail' => 'challenge unresolved',
         'retryable' => true,
+        'profile_name' => $ws['profile_name'],
+        'lease_attempt' => $c3->json('task.lease_attempt'),
     ])->assertOk()->assertJson(['task_id' => $taskId, 'status' => 'failed', 'attempts' => 3]);
 
     expect(DB::table('prc_process_work')->where('id', $work->value->value)->value('state'))->toBe('ready')
@@ -539,4 +746,444 @@ test('next отклоняет профиль не в статусе applied/prox
         'profile_name' => 'pxm-pend1',
         'route_profile_key' => 'eis-download',
     ])->assertStatus(409);
+});
+
+test('nginx и PHP конфигурации разрешают >= 256 MiB на /upload и сохраняют лимит 2m для остальных desktop JSON роутов', function (): void {
+    $hostNginx = file_get_contents(base_path('docker/host/nginx/agelto.conf'));
+    $appNginx = file_get_contents(base_path('docker/nginx/default.conf'));
+    $dockerfile = file_get_contents(base_path('docker/php/Dockerfile'));
+
+    expect($hostNginx)->toBeString()
+        ->and($appNginx)->toBeString()
+        ->and($dockerfile)->toBeString();
+
+    $parseMb = static function (string $value): int {
+        if (preg_match('/^(\d+)\s*([mMgG])$/', trim($value), $m) !== 1) {
+            throw new RuntimeException("Unexpected size literal: {$value}");
+        }
+
+        return strtolower($m[2]) === 'g' ? ((int) $m[1]) * 1024 : (int) $m[1];
+    };
+
+    // Host nginx: внешний /api/desktop/v1/ держит 2m, вложенный /upload разрешает >= 256 MiB без буферизации.
+    expect($hostNginx)->toContain('location ^~ /api/desktop/v1/ {')
+        ->and($hostNginx)->toContain('client_max_body_size 2m;')
+        ->and($hostNginx)->toContain('location ~ ^/api/desktop/v1/downloads/[^/]+/upload$ {')
+        ->and($hostNginx)->toContain('proxy_request_buffering off;');
+    preg_match('/location ~ \^\/api\/desktop\/v1\/downloads\/\[\^\/\]\+\/upload\$ \{[^}]*client_max_body_size\s+([^;\s]+);/s', (string) $hostNginx, $hostUploadMatch);
+    expect($hostUploadMatch[1] ?? null)->not->toBeNull()
+        ->and($parseMb((string) $hostUploadMatch[1]))->toBeGreaterThanOrEqual(256);
+
+    // App nginx: внешний /api/desktop/v1/ держит 2m, вложенный /upload разрешает >= 256 MiB без fastcgi буферизации.
+    expect($appNginx)->toContain('location ^~ /api/desktop/v1/ {')
+        ->and($appNginx)->toContain('client_max_body_size 2m;')
+        ->and($appNginx)->toContain('location ~ ^/api/desktop/v1/downloads/[^/]+/upload$ {')
+        ->and($appNginx)->toContain('fastcgi_request_buffering off;');
+    preg_match('/location ~ \^\/api\/desktop\/v1\/downloads\/\[\^\/\]\+\/upload\$ \{[^}]*client_max_body_size\s+([^;\s]+);/s', (string) $appNginx, $appUploadMatch);
+    expect($appUploadMatch[1] ?? null)->not->toBeNull()
+        ->and($parseMb((string) $appUploadMatch[1]))->toBeGreaterThanOrEqual(256);
+
+    // PHP Dockerfile: PHP_UPLOAD_MAX_FILE_SIZE и PHP_POST_MAX_SIZE >= 256M.
+    preg_match('/PHP_UPLOAD_MAX_FILE_SIZE=([0-9]+[mMgG])/', (string) $dockerfile, $uploadMaxMatch);
+    preg_match('/PHP_POST_MAX_SIZE=([0-9]+[mMgG])/', (string) $dockerfile, $postMaxMatch);
+    expect($uploadMaxMatch[1] ?? null)->not->toBeNull()
+        ->and($postMaxMatch[1] ?? null)->not->toBeNull()
+        ->and($parseMb((string) $uploadMaxMatch[1]))->toBeGreaterThanOrEqual(256)
+        ->and($parseMb((string) $postMaxMatch[1]))->toBeGreaterThanOrEqual(256);
+});
+
+test('станция пула A не может забрать задачу пула B (проверка членства маршрута в route_profile_key)', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+    $taskId = seedPendingDesktopTask($f, $work, routeProfileKey: 'pool-b');
+
+    // Станция настроена на pool-a и привязана к маршруту в pool-a.
+    $wsPoolA = provisionAppliedWorkstation('ws-pool-a', 'pxm-pa1', wsRouteProfileKey: 'pool-a', memberPoolKey: 'pool-a');
+    $this->withToken($wsPoolA['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $wsPoolA['profile_name'],
+        'route_profile_key' => 'pool-b',
+    ])->assertStatus(409);
+
+    // Станция с NULL route_profile_key, но профилем из pool-a, также не может забрать задачу pool-b.
+    $wsManualA = provisionAppliedWorkstation('ws-manual-a', 'pxm-ma1', wsRouteProfileKey: null, memberPoolKey: 'pool-a');
+    $this->withToken($wsManualA['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $wsManualA['profile_name'],
+        'route_profile_key' => 'pool-b',
+    ])->assertStatus(409);
+
+    // Задача pool-b осталась pending и забирается станцией из pool-b.
+    expect(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('pending');
+    $wsPoolB = provisionAppliedWorkstation('ws-pool-b', 'pxm-pb1', wsRouteProfileKey: 'pool-b', memberPoolKey: 'pool-b');
+    $this->withToken($wsPoolB['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $wsPoolB['profile_name'],
+        'route_profile_key' => 'pool-b',
+    ])->assertOk()->assertJsonPath('task.id', $taskId);
+});
+
+test('перекрывающийся upload сериализуется в PostgreSQL до S3 PUT и даёт ровно 1 S3 PUT', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    $ws = provisionAppliedWorkstation('ws-lock-1', 'pxm-lck1');
+    config()->set('documents.disk', 's3');
+    config()->set('documents.download.disk', 's3');
+    config()->set('documents.download.max_bytes', 268435456);
+
+    $pgCfg = config('database.connections.pgsql');
+    $dsn = sprintf('pgsql:host=%s;port=%d;dbname=%s', $pgCfg['host'], $pgCfg['port'], $pgCfg['database']);
+    $peerPdo = new PDO($dsn, $pgCfg['username'], $pgCfg['password'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    ]);
+
+    [$input, $work, $context] = $f->running();
+    $taskId = seedPendingDesktopTask($f, $work);
+    app(WorkFinalizer::class)->finish(
+        $context->lease(),
+        new StageDeferred(DeferralReason::WaitingRemoteJob, new RetryAt(
+            app(ProcessClock::class)->dbNow()->value->modify('+60 seconds')
+        )),
+    );
+
+    $claim = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis-download',
+    ])->assertOk();
+    $attempt = (string) $claim->json('task.lease_attempt');
+
+    $binaryPayload = "%PDF-1.4\n".str_repeat('X', 2048)."\n%%EOF\n";
+    $sha256 = hash('sha256', $binaryPayload);
+
+    $s3PutCalls = 0;
+    $peerSawLockHeldDuringPut = false;
+    instrumentFakeS3PutCounter($s3PutCalls, function () use ($peerPdo, $taskId, &$peerSawLockHeldDuringPut): void {
+        $stmt = $peerPdo->prepare("SELECT pg_try_advisory_lock(hashtextextended('agelto.desktop_upload:' || ?, 0))");
+        $stmt->execute([$taskId]);
+        $acquiredByPeer = (bool) $stmt->fetchColumn();
+        $peerSawLockHeldDuringPut = ! $acquiredByPeer;
+        if ($acquiredByPeer) {
+            $unlock = $peerPdo->prepare("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))");
+            $unlock->execute([$taskId]);
+        }
+    });
+
+    try {
+        // 1. Второе соединение удерживает advisory lock (перекрывающаяся загрузка в полёте) -> текущий запрос получает 409 и 0 S3 PUT.
+        $lockStmt = $peerPdo->prepare("SELECT pg_try_advisory_lock(hashtextextended('agelto.desktop_upload:' || ?, 0))");
+        $lockStmt->execute([$taskId]);
+        expect((bool) $lockStmt->fetchColumn())->toBeTrue();
+
+        $this->call(
+            method: 'POST',
+            uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+            server: [
+                'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+                'CONTENT_TYPE' => 'application/octet-stream',
+                'HTTP_X_CONTENT_SHA256' => $sha256,
+                'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+                'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+                'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
+            ],
+            content: $binaryPayload,
+        )->assertStatus(409)->assertJsonPath('code', 'upload_in_progress');
+        expect($s3PutCalls)->toBe(0);
+
+        $unlockStmt = $peerPdo->prepare("SELECT pg_advisory_unlock(hashtextextended('agelto.desktop_upload:' || ?, 0))");
+        $unlockStmt->execute([$taskId]);
+
+        // 2. Победивший запрос выполняет ровно 1 S3 PUT, удерживая advisory lock на время S3 PUT.
+        $this->call(
+            method: 'POST',
+            uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+            server: [
+                'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+                'CONTENT_TYPE' => 'application/octet-stream',
+                'HTTP_X_CONTENT_SHA256' => $sha256,
+                'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+                'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+                'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
+            ],
+            content: $binaryPayload,
+        )->assertOk();
+        expect($peerSawLockHeldDuringPut)->toBeTrue()
+            ->and($s3PutCalls)->toBe(1);
+
+        // 3. Повторный retry после завершения -> 409 без дополнительного S3 PUT.
+        $this->call(
+            method: 'POST',
+            uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+            server: [
+                'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+                'CONTENT_TYPE' => 'application/octet-stream',
+                'HTTP_X_CONTENT_SHA256' => $sha256,
+                'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+                'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+                'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
+            ],
+            content: $binaryPayload,
+        )->assertStatus(409);
+        expect($s3PutCalls)->toBe(1);
+
+        // 4. DownloadHandler + WorkFinalizer потребляют блоб без второго S3 PUT.
+        $lease2 = FinalizeFixtures::rerun($work);
+        $ctx2 = new ExecutionContext(
+            $lease2,
+            app(WorkStoreRepository::class),
+            app(ProcessClock::class),
+            Duration::seconds(300),
+            Duration::seconds(420),
+            Duration::seconds(15),
+            Duration::seconds(15),
+            Duration::seconds(30),
+        );
+        $handler = app()->makeWith(DownloadHandler::class, [
+            'access' => $f->access,
+            'outbound' => Mockery::mock(PlatformOutbound::class),
+            'policy' => app(DownloadPolicy::class),
+        ]);
+        $outcome = $handler->execute($input, $ctx2);
+        app(WorkFinalizer::class)->finish($ctx2->lease(), $outcome);
+
+        expect($s3PutCalls)->toBe(1);
+    } finally {
+        $peerPdo = null;
+    }
+});
+
+test('несовпадение хеша/размера в DownloadHandler переводит задачу в failed, освобождает отклонённый блоб для GC и не блокирует повторный enqueue', function (): void {
+    $expectedHash = new ContentHash(hash('sha256', '%PDF-1.4 expected-other-payload'));
+    $f = new DownloadFixtures($this->wire, expectedHash: $expectedHash);
+    $ws = provisionAppliedWorkstation('ws-mismatch-1', 'pxm-mm1');
+    config()->set('documents.disk', 's3');
+    config()->set('documents.download.disk', 's3');
+    config()->set('documents.download.max_bytes', 268435456);
+    $s3PutCalls = 0;
+    instrumentFakeS3PutCounter($s3PutCalls);
+
+    [$input, $work, $context] = $f->running();
+    $taskId = seedPendingDesktopTask($f, $work);
+    app(WorkFinalizer::class)->finish(
+        $context->lease(),
+        new StageDeferred(DeferralReason::WaitingRemoteJob, new RetryAt(
+            app(ProcessClock::class)->dbNow()->value->modify('+60 seconds')
+        )),
+    );
+
+    $claim = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis-download',
+    ])->assertOk();
+
+    $actualBytes = "%PDF-1.4\nactual-wrong-content\n%%EOF\n";
+    $uploadResp = $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_CONTENT_SHA256' => hash('sha256', $actualBytes),
+            'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => (string) $claim->json('task.lease_attempt'),
+        ],
+        content: $actualBytes,
+    )->assertOk();
+    $rejectedBlobId = $uploadResp->json('blob_id');
+
+    $lease2 = FinalizeFixtures::rerun($work);
+    $ctx2 = new ExecutionContext(
+        $lease2,
+        app(WorkStoreRepository::class),
+        app(ProcessClock::class),
+        Duration::seconds(300),
+        Duration::seconds(420),
+        Duration::seconds(15),
+        Duration::seconds(15),
+        Duration::seconds(30),
+    );
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => Mockery::mock(PlatformOutbound::class),
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $outcome = $handler->execute($input, $ctx2);
+
+    expect($outcome)->toBeInstanceOf(StageBlocked::class)
+        ->and($outcome->reason)->toBe(BlockedReason::PolicyReview);
+
+    $taskRow = DB::table('prc_desktop_download_tasks')->where('id', $taskId)->first();
+    expect($taskRow->status)->toBe('failed')
+        ->and($taskRow->uploaded_blob_id)->toBeNull()
+        ->and($taskRow->uploaded_sha256)->toBeNull()
+        ->and($taskRow->uploaded_size_bytes)->toBeNull()
+        ->and($taskRow->error_code)->toBe('expected_digest_or_size_mismatch');
+
+    // Отклонённый блоб становится GC-кандидатом и полностью удаляется из S3 и prc_document_blobs.
+    DB::update("UPDATE prc_document_blobs SET verified_at = clock_timestamp() - interval '1 hour' WHERE id = ?", [$rejectedBlobId]);
+    $gcRepo = app(ArtifactGcRepository::class);
+    $candidates = $gcRepo->unreferencedCandidates(900, 25);
+    expect($candidates)->toHaveCount(1)
+        ->and($candidates[0]->id->value)->toBe($rejectedBlobId);
+
+    $mark = $gcRepo->markDeletion($candidates[0], 900);
+    expect($mark)->not->toBeNull()
+        ->and(app(ArtifactGarbageCollector::class)->deleteMarked($mark))->toBeTrue()
+        ->and(DB::table('prc_document_blobs')->where('id', $rejectedBlobId)->exists())->toBeFalse()
+        ->and(Storage::disk('s3')->allFiles())->toBe([]);
+
+    // Завершившаяся с failed задача не блокирует создание новой активной задачи для той же work.
+    $newTask = seedPendingDesktopTask($f, $work);
+    expect($newTask)->not->toBe($taskId);
+});
+
+test('GC после удаления версии документа безопасно удаляет S3-объект и prc_document_blobs без ошибки FK 23503 от consumed задачи', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    $ws = provisionAppliedWorkstation('ws-gc-1', 'pxm-gc1');
+    config()->set('documents.disk', 's3');
+    config()->set('documents.download.disk', 's3');
+    config()->set('documents.download.max_bytes', 268435456);
+    $s3PutCalls = 0;
+    instrumentFakeS3PutCounter($s3PutCalls);
+
+    [$input, $work, $context] = $f->running();
+    $taskId = seedPendingDesktopTask($f, $work);
+    app(WorkFinalizer::class)->finish(
+        $context->lease(),
+        new StageDeferred(DeferralReason::WaitingRemoteJob, new RetryAt(
+            app(ProcessClock::class)->dbNow()->value->modify('+60 seconds')
+        )),
+    );
+
+    $claim = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis-download',
+    ])->assertOk();
+
+    $payload = "%PDF-1.4\nconsumed-gc-body\n%%EOF\n";
+    $uploadResp = $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_CONTENT_SHA256' => hash('sha256', $payload),
+            'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => (string) $claim->json('task.lease_attempt'),
+        ],
+        content: $payload,
+    )->assertOk();
+    $blobId = $uploadResp->json('blob_id');
+
+    $lease2 = FinalizeFixtures::rerun($work);
+    $ctx2 = new ExecutionContext(
+        $lease2,
+        app(WorkStoreRepository::class),
+        app(ProcessClock::class),
+        Duration::seconds(300),
+        Duration::seconds(420),
+        Duration::seconds(15),
+        Duration::seconds(15),
+        Duration::seconds(30),
+    );
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => Mockery::mock(PlatformOutbound::class),
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $outcome = $handler->execute($input, $ctx2);
+    app(WorkFinalizer::class)->finish($ctx2->lease(), $outcome);
+
+    expect(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('consumed');
+
+    // Удаляем версию документа, чтобы блоб потерял единственную предметную ссылку.
+    $versionIds = DB::table('prc_document_versions')
+        ->where('document_id', $f->document->id)
+        ->pluck('id')
+        ->all();
+    $prepareWorkIds = DB::table('prc_process_work')
+        ->whereIn('document_version_id', $versionIds)
+        ->pluck('id')
+        ->all();
+    if ($prepareWorkIds !== []) {
+        DB::table('prc_process_transitions')->whereIn('work_id', $prepareWorkIds)->delete();
+        DB::table('prc_process_run_work')->whereIn('work_id', $prepareWorkIds)->delete();
+        DB::table('prc_process_work')->whereIn('id', $prepareWorkIds)->delete();
+    }
+    DB::table('prc_documents')->where('id', $f->document->id)->update(['current_version_id' => null]);
+    DB::unprepared('ALTER TABLE prc_document_versions DISABLE TRIGGER prc_versions_immutable');
+    try {
+        DB::table('prc_document_versions')->where('document_id', $f->document->id)->delete();
+    } finally {
+        DB::unprepared('ALTER TABLE prc_document_versions ENABLE TRIGGER prc_versions_immutable');
+    }
+
+    DB::update("UPDATE prc_document_blobs SET verified_at = clock_timestamp() - interval '1 hour' WHERE id = ?", [$blobId]);
+    $gcRepo = app(ArtifactGcRepository::class);
+    $candidates = $gcRepo->unreferencedCandidates(900, 25);
+    expect($candidates)->toHaveCount(1)
+        ->and($candidates[0]->id->value)->toBe($blobId);
+
+    $mark = $gcRepo->markDeletion($candidates[0], 900);
+    expect($mark)->not->toBeNull()
+        ->and(app(ArtifactGarbageCollector::class)->deleteMarked($mark))->toBeTrue()
+        ->and(Storage::disk('s3')->allFiles())->toBe([])
+        ->and(DB::table('prc_document_blobs')->where('id', $blobId)->exists())->toBeFalse()
+        ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->exists())->toBeFalse();
+});
+
+test('enqueueForWork и escalateToBrowser идемпотентны при повторной/конкурентной постановке без unique-constraint ошибок', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    [$input, $work, $context] = $f->running();
+    $repo = app(DesktopDownloadTaskRepository::class);
+
+    // 1. DownloadHandler::escalateToBrowser() (даже если конкурирующий вызов вставил задачу
+    // во время outbound-запроса) использует конфликт-безопасный enqueueForWork без unique-constraint ошибок.
+    $html = '<html><body><script id="anubis_challenge" src="/.within.website/x/cmd/anubis/static/main.js"></script></body></html>';
+    $key = 'outbound/staged/'.LedgerFixtures::uuid()->value;
+    Storage::disk('local')->put($key, $html);
+
+    $preexistingId = null;
+    $outbound = Mockery::mock(PlatformOutbound::class);
+    $outbound->shouldReceive('execute')->once()->andReturnUsing(function () use ($repo, $work, $f, $key, $html, &$preexistingId) {
+        $preexistingId = $repo->enqueueForWork(
+            workId: $work->value,
+            documentId: $f->document->id,
+            sourceUrl: 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=2',
+            refererUrl: null,
+            expectedFilename: 'test2.pdf',
+            routeProfileKey: 'eis-download',
+            maxBytes: 268435456,
+        )->id;
+
+        return new TransportSucceeded(new ResponseEnvelope(
+            200,
+            ['Content-Type' => ['text/html; charset=utf-8']],
+            new BinaryBodyArtifact(new ArtifactRef('local', $key, ContentHash::of($html)), strlen($html)),
+            strlen($html),
+            strlen($html),
+        ));
+    });
+
+    $handler = app()->makeWith(DownloadHandler::class, [
+        'access' => $f->access,
+        'outbound' => $outbound,
+        'policy' => app(DownloadPolicy::class),
+    ]);
+    $outcome = $handler->execute($input, $context);
+    expect($outcome)->toBeInstanceOf(StageDeferred::class)
+        ->and($outcome->reason)->toBe(DeferralReason::WaitingRemoteJob)
+        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->count())->toBe(1)
+        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->value('id'))->toBe($preexistingId);
+
+    // 2. Повторный прямой вызов enqueueForWork возвращает ту же активную задачу без unique-constraint ошибки.
+    $second = $repo->enqueueForWork(
+        workId: $work->value,
+        documentId: $f->document->id,
+        sourceUrl: 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1',
+        refererUrl: null,
+        expectedFilename: 'test.pdf',
+        routeProfileKey: 'eis-download',
+        maxBytes: 268435456,
+    );
+
+    expect($second->id)->toBe($preexistingId)
+        ->and(DB::table('prc_desktop_download_tasks')->where('work_id', $work->value->value)->count())->toBe(1);
 });

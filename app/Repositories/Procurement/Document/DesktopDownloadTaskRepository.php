@@ -59,6 +59,9 @@ final readonly class DesktopDownloadTaskRepository
             $maxBytes,
             $taskId,
         ): DesktopDownloadTask {
+            // Сериализуем создание задачи на родительской строке prc_process_work + ON CONFLICT DO NOTHING.
+            LedgerRow::one('SELECT id FROM prc_process_work WHERE id = ? FOR NO KEY UPDATE', [$workId->value]);
+
             $existingId = DB::table('prc_desktop_download_tasks')
                 ->where('work_id', $workId->value)
                 ->whereIn('status', ['pending', 'leased', 'uploaded'])
@@ -70,15 +73,29 @@ final readonly class DesktopDownloadTaskRepository
             }
 
             $id = $taskId ?? (string) Str::uuid();
-            DB::insert(
+            $inserted = DB::affectingStatement(
                 "INSERT INTO prc_desktop_download_tasks (
                     id, work_id, document_id, source_url, referer_url, expected_filename,
                     route_profile_key, max_bytes, status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', clock_timestamp(), clock_timestamp())",
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', clock_timestamp(), clock_timestamp())
+                ON CONFLICT (work_id) WHERE status IN ('pending', 'leased', 'uploaded') DO NOTHING",
                 [$id, $workId->value, $documentId, $sourceUrl, $refererUrl, $expectedFilename, $routeProfileKey, $maxBytes],
             );
 
-            return DesktopDownloadTask::query()->findOrFail($id);
+            if ($inserted === 1) {
+                return DesktopDownloadTask::query()->findOrFail($id);
+            }
+
+            $winnerId = DB::table('prc_desktop_download_tasks')
+                ->where('work_id', $workId->value)
+                ->whereIn('status', ['pending', 'leased', 'uploaded'])
+                ->value('id');
+
+            if (! is_string($winnerId)) {
+                throw new \LogicException("Expected active desktop download task for work {$workId->value}.");
+            }
+
+            return DesktopDownloadTask::query()->findOrFail($winnerId);
         });
     }
 
@@ -126,11 +143,6 @@ final readonly class DesktopDownloadTaskRepository
             throw new \InvalidArgumentException('Lease duration must be between 60 and 600 seconds.');
         }
 
-        $eligibility = $this->workstations->downloadProfileEligibility($workstationId, $profileName);
-        if ($eligibility !== 'eligible') {
-            throw new \DomainException("Profile '{$profileName}' is not eligible for downloads ({$eligibility}).");
-        }
-
         return $this->transactions->run(function () use ($workstationId, $profileName, $routeProfileKey, $leaseSeconds): ?array {
             $binding = LedgerRow::one(
                 'SELECT id, apply_status FROM prc_desktop_profile_bindings
@@ -139,6 +151,11 @@ final readonly class DesktopDownloadTaskRepository
             );
             if ($binding === null || $binding->string('apply_status') !== 'applied') {
                 throw new \DomainException("Profile '{$profileName}' is not in applied proxy state.");
+            }
+
+            $eligibility = $this->workstations->downloadProfileEligibility($workstationId, $profileName, $routeProfileKey);
+            if ($eligibility !== 'eligible') {
+                throw new \DomainException("Profile '{$profileName}' is not eligible for route pool '{$routeProfileKey}' ({$eligibility}).");
             }
 
             $activeLease = LedgerRow::one(
@@ -198,7 +215,7 @@ final readonly class DesktopDownloadTaskRepository
     }
 
     /**
-     * Продлевает активную аренду задачи строго для владеющей станции и профиля.
+     * Продлевает активную аренду задачи строго для владеющей станции, профиля и конкретного lease_attempt.
      *
      * @return array{outcome: 'renewed'|'not_found'|'forbidden'|'conflict', lease_until?: string}
      */
@@ -206,6 +223,7 @@ final readonly class DesktopDownloadTaskRepository
         string $taskId,
         string $workstationId,
         string $profileName,
+        int $leaseAttempt,
         int $leaseSeconds,
         ?int $bytesTransferred,
     ): array {
@@ -213,16 +231,16 @@ final readonly class DesktopDownloadTaskRepository
             throw new \InvalidArgumentException('Lease duration must be between 60 and 600 seconds.');
         }
 
-        return $this->transactions->run(function () use ($taskId, $workstationId, $profileName, $leaseSeconds, $bytesTransferred): array {
+        return $this->transactions->run(function () use ($taskId, $workstationId, $profileName, $leaseAttempt, $leaseSeconds, $bytesTransferred): array {
             $task = LedgerRow::one(
-                'SELECT id, status, assigned_workstation_id, assigned_profile_name,
+                'SELECT id, status, attempts, assigned_workstation_id, assigned_profile_name,
                         (lease_until IS NOT NULL AND lease_until > clock_timestamp()) AS lease_active
                  FROM prc_desktop_download_tasks
                  WHERE id = ? FOR UPDATE',
                 [$taskId],
             );
 
-            $guard = $this->checkLeaseAccess($task, $workstationId, $profileName);
+            $guard = $this->checkLeaseAccess($task, $workstationId, $profileName, $leaseAttempt);
             if ($guard !== null) {
                 return ['outcome' => $guard];
             }
@@ -234,9 +252,9 @@ final readonly class DesktopDownloadTaskRepository
                      bytes_transferred = COALESCE(?, bytes_transferred),
                      updated_at = clock_timestamp()
                  WHERE id = ? AND status = 'leased' AND assigned_workstation_id = ? AND assigned_profile_name = ?
-                   AND lease_until > clock_timestamp()
+                   AND attempts = ? AND lease_until > clock_timestamp()
                  RETURNING to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"') AS lease_until",
-                [$leaseSeconds, $bytesTransferred, $taskId, $workstationId, $profileName],
+                [$leaseSeconds, $bytesTransferred, $taskId, $workstationId, $profileName, $leaseAttempt],
             );
 
             if ($renewed === null) {
@@ -261,10 +279,10 @@ final readonly class DesktopDownloadTaskRepository
      *     expected_filename?: ?string
      * }
      */
-    public function checkUploadOwnership(string $taskId, string $workstationId, ?string $profileName = null): array
+    public function checkUploadOwnership(string $taskId, string $workstationId, string $profileName, int $leaseAttempt): array
     {
         $task = LedgerRow::one(
-            'SELECT id, work_id, document_id, expected_filename, max_bytes, status,
+            'SELECT id, work_id, document_id, expected_filename, max_bytes, status, attempts,
                     assigned_workstation_id, assigned_profile_name,
                     (lease_until IS NOT NULL AND lease_until > clock_timestamp()) AS lease_active
              FROM prc_desktop_download_tasks
@@ -272,7 +290,7 @@ final readonly class DesktopDownloadTaskRepository
             [$taskId],
         );
 
-        $guard = $this->checkLeaseAccess($task, $workstationId, $profileName);
+        $guard = $this->checkLeaseAccess($task, $workstationId, $profileName, $leaseAttempt);
         if ($guard !== null || $task === null) {
             return ['outcome' => $guard ?? 'not_found'];
         }
@@ -294,7 +312,8 @@ final readonly class DesktopDownloadTaskRepository
     public function markUploadedAndWakeWork(
         string $taskId,
         string $workstationId,
-        ?string $profileName,
+        string $profileName,
+        int $leaseAttempt,
         VerifiedArtifact $verified,
         string $filename,
         string $mime,
@@ -310,6 +329,7 @@ final readonly class DesktopDownloadTaskRepository
             $workId,
             $workstationId,
             $profileName,
+            $leaseAttempt,
             $verified,
             $filename,
             $mime,
@@ -322,14 +342,14 @@ final readonly class DesktopDownloadTaskRepository
                 [$workId],
             );
             $task = LedgerRow::one(
-                'SELECT id, work_id, status, assigned_workstation_id, assigned_profile_name,
+                'SELECT id, work_id, status, attempts, assigned_workstation_id, assigned_profile_name,
                         (lease_until IS NOT NULL AND lease_until > clock_timestamp()) AS lease_active
                  FROM prc_desktop_download_tasks
                  WHERE id = ? FOR UPDATE',
                 [$taskId],
             );
 
-            $guard = $this->checkLeaseAccess($task, $workstationId, $profileName);
+            $guard = $this->checkLeaseAccess($task, $workstationId, $profileName, $leaseAttempt);
             if ($guard !== null || $task === null) {
                 return ['outcome' => $guard ?? 'not_found'];
             }
@@ -353,7 +373,8 @@ final readonly class DesktopDownloadTaskRepository
                      error_code = NULL,
                      error_detail = NULL,
                      updated_at = clock_timestamp()
-                 WHERE id = ? AND status = 'leased' AND assigned_workstation_id = ?",
+                 WHERE id = ? AND status = 'leased' AND assigned_workstation_id = ?
+                   AND assigned_profile_name = ? AND attempts = ?",
                 [
                     $transportTier,
                     $blob->sizeBytes,
@@ -364,6 +385,8 @@ final readonly class DesktopDownloadTaskRepository
                     $blob->hash->hex,
                     $taskId,
                     $workstationId,
+                    $profileName,
+                    $leaseAttempt,
                 ],
             );
 
@@ -390,7 +413,8 @@ final readonly class DesktopDownloadTaskRepository
     public function markFailOrRequeue(
         string $taskId,
         string $workstationId,
-        ?string $profileName,
+        string $profileName,
+        int $leaseAttempt,
         string $errorCode,
         ?string $detail,
         bool $retryable,
@@ -406,6 +430,7 @@ final readonly class DesktopDownloadTaskRepository
             $workId,
             $workstationId,
             $profileName,
+            $leaseAttempt,
             $errorCode,
             $detail,
             $retryable,
@@ -423,7 +448,7 @@ final readonly class DesktopDownloadTaskRepository
                 [$taskId],
             );
 
-            $guard = $this->checkLeaseAccess($task, $workstationId, $profileName);
+            $guard = $this->checkLeaseAccess($task, $workstationId, $profileName, $leaseAttempt);
             if ($guard !== null || $task === null) {
                 return ['outcome' => $guard ?? 'not_found'];
             }
@@ -440,8 +465,9 @@ final readonly class DesktopDownloadTaskRepository
                      error_code = ?,
                      error_detail = ?,
                      updated_at = clock_timestamp()
-                 WHERE id = ? AND status = 'leased' AND assigned_workstation_id = ?",
-                [$nextStatus, $errorCode, $detail, $taskId, $workstationId],
+                 WHERE id = ? AND status = 'leased' AND assigned_workstation_id = ?
+                   AND assigned_profile_name = ? AND attempts = ?",
+                [$nextStatus, $errorCode, $detail, $taskId, $workstationId, $profileName, $leaseAttempt],
             );
 
             if ($updated !== 1) {
@@ -457,6 +483,27 @@ final readonly class DesktopDownloadTaskRepository
                 'status' => $nextStatus,
                 'attempts' => $attempts,
             ];
+        });
+    }
+
+    /** Отклоняет загруженный блоб при несоответствии ожидаемому размеру/хешу/формату и освобождает ссылку для GC. */
+    public function markUploadedRejected(string $taskId, string $errorCode, string $detail): void
+    {
+        $this->transactions->run(function () use ($taskId, $errorCode, $detail): void {
+            DB::update(
+                "UPDATE prc_desktop_download_tasks
+                 SET status = 'failed',
+                     uploaded_blob_id = NULL,
+                     uploaded_filename = NULL,
+                     uploaded_mime = NULL,
+                     uploaded_size_bytes = NULL,
+                     uploaded_sha256 = NULL,
+                     error_code = ?,
+                     error_detail = ?,
+                     updated_at = clock_timestamp()
+                 WHERE id = ? AND status = 'uploaded'",
+                [$errorCode, $detail, $taskId],
+            );
         });
     }
 
@@ -479,23 +526,27 @@ final readonly class DesktopDownloadTaskRepository
     }
 
     /** @return 'not_found'|'forbidden'|'conflict'|null */
-    private function checkLeaseAccess(?LedgerRow $task, string $workstationId, ?string $profileName): ?string
+    private function checkLeaseAccess(?LedgerRow $task, string $workstationId, string $profileName, int $leaseAttempt): ?string
     {
         if ($task === null) {
             return 'not_found';
         }
 
+        if ($task->string('status') !== 'leased') {
+            return 'conflict';
+        }
+
         $ownerWs = $task->nullableString('assigned_workstation_id');
-        if ($ownerWs !== null && $ownerWs !== $workstationId) {
+        if ($ownerWs !== $workstationId) {
             return 'forbidden';
         }
 
         $ownerProfile = $task->nullableString('assigned_profile_name');
-        if ($profileName !== null && $ownerProfile !== null && $ownerProfile !== $profileName) {
+        if ($ownerProfile !== $profileName) {
             return 'forbidden';
         }
 
-        if ($task->string('status') !== 'leased' || ! $task->bool('lease_active')) {
+        if ($task->int('attempts') !== $leaseAttempt || ! $task->bool('lease_active')) {
             return 'conflict';
         }
 
