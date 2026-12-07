@@ -28,6 +28,7 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\AsyncOperationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
@@ -284,7 +285,11 @@ final readonly class WorkFinalizationRepository
             actor: ActorKind::Worker,
             generation: $lease->generation,
         ));
-        $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($lease->stage));
+        if ($decision->immediateWake) {
+            $this->outbox->enqueueWorkFeederWake($ids['feed'], $this->policy->parentLane($lease->stage), $lease->workId);
+        } else {
+            $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($lease->stage));
+        }
         $this->outbox->wakeAdmittedForLane($parentLaneId);
     }
 
@@ -355,6 +360,17 @@ final readonly class WorkFinalizationRepository
             );
         }
         if ($outcome instanceof StageDeferred) {
+            if ($outcome->reason === DeferralReason::WaitingRemoteJob && $this->hasTerminalAsyncOperation($lease->workId)) {
+                return new FinalizationDecision(
+                    state: WorkState::Deferred,
+                    terminalKind: 'deferred',
+                    reason: $outcome->reason->value,
+                    due: ['clock_timestamp()', []],
+                    checkpoint: $current,
+                    immediateWake: true,
+                );
+            }
+
             $retryAt = $outcome->retryAt->value->format('Y-m-d H:i:s.uP');
             $jitter = random_int(0, self::JITTER_PERMILLE) / 1000;
 
@@ -491,6 +507,22 @@ final readonly class WorkFinalizationRepository
                 $this->works->upsertDiscoveredRunLink($run->string('run_id'), $successorId, $run->string('accounting_role'));
             }
         }
+    }
+
+    private function hasTerminalAsyncOperation(WorkId $workId): bool
+    {
+        $terminalPgArray = '{'.implode(',', AsyncOperationStatus::terminalValues()).'}';
+
+        return LedgerRow::one(
+            'SELECT 1 AS found
+             FROM prc_analysis_llm_requests r
+             JOIN llm_async_operations o ON o.physical_call_id = r.physical_call_id
+             WHERE r.work_id = ?
+               AND r.recovery_active = true
+               AND (o.remote_status = ANY(?::text[]) OR o.webhook_received_at IS NOT NULL)
+             LIMIT 1',
+            [$workId->value->value, $terminalPgArray],
+        ) !== null;
     }
 
     /**

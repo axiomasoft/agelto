@@ -68,7 +68,8 @@ final class AgentHubFixtures
             'account_id' => self::ACCOUNT, 'kind' => 'cli', 'provider' => 'agy', 'label' => 'fixture',
             'model_id' => 'fixture-model', 'display_name' => 'Модель стенда', 'allowed_efforts' => ['low', 'high'], 'default_effort' => 'high',
             'capabilities' => ['schema_mode' => 'native_file', 'normalized_files' => true, 'supports_attachments' => true],
-            'quota_group' => 'fixture', 'billing_mode' => 'subscription_quota', 'availability' => 'ready', 'cooldown_until' => null,
+            'quota_group' => 'fixture', 'billing_mode' => 'subscription_quota', 'billing_tier' => 'subscription_pro',
+            'availability' => 'ready', 'cooldown_until' => null,
         ]]];
     }
 

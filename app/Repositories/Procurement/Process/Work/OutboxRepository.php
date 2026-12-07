@@ -78,6 +78,21 @@ final readonly class OutboxRepository
     }
 
     /**
+     * Non-coalescing work-scoped feeder wake: cannot be swallowed by a concurrent 5-second lane
+     * bucket wake while still routing through FeederDaemon and AdmissionRepository fencing.
+     */
+    public function enqueueWorkFeederWake(ProcessUuid $messageId, string $laneKey, WorkId $workId): void
+    {
+        CallerTransaction::require('Work-scoped feeder wake outbox insert');
+        $payload = $this->codec->encodeFeederWake($laneKey);
+        DB::insert(
+            "INSERT INTO prc_process_outbox (message_id, dedup_key, kind, payload, payload_schema_version, available_at)
+             VALUES (?, ?, 'feeder_wake', ?::jsonb, ?, clock_timestamp())",
+            [$messageId->value, 'feed:work:'.$workId->value->value.':'.$messageId->value, $payload->json, $payload->schemaVersion],
+        );
+    }
+
+    /**
      * Token claim только СВОЕГО kind: один statement, `FOR UPDATE SKIP LOCKED` на
      * bounded batch, expired claim забирается заново. Side effects consumer выполняет после commit
      * claim; чужой kind не затрагивается никогда. Сообщения возвращаются в порядке available_at.

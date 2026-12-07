@@ -62,6 +62,10 @@ final readonly class AgentHubWebhookController
 
         [$eventId, $jobId, $status] = $payload;
 
+        if (! $status->isTerminal()) {
+            return $this->json(['ignored' => true], 200);
+        }
+
         $response = DB::transaction(function () use ($connectionId, $jobId, $eventId, $status): array {
             $result = $this->operations->recordWebhook($connectionId, $jobId, $eventId, $status);
 

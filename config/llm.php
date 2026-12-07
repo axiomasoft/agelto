@@ -10,6 +10,7 @@ return [
     'profiles_json' => env('LLM_ANALYSIS_PROFILES_JSON', '{}'),
     'agenthub' => [
         'enabled' => (bool) env('AGENTHUB_ENABLED', false),
+        'webhook_callback_base_url' => env('AGENTHUB_WEBHOOK_CALLBACK_BASE_URL', 'http://app:8080'),
         'connections' => [
             'default' => [
                 'origin' => env('AGENTHUB_BASE_URL', ''),

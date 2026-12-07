@@ -43,8 +43,9 @@ test('llm:billing:sync корректно завершается без OPENAI_A
 });
 
 test('documents:purge-temp очищает устаревшие временные файлы и каталоги конвейера', function (): void {
-    $root = rtrim(sys_get_temp_dir(), '/').'/agelto-pipeline';
-    File::deleteDirectory($root);
+    $previousDirectory = config('documents.temporary_directory');
+    $privateRoot = rtrim(sys_get_temp_dir(), '/').'/agelto-p23-purge-'.bin2hex(random_bytes(6));
+    config(['documents.temporary_directory' => $privateRoot]);
 
     $staleFile = PipelineTemporaryFile::create('tool_ctl_old_', 'tmp');
     $freshFile = PipelineTemporaryFile::create('tool_ctl_fresh_', 'tmp');
@@ -63,6 +64,7 @@ test('documents:purge-temp очищает устаревшие временны�
             ->and(is_file($freshFile))->toBeTrue();
     } finally {
         @unlink($freshFile);
-        File::deleteDirectory($root);
+        File::deleteDirectory($privateRoot);
+        config(['documents.temporary_directory' => $previousDirectory]);
     }
 });

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Llm\AgentHub;
 
 use App\Exceptions\Llm\OperationDenied;
+use App\Settings\LlmRoutingSettings;
+use Illuminate\Database\QueryException;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 final readonly class AgentHubConnection
 {
@@ -17,6 +20,7 @@ final readonly class AgentHubConnection
         public int $pollInterval,
         public int $maxWait,
         public int $maxUploadBytes,
+        public bool $webhooksEnabled = true,
     ) {}
 
     public static function configured(string $id): self
@@ -46,11 +50,56 @@ final readonly class AgentHubConnection
         $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
         $canonical = $scheme.'://'.strtolower($parts['host']).':'.$port;
 
+        $configuredPoll = self::positiveInteger($settings['poll_interval_seconds'] ?? 5);
+        $routing = self::routingSettings();
+        $webhooksEnabled = $routing !== null ? $routing->agenthub_webhooks_enabled : true;
+        $pollInterval = self::resolvePollInterval($configuredPoll, $routing);
+
         return new self($id, $canonical, $account, $token,
             self::positiveInteger($settings['request_timeout_seconds'] ?? 60),
-            self::positiveInteger($settings['poll_interval_seconds'] ?? 5),
+            $pollInterval,
             self::positiveInteger($settings['max_wait_seconds'] ?? 540),
-            min(52_428_800, self::positiveInteger($settings['max_upload_bytes'] ?? 52_428_800)));
+            min(52_428_800, self::positiveInteger($settings['max_upload_bytes'] ?? 52_428_800)),
+            $webhooksEnabled);
+    }
+
+    private static function routingSettings(): ?LlmRoutingSettings
+    {
+        if (! function_exists('app')) {
+            return null;
+        }
+
+        $container = app();
+        if (! $container->bound(LlmRoutingSettings::class) && ! $container->bound('db')) {
+            return null;
+        }
+
+        try {
+            return $container->make(LlmRoutingSettings::class);
+        } catch (\Throwable $exception) {
+            if ($exception instanceof MissingSettings
+                || $exception instanceof QueryException
+                || $exception instanceof \PDOException) {
+                return null;
+            }
+
+            throw $exception;
+        }
+    }
+
+    private static function resolvePollInterval(int $configuredPoll, ?LlmRoutingSettings $routing): int
+    {
+        if ($routing === null) {
+            return $configuredPoll;
+        }
+
+        $settingPoll = max(1, $routing->agenthub_poll_interval_seconds);
+
+        if ($routing->agenthub_webhooks_enabled) {
+            return max($configuredPoll, $settingPoll);
+        }
+
+        return min($configuredPoll, $settingPoll);
     }
 
     private static function positiveInteger(mixed $value): int

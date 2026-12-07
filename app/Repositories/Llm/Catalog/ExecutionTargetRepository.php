@@ -43,6 +43,14 @@ final class ExecutionTargetRepository
 {
     private const array VERIFIED_PAID_TIERS = ['paid_standard', 'prepay_paid', 'paid_prepay'];
 
+    private const array VERIFIED_SUBSCRIPTION_TIERS = [
+        'subscription_pro',
+        'subscription_plus',
+        'subscription_ultra',
+        'subscription_team',
+        'subscription_enterprise',
+    ];
+
     private const array SYNCABLE_ACCOUNT_STATUSES = ['active', 'auth_expired', 'disabled'];
 
     public function selectable(string $id): ExecutionTarget
@@ -334,21 +342,21 @@ final class ExecutionTargetRepository
                 $attributes['max_concurrency'] = $summary['max_concurrency'];
             }
             if ($existing->billing_mode !== $target['billing_mode']) {
-                if ($target['billing_mode'] === 'subscription_quota') {
-                    $attributes['billing_tier'] = is_string($rawTier) && $rawTier !== '' ? $rawTier : 'subscription_pro';
-                } elseif (is_string($rawTier) && in_array($rawTier, self::VERIFIED_PAID_TIERS, true)) {
+                if (is_string($rawTier) && self::isVerifiedTierForMode($target['billing_mode'], $rawTier)) {
                     $attributes['billing_tier'] = $rawTier;
                 } else {
                     $attributes['billing_tier'] = 'unknown_unverified';
                     $attributes['locally_enabled'] = false;
                 }
-            } elseif ($target['billing_mode'] !== 'subscription_quota') {
-                if ($existing->billing_tier === 'unknown_unverified' && is_string($rawTier) && in_array($rawTier, self::VERIFIED_PAID_TIERS, true)) {
-                    $attributes['billing_tier'] = $rawTier;
-                } elseif ($rawTier === 'unknown_unverified' || ! in_array($existing->billing_tier, self::VERIFIED_PAID_TIERS, true)) {
-                    $attributes['billing_tier'] = 'unknown_unverified';
-                    $attributes['locally_enabled'] = false;
-                }
+            } elseif ($existing->billing_tier === 'unknown_unverified' && is_string($rawTier) && self::isVerifiedTierForMode($target['billing_mode'], $rawTier)) {
+                $attributes['billing_tier'] = $rawTier;
+            } elseif (
+                $rawTier === 'unknown_unverified'
+                || (is_string($rawTier) && $rawTier !== '' && ! self::isVerifiedTierForMode($target['billing_mode'], $rawTier))
+                || ! self::isVerifiedTierForMode($target['billing_mode'], $existing->billing_tier)
+            ) {
+                $attributes['billing_tier'] = 'unknown_unverified';
+                $attributes['locally_enabled'] = false;
             }
             $existing->forceFill($attributes)->save();
 
@@ -360,10 +368,7 @@ final class ExecutionTargetRepository
             $label = $connection.':'.$label.':'.substr($target['account_id'], 0, 8);
         }
 
-        if ($target['billing_mode'] === 'subscription_quota') {
-            $billingTier = is_string($rawTier) && $rawTier !== '' ? $rawTier : 'subscription_pro';
-            $locallyEnabled = true;
-        } elseif (is_string($rawTier) && in_array($rawTier, self::VERIFIED_PAID_TIERS, true)) {
+        if (is_string($rawTier) && self::isVerifiedTierForMode($target['billing_mode'], $rawTier)) {
             $billingTier = $rawTier;
             $locallyEnabled = true;
         } else {
@@ -394,6 +399,15 @@ final class ExecutionTargetRepository
         ]);
 
         return $created;
+    }
+
+    private static function isVerifiedTierForMode(string $billingMode, string $tier): bool
+    {
+        return match ($billingMode) {
+            'subscription_quota' => in_array($tier, self::VERIFIED_SUBSCRIPTION_TIERS, true),
+            'metered_api' => in_array($tier, self::VERIFIED_PAID_TIERS, true),
+            default => false,
+        };
     }
 
     /**

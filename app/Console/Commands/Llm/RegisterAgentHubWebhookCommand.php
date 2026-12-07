@@ -32,11 +32,27 @@ final class RegisterAgentHubWebhookCommand extends Command
 
         $webhookUrl = $this->resolveWebhookUrl($connectionId);
         if ($webhookUrl === null) {
-            $this->error('Некорректный URL вебхука. Укажите валидный http/https URL через --url или APP_URL.');
+            $this->error('Некорректный URL вебхука. Укажите валидный http/https URL через --url или AGENTHUB_WEBHOOK_CALLBACK_BASE_URL.');
 
             return self::INVALID;
         }
 
+        $lockKey = 'agenthub:webhook:register:'.$connectionId.':'.$this->normalizeUrl($webhookUrl);
+        DB::selectOne('SELECT pg_advisory_lock(hashtextextended(?, 0))', [$lockKey]);
+
+        try {
+            return $this->registerUnderLock($transport, $connection, $connectionId, $webhookUrl);
+        } finally {
+            DB::selectOne('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [$lockKey]);
+        }
+    }
+
+    private function registerUnderLock(
+        AgentHubWebhookTransport $transport,
+        AgentHubConnection $connection,
+        string $connectionId,
+        string $webhookUrl,
+    ): int {
         $listResponse = $transport->listWebhooks($connection);
         if (! $listResponse->successful()) {
             $this->error('Не удалось получить список webhooks из AgentHub (HTTP '.$listResponse->status().').');
@@ -93,14 +109,17 @@ final class RegisterAgentHubWebhookCommand extends Command
     {
         $override = $this->option('url');
         $configured = config("llm.agenthub.connections.{$connectionId}.webhook_url");
-        $appUrl = config('app.url', 'http://app:8080');
+        $callbackBaseUrl = config('llm.agenthub.webhook_callback_base_url', 'http://app:8080');
 
         if (is_string($override) && trim($override) !== '') {
             $candidate = trim($override);
         } elseif (is_string($configured) && trim($configured) !== '') {
-            $candidate = trim($configured);
-        } elseif (is_string($appUrl) && trim($appUrl) !== '') {
-            $candidate = rtrim(trim($appUrl), '/').'/api/agenthub/v1/webhook';
+            $candidate = $this->withConnectionQuery(trim($configured), $connectionId);
+        } elseif (is_string($callbackBaseUrl) && trim($callbackBaseUrl) !== '') {
+            $candidate = $this->withConnectionQuery(
+                rtrim(trim($callbackBaseUrl), '/').'/api/agenthub/v1/webhook',
+                $connectionId,
+            );
         } else {
             return null;
         }
@@ -116,6 +135,25 @@ final class RegisterAgentHubWebhookCommand extends Command
         }
 
         return $validated;
+    }
+
+    private function withConnectionQuery(string $url, string $connectionId): string
+    {
+        if ($connectionId === 'default') {
+            return $url;
+        }
+
+        $rawQuery = parse_url($url, PHP_URL_QUERY);
+        $query = [];
+        if (is_string($rawQuery) && $rawQuery !== '') {
+            parse_str($rawQuery, $query);
+        }
+
+        if (array_key_exists('connection', $query)) {
+            return $url;
+        }
+
+        return $url.(str_contains($url, '?') ? '&' : '?').'connection='.rawurlencode($connectionId);
     }
 
     /**

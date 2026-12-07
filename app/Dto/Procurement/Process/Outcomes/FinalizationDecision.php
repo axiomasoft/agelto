@@ -28,5 +28,6 @@ final readonly class FinalizationDecision
         public ?ContentHash $faultSignature = null,
         public ?int $exhausted = null,
         public array $successors = [],
+        public bool $immediateWake = false,
     ) {}
 }

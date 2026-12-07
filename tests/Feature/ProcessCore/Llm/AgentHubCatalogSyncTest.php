@@ -325,6 +325,7 @@ test('пересинхронизация при смене billing_mode с subsc
         'pricing' => null,
         'quota_group' => 'gemini',
         'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
         'availability' => 'ready',
         'cooldown_until' => null,
     ]]);
@@ -471,6 +472,7 @@ test('AgentHubCatalogSynchronizer синхронизирует quota_summary п�
                 'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
                 'quota_group' => 'gemini-pro',
                 'billing_mode' => 'subscription_quota',
+                'billing_tier' => 'subscription_pro',
                 'availability' => 'ready',
                 'cooldown_until' => null,
                 'quota_summary' => [
@@ -516,6 +518,7 @@ test('AgentHubCatalogSynchronizer синхронизирует quota_summary п�
                 'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
                 'quota_group' => 'codex-pro',
                 'billing_mode' => 'subscription_quota',
+                'billing_tier' => 'subscription_pro',
                 'availability' => 'ready',
                 'cooldown_until' => null,
             ],
@@ -667,4 +670,65 @@ test('AgentHubCatalogSynchronizer синхронизирует quota_summary п�
         'availability' => 'ready',
         'cooldown_until' => null,
     ]]))->toThrow(InvalidArgumentException::class);
+});
+
+test('непроверенный Gemini CLI (subscription_quota) без подтверждённого billing_tier отправляется в карантин', function (?string $rawTier): void {
+    (new LlmCatalogSeeder)->run();
+    $repo = app(ExecutionTargetRepository::class);
+
+    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+        'account_id' => '12121212-1212-4121-8121-121212121212',
+        'model_id' => 'gemini-4-hydrogen',
+        'kind' => 'cli',
+        'provider' => 'agy',
+        'label' => 'gemini-cli-unverified',
+        'display_name' => 'Gemini 4 Hydrogen',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+        'quota_group' => 'gemini',
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => $rawTier,
+        'availability' => 'ready',
+        'cooldown_until' => null,
+    ]]);
+
+    $account = LlmAccount::query()->where('label', 'gemini-cli-unverified')->sole();
+    $target = ExecutionTarget::query()->where('account_id', $account->id)->sole();
+
+    expect($account->billing_tier)->toBe('unknown_unverified')
+        ->and($account->locally_enabled)->toBeFalse()
+        ->and($target->locally_enabled)->toBeFalse()
+        ->and(ExecutionTarget::query()->selectable()->whereKey($target->id)->exists())->toBeFalse()
+        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeFalse();
+})->with(['отсутствующий billing_tier' => null, 'неподтверждённый billing_tier' => 'unknown_unverified', 'неизвестный тир' => 'trial_unverified']);
+
+test('подтверждённый Gemini CLI (subscription_quota) с billing_tier=subscription_pro активируется корректно', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $repo = app(ExecutionTargetRepository::class);
+
+    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+        'account_id' => '13131313-1313-4131-8131-131313131313',
+        'model_id' => 'gemini-4-hydrogen',
+        'kind' => 'cli',
+        'provider' => 'agy',
+        'label' => 'gemini-cli-pro',
+        'display_name' => 'Gemini 4 Hydrogen',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+        'quota_group' => 'gemini',
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
+        'availability' => 'ready',
+        'cooldown_until' => null,
+    ]]);
+
+    $account = LlmAccount::query()->where('label', 'gemini-cli-pro')->sole();
+    $target = ExecutionTarget::query()->where('account_id', $account->id)->sole();
+
+    expect($account->billing_tier)->toBe('subscription_pro')
+        ->and($account->locally_enabled)->toBeTrue()
+        ->and($target->locally_enabled)->toBeTrue()
+        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeTrue();
 });

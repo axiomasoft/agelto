@@ -108,13 +108,19 @@ final class PipelineTemporaryFile
 
     private static function directory(): string
     {
-        if (function_exists('app') && app()->bound('config') && ! app()->environment('testing')) {
+        if (function_exists('app') && app()->bound('config')) {
             $configured = config('documents.temporary_directory');
-            if (is_string($configured) && $configured !== '') {
-                return rtrim($configured, '/');
+            if (! app()->environment('testing')) {
+                if (is_string($configured) && $configured !== '') {
+                    return rtrim($configured, '/');
+                }
+
+                return storage_path('app/private/'.self::Directory);
             }
 
-            return storage_path('app/private/'.self::Directory);
+            if (is_string($configured) && $configured !== '' && $configured !== storage_path('app/private/pipeline-tmp')) {
+                return rtrim($configured, '/');
+            }
         }
 
         return rtrim(sys_get_temp_dir(), '/').'/'.self::Directory;

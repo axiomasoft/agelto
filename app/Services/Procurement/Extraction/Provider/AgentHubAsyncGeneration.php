@@ -179,11 +179,11 @@ final readonly class AgentHubAsyncGeneration
         }
         $job = $operation->nullableString('remote_job_id');
         $status = AsyncOperationStatus::from($operation->string('remote_status'));
-        $pollError = $operation->nullableString('terminal_receipt_body') === null ? 'remote_poll_unavailable' : 'result_unavailable';
+        $receiptSaved = $operation->nullableString('terminal_receipt_body') !== null;
         try {
             $exchange = $this->network->forExecution($hub, $execution, $run);
             if ($job !== null && $status->isTerminal()) {
-                return $this->terminal($exchange, $hub, $call, $operation, $job, $status);
+                return $this->terminal($exchange, $hub, $call, $operation, $job, $status, $receiptSaved);
             }
             $response = $job === null
                 ? $this->client->lookupByIdempotencyKey($exchange, $physical)
@@ -202,18 +202,18 @@ final readonly class AgentHubAsyncGeneration
             }
             $this->reschedule($operation, $hub, 200, ack: $ack);
         } catch (OutboundUnavailable|\InvalidArgumentException|\JsonException) {
-            $this->reschedule($operation, $hub, null, $pollError);
+            $this->reschedule($operation, $hub, null, $receiptSaved ? 'result_unavailable' : 'remote_poll_unavailable');
         } catch (OperationDenied $denied) {
             if ($denied->getMessage() !== 'provider_unavailable') {
                 throw $denied;
             }
-            $this->reschedule($operation, $hub, null, $pollError);
+            $this->reschedule($operation, $hub, null, $receiptSaved ? 'result_unavailable' : 'remote_poll_unavailable');
         }
     }
 
     /** @param \Closure(string, string, ?string=, ?string=): Response $exchange */
     private function terminal(\Closure $exchange, AgentHubConnection $hub, ProviderCall $call, ProviderRow $operation,
-        string $job, AsyncOperationStatus $status): VerifiedReceipt
+        string $job, AsyncOperationStatus $status, bool &$receiptSaved): VerifiedReceipt
     {
         $raw = $operation->nullableString('terminal_receipt_body');
         if ($raw === null) {
@@ -231,9 +231,9 @@ final readonly class AgentHubAsyncGeneration
             if ($resultRetriesExpired) {
                 throw new OperationDenied('provider_result_unknown');
             }
-            if ($operation->nullableString('terminal_receipt_body') === null) {
+            if (! $receiptSaved) {
                 $this->operations->rememberTerminalReceipt($call->authorization->physicalCallId, $raw);
-                $this->reschedule($operation, $hub, 200);
+                $receiptSaved = true;
             }
             $output = $this->client->getResult($exchange, $job);
             if (! in_array($output->status(), [200, 410], true)) {

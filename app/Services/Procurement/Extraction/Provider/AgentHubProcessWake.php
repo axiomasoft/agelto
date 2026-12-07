@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Procurement\Process\Governance\TransitionData;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
@@ -76,7 +77,11 @@ final readonly class AgentHubProcessWake implements AgentHubWebhookWake
                 generation: $work->int('generation'),
             ));
 
-            $this->outbox->enqueueFeederWake(ProcessUuid::random(), $this->policy->parentLane($stage));
+            $this->outbox->enqueueWorkFeederWake(
+                ProcessUuid::random(),
+                $this->policy->parentLane($stage),
+                new WorkId(new ProcessUuid($workId)),
+            );
 
             return true;
         }

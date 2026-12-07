@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\DB;
 
 final class AsyncOperationRepository
 {
+    private const int MAX_WEBHOOK_EVENT_IDS = 64;
+
     public function create(string $physical, string $connection, string $hash, ?string $file, int $maxWait): void
     {
         DB::insert("INSERT INTO llm_async_operations(physical_call_id,connection_id,idempotency_key,request_sha256,remote_file_id,deadline_at)
@@ -91,8 +93,13 @@ final class AsyncOperationRepository
      */
     public function recordWebhook(string $connectionId, string $remoteJobId, string $eventId, AsyncOperationStatus $status): array
     {
+        if (! $status->isTerminal()) {
+            return ['outcome' => 'ignored', 'physical_call_id' => null];
+        }
+
         $row = ProviderRow::one(
-            'SELECT physical_call_id, remote_status, last_webhook_event_id::text AS last_webhook_event_id
+            'SELECT physical_call_id, remote_status, last_webhook_event_id::text AS last_webhook_event_id,
+                    webhook_event_ids::text AS webhook_event_ids
              FROM llm_async_operations
              WHERE connection_id = ? AND remote_job_id = ?
              FOR UPDATE',
@@ -103,9 +110,20 @@ final class AsyncOperationRepository
             return ['outcome' => 'ignored', 'physical_call_id' => null];
         }
 
+        $normalizedEventId = strtolower($eventId);
+        $rawIds = json_decode($row->string('webhook_event_ids'), true, flags: JSON_THROW_ON_ERROR);
+        $seenIds = is_array($rawIds) ? array_values(array_filter($rawIds, 'is_string')) : [];
+        $seenMap = array_flip(array_map('strtolower', $seenIds));
         $previousEventId = $row->nullableString('last_webhook_event_id');
-        if ($previousEventId !== null && strcasecmp($previousEventId, $eventId) === 0) {
+
+        if (isset($seenMap[$normalizedEventId])
+            || ($previousEventId !== null && strcasecmp($previousEventId, $normalizedEventId) === 0)) {
             return ['outcome' => 'duplicate', 'physical_call_id' => $row->string('physical_call_id')];
+        }
+
+        $seenIds[] = $normalizedEventId;
+        if (count($seenIds) > self::MAX_WEBHOOK_EVENT_IDS) {
+            $seenIds = array_slice($seenIds, -self::MAX_WEBHOOK_EVENT_IDS);
         }
 
         $physical = $row->string('physical_call_id');
@@ -120,9 +138,10 @@ final class AsyncOperationRepository
                  next_poll_at = clock_timestamp(),
                  webhook_received_at = clock_timestamp(),
                  last_webhook_event_id = ?::uuid,
+                 webhook_event_ids = ?::jsonb,
                  updated_at = clock_timestamp()
              WHERE physical_call_id = ?',
-            [$nextStatus, $eventId, $physical],
+            [$nextStatus, $normalizedEventId, json_encode($seenIds, JSON_THROW_ON_ERROR), $physical],
         );
 
         return ['outcome' => 'updated', 'physical_call_id' => $physical];

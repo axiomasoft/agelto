@@ -883,6 +883,13 @@
             "reason": "Create desktop workstation registrations, 1:1 Proxyma profile bindings and idempotent capture inbox."
         },
         {
+            "path": "database/migrations/2026_12_08_100000_add_webhook_event_ids_to_llm_async_operations.php",
+            "sha256": "d87eb7815b78f9452bc905f5b4597c16158c696838daccde0759eec69ca64195",
+            "action": "alter",
+            "owner_item": "P2.3",
+            "reason": "Add bounded durable webhook_event_ids jsonb deduplication column to llm_async_operations."
+        },
+        {
             "path": "database/migrations/2026_12_08_100001_create_prc_desktop_download_tasks_table.php",
             "sha256": "af779b4b47c6a3369a30a16146d1a8947a5808a47d9ce852f88a34836cbac598",
             "action": "create",
@@ -2931,7 +2938,7 @@
             "llm_async_operations": {
                 "owner": "Llm async operations",
                 "retention": "financial",
-                "definition": "CREATE TABLE public.llm_async_operations (\n    physical_call_id uuid NOT NULL,\n    connection_id text NOT NULL,\n    operation_kind text DEFAULT 'agenthub_job'::text NOT NULL,\n    idempotency_key text NOT NULL,\n    request_sha256 bytea NOT NULL,\n    remote_file_id uuid,\n    remote_job_id text,\n    remote_status text DEFAULT 'submitting'::text NOT NULL,\n    poll_attempts integer DEFAULT 0 NOT NULL,\n    next_poll_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    deadline_at timestamp with time zone NOT NULL,\n    last_http_status smallint,\n    last_error_code text,\n    webhook_received_at timestamp with time zone,\n    last_webhook_event_id uuid,\n    terminal_receipt_body text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT llm_async_operations_poll_attempts_check CHECK ((poll_attempts >= 0)),\n    CONSTRAINT llm_async_operations_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),\n    CONSTRAINT llm_async_operations_terminal_receipt_body_check CHECK ((octet_length(terminal_receipt_body) <= 1048576))\n);",
+                "definition": "CREATE TABLE public.llm_async_operations (\n    physical_call_id uuid NOT NULL,\n    connection_id text NOT NULL,\n    operation_kind text DEFAULT 'agenthub_job'::text NOT NULL,\n    idempotency_key text NOT NULL,\n    request_sha256 bytea NOT NULL,\n    remote_file_id uuid,\n    remote_job_id text,\n    remote_status text DEFAULT 'submitting'::text NOT NULL,\n    poll_attempts integer DEFAULT 0 NOT NULL,\n    next_poll_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    deadline_at timestamp with time zone NOT NULL,\n    last_http_status smallint,\n    last_error_code text,\n    webhook_received_at timestamp with time zone,\n    last_webhook_event_id uuid,\n    terminal_receipt_body text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    webhook_event_ids jsonb DEFAULT '[]'::jsonb NOT NULL,\n    CONSTRAINT llm_async_operations_poll_attempts_check CHECK ((poll_attempts >= 0)),\n    CONSTRAINT llm_async_operations_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),\n    CONSTRAINT llm_async_operations_terminal_receipt_body_check CHECK ((octet_length(terminal_receipt_body) <= 1048576))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -3112,6 +3119,16 @@
                         "table_name": "llm_async_operations",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "'[]'::jsonb",
+                        "column_name": "webhook_event_ids",
+                        "data_type": "jsonb",
+                        "is_nullable": "NO",
+                        "ordinal_position": 19,
+                        "table_name": "llm_async_operations",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     }
                 ],
                 "constraints": [
