@@ -278,6 +278,7 @@ test('estimate:parse dry-run для каталожной модели gpt-6.1-te
 test('shipped config с LLM_ANALYSIS_PROFILE=openai провиженит каталог в sync-analysis и live-резолвере estimate:parse', function (): void {
     FinancialFixtures::reset();
     $this->seed(LlmCatalogSeeder::class);
+    app(PromptSeeder::class)->run();
     config([
         'llm.profiles_json' => '{}',
         'llm.analysis_profile' => 'openai',
@@ -324,6 +325,7 @@ test('shipped config с LLM_ANALYSIS_PROFILE=openai провиженит кат�
 test('estimate:parse --profile=<model_key> переиспользует уже зарегистрированное соединение при LLM_ANALYSIS_PROFILE=openai', function (): void {
     FinancialFixtures::reset();
     $this->seed(LlmCatalogSeeder::class);
+    app(PromptSeeder::class)->run();
     config([
         'llm.profiles_json' => '{}',
         'llm.analysis_profile' => 'openai',

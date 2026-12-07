@@ -11,7 +11,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 
 final readonly class ScreeningCompleted implements ValidatedStageResult
 {
-    public function __construct(public ProcessUuid $runId, public WorkId $sourceWorkId, public ScreeningResult $result) {}
+    public function __construct(public ProcessUuid $runId, public WorkId $sourceWorkId, public ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $result) {}
 
     public function stage(): StageCode
     {

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Screening;
 
 use App\Dto\Llm\Requests\StructuredResult;
+use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
@@ -89,8 +91,8 @@ final readonly class ScreeningHandler implements StageHandler
 
             return new StageSucceeded(new ScreeningCompleted($run->id, $execution->lease()->workId, $progress->result));
         }
-        $task = $this->contract->task($snapshot->prompt);
-        if ($task->schema->hash !== $snapshot->schema->hash) {
+        $task = $this->contract->taskForSnapshot($snapshot);
+        if ($task === null) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
         try {
@@ -139,7 +141,11 @@ final readonly class ScreeningHandler implements StageHandler
             StructuredDisposition::SplitRequired => BlockedReason::ModelResponseIncomplete,
         };
         $reask = in_array($result->disposition, [StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics], true) && $ordinal === 0;
-        $screening = $result->data instanceof ScreeningResult ? $result->data : null;
+        $screening = ($result->data instanceof ScreeningResult
+            || $result->data instanceof LegacyScreeningResult
+            || $result->data instanceof LegacyOptionalFieldsScreeningResult)
+            ? $result->data
+            : null;
 
         return new StagePartial(new ScreeningProgress($reask ? 1 : $ordinal, $screening, $blocked,
             new ProcessUuid($receipt->call->authorization->physicalCallId), $receipt), new MissingParts(['screening_finalization']));

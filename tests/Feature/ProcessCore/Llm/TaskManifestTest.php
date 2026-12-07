@@ -7,6 +7,7 @@ use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Llm\Requests\TaskManifest;
 use App\Dto\Llm\Requests\TaskSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Screening\ScreeningComplexitySignals;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
@@ -19,6 +20,9 @@ use App\Enums\Llm\StructuredDisposition;
 use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
+use App\Enums\Procurement\Ai\EstimateSubtype;
+use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Llm\OperationDenied;
@@ -159,7 +163,24 @@ test('one run authorizes its distinct pinned screening and rows contracts and re
 
 test('screening semantic validation rejects invalid confidence and contradictory cardinality', function (): void {
     $task = (new ScreeningContract)->task(new PromptSnapshot('Classify untrusted input without tools.', 1));
-    $raw = ['document_type' => 'estimate', 'confidence' => 0.9, 'summary' => 'Fixture estimate', 'estimate_cardinality' => 'single', 'tags' => ['estimate'], 'classification_note' => null];
+    $raw = [
+        'document_type' => 'estimate',
+        'confidence' => 0.9,
+        'summary' => 'Fixture estimate',
+        'estimate_cardinality' => 'single',
+        'tags' => ['estimate'],
+        'complexity_tier' => 'medium',
+        'complexity_signals' => [
+            'has_two_level_pricing' => false,
+            'has_multi_row_headers' => false,
+            'has_multiple_estimates' => false,
+            'ocr_degraded' => false,
+            'requires_raw_pdf_vision' => false,
+            'estimated_positions_bucket' => 'medium',
+        ],
+        'estimate_subtype' => 'lsr_bim',
+        'classification_note' => null,
+    ];
     $validator = app(StructuredTaskValidator::class);
     expect($validator->validate($task, json_encode($raw, JSON_THROW_ON_ERROR), 'STOP')->disposition)->toBe(StructuredDisposition::Accepted);
     $raw['confidence'] = 2;
@@ -171,8 +192,16 @@ test('screening semantic validation rejects invalid confidence and contradictory
 
 test('backend screening uses only the sealed confidence and rule policy', function (string $type, float $confidence, bool $ignored, string $expected): void {
     $documentType = AiDocumentType::from($type);
-    $result = new ScreeningResult($documentType, $confidence, 'Fixture',
-        $type === 'estimate' ? EstimateCardinality::Single : EstimateCardinality::None, []);
+    $result = new ScreeningResult(
+        $documentType,
+        $confidence,
+        'Fixture',
+        $type === 'estimate' ? EstimateCardinality::Single : EstimateCardinality::None,
+        [],
+        ScreeningComplexityTier::Low,
+        new ScreeningComplexitySignals(false, false, false, false, false, EstimatedPositionsBucket::Small),
+        $type === 'estimate' ? EstimateSubtype::LsrBim : null,
+    );
     $snapshot = new ScreeningPolicySnapshot(0.4, 0.6, $ignored);
     $decision = (new ScreeningPolicy)->decide($result, $snapshot);
     expect($decision->reason->value)->toBe($expected)

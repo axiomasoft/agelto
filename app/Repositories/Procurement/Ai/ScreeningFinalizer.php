@@ -16,6 +16,7 @@ use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
@@ -61,7 +62,10 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             $progress->discovery->assertPartition($run->source ?? throw new \LogicException('Discovery source missing.'));
         }
         if ($progress->result !== null) {
-            $this->contract->restore(CanonicalJson::encode($progress->result->toArray()));
+            $this->contract->restore(
+                CanonicalJson::encode($progress->result->toArray()),
+                $run->recipe->tasks->task(TaskPurpose::Screening)->schema->hash,
+            );
         }
         if ($progress->physicalCallId === null) {
             if ($progress->result !== null && $progress->discovery === null) {
@@ -93,7 +97,10 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         if ($result->runId != $run->id) {
             throw new \InvalidArgumentException('Screening result belongs to another run.');
         }
-        $screening = $this->contract->restore(CanonicalJson::encode($result->result->toArray()));
+        $screening = $this->contract->restore(
+            CanonicalJson::encode($result->result->toArray()),
+            $run->recipe->tasks->task(TaskPurpose::Screening)->schema->hash,
+        );
         $canonical = CanonicalJson::encode($screening->toArray());
         $work = LedgerRow::one("SELECT checkpoint::text AS checkpoint,checkpoint_schema_version FROM prc_process_work
             WHERE id=? AND stage='screening' AND document_version_id=? AND state='running' AND input_hash=decode(?,'hex')", [

@@ -1049,12 +1049,18 @@
                     "type": "string"
                 }
             },
-            "classification_note": {
-                "description": "необязательное пояснение классификации по видимому содержанию; не является backend-решением.",
-                "type": [
-                    "string",
-                    "null"
+            "complexity_tier": {
+                "description": "уровень сложности документа: строго low, medium или high.",
+                "type": "string",
+                "enum": [
+                    "low",
+                    "medium",
+                    "high"
                 ]
+            },
+            "complexity_signals": {
+                "description": "6 сигналов сложности документа (has_two_level_pricing, has_multi_row_headers, has_multiple_estimates, ocr_degraded, requires_raw_pdf_vision, estimated_positions_bucket).",
+                "$ref": "#/$defs/App_Dto_Procurement_Ai_Screening_ScreeningComplexitySignals"
             },
             "estimate_subtype": {
                 "description": "подтип сметы для document_type=estimate: lsr_bim/lsr_rim/lsr_resource/ks2/ks3/vor/market_analysis/os_ssrss/commercial/other; для не-смет — null.",
@@ -1079,31 +1085,11 @@
                     }
                 ]
             },
-            "complexity_tier": {
-                "description": "уровень сложности документа: строго low, medium или high.",
-                "anyOf": [
-                    {
-                        "type": "string",
-                        "enum": [
-                            "low",
-                            "medium",
-                            "high"
-                        ]
-                    },
-                    {
-                        "type": "null"
-                    }
-                ]
-            },
-            "complexity_signals": {
-                "description": "6 сигналов сложности документа (has_two_level_pricing, has_multi_row_headers, has_multiple_estimates, ocr_degraded, requires_raw_pdf_vision, estimated_positions_bucket).",
-                "anyOf": [
-                    {
-                        "$ref": "#/$defs/App_Dto_Procurement_Ai_Screening_ScreeningComplexitySignals"
-                    },
-                    {
-                        "type": "null"
-                    }
+            "classification_note": {
+                "description": "необязательное пояснение классификации по видимому содержанию; не является backend-решением.",
+                "type": [
+                    "string",
+                    "null"
                 ]
             }
         },
@@ -1112,7 +1098,9 @@
             "confidence",
             "summary",
             "estimate_cardinality",
-            "tags"
+            "tags",
+            "complexity_tier",
+            "complexity_signals"
         ],
         "additionalProperties": false
     },

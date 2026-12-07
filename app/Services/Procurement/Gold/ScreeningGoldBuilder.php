@@ -7,7 +7,10 @@ namespace App\Services\Procurement\Gold;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
+use App\Enums\Procurement\Ai\EstimatedPositionsBucket;
+use App\Enums\Procurement\Ai\EstimateSubtype;
 use App\Enums\Procurement\Ai\FixtureClass;
+use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Models\Procurement\Ai\Fixture;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -30,6 +33,16 @@ final readonly class ScreeningGoldBuilder
             'summary' => $fixture->notes ?? $fixture->title,
             'estimate_cardinality' => $this->estimateCardinality($fixture)->value,
             'tags' => [],
+            'complexity_tier' => ScreeningComplexityTier::Medium->value,
+            'complexity_signals' => [
+                'has_two_level_pricing' => false,
+                'has_multi_row_headers' => false,
+                'has_multiple_estimates' => $this->estimateCardinality($fixture) === EstimateCardinality::Multiple,
+                'ocr_degraded' => false,
+                'requires_raw_pdf_vision' => false,
+                'estimated_positions_bucket' => EstimatedPositionsBucket::Small->value,
+            ],
+            'estimate_subtype' => $fixture->document_type === AiDocumentType::Estimate ? EstimateSubtype::Other->value : null,
             'classification_note' => $fixture->profileClass() === FixtureClass::Negative ? $fixture->notes : null,
         ];
 

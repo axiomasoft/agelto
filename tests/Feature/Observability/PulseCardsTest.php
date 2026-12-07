@@ -63,6 +63,7 @@ test('PipelineStagesCard считает succeeded/failed по стадиям pre
         $raw = json_decode(ScreeningRuntimeFixtures::raw(), true, flags: JSON_THROW_ON_ERROR);
         $raw['document_type'] = 'tech_spec';
         $raw['estimate_cardinality'] = 'none';
+        $raw['estimate_subtype'] = null;
         ScreeningRuntimeFixtures::capture($lease, $window, $period, json_encode($raw, JSON_THROW_ON_ERROR));
         $input = new ScreeningInput($window->run->documentVersionId, $window->run->representationHash, $window->run->recipe->hash);
         for ($slice = 0; $slice < 2; $slice++) {

@@ -17,7 +17,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 
 final readonly class ScreeningProgress implements ConsumesProviderOperation, StageCheckpoint
 {
-    public function __construct(public int $reaskOrdinal = 0, public ?ScreeningResult $result = null,
+    public function __construct(public int $reaskOrdinal = 0, public ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult|null $result = null,
         public ?BlockedReason $blocked = null, public ?ProcessUuid $physicalCallId = null, public ?VerifiedReceipt $receipt = null,
         public ?RecoveredProviderAsset $recoveredAsset = null, public ?DiscoveryCheckpoint $discovery = null,
         public ?PageRange $consumedRange = null, public ?PageSourceManifest $preparedSource = null)

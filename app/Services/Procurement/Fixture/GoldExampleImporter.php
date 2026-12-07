@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Fixture;
 
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Fixture\ItemOutcome;
 use App\Models\Procurement\Ai\Fixture;
@@ -34,7 +35,11 @@ final readonly class GoldExampleImporter
 
         if ($isScreening) {
             try {
-                ScreeningResult::validateAndCreate($payload);
+                if (array_key_exists('complexity_tier', $payload) || array_key_exists('complexity_signals', $payload)) {
+                    ScreeningResult::validateAndCreate($payload);
+                } else {
+                    LegacyScreeningResult::validateAndCreate($payload);
+                }
             } catch (Throwable $e) {
                 return new ItemOutcome($fixture->code, 'rejected', "screening-gold не прошёл валидацию: {$e->getMessage()}");
             }

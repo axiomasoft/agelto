@@ -47,7 +47,13 @@ test('негатив, правильно классифицированный �
     $metrics = new ScreeningEvalMetrics;
     $prediction = ScreeningResult::from([
         'document_type' => 'unknown', 'confidence' => 0.95, 'summary' => 'fixture',
-        'estimate_cardinality' => 'none', 'tags' => [], 'classification_note' => null]);
+        'estimate_cardinality' => 'none', 'tags' => [],
+        'complexity_tier' => 'low',
+        'complexity_signals' => [
+            'has_two_level_pricing' => false, 'has_multi_row_headers' => false, 'has_multiple_estimates' => false,
+            'ocr_degraded' => false, 'requires_raw_pdf_vision' => false, 'estimated_positions_bucket' => 'small',
+        ],
+        'estimate_subtype' => null, 'classification_note' => null]);
     $result = $metrics->aggregate([$metrics->compare(['document_type' => 'unknown'], $prediction)]);
     expect($result['accuracy'])->toBe(1.0)
         ->and($result['false_positive_rate'])->toBe(0.0)
@@ -58,7 +64,13 @@ test('негатив, помеченный estimate → FP 1.0 и запись �
     $metrics = new ScreeningEvalMetrics;
     $prediction = ScreeningResult::from([
         'document_type' => 'estimate', 'confidence' => 0.95, 'summary' => 'fixture',
-        'estimate_cardinality' => 'single', 'tags' => [], 'classification_note' => null]);
+        'estimate_cardinality' => 'single', 'tags' => [],
+        'complexity_tier' => 'low',
+        'complexity_signals' => [
+            'has_two_level_pricing' => false, 'has_multi_row_headers' => false, 'has_multiple_estimates' => false,
+            'ocr_degraded' => false, 'requires_raw_pdf_vision' => false, 'estimated_positions_bucket' => 'small',
+        ],
+        'estimate_subtype' => 'lsr_bim', 'classification_note' => null]);
     $result = $metrics->aggregate([$metrics->compare(['document_type' => 'unknown'], $prediction)]);
     expect($result['accuracy'])->toBe(0.0)
         ->and($result['false_positive_rate'])->toBe(1.0)
@@ -69,7 +81,13 @@ test('смета, помеченная contract_draft → FN учтён', functi
     $metrics = new ScreeningEvalMetrics;
     $prediction = ScreeningResult::from([
         'document_type' => 'contract_draft', 'confidence' => 0.95, 'summary' => 'fixture',
-        'estimate_cardinality' => 'none', 'tags' => [], 'classification_note' => null]);
+        'estimate_cardinality' => 'none', 'tags' => [],
+        'complexity_tier' => 'low',
+        'complexity_signals' => [
+            'has_two_level_pricing' => false, 'has_multi_row_headers' => false, 'has_multiple_estimates' => false,
+            'ocr_degraded' => false, 'requires_raw_pdf_vision' => false, 'estimated_positions_bucket' => 'small',
+        ],
+        'estimate_subtype' => null, 'classification_note' => null]);
     $result = $metrics->aggregate([$metrics->compare(['document_type' => 'estimate'], $prediction)]);
     expect($result['accuracy'])->toBe(0.0)
         ->and($result['false_positive_rate'])->toBe(null)

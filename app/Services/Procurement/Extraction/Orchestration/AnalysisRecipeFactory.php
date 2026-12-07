@@ -30,7 +30,9 @@ use App\Services\Procurement\Screening\ScreeningContract;
 /** Resolve lazily on make() so daemon instances pick up newly activated DB prompts without restart. */
 final readonly class AnalysisRecipeFactory
 {
-    public function __construct(private ?PromptComposer $prompts = null) {}
+    public function __construct(
+        private ?PromptComposer $prompts = null,
+    ) {}
 
     /** @param class-string $schemaClass */
     private function prompt(PromptComposer $prompts, PromptStep $step, string $schemaClass): PromptSnapshot

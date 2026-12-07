@@ -14,6 +14,8 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
+use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -82,7 +84,7 @@ final readonly class AnalysisGeneration
         );
     }
 
-    /** @param StructuredTask<ScreeningResult> $task */
+    /** @param StructuredTask<ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult> $task */
     public function screeningReceipt(AnalysisRunSnapshot $run, int $ordinal, StructuredTask $task, ExecutionContext $context): VerifiedReceipt
     {
         return $this->operation(

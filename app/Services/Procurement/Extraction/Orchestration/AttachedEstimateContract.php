@@ -7,11 +7,13 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Models\Llm\Prompt;
 use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\File;
 
 /**
@@ -105,7 +107,12 @@ final class AttachedEstimateContract
         $schema = self::schema();
         $prompts ??= app(PromptComposer::class);
         $promptRead ??= app(PromptReadRepository::class);
-        $composed = $prompts->compose(EstimatePromptStep::ExtractionAttachedFull);
+        $step = EstimatePromptStep::ExtractionAttachedFull;
+        $resolvedPrompts = $promptRead->activeForSteps($step->compositionChain(), $step->documentTypeScope());
+        $composed = $prompts->compose(
+            $step,
+            resolvedPrompts: $resolvedPrompts,
+        );
         if ($composed->systemPart === '') {
             throw new \LogicException('Missing canonical analysis prompt for step extraction:attached_full.');
         }
@@ -113,17 +120,15 @@ final class AttachedEstimateContract
         return [
             'attached_schema' => $schema->json,
             'attached_system' => $composed->systemPart,
-            'attached_user' => self::resolveAttachedUserInstruction($promptRead),
+            'attached_user' => self::resolveAttachedUserInstruction($resolvedPrompts),
             'rules_hash' => $composed->rulesHash,
         ];
     }
 
-    private static function resolveAttachedUserInstruction(PromptReadRepository $promptRead): string
+    /** @param Collection<int, Prompt> $resolvedPrompts */
+    private static function resolveAttachedUserInstruction(Collection $resolvedPrompts): string
     {
-        $stepPrompt = $promptRead->activeForSteps(
-            [EstimatePromptStep::ExtractionAttachedFull],
-            EstimatePromptStep::ExtractionAttachedFull->documentTypeScope(),
-        )->firstWhere('step', EstimatePromptStep::ExtractionAttachedFull->value);
+        $stepPrompt = $resolvedPrompts->firstWhere('key', EstimatePromptStep::ExtractionAttachedFull->value);
 
         if ($stepPrompt === null || trim($stepPrompt->content) === '') {
             throw new \LogicException('Missing canonical user instruction prompt for step extraction:attached_full.');

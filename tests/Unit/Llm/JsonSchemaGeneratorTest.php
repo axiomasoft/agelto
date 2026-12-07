@@ -98,9 +98,9 @@ test('схема ScreeningResult валидна и содержит обязат
 
     expect($decoded)->toBe($schema)
         ->and($schema['type'])->toBe('object')
-        ->and($schema['properties'])->toHaveKeys(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'classification_note', 'estimate_subtype', 'complexity_tier', 'complexity_signals'])
-        ->and(array_keys($schema['properties']))->toBe(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'classification_note', 'estimate_subtype', 'complexity_tier', 'complexity_signals'])
-        ->and($schema['required'])->toBe(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags'])
+        ->and($schema['properties'])->toHaveKeys(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'complexity_tier', 'complexity_signals', 'estimate_subtype', 'classification_note'])
+        ->and(array_keys($schema['properties']))->toBe(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'complexity_tier', 'complexity_signals', 'estimate_subtype', 'classification_note'])
+        ->and($schema['required'])->toBe(['document_type', 'confidence', 'summary', 'estimate_cardinality', 'tags', 'complexity_tier', 'complexity_signals'])
         ->and($schema['additionalProperties'])->toBeFalse()
         ->and($schema['properties']['document_type'])->toBe([
             'description' => 'тип документа — estimate/tech_spec/contract_draft/protocol/unknown.',
@@ -111,6 +111,15 @@ test('схема ScreeningResult валидна и содержит обязат
         ->and($schema['properties']['summary']['type'])->toBe('string')
         ->and($schema['properties']['estimate_cardinality']['enum'])->toBe(['none', 'single', 'multiple', 'unknown'])
         ->and($schema['properties']['tags']['type'])->toBe('array')
+        ->and($schema['properties']['complexity_tier'])->toBe([
+            'description' => 'уровень сложности документа: строго low, medium или high.',
+            'type' => 'string',
+            'enum' => ['low', 'medium', 'high'],
+        ])
+        ->and($schema['properties']['complexity_signals'])->toBe([
+            'description' => '6 сигналов сложности документа (has_two_level_pricing, has_multi_row_headers, has_multiple_estimates, ocr_degraded, requires_raw_pdf_vision, estimated_positions_bucket).',
+            '$ref' => '#/$defs/App_Dto_Procurement_Ai_Screening_ScreeningComplexitySignals',
+        ])
         ->and($schema['properties']['classification_note']['type'])->toBe(['string', 'null']);
 });
 

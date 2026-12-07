@@ -32,6 +32,16 @@ test('rejects cardinality combinations that would lie about visible estimate evi
         'summary' => 'Некорректная комбинация матрицы',
         'estimate_cardinality' => $cardinality,
         'tags' => [],
+        'complexity_tier' => 'low',
+        'complexity_signals' => [
+            'has_two_level_pricing' => false,
+            'has_multi_row_headers' => false,
+            'has_multiple_estimates' => false,
+            'ocr_degraded' => false,
+            'requires_raw_pdf_vision' => false,
+            'estimated_positions_bucket' => 'small',
+        ],
+        'estimate_subtype' => $type === AiDocumentType::Estimate->value ? 'lsr_bim' : null,
         'classification_note' => null,
     ], JSON_THROW_ON_ERROR);
 

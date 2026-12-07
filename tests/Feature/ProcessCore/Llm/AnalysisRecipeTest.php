@@ -32,6 +32,7 @@ use App\Services\Llm\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionContract;
 use App\Services\Procurement\Process\Execution\StageRegistry;
+use Database\Seeders\ParsingDictionarySeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -154,6 +155,7 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
 use App\Dto\Llm\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Models\Llm\Prompt;
+use App\Services\Procurement\Analyzers\Estimate\Eval\DatasetInputBuilder;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 
 test('AnalysisRecipeFactory собирает промпты строго через PromptComposer и не зависит от удалённых contracts/*.txt', function (): void {
@@ -231,4 +233,21 @@ test('собранный промпт extraction:rows и ExtractionSemanticValid
     $rejected = $validator->validate($task, CanonicalJson::encode($payload), 'STOP');
     expect($rejected->disposition)->toBe(StructuredDisposition::InvalidSemantics)
         ->and($rejected->errors)->toContain('row_out_of_range');
+});
+
+test('live row contracts and DatasetInputBuilder exported prompt produce identical header aliases and hash', function (): void {
+    AiFixtures::ensurePromptsSeeded();
+    app(ParsingDictionarySeeder::class)->run();
+    $legacy = AiFixtures::recipe();
+
+    $recipe = app(AnalysisRecipeFactory::class)->make($legacy->preparationHash, $legacy->llm, $legacy->coverage);
+    $livePrompt = $recipe->tasks->task(TaskPurpose::Rows)->prompt;
+    $extractionContractPrompt = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0])->prompt;
+    $exportedPrompt = app(DatasetInputBuilder::class)->composePrompt();
+
+    expect($livePrompt->content)->toContain('estimate_column_headers:')
+        ->and($livePrompt->content)->toBe($exportedPrompt->systemPart)
+        ->and($livePrompt->hash)->toBe($exportedPrompt->rulesHash)
+        ->and($extractionContractPrompt->content)->toBe($exportedPrompt->systemPart)
+        ->and($extractionContractPrompt->hash)->toBe($exportedPrompt->rulesHash);
 });

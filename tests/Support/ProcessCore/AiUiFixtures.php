@@ -33,6 +33,9 @@ final class AiUiFixtures
         $raw = json_decode(ScreeningRuntimeFixtures::raw(), true, flags: JSON_THROW_ON_ERROR);
         $raw['document_type'] = $documentType;
         $raw['estimate_cardinality'] = $cardinality;
+        if ($documentType !== 'estimate') {
+            $raw['estimate_subtype'] = null;
+        }
         $raw['tags'] = $tags;
         ScreeningRuntimeFixtures::capture($lease, $window, $period, json_encode($raw, JSON_THROW_ON_ERROR), usage: $usage);
         $input = new ScreeningInput($window->run->documentVersionId, $window->run->representationHash, $window->run->recipe->hash);

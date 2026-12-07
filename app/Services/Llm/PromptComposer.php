@@ -9,6 +9,7 @@ use App\Enums\Llm\PromptStep;
 use App\Models\Llm\Prompt;
 use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\Schema\PromptContextGenerator;
+use Illuminate\Support\Collection;
 
 /**
  * Собирает системную часть шага:
@@ -25,10 +26,15 @@ final readonly class PromptComposer
 
     /**
      * @param  list<class-string>  $schemaClasses  Устаревший параметр совместимости; словари читаются из БД по `$step`.
+     * @param  Collection<int, Prompt>|null  $resolvedPrompts  Предзагруженный снимок активных промтов шага.
      */
-    public function compose(PromptStep $step, array $schemaClasses = [], bool $includeDictionaries = true): ComposedPrompt
-    {
-        $prompts = $this->prompts->activeForSteps($step->compositionChain(), $step->documentTypeScope());
+    public function compose(
+        PromptStep $step,
+        array $schemaClasses = [],
+        bool $includeDictionaries = true,
+        ?Collection $resolvedPrompts = null,
+    ): ComposedPrompt {
+        $prompts = $resolvedPrompts ?? $this->prompts->activeForSteps($step->compositionChain(), $step->documentTypeScope());
 
         $parts = [];
 

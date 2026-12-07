@@ -14,6 +14,7 @@ use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
 use App\Services\Llm\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Screening\ScreeningContract;
+use App\Services\Procurement\Screening\ScreeningSemanticValidator;
 use Illuminate\Validation\ValidationException;
 
 /** @return array<string, mixed> */
@@ -25,6 +26,16 @@ function validScreeningResultPayload(array $overrides = []): array
         'summary' => 'Локальный сметный расчёт на ремонт кровли, 12 страниц',
         'estimate_cardinality' => 'single',
         'tags' => ['Москва', 'ОС', 'ФЕР', 'Кровельные работы'],
+        'complexity_tier' => 'medium',
+        'complexity_signals' => [
+            'has_two_level_pricing' => true,
+            'has_multi_row_headers' => false,
+            'has_multiple_estimates' => false,
+            'ocr_degraded' => false,
+            'requires_raw_pdf_vision' => false,
+            'estimated_positions_bucket' => 'medium',
+        ],
+        'estimate_subtype' => 'lsr_bim',
         'classification_note' => null,
     ], ...$overrides];
 }
@@ -84,8 +95,8 @@ test('отклоняет пустое или слишком длинное summa
 test('отклоняет невалидную пару document type и estimate cardinality', function (): void {
     foreach ([
         ['document_type' => 'estimate', 'estimate_cardinality' => 'none'],
-        ['document_type' => 'protocol', 'estimate_cardinality' => 'multiple'],
-        ['document_type' => 'tech_spec', 'estimate_cardinality' => 'unknown'],
+        ['document_type' => 'protocol', 'estimate_cardinality' => 'multiple', 'estimate_subtype' => null],
+        ['document_type' => 'tech_spec', 'estimate_cardinality' => 'unknown', 'estimate_subtype' => null],
     ] as $overrides) {
         expect(screeningValidationOutcome(validScreeningResultPayload($overrides))->disposition)->not->toBe(StructuredDisposition::Accepted);
     }
@@ -145,9 +156,76 @@ test('structured-валидация принимает ВОР (estimate/vor) с 
     expect($taskValidator->validate($task, json_encode($nonEstimateSubtype, JSON_THROW_ON_ERROR), 'STOP')->disposition)
         ->toBe(StructuredDisposition::InvalidSemantics);
 
+    // Для не-смет estimate_subtype = null и пропуск estimate_subtype принимаются схемой и семантикой.
+    $nonEstimateNullSubtype = [...$vorPayload, 'document_type' => 'tech_spec', 'estimate_cardinality' => 'none', 'estimate_subtype' => null];
+    expect($taskValidator->validate($task, json_encode($nonEstimateNullSubtype, JSON_THROW_ON_ERROR), 'STOP')->disposition)
+        ->toBe(StructuredDisposition::Accepted);
+    $nonEstimateOmittedSubtype = $nonEstimateNullSubtype;
+    unset($nonEstimateOmittedSubtype['estimate_subtype']);
+    expect($taskValidator->validate($task, json_encode($nonEstimateOmittedSubtype, JSON_THROW_ON_ERROR), 'STOP')->disposition)
+        ->toBe(StructuredDisposition::Accepted);
+
     // Неполный объект complexity_signals (отсутствует один из 6 сигналов) отклоняется схемой.
     $incompleteSignals = $vorPayload;
     unset($incompleteSignals['complexity_signals']['requires_raw_pdf_vision']);
     expect($taskValidator->validate($task, json_encode($incompleteSignals, JSON_THROW_ON_ERROR), 'STOP')->disposition)
         ->toBe(StructuredDisposition::InvalidSchema);
+});
+
+test('complexity_tier и complexity_signals обязательны и не-null в JSON-схеме, а estimate_subtype обязателен для сметовых документов', function (): void {
+    $task = (new ScreeningContract)->task(new PromptSnapshot('Classify document.', 1));
+    $schemaValidator = app(CanonicalSchemaValidator::class);
+    $semanticValidator = new ScreeningSemanticValidator;
+    $taskValidator = app(StructuredTaskValidator::class);
+
+    $schemaProps = $task->schema->object()->properties;
+    expect($task->schema->object()->required)->toContain('complexity_tier', 'complexity_signals')
+        ->and($schemaProps->complexity_tier->type)->toBe('string')
+        ->and($schemaProps->complexity_signals->{'$ref'})->toBe('#/$defs/App_Dto_Procurement_Ai_Screening_ScreeningComplexitySignals');
+
+    $base = validScreeningResultPayload();
+
+    foreach (['complexity_tier', 'complexity_signals'] as $requiredField) {
+        // Explicit null fails JSON schema & validateAndCreate.
+        $explicitNull = [...$base, $requiredField => null];
+        $explicitJson = json_encode($explicitNull, JSON_THROW_ON_ERROR);
+        expect($schemaValidator->validate($explicitJson, $task->schema)->valid())->toBeFalse()
+            ->and($taskValidator->validate($task, $explicitJson, 'STOP')->disposition)->toBe(StructuredDisposition::InvalidSchema)
+            ->and(fn () => ScreeningResult::validateAndCreate($explicitNull))->toThrow(ValidationException::class);
+
+        // Omitted fails JSON schema & validateAndCreate.
+        $omitted = $base;
+        unset($omitted[$requiredField]);
+        $omittedJson = json_encode($omitted, JSON_THROW_ON_ERROR);
+        expect($schemaValidator->validate($omittedJson, $task->schema)->valid())->toBeFalse()
+            ->and($taskValidator->validate($task, $omittedJson, 'STOP')->disposition)->toBe(StructuredDisposition::InvalidSchema)
+            ->and(fn () => ScreeningResult::validateAndCreate($omitted))->toThrow(ValidationException::class);
+    }
+
+    // For document_type=estimate, both explicit null and omitted estimate_subtype fail ScreeningSemanticValidator & StructuredTaskValidator.
+    $estimateExplicitNull = [...$base, 'estimate_subtype' => null];
+    $estimateExplicitJson = json_encode($estimateExplicitNull, JSON_THROW_ON_ERROR);
+    expect($schemaValidator->validate($estimateExplicitJson, $task->schema)->valid())->toBeTrue()
+        ->and($semanticValidator->errors(ScreeningResult::from($estimateExplicitNull)))->toBe(['screening_subtype_conflict'])
+        ->and($taskValidator->validate($task, $estimateExplicitJson, 'STOP')->disposition)->toBe(StructuredDisposition::InvalidSemantics)
+        ->and(fn () => ScreeningResult::validateAndCreate($estimateExplicitNull))->toThrow(ValidationException::class);
+
+    $estimateOmitted = $base;
+    unset($estimateOmitted['estimate_subtype']);
+    $estimateOmittedJson = json_encode($estimateOmitted, JSON_THROW_ON_ERROR);
+    expect($schemaValidator->validate($estimateOmittedJson, $task->schema)->valid())->toBeTrue()
+        ->and($semanticValidator->errors(ScreeningResult::from($estimateOmitted)))->toBe(['screening_subtype_conflict'])
+        ->and($taskValidator->validate($task, $estimateOmittedJson, 'STOP')->disposition)->toBe(StructuredDisposition::InvalidSemantics)
+        ->and(fn () => ScreeningResult::validateAndCreate($estimateOmitted))->toThrow(ValidationException::class);
+
+    // Non-estimate documents allow both null and omitted estimate_subtype.
+    $nonEstimateNull = [...$base, 'document_type' => 'tech_spec', 'estimate_cardinality' => 'none', 'estimate_subtype' => null];
+    $nonEstimateOmitted = $nonEstimateNull;
+    unset($nonEstimateOmitted['estimate_subtype']);
+    foreach ([$nonEstimateNull, $nonEstimateOmitted] as $payload) {
+        $json = json_encode($payload, JSON_THROW_ON_ERROR);
+        expect($schemaValidator->validate($json, $task->schema)->valid())->toBeTrue()
+            ->and($semanticValidator->errors(ScreeningResult::from($payload)))->toBe([])
+            ->and($taskValidator->validate($task, $json, 'STOP')->disposition)->toBe(StructuredDisposition::Accepted);
+    }
 });

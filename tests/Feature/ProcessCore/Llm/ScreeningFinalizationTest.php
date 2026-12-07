@@ -3,18 +3,30 @@
 declare(strict_types=1);
 
 use App\Actions\Procurement\Process\CancelWork;
+use App\Dto\Llm\Requests\TaskManifest;
+use App\Dto\Llm\Requests\TaskSnapshot;
+use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
+use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Llm\Schema\JsonSchemaGenerator;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
+use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningHandler;
@@ -23,8 +35,11 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\Postgres\ConcurrentTransactions;
+use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
+use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
+use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
@@ -172,3 +187,89 @@ test('screening schema pairs and immutability reject invalid or replaced results
         ->and(fn () => $codec->decodeCheckpoint(new VersionedPayload('{"reask_ordinal":0,"result":{"unexpected":true},"blocked":null}', 1)))
         ->toThrow(InvalidArgumentException::class);
 });
+
+test('pending runs sealed with pre-change legacy screening schema resume and complete cleanly', function (string $legacyClass, array $rawPayload): void {
+    $period = FinancialFixtures::reset();
+    ScreeningRuntimeFixtures::bind();
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
+
+    $base = AiFixtures::recipe();
+    $legacySchema = new CanonicalSchema((new JsonSchemaGenerator)->generate($legacyClass, canonical: true));
+    $tasks = array_map(
+        static fn (TaskSnapshot $snapshot): TaskSnapshot => $snapshot->purpose === TaskPurpose::Screening
+            ? new TaskSnapshot($snapshot->purpose, $snapshot->prompt, $legacySchema)
+            : $snapshot,
+        $base->tasks->tasks,
+    );
+    $legacyRecipe = new AnalysisRecipe(
+        $base->preparationHash,
+        $base->analyzerVersion,
+        new TaskManifest($tasks),
+        $base->llm,
+        $base->coverage,
+        $base->currency,
+        $base->locale,
+        $base->screening,
+        $base->arithmetic,
+    );
+
+    $window = AiFixtures::window(recipe: $legacyRecipe);
+    $work = new WorkId(LedgerFixtures::uuid());
+    $input = new ScreeningInput($window->run->documentVersionId, $window->run->representationHash, $window->run->recipe->hash);
+    app(ProcessTransaction::class)->run(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+        id: $work,
+        input: $input,
+        inputRevision: $window->run->expectedAnalysisGeneration,
+        intentId: null,
+        cohortKey: 'manual',
+        platformId: null,
+        originRunId: null,
+        priority: 100,
+        eventId: LedgerFixtures::uuid(),
+        projectionMessageId: LedgerFixtures::uuid(),
+    )));
+
+    $lease = FinalizeFixtures::running($work);
+    ScreeningRuntimeFixtures::capture($lease, $window, $period, json_encode($rawPayload, JSON_THROW_ON_ERROR));
+
+    $handler = app(ScreeningHandler::class);
+    $finalizer = app(WorkFinalizer::class);
+    $contexts = app(ExecutionContextFactory::class);
+
+    $firstOutcome = $handler->execute($input, $contexts->open($lease));
+    expect($firstOutcome)->toBeInstanceOf(StagePartial::class);
+    $finalizer->finish($lease, $firstOutcome);
+
+    $lease = FinalizeFixtures::running($work);
+    $finalOutcome = $handler->execute($input, $contexts->open($lease));
+    expect($finalizer->finish($lease, $finalOutcome)->state?->value)->toBe('succeeded')
+        ->and(DB::table('prc_analysis_runs')->where('id', $window->run->id->value)->value('screening_disposition'))->toBe('extract')
+        ->and(DB::table('prc_process_work')->where('stage', 'extraction')->count())->toBe(1);
+})->with([
+    'pre-P4.3 6-field schema' => [
+        LegacyScreeningResult::class,
+        [
+            'document_type' => 'estimate',
+            'confidence' => 0.95,
+            'summary' => 'Локальная смета',
+            'estimate_cardinality' => 'single',
+            'tags' => [],
+            'classification_note' => null,
+        ],
+    ],
+    'round-1 nullable schema' => [
+        LegacyOptionalFieldsScreeningResult::class,
+        [
+            'document_type' => 'estimate',
+            'confidence' => 0.95,
+            'summary' => 'Локальная смета',
+            'estimate_cardinality' => 'single',
+            'tags' => [],
+            'classification_note' => null,
+            'estimate_subtype' => null,
+            'complexity_tier' => null,
+            'complexity_signals' => null,
+        ],
+    ],
+]);

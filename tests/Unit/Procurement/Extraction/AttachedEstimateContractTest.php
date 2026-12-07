@@ -21,6 +21,7 @@ use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use Database\Seeders\ParsingDictionarySeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
@@ -437,4 +438,37 @@ test('AttachedEstimateContract::snapshot использует PromptComposer с 
         ['content' => $updated['attached_system'], 'role' => 'system'],
         ['content' => 'Версионированная user-инструкция v2.', 'role' => 'user'],
     ]);
+});
+
+test('AttachedEstimateContract::snapshot извлекает attached_user строго по каноническому ключу extraction:attached_full из одного снимка активных промптов', function (): void {
+    // Дополнительное правило с ключом `alpha` (сортируется раньше `extraction:attached_full`) и тем же priority=0
+    // и собственным заголовком user-инструкции не должно подменять `attached_user`.
+    Prompt::factory()->create([
+        'document_type' => 'estimate',
+        'key' => 'alpha',
+        'step' => EstimatePromptStep::ExtractionAttachedFull->value,
+        'content' => "Дополнительное операторское правило.\n\n## Инструкция для user-сообщения (`attached_user`)\nПодменённая user-инструкция из alpha.",
+        'version' => 1,
+        'priority' => 0,
+        'is_active' => true,
+        'is_protected' => false,
+    ]);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        $snapshot = AttachedEstimateContract::snapshot();
+        $promptQueries = array_values(array_filter(
+            DB::getQueryLog(),
+            static fn (array $entry): bool => str_contains($entry['query'], '"llm_prompts"') || str_contains($entry['query'], 'llm_prompts'),
+        ));
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+
+    expect($promptQueries)->toHaveCount(1)
+        ->and($snapshot['attached_system'])->toContain('Дополнительное операторское правило.')
+        ->and($snapshot['attached_user'])->toContain('/workspace')
+        ->and($snapshot['attached_user'])->not->toContain('Подменённая user-инструкция из alpha.');
 });

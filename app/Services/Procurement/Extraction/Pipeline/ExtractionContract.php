@@ -15,7 +15,9 @@ use App\Services\Llm\PromptComposer;
 /** Staged contract factory; not registered as a live stage handler. */
 final class ExtractionContract
 {
-    public function __construct(private readonly ?PromptComposer $prompts = null) {}
+    public function __construct(
+        private readonly ?PromptComposer $prompts = null,
+    ) {}
 
     /**
      * @param  array<string, int>  $anchors
@@ -24,7 +26,10 @@ final class ExtractionContract
     public function task(RowRange $range, int $estimateOrdinal, array $anchors): StructuredTask
     {
         $prompts = $this->prompts ?? app(PromptComposer::class);
-        $composed = $prompts->compose(EstimatePromptStep::ExtractionRows, [ExtractionOutput::class]);
+        $composed = $prompts->compose(
+            EstimatePromptStep::ExtractionRows,
+            [ExtractionOutput::class],
+        );
         if ($composed->systemPart === '') {
             throw new \LogicException('Missing pinned extraction prompt for step extraction:rows.');
         }

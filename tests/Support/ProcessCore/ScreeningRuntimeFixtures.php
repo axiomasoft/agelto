@@ -88,7 +88,23 @@ final class ScreeningRuntimeFixtures
 
     public static function raw(): string
     {
-        return json_encode(['document_type' => 'estimate', 'confidence' => 0.95, 'summary' => 'Локальная смета',
-            'estimate_cardinality' => 'single', 'tags' => [], 'classification_note' => null], JSON_THROW_ON_ERROR);
+        return json_encode([
+            'document_type' => 'estimate',
+            'confidence' => 0.95,
+            'summary' => 'Локальная смета',
+            'estimate_cardinality' => 'single',
+            'tags' => [],
+            'complexity_tier' => 'medium',
+            'complexity_signals' => [
+                'has_two_level_pricing' => false,
+                'has_multi_row_headers' => false,
+                'has_multiple_estimates' => false,
+                'ocr_degraded' => false,
+                'requires_raw_pdf_vision' => false,
+                'estimated_positions_bucket' => 'medium',
+            ],
+            'estimate_subtype' => 'lsr_bim',
+            'classification_note' => null,
+        ], JSON_THROW_ON_ERROR);
     }
 }
