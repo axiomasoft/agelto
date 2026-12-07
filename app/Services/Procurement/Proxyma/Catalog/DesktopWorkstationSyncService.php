@@ -381,6 +381,55 @@ final readonly class DesktopWorkstationSyncService
     }
 
     /**
+     * Чистая DB-синхронизация привязок рабочей станции при мутациях каталога Proxyma:
+     * не изменяет `last_seen_at` станции и не расшифровывает секреты через `SecretResolver`.
+     */
+    public function reconcileBindingsForWorkstation(string $workstationId): void
+    {
+        $workstation = DB::table('prc_desktop_workstations')
+            ->where('id', $workstationId)
+            ->first(['id', 'route_profile_key']);
+        if ($workstation === null) {
+            throw new \DomainException("Workstation not found: {$workstationId}");
+        }
+
+        $routeProfileKey = self::nullableStr($workstation->route_profile_key);
+        $profileMemberIds = null;
+        if ($routeProfileKey !== null && $routeProfileKey !== '') {
+            $profileMemberIds = $this->reconcileRouteProfileBindings($workstationId, $routeProfileKey);
+        }
+
+        $bindings = DB::table('prc_desktop_profile_bindings')
+            ->where('workstation_id', $workstationId)
+            ->orderBy('profile_name')
+            ->get(['id', 'route_id', 'auto_managed', 'binding_revision', 'desired_generation']);
+
+        foreach ($bindings as $binding) {
+            $bindingRouteId = self::nullableStr($binding->route_id);
+            $bindingRevision = self::intVal($binding->binding_revision);
+            $removedFromProfile = (bool) $binding->auto_managed
+                && $profileMemberIds !== null
+                && $bindingRouteId !== null
+                && ! in_array($bindingRouteId, $profileMemberIds, true);
+
+            $descriptor = $this->computeDesiredDescriptor(
+                $bindingRevision,
+                $bindingRouteId,
+                $removedFromProfile,
+            );
+
+            if ($binding->desired_generation !== $descriptor['generation']) {
+                DB::table('prc_desktop_profile_bindings')
+                    ->where('id', $binding->id)
+                    ->update([
+                        'desired_generation' => $descriptor['generation'],
+                        'updated_at' => DB::raw('clock_timestamp()'),
+                    ]);
+            }
+        }
+    }
+
+    /**
      * Динамически синхронизирует привязки рабочей станции с составом профиля маршрутов Proxyma:
      * новые прокси-маршруты автоматически получают стабильное имя браузерного профиля,
      * а удалённые из профиля переводятся в fail-closed (`removed_from_profile`) без поломки остальных.
@@ -439,7 +488,7 @@ final readonly class DesktopWorkstationSyncService
                 if (in_array($routeId, $existingRouteIds, true)) {
                     continue;
                 }
-                $profileName = 'pxm-'.strtolower(substr(str_replace('-', '', $routeId), 0, 12));
+                $profileName = 'pxm-'.substr(hash('sha256', $routeId), 0, 12);
                 $desired = $this->computeDesiredGeneration(1, $routeId);
                 DB::table('prc_desktop_profile_bindings')->insertOrIgnore([
                     'id' => (string) Str::uuid(),

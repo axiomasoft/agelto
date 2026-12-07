@@ -681,7 +681,10 @@ fn proxy_ack_отзыва_сходится_при_совпадении_с_desire
         &json!({"revoke_all": true, "block_reason": "workstation_unauthorized"}).to_string(),
     ));
     let first_status = ok(run(&db, &["proxy-status"], ""));
-    let gen_after_first = first_status[0]["desired_generation"].as_str().unwrap().to_string();
+    let gen_after_first = first_status[0]["desired_generation"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(gen_after_first.ends_with(":workstation_unauthorized"));
 
     ok(run(
@@ -691,4 +694,187 @@ fn proxy_ack_отзыва_сходится_при_совпадении_с_desire
     ));
     let second_status = ok(run(&db, &["proxy-status"], ""));
     assert_eq!(second_status[0]["desired_generation"], gen_after_first);
+}
+
+#[test]
+fn dw1_транзиентный_sync_agent_unavailable_не_создаёт_вечный_deadlock_и_ставит_force_reapply() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("jobs.sqlite");
+    let sock = db.with_extension("sync.sock");
+    ok(run(&db, &["profile-create", "alpha"], ""));
+    ok(run(
+        &db,
+        &["proxy-desired"],
+        &json!({
+            "profile": "alpha",
+            "route_id": "11111111-2222-3333-4444-555555555555",
+            "generation": "b1:r1:e1:c1",
+            "mode": "proxy",
+            "scheme": "http",
+            "host": "10.0.0.1",
+            "port": 3128
+        })
+        .to_string(),
+    ));
+
+    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let mut host = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
+        .arg("--db")
+        .arg(&db)
+        .args(["native-host", "alpha", origin])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    // 1. Apply b1:r1:e1:c1 initially
+    send_native(
+        host.stdin.as_mut().unwrap(),
+        &json!({"id":"a1","method":"proxy_ack","generation":"b1:r1:e1:c1","status":"applied","error":null}),
+    );
+    assert_eq!(
+        read_native(host.stdout.as_mut().unwrap())["data"]["stale"],
+        false
+    );
+
+    // 2. Daemon is down (no sync.sock) and extension restarts -> MUST return synthetic transient generation!
+    send_native(
+        host.stdin.as_mut().unwrap(),
+        &json!({"id":"s1","method":"status","hasActiveProxy":false,"appliedGeneration":null}),
+    );
+    let st_down = read_native(host.stdout.as_mut().unwrap());
+    assert_eq!(st_down["data"]["desiredProxy"]["mode"], "blocked");
+    assert_eq!(
+        st_down["data"]["desiredProxy"]["generation"],
+        "transient:sync_agent_unavailable"
+    );
+    assert_eq!(
+        st_down["data"]["desiredProxy"]["block_reason"],
+        "sync_agent_unavailable"
+    );
+
+    // 3. Extension ACKs transient blocked -> applied_generation MUST NOT be overwritten with transient string
+    send_native(
+        host.stdin.as_mut().unwrap(),
+        &json!({
+            "id":"a2",
+            "method":"proxy_ack",
+            "generation":"transient:sync_agent_unavailable",
+            "status":"blocked",
+            "error":"sync_agent_unavailable"
+        }),
+    );
+    let ack_transient = read_native(host.stdout.as_mut().unwrap());
+    assert_eq!(ack_transient["data"]["transient"], true);
+    assert_eq!(ack_transient["data"]["applied_generation"], "b1:r1:e1:c1");
+    assert_eq!(ack_transient["data"]["status"], "blocked");
+
+    // 4. Bring mock sync.sock online serving live proxy for b1:r1:e1:c1
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let sock_thread = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut line = String::new();
+            let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut line);
+            let live = json!({
+                "profile": "alpha",
+                "route_id": "11111111-2222-3333-4444-555555555555",
+                "generation": "b1:r1:e1:c1",
+                "mode": "proxy",
+                "force_revoke": false,
+                "bypassList": [],
+                "local_proxy_port": 44444,
+                "proxy": {"scheme": "http", "host": "127.0.0.1", "port": 44444}
+            });
+            let _ = stream.write_all(format!("{live}\n").as_bytes());
+        }
+    });
+
+    // 5. Next status poll MUST leave blocked and set force_reapply: true (NO deadlock!)
+    send_native(
+        host.stdin.as_mut().unwrap(),
+        &json!({"id":"s2","method":"status","hasActiveProxy":false,"appliedGeneration":null}),
+    );
+    let st_recovered = read_native(host.stdout.as_mut().unwrap());
+    sock_thread.join().unwrap();
+    assert_eq!(st_recovered["data"]["desiredProxy"]["mode"], "proxy");
+    assert_eq!(
+        st_recovered["data"]["desiredProxy"]["generation"],
+        "b1:r1:e1:c1"
+    );
+    assert_eq!(st_recovered["data"]["desiredProxy"]["force_reapply"], true);
+
+    drop(host.stdin.take());
+    host.wait().unwrap();
+}
+
+#[test]
+fn dw3_managed_profile_open_fails_closed_without_daemon_and_dw5_prune_missing_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("jobs.sqlite");
+    ok(run(&db, &["profile-create", "managed-1"], ""));
+    // Verify Tier-2 profile downloads dir (0700) and Preferences were initialized
+    let dl_dir = dir.path().join("jobs.profiles/managed-1/downloads");
+    assert!(dl_dir.is_dir());
+    let prefs_file = dir
+        .path()
+        .join("jobs.profiles/managed-1/data/Default/Preferences");
+    assert!(prefs_file.is_file());
+    let prefs: Value = serde_json::from_slice(&std::fs::read(&prefs_file).unwrap()).unwrap();
+    assert_eq!(prefs["download"]["prompt_for_download"], false);
+
+    ok(run(
+        &db,
+        &["proxy-desired"],
+        &json!({
+            "profile": "managed-1",
+            "route_id": "11111111-2222-3333-4444-555555555555",
+            "generation": "b1:r1:e1:c1",
+            "mode": "proxy",
+            "scheme": "http",
+            "host": "10.0.0.1",
+            "port": 3128
+        })
+        .to_string(),
+    ));
+
+    // DW-3: Without daemon sync.sock, profile-open MUST refuse launch (fail-closed)!
+    let open_out = run(
+        &db,
+        &["profile-open", "managed-1", "--browser", "/bin/true"],
+        "",
+    );
+    assert!(
+        !open_out.status.success(),
+        "managed profile-open must fail closed when daemon is unavailable"
+    );
+    assert!(
+        String::from_utf8_lossy(&open_out.stderr).contains("fail-closed"),
+        "expected fail-closed error, got: {}",
+        String::from_utf8_lossy(&open_out.stderr)
+    );
+
+    // DW-5: prune_missing called repeatedly MUST NOT bump b{rev}:binding_deleted!
+    let empty_sync = json!({
+        "workstation_id": WORK,
+        "profiles": [],
+        "prune_missing": true,
+        "block_reason": "binding_deleted"
+    })
+    .to_string();
+    ok(run(&db, &["proxy-desired-sync"], &empty_sync));
+    let first = ok(run(&db, &["proxy-status"], ""));
+    let gen1 = first[0]["desired_generation"].as_str().unwrap().to_string();
+    assert!(gen1.ends_with(":binding_deleted"), "got {gen1}");
+
+    ok(run(&db, &["proxy-desired-sync"], &empty_sync));
+    let second = ok(run(&db, &["proxy-status"], ""));
+    assert_eq!(
+        second[0]["desired_generation"], gen1,
+        "prune_missing must be idempotent without incrementing b{{rev}} every tick"
+    );
+
+    // Legacy Command::RunBrowser must be completely removed from CLI
+    let run_browser = run(&db, &["run-browser"], "");
+    assert!(!run_browser.status.success());
 }

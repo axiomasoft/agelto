@@ -20,7 +20,8 @@ pub fn parse_card_file(path: &Path) -> Result<Value> {
     if !path.is_file() {
         bail!("Укажите локальный HTML-файл карточки.");
     }
-    let file = File::open(path).with_context(|| format!("Не удалось открыть {}", path.display()))?;
+    let file =
+        File::open(path).with_context(|| format!("Не удалось открыть {}", path.display()))?;
     let mut raw = Vec::new();
     file.take(MAX_HTML_BYTES + 1).read_to_end(&mut raw)?;
     parse_card_bytes(&raw)
@@ -62,12 +63,18 @@ pub fn parse_card_bytes(raw: &[u8]) -> Result<Value> {
     }
 
     let raw_number = extract_visible_text(&nodes, purchase_links[0]);
-    let reg_number = extract_reg_number(&raw_number)
-        .ok_or_else(|| anyhow::anyhow!("В сохранённой странице отсутствует однозначный номер закупки."))?;
+    let reg_number = extract_reg_number(&raw_number).ok_or_else(|| {
+        anyhow::anyhow!("В сохранённой странице отсутствует однозначный номер закупки.")
+    })?;
 
     let mut fields = Vec::new();
     for node in &nodes {
-        let DomNode::Element { tag, classes, children } = node else {
+        let DomNode::Element {
+            tag,
+            classes,
+            children,
+        } = node
+        else {
             continue;
         };
         if tag != "section" || !classes.iter().any(|c| c == "blockInfo__section") {

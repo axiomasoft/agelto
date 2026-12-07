@@ -1,16 +1,21 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use rustls::RootCertStore;
+use rustls_pki_types::pem::PemObject;
+use rustls_pki_types::{CertificateDer, ServerName};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{RwLock, Semaphore, mpsc};
+use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+pub const MAX_PROXY_CONNS: usize = 128;
 const MAX_HTTP_HEAD_BYTES: usize = 65_536;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -76,14 +81,65 @@ struct ProfileProxyHandle {
 pub struct ProxyManager {
     profiles: HashMap<String, ProfileProxyHandle>,
     auth_tx: mpsc::UnboundedSender<AuthFailureEvent>,
+    tls_connector: TlsConnector,
+}
+
+fn build_tls_connector(custom_ca_pem: Option<&[u8]>) -> Result<TlsConnector> {
+    let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    let env_pem = if custom_ca_pem.is_none() {
+        std::env::var_os("AGELTO_UPSTREAM_PROXY_CA_PEM").and_then(|p| std::fs::read(p).ok())
+    } else {
+        None
+    };
+
+    if let Some(pem_bytes) = custom_ca_pem.or(env_pem.as_deref()) {
+        let mut added = 0usize;
+        for cert in CertificateDer::pem_slice_iter(pem_bytes) {
+            let der = cert.context("invalid PEM certificate in upstream proxy CA bundle")?;
+            roots
+                .add(der)
+                .context("failed to add custom CA certificate to RootCertStore")?;
+            added += 1;
+        }
+        ensure!(
+            added > 0,
+            "custom upstream proxy CA PEM contained no certificates"
+        );
+    }
+
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls_cfg = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .context("configure rustls protocol versions")?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+
+    Ok(TlsConnector::from(Arc::new(tls_cfg)))
 }
 
 impl ProxyManager {
     pub fn new(auth_tx: mpsc::UnboundedSender<AuthFailureEvent>) -> Self {
+        let tls_connector = build_tls_connector(None)
+            .expect("ring TLS connector with webpki-roots must initialize");
         Self {
             profiles: HashMap::new(),
             auth_tx,
+            tls_connector,
         }
+    }
+
+    #[cfg(test)]
+    pub fn new_with_custom_ca(
+        auth_tx: mpsc::UnboundedSender<AuthFailureEvent>,
+        custom_ca_pem: &[u8],
+    ) -> Result<Self> {
+        let tls_connector = build_tls_connector(Some(custom_ca_pem))?;
+        Ok(Self {
+            profiles: HashMap::new(),
+            auth_tx,
+            tls_connector,
+        })
     }
 
     pub async fn ensure_profile(&mut self, profile: &str) -> Result<u16> {
@@ -97,11 +153,13 @@ impl ProxyManager {
         let port = addr.port();
         let slot = Arc::new(RwLock::new(None));
         let listener_cancel = CancellationToken::new();
+        let conn_sem = Arc::new(Semaphore::new(MAX_PROXY_CONNS));
 
         let task_slot = Arc::clone(&slot);
         let task_cancel = listener_cancel.clone();
         let profile_name = profile.to_string();
         let auth_tx = self.auth_tx.clone();
+        let tls_connector = self.tls_connector.clone();
 
         tokio::spawn(async move {
             loop {
@@ -109,19 +167,34 @@ impl ProxyManager {
                     _ = task_cancel.cancelled() => break,
                     accepted = listener.accept() => {
                         match accepted {
-                            Ok((stream, _peer)) => {
+                            Ok((mut stream, _peer)) => {
+                                let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned() else {
+                                    tokio::spawn(async move {
+                                        write_simple_response(
+                                            &mut stream,
+                                            "HTTP/1.1 503 Service Unavailable",
+                                            "X-Agelto-Proxy-Error: max_connections_exceeded\r\n",
+                                        )
+                                        .await;
+                                    });
+                                    continue;
+                                };
                                 let conn_slot = Arc::clone(&task_slot);
                                 let conn_profile = profile_name.clone();
                                 let conn_auth_tx = auth_tx.clone();
                                 let conn_listener_cancel = task_cancel.clone();
+                                let conn_tls = tls_connector.clone();
                                 tokio::spawn(async move {
+                                    let _permit = permit;
                                     handle_client(
                                         stream,
                                         conn_slot,
                                         conn_profile,
                                         conn_auth_tx,
                                         conn_listener_cancel,
-                                    ).await;
+                                        conn_tls,
+                                    )
+                                    .await;
                                 });
                             }
                             Err(_) => {
@@ -205,6 +278,67 @@ impl ProxyManager {
     }
 }
 
+/// Strictly validates HTTP `CONNECT` authority targets (`host:port` or `[ipv6]:port`).
+/// Rejects empty hosts, port 0, control chars / CRLF, spaces, and URL path/userinfo characters.
+pub fn validate_connect_target(target: &str) -> Result<(&str, u16)> {
+    ensure!(!target.is_empty(), "empty CONNECT target");
+    ensure!(
+        !target
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7F || matches!(b, b'/' | b'?' | b'#' | b'@' | b'\\')),
+        "CONNECT target contains forbidden characters"
+    );
+
+    let (host, port_str) = if let Some(rest) = target.strip_prefix('[') {
+        let (ipv6, port_part) = rest
+            .split_once("]:")
+            .context("invalid bracketed IPv6 CONNECT target")?;
+        ensure!(
+            ipv6.parse::<Ipv6Addr>().is_ok(),
+            "invalid IPv6 address in CONNECT target"
+        );
+        (ipv6, port_part)
+    } else {
+        let (h, p) = target
+            .rsplit_once(':')
+            .context("CONNECT target must be host:port")?;
+        ensure!(
+            !h.contains(':'),
+            "unbracketed colons not allowed in CONNECT host"
+        );
+        ensure!(
+            !h.is_empty() && h.len() <= 253 && !h.starts_with('.') && !h.ends_with('.'),
+            "invalid hostname length or dot placement"
+        );
+        for label in h.split('.') {
+            ensure!(
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+                "invalid hostname label in CONNECT target"
+            );
+        }
+        (h, p)
+    };
+
+    ensure!(
+        !port_str.is_empty() && port_str.bytes().all(|b| b.is_ascii_digit()),
+        "CONNECT port must be numeric"
+    );
+    let port: u16 = port_str.parse().context("CONNECT port out of range")?;
+    ensure!(port > 0, "CONNECT port must not be 0");
+
+    if host.is_empty() {
+        bail!("CONNECT host must not be empty");
+    }
+
+    Ok((host, port))
+}
+
 async fn write_simple_response(stream: &mut TcpStream, status_line: &str, extra_headers: &str) {
     let msg = format!(
         "{status_line}\r\n{extra_headers}Proxy-Connection: close\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
@@ -219,6 +353,7 @@ async fn handle_client(
     profile: String,
     auth_tx: mpsc::UnboundedSender<AuthFailureEvent>,
     listener_cancel: CancellationToken,
+    tls_connector: TlsConnector,
 ) {
     let _ = client.set_nodelay(true);
     let active = {
@@ -248,8 +383,14 @@ async fn handle_client(
         write_simple_response(&mut client, "HTTP/1.1 400 Bad Request", "").await;
         return;
     };
+    let is_connect = method.eq_ignore_ascii_case("CONNECT");
+    if is_connect && validate_connect_target(target).is_err() {
+        write_simple_response(&mut client, "HTTP/1.1 400 Bad Request", "").await;
+        return;
+    }
 
-    if config.scheme != "http" {
+    let scheme_lower = config.scheme.to_ascii_lowercase();
+    if scheme_lower != "http" && scheme_lower != "https" {
         write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
         return;
     }
@@ -261,13 +402,75 @@ async fn handle_client(
         res = tokio::time::timeout(HANDSHAKE_TIMEOUT, TcpStream::connect(upstream_addr)) => res,
     };
 
-    let Ok(Ok(mut upstream)) = connect_res else {
+    let Ok(Ok(mut tcp_upstream)) = connect_res else {
         write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
         return;
     };
-    let _ = upstream.set_nodelay(true);
+    let _ = tcp_upstream.set_nodelay(true);
 
-    if method.eq_ignore_ascii_case("CONNECT") {
+    if scheme_lower == "https" {
+        let Ok(server_name) = ServerName::try_from(config.host.clone()) else {
+            write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
+            return;
+        };
+        let tls_res = tokio::select! {
+            _ = listener_cancel.cancelled() => return,
+            _ = cancel.cancelled() => return,
+            res = tokio::time::timeout(HANDSHAKE_TIMEOUT, tls_connector.connect(server_name, tcp_upstream)) => res,
+        };
+        let Ok(Ok(mut tls_upstream)) = tls_res else {
+            write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
+            return;
+        };
+        forward_via_upstream(
+            &mut client,
+            &mut tls_upstream,
+            is_connect,
+            target,
+            &req_head,
+            &req_trailing,
+            &config,
+            &profile,
+            &auth_tx,
+            &listener_cancel,
+            &cancel,
+        )
+        .await;
+    } else {
+        forward_via_upstream(
+            &mut client,
+            &mut tcp_upstream,
+            is_connect,
+            target,
+            &req_head,
+            &req_trailing,
+            &config,
+            &profile,
+            &auth_tx,
+            &listener_cancel,
+            &cancel,
+        )
+        .await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn forward_via_upstream<S>(
+    client: &mut TcpStream,
+    upstream: &mut S,
+    is_connect: bool,
+    target: &str,
+    req_head: &[u8],
+    req_trailing: &[u8],
+    config: &UpstreamProxyConfig,
+    profile: &str,
+    auth_tx: &mpsc::UnboundedSender<AuthFailureEvent>,
+    listener_cancel: &CancellationToken,
+    cancel: &CancellationToken,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if is_connect {
         let mut connect_req = format!(
             "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Connection: Keep-Alive\r\n"
         );
@@ -281,36 +484,39 @@ async fn handle_client(
         let send_res = tokio::select! {
             _ = listener_cancel.cancelled() => return,
             _ = cancel.cancelled() => return,
-            res = tokio::time::timeout(HANDSHAKE_TIMEOUT, upstream.write_all(connect_req.as_bytes())) => res,
+            res = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+                upstream.write_all(connect_req.as_bytes()).await?;
+                upstream.flush().await
+            }) => res,
         };
         if !matches!(send_res, Ok(Ok(()))) {
-            write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
+            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
             return;
         }
 
         let resp_res = tokio::select! {
             _ = listener_cancel.cancelled() => return,
             _ = cancel.cancelled() => return,
-            res = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_http_head(&mut upstream)) => res,
+            res = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_http_head(upstream)) => res,
         };
         let Ok(Ok(Some((up_head, up_trailing)))) = resp_res else {
-            write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
+            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
             return;
         };
 
         let Some(status) = parse_response_status(&up_head) else {
-            write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
+            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
             return;
         };
 
         if status == 407 {
             let _ = auth_tx.send(AuthFailureEvent {
-                profile,
-                generation: config.generation,
+                profile: profile.to_string(),
+                generation: config.generation.clone(),
                 detail: "HTTP 407 upstream proxy authentication rejected".to_string(),
             });
             write_simple_response(
-                &mut client,
+                client,
                 "HTTP/1.1 502 Bad Gateway",
                 "X-Agelto-Proxy-Error: proxy_auth_failed\r\n",
             )
@@ -319,7 +525,7 @@ async fn handle_client(
         }
 
         if !(200..300).contains(&status) {
-            write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
+            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
             return;
         }
 
@@ -330,7 +536,9 @@ async fn handle_client(
         {
             return;
         }
-        if !req_trailing.is_empty() && upstream.write_all(&req_trailing).await.is_err() {
+        if !req_trailing.is_empty()
+            && (upstream.write_all(req_trailing).await.is_err() || upstream.flush().await.is_err())
+        {
             return;
         }
         if !up_trailing.is_empty() && client.write_all(&up_trailing).await.is_err() {
@@ -340,47 +548,47 @@ async fn handle_client(
         tokio::select! {
             _ = listener_cancel.cancelled() => {}
             _ = cancel.cancelled() => {}
-            _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {}
+            _ = tokio::io::copy_bidirectional(client, upstream) => {}
         }
         return;
     }
 
     // Plain HTTP request forwarding
-    let rebuilt = rebuild_plain_http_request(&req_head, config.proxy_auth_header.as_ref());
+    let rebuilt = rebuild_plain_http_request(req_head, config.proxy_auth_header.as_ref());
     let send_res = tokio::select! {
         _ = listener_cancel.cancelled() => return,
         _ = cancel.cancelled() => return,
         res = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
             upstream.write_all(&rebuilt).await?;
             if !req_trailing.is_empty() {
-                upstream.write_all(&req_trailing).await?;
+                upstream.write_all(req_trailing).await?;
             }
             upstream.flush().await
         }) => res,
     };
     if !matches!(send_res, Ok(Ok(()))) {
-        write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
+        write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
         return;
     }
 
     let resp_res = tokio::select! {
         _ = listener_cancel.cancelled() => return,
         _ = cancel.cancelled() => return,
-        res = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_http_head(&mut upstream)) => res,
+        res = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_http_head(upstream)) => res,
     };
     let Ok(Ok(Some((up_head, up_trailing)))) = resp_res else {
-        write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
+        write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
         return;
     };
 
     if parse_response_status(&up_head) == Some(407) {
         let _ = auth_tx.send(AuthFailureEvent {
-            profile,
-            generation: config.generation,
+            profile: profile.to_string(),
+            generation: config.generation.clone(),
             detail: "HTTP 407 upstream proxy authentication rejected".to_string(),
         });
         write_simple_response(
-            &mut client,
+            client,
             "HTTP/1.1 502 Bad Gateway",
             "X-Agelto-Proxy-Error: proxy_auth_failed\r\n",
         )
@@ -398,11 +606,13 @@ async fn handle_client(
     tokio::select! {
         _ = listener_cancel.cancelled() => {}
         _ = cancel.cancelled() => {}
-        _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {}
+        _ = tokio::io::copy_bidirectional(client, upstream) => {}
     }
 }
 
-async fn read_http_head(stream: &mut TcpStream) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
+async fn read_http_head<S: AsyncRead + Unpin>(
+    stream: &mut S,
+) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
     let mut buf = Vec::with_capacity(1024);
     let mut tmp = [0u8; 4096];
     loop {
@@ -489,7 +699,9 @@ fn rebuild_plain_http_request(head: &[u8], auth: Option<&Zeroizing<String>>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustls_pki_types::PrivateKeyDer;
     use std::time::Instant;
+    use tokio_rustls::TlsAcceptor;
 
     async fn spawn_mock_upstream(
         expected_auth: &'static str,
@@ -501,48 +713,67 @@ mod tests {
         tokio::spawn(async move {
             while let Ok((mut conn, _)) = listener.accept().await {
                 tokio::spawn(async move {
-                    let Ok(Ok(Some((head, trailing)))) =
-                        tokio::time::timeout(Duration::from_secs(5), read_http_head(&mut conn)).await
-                    else {
-                        return;
-                    };
-                    let head_str = String::from_utf8_lossy(&head);
-                    let has_valid_auth = head_str.lines().any(|line| {
-                        line.to_ascii_lowercase().starts_with("proxy-authorization:")
-                            && line.contains(expected_auth)
-                    });
-                    if reject_with_407 || !has_valid_auth {
-                        let _ = conn
-                            .write_all(
-                                b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\n\r\n",
-                            )
-                            .await;
-                        return;
-                    }
-                    if head_str.starts_with("CONNECT ") {
-                        let Ok(mut target) = TcpStream::connect(echo_addr).await else {
-                            return;
-                        };
-                        let _ = conn
-                            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                            .await;
-                        if !trailing.is_empty() {
-                            let _ = target.write_all(&trailing).await;
-                        }
-                        let _ = tokio::io::copy_bidirectional(&mut conn, &mut target).await;
-                    } else {
-                        let body = b"plain-http-ok";
-                        let resp = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = conn.write_all(resp.as_bytes()).await;
-                        let _ = conn.write_all(body).await;
-                    }
+                    serve_mock_upstream_stream(
+                        &mut conn,
+                        expected_auth,
+                        reject_with_407,
+                        echo_addr,
+                    )
+                    .await;
                 });
             }
         });
         addr
+    }
+
+    async fn serve_mock_upstream_stream<S: AsyncRead + AsyncWrite + Unpin>(
+        conn: &mut S,
+        expected_auth: &str,
+        reject_with_407: bool,
+        echo_addr: SocketAddr,
+    ) {
+        let Ok(Ok(Some((head, trailing)))) =
+            tokio::time::timeout(Duration::from_secs(5), read_http_head(conn)).await
+        else {
+            return;
+        };
+        let head_str = String::from_utf8_lossy(&head);
+        let has_valid_auth = head_str.lines().any(|line| {
+            line.to_ascii_lowercase()
+                .starts_with("proxy-authorization:")
+                && line.contains(expected_auth)
+        });
+        if reject_with_407 || !has_valid_auth {
+            let _ = conn
+                .write_all(
+                    b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\n\r\n",
+                )
+                .await;
+            let _ = conn.flush().await;
+            return;
+        }
+        if head_str.starts_with("CONNECT ") {
+            let Ok(mut target) = TcpStream::connect(echo_addr).await else {
+                return;
+            };
+            let _ = conn
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await;
+            let _ = conn.flush().await;
+            if !trailing.is_empty() {
+                let _ = target.write_all(&trailing).await;
+            }
+            let _ = tokio::io::copy_bidirectional(conn, &mut target).await;
+        } else {
+            let body = b"plain-http-ok";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = conn.write_all(resp.as_bytes()).await;
+            let _ = conn.write_all(body).await;
+            let _ = conn.flush().await;
+        }
     }
 
     async fn spawn_echo_server() -> SocketAddr {
@@ -564,6 +795,43 @@ mod tests {
             }
         });
         addr
+    }
+
+    #[test]
+    fn validates_connect_host_port_strictly() {
+        assert_eq!(
+            validate_connect_target("zakupki.gov.ru:443").unwrap(),
+            ("zakupki.gov.ru", 443)
+        );
+        assert_eq!(
+            validate_connect_target("127.0.0.1:8443").unwrap(),
+            ("127.0.0.1", 8443)
+        );
+        assert_eq!(validate_connect_target("[::1]:443").unwrap(), ("::1", 443));
+
+        for bad in [
+            "",
+            ":443",
+            "zakupki.gov.ru",
+            "zakupki.gov.ru:0",
+            "zakupki.gov.ru:70000",
+            "zakupki.gov.ru:-1",
+            "zakupki.gov.ru:443/path",
+            "user@zakupki.gov.ru:443",
+            "zakupki.gov.ru:443\r\nEvil: 1",
+            "bad host:443",
+            ".leading.dot:443",
+            "trailing.dot.:443",
+            "double..dot:443",
+            "-bad.label:443",
+            "[not-ipv6]:443",
+            "::1:443",
+        ] {
+            assert!(
+                validate_connect_target(bad).is_err(),
+                "expected invalid CONNECT target to fail: {bad:?}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -591,6 +859,15 @@ mod tests {
             )
             .await
             .unwrap();
+
+        // Invalid CONNECT target must be rejected with 400 before touching upstream
+        let mut bad_client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        bad_client
+            .write_all(b"CONNECT evil.host:0 HTTP/1.1\r\nHost: evil.host:0\r\n\r\n")
+            .await
+            .unwrap();
+        let (bad_head, _) = read_http_head(&mut bad_client).await.unwrap().unwrap();
+        assert_eq!(parse_response_status(&bad_head), Some(400));
 
         let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let req = format!(
@@ -688,12 +965,236 @@ mod tests {
             .unwrap();
         let (head407, _) = read_http_head(&mut c407).await.unwrap().unwrap();
         assert_eq!(parse_response_status(&head407), Some(502));
-        assert!(String::from_utf8_lossy(&head407).contains("X-Agelto-Proxy-Error: proxy_auth_failed"));
+        assert!(
+            String::from_utf8_lossy(&head407).contains("X-Agelto-Proxy-Error: proxy_auth_failed")
+        );
 
         let evt = auth_rx.try_recv().unwrap();
         assert_eq!(evt.profile, "beta");
         assert_eq!(evt.generation, "b2:r1:e1:c1");
 
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn tunnels_through_https_upstream_proxy_over_tokio_rustls() {
+        let dir = tempfile::tempdir().unwrap();
+        let ca_key = dir.path().join("ca.key");
+        let ca_crt = dir.path().join("ca.crt");
+        let leaf_key = dir.path().join("leaf.key");
+        let leaf_csr = dir.path().join("leaf.csr");
+        let leaf_crt = dir.path().join("leaf.crt");
+        let ext_file = dir.path().join("leaf.ext");
+        std::fs::write(
+            &ext_file,
+            "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n",
+        )
+        .unwrap();
+
+        let ca_out = std::process::Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=Agelto Test Root CA",
+                "-addext",
+                "basicConstraints=critical,CA:TRUE",
+                "-addext",
+                "keyUsage=critical,keyCertSign,cRLSign",
+                "-keyout",
+            ])
+            .arg(&ca_key)
+            .arg("-out")
+            .arg(&ca_crt)
+            .output()
+            .expect("openssl required for https upstream proxy test");
+        assert!(
+            ca_out.status.success(),
+            "openssl ca failed: {}",
+            String::from_utf8_lossy(&ca_out.stderr)
+        );
+
+        let csr_out = std::process::Command::new("openssl")
+            .args([
+                "req",
+                "-new",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-subj",
+                "/CN=127.0.0.1",
+                "-keyout",
+            ])
+            .arg(&leaf_key)
+            .arg("-out")
+            .arg(&leaf_csr)
+            .output()
+            .unwrap();
+        assert!(
+            csr_out.status.success(),
+            "openssl csr failed: {}",
+            String::from_utf8_lossy(&csr_out.stderr)
+        );
+
+        let sign_out = std::process::Command::new("openssl")
+            .args(["x509", "-req", "-days", "1", "-CAcreateserial", "-in"])
+            .arg(&leaf_csr)
+            .arg("-CA")
+            .arg(&ca_crt)
+            .arg("-CAkey")
+            .arg(&ca_key)
+            .arg("-extfile")
+            .arg(&ext_file)
+            .arg("-out")
+            .arg(&leaf_crt)
+            .output()
+            .unwrap();
+        assert!(
+            sign_out.status.success(),
+            "openssl sign failed: {}",
+            String::from_utf8_lossy(&sign_out.stderr)
+        );
+
+        let ca_pem = std::fs::read(&ca_crt).unwrap();
+        let cert_pem = std::fs::read(&leaf_crt).unwrap();
+        let key_pem = std::fs::read(&leaf_key).unwrap();
+        let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(&cert_pem)
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let key = PrivateKeyDer::from_pem_slice(&key_pem).unwrap();
+
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let server_cfg = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(server_cfg));
+
+        let echo_addr = spawn_echo_server().await;
+        let tls_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tls_addr = tls_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = tls_listener.accept().await {
+                let acc = acceptor.clone();
+                tokio::spawn(async move {
+                    if let Ok(mut tls_stream) = acc.accept(tcp).await {
+                        serve_mock_upstream_stream(
+                            &mut tls_stream,
+                            "Basic dXNlcjE6c2VjcmV0",
+                            false,
+                            echo_addr,
+                        )
+                        .await;
+                    }
+                });
+            }
+        });
+
+        let (auth_tx, _auth_rx) = mpsc::unbounded_channel();
+        let mut manager = ProxyManager::new_with_custom_ca(auth_tx, &ca_pem).unwrap();
+        let auth_hdr = UpstreamProxyConfig::build_basic_auth("user1", "secret").unwrap();
+        let local_port = manager
+            .set_active(
+                "tls-prof",
+                UpstreamProxyConfig {
+                    generation: "b1:r1:e1:c1".to_string(),
+                    route_id: Some("r-tls".to_string()),
+                    scheme: "https".to_string(),
+                    host: "127.0.0.1".to_string(),
+                    port: tls_addr.port(),
+                    credential_version: Some(1),
+                    proxy_auth_header: Some(auth_hdr),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+
+        // CONNECT over HTTPS upstream proxy
+        let mut client = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        let req = format!(
+            "CONNECT 127.0.0.1:{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+            echo_addr.port(),
+            echo_addr.port()
+        );
+        client.write_all(req.as_bytes()).await.unwrap();
+        let (head, _) = read_http_head(&mut client).await.unwrap().unwrap();
+        assert_eq!(parse_response_status(&head), Some(200));
+        client.write_all(b"HTTPS_PROXY_OK").await.unwrap();
+        let mut reply = [0u8; 14];
+        client.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"HTTPS_PROXY_OK");
+
+        // Plain HTTP forwarded over HTTPS upstream proxy
+        let mut plain = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        plain
+            .write_all(b"GET http://example.test/tls HTTP/1.1\r\nHost: example.test\r\n\r\n")
+            .await
+            .unwrap();
+        let mut resp = Vec::new();
+        plain.read_to_end(&mut resp).await.unwrap();
+        assert!(String::from_utf8_lossy(&resp).ends_with("plain-http-ok"));
+
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn enforces_max_proxy_conns_semaphore_cap() {
+        let echo_addr = spawn_echo_server().await;
+        let auth_hdr = UpstreamProxyConfig::build_basic_auth("user1", "secret").unwrap();
+        let upstream = spawn_mock_upstream("Basic dXNlcjE6c2VjcmV0", false, echo_addr).await;
+
+        let (auth_tx, _auth_rx) = mpsc::unbounded_channel();
+        let mut manager = ProxyManager::new(auth_tx);
+        let local_port = manager
+            .set_active(
+                "cap-prof",
+                UpstreamProxyConfig {
+                    generation: "b1:r1:e1:c1".to_string(),
+                    route_id: None,
+                    scheme: "http".to_string(),
+                    host: "127.0.0.1".to_string(),
+                    port: upstream.port(),
+                    credential_version: Some(1),
+                    proxy_auth_header: Some(auth_hdr),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+
+        // Hold MAX_PROXY_CONNS idle connections open (before sending HTTP head)
+        let mut held = Vec::with_capacity(MAX_PROXY_CONNS);
+        for _ in 0..MAX_PROXY_CONNS {
+            held.push(TcpStream::connect(("127.0.0.1", local_port)).await.unwrap());
+        }
+        // Brief yield so accept loop processes all 128 sockets
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        // 129th connection must receive 503 max_connections_exceeded
+        let mut extra = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        let mut resp = String::new();
+        let _ = tokio::time::timeout(Duration::from_secs(2), extra.read_to_string(&mut resp))
+            .await
+            .unwrap();
+        assert!(
+            resp.starts_with("HTTP/1.1 503"),
+            "expected 503 when semaphore exhausted, got: {resp}"
+        );
+        assert!(resp.contains("max_connections_exceeded"));
+
+        drop(held);
         manager.shutdown().await;
     }
 }

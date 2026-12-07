@@ -563,3 +563,96 @@ test('ack отзыва сходится, >1 MiB и чужой route_id откл�
     $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertUnauthorized();
     $this->withToken($rotated['token'])->getJson('/api/desktop/v1/config')->assertOk();
 });
+
+test('DW-4 и DW-5: имена профилей используют sha256 без коллизии UUIDv7, а reconcileBindingsForWorkstation не трогает last_seen_at и секреты', function (): void {
+    $user = User::factory()->create();
+    $user->assignRole(OperatorRole::class);
+    $this->actingAs($user);
+
+    $commands = app(CatalogCommands::class);
+    $rotate = app(RotateCredentials::class);
+    $sync = app(DesktopWorkstationSyncService::class);
+    $tenant = TenantKey::system();
+
+    // Two distinct UUIDv7 routes sharing the EXACT same 12-hex millisecond timestamp prefix!
+    $route1 = new Uuid('0194b8c0-7f2a-7000-8000-000000000001');
+    $route2 = new Uuid('0194b8c0-7f2a-7000-8000-000000000002');
+    $ep1 = Uuid::random();
+    $ep2 = Uuid::random();
+    $profileId = Uuid::random();
+
+    $createdEp1 = $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $ep1,
+        $tenant,
+        ProxyProtocol::Http,
+        '10.50.0.1',
+        8081,
+        null,
+        desktopMutationActor($user),
+    ));
+    $rotate->handle($ep1, $tenant, 'u1', 'p1', desktopMutationActor($user, $createdEp1->revision));
+
+    $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $ep2,
+        $tenant,
+        ProxyProtocol::Https,
+        '10.50.0.2',
+        8443,
+        null,
+        desktopMutationActor($user),
+    ));
+
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route1,
+        $tenant,
+        'uuidv7-same-ms-1',
+        RouteKind::Proxy,
+        $ep1,
+        true,
+        new EgressIdentity('egress-v7-1'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route2,
+        $tenant,
+        'uuidv7-same-ms-2',
+        RouteKind::Proxy,
+        $ep2,
+        true,
+        new EgressIdentity('egress-v7-2'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+
+    $ws = $sync->registerWorkstation('ws-dw45-offline', 'eis-dw45-profile');
+    expect(DB::table('prc_desktop_workstations')->where('id', $ws['workstation_id'])->value('last_seen_at'))->toBeNull();
+
+    // Upserting the route profile dispatches RouteProfileUpserted -> SyncBrowserProfileOnCatalogMutation::handleRouteProfileUpserted
+    // which must call reconcileBindingsForWorkstation() WITHOUT touching last_seen_at!
+    $commands->upsertProfile(new UpsertRouteProfileCommand(
+        $profileId,
+        $tenant,
+        'eis-dw45-profile',
+        [$route1, $route2],
+        'uniform_random',
+        desktopMutationActor($user),
+    ));
+
+    // DW-5: offline workstation must still have NULL last_seen_at after catalog mutation!
+    expect(DB::table('prc_desktop_workstations')->where('id', $ws['workstation_id'])->value('last_seen_at'))->toBeNull();
+
+    // DW-4: both same-millisecond UUIDv7 routes must get distinct sha256-derived profile names!
+    /** @var array<string, string> $profileByRoute */
+    $profileByRoute = DB::table('prc_desktop_profile_bindings')
+        ->where('workstation_id', $ws['workstation_id'])
+        ->pluck('profile_name', 'route_id')
+        ->all();
+
+    expect($profileByRoute)->toHaveCount(2)
+        ->and($profileByRoute[$route1->value] ?? null)->toBe('pxm-'.substr(hash('sha256', $route1->value), 0, 12))
+        ->and($profileByRoute[$route2->value] ?? null)->toBe('pxm-'.substr(hash('sha256', $route2->value), 0, 12))
+        ->and($profileByRoute[$route1->value] ?? null)->not->toBe($profileByRoute[$route2->value] ?? null);
+});

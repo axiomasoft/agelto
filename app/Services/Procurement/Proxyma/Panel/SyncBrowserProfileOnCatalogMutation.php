@@ -75,7 +75,7 @@ final readonly class SyncBrowserProfileOnCatalogMutation
 
         foreach ($workstationIds as $workstationId) {
             try {
-                $this->workstationSync->desiredConfigForWorkstation($workstationId);
+                $this->workstationSync->reconcileBindingsForWorkstation($workstationId);
             } catch (\Throwable $e) {
                 Log::channel('network')->warning('Failed to reconcile desktop workstation bindings on RouteProfileUpserted', [
                     'workstation_id' => $workstationId,

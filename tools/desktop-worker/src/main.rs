@@ -1,6 +1,7 @@
 mod browser;
 mod daemon;
 mod html_card;
+mod ingest;
 mod profiles;
 mod proxy;
 
@@ -10,12 +11,7 @@ use serde_json::{Value, json};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteRow, SqliteSynchronous};
 use sqlx::{Connection, Row, SqliteConnection};
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::process::CommandExt;
-use std::{
-    io::Read,
-    path::PathBuf,
-    time::Duration,
-};
+use std::{io::Read, path::PathBuf, time::Duration};
 use uuid::Uuid;
 
 #[derive(Parser)]
@@ -88,16 +84,6 @@ enum Command {
     ImportCard {
         work: Uuid,
         file: PathBuf,
-    },
-    /// Run one visible browser for this local journal until stopped.
-    RunBrowser {
-        #[arg(long, default_value = "/usr/bin/yandex-browser")]
-        browser: PathBuf,
-        #[arg(long)]
-        profile: Option<PathBuf>,
-        /// Process this one queued job and close the browser.
-        #[arg(long)]
-        work: Option<Uuid>,
     },
     /// Internal browser adapter protocol. One JSON request on stdin.
     #[command(hide = true)]
@@ -193,6 +179,19 @@ CREATE TABLE IF NOT EXISTS desktop_profile_proxies (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS desktop_profile_proxies_active_route
     ON desktop_profile_proxies(route_id) WHERE mode='proxy' AND route_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS desktop_download_tasks (
+    job_id TEXT PRIMARY KEY,
+    profile TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    status TEXT NOT NULL,
+    staging_path TEXT,
+    sha256 TEXT,
+    size_bytes INTEGER,
+    filename TEXT,
+    content_type TEXT,
+    transport_tier TEXT,
+    updated_at INTEGER
+);
 ";
 
 fn input() -> Result<Value> {
@@ -364,7 +363,6 @@ async fn main() -> Result<()> {
         cli.command,
         Command::Start { .. }
             | Command::QueueCard { .. }
-            | Command::RunBrowser { .. }
             | Command::ProfileCreate { .. }
             | Command::Profiles
             | Command::ProxyDesired
@@ -374,7 +372,7 @@ async fn main() -> Result<()> {
     );
     if matches!(cli.command, Command::ProfileOpen { .. }) && !path.exists() {
         bail!(
-            "Локальная БД не найдена: {}. Сначала создайте профиль командой `profile-create <name>` или запустите sync/agent.mjs.",
+            "Локальная БД не найдена: {}. Сначала создайте профиль командой `profile-create <name>` или запустите `agelto-desktop-worker daemon`.",
             path.display()
         );
     }
@@ -409,8 +407,10 @@ async fn main() -> Result<()> {
                 println!("{}", json!({"profile":name,"connected":true}));
                 return Ok(());
             }
+            let managed = profiles::is_managed_proxy_profile(&mut db, &name).await?;
             db.close().await?;
-            return Err(profiles::launch(&path, &name, &browser)).context("launch Yandex Browser");
+            return profiles::launch(&path, &name, &browser, managed)
+                .context("launch Yandex Browser");
         }
         Command::NativeHost { name, origin } => {
             daemon::harden_process();
@@ -436,31 +436,6 @@ async fn main() -> Result<()> {
                 &path.with_extension("results"),
             )
             .await?
-        }
-        Command::RunBrowser {
-            browser,
-            profile,
-            work,
-        } => {
-            let profile = profile.unwrap_or_else(|| path.with_extension("browser-profile"));
-            let lock = std::fs::File::options()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(path.with_extension("browser.lock"))?;
-            lock.try_lock()
-                .context("browser worker already running for this journal")?;
-            db.close().await?;
-            let error = std::process::Command::new("node")
-                .arg(resolve_asset("browser/run.mjs"))
-                .arg(std::env::current_exe()?)
-                .arg(path)
-                .arg(browser)
-                .arg(profile)
-                .args(work.map(|id| id.to_string()))
-                .stdin(lock)
-                .exec();
-            return Err(error).context("launch Node browser adapter");
         }
         Command::BrowserRequest => {
             browser::request(&mut db, input()?, &path.with_extension("results")).await?
@@ -520,9 +495,10 @@ async fn main() -> Result<()> {
             Value::Array(work)
         }
         Command::Next => {
-            let next_row = sqlx::query("SELECT * FROM desktop_events WHERE delivered=0 ORDER BY seq LIMIT 1")
-                .fetch_optional(&mut db)
-                .await?;
+            let next_row =
+                sqlx::query("SELECT * FROM desktop_events WHERE delivered=0 ORDER BY seq LIMIT 1")
+                    .fetch_optional(&mut db)
+                    .await?;
             match next_row {
                 Some(row) => {
                     let mut val = event(row)?;

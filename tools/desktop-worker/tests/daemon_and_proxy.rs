@@ -1,5 +1,7 @@
 use encoding_rs::WINDOWS_1251;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
@@ -52,9 +54,7 @@ fn unix_rpc(sock: &Path, req: &Value) -> Value {
     stream
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
-    stream
-        .write_all(format!("{req}\n").as_bytes())
-        .unwrap();
+    stream.write_all(format!("{req}\n").as_bytes()).unwrap();
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     serde_json::from_str(line.trim()).unwrap()
@@ -121,12 +121,16 @@ fn spawn_upstream_proxy(
                         }
                         let text = String::from_utf8_lossy(&head).into_owned();
                         for line in text.lines() {
-                            if line.to_ascii_lowercase().starts_with("proxy-authorization:") {
+                            if line
+                                .to_ascii_lowercase()
+                                .starts_with("proxy-authorization:")
+                            {
                                 auth_log.lock().unwrap().push(line.to_string());
                             }
                         }
                         if reject.load(Ordering::Relaxed)
-                            || !text.contains("Proxy-Authorization: Basic dXNlcjE6c2VjcmV0LXBhc3MtMQ==")
+                            || !text
+                                .contains("Proxy-Authorization: Basic dXNlcjE6c2VjcmV0LXBhc3MtMQ==")
                         {
                             let _ = conn.write_all(
                                 b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\n\r\n",
@@ -377,8 +381,11 @@ fn daemon_синхронизирует_прокси_проксирует_connect
         acks: Vec::new(),
         captures: Vec::new(),
     }));
-    let server_addr =
-        spawn_mock_agelto_server(Arc::clone(&stop), Arc::clone(&mock_state), "test-sync-token");
+    let server_addr = spawn_mock_agelto_server(
+        Arc::clone(&stop),
+        Arc::clone(&mock_state),
+        "test-sync-token",
+    );
 
     let _daemon = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
@@ -434,7 +441,14 @@ fn daemon_синхронизирует_прокси_проксирует_connect
     // 3. Queue + complete a capture item so sync loop exercises /api/desktop/v1/captures dead-lettering.
     cli(
         &db,
-        &["queue-card", WORK, "ea20", "0338200009125000001", "--profile", "alpha"],
+        &[
+            "queue-card",
+            WORK,
+            "ea20",
+            "0338200009125000001",
+            "--profile",
+            "alpha",
+        ],
         "",
     );
     let card = json!({
@@ -501,7 +515,10 @@ fn daemon_синхронизирует_прокси_проксирует_connect
         if statuses[0]["apply_status"] == "proxy_auth_failed" {
             break;
         }
-        assert!(Instant::now() < auth_deadline, "expected proxy_auth_failed in SQLite, got {statuses}");
+        assert!(
+            Instant::now() < auth_deadline,
+            "expected proxy_auth_failed in SQLite, got {statuses}"
+        );
         std::thread::sleep(Duration::from_millis(30));
     }
 
@@ -515,7 +532,10 @@ fn daemon_синхронизирует_прокси_проксирует_connect
         {
             break;
         }
-        assert!(Instant::now() < revoke_deadline, "expected blocked after 401");
+        assert!(
+            Instant::now() < revoke_deadline,
+            "expected blocked after 401"
+        );
         std::thread::sleep(Duration::from_millis(30));
     }
     let mut eof_check = [0u8; 8];
@@ -560,11 +580,736 @@ fn install_yandex_policy_устанавливает_жёсткую_полити�
         json!(["decojboedmjojiohafogfjiginklijdh;https://internal.example/agelto/updates.xml"])
     );
     assert_eq!(policy["NativeMessagingBlocklist"], json!(["*"]));
-    assert_eq!(policy["NativeMessagingAllowlist"], json!(["ru.agelto.desktop"]));
+    assert_eq!(
+        policy["NativeMessagingAllowlist"],
+        json!(["ru.agelto.desktop"])
+    );
     assert_eq!(policy["WebRtcIPHandling"], "disable_non_proxied_udp");
     assert_eq!(policy["QuicAllowed"], false);
     assert_eq!(policy["DnsOverHttpsMode"], "off");
     assert_eq!(policy["NetworkPredictionOptions"], 2);
     assert!(policy.get("ProxySettings").is_none());
     assert!(policy.get("NativeMessagingUserLevelHosts").is_none());
+}
+
+fn send_native_msg(stdin: &mut impl Write, msg: &Value) {
+    let bytes = serde_json::to_vec(msg).unwrap();
+    stdin
+        .write_all(&(bytes.len() as u32).to_ne_bytes())
+        .unwrap();
+    stdin.write_all(&bytes).unwrap();
+    stdin.flush().unwrap();
+}
+
+fn read_native_msg(stdout: &mut impl Read) -> Value {
+    let mut len = [0u8; 4];
+    stdout.read_exact(&mut len).unwrap();
+    let mut buf = vec![0u8; u32::from_ne_bytes(len) as usize];
+    stdout.read_exact(&mut buf).unwrap();
+    serde_json::from_slice(&buf).unwrap()
+}
+
+#[test]
+fn dw4_и_dw5_немаршрутизируемый_capture_идёт_в_deadletter_ban_loopback_и_lockfile_не_удаляется() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("jobs.sqlite");
+    let stop = Arc::new(AtomicBool::new(false));
+    let mock_state = Arc::new(Mutex::new(MockServerState {
+        config_body: json!({
+            "workstation_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            "profiles": []
+        }),
+        unauthorized: false,
+        capture_status: 200,
+        acks: Vec::new(),
+        captures: Vec::new(),
+    }));
+    let server_addr =
+        spawn_mock_agelto_server(Arc::clone(&stop), Arc::clone(&mock_state), "test-token");
+
+    // 1. DW-5: `--bypass <-loopback>` MUST be rejected fail-closed at startup!
+    let banned = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
+        .env("AGELTO_SYNC_TOKEN", "test-token")
+        .arg("--db")
+        .arg(&db)
+        .args([
+            "daemon",
+            "--server",
+            &format!("http://127.0.0.1:{}", server_addr.port()),
+            "--bypass",
+            "<-loopback>",
+            "--allow-insecure-http",
+            "--once",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !banned.status.success(),
+        "<-loopback> in --bypass must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&banned.stderr).contains("<-loopback>"),
+        "expected <-loopback> error, got: {}",
+        String::from_utf8_lossy(&banned.stderr)
+    );
+
+    // 2. DW-4: Queue & complete an unprofiled card (missing `profile`) -> MUST be written to deadletter.jsonl!
+    cli(
+        &db,
+        &["queue-card", WORK, "ea20", "0338200009125000001"],
+        "",
+    );
+    let card = json!({
+        "schema": "eis.common_info_fields.v1",
+        "regNumber": "0338200009125000001",
+        "fields": [{"label": "Идентификационный код закупки (ИКЗ)", "value": "252410001365041010100100020011811244"}]
+    });
+    cli(
+        &db,
+        &["browser-request"],
+        &json!({"method":"complete","work":WORK,"card":card}).to_string(),
+    );
+
+    let once_out = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
+        .env("AGELTO_SYNC_TOKEN", "test-token")
+        .arg("--db")
+        .arg(&db)
+        .args([
+            "daemon",
+            "--server",
+            &format!("http://127.0.0.1:{}", server_addr.port()),
+            "--allow-insecure-http",
+            "--once",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        once_out.status.success(),
+        "daemon --once failed: {}",
+        String::from_utf8_lossy(&once_out.stderr)
+    );
+
+    let dl_path = db.with_extension("deadletter.jsonl");
+    assert!(
+        dl_path.is_file(),
+        "unroutable capture must be dead-lettered"
+    );
+    let dl_text = std::fs::read_to_string(&dl_path).unwrap();
+    assert!(
+        dl_text.contains("unroutable_capture_missing_profile_or_reg_number"),
+        "unexpected deadletter content: {dl_text}"
+    );
+    assert_eq!(cli(&db, &["next"], ""), Value::Null);
+
+    // 3. DW-5: `sync.lock` must remain on disk (never unlinked before flock release).
+    assert!(
+        db.with_extension("sync.lock").is_file(),
+        "sync.lock must not be unlinked on exit"
+    );
+
+    stop.store(true, Ordering::Relaxed);
+}
+
+struct DownloadMockState {
+    config_body: Value,
+    pending_tasks: VecDeque<Value>,
+    heartbeats: Vec<(String, Value)>,
+    uploads: Vec<(String, String, String, Vec<u8>)>, // (task_id, transfer_mode, sha256, bytes)
+    fails: Vec<(String, Value)>,
+}
+
+fn spawn_mock_download_server(
+    stop: Arc<AtomicBool>,
+    state: Arc<Mutex<DownloadMockState>>,
+    expected_token: &'static str,
+) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut conn, _)) => {
+                    let _ = conn.set_nonblocking(false);
+                    let st = Arc::clone(&state);
+                    std::thread::spawn(move || {
+                        let mut buf = Vec::new();
+                        let mut tmp = [0u8; 8192];
+                        let head_end;
+                        loop {
+                            let Ok(n) = conn.read(&mut tmp) else {
+                                return;
+                            };
+                            if n == 0 {
+                                return;
+                            }
+                            buf.extend_from_slice(&tmp[..n]);
+                            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                head_end = pos + 4;
+                                break;
+                            }
+                            if buf.len() > 65_536 {
+                                return;
+                            }
+                        }
+                        let head_str = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+                        let mut lines = head_str.lines();
+                        let req_line = lines.next().unwrap_or("");
+                        let mut parts = req_line.split_whitespace();
+                        let method = parts.next().unwrap_or("");
+                        let path = parts.next().unwrap_or("");
+                        let mut content_len = 0usize;
+                        let mut auth_ok = false;
+                        let mut transfer_mode = String::new();
+                        let mut content_sha = String::new();
+                        for line in lines {
+                            if let Some((k, v)) = line.split_once(':') {
+                                let kl = k.trim().to_ascii_lowercase();
+                                let val = v.trim();
+                                match kl.as_str() {
+                                    "content-length" => content_len = val.parse().unwrap_or(0),
+                                    "authorization" => {
+                                        auth_ok = val == format!("Bearer {expected_token}");
+                                    }
+                                    "x-transfer-mode" => transfer_mode = val.to_string(),
+                                    "x-content-sha256" => content_sha = val.to_string(),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        while buf.len() < head_end + content_len {
+                            let Ok(n) = conn.read(&mut tmp) else {
+                                return;
+                            };
+                            if n == 0 {
+                                break;
+                            }
+                            buf.extend_from_slice(&tmp[..n]);
+                        }
+                        let body_bytes =
+                            buf[head_end..buf.len().min(head_end + content_len)].to_vec();
+
+                        if !auth_ok {
+                            let _ = conn.write_all(
+                                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                            return;
+                        }
+
+                        let mut guard = st.lock().unwrap();
+                        let (status, resp_body) =
+                            if method == "GET" && path == "/api/desktop/v1/config" {
+                                (200u16, guard.config_body.to_string())
+                            } else if method == "POST" && path == "/api/desktop/v1/ack" {
+                                (200u16, r#"{"stale":false}"#.to_string())
+                            } else if method == "POST" && path == "/api/desktop/v1/downloads/next" {
+                                if let Some(task) = guard.pending_tasks.pop_front() {
+                                    (200u16, json!({"task": task}).to_string())
+                                } else {
+                                    (204u16, String::new())
+                                }
+                            } else if method == "POST"
+                                && path.starts_with("/api/desktop/v1/downloads/")
+                                && path.ends_with("/heartbeat")
+                            {
+                                let tid = path
+                                    .trim_start_matches("/api/desktop/v1/downloads/")
+                                    .trim_end_matches("/heartbeat")
+                                    .to_string();
+                                let parsed = serde_json::from_slice::<Value>(&body_bytes)
+                                    .unwrap_or(Value::Null);
+                                guard.heartbeats.push((tid.clone(), parsed));
+                                (
+                                200u16,
+                                json!({"task_id": tid, "lease_until": "2099-01-01T00:00:00+00:00"})
+                                    .to_string(),
+                            )
+                            } else if method == "POST"
+                                && path.starts_with("/api/desktop/v1/downloads/")
+                                && path.ends_with("/upload")
+                            {
+                                let tid = path
+                                    .trim_start_matches("/api/desktop/v1/downloads/")
+                                    .trim_end_matches("/upload")
+                                    .to_string();
+                                let len = body_bytes.len();
+                                guard.uploads.push((
+                                    tid.clone(),
+                                    transfer_mode,
+                                    content_sha.clone(),
+                                    body_bytes,
+                                ));
+                                (
+                                    200u16,
+                                    json!({
+                                        "task_id": tid,
+                                        "blob_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                                        "size_bytes": len,
+                                        "sha256": content_sha,
+                                        "detected_extension": "zip"
+                                    })
+                                    .to_string(),
+                                )
+                            } else if method == "POST"
+                                && path.starts_with("/api/desktop/v1/downloads/")
+                                && path.ends_with("/fail")
+                            {
+                                let tid = path
+                                    .trim_start_matches("/api/desktop/v1/downloads/")
+                                    .trim_end_matches("/fail")
+                                    .to_string();
+                                let parsed = serde_json::from_slice::<Value>(&body_bytes)
+                                    .unwrap_or(Value::Null);
+                                guard.fails.push((tid.clone(), parsed));
+                                (
+                                    200u16,
+                                    json!({"task_id": tid, "status": "failed", "attempts": 1})
+                                        .to_string(),
+                                )
+                            } else {
+                                (404u16, r#"{"error":"not_found"}"#.to_string())
+                            };
+                        let _ = conn.write_all(
+                            format!(
+                                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                                resp_body.len()
+                            )
+                            .as_bytes(),
+                        );
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    addr
+}
+
+#[test]
+fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis_guard_и_zero_sqlite_token()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("jobs.sqlite");
+    let sock = db.with_extension("sync.sock");
+    let stop = Arc::new(AtomicBool::new(false));
+
+    let task1_id = "0194b8c0-7f2a-7d10-9a11-4f8c2a1b3e91";
+    let task2_id = "0194b8c0-7f2a-7d10-9a11-4f8c2a1b3e92";
+    let task3_id = "0194b8c0-7f2a-7d10-9a11-4f8c2a1b3e93";
+
+    let mut tasks = VecDeque::new();
+    tasks.push_back(json!({
+        "id": task1_id,
+        "document_id": 101,
+        "source_url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=1",
+        "referer_url": "https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber=0338200009125000001",
+        "expected_filename": "ЛСР_01.zip",
+        "allowed_redirect_hosts": ["zakupki.gov.ru", "filestore.zakupki.gov.ru"],
+        "max_bytes": 16_777_216,
+        "lease_until": "2099-01-01T00:00:00+00:00",
+        "preferred_tier": "mv3_loopback"
+    }));
+    tasks.push_back(json!({
+        "id": task2_id,
+        "document_id": 102,
+        "source_url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=2",
+        "referer_url": null,
+        "expected_filename": "doc2.pdf",
+        "allowed_redirect_hosts": ["zakupki.gov.ru"],
+        "max_bytes": 16_777_216,
+        "lease_until": "2099-01-01T00:00:00+00:00",
+        "preferred_tier": "mv3_loopback"
+    }));
+    tasks.push_back(json!({
+        "id": task3_id,
+        "document_id": 103,
+        "source_url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=3",
+        "referer_url": null,
+        "expected_filename": "doc3.pdf",
+        "allowed_redirect_hosts": ["zakupki.gov.ru"],
+        "max_bytes": 16_777_216,
+        "lease_until": "2099-01-01T00:00:00+00:00",
+        "preferred_tier": "chrome_downloads"
+    }));
+
+    let mock_state = Arc::new(Mutex::new(DownloadMockState {
+        config_body: json!({
+            "workstation_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            "route_profile_key": "eis-download",
+            "profiles": [{
+                "profile": "alpha",
+                "route_id": "11111111-2222-4333-8444-555555555555",
+                "generation": "b1:r1:e1:c1",
+                "mode": "proxy",
+                "force_revoke": false,
+                "proxy": {
+                    "scheme": "http",
+                    "host": "127.0.0.1",
+                    "port": 65500,
+                    "credential_version": 1
+                }
+            }]
+        }),
+        pending_tasks: tasks,
+        heartbeats: Vec::new(),
+        uploads: Vec::new(),
+        fails: Vec::new(),
+    }));
+
+    let server_addr =
+        spawn_mock_download_server(Arc::clone(&stop), Arc::clone(&mock_state), "dl-sync-token");
+
+    let _daemon = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
+            .env("AGELTO_SYNC_TOKEN", "dl-sync-token")
+            .arg("--db")
+            .arg(&db)
+            .args([
+                "daemon",
+                "--server",
+                &format!("http://127.0.0.1:{}", server_addr.port()),
+                "--interval-ms",
+                "120",
+                "--allow-insecure-http",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+
+    // Wait for daemon to finish first sync and auto-create profile `alpha`
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "timeout waiting for daemon");
+        if sock.exists() && unix_rpc(&sock, &json!({"local_proxy": "alpha"}))["port"].is_u64() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    // Connect native-host as MV3 extension for `alpha` and ACK proxy applied
+    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let mut host = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
+            .arg("--db")
+            .arg(&db)
+            .args(["native-host", "alpha", origin])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let host_in = host.0.stdin.as_mut().unwrap();
+    let host_out = host.0.stdout.as_mut().unwrap();
+
+    send_native_msg(
+        host_in,
+        &json!({"id":"ack1","method":"proxy_ack","generation":"b1:r1:e1:c1","status":"applied","error":null}),
+    );
+    assert_eq!(read_native_msg(host_out)["data"]["stale"], false);
+
+    // 1. Poll status until daemon claims task1 and returns JOB_START (Tier-1 mv3_loopback)
+    let job1 = loop {
+        assert!(
+            Instant::now() < deadline,
+            "timeout waiting for task1 JOB_START"
+        );
+        send_native_msg(
+            host_in,
+            &json!({"id":"st1","method":"status","hasActiveProxy":true,"appliedGeneration":"b1:r1:e1:c1"}),
+        );
+        let reply = read_native_msg(host_out);
+        if reply["data"]["downloadJob"].is_object() {
+            break reply["data"]["downloadJob"].clone();
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+
+    assert_eq!(job1["type"], "JOB_START");
+    assert_eq!(job1["job_id"], task1_id);
+    assert_eq!(job1["mode"], "mv3_loopback");
+    assert_eq!(job1["upload"]["chunk_bytes"], 4_194_304);
+    let endpoint = job1["upload"]["endpoint"].as_str().unwrap().to_string();
+    let bearer = job1["upload"]["bearer_token"].as_str().unwrap().to_string();
+    assert_eq!(bearer.len(), 64);
+
+    // CRITICAL INVARIANT: Bearer token MUST NEVER appear in SQLite or WAL!
+    let sqlite_raw = std::fs::read(&db).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&sqlite_raw).contains(&bearer),
+        "One-time ingest Bearer token leaked into jobs.sqlite!"
+    );
+    let wal_path = dir.path().join("jobs.sqlite-wal");
+    if wal_path.exists() {
+        let wal_raw = std::fs::read(&wal_path).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&wal_raw).contains(&bearer),
+            "One-time ingest Bearer token leaked into jobs.sqlite-wal!"
+        );
+    }
+
+    // Stream 4 MiB + 4096 bytes into ephemeral ingest server
+    let url_rest = endpoint.strip_prefix("http://127.0.0.1:").unwrap();
+    let (port_str, path_prefix) = url_rest.split_once('/').unwrap();
+    let ingest_port: u16 = port_str.parse().unwrap();
+    let base_path = format!("/{path_prefix}");
+
+    let mut chunk0 = vec![0x42u8; 4_194_304];
+    chunk0[0..4].copy_from_slice(b"PK\x03\x04");
+    let chunk1 = vec![0x99u8; 4096];
+    let mut expected_payload = Vec::with_capacity(chunk0.len() + chunk1.len());
+    expected_payload.extend_from_slice(&chunk0);
+    expected_payload.extend_from_slice(&chunk1);
+    let expected_sha = hex::encode(Sha256::digest(&expected_payload));
+
+    let mut ing = TcpStream::connect(("127.0.0.1", ingest_port)).unwrap();
+    let req0 = format!(
+        "PUT {base_path}/chunks/0 HTTP/1.1\r\n\
+         Host: 127.0.0.1:{ingest_port}\r\n\
+         Origin: chrome-extension://decojboedmjojiohafogfjiginklijdh\r\n\
+         Sec-Fetch-Site: none\r\n\
+         Authorization: Bearer {bearer}\r\n\
+         Content-Type: application/octet-stream\r\n\
+         X-Chunk-Offset: 0\r\n\
+         Content-Length: {}\r\n\r\n",
+        chunk0.len()
+    );
+    ing.write_all(req0.as_bytes()).unwrap();
+    ing.write_all(&chunk0).unwrap();
+    let mut rbuf = [0u8; 512];
+    let n0 = ing.read(&mut rbuf).unwrap();
+    assert!(String::from_utf8_lossy(&rbuf[..n0]).starts_with("HTTP/1.1 204"));
+
+    // Send download_progress over native-host
+    send_native_msg(
+        host_in,
+        &json!({"id":"p1","method":"download_progress","job_id":task1_id,"bytes_sent":4_194_304,"chunk_seq":1}),
+    );
+    assert_eq!(read_native_msg(host_out)["data"]["abort"], false);
+
+    let req1 = format!(
+        "PUT {base_path}/chunks/1 HTTP/1.1\r\n\
+         Host: 127.0.0.1:{ingest_port}\r\n\
+         Origin: chrome-extension://decojboedmjojiohafogfjiginklijdh\r\n\
+         Sec-Fetch-Site: none\r\n\
+         Authorization: Bearer {bearer}\r\n\
+         Content-Type: application/octet-stream\r\n\
+         X-Chunk-Offset: 4194304\r\n\
+         Content-Length: {}\r\n\r\n",
+        chunk1.len()
+    );
+    ing.write_all(req1.as_bytes()).unwrap();
+    ing.write_all(&chunk1).unwrap();
+    let n1 = ing.read(&mut rbuf).unwrap();
+    assert!(String::from_utf8_lossy(&rbuf[..n1]).starts_with("HTTP/1.1 204"));
+
+    let commit_json = json!({
+        "total_bytes": expected_payload.len(),
+        "expected_content_length": expected_payload.len(),
+        "filename": "ЛСР_01.zip",
+        "content_type": "application/zip"
+    })
+    .to_string();
+    let reqc = format!(
+        "POST {base_path}/commit HTTP/1.1\r\n\
+         Host: 127.0.0.1:{ingest_port}\r\n\
+         Origin: chrome-extension://decojboedmjojiohafogfjiginklijdh\r\n\
+         Sec-Fetch-Site: none\r\n\
+         Authorization: Bearer {bearer}\r\n\
+         Content-Type: application/json\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n{commit_json}",
+        commit_json.len()
+    );
+    ing.write_all(reqc.as_bytes()).unwrap();
+    let mut commit_out = Vec::new();
+    ing.read_to_end(&mut commit_out).unwrap();
+    assert!(String::from_utf8_lossy(&commit_out).starts_with("HTTP/1.1 200"));
+
+    // Send download_done over native-host -> daemon streams upload to mock Agelto server!
+    send_native_msg(
+        host_in,
+        &json!({
+            "id":"d1",
+            "method":"download_done",
+            "job_id":task1_id,
+            "mode":"mv3_loopback",
+            "bytes_transferred":expected_payload.len(),
+            "sha256":expected_sha,
+            "filename":"ЛСР_01.zip",
+            "content_type":"application/zip"
+        }),
+    );
+    let done_reply = read_native_msg(host_out);
+    assert_eq!(done_reply["data"]["ok"], true);
+
+    let up_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            Instant::now() < up_deadline,
+            "timeout waiting for Tier-1 upload"
+        );
+        if !mock_state.lock().unwrap().uploads.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    {
+        let guard = mock_state.lock().unwrap();
+        assert_eq!(guard.uploads[0].0, task1_id);
+        assert_eq!(guard.uploads[0].1, "mv3_loopback");
+        assert_eq!(guard.uploads[0].2, expected_sha);
+        assert_eq!(guard.uploads[0].3, expected_payload);
+    }
+    assert!(
+        !dir.path()
+            .join("downloads")
+            .join(format!("{task1_id}.part"))
+            .exists(),
+        ".part staging file must be deleted after upload"
+    );
+
+    // 2. Task 2: Tier-1 recommends Tier-2 fallback -> daemon escalates in-place to downloads_api ->
+    //    Tier-2 Anubis HTML file is rejected before upload!
+    let job2_dl = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            Instant::now() < job2_dl,
+            "timeout waiting for task2 JOB_START"
+        );
+        send_native_msg(
+            host_in,
+            &json!({"id":"st2","method":"status","hasActiveProxy":true,"appliedGeneration":"b1:r1:e1:c1"}),
+        );
+        let r = read_native_msg(host_out);
+        if r["data"]["downloadJob"]["job_id"] == task2_id {
+            assert_eq!(r["data"]["downloadJob"]["mode"], "mv3_loopback");
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+
+    send_native_msg(
+        host_in,
+        &json!({
+            "id":"f2",
+            "method":"download_failed",
+            "job_id":task2_id,
+            "error_code":"browser_timeout",
+            "detail":"speed below 0.85 MiB/s",
+            "retryable":true,
+            "fallback_to_downloads_recommended":true
+        }),
+    );
+    let esc_reply = read_native_msg(host_out);
+    assert_eq!(esc_reply["data"]["escalated_to_tier2"], true);
+
+    send_native_msg(
+        host_in,
+        &json!({"id":"st2b","method":"status","hasActiveProxy":true,"appliedGeneration":"b1:r1:e1:c1"}),
+    );
+    let job2_tier2 = read_native_msg(host_out)["data"]["downloadJob"].clone();
+    assert_eq!(job2_tier2["mode"], "downloads_api");
+    assert_eq!(job2_tier2["upload"], Value::Null);
+    let rel2 = job2_tier2["relative_filename"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let tier2_path2 = dir.path().join("jobs.profiles/alpha/downloads").join(&rel2);
+    std::fs::create_dir_all(tier2_path2.parent().unwrap()).unwrap();
+    std::fs::write(
+        &tier2_path2,
+        b"<!doctype html><html><script id=\"anubis_challenge\">{}</script></html>",
+    )
+    .unwrap();
+
+    send_native_msg(
+        host_in,
+        &json!({
+            "id":"t2a",
+            "method":"download_tier2_complete",
+            "job_id":task2_id,
+            "download_id":42,
+            "relative_path":rel2,
+            "filename":"doc2.pdf",
+            "mime":"application/pdf",
+            "bytes_transferred":72
+        }),
+    );
+    let t2a_reply = read_native_msg(host_out);
+    assert_eq!(t2a_reply["data"]["ok"], false);
+    assert_eq!(t2a_reply["data"]["error"], "anubis_or_html_payload");
+    assert_eq!(t2a_reply["data"]["cleanup_download_id"], 42);
+    assert!(!tier2_path2.exists(), "Anubis tier2 file must be deleted");
+    assert_eq!(mock_state.lock().unwrap().fails.len(), 1);
+    assert_eq!(
+        mock_state.lock().unwrap().fails[0].1["error_code"],
+        "anubis_blocked"
+    );
+
+    // 3. Task 3: Direct Tier-2 chrome_downloads valid PDF -> uploaded with X-Transfer-Mode: chrome_downloads!
+    let job3_dl = Instant::now() + Duration::from_secs(5);
+    let rel3 = loop {
+        assert!(
+            Instant::now() < job3_dl,
+            "timeout waiting for task3 JOB_START"
+        );
+        send_native_msg(
+            host_in,
+            &json!({"id":"st3","method":"status","hasActiveProxy":true,"appliedGeneration":"b1:r1:e1:c1"}),
+        );
+        let r = read_native_msg(host_out);
+        if r["data"]["downloadJob"]["job_id"] == task3_id {
+            assert_eq!(r["data"]["downloadJob"]["mode"], "downloads_api");
+            break r["data"]["downloadJob"]["relative_filename"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+
+    let pdf_bytes = b"%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n";
+    let pdf_sha = hex::encode(Sha256::digest(pdf_bytes));
+    let tier2_path3 = dir.path().join("jobs.profiles/alpha/downloads").join(&rel3);
+    std::fs::create_dir_all(tier2_path3.parent().unwrap()).unwrap();
+    std::fs::write(&tier2_path3, pdf_bytes).unwrap();
+
+    send_native_msg(
+        host_in,
+        &json!({
+            "id":"t2b",
+            "method":"download_tier2_complete",
+            "job_id":task3_id,
+            "download_id":99,
+            "relative_path":rel3,
+            "filename":"doc3.pdf",
+            "mime":"application/pdf",
+            "bytes_transferred":pdf_bytes.len()
+        }),
+    );
+    let t2b_reply = read_native_msg(host_out);
+    assert_eq!(t2b_reply["data"]["ok"], true);
+    assert_eq!(t2b_reply["data"]["cleanup_download_id"], 99);
+    assert!(
+        !tier2_path3.exists(),
+        "Tier2 file must be deleted after upload"
+    );
+    {
+        let guard = mock_state.lock().unwrap();
+        assert_eq!(guard.uploads.len(), 2);
+        assert_eq!(guard.uploads[1].0, task3_id);
+        assert_eq!(guard.uploads[1].1, "chrome_downloads");
+        assert_eq!(guard.uploads[1].2, pdf_sha);
+        assert_eq!(guard.uploads[1].3, pdf_bytes);
+    }
+
+    stop.store(true, Ordering::Relaxed);
 }

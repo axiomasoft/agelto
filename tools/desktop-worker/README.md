@@ -1,18 +1,24 @@
-# Локальный сбор карточки ЕИС
+# Локальный сбор карточек и двухконтурный MV3 Download-Bridge ЕИС (`tools/desktop-worker`)
 
-> **Главный принцип архитектуры (`PARSER_BROWSER_MODE=real` по умолчанию)**: живая работа с ЕИС (`zakupki.gov.ru`) выполняется **ТОЛЬКО в реальном видимом Яндекс Браузере оператора через MV3-расширение** (`chrome.proxy` + `chrome.tabs` + `chrome.scripting` + Native Messaging). Режим `PARSER_BROWSER_MODE=headless` (Playwright / `xvfb-run`) предназначен исключительно для локальных офлайн-тестов на фикстурах (`tests/*.mjs`) и **не используется** против живого `zakupki.gov.ru`. Команда `agelto-desktop-worker doctor` проверяет `PARSER_BROWSER_MODE` и все условия готовности окружения.
+> **Главный принцип архитектуры (`PARSER_BROWSER_MODE=real` по умолчанию)**: живая работа с ЕИС (`zakupki.gov.ru`) выполняется **ТОЛЬКО в реальном видимом Яндекс Браузере оператора через MV3-расширение** (`chrome.proxy` + `chrome.offscreen` + `chrome.declarativeNetRequest` + `chrome.downloads` + `chrome.tabs` + `chrome.scripting` + Native Messaging). Режим `PARSER_BROWSER_MODE=headless` предназначен исключительно для локальных офлайн-тестов на фикстурах и **не используется** против живого `zakupki.gov.ru`. Команда `agelto-desktop-worker doctor` проверяет `PARSER_BROWSER_MODE` и все условия готовности окружения.
 
-Исполнитель для Linux поддерживает вкладку «Общая информация» закупки по 44-ФЗ (схема `eis.common_info_fields.v1`), динамическую синхронизацию прокси из Proxyma в именованные профили Яндекс Браузера, автоматическое открытие/чтение вкладки карточки самим расширением (с оставлением вкладки оператору при ручной проверке), проверку готовности окружения `doctor` и идемпотентную отправку результатов на сервер (`/api/desktop/v1/captures`). Полная 4-вкладочная стадия Process Core `detail` (`DetailHandler`) при этом не закрывается автоматически по одной вкладке `common-info`.
+Исполнитель для Linux (`agelto-desktop-worker`) обеспечивает:
+- **Сбор карточек ЕИС** («Общая информация» по 44-ФЗ, схема `eis.common_info_fields.v1`) и идемпотентную доставку результатов на сервер (`/api/desktop/v1/captures`);
+- **Единый Rust-демон (`agelto-desktop-worker daemon`)** с динамической синхронизацией прокси из Proxyma в именованные профили Яндекс Браузера и локальными прозрачными HTTP/HTTPS CONNECT-прокси (`127.0.0.1:0` с поддержкой `tokio-rustls` для `https` upstream);
+- **Двухконтурный MV3 Download-Bridge** для резервного скачивания вложений ЕИС (до `256 MiB`) без двойного S3 PUT:
+  - **Control Plane:** постоянный порт `connectNative('ru.agelto.desktop')` (`< 1 MiB`), одноразовый 256-bit Bearer-токен хранится **строго в RAM** (`daemon`/`ingest.rs`, никогда не пишется в SQLite или на диск) и передаётся по `sync.sock` (`0600`, `SO_PEERCRED`);
+  - **Data Plane Tier-1 (основной):** локальный эфемерный HTTP/1.1 ingest-сервер (`src/ingest.rs`, `127.0.0.1:0`) принимает потоковые `4 MiB` `PUT`-чанки от `extension/offscreen.js` (с временным `Referer` через `declarativeNetRequest`, ручной валидацией редиректов до 3 хопов и Probe-and-Adapt `Range`), проверяя на каждом запросе точный `Host: 127.0.0.1:<port>`, точный `Origin: chrome-extension://decojboedmjojiohafogfjiginklijdh`, `Sec-Fetch-Site` (`none`/`same-origin`), `Authorization: Bearer` через `subtle::ConstantTimeEq`, потолок размера (`413`) и **8 KiB Anubis/HTML guard (`422`)** до записи `.part` (`0600`) и потоковой загрузки в `POST /api/desktop/v1/downloads/{task}/upload`;
+  - **Data Plane Tier-2 (fallback):** `chrome.downloads.download()` в изолированный `<profile_root>/downloads/agelto-jobs/<job_id>.bin` (`0700`) с контролем карантина Яндекс Protect, проверкой containment через `canonicalize()`, 8 KiB Anubis guard и `SHA-256`;
+- **Офлайн-импорт сохранённого HTML** (`import-card`) встроенным Rust-парсером (`src/html_card.rs`, без PHP-подпроцесса).
 
-## Сравнение трёх режимов работы
+## Режимы работы
 
 | Режим | Зависимости | Команда запуска | Собственник окна | Хранение результата | Признак успеха | Восстановление |
 |---|---|---|---|---|---|---|
-| **1. Именованный профиль + расширение MV3** (основной ручной) | Release-бинарник Rust, обычный Яндекс Браузер, распакованное расширение (`extension/`) | `profile-create ИМЯ`, `profile-open ИМЯ`, `queue-card UUID proc num --profile ИМЯ` | Оператор (открывает, переключает и закрывает окно сам) | SQLite (`jobs.sqlite`) + `jobs.results/<UUID>.json` | В popup: «Карточка № … сохранена в Agelto.»; `show UUID` → `finished` и наличие JSON | При перезапуске браузера повторно включить расширение (если браузер отключил dev-расширения) и проверить `profiles` (`connected: true`); при `source_unavailable` выполнить `resume UUID REV` |
-| **2. Адаптер Playwright (`run-browser`)** (прежний режим, без `--profile`) | Rust-бинарник, Node.js + `@playwright/test` из корня Agelto, Яндекс Браузер | `run-browser [--work UUID]`, `queue-card UUID proc num` | Исполнитель (выводит вкладку на передний план, закрывает вкладку/окно после завершения) | SQLite (`jobs.sqlite`) + `jobs.results/<UUID>.json` | Вкладка закрыта, `show UUID` → `finished`, JSON записан | Повторный запуск `run-browser` подхватывает незавершённые задания из `jobs.sqlite`; при `source_unavailable` выполнить `resume UUID REV` |
-| **3. Ручной импорт HTML (`import-card`)** (аварийный / после `verification_failed`) | Rust-бинарник, PHP CLI 8.4 с расширениями `dom` и `mbstring` | `import-card UUID /путь/к/карточке.html` | Нет (офлайн-разбор локального файла без сети) | SQLite (`jobs.sqlite`) + `jobs.results/<UUID>.json` | JSON в stdout с `revision`, `show UUID` → `finished`, JSON записан | Повторный вызов `import-card` с тем же файлом идемпотентен; при ошибке номера/ИКЗ исходный статус сохраняется |
+| **1. Именованный профиль + расширение MV3 + `daemon`** (основной) | Release-бинарник Rust, обычный Яндекс Браузер, расширение (`extension/`) | `daemon`, `profile-create ИМЯ`, `profile-open ИМЯ`, `queue-card UUID proc num --profile ИМЯ` | Оператор (открывает, переключает и закрывает окно сам) | SQLite (`jobs.sqlite`) + `jobs.results/<UUID>.json` | В popup: «Карточка № … сохранена в Agelto.»; `show UUID` → `finished` и наличие JSON | При перезапуске браузера повторно включить расширение (или установить managed-политику) и проверить `profiles` (`connected: true`); при `source_unavailable` выполнить `resume UUID REV` |
+| **2. Ручной импорт HTML (`import-card`)** (аварийный / после `verification_failed`) | Только Rust-бинарник `agelto-desktop-worker` | `import-card UUID /путь/к/карточке.html` | Нет (офлайн-разбор локального файла без сети) | SQLite (`jobs.sqlite`) + `jobs.results/<UUID>.json` | JSON в stdout с `revision`, `show UUID` → `finished`, JSON записан | Повторный вызов `import-card` с тем же файлом идемпотентен; при ошибке номера/ИКЗ исходный статус сохраняется |
 
-Во всех трёх режимах идентичность закупки подтверждается по DOM (ровно один узел `.cardMainInfo__purchaseLink` с 19-значным номером) и наличию 36-значного ИКЗ; в режимах 1 и 2 дополнительно сверяется канонический URL вкладки `common-info.html`.
+Идентичность закупки подтверждается по DOM (ровно один узел `.cardMainInfo__purchaseLink` с 19-значным номером) и наличию 36-значного ИКЗ; в режиме расширения дополнительно сверяется канонический URL вкладки `common-info.html`.
 
 ## Расширение в обычном Яндекс Браузере
 
@@ -24,25 +30,23 @@ target/release/agelto-desktop-worker profile-open eis-1
 ```
 
 Готовность профиля состоит из **четырёх отдельных этапов**:
-1. **Создание профиля** (`profile-create`) — создаёт каталог `jobs.profiles/<имя>/data` и регистрирует локальный хост `ru.agelto.desktop`.
+1. **Создание профиля** (`profile-create`) — создаёт каталог `jobs.profiles/<имя>/data`, изолированный каталог загрузок `jobs.profiles/<имя>/downloads` (`0700`) и регистрирует локальный хост `ru.agelto.desktop`.
 2. **Установка расширения** — на странице `chrome://extensions/` включите режим разработчика, нажмите «Загрузить распакованное расширение» и выберите каталог из поля `extension` команды `profile-create`.
-3. **Разрешение после перезапуска браузера** — на проверенной версии Яндекс Браузера 26.8 после обычного перезапуска появляется запрос на повторное включение распакованных расширений («Developer mode extensions disabled»). Нажмите «Включить».
-4. **Активное соединение** (`profiles` → `connected: true`) — подтверждает только связь расширения с локальным журналом через Native Messaging, но не доступность ЕИС или прокси.
+3. **Разрешение после перезапуска браузера** — для автоматической установки и сохранения активности после перезапуска установите managed-политику (`packaging/install-yandex-policy.sh`).
+4. **Активное соединение** (`profiles` → `connected: true`) — подтверждает связь расширения с локальным журналом через Native Messaging.
 
 ```sh
 target/release/agelto-desktop-worker profiles
 target/release/agelto-desktop-worker queue-card 340fa329-e394-4537-85ac-c4d6018103d8 ea20 0338200009125000001 --profile eis-1
 ```
 
-Нажмите значок Agelto. Расширение покажет имя профиля, статус синхронизации прокси и ссылку на ближайшее задание. Откройте ссылку, дождитесь появления карточки и нажмите в расширении «Передать открытую карточку». Подтверждение появляется после записи результата в SQLite и JSON. Имя профиля закреплено в локальном хосте, привязка задания сохраняется при перезапуске. Пока профиль закрыт, задание ждёт.
+## Динамическая синхронизация прокси и скачивание документов (`daemon`)
 
-## Динамическая синхронизация прокси (Proxyma ↔ профили браузера)
+Рабочая станция синхронизируется с сервером Agelto через встроенный Rust-демон `agelto-desktop-worker daemon` и серверный API `/api/desktop/v1/{config,ack,captures,downloads/*}`:
 
-Рабочая станция синхронизируется с сервером Agelto через `sync/agent.mjs` и серверный API `/api/desktop/v1/{config,ack,captures}`:
-
-1. **Регистрация станции на сервере** (один раз; при указании `--route-profile eis-detail` новые прокси из профиля маршрутов Proxyma автоматически получают браузерные профили `pxm-<id>`):
+1. **Регистрация станции на сервере** (один раз; при указании `--route-profile eis-download` или `eis-detail` новые прокси из профиля маршрутов Proxyma автоматически получают браузерные профили `pxm-<sha256-12>`):
    ```sh
-   php artisan desktop:workstation register --name=ws-eis-1 --route-profile=eis-detail
+   php artisan desktop:workstation register --name=ws-eis-1 --route-profile=eis-download
    php artisan desktop:workstation status
    ```
    При необходимости конкретный профиль можно привязать или отвязать вручную:
@@ -50,99 +54,56 @@ target/release/agelto-desktop-worker queue-card 340fa329-e394-4537-85ac-c4d60181
    php artisan desktop:workstation bind --workstation=<UUID> --profile=eis-1 --route=<ROUTE_UUID>
    php artisan desktop:workstation unbind --workstation=<UUID> --profile=eis-1
    ```
-2. **Запуск локального агента синхронизации на рабочей станции** (токен передаётся **только** через переменную окружения, не в `argv`):
+2. **Запуск локального Rust-демона на рабочей станции** (токен передаётся **только** через переменную окружения, не в `argv`; правило `<-loopback>` в `--bypass` строго запрещено):
    ```sh
    AGELTO_SYNC_URL=https://agelto.example AGELTO_SYNC_TOKEN=<TOKEN> \
-     node tools/desktop-worker/sync/agent.mjs --interval-ms 5000
+     target/release/agelto-desktop-worker daemon --interval-ms 3000
    ```
-3. **Как работает синхронизация и защита от сбоев**:
-   - **Динамическое добавление прокси в админке**: сервер автоматически создаёт привязку для нового маршрута в `prc_desktop_profile_bindings`, а `sync/agent.mjs` вызывает `profile-create` локально — отсутствие браузерного профиля не ломает систему.
-   - **Удаление, отключение или нездоровье прокси**: сервер выдаёт `mode: "blocked"` (`force_revoke: true`). Расширение включает режим **fail-closed** (прокси на недоступный локальный порт `127.0.0.1:1`), блокирует выдачу заданий и **никогда** не переключается молча на прямой выход.
-   - **Смена IP, порта или учётных данных во время активной карточки**: при активном задании (`checkpoint`/`operator_action_required`) без `force_revoke` профиль переходит в `pending_drain`, завершает текущую карточку на прежней ревизии и применяет новую ревизию до выдачи следующего задания.
-   - **Выключенный компьютер / потеря ACK**: используется state-based синхронизация (последняя ревизия `b<binding>:r<route>:e<endpoint>:c<cred>`), промежуточные ревизии пропускаются, потерянные ACK повторяются до подтверждения сервером.
-   - **HTTP 407 / конфликт настроек браузера**: при повторном 407 расширение отменяет запрос (без бесконечного цикла) и фиксирует `proxy_auth_failed`; при ручном изменении прокси в браузере фиксируется `proxy_conflict`. В обоих случаях выдача заданий останавливается.
-   - **Секреты не попадают на диск**: `username`, `password` и Bearer-токен хранятся **только в оперативной памяти** `sync/agent.mjs` и расширения, передаются локально через Unix-сокет `jobs.sync.sock` (`0600`) и Native Messaging, и никогда не записываются в SQLite (`desktop_profile_proxies` хранит только метаданные и ревизии), `argv`, JSON результатов и логи. Просмотр состояния: `agelto-desktop-worker proxy-status`.
+3. **Инварианты безопасности и отказоустойчивости**:
+   - **Fail-closed повсеместно**: управляемый профиль невозможно открыть через `profile-open` без активного локального прокси в демоне; при удалении/отключении/нездоровье маршрута или HTTP 401 от сервера расширение переводится в `blocked` (`127.0.0.1:1`) без прямого выхода.
+   - **Запрет `<-loopback>` в `mode === 'proxy'`**: отклоняется в CLI `--bypass` и отфильтровывается в `extension/background.js`, чтобы локальные `PUT`-чанки на `127.0.0.1:<port>` и одноразовые Bearer-токены никогда не уходили во внешний прокси.
+   - **Секреты не попадают на диск**: учётные данные прокси и одноразовые Bearer-токены `ingest.rs` хранятся **только в оперативной памяти** (с `Zeroizing`), никогда не записываются в SQLite (`desktop_profile_proxies` и `desktop_download_tasks` содержат только несекретные метаданные), `argv`, JSON результатов и логи.
+   - **8 KiB Anubis/HTML guard**: HTML-страницы ошибок и Anubis PoW отклоняются в `offscreen.js` (с открытием вкладки для прохождения проверки) и повторно в `src/ingest.rs` / Tier-2 до загрузки в Agelto.
+   - **Немаршрутизируемые capture-события** записываются в `deadletter.jsonl` (`0600`) вместо тихой потери.
 
 ## Автоматическая установка расширения после перезапуска (managed policy)
 
-Чтобы Яндекс Браузер не отключал распакованное расширение после перезапуска и автоматически устанавливал его во все новые динамически создаваемые профили:
 1. Упакуйте расширение в подписанный `.crx` командой `/usr/bin/yandex-browser --pack-extension=tools/desktop-worker/extension --pack-extension-key=/secure/agelto-extension.pem` и разместите `.crx` + `updates.xml` (генератор: `packaging/generate-updates-xml.sh`).
 2. Установите системную политику: `sudo tools/desktop-worker/packaging/install-yandex-policy.sh --update-url https://.../updates.xml`.
 
-Проверка полного приёмочного стенда синхронизации прокси на двух профилях A/B:
-`xvfb-run -a env WAYLAND_DISPLAY= XDG_SESSION_TYPE=x11 node tests/proxy-sync.mjs`.
-
-`profiles` возвращает имя, признак действующего соединения (`connected`) и время последнего обращения (`lastSeen`) в Unix-секундах. Хост сохраняет PID процесса и токен сессии: штатное закрытие и аварийное завершение (`SIGKILL`) сразу переводят `connected` в `false`, а устаревшая сессия без heartbeat истекает через 90 секунд. Каталоги профилей находятся рядом с БД в `jobs.profiles/<имя>/data`. Повторный `profile-create` обновляет регистрацию хоста (включая путь к бинарнику) и сохраняет браузерные данные. Ресурсы (`extension/`, `import-card.php`, `browser/run.mjs`) ищутся сначала относительно текущего бинарника, затем по пути сборки. Для другого журнала укажите одинаковый `--db` при создании профиля, запуске и постановке задания.
-
-Проверка двух одновременных профилей, DOM-разбора и Native Messaging выполняется на изолированном дисплее после сборки **release-бинарника** (`cargo build --release --locked`):
-`xvfb-run -a env WAYLAND_DISPLAY= XDG_SESSION_TYPE=x11 node tests/profiles.mjs`.
-
-## Режим `run-browser` (адаптер Playwright)
-
-Из каталога `tools/desktop-worker` соберите бинарник с помощью `cargo build --release --locked`. Нужны зависимости Node.js из lock-файла корня Agelto и установленный Яндекс Браузер. Бинарник использует адаптер из каталога исходников, где его собрали. В графическом сеансе запустите исполнителя, а из другого терминала добавьте карточку.
-
-```sh
-target/release/agelto-desktop-worker run-browser
-target/release/agelto-desktop-worker queue-card 340fa329-e394-4537-85ac-c4d6018103d8 ea20 0338200009125000001
-```
-
-Для нового задания используйте новый UUID. Повтор команды с тем же UUID и теми же данными идемпотентен. Путь браузера задаёт `run-browser --browser`, каталог его пользовательских данных — `run-browser --profile`. Для установки сертификатов используйте выделенный профиль этого исполнителя. Им одновременно владеет один процесс. Остановка сервиса — Ctrl+C.
-
-По умолчанию журнал расположен в `$XDG_STATE_HOME/agelto/desktop/jobs.sqlite`. Если `XDG_STATE_HOME` не задан, используется `~/.local/state/agelto/desktop/`. Профиль хранится рядом в `jobs.browser-profile/`, карточки — в `jobs.results/<UUID>.json`. Каталоги создаются автоматически. Для другого размещения передавайте один и тот же `--db /путь/к/журналу.sqlite` обеим командам. SQLite хранит результат и при ошибке записи JSON. Исполнитель повторяет сохранение после восстановления диска.
-
-Для одного задания используйте `run-browser --work UUID`. При старте исполнитель выводит на передний план вкладку карточки. Если при восстановлении вкладка отсутствует, он открывает адрес задания. После завершения закрывает свой экземпляр браузера.
-
-Во время ручной проверки исполнитель сохраняет событие `operator_action_required`, вызывает `notify-send` и ждёт в той же вкладке. Если оператор закроет вкладку, он может снова открыть этот адрес в том же окне. При появлении полей исполнитель проверяет карточку, записывает результат и закрывает вкладку. Выбор сертификата выполняется в браузере.
-
-При явном сообщении о реконструкции или технических работах исполнитель записывает `source_unavailable` с причиной `maintenance` и приостанавливает локальную очередь ЕИС. При внутренней ошибке отдельной карточки он записывает причину `eis_error_page` и продолжает обслуживать другие задания. После восстановления площадки используйте `resume UUID REVISION` с ревизией из `show UUID`. Событие и пауза сохраняются после перезапуска. При сообщении «Не удалось подтвердить, что запрос выполнен пользователем» исполнитель записывает `verification_failed` и прекращает автоматические попытки по этому заданию.
-
-Карточку, сохранённую вручную в формате HTML, можно передать командой `target/release/agelto-desktop-worker import-card UUID /путь/к/карточке.html`. Нужен PHP CLI 8.4 с DOM и mbstring. Импорт читает локальный файл, сверяет номер закупки из содержимого с заданием и проверяет ИКЗ. При несовпадении номера или отсутствии ИКЗ задание сохраняет прежний статус. Повторный импорт тех же данных возвращает записанный результат.
-
-Одновременно обрабатывается одна карточка. Очередь рабочей станции и серверный Process Core имеют отдельные состояния. Контракт доставки локальных результатов описан ниже.
+`profiles` возвращает имя, признак действующего соединения (`connected`) и время последнего обращения (`lastSeen`) в Unix-секундах. Каталоги профилей находятся рядом с БД в `jobs.profiles/<имя>/data`.
 
 ## Проверка
 
-### Как определить, работает ли маршрут
+1. **Rust unit & integration тесты:**
+   ```sh
+   cd tools/desktop-worker
+   cargo fmt --check
+   cargo clippy --all-targets -- -D warnings
+   cargo test
+   ```
+2. **Проверка MV3-расширения (синтаксис и unit-тесты):**
+   ```sh
+   for f in tools/desktop-worker/extension/*.js tools/desktop-worker/extension/*.mjs; do node --check "$f"; done
+   node --test tools/desktop-worker/tests/extension-download-utils.test.mjs
+   ```
+3. **Проверка двух одновременных профилей и Native Messaging (на изолированном дисплее после `cargo build --release --locked`):**
+   `xvfb-run -a env WAYLAND_DISPLAY= XDG_SESSION_TYPE=x11 node tools/desktop-worker/tests/profiles.mjs`
+4. **Проверка маршрута прокси (`browser/check-route.mjs`):**
+   `xvfb-run -a env WAYLAND_DISPLAY= XDG_SESSION_TYPE=x11 node tools/desktop-worker/tests/route-auth.mjs`
 
-1. Определите профиль по конфигурации стадии и сверьте его включённые маршруты в каталоге Proxyma. Для карточек исходное значение `platforms.eis.stage_route_profiles.detail` — `eis-detail`. У `default`, `eis.audit` и launcher MCP могут быть другие входы. Справочник Proxyma хранит признак наличия учётных данных. Сам по себе он не передаёт их браузеру.
-2. Для сравнения из каталога `tools/desktop-worker` запустите `node browser/check-route.mjs`, передав через stdin один JSON-объект от разрешённого локального источника учётных данных. Поля — `server` (HTTP(S)-адрес без userinfo), `username`, `password`. Утилита использует видимый Яндекс Браузер и Playwright из `@playwright/test`. Patchright в этом пути не используется.
-3. Утилита открывает `https://whatismyip.ru/api/ip` (не `2ip.ru`) сначала через выбранный прокси, затем напрямую. Для каждого режима записывает результат в stdout. Успех требует HTTP 200 и корректный IP. Окна показываются по одному. Закончив пробу, утилита ненадолго оставляет результат на экране и закрывает свой экземпляр браузера. Закрытие окна оператором во время пробы останавливает показ. Проверка внешнего IP относится только к сетевой диагностике и не входит в штатный сбор карточки.
-4. HTTP 407 или `ERR_INVALID_AUTH_CREDENTIALS` требует проверки авторизации конкретного входа. Укажите, подавались ли учётные данные. Для штатного диалога авторизации браузера доступен режим `node browser/check-route.mjs --native-proxy http://HOST:PORT`. Он использует временный профиль только на время пробы. Пароль не передают в чат или аргументы командной строки.
+## Журнал и доставка событий
 
-Фикстура проверяет разбор и сохранение. Нейтральная IP-страница проверяет выход в сеть. Работу с сертификатами ЕИС и полноту карточки проверяют на самой площадке в рабочем профиле. У сравнения маршрутов свои диагностические окна. Оно не переключает маршрут работающего `run-browser`.
-
-### Проверка на фикстуре
-
-`xvfb-run -a env WAYLAND_DISPLAY= XDG_SESSION_TYPE=x11 node tests/route-auth.mjs` проверяет передачу логина и пароля настоящим Яндекс Браузером локальному тестовому HTTP-прокси. Прокси принимает заголовок авторизации и намеренно отклоняет туннель. Тест проверяет, что диагностика покажет ошибку выхода даже при корректно переданных учётных данных.
-
-Из этого каталога выполните `cargo test --locked`, затем `cargo build --locked` (для `tests/browser.mjs` нужен **debug-бинарник**, а для `tests/profiles.mjs` — **release-бинарник**) и `xvfb-run -a env WAYLAND_DISPLAY= XDG_SESSION_TYPE=x11 node tests/browser.mjs`. Браузерный сценарий открывает временный профиль, подставляет тестовую страницу в UTF-8 и использует HTML из репозитория. Он проверяет паузу, возобновление без повторной навигации, сверку DOM-номера и сохранение JSON. Путь к тестируемому браузеру можно передать в `AGELTO_TEST_BROWSER`.
-
-## Журнал
-
-CLI хранит состояние задания, контрольные точки и результаты в SQLite на рабочем компьютере. Команды журнала выполняют одну операцию и возвращают JSON в stdout. Ошибка даёт ненулевой код выхода. Команда `run-browser` обслуживает очередь до остановки.
-
-При использовании `--db` выбирайте отдельный локальный каталог пользователя с ограниченным доступом. Описание задания, контрольные точки и результат сохраняются открытым текстом. Для этих полей используйте идентификаторы и предметные данные. Секреты прокси, cookies и ключи сертификатов хранятся отдельно.
-
-## Жизненный цикл
-
-В примере `worker` обозначает собранный бинарник `agelto-desktop-worker`, а `$work` — UUID задания, который назначил вызывающий код.
+По умолчанию журнал расположен в `$XDG_STATE_HOME/agelto/desktop/jobs.sqlite` (или `~/.local/state/agelto/desktop/jobs.sqlite`).
 
 ```sh
-echo '{"stage":"detail"}' | worker --db jobs.sqlite start "$work"
-echo '{"section":"documents"}' | worker --db jobs.sqlite checkpoint "$work" 1
-echo '{"reason":"manual_review"}' | worker --db jobs.sqlite pause "$work" 2
-worker --db jobs.sqlite recover
-worker --db jobs.sqlite show "$work" 2
-worker --db jobs.sqlite resume "$work" 3
-worker --db jobs.sqlite finish "$work" 4 < result.json
+echo '{"stage":"detail"}' | agelto-desktop-worker --db jobs.sqlite start "$work"
+echo '{"section":"documents"}' | agelto-desktop-worker --db jobs.sqlite checkpoint "$work" 1
+echo '{"reason":"manual_review"}' | agelto-desktop-worker --db jobs.sqlite pause "$work" 2
+agelto-desktop-worker --db jobs.sqlite recover
+agelto-desktop-worker --db jobs.sqlite show "$work" 2
+agelto-desktop-worker --db jobs.sqlite resume "$work" 3
+agelto-desktop-worker --db jobs.sqlite finish "$work" 4 < result.json
 ```
 
-Число в команде изменения — ожидаемая ревизия. Если ответ потерялся, повторите ту же команду с той же ревизией и тем же JSON. Повтор возвращает исходное событие. При конфликте прочитайте текущее состояние через `show`. Для продолжения задания после паузы вызывающий код сначала проверяет решение оператора и полномочия исполнителя.
-
-`recover` возвращает до 100 незавершённых заданий в порядке UUID. Для следующей страницы передайте UUID последней записи. Поле `checkpoint` содержит ревизию последней контрольной точки, её содержимое доступно через `show`.
-
-## Доставка событий
-
-`next` возвращает старейшее неподтверждённое событие или JSON `null`. При паузе событие имеет тип `operator_action_required`, при завершении — `finished` с сохранённым результатом. Получатель фиксирует эффект с уникальным ключом `(work, revision)`, затем вызывает `ack WORK REVISION`. Повторная доставка возможна при потере связи или одновременном чтении. Подтверждение относится к одному общему потребителю журнала. Если нужна рассылка в несколько каналов, потребитель отвечает за их доставку.
-
-Журнал сам по себе не выдаёт сетевых разрешений и не предоставляет lease Process Core. Для подключения к серверу нужен потребитель с проверкой текущего владельца задания на стороне Agelto.
+`next` возвращает старейшее неподтверждённое событие или JSON `null`; `ack WORK REVISION` подтверждает доставку.
