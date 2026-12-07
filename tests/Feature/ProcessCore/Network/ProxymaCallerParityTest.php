@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Execution\LlmOptions;
-use App\Dto\Llm\Prompt\LlmPrompt;
 use App\Dto\Procurement\Acquisition\Listing\ListingFetched;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
@@ -14,11 +12,11 @@ use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
-use App\Exceptions\Llm\UnsupportedConsumer;
 use App\Models\Llm\Provider;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use App\Services\Llm\Providers\CatalogOnlyProvider;
+use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Platforms\Eis\Filters\Okpd2NodeSynchronizer;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\NetworkProbeReconcileCategory;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
@@ -233,17 +231,16 @@ test('смена generation между подготовкой и claim запр�
     }
 });
 
-test('package path не даёт OpenAI caller присвоить provider без financial owner', function (): void {
+test('package path не даёт unconfigured provider получить сетевой транспорт без owning gate', function (): void {
     $wire = new WireFixture;
     try {
         CallerFixtures::provider($wire);
         Provider::factory()->create(['code' => 'wire', 'is_active' => true]);
         ProxymaCallerFixtures::install($wire);
-        expect(fn () => app(CatalogOnlyProvider::class)->complete(
-            new LlmPrompt(systemPart: 'fixture'),
-            new LlmOptions('wire', 'wire-model', 0.0, 32, baseUrl: $wire->url('/v1')->reveal())))
-            ->toThrow(UnsupportedConsumer::class);
-        expect($wire->receipts())->toBeEmpty()->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(0);
+        expect(app(ProviderCodecs::class)->has('wire'))->toBeFalse()
+            ->and(app(AnalysisProviderConnections::class)->profileOptions())->toBe([])
+            ->and($wire->receipts())->toBeEmpty()
+            ->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(0);
     } finally {
         $wire->stop();
     }

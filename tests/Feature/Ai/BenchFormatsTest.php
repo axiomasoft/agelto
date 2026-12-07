@@ -2,34 +2,24 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Execution\LlmStructuredResponse;
-use App\Dto\Llm\Execution\LlmUsage;
-use App\Enums\Llm\FinishReason;
 use App\Enums\Procurement\Ai\GoldSource;
-use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Models\Llm\LlmCall;
-use App\Models\Llm\LlmRoute;
-use App\Models\Llm\Provider;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
-use App\Services\Llm\Providers\CatalogOnlyProvider;
 use App\Services\Procurement\Bench\FormatBenchRunner;
 use App\Services\Procurement\Prepare\RepresentationResolver;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Tests\Support\Doubles\FakeLlmProvider;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
 
 beforeEach(fn () => StoredDocumentFixtures::reset());
 
-// Harness бенчмарка форматов (Scope Included ): сухой обход БЕЗ LLM-вызова + сейм
-// принуждения представления. `FakeLlmProvider` — единственный допустимый провайдер в тестах
-// (реальный вызов — блокирующее замечание, `.claude/rules/agelto-reviewer-overrides.md`).
+// Harness бенчмарка форматов: сухой обход БЕЗ LLM-вызова + принуждение представления.
 
 function benchFixture(string $code = 'EST-XLSX-KS2-001'): Fixture
 {
@@ -72,63 +62,6 @@ function benchDatasetExample(Fixture $fixture, DocumentVersion $version): Datase
     ]);
 }
 
-function seedBenchRoute(FakeLlmProvider $fake): void
-{
-    app()->instance(CatalogOnlyProvider::class, $fake);
-
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
-
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate',
-        'purpose' => EstimateLlmPurpose::ExtractRows->value,
-        'provider_id' => $provider->id,
-        'model' => 'gemini-2.5-flash',
-        'priority' => 0,
-    ]);
-}
-
-/**
- * @param  array<string, mixed>  $data
- */
-function benchStructured(array $data): LlmStructuredResponse
-{
-    return new LlmStructuredResponse(
-        data: $data,
-        usage: new LlmUsage(promptTokens: 500, completionTokens: 50, cachedTokens: 0, totalTokens: 550),
-        finishReason: FinishReason::Stop,
-        raw: json_encode($data, JSON_THROW_ON_ERROR),
-    );
-}
-
-/**
- * Минимальный цикл `runWholeDocument()` в 3 вызова: паспорт с готовыми итогами (totals_done сразу
- * true) → пустой диапазон строк (rows_done) → паспорт-терминатор (смет больше нет).
- */
-function benchMinimalCycle(): array
-{
-    return [
-        benchStructured([
-            'passport' => ['type' => null, 'reference' => null, 'target' => null, 'address' => null, 'generator' => null],
-            'estimate_number' => '1',
-            'currency' => 'RUB',
-            'base_year' => null,
-            'price_level' => null,
-            'rows_expected' => 0,
-            'totals' => ['footer' => [['label' => 'Итого', 'value' => '1.00', 'kind' => null, 'children' => []]]],
-        ]),
-        benchStructured(['rows' => [], 'incomplete_items' => []]),
-        benchStructured([
-            'passport' => ['type' => null, 'reference' => null, 'target' => null, 'address' => null, 'generator' => null],
-            'estimate_number' => null,
-            'currency' => 'RUB',
-            'base_year' => null,
-            'price_level' => null,
-            'rows_expected' => 0,
-            'totals' => null,
-        ]),
-    ];
-}
-
 beforeEach(function (): void {
     Storage::fake('s3');
     Storage::fake('estimates');
@@ -149,8 +82,6 @@ test('сухой прогон не делает ни одного LLM-вызов
         'token_estimate' => 500,
     ]);
     Storage::disk('s3')->put('documents/xlsx/grid.txt', str_repeat('a', 2000));
-
-    seedBenchRoute(FakeLlmProvider::succeeding(benchStructured(['rows' => [], 'incomplete_items' => []])));
 
     $before = LlmCall::query()->count();
 
@@ -173,8 +104,6 @@ test('ячейка с несуществующим вариантом — not_ap
     $fixture = benchFixture();
     [, $version] = benchDocumentAndVersion();
     benchDatasetExample($fixture, $version);
-
-    seedBenchRoute(FakeLlmProvider::succeeding(benchStructured(['rows' => [], 'incomplete_items' => []])));
 
     $artifact = app(FormatBenchRunner::class)->run([$fixture->code], ['pdf_ocr'], dryRun: true, limit: null);
 
@@ -231,8 +160,6 @@ test('документ — НЕ рабочая копия этого этало�
     benchDatasetExample($fixture, $version);
     $fixture->update(['document_id' => Document::factory()->create()->id]);
 
-    seedBenchRoute(FakeLlmProvider::succeeding(benchStructured(['rows' => [], 'incomplete_items' => []])));
-
     $artifact = app(FormatBenchRunner::class)->run([$fixture->code], [], dryRun: true, limit: null);
 
     expect($artifact['cells'])->toBeEmpty()
@@ -253,8 +180,6 @@ test('эталон без детерминированного gold пропущ
     ]);
     [, $version] = benchDocumentAndVersion();
     benchDatasetExample($fixture, $version);
-
-    seedBenchRoute(FakeLlmProvider::succeeding(benchStructured(['rows' => [], 'incomplete_items' => []])));
 
     $artifact = app(FormatBenchRunner::class)->run([$fixture->code], [], dryRun: true, limit: null);
 
@@ -278,8 +203,6 @@ test('повторный сухой прогон даёт тот же артеф
     ]);
     Storage::disk('s3')->put('documents/xlsx/grid.txt', str_repeat('a', 2000));
 
-    seedBenchRoute(FakeLlmProvider::succeeding(benchStructured(['rows' => [], 'incomplete_items' => []])));
-
     $runner = app(FormatBenchRunner::class);
     $first = $runner->run([$fixture->code], ['text_grid'], dryRun: true, limit: null);
     $second = $runner->run([$fixture->code], ['text_grid'], dryRun: true, limit: null);
@@ -296,8 +219,6 @@ test('artisan(estimate:bench:formats) без --out пишет артефакт �
     $fixture = benchFixture();
     [, $version] = benchDocumentAndVersion();
     benchDatasetExample($fixture, $version);
-
-    seedBenchRoute(FakeLlmProvider::succeeding(benchStructured(['rows' => [], 'incomplete_items' => []])));
 
     $this->artisan('estimate:bench:formats', ['--code' => [$fixture->code], '--dry-run' => true])
         ->assertExitCode(0);

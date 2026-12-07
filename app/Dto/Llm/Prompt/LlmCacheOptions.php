@@ -7,7 +7,7 @@ namespace App\Dto\Llm\Prompt;
 use Carbon\CarbonInterval;
 
 /**
- * Параметры создания explicit context cache (`SupportsContextCaching::createCache`).
+ * Параметры создания explicit context cache (legacy Gemini 3 / 2.5).
  */
 final readonly class LlmCacheOptions
 {

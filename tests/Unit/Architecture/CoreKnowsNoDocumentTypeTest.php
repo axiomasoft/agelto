@@ -60,13 +60,13 @@ test('периметр ядра собран правилом вычитания
 
     // Счётчик — канарейка периметра ядра: любой добавленный или удалённый файл ядра
     // меняет число и требует осознанно обновить его здесь вместе с причиной в коммите.
-    // 170 = 169 + ManualDocumentAnalysis, the document-type-neutral operator queue.
-    expect($classes)->toHaveCount(170)
+    // 167 = 170 + 7 новых моделей/репозиториев единого LLM-каталога - 10 удалённых legacy LlmRoute/Prism файлов (P2.1).
+    expect($classes)->toHaveCount(167)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\DiagnosticSourceMethod')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')
-        ->and(array_column($classes, 'class'))->toContain('App\Services\Llm\Providers\CatalogOnlyProvider')
-        ->and(array_column($classes, 'class'))->not->toContain('App\Services\Llm\Providers\UnsupportedProvider', 'App\Services\Llm\Providers\OpenAiCompatibleProvider')
+        ->and(array_column($classes, 'class'))->toContain('App\Models\Llm\LlmModel', 'App\Models\Llm\LlmRoutingPolicy', 'App\Repositories\Llm\Catalog\LlmModelRepository')
+        ->and(array_column($classes, 'class'))->not->toContain('App\Services\Llm\Providers\UnsupportedProvider', 'App\Services\Llm\Providers\OpenAiCompatibleProvider', 'App\Services\Llm\Providers\CatalogOnlyProvider')
         ->and(array_column($classes, 'class'))->not->toContain('App\Jobs\Procurement\Analyzers\Estimate\EstimateExtractionJob');
 });
 

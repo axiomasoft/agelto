@@ -3,8 +3,6 @@
 declare(strict_types=1);
 
 use App\Actions\Procurement\Process\CancelWork;
-use App\Dto\Llm\Execution\LlmOptions;
-use App\Dto\Llm\Prompt\LlmPrompt;
 use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
@@ -14,14 +12,17 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Exceptions\Llm\UnsupportedConsumer;
+use App\Exceptions\Llm\OperationDenied;
+use App\Exceptions\Llm\UnknownProviderDriver;
 use App\Exceptions\Procurement\Ai\AnalysisRunAlreadyActive;
+use App\Models\Llm\Provider;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisReviewRepository;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
+use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\LlmProviderFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
@@ -127,13 +128,11 @@ test('review repository rejects result and execution writes while preserving all
     expect($analysis->fresh()->storedScreeningResult()->summary)->toBe('Локальная смета');
 });
 
-test('providers without a registered owning gate reject synchronous paid methods before HTTP', function (): void {
-    $prompt = new LlmPrompt('fixture', []);
-    $options = new LlmOptions(provider: 'fixture', model: 'fixture', temperature: 0, maxTokens: 64);
-    foreach (['gemini', 'openai_compatible'] as $driver) {
-        $provider = app(LlmProviderFactory::class)->forDriver($driver);
-        expect(fn () => $provider->complete($prompt, $options))->toThrow(UnsupportedConsumer::class);
-    }
+test('providers without a registered owning gate or unknown driver fail closed before HTTP', function (): void {
+    Provider::factory()->create(['code' => 'unknown-test', 'driver' => 'unknown-driver', 'is_active' => true]);
+    expect(fn () => app(LlmProviderFactory::class)->networkOrigins())->toThrow(UnknownProviderDriver::class)
+        ->and(fn () => app(AnalysisProviderConnections::class)->preferred())->toThrow(OperationDenied::class)
+        ->and(app(ProviderCodecs::class)->has('unknown-driver'))->toBeFalse();
     Http::assertNothingSent();
 });
 

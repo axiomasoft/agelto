@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Guards\Admin\Roles;
 
-use App\Guards\Admin\Permissions\AiRoutePermission;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Guards\Admin\Permissions\ControlScopePermission;
 use App\Guards\Admin\Permissions\CrawlerPermission;
@@ -69,7 +68,6 @@ final class OperatorRole extends BaseRole
             ExecutionTargetPermission::ViewAny,
             ExecutionTargetPermission::View,
             ExecutionTargetPermission::Update,
-            ...$this->crud(AiRoutePermission::class),
             ...$this->crud(PromptPermission::class),
             ...$this->crud(DatasetExamplePermission::class),
             // Прогоны: наблюдение + управление (возобновить/сброс), без create/delete.

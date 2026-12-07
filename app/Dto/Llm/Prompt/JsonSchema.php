@@ -7,8 +7,7 @@ namespace App\Dto\Llm\Prompt;
 /**
  * `responseJsonSchema` для structured output — обёртка над массивом от
  * `JsonSchemaGenerator`. Держим доменной DTO, а не сырым `array`/фреймворковым
- * `Illuminate\JsonSchema\JsonSchema` (тот — для миграций/валидации запросов, другая семантика):
- * контракт `LlmProvider` не должен зависеть ни от Prism, ни от Illuminate JSON Schema напрямую.
+ * `Illuminate\JsonSchema\JsonSchema` (тот — для миграций/валидации запросов, другая семантика).
  */
 final readonly class JsonSchema
 {

@@ -104,6 +104,9 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
         'filament.admin.resources.procurement.crawler.source-circuits.index',
         'filament.admin.resources.procurement.crawler.runs.index',
         'filament.admin.resources.procurement.crawler.runs.view',
+        'filament.admin.resources.procurement.ai.llm-routes.index',
+        'filament.admin.resources.procurement.ai.llm-routes.create',
+        'filament.admin.resources.procurement.ai.llm-routes.edit',
     ];
     expect(array_column($historical, 'name'))->toContain(...$retired);
     // Explicit /delta; the frozen historical matrix remains byte-identical.
@@ -113,7 +116,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(67)
+        ->toHaveCount(64)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

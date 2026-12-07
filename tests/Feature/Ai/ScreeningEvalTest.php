@@ -2,31 +2,21 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Execution\LlmStructuredResponse;
-use App\Dto\Llm\Execution\LlmUsage;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\CoreLlmPurpose;
-use App\Enums\Llm\FinishReason;
-use App\Models\Llm\LlmRoute;
-use App\Models\Llm\Provider;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
-use App\Services\Llm\Providers\CatalogOnlyProvider;
 use App\Services\Procurement\Screening\ScreeningEvalMetrics;
 use Illuminate\Support\Facades\Storage;
-use Tests\Support\Doubles\FakeLlmProvider;
 
 /**
- * ветка `estimate:eval:run --task=screening` прогоняет `ScreeningProcessor` (боевой маршрут через
- * `LlmRouteResolver`) по `prc_ai_dataset_examples(task=screening)` и сравнивает `document_type`
+ * ветка `estimate:eval:run --task=screening` прогоняет `ScreeningProcessor`
+ * по `prc_ai_dataset_examples(task=screening)` и сравнивает `document_type`
  * предсказания с `gold.document_type` через `ScreeningEvalMetrics`, независимый от extraction
- * `EvalMetrics` (§8.4, НЕ трогается — Validation-критерий 4). `FakeLlmProvider` — тот же приём,
- * что `EvalRunTest` (extraction): «FakeLlm недопустим» относится к БОЕВОМУ прогону владельца
- * (Implementation Rules), не к тестам самой команды.
+ * `EvalMetrics` (§8.4).
  */
 function screeningEvalFixturePath(): string
 {
@@ -50,46 +40,6 @@ function seedScreeningEvalDocumentVersion(Document $document): DocumentVersion
         'mime' => 'application/pdf',
         'storage_path' => $storagePath,
         'downloaded_at' => now(),
-    ]);
-}
-
-function seedScreeningEvalRoute(FakeLlmProvider $fake): void
-{
-    app()->instance(CatalogOnlyProvider::class, $fake);
-
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
-
-    LlmRoute::factory()->create([
-        'document_type' => 'any',
-        'purpose' => CoreLlmPurpose::Screening->value,
-        'provider_id' => $provider->id,
-        'model' => 'gemini-2.5-flash',
-        'priority' => 0,
-    ]);
-}
-
-/**
- * @param  array<string, mixed>  $data
- */
-function screeningEvalStructured(array $data): LlmStructuredResponse
-{
-    return new LlmStructuredResponse(
-        data: $data,
-        usage: new LlmUsage(promptTokens: 50, completionTokens: 10, cachedTokens: 0, totalTokens: 60),
-        finishReason: FinishReason::Stop,
-        raw: json_encode($data, JSON_THROW_ON_ERROR),
-    );
-}
-
-function screeningEvalResult(string $documentType, ?string $classificationNote = null): LlmStructuredResponse
-{
-    return screeningEvalStructured([
-        'document_type' => $documentType,
-        'confidence' => 0.95,
-        'summary' => 'фикстура ScreeningEvalTest',
-        'estimate_cardinality' => $documentType === 'estimate' ? 'single' : 'none',
-        'tags' => [],
-        'classification_note' => $classificationNote,
     ]);
 }
 

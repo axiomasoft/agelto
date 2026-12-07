@@ -9,143 +9,22 @@ $defaultToolTimeoutSeconds = (int) env('AI_TOOLS_DEFAULT_TIMEOUT_SECONDS', 180);
 return [
     /*
     |--------------------------------------------------------------------------
-    | Gemini transport
-    |--------------------------------------------------------------------------
-    |
-    | Ключ/base URL читает Prism (`GEMINI_API_KEY`/`GEMINI_URL`). Здесь — тайминги
-    | Files API (полинг upload до ACTIVE)
-    | и TTL создаваемых explicit context cache по умолчанию (`SupportsContextCaching`).
-    |
-    */
-    'gemini' => [
-        // Таймаут generateContent учитывает reasoning до начала ответа.
-        'request_timeout_seconds' => (int) env('AI_GEMINI_REQUEST_TIMEOUT_SECONDS', 150),
-
-        'files' => [
-            'base_url' => 'https://generativelanguage.googleapis.com',
-            'poll_interval_ms' => (int) env('AI_GEMINI_FILE_POLL_INTERVAL_MS', 500),
-            'poll_timeout_seconds' => (int) env('AI_GEMINI_FILE_POLL_TIMEOUT_SECONDS', 60),
-        ],
-
-        'cache' => [
-            'default_ttl_seconds' => (int) env('AI_GEMINI_CACHE_DEFAULT_TTL_SECONDS', 3600),
-        ],
-
-        /*
-        | Троттлинг вызовов: при `max<=0` или в юнит-тестах запрос
-        | выполняется без троттла. Стартовые лимиты не откалиброваны против реальной квоты
-        | провайдера — default выключен, включается явным env в проде.
-        */
-        'rate_limit' => [
-            'max' => (int) env('AI_GEMINI_RATE_LIMIT_MAX', 0),
-            'every_seconds' => (int) env('AI_GEMINI_RATE_LIMIT_EVERY_SECONDS', 60),
-            'block_seconds' => (int) env('AI_GEMINI_RATE_LIMIT_BLOCK_SECONDS', 30),
-        ],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Capability-матрица моделей
-    |--------------------------------------------------------------------------
-    |
-    | Цены `$/1M` токенов (Standard-тариф, без Batch);
-    | `cached_per_1m` — тариф implicit/explicit cache-hit токенов (LlmCallRecorder::costMicros).
-    | Preflight сверяет `max_request_file_mb`/`max_pages`/`supports_files_api` до upload.
-    | `eol_date` и `successor` задают настроенную дату окончания поддержки и модель-преемника.
-    |
-    | Цена gemini-2.5-pro задана для ≤200k input-токенов; тариф большего контекста
-    | здесь не моделируется.
-    |
-    | `max_output_tokens` — потолок ВЫВОДА модели (`maxOutputTokens`, включает
-    | reasoning-токены thinking-моделей), вход fail-fast проверки `LlmRouteResolver`. Ставится
-    | только моделям с подтверждённым лимитом; отсутствие ключа отключает эту проверку.
-    |
-    */
-    /*
-    |--------------------------------------------------------------------------
     | EOL-мониторинг моделей (`process:diagnostics`)
     |--------------------------------------------------------------------------
     |
-    | Сколько дней до `capabilities.<model>.eol_date` считать «пора алертить» для модели
-    | активного маршрута (`llm_routes.is_active`).
+    | Сколько дней до `llm_models.eol_date` считать «пора алертить» для модели
+    | активной политики маршрутизации (`llm_routing_policies.is_active`).
     |
     */
     'model_eol_warn_days' => (int) env('AI_MODEL_EOL_WARN_DAYS', 30),
-
-    'capabilities' => [
-        'gemini-2.5-flash-lite' => [
-            'input_per_1m' => 0.10,
-            'output_per_1m' => 0.40,
-            'cached_per_1m' => 0.01,
-            'max_request_file_mb' => 50,
-            'max_pages' => 1000,
-            'supports_files_api' => true,
-            'eol_date' => '2026-10-16',
-            'successor' => 'gemini-3.1-flash-lite',
-        ],
-        'gemini-2.5-flash' => [
-            'input_per_1m' => 0.30,
-            'output_per_1m' => 2.50,
-            'cached_per_1m' => 0.03,
-            'max_request_file_mb' => 50,
-            'max_pages' => 1000,
-            'supports_files_api' => true,
-            'eol_date' => '2026-10-16',
-            'successor' => 'gemini-3.5-flash',
-        ],
-        'gemini-2.5-pro' => [
-            'input_per_1m' => 1.25,
-            'output_per_1m' => 10.00,
-            'cached_per_1m' => 0.125,
-            'max_request_file_mb' => 50,
-            'max_pages' => 1000,
-            'supports_files_api' => true,
-            'eol_date' => '2026-10-16',
-            'successor' => 'gemini-3.1-pro-preview',
-        ],
-
-        // Транспортные лимиты 3.x унаследованы от 2.5 как рабочее допущение;
-        // при смене модели их нужно сверять с документацией провайдера.
-        'gemini-3.1-flash-lite' => [
-            'input_per_1m' => 0.25,
-            'output_per_1m' => 1.50,
-            'cached_per_1m' => 0.025,
-            'max_request_file_mb' => 50,
-            'max_pages' => 1000,
-            'supports_files_api' => true,
-            'eol_date' => '2027-05-07',
-            'successor' => 'gemini-3.5-flash-lite',
-        ],
-        'gemini-3.5-flash' => [
-            'input_per_1m' => 1.50,
-            'output_per_1m' => 9.00,
-            'cached_per_1m' => 0.15,
-            'max_request_file_mb' => 50,
-            'max_pages' => 1000,
-            'supports_files_api' => true,
-            'max_output_tokens' => 65536,
-            'eol_date' => null,
-            'successor' => null,
-        ],
-        'gemini-3.1-pro-preview' => [
-            'input_per_1m' => 2.00,
-            'output_per_1m' => 12.00,
-            'cached_per_1m' => 0.20,
-            'max_request_file_mb' => 50,
-            'max_pages' => 1000,
-            'supports_files_api' => true,
-            'eol_date' => null,
-            'successor' => null,
-        ],
-    ],
 
     /*
     |--------------------------------------------------------------------------
     | Отчёт стоимости (`ai:cost-report`)
     |--------------------------------------------------------------------------
     |
-    | `cost_micros` в reporting projection — доллары ×1e6 (цены
-    | `capabilities.*` уже в $). `rub_per_usd` — статический курс для дублирующей рублёвой колонки
+    | `cost_micros` в reporting projection — доллары ×1e6.
+    | `rub_per_usd` — статический курс для дублирующей рублёвой колонки
     | отчёта (никакого внешнего FX API в этом item'е, YAGNI) — меняется по факту env, не привязан
     | к ЦБ РФ.
     |

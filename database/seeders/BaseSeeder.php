@@ -15,7 +15,7 @@ final class BaseSeeder extends Seeder
     {
         $this->call([
             PlatformSeeder::class,
-            AiRoutingSeeder::class,
+            LlmCatalogSeeder::class,
             PromptSeeder::class,
             EisPlatformSeeder::class,
             StatusMappingSeeder::class,

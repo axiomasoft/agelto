@@ -17,7 +17,6 @@ use App\Filament\Pages\PromptCompositionPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
-use App\Filament\Resources\Procurement\Ai\LlmRoutes\LlmRouteResource;
 use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
 use App\Filament\Resources\Procurement\Ai\Providers\ProviderResource;
@@ -71,11 +70,11 @@ use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
+use Proxyma\Filament\Pages\Budgets\BudgetsPage;
+use Proxyma\Filament\Pages\Health\HealthPage;
 use Proxyma\Filament\Pages\Operations\AttemptsPage;
 use Proxyma\Filament\Pages\Operations\AuditPage;
 use Proxyma\Filament\Pages\Policy\BindingsPage;
-use Proxyma\Filament\Pages\Budgets\BudgetsPage;
-use Proxyma\Filament\Pages\Health\HealthPage;
 use Proxyma\Filament\Pages\Policy\PolicyInspector;
 use Proxyma\Filament\Resources\Pages\Endpoints;
 use Proxyma\Filament\Resources\Pages\RouteProfiles;
@@ -87,15 +86,13 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FixtureProviderRecoveryResolver;
 use Tests\Support\ProcessCore\LedgerFixtures;
-use Tests\Support\ProcessCore\ProxymaFixtures;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
 pest()->group('e2e', 'exr01');
 
-beforeEach(function (): void {
-});
+beforeEach(function (): void {});
 
 test('навигация и все страницы админки рендерятся на финальной схеме без выведенных из эксплуатации таблиц', function (): void {
     foreach (['prc_source_circuits', 'prc_crawler_runs', 'prc_ai_analysis_runs', 'llm_calls'] as $retiredTable) {
@@ -143,7 +140,6 @@ test('навигация и все страницы админки рендер�
         FixtureResource::class => 'Закупки',
         DatasetExampleResource::class => 'Закупки',
         ProviderResource::class => 'Настройка ИИ',
-        LlmRouteResource::class => 'Настройка ИИ',
         PromptResource::class => 'Настройка ИИ',
         PromptSuggestionResource::class => 'Настройка ИИ',
         OperationLogResource::class => 'Сбор и обработка',

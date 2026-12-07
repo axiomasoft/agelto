@@ -2,15 +2,17 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Execution\LlmStructuredResponse;
-use App\Dto\Llm\Execution\LlmUsage;
+use App\Dto\Llm\Requests\PromptSnapshot;
+use App\Dto\Llm\Requests\StructuredResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\FinishReason;
+use App\Enums\Llm\StructuredDisposition;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
-use App\Services\Llm\Validation\StructuredResponseValidator;
-use App\Services\Llm\Validation\ValidationOutcome;
+use App\Services\Llm\Schema\CanonicalSchemaValidator;
+use App\Services\Llm\Validation\StructuredTaskValidator;
+use App\Services\Procurement\Screening\ScreeningContract;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 /** @return array<string, mixed> */
 function validScreeningResultPayload(array $overrides = []): array
@@ -25,18 +27,16 @@ function validScreeningResultPayload(array $overrides = []): array
     ], ...$overrides];
 }
 
-/** @param array<string, mixed> $payload */
-function screeningValidationOutcome(array $payload): ValidationOutcome
+/**
+ * @param  array<string, mixed>  $payload
+ * @return StructuredResult<ScreeningResult>
+ */
+function screeningValidationOutcome(array $payload): StructuredResult
 {
-    return app(StructuredResponseValidator::class)->validate(
-        new LlmStructuredResponse(
-            data: $payload,
-            usage: new LlmUsage(promptTokens: 1, completionTokens: 1, cachedTokens: 0, totalTokens: 2),
-            finishReason: FinishReason::Stop,
-            raw: json_encode($payload, JSON_THROW_ON_ERROR),
-        ),
-        ScreeningResult::class,
-    );
+    $task = (new ScreeningContract)->task(new PromptSnapshot('Screening validation.', 1));
+
+    return (new StructuredTaskValidator(new CanonicalSchemaValidator))
+        ->validate($task, json_encode($payload, JSON_THROW_ON_ERROR), 'STOP');
 }
 
 test('гидрирует и нормализует полный v2 JSON-ответ скрининга', function (): void {
@@ -65,7 +65,7 @@ test('summary, tags и cardinality обязательны, а legacy description
     $legacy = validScreeningResultPayload(['description' => 'старое поле']);
     unset($legacy['summary']);
 
-    expect(screeningValidationOutcome($legacy)->isOk())->toBeFalse();
+    expect(screeningValidationOutcome($legacy)->disposition)->not->toBe(StructuredDisposition::Accepted);
 });
 
 test('отклоняет пустое или слишком длинное summary и confidence вне диапазона', function (): void {
@@ -75,7 +75,7 @@ test('отклоняет пустое или слишком длинное summa
         ['confidence' => -0.01],
         ['confidence' => 1.01],
     ] as $overrides) {
-        expect(screeningValidationOutcome(validScreeningResultPayload($overrides))->isOk())->toBeFalse();
+        expect(screeningValidationOutcome(validScreeningResultPayload($overrides))->disposition)->not->toBe(StructuredDisposition::Accepted);
     }
 });
 
@@ -85,7 +85,7 @@ test('отклоняет невалидную пару document type и estimate
         ['document_type' => 'protocol', 'estimate_cardinality' => 'multiple'],
         ['document_type' => 'tech_spec', 'estimate_cardinality' => 'unknown'],
     ] as $overrides) {
-        expect(screeningValidationOutcome(validScreeningResultPayload($overrides))->isOk())->toBeFalse();
+        expect(screeningValidationOutcome(validScreeningResultPayload($overrides))->disposition)->not->toBe(StructuredDisposition::Accepted);
     }
 });
 
@@ -96,6 +96,7 @@ test('отклоняет пустые, повторные и чрезмерны�
         ['tags' => array_fill(0, 13, 'tag')],
         ['tags' => array_fill(0, 9, str_repeat('я', 64))],
     ] as $overrides) {
-        expect(screeningValidationOutcome(validScreeningResultPayload($overrides))->isOk())->toBeFalse();
+        expect(fn () => ScreeningResult::validateAndCreate(validScreeningResultPayload($overrides)))
+            ->toThrow(InvalidArgumentException::class);
     }
 });

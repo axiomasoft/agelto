@@ -81,9 +81,11 @@ final class ViewDocument extends ViewRecord
         }
 
         $remote = config('llm.agenthub.enabled') === true
-            ? ExecutionTarget::query()->selectable()->orderBy('display_name')
+            ? ExecutionTarget::query()->with(['account', 'model'])->selectable()->orderBy('priority')
                 ->get()->mapWithKeys(fn (ExecutionTarget $target): array => [
-                    'agenthub:'.$target->id => $target->display_name.' · '.$target->account_label.' ('.$target->connection_id.')',
+                    'agenthub:'.$target->id => ($target->model->display_name ?? $target->remote_model_id)
+                        .' · '.($target->account->label ?? $target->account_id)
+                        .' ('.($target->account->remote_connection_id ?? 'default').')',
                 ])->all()
             : [];
 

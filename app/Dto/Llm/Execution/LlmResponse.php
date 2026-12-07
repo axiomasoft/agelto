@@ -7,8 +7,7 @@ namespace App\Dto\Llm\Execution;
 use App\Enums\Llm\FinishReason;
 
 /**
- * Ответ `LlmProvider::complete` — нетипизированный текстовый вызов. `raw` — сырой
- * текст ответа провайдера (запись в object storage — забота `LlmCallRecorder`, не этого DTO).
+ * Нетипизированный текстовый ответ провайдера. `raw` — сырой текст ответа.
  */
 final readonly class LlmResponse
 {

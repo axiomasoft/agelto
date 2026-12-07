@@ -343,7 +343,7 @@ test('разбор вложения восстанавливает потеря�
         $recovery->bindProviderResolver(app(AnalysisProviderRecoveryResolver::class));
         if ($valid) {
             app(ExecutionTargetRepository::class)->sync('default', 2, DB::scalar('SELECT clock_timestamp()::text'), []);
-            expect($target->fresh()->is_available_for_new_runs)->toBeFalse();
+            expect($target->fresh()->is_available_remote)->toBeFalse();
             // A worker can disappear before persisting the delivery outcome.
             FinalizeFixtures::expire($work);
             expect($recovery->recoverExpiredRunning())->toBe(1);

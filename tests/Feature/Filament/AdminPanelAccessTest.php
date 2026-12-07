@@ -18,7 +18,6 @@ use App\Models\User;
 use Filament\Facades\Filament;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 test('суперадмин проходит на admin-панель, пользователь без ролей — нет', function () {
     $panel = Filament::getPanel('admin');
@@ -36,7 +35,7 @@ test('оператор имеет CRUD на конфигурации, управ
     $operator->assignRole(OperatorRole::class);
 
     expect($operator->can('admin.platform.create'))->toBeTrue()
-        ->and($operator->can('admin.ai_route.update'))->toBeTrue()
+        ->and($operator->can('admin.provider.update'))->toBeTrue()
         ->and($operator->can('admin.process_control.cancel_run'))->toBeTrue()
         // прогоны не создаёт/не удаляет, реестр закупок и роли — вне доступа
         ->and($operator->can('admin.process_run.create'))->toBeFalse()
@@ -127,7 +126,7 @@ test('PromptResource вне enum-RBAC каталога, остальные ре�
     expect($operator->can('admin.prompt.update'))->toBeTrue()
         // Остальные enum-RBAC ресурсы (не исключённые) работают как раньше.
         ->and($operator->can('admin.platform.create'))->toBeTrue()
-        ->and($operator->can('admin.ai_route.update'))->toBeTrue();
+        ->and($operator->can('admin.provider.update'))->toBeTrue();
 });
 
 test('PromptResource: без права на промты viewAny/view/create denied несмотря на исключение из enum-каталога', function () {

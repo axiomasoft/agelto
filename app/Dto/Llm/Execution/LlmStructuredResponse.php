@@ -7,9 +7,9 @@ namespace App\Dto\Llm\Execution;
 use App\Enums\Llm\FinishReason;
 
 /**
- * Ответ `LlmProvider::completeStructured` — `$data` decoded JSON ПО СХЕМЕ, ещё не
- * гидратирован в конкретный Data-класс: гидрация и доменная валидация — ответственность каскада
- * (`StructuredResponseValidator`), а не этот транспортный слой. `finishReason` обязателен
+ * Ответ structured generation — `$data` decoded JSON ПО СХЕМЕ, ещё не
+ * гидратирован в конкретный Data-класс: гидрация и доменная валидация — ответственность
+ * `StructuredTaskValidator`, а не этого транспортного слоя. `finishReason` обязателен
  * (не nullable) — гейт MAX_TOKENS применяется ДО json_decode.
  *
  * @param  array<string, mixed>  $data

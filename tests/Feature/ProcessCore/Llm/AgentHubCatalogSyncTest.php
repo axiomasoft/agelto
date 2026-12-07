@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Dto\Llm\AgentHub\ExecutionTargetSnapshot;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Models\Llm\ExecutionTarget;
+use App\Models\Llm\LlmAccount;
+use App\Models\Llm\LlmModel;
 use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use App\Services\Llm\AgentHub\AgentHubCatalogSynchronizer;
 use App\Services\Llm\AgentHub\AgentHubConnection;
@@ -17,11 +19,22 @@ use Tests\Support\ProcessCore\Http\WireFixture;
 pest()->group('analysis-execution', 'provider-and-worker-recovery');
 
 test('платная цель AgentHub принимает вложение только с поддержкой вложений и нормализации', function (array $capabilities): void {
+    $account = new LlmAccount;
+    $account->forceFill([
+        'execution_via' => 'agenthub_api',
+        'billing_mode' => 'metered_api',
+    ]);
+    $model = new LlmModel;
+    $model->forceFill([
+        'capabilities' => [],
+    ]);
     $target = new ExecutionTarget;
     $target->forceFill([
-        'remote_kind' => 'api', 'billing_mode' => 'metered_api',
-        'allowed_efforts' => [], 'capabilities' => $capabilities,
+        'allowed_efforts' => [],
+        'capabilities_override' => $capabilities,
     ]);
+    $target->setRelation('account', $account);
+    $target->setRelation('model', $model);
 
     expect(fn () => ExecutionTargetSnapshot::select($target, null, true))
         ->toThrow(InvalidArgumentException::class, 'Цель AgentHub не поддерживает этот режим, усилие или условия тарификации.');
@@ -50,13 +63,13 @@ test('каталог скрывает недоступную учётку для
 
         expect($sync->sync())->toBe(1)
             ->and($target->fresh()->getAttribute('availability'))->toBe($availability)
-            ->and($target->fresh()->is_available_for_new_runs)->toBeFalse()
+            ->and($target->fresh()->is_available_remote)->toBeFalse()
             ->and(ExecutionTarget::query()->selectable()->exists())->toBeFalse()
             ->and(fn () => DB::transaction(fn () => app(ExecutionTargetRepository::class)->selectable($target->id)))
             ->toThrow(InvalidArgumentException::class);
         $restored = app(AnalysisProviderConnections::class)->for(PinnedLlmContext::restore($context->json));
         expect($restored->context->options['remote_account_id'])->toBe(AgentHubFixtures::ACCOUNT)
-            ->and($restored->context->model)->toBe($target->model_id)
+            ->and($restored->context->model)->toBe($target->remote_model_id)
             ->and(ExecutionTarget::query()->sole()->id)->toBe($target->id);
     } finally {
         $wire->stop();
@@ -91,7 +104,7 @@ test('сбой каталога сохраняет кэш, исчезнувша�
         }
         DB::table('pxm_budgets')->update(['tat' => DB::raw('clock_timestamp()'), 'send_tat' => DB::raw('clock_timestamp()')]);
         expect($sync->sync())->toBe(0)
-            ->and($target->fresh()->is_available_for_new_runs)->toBeFalse()
+            ->and($target->fresh()->is_available_remote)->toBeFalse()
             ->and($target->fresh()->locally_enabled)->toBeFalse()
             ->and(DB::table('llm_budget_periods')->count())->toBe($periods);
         expect(fn () => DB::transaction(fn () => app(ExecutionTargetRepository::class)->selectable($target->id)))

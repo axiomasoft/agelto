@@ -24,25 +24,43 @@ final readonly class ExecutionTargetSnapshot
 
     public static function select(ExecutionTarget $target, ?string $effort, bool $attached): self
     {
-        $effort ??= $target->default_effort;
-        $metered = $target->billing_mode === 'metered_api';
-        if (($effort === null && $target->allowed_efforts !== [])
-            || ($effort !== null && ! in_array($effort, $target->allowed_efforts, true))
-            || ! in_array([$target->remote_kind, $target->billing_mode], [['cli', 'subscription_quota'], ['api', 'metered_api']], true)
-            || ($attached && (($target->capabilities['supports_attachments'] ?? false) !== true
-                || ($metered && ($target->capabilities['normalized_files'] ?? false) !== true)))) {
+        $account = $target->account;
+        if ($account === null) {
+            throw new \InvalidArgumentException('Цель AgentHub не привязана к аккаунту.');
+        }
+
+        $allowedEfforts = $target->effectiveAllowedEfforts();
+        $effort ??= $target->effectiveDefaultEffort();
+        $billingMode = $account->billing_mode;
+        $remoteKind = $account->execution_via === 'agenthub_cli' ? 'cli' : 'api';
+        $metered = $billingMode === 'metered_api';
+        $capabilities = $target->effectiveCapabilities();
+
+        if (($effort === null && $allowedEfforts !== [])
+            || ($effort !== null && ! in_array($effort, $allowedEfforts, true))
+            || ! in_array([$remoteKind, $billingMode], [['cli', 'subscription_quota'], ['api', 'metered_api']], true)
+            || ($attached && (($capabilities['supports_attachments'] ?? false) !== true
+                || ($metered && ($capabilities['normalized_files'] ?? false) !== true)))) {
             throw new \InvalidArgumentException('Цель AgentHub не поддерживает этот режим, усилие или условия тарификации.');
         }
 
         $pricing = null;
         if ($metered) {
-            $catalogPricing = $target->pricing ?? [];
+            $catalogPricing = $target->effectivePricing();
             AgentHubPricing::metered($catalogPricing);
             $pricing = CanonicalJson::encode($catalogPricing);
         }
 
-        return new self($target->connection_id, $target->remote_account_id, $target->remote_provider,
-            $target->model_id, $target->billing_mode, $target->catalog_revision, $effort, $pricing);
+        return new self(
+            $account->remote_connection_id ?? 'default',
+            $account->remote_account_id ?? $account->id,
+            $account->remote_provider ?? 'agenthub',
+            $target->remote_model_id,
+            $billingMode,
+            $target->catalog_revision ?? 0,
+            $effort,
+            $pricing,
+        );
     }
 
     /** @param array<string, bool|int|string|null> $contract */

@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Execution\LlmStructuredResponse;
-use App\Dto\Llm\Execution\LlmUsage;
-use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Enums\Llm\FinishReason;
+use App\Dto\Llm\Requests\PromptSnapshot;
+use App\Enums\Llm\StructuredDisposition;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Document\DocumentFormat;
 use App\Enums\Procurement\Document\PreparationResult;
-use App\Services\Llm\Validation\StructuredResponseValidator;
+use App\Services\Llm\Schema\CanonicalSchemaValidator;
+use App\Services\Llm\Validation\StructuredTaskValidator;
+use App\Services\Procurement\Screening\ScreeningContract;
 use Tests\Support\Documents\DocumentFormatContract;
 
 test('contract has a vector for every taxonomy and format family', function (): void {
@@ -35,14 +35,11 @@ test('rejects cardinality combinations that would lie about visible estimate evi
         'classification_note' => null,
     ], JSON_THROW_ON_ERROR);
 
-    $outcome = (new StructuredResponseValidator)->validate(new LlmStructuredResponse(
-        data: [],
-        usage: new LlmUsage(promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0),
-        finishReason: FinishReason::Stop,
-        raw: $raw,
-    ), ScreeningResult::class);
+    $task = (new ScreeningContract)->task(new PromptSnapshot('Screening contract check.', 1));
+    $result = (new StructuredTaskValidator(new CanonicalSchemaValidator))->validate($task, $raw, 'STOP');
 
-    expect($outcome->isRetryable())->toBeTrue();
+    expect($result->disposition)->toBe(StructuredDisposition::InvalidSemantics)
+        ->and($result->errors)->toContain('screening_cardinality_conflict');
 })->with([
     'estimate cannot claim none' => [AiDocumentType::Estimate->value, EstimateCardinality::None->value],
     'known non-estimate cannot claim one' => [AiDocumentType::TechSpec->value, EstimateCardinality::Single->value],

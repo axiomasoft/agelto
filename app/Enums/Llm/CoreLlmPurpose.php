@@ -17,8 +17,7 @@ enum CoreLlmPurpose: string implements LlmPurpose
     case PromptCritic = 'prompt_critic';
 
     /**
-     * Паритет с `LlmRouteResolver::DEFAULT_TEMPERATURE_BY_PURPOSE` (contract §4.4): все восемь
-     * кейсов обоих enum'ов сегодня дают `0.0` — константа снимается, значения не меняются.
+     * Температура вызова по умолчанию (0.0 для детерминированного структурированного вывода).
      */
     public function defaultTemperature(): float
     {

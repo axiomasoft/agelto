@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Llm\Catalog;
 
 use App\Models\Llm\ExecutionTarget;
+use App\Models\Llm\LlmAccount;
+use App\Models\Llm\LlmModel;
 use App\Models\Llm\Provider;
 use App\Services\Llm\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +24,12 @@ final class ExecutionTargetRepository
 {
     public function selectable(string $id): ExecutionTarget
     {
-        return ExecutionTarget::query()->selectable()->whereKey($id)->lockForUpdate()->first()
+        return ExecutionTarget::query()
+            ->with(['account', 'model'])
+            ->selectable()
+            ->whereKey($id)
+            ->lockForUpdate()
+            ->first()
             ?? throw new \InvalidArgumentException('Цель AgentHub недоступна для новых разборов.');
     }
 
@@ -46,36 +53,168 @@ final class ExecutionTargetRepository
                     return;
                 }
             }
-            $catalog = DB::table('llm_execution_targets')->where('connection_id', $connection);
-            (clone $catalog)->update(['is_available_for_new_runs' => false, 'catalog_revision' => $revision,
-                'synced_at' => $observedAt, 'updated_at' => DB::raw('clock_timestamp()')]);
+
+            $accountIdsForConnection = LlmAccount::query()
+                ->where('provider_id', $provider->id)
+                ->where('remote_connection_id', $connection)
+                ->pluck('id');
+
+            if ($accountIdsForConnection->isNotEmpty()) {
+                DB::table('llm_execution_targets')
+                    ->whereIn('account_id', $accountIdsForConnection->all())
+                    ->update([
+                        'is_available_remote' => false,
+                        'catalog_revision' => $revision,
+                        'synced_at' => $observedAt,
+                        'updated_at' => DB::raw('clock_timestamp()'),
+                    ]);
+            }
+
+            $rawBudget = config("llm.agenthub.connections.{$connection}.budget_account", 'agenthub-default');
+            $budgetAccount = is_string($rawBudget) && $rawBudget !== '' ? $rawBudget : 'agenthub-default';
             $update = [
-                'remote_kind', 'remote_provider', 'account_label', 'display_name', 'allowed_efforts', 'default_effort',
-                'capabilities', 'pricing', 'quota_group', 'billing_mode', 'availability', 'cooldown_until',
-                'catalog_revision', 'synced_at', 'is_available_for_new_runs', 'updated_at',
+                'remote_model_id',
+                'quota_group',
+                'allowed_efforts',
+                'default_effort',
+                'capabilities_override',
+                'pricing_override',
+                'availability',
+                'cooldown_until',
+                'priority',
+                'catalog_revision',
+                'synced_at',
+                'is_available_remote',
+                'updated_at',
             ];
+
             foreach (array_chunk($targets, 500) as $batch) {
                 $rows = [];
                 foreach ($batch as $target) {
+                    LlmModel::assertAllowedModelKey($target['model_id']);
+                    if (($target['capabilities']['allows_free_tier_commercial'] ?? false) === true) {
+                        throw new \InvalidArgumentException('Commercial Free Tier target is prohibited.');
+                    }
+
+                    $account = $this->upsertAccount($provider, $connection, $budgetAccount, $observedAt, $target);
+                    $model = $this->resolveOrCreateModel($target);
+
                     $rows[] = [
-                        'id' => (string) Str::uuid(), 'connection_id' => $connection,
-                        'remote_account_id' => $target['account_id'], 'model_id' => $target['model_id'],
-                        'remote_kind' => $target['kind'], 'remote_provider' => $target['provider'], 'account_label' => $target['label'],
-                        'display_name' => $target['display_name'], 'allowed_efforts' => CanonicalJson::encode($target['allowed_efforts']),
-                        'default_effort' => $target['default_effort'], 'capabilities' => CanonicalJson::encode((object) $target['capabilities']),
-                        'pricing' => isset($target['pricing']) ? CanonicalJson::encode((object) $target['pricing']) : null,
-                        'quota_group' => $target['quota_group'], 'billing_mode' => $target['billing_mode'],
-                        'availability' => $target['availability'], 'cooldown_until' => $target['cooldown_until'],
-                        'catalog_revision' => $revision, 'synced_at' => $observedAt,
-                        'is_available_for_new_runs' => ! in_array($target['availability'], ExecutionTarget::UNAVAILABLE_FOR_NEW_RUNS, true),
+                        'id' => (string) Str::uuid7(),
+                        'account_id' => $account->id,
+                        'model_id' => $model->id,
+                        'remote_model_id' => $target['model_id'],
+                        'quota_group' => $target['quota_group'],
+                        'allowed_efforts' => CanonicalJson::encode($target['allowed_efforts']),
+                        'default_effort' => $target['default_effort'],
+                        'capabilities_override' => CanonicalJson::encode((object) $target['capabilities']),
+                        'pricing_override' => isset($target['pricing']) ? CanonicalJson::encode((object) $target['pricing']) : null,
+                        'availability' => $target['availability'],
+                        'cooldown_until' => $target['cooldown_until'],
+                        'priority' => $target['kind'] === 'cli' ? 10 : 60,
+                        'catalog_revision' => $revision,
+                        'synced_at' => $observedAt,
+                        'is_available_remote' => ! in_array($target['availability'], ExecutionTarget::UNAVAILABLE_FOR_NEW_RUNS, true),
                         'updated_at' => DB::raw('clock_timestamp()'),
                     ];
                 }
-                DB::table('llm_execution_targets')->upsert($rows, ['connection_id', 'remote_account_id', 'model_id'], $update);
+                DB::table('llm_execution_targets')->upsert($rows, ['account_id', 'model_id'], $update);
             }
+
             $watermarks[$connection] = ['revision' => $revision, 'observed_at' => $observedAt];
             $provider->connection_config = $options->put('agenthub_catalog', $watermarks);
             $provider->save();
         });
+    }
+
+    /** @param CatalogTarget $target */
+    private function upsertAccount(
+        Provider $provider,
+        string $connection,
+        string $budgetAccount,
+        string $observedAt,
+        array $target,
+    ): LlmAccount {
+        $executionVia = $target['kind'] === 'cli' ? 'agenthub_cli' : 'agenthub_api';
+
+        /** @var LlmAccount|null $existing */
+        $existing = LlmAccount::query()
+            ->where('remote_connection_id', $connection)
+            ->where('remote_account_id', $target['account_id'])
+            ->first();
+
+        if ($existing !== null) {
+            $existing->forceFill([
+                'provider_id' => $provider->id,
+                'execution_via' => $executionVia,
+                'remote_provider' => $target['provider'],
+                'billing_mode' => $target['billing_mode'],
+                'is_available_remote' => true,
+                'last_synced_at' => $observedAt,
+            ])->save();
+
+            return $existing;
+        }
+
+        $label = $target['label'];
+        if (LlmAccount::query()->where('label', $label)->exists()) {
+            $label = $connection.':'.$label.':'.substr($target['account_id'], 0, 8);
+        }
+
+        /** @var LlmAccount $created */
+        $created = LlmAccount::query()->create([
+            'id' => (string) Str::uuid7(),
+            'provider_id' => $provider->id,
+            'execution_via' => $executionVia,
+            'remote_connection_id' => $connection,
+            'remote_account_id' => $target['account_id'],
+            'remote_provider' => $target['provider'],
+            'label' => $label,
+            'credential_key' => null,
+            'budget_account_id' => $budgetAccount,
+            'billing_mode' => $target['billing_mode'],
+            'billing_tier' => $target['billing_mode'] === 'subscription_quota' ? 'subscription_pro' : 'paid_standard',
+            'status' => 'active',
+            'is_available_remote' => true,
+            'locally_enabled' => true,
+            'last_synced_at' => $observedAt,
+        ]);
+
+        return $created;
+    }
+
+    /** @param CatalogTarget $target */
+    private function resolveOrCreateModel(array $target): LlmModel
+    {
+        /** @var LlmModel|null $existing */
+        $existing = LlmModel::query()->where('model_key', $target['model_id'])->first();
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        $vendor = in_array($target['provider'], ['agy', 'gemini'], true) ? 'gemini' : 'openai';
+
+        /** @var LlmModel $created */
+        $created = LlmModel::query()->create([
+            'model_key' => $target['model_id'],
+            'vendor' => $vendor,
+            'display_name' => $target['display_name'],
+            'complexity_tier' => 'medium',
+            'context_window_tokens' => 1_048_576,
+            'max_output_tokens' => 65_536,
+            'allowed_efforts' => $target['allowed_efforts'],
+            'default_effort' => $target['default_effort'],
+            'capabilities' => $target['capabilities'],
+            'pricing' => $target['pricing'] ?? [
+                'schema_version' => 2,
+                'currency' => 'USD',
+                'input_per_1m' => 0,
+                'output_per_1m' => 0,
+            ],
+            'is_active' => true,
+            'sort_order' => 100,
+        ]);
+
+        return $created;
     }
 }

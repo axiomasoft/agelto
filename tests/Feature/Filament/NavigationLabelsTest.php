@@ -8,7 +8,6 @@ use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
 use App\Filament\Resources\Procurement\Ai\ExecutionTargets\ExecutionTargetResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
-use App\Filament\Resources\Procurement\Ai\LlmRoutes\LlmRouteResource;
 use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
 use App\Filament\Resources\Procurement\Ai\Providers\ProviderResource;
@@ -53,7 +52,6 @@ test('назначает всем обнаруженным ресурсам ос
         DatasetExampleResource::class => ['Настройка ИИ', 'Эталонные ответы', 58],
         ExecutionTargetResource::class => ['Настройка ИИ', 'Доступные агенты', 60],
         ProviderResource::class => ['Настройка ИИ', 'Провайдеры ИИ', 10],
-        LlmRouteResource::class => ['Настройка ИИ', 'Модели для задач', 20],
         PromptResource::class => ['Настройка ИИ', 'Инструкции', 30],
         PromptSuggestionResource::class => ['Настройка ИИ', 'Правки инструкций', 50],
         OperationLogResource::class => ['Сбор и обработка', 'Журнал обработки', 60],

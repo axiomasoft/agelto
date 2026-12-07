@@ -8,7 +8,7 @@ use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
-use App\Models\Llm\LlmRoute;
+use App\Models\Llm\LlmModel;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
@@ -169,7 +169,7 @@ final readonly class PipelineDiagnosticsInspector
     }
 
     /**
-     * Модель активного маршрута ближе `config('ai.model_eol_warn_days', 30)` дней к `eol_date`
+     * Модель активной политики маршрутизации ближе `config('ai.model_eol_warn_days', 30)` дней к `eol_date`
      * — защита от «модель молча умерла»; отрицательное число дней — модель УЖЕ прошла
      * `eol_date` (условие `<=` покрывает и этот случай).
      *
@@ -179,24 +179,24 @@ final readonly class PipelineDiagnosticsInspector
     {
         $warnDays = DiagnosticValues::intConfig('ai.model_eol_warn_days', 30);
         $now = CarbonImmutable::now();
-        $capabilities = $this->capabilities();
 
-        $models = LlmRoute::query()->where('is_active', true)->distinct()->pluck('model');
+        $models = LlmModel::query()
+            ->where('is_active', true)
+            ->whereNotNull('eol_date')
+            ->whereHas('routingPolicies', static function ($query): void {
+                $query->where('is_active', true);
+            })
+            ->orderBy('sort_order')
+            ->get();
 
         $near = [];
 
         foreach ($models as $model) {
-            if (! is_string($model) || $model === '') {
+            if ($model->eol_date === null) {
                 continue;
             }
 
-            $eolDate = $capabilities[$model]['eol_date'] ?? null;
-
-            if ($eolDate === null) {
-                continue;
-            }
-
-            $eol = CarbonImmutable::parse($eolDate);
+            $eol = $model->eol_date;
             $daysLeft = (int) $now->diffInDays($eol, absolute: true);
 
             if ($eol->isPast()) {
@@ -204,8 +204,8 @@ final readonly class PipelineDiagnosticsInspector
             }
 
             if ($daysLeft <= $warnDays) {
-                $successor = $capabilities[$model]['successor'] ?? '?';
-                $near[] = "{$model} (осталось {$daysLeft}д, преемник {$successor})";
+                $successor = $model->successor_model_key ?? '?';
+                $near[] = "{$model->model_key} (осталось {$daysLeft}д, преемник {$successor})";
             }
         }
 
@@ -313,41 +313,5 @@ final readonly class PipelineDiagnosticsInspector
         }
 
         return (float) $value;
-    }
-
-    /**
-     * @return array<string, array{eol_date?: string, successor?: string}>
-     */
-    private function capabilities(): array
-    {
-        $value = config('ai.capabilities', []);
-
-        if (! is_array($value)) {
-            throw new LogicException('ai.capabilities должен быть массивом моделей.');
-        }
-
-        $capabilities = [];
-
-        foreach ($value as $model => $attributes) {
-            if (! is_string($model) || ! is_array($attributes)) {
-                throw new LogicException('Каждая capability должна иметь строковый код модели и массив атрибутов.');
-            }
-
-            $capability = [];
-            $eolDate = $attributes['eol_date'] ?? null;
-            $successor = $attributes['successor'] ?? null;
-
-            if ($eolDate !== null) {
-                $capability['eol_date'] = DiagnosticValues::stringValue($eolDate, "eol_date модели {$model}");
-            }
-
-            if ($successor !== null) {
-                $capability['successor'] = DiagnosticValues::stringValue($successor, "successor модели {$model}");
-            }
-
-            $capabilities[$model] = $capability;
-        }
-
-        return $capabilities;
     }
 }

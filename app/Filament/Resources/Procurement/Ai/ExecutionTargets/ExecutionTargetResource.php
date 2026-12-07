@@ -13,6 +13,7 @@ use Filament\Resources\Resource;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 final class ExecutionTargetResource extends Resource
 {
@@ -33,14 +34,29 @@ final class ExecutionTargetResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(static fn (Builder $query): Builder => $query->with(['account', 'model']))
             ->columns([
-                TextColumn::make('display_name')->label('Модель')->description(fn (ExecutionTarget $target): string => $target->model_id)->searchable(),
-                TextColumn::make('remote_provider')->label('Провайдер')->badge(),
-                TextColumn::make('account_label')->label('Аккаунт')->searchable(),
+                TextColumn::make('model.display_name')
+                    ->label('Модель')
+                    ->description(fn (ExecutionTarget $target): string => $target->remote_model_id)
+                    ->searchable(query: static function (Builder $query, string $search): void {
+                        $query->where('remote_model_id', 'ilike', "%{$search}%")
+                            ->orWhereHas('model', static function (Builder $mq) use ($search): void {
+                                $mq->where('display_name', 'ilike', "%{$search}%");
+                            });
+                    }),
+                TextColumn::make('account.remote_provider')->label('Провайдер')->badge(),
+                TextColumn::make('account.label')
+                    ->label('Аккаунт')
+                    ->searchable(query: static function (Builder $query, string $search): void {
+                        $query->whereHas('account', static function (Builder $aq) use ($search): void {
+                            $aq->where('label', 'ilike', "%{$search}%");
+                        });
+                    }),
                 IconColumn::make('locally_enabled')->label('Разрешено в Agelto')->boolean(),
-                IconColumn::make('is_available_for_new_runs')->label('Есть у провайдера')->boolean(),
+                IconColumn::make('is_available_remote')->label('Есть у провайдера')->boolean(),
                 TextColumn::make('availability')->label('Доступность')->badge(),
-                TextColumn::make('connection_id')->label('Подключение')->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('account.remote_connection_id')->label('Подключение')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('allowed_efforts')->label('Глубина анализа')->badge()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('synced_at')->label('Обновлено')->dateTime()->sortable(),
             ])
@@ -53,7 +69,7 @@ final class ExecutionTargetResource extends Resource
                         $record->save();
                     }),
             ])
-            ->defaultSort('account_label');
+            ->defaultSort('priority');
     }
 
     public static function getPages(): array

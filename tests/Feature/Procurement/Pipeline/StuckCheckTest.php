@@ -14,7 +14,8 @@ use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Models\Llm\LlmRoute;
+use App\Models\Llm\LlmModel;
+use App\Models\Llm\LlmRoutingPolicy;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Estimate\Estimate;
@@ -247,17 +248,29 @@ test('всплеск suspicious/invalid смет за окно — алерт', 
     expect($this->telegramWire->receipts())->toHaveCount(1);
 });
 
-test('модель активного маршрута ближе порога к eol_date — алерт с преемником', function () {
+test('модель активной политики маршрутизации ближе порога к eol_date — алерт с преемником', function () {
     $this->travelTo(now()->startOfDay());
-    config([
-        'ai.capabilities.eol-soon-model' => [
-            'eol_date' => now()->addDays(10)->toDateString(),
-            'successor' => 'eol-soon-model-v2',
-        ],
+
+    $model = LlmModel::query()->create([
+        'model_key' => 'eol-soon-model',
+        'vendor' => 'gemini',
+        'display_name' => 'EOL Soon Model',
+        'complexity_tier' => 'medium',
+        'context_window_tokens' => 1_048_576,
+        'max_output_tokens' => 65_536,
+        'pricing' => ['schema_version' => 2, 'currency' => 'USD', 'input_per_1m' => 100_000, 'output_per_1m' => 500_000],
+        'eol_date' => now()->addDays(10)->toDateString(),
+        'successor_model_key' => 'eol-soon-model-v2',
+        'is_active' => true,
     ]);
 
-    LlmRoute::factory()->create([
-        'model' => 'eol-soon-model',
+    LlmRoutingPolicy::query()->create([
+        'document_type' => 'any',
+        'purpose' => 'screening',
+        'complexity_tier' => 'triage',
+        'priority' => 0,
+        'model_id' => $model->id,
+        'input_mode' => 'windowed_structured',
         'is_active' => true,
     ]);
 
@@ -280,16 +293,27 @@ test('модель активного маршрута ближе порога �
         ->and($receipts[0]['body_sha256'])->toBe(hash('sha256', $expectedPayload));
 });
 
-test('модель НЕактивного маршрута близко к eol_date не алертит', function () {
-    config([
-        'ai.capabilities.eol-soon-model' => [
-            'eol_date' => now()->addDays(10)->toDateString(),
-            'successor' => 'eol-soon-model-v2',
-        ],
+test('модель НЕактивной политики маршрутизации близко к eol_date не алертит', function () {
+    $model = LlmModel::query()->create([
+        'model_key' => 'eol-soon-model',
+        'vendor' => 'gemini',
+        'display_name' => 'EOL Soon Model',
+        'complexity_tier' => 'medium',
+        'context_window_tokens' => 1_048_576,
+        'max_output_tokens' => 65_536,
+        'pricing' => ['schema_version' => 2, 'currency' => 'USD', 'input_per_1m' => 100_000, 'output_per_1m' => 500_000],
+        'eol_date' => now()->addDays(10)->toDateString(),
+        'successor_model_key' => 'eol-soon-model-v2',
+        'is_active' => true,
     ]);
 
-    LlmRoute::factory()->create([
-        'model' => 'eol-soon-model',
+    LlmRoutingPolicy::query()->create([
+        'document_type' => 'any',
+        'purpose' => 'screening',
+        'complexity_tier' => 'triage',
+        'priority' => 0,
+        'model_id' => $model->id,
+        'input_mode' => 'windowed_structured',
         'is_active' => false,
     ]);
 

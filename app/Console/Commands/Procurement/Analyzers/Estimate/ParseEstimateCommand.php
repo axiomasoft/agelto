@@ -20,6 +20,8 @@ use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\LlmModel;
+use App\Models\Llm\Provider;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
@@ -504,7 +506,7 @@ final class ParseEstimateCommand extends Command
         $presets = config('llm.profiles', []);
         $catalog = config('llm.model_pricing', []);
         if (! is_array($presets) || ! is_array($presets[$selectedName] ?? null)) {
-            throw new \InvalidArgumentException("Unknown LLM profile: {$selectedName}");
+            return $this->resolveCatalogDryRunProfile($selectedName);
         }
         /** @var array<string, mixed> $preset */
         $preset = $presets[$selectedName];
@@ -559,6 +561,70 @@ final class ParseEstimateCommand extends Command
             boundEvidence: 'config:llm.model_pricing:'.$model,
             validUntil: is_string($preset['pricing_valid_until'] ?? null) ? $preset['pricing_valid_until'] : '2027-12-31T23:59:59Z',
             cachedInputPerMillion: is_int($modelPricing['cached_input_per_million'] ?? null) ? $modelPricing['cached_input_per_million'] : null,
+        );
+
+        return ['context' => $context, 'pricing' => $pricing, 'origin' => $origin];
+    }
+
+    /**
+     * @return array{context: PinnedLlmContext, pricing: PricingSnapshot, origin: string}
+     */
+    private function resolveCatalogDryRunProfile(string $selectedName): array
+    {
+        $model = LlmModel::query()->where('is_active', true)->where('model_key', $selectedName)->first()
+            ?? LlmModel::query()->where('is_active', true)->where('vendor', $selectedName)->orderBy('sort_order')->first();
+
+        if (! $model instanceof LlmModel) {
+            throw new \InvalidArgumentException("Unknown LLM profile: {$selectedName}");
+        }
+
+        $providerCode = $model->vendor;
+        if (! ProviderCodecs::default()->has($providerCode)) {
+            throw new \InvalidArgumentException("Provider has no wire codec: {$providerCode}");
+        }
+
+        $providerRow = Provider::query()->where('code', $providerCode)->where('is_active', true)->first();
+        $origin = $providerRow?->base_url;
+        if (! is_string($origin) || $origin === '') {
+            $origin = $providerCode === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.openai.com';
+        }
+
+        $maxOutput = min(16384, $model->max_output_tokens);
+        $thinking = [];
+        if ($model->default_effort !== null && $model->default_effort !== '' && $model->default_effort !== 'none') {
+            $thinking['effort'] = $model->default_effort;
+        }
+
+        $context = new PinnedLlmContext(
+            provider: $providerCode,
+            account: $providerCode.'-dry-run',
+            apiVersion: 'v1',
+            model: $model->model_key,
+            routePolicyVersion: 'catalog-dry-run/1',
+            options: ['max_output_tokens' => $maxOutput],
+            thinking: $thinking,
+        );
+
+        $currency = $model->pricing['currency'] ?? null;
+
+        $pricing = new PricingSnapshot(
+            currency: is_string($currency) && $currency !== '' ? $currency : 'USD',
+            version: 'catalog/2',
+            purpose: OperationPurpose::Generate,
+            inputMaxTokens: $model->context_window_tokens,
+            outputMaxTokens: $maxOutput,
+            thinkingMaxTokens: $maxOutput,
+            thinkingIncludedInOutput: $model->thinkingIncludedInOutput(),
+            inputPerMillion: $model->inputPer1mMicros(),
+            outputPerMillion: $model->outputPer1mMicros(),
+            thinkingPerMillion: $model->thinkingPer1mMicros(),
+            fixedCharge: 0,
+            cacheCreateCharge: 0,
+            storageTokenHoursMax: 0,
+            storagePerTokenHour: 0,
+            boundEvidence: 'db:llm_models:'.$model->model_key,
+            validUntil: '2027-12-31T23:59:59Z',
+            cachedInputPerMillion: $model->cachedInputPer1mMicros(),
         );
 
         return ['context' => $context, 'pricing' => $pricing, 'origin' => $origin];

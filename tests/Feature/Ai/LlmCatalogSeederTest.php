@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Models\Llm\LlmAccount;
+use App\Models\Llm\LlmModel;
+use App\Models\Llm\LlmRoutingPolicy;
+use App\Models\Llm\Provider;
+use App\Services\Health\ReleaseStateReadiness;
+use Database\Seeders\BaseSeeder;
+use Database\Seeders\LlmCatalogSeeder;
+use Illuminate\Support\Facades\DB;
+
+test('LlmCatalogSeeder создаёт 3 провайдера, 7 активных моделей (6 + gpt-6.1-sol) и 24 политики маршрутизации', function (): void {
+    (new LlmCatalogSeeder)->run();
+
+    $gemini = Provider::query()->where('code', 'gemini')->sole();
+    $openai = Provider::query()->where('code', 'openai')->sole();
+    $agenthub = Provider::query()->where('code', 'agenthub')->sole();
+    $jsonType = DB::selectOne("SELECT jsonb_typeof(connection_config) AS kind FROM llm_providers WHERE code = 'gemini'");
+
+    expect(Provider::query()->count())->toBe(3)
+        ->and($gemini->driver)->toBe('gemini')
+        ->and($gemini->transport_kind)->toBe('direct_api')
+        ->and($gemini->connection_config->all())->toBe([
+            'api_version' => 'v1',
+            'wire_protocol' => 'generate_content',
+            'supports_interactions_api' => true,
+        ])
+        ->and($jsonType?->kind)->toBe('object')
+        ->and($openai->transport_kind)->toBe('direct_api')
+        ->and($agenthub->transport_kind)->toBe('agenthub_gateway');
+
+    $modelKeys = LlmModel::query()->where('is_active', true)->orderBy('sort_order')->pluck('model_key')->all();
+
+    expect($modelKeys)->toBe([
+        'gpt-6-luna',
+        'gpt-6.1-terra',
+        'gemini-4-hydrogen',
+        'gpt-6.2-sol',
+        'gpt-6.1-sol',
+        'gemini-4-neon',
+        'gpt-6.2-astra',
+    ])->and(LlmModel::query()->where('model_key', 'gemini-4-argon')->exists())->toBeFalse()
+        ->and(LlmRoutingPolicy::query()->where('is_active', true)->count())->toBe(24);
+
+    /** @var LlmModel $terra */
+    $terra = LlmModel::query()->where('model_key', 'gpt-6.1-terra')->sole();
+    expect($terra->pricingSchemaVersion())->toBe(2)
+        ->and($terra->long_context_threshold_tokens)->toBe(272_000)
+        ->and($terra->cacheWrite30mPer1mMicros())->toBe(1_250_000)
+        ->and($terra->cacheWrite12hPer1mMicros())->toBe(2_500_000)
+        ->and($terra->longContextInputMultiplier())->toBe('2.0')
+        ->and($terra->longContextOutputMultiplier())->toBe('1.5')
+        ->and($terra->supportsCapability('allows_free_tier_commercial'))->toBeFalse();
+
+    /** @var LlmRoutingPolicy $repairMax */
+    $repairMax = LlmRoutingPolicy::query()
+        ->where('document_type', 'estimate')
+        ->where('purpose', 'repair')
+        ->where('priority', 2)
+        ->sole();
+
+    expect($repairMax->model->model_key)->toBe('gpt-6.2-astra')
+        ->and($repairMax->min_pages)->toBe(1)
+        ->and($repairMax->max_pages)->toBe(5)
+        ->and($repairMax->max_cost_usd_micros)->toBe(1_500_000);
+});
+
+test('LlmCatalogSeeder идемпотентен и сохраняет операторские правки при повторном запуске', function (): void {
+    (new LlmCatalogSeeder)->run();
+
+    Provider::query()->where('code', 'gemini')->update([
+        'connection_config' => json_encode(['timeout_seconds' => 45], JSON_THROW_ON_ERROR),
+    ]);
+    LlmModel::query()->where('model_key', 'gpt-6.1-terra')->update(['is_active' => false]);
+    LlmRoutingPolicy::query()
+        ->where('document_type', 'any')
+        ->where('purpose', 'screening')
+        ->where('priority', 0)
+        ->update(['effort' => 'low']);
+
+    (new LlmCatalogSeeder)->run();
+
+    expect(Provider::query()->count())->toBe(3)
+        ->and(LlmModel::query()->count())->toBe(7)
+        ->and(LlmRoutingPolicy::query()->count())->toBe(24)
+        ->and(Provider::query()->where('code', 'gemini')->sole()->connection_config->all())->toBe(['timeout_seconds' => 45])
+        ->and(LlmModel::query()->where('model_key', 'gpt-6.1-terra')->sole()->is_active)->toBeFalse()
+        ->and(LlmRoutingPolicy::query()->where('document_type', 'any')->where('purpose', 'screening')->where('priority', 0)->sole()->effort)->toBe('low');
+});
+
+test('BaseSeeder запускает LlmCatalogSeeder вместо удалённого AiRoutingSeeder', function (): void {
+    $this->seed(BaseSeeder::class);
+
+    expect(Provider::query()->where('is_active', true)->count())->toBe(3)
+        ->and(LlmModel::query()->where('is_active', true)->count())->toBe(7)
+        ->and(LlmRoutingPolicy::query()->where('is_active', true)->count())->toBe(24)
+        ->and(app(ReleaseStateReadiness::class)->baseDataIsReady())->toBeTrue();
+});
+
+test('каталог отклоняет gemini-4-argon, суффиксы *-latest/*-healthcare/*-cyber, опечатку gpt-6.1-tera и free_noncommercial', function (): void {
+    $provider = Provider::factory()->create(['code' => 'guard-gemini', 'driver' => 'gemini']);
+
+    foreach (['gemini-4-argon', 'gpt-6.1-tera', 'gpt-6-luna-latest', 'gpt-6.2-sol-healthcare', 'gpt-6.2-sol-cyber'] as $banned) {
+        expect(fn () => LlmModel::query()->create([
+            'model_key' => $banned,
+            'vendor' => 'gemini',
+            'display_name' => $banned,
+            'complexity_tier' => 'medium',
+            'context_window_tokens' => 1_048_576,
+            'max_output_tokens' => 65_536,
+            'pricing' => ['schema_version' => 2, 'currency' => 'USD', 'input_per_1m' => 100_000, 'output_per_1m' => 500_000],
+        ]))->toThrow(InvalidArgumentException::class);
+    }
+
+    expect(fn () => LlmAccount::query()->create([
+        'provider_id' => $provider->id,
+        'execution_via' => 'direct_api',
+        'label' => 'forbidden-free-tier',
+        'budget_account_id' => 'forbidden-free-tier',
+        'billing_mode' => 'metered_api',
+        'billing_tier' => 'free_noncommercial',
+    ]))->toThrow(InvalidArgumentException::class);
+});

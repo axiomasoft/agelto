@@ -6,24 +6,27 @@ namespace App\Services\Llm;
 
 use App\Exceptions\Llm\UnknownProviderDriver;
 use App\Repositories\Llm\LlmProviderReadRepository;
-use App\Services\Llm\Contracts\LlmProvider;
-use App\Services\Llm\Providers\CatalogOnlyProvider;
-use Illuminate\Contracts\Container\Container;
 
 /**
- * Catalog origins and route metadata. Execution belongs to the durable provider owner.
+ * Catalog origins for outbound network sync. Execution belongs to the durable provider owner.
  */
 final readonly class LlmProviderFactory
 {
-    public function __construct(private Container $container, private LlmProviderReadRepository $configured) {}
+    public function __construct(private LlmProviderReadRepository $configured) {}
 
     /** @return array<string, list<string>> Invoked only by explicit catalog synchronization. */
     public function networkOrigins(): array
     {
         $origins = [];
         foreach ($this->configured->active() as $configuration) {
+            if ($configuration->driver === 'agenthub' && ($configuration->base_url === null || $configuration->base_url === '')) {
+                continue;
+            }
+
             $origins[$configuration->code] = [match ($configuration->driver) {
+                'openai' => $configuration->base_url ?? 'https://api.openai.com',
                 'gemini' => $configuration->base_url ?? 'https://generativelanguage.googleapis.com',
+                'agenthub' => (string) $configuration->base_url,
                 'openai_compatible' => $configuration->base_url !== null && $configuration->base_url !== ''
                     ? $configuration->base_url : throw new \RuntimeException('OpenAI-compatible provider has no configured base URL.'),
                 default => throw new UnknownProviderDriver($configuration->driver),
@@ -31,13 +34,5 @@ final readonly class LlmProviderFactory
         }
 
         return $origins;
-    }
-
-    public function forDriver(string $driver): LlmProvider
-    {
-        return match ($driver) {
-            'gemini', 'openai_compatible' => $this->container->make(CatalogOnlyProvider::class),
-            default => throw new UnknownProviderDriver($driver),
-        };
     }
 }

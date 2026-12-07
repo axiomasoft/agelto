@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Health;
 
-use App\Models\Llm\LlmRoute;
+use App\Models\Llm\LlmModel;
+use App\Models\Llm\LlmRoutingPolicy;
 use App\Models\Llm\Prompt;
 use App\Models\Llm\Provider;
 use App\Models\Procurement\Crawler\Crawler;
@@ -25,7 +26,8 @@ final readonly class ReleaseStateReadiness
         $registry = $eis instanceof Platform
             ? Registry::query()->where('platform_id', $eis->id)->where('code', 'fz44')->first()
             : null;
-        $provider = Provider::query()->where('code', 'gemini')->first();
+        $gemini = Provider::query()->where('code', 'gemini')->where('is_active', true)->first();
+        $openai = Provider::query()->where('code', 'openai')->where('is_active', true)->first();
 
         return Platform::query()->where('code', Platform::TRAINING_CODE)->exists()
             && $eis instanceof Platform
@@ -37,8 +39,10 @@ final readonly class ReleaseStateReadiness
                 'ЕИС 44-ФЗ — свежий поток',
             ])->count() === 3
             && StatusMapping::query()->where('registry_id', $registry->id)->count() === 5
-            && $provider instanceof Provider
-            && LlmRoute::query()->where('provider_id', $provider->id)->where('shadow', false)->count() === 11
+            && $gemini instanceof Provider
+            && $openai instanceof Provider
+            && LlmModel::query()->where('is_active', true)->count() >= 7
+            && LlmRoutingPolicy::query()->where('is_active', true)->count() >= 24
             && Prompt::query()->where('is_active', true)->where('is_protected', true)->exists()
             && $this->promptCanon->drift() === [];
     }

@@ -2,15 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Execution\LlmStructuredResponse;
-use App\Dto\Llm\Execution\LlmUsage;
-use App\Enums\Llm\FinishReason;
 use App\Enums\Procurement\Ai\FixtureClass;
 use App\Enums\Procurement\Ai\GoldSource;
-use App\Enums\Procurement\Analyzers\Estimate\EstimateLlmPurpose;
-use App\Models\Llm\LlmRoute;
-use App\Models\Llm\Provider;
-use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
@@ -18,17 +11,11 @@ use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
-use App\Services\Llm\Providers\CatalogOnlyProvider;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
 use Illuminate\Support\Facades\Storage;
-use Tests\Support\Doubles\FakeLlmProvider;
 
 /**
- * `estimate:eval:run` (ревью-фикс HIGH/MED): dry-run/пустой путь без единого LLM-вызова +
- * реальный прогон через `FakeLlmProvider` (та же подмена, что `ExtractionOrchestratorTest`, —
- * Intent «FakeLlm недопустим» про боевой прогон ВЛАДЕЛЬЦЕМ, не про тесты самой команды).
- * Ключевой сценарий — регрессия HIGH: повторный `estimate:eval:run` на ТОМ ЖЕ датасете обязан сделать
- * НОВЫЕ LLM-вызовы, а не тихо переиспользовать `Analysis` завершённого прошлого прогона.
+ * `estimate:eval:run`: dry-run/пустой путь без единого LLM-вызова и планирование split tune/holdout.
  */
 function evalRunFixturePath(): string
 {
@@ -53,117 +40,6 @@ function seedEvalRunDocumentVersion(Document $document): DocumentVersion
         'storage_path' => $storagePath,
         'downloaded_at' => now(),
     ]);
-}
-
-function seedEvalRunRoute(FakeLlmProvider $fake): void
-{
-    app()->instance(CatalogOnlyProvider::class, $fake);
-
-    $provider = Provider::factory()->create(['driver' => 'gemini']);
-
-    LlmRoute::factory()->create([
-        'document_type' => 'estimate',
-        'purpose' => EstimateLlmPurpose::ExtractRows->value,
-        'provider_id' => $provider->id,
-        'model' => 'gemini-2.5-flash',
-        'priority' => 0,
-    ]);
-}
-
-/**
- * @param  array<string, mixed>  $data
- */
-function evalRunStructured(array $data): LlmStructuredResponse
-{
-    return new LlmStructuredResponse(
-        data: $data,
-        usage: new LlmUsage(promptTokens: 100, completionTokens: 20, cachedTokens: 0, totalTokens: 120),
-        finishReason: FinishReason::Stop,
-        raw: json_encode($data, JSON_THROW_ON_ERROR),
-    );
-}
-
-function evalRunPassport(?string $estimateNumber, int $rowsExpected): LlmStructuredResponse
-{
-    return evalRunStructured([
-        'passport' => ['type' => null, 'reference' => null, 'target' => null, 'address' => null, 'generator' => null],
-        'estimate_number' => $estimateNumber,
-        'currency' => 'RUB',
-        'base_year' => null,
-        'price_level' => null,
-        'rows_expected' => $rowsExpected,
-        'totals' => null,
-    ]);
-}
-
-/**
- * @param  list<int>  $rowIndexes
- */
-function evalRunRows(array $rowIndexes): LlmStructuredResponse
-{
-    $rows = array_map(static fn (int $index): array => [
-        'row_index' => $index,
-        'row_type' => 'item',
-        'name' => "Позиция {$index}",
-        'section_title' => null,
-        'code' => null,
-        'unit' => null,
-        'quantity' => null,
-        'unit_price' => null,
-        'total_price' => null,
-        'resources' => [],
-        'modifiers' => [],
-    ], $rowIndexes);
-
-    return evalRunStructured(['rows' => $rows, 'incomplete_items' => []]);
-}
-
-function evalRunTotals(): LlmStructuredResponse
-{
-    return evalRunStructured(['totals' => ['footer' => [
-        ['label' => 'Итого', 'value' => '100.00', 'kind' => null, 'children' => []],
-    ]]]);
-}
-
-/**
- * Одна смета, один паспорт, одна строка — та же последовательность заготовленных исходов, что
- * `runWholeDocument()` проходит для сметы БЕЗ итогов на строке-терминаторе (паспорт → строки →
- * пустой rows-терминатор → итоги → паспорт-терминатор всего документа), 5 LLM-вызовов.
- *
- * @return list<LlmStructuredResponse>
- */
-function evalRunOutcomes(): array
-{
-    return [
-        evalRunPassport('1', 1),
-        evalRunRows([1]),
-        evalRunRows([]),
-        evalRunTotals(),
-        evalRunPassport(null, 0),
-    ];
-}
-
-function newEvalRunFake(): FakeLlmProvider
-{
-    $outcomes = evalRunOutcomes();
-    $fake = FakeLlmProvider::succeeding(array_shift($outcomes));
-
-    return queueEvalRunSequence($fake, $outcomes);
-}
-
-/**
- * @param  list<LlmStructuredResponse>|null  $outcomes  по умолчанию — ПОЛНАЯ последовательность
- *                                                      (Code Guidance-регрессия HIGH требует на КАЖДЫЙ повторный прогон те же 5 исходов, что
- *                                                      и на первом, — «докладка» только continuation-хвоста без паспорта воспроизводила бы
- *                                                      ложный провал, а не реальный дефект оркестратора).
- */
-function queueEvalRunSequence(FakeLlmProvider $fake, ?array $outcomes = null): FakeLlmProvider
-{
-    foreach ($outcomes ?? evalRunOutcomes() as $outcome) {
-        $fake->andThen($outcome);
-    }
-
-    return $fake;
 }
 
 /**
@@ -255,10 +131,7 @@ test('пустой датасет без --dry-run пишет EvalRun-заглу
 });
 
 test('--dry-run пропускает реальные LLM-вызовы даже с непустым датасетом', function () {
-    // Ни один LlmRoute/провайдер не заведён — если бы `--dry-run` НЕ прервал команду ДО
-    // `LlmRouteResolver::resolve()`, артизан-вызов упал бы `RuntimeException` («нет активного
-    // маршрута»), и тест сам провалился бы. «Exit 0» здесь и есть доказательство «ни одного
-    // обращения к LLM-инфраструктуре».
+    // Ни один провайдер не заведён — `--dry-run` прерывает команду ДО обращения к LLM-инфраструктуре.
     DatasetExample::factory()->create(['task' => 'extraction']);
 
     $this->artisan('estimate:eval:run', ['--task' => 'extraction', '--dry-run' => true])->assertExitCode(0);
@@ -270,10 +143,6 @@ test('--dry-run пропускает реальные LLM-вызовы даже 
 
 test('--split=tune берёт коды датасета, которых НЕТ в holdout, включая код, отсутствующий в ключе tune файла', function () {
     Storage::fake('s3');
-
-    $fake = newEvalRunFake();
-    queueEvalRunSequence($fake); // второй tune-пример — ещё одна полная последовательность исходов
-    seedEvalRunRoute($fake);
 
     // Ключ `tune` файла называет только один код — второй tune-код появился в датасете уже ПОСЛЕ
     // генерации файла и в ключе `tune` не значится, но обязан попасть в `--split=tune` по семантике

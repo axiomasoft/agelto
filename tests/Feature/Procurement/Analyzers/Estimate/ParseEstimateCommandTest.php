@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
+use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
 use OpenSpout\Common\Entity\Row;
@@ -11,6 +12,7 @@ use Tests\Support\ProcessCore\StubPdfTools;
 
 beforeEach(function (): void {
     Http::preventStrayRequests();
+    $this->seed(LlmCatalogSeeder::class);
 });
 
 test('команда estimate:parse в режиме dry-run компилирует wire-запрос для openai без исходящих HTTP-вызовов', function (): void {
@@ -29,12 +31,12 @@ test('команда estimate:parse в режиме dry-run компилируе
             '--json' => true,
         ]);
         $output = Artisan::output();
+        expect($exitCode)->toBe(0, $output);
         $decoded = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
 
-        expect($exitCode)->toBe(0)
-            ->and($decoded['mode'])->toBe('dry-run')
+        expect($decoded['mode'])->toBe('dry-run')
             ->and($decoded['provider'])->toBe('openai')
-            ->and($decoded['model'])->toBe('gpt-4.1-mini')
+            ->and($decoded['model'])->toBe('gpt-6-luna')
             ->and($decoded['endpoint_url'])->toBe('https://api.openai.com/v1/chat/completions')
             ->and($decoded['auth_header_scheme'])->toBe('Authorization: Bearer ***')
             ->and($decoded['window_plan']['window_count'])->toBeGreaterThanOrEqual(1)

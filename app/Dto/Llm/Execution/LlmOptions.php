@@ -9,16 +9,13 @@ use App\Dto\Llm\Prompt\LlmCacheHandle;
 /**
  * Параметры одного вызова провайдера. `cacheHandle` — ЕДИНСТВЕННОЕ место, где живёт
  * cache-hint: интерпретация — на адаптере (Gemini → `cachedContentName`, Anthropic →
- * `cache_control`, OpenAI → `prompt_cache_key`, vLLM → no-op). `provider`/`model` — идентификаторы
- * маршрута (`llm_providers`/`llm_routes`), не сами объекты — контракт не зависит от Eloquent.
+ * `cache_control`, OpenAI → `prompt_cache_key`, vLLM → no-op). `provider`/`model` — строковые
+ * идентификаторы каталога (`llm_providers`/`llm_models`), не сами Eloquent-объекты.
  *
- * `LlmRouteResolver` копирует `baseUrl` и имя переменной `apiKeyEnv` из метаданных маршрута.
  * Вызовы выполняются через владельца запроса с отдельной привязкой подключения.
  *
- * `thinkingLevel` — уровень размышления линейки Gemini 3.x
- * (`MINIMAL`/`LOW`/`MEDIUM`/`HIGH`, дефолт вендора `MEDIUM`), `null` — не передавать провайдеру
- * вовсе. Носитель значения — `llm_routes.options.thinking_level`. НЕ `thinkingBudget` (рычаг
- * линейки 2.5, несовместим с `thinkingLevel` в одном запросе Gemini 3).
+ * `thinkingLevel` — уровень размышления линейки Gemini (`LOW`/`MEDIUM`/`HIGH`/`XHIGH`),
+ * `null` — не передавать провайдеру вовсе.
  */
 final readonly class LlmOptions
 {
