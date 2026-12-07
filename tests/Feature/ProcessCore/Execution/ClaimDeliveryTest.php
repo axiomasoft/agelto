@@ -73,11 +73,13 @@ test('claim admitted→running: generation+1, token, immutable attempt с handle
     $group = DB::table('prc_admission_groups')->where('work_id', $id)->sole();
     $transition = DB::table('prc_process_transitions')->where('work_id', $id)->orderByDesc('entity_seq')->first();
 
+    $leaseSeconds = (float) config('process.stages.listing.lease');
+
     expect($result->status)->toBe(ClaimStatus::Claimed)
         ->and([$lease->generation, $lease->attemptId->value, $lease->inputRevision, $lease->checkpointSeq, $lease->checkpoint])->toBe([1, $attempt->id, 1, 0, null])
         ->and([$row->state, $row->generation, $row->owner_token, $row->dispatch_claim_until, $row->execution_attempts, $row->transition_seq, $row->item_failures])
         ->toBe(['running', 1, $lease->token->value, null, 1, 3, 0])
-        ->and((float) $row->lease_left)->toBeGreaterThan(350.0)->toBeLessThanOrEqual(360.0)
+        ->and((float) $row->lease_left)->toBeGreaterThan($leaseSeconds - 10.0)->toBeLessThanOrEqual($leaseSeconds)
         ->and($row->heartbeat)->toBeTrue()
         ->and([$attempt->generation, $attempt->handler_version, $attempt->fingerprint, $attempt->finished_at])
         ->toBe([1, 'fixture-listing/1', hash('sha256', $lease->token->value), null])

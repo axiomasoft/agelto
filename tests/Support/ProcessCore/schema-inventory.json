@@ -319,7 +319,29 @@
         "proxyma_adapter_schema": [],
         "proxyma_transfer_schema": [],
         "proxyma_runtime_removal": [],
-        "audit_performance_indexes": [],
+        "audit_performance_indexes": {
+            "item": "PLAN2:P2.4",
+            "kind": "isolated_forward_catalog_generation",
+            "tables": [
+                "llm_provider_calls",
+                "prc_analysis_llm_requests",
+                "prc_analysis_runs",
+                "prc_detail_snapshots",
+                "prc_observations",
+                "prc_operation_intents",
+                "prc_process_incidents",
+                "prc_process_outbox",
+                "prc_process_run_work",
+                "prc_process_runs",
+                "prc_process_transitions",
+                "prc_process_work",
+                "prc_status_refreshes"
+            ],
+            "note": "Additive audit query indexes; prc_request_attempts removed with legacy network cutover machinery.",
+            "source_command": "core-test-reset",
+            "source_run": "20261125T104330.967856Z-1697665",
+            "catalog_sha256": "433783c2f2783bd62a8552db522e2b9cff489b9bfd0a5ef127d1ba33300d1508"
+        },
         "document_repair_ownership": [],
         "agenthub_bridge": []
     },
