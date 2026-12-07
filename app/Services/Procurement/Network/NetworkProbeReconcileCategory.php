@@ -28,8 +28,9 @@ final class NetworkProbeReconcileCategory implements ReconcileCategory
         return 'outbound_probes';
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
+        $heartbeat?->__invoke();
         $modes = $this->controls->modes(['system', 'monitoring']);
         if (count($modes) !== 2 || in_array(ControlMode::Paused, $modes, true)) {
             return 0;

@@ -44,6 +44,11 @@ final readonly class ProcessPolicy
         'publication' => ScopeKind::Documents,
     ];
 
+    /** @var array<string, bool> stages с anti-monopoly лимитом активных окон на document_version_id */
+    private const array PER_DOCUMENT_WINDOW_LIMITED = [
+        'extraction' => true,
+    ];
+
     public int $policyVersion;
 
     public int $maxHandlerFaultsPerWorkVersion;
@@ -198,6 +203,12 @@ final readonly class ProcessPolicy
     public function requiredLanes(StageCode $stage): array
     {
         return self::REQUIRED_LANES[$stage->value];
+    }
+
+    /** Применяется ли anti-monopoly лимит max_concurrent_windows_per_document при admission. */
+    public function enforcesPerDocumentWindowLimit(StageCode $code): bool
+    {
+        return self::PER_DOCUMENT_WINDOW_LIMITED[$code->value] ?? false;
     }
 
     /**

@@ -17,8 +17,10 @@ final readonly class RecoveryCategory implements ReconcileCategory
         return $this->name;
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
+        $heartbeat?->__invoke();
+
         return ($this->run)();
     }
 }

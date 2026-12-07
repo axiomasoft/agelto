@@ -22,6 +22,7 @@ use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\DeliveryOutcome;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Exceptions\Procurement\Prepare\PreparationSourceSuperseded;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\SliceExhausted;
@@ -116,6 +117,14 @@ final readonly class WorkRunner
             return DeliveryOutcome::LeaseLost;
         } catch (SliceExhausted) {
             $outcome = $this->sliceOutcome($context);
+        } catch (PreparationSourceSuperseded) {
+            ProcessLog::deliveryWarning('input_superseded', [
+                'work_id' => $lease->workId->value->value,
+                'stage' => $lease->stage->value,
+                'generation' => $lease->generation,
+            ]);
+
+            return $this->finalize($context->lease(), fn () => $this->finalizer->finishInputSuperseded($context->lease()));
         } catch (DependencyUnavailable $unavailable) {
             $reason = $unavailable->dependency->deferral();
             if ($reason === null) {

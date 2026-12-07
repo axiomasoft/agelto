@@ -148,11 +148,13 @@ final readonly class RecoveryRepository
         $plan = $finding ?? ($pinned instanceof ProviderRecoveryPlan ? $pinned : null);
         $resolver->revokeUnclaimedLocked($snapshot->workId);
         $stage = $snapshot->handler->stage;
+        $parentLaneKey = $this->policy->parentLane($stage);
         if (($plan !== null && $plan->expectedInputHash->hex !== $snapshot->inputHash->hex)
             || ! $prefix->intentActive || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
             $this->settle($resolver, $finding);
             $this->works->supersedeLocked($snapshot, $prefix, $ids['event'], $ids['projection'], ActorKind::Reconciler);
-            $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($stage));
+            $this->outbox->enqueueFeederWake($ids['feed'], $parentLaneKey);
+            $this->outbox->wakeAdmittedForLane($prefix->lane($parentLaneKey)->id);
 
             return RecoveryOutcome::Recovered;
         }
@@ -204,8 +206,9 @@ final readonly class RecoveryRepository
             generation: $row->int('generation'),
         ));
         if ($state === WorkState::Ready) {
-            $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($stage));
+            $this->outbox->enqueueFeederWake($ids['feed'], $parentLaneKey);
         }
+        $this->outbox->wakeAdmittedForLane($prefix->lane($parentLaneKey)->id);
 
         return RecoveryOutcome::Recovered;
     }

@@ -34,7 +34,7 @@ final readonly class DocumentReferenceLocks implements PublicationLocks
         // Include removed references, whose relationship may be reconciled by CompleteEmpty.
         DB::select('SELECT d.id FROM prc_documents d WHERE (d.platform_id=? AND d.source_document_key IN
             (SELECT value FROM jsonb_array_elements_text(?::jsonb))) OR d.id IN
-            (SELECT document_id FROM prc_procurement_documents WHERE procurement_id=?) ORDER BY d.id FOR UPDATE OF d',
+            (SELECT document_id FROM prc_procurement_documents WHERE procurement_id=?) ORDER BY d.id FOR NO KEY UPDATE OF d',
             [$this->platformId, json_encode(array_map(fn (DocumentReference $r): string => $r->sourceKey->value, $this->references), JSON_THROW_ON_ERROR), $this->procurementId]);
     }
 }

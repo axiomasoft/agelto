@@ -58,10 +58,11 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         return 'analysis_planning';
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
         $created = 0;
         foreach ($this->analyses->preparedBacklog() as $candidate) {
+            $heartbeat?->__invoke();
             try {
                 $context = $this->selector->selectForDocument($candidate);
                 $hasFile = Storage::disk($candidate->fileDisk)->fileExists($candidate->fileKey);

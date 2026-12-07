@@ -161,7 +161,7 @@ test('DaemonReadiness::alive и --alive отличают Degraded (alive=0) от
         ->assertExitCode(1);
 });
 
-test('CapacityWait не создаёт избыточных projection outbox сообщений и projection receipts', function (): void {
+test('CapacityWait не создаёт избыточных transitions, projection outbox сообщений и projection receipts', function (): void {
     ExecutionFixtures::authority([StageCode::Listing], lanes: [
         'acquisition' => ['max_outstanding' => 5, 'max_running' => 1, 'low_watermark' => 4, 'refill_max' => 5],
         'acquisition.listing' => ['max_outstanding' => 5, 'max_running' => 1, 'low_watermark' => 4, 'refill_max' => 5],
@@ -171,15 +171,16 @@ test('CapacityWait не создаёт избыточных projection outbox с
     expect(app(WorkFeeder::class)->tick('acquisition'))->toBe(2);
 
     $works = app(WorkStoreRepository::class);
-    expect($works->claim($workA, ExecutionFixtures::delivery($workA))->status)->toBe(ClaimStatus::Claimed)
-        ->and($works->claim($workB, new DeliveryGeneration(1))->status)->toBe(ClaimStatus::CapacityWait);
+    expect($works->claim($workA, ExecutionFixtures::delivery($workA))->status)->toBe(ClaimStatus::Claimed);
 
-    $waitTransition = DB::table('prc_process_transitions')
+    $projectionOutboxBefore = DB::table('prc_process_outbox')->where('kind', 'projection')->count();
+    expect($works->claim($workB, new DeliveryGeneration(1))->status)->toBe(ClaimStatus::CapacityWait);
+
+    expect(DB::table('prc_process_transitions')
         ->where('work_id', $workB->value->value)
         ->where('reason_code', 'capacity_wait')
-        ->sole();
-
-    expect(DB::table('prc_process_outbox')->where('dedup_key', 'project:'.$waitTransition->event_id)->exists())->toBeFalse()
+        ->exists())->toBeFalse()
+        ->and(DB::table('prc_process_outbox')->where('kind', 'projection')->count())->toBe($projectionOutboxBefore)
         ->and(DB::table('prc_process_outbox')->where('dedup_key', 'wake:'.$workB->value->value.':2')->exists())->toBeTrue();
 });
 

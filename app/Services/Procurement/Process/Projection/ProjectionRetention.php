@@ -68,7 +68,8 @@ final readonly class ProjectionRetention
                     continue; // уже удалено: идемпотентный повтор
                 }
                 $required = $requiredByKind[$kind] ?? throw new \LogicException('No required projectors for event kind: '.$kind);
-                if ($event['fanoutPending'] || array_diff($required, $event['receiptKeys']) !== [] || array_diff($required, $lockedKeys) !== []) {
+                $missingReceipts = $event['projectionRequired'] && array_diff($required, $event['receiptKeys']) !== [];
+                if ($event['fanoutPending'] || $missingReceipts || array_diff($required, $lockedKeys) !== []) {
                     $ineligible++;
 
                     continue;

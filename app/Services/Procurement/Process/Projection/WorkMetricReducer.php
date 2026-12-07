@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Process\Projection;
 use App\Dto\Procurement\Process\Projection\MetricDelta;
 use App\Dto\Procurement\Process\Projection\ProjectedEvent;
 use App\Enums\Procurement\Process\Core\WorkState;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Process\ProjectionSchemaError;
 use App\Services\Procurement\Process\Contracts\ProjectionReducer;
 
@@ -43,6 +44,11 @@ final class WorkMetricReducer implements ProjectionReducer
     /** @return list<MetricDelta> */
     public function reduce(ProjectedEvent $event): array
     {
+        if ($event->previousState === WorkState::Admitted->value
+            && $event->newState === WorkState::Admitted->value
+            && $event->reasonCode === DeferralReason::CapacityWait->value) {
+            return [];
+        }
         $source = $event->workSource();
         if ($source === null) {
             // Source work удалён либо событие не work: нельзя восстановить измерения, не придумывая их.

@@ -18,8 +18,10 @@ final readonly class ProxymaReconcileCategory implements ReconcileCategory
         return 'proxyma_reconcile';
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
+        $heartbeat?->__invoke();
+
         return $this->maintenance->run(
             ability: ProxymaMaintenanceContext::RECONCILE,
             callback: fn (): int => $this->reconciler->run(TenantKey::system())->changed,

@@ -24,10 +24,10 @@ final readonly class InvariantRepository
     ) {}
 
     /**
-     * Controls SHARE -> all current capacity SHARE, in the same order as the execution prefix.
-     * A single statement sees group/work/attempt/member facts in one MVCC snapshot. Capacity
-     * writers cannot move a healthy group midway through that snapshot. Heartbeat is work-only
-     * and does not change any predicate here. No work/subject/incident writes in this transaction.
+     * Lock-free диагностическое чтение в REPEATABLE READ READ ONLY MVCC-снимке без FOR SHARE на
+     * `prc_control_scopes` / `prc_process_lanes`, чтобы скан не стопорил воркеров и admission.
+     * Все предикаты group/work/attempt/member/lane видят согласованный snapshot. Записей в этой
+     * транзакции нет.
      *
      * This scan checks admission lane capacity. It performs no object I/O and does not release
      * storage reservations or mutate storage-transfer ledgers.
@@ -40,9 +40,8 @@ final readonly class InvariantRepository
         if ($limit < 1 || $limit > 50) {
             throw new \InvalidArgumentException('Invariant batch must be between 1 and 50.');
         }
-        LedgerRow::one("SELECT id FROM prc_control_scopes WHERE scope_key = 'system' FOR SHARE")
+        LedgerRow::one("SELECT id FROM prc_control_scopes WHERE scope_key = 'system'")
             ?? throw new \LogicException('Invariant scan requires the materialized system authority.');
-        LedgerRow::all('SELECT id FROM prc_process_lanes ORDER BY id FOR SHARE');
 
         $values = [];
         $bindings = [];

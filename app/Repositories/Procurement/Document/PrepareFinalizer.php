@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\DB;
 
 final readonly class PrepareFinalizer implements StagePublicationRepository
 {
-    public function __construct(private DocumentRepresentationRepository $representations, private StorageCapacityRepository $capacity, private PreparePolicy $policy) {}
+    public function __construct(private DocumentRepresentationRepository $representations, private PreparePolicy $policy) {}
 
     public function publicationLocks(WorkInput $input, ValidatedStageResult $result): PublicationLocks
     {
@@ -39,7 +39,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             throw new \InvalidArgumentException('Prepared result required.');
         }
 
-        return new DownloadCapacityLocks($this->capacity, [$result->text->reservation->domainId, ...array_map(fn ($b): ProcessUuid => $b->artifact->reservation->domainId, $result->manifest->batches)]);
+        return new DownloadCapacityLocks([$result->text->reservation->domainId, ...array_map(fn ($b): ProcessUuid => $b->artifact->reservation->domainId, $result->manifest->batches)]);
     }
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void

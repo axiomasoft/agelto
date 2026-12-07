@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\CompletionResult;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\HandlerFaultEvidence;
+use App\Dto\Procurement\Process\Execution\InputSuperseded;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
 use App\Dto\Procurement\Process\Governance\TransitionData;
@@ -105,7 +106,7 @@ final readonly class WorkFinalizationRepository
     public function finishLocked(
         AuthoritySnapshot $snapshot,
         ExecutionLease $lease,
-        StageOutcome|HandlerFaultEvidence $outcome,
+        StageOutcome|HandlerFaultEvidence|InputSuperseded $outcome,
         array $ids,
         \Closure $successorIds,
     ): FinishLockedResult|PrefixFailure {
@@ -128,9 +129,13 @@ final readonly class WorkFinalizationRepository
         $work = $prefix->work;
 
         // Supersede пишет release/attempt: exact membership и attempt guards обязательны и здесь.
-        if (! $prefix->intentActive || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
+        $parentLaneKey = $this->policy->parentLane($lease->stage);
+        if ($outcome instanceof InputSuperseded
+            || ! $prefix->intentActive
+            || $this->resolver->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
             $this->works->supersedeLocked($snapshot, $prefix, $ids['event'], $ids['projection'], ActorKind::Worker);
-            $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($lease->stage));
+            $this->outbox->enqueueFeederWake($ids['feed'], $parentLaneKey);
+            $this->outbox->wakeAdmittedForLane($prefix->lane($parentLaneKey)->id);
 
             return new FinishLockedResult(
                 CompletionResult::applied(WorkState::Superseded),
@@ -155,6 +160,7 @@ final readonly class WorkFinalizationRepository
             $ids,
             $successorIds,
             $handlerVersion,
+            $prefix->lane($parentLaneKey)->id,
         );
 
         return new FinishLockedResult(
@@ -167,7 +173,7 @@ final readonly class WorkFinalizationRepository
      * @return array{0: ?StagePublicationRepository, 1: ?PublicationLocks}
      */
     private function resolvePublicationLocks(
-        StageOutcome|HandlerFaultEvidence $outcome,
+        StageOutcome|HandlerFaultEvidence|InputSuperseded $outcome,
         WorkInput $input,
         StageCode $stage,
     ): array {
@@ -229,6 +235,7 @@ final readonly class WorkFinalizationRepository
         array $ids,
         \Closure $successorIds,
         string $handlerVersion,
+        string $parentLaneId,
     ): void {
         $envelope = $decision->clearCheckpoint ? null : $decision->checkpoint;
         $payload = $this->registry->payloadCodec()->encodeCheckpoint($envelope);
@@ -278,6 +285,7 @@ final readonly class WorkFinalizationRepository
             generation: $lease->generation,
         ));
         $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($lease->stage));
+        $this->outbox->wakeAdmittedForLane($parentLaneId);
     }
 
     /**

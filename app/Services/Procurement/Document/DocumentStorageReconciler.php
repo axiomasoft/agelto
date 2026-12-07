@@ -40,7 +40,7 @@ final class DocumentStorageReconciler implements ReconcileCategory
         return 'document_storage_cleanup';
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
         $rows = $this->capacity->cleanupCandidates(afterId: $this->cursor, limit: self::RESERVATION_BATCH);
         if ($rows === [] && $this->cursor !== null) {
@@ -53,6 +53,7 @@ final class DocumentStorageReconciler implements ReconcileCategory
         $cleaned = 0;
         $firstFailure = null;
         foreach ($rows as $candidate) {
+            $heartbeat?->__invoke();
             $reservation = $candidate->reservation;
             $this->cursor = $reservation->id;
             try {
@@ -79,6 +80,7 @@ final class DocumentStorageReconciler implements ReconcileCategory
             $repairs = $this->repairs->repairCandidates(limit: self::BLOB_BATCH);
         }
         foreach ($repairs as $blob) {
+            $heartbeat?->__invoke();
             $this->repairCursor = $blob->id;
             try {
                 $cleaned += (int) $this->blobs->recoverStoppedRepair($blob);
@@ -104,6 +106,7 @@ final class DocumentStorageReconciler implements ReconcileCategory
             $candidates = $this->gcRepository->unreferencedBatch(graceSeconds: 900, limit: self::BLOB_BATCH);
         }
         foreach ($candidates as $candidate) {
+            $heartbeat?->__invoke();
             $blob = $candidate->blob;
             $this->blobVerifiedAtCursor = $candidate->verifiedAt;
             $this->blobIdCursor = $blob->id;

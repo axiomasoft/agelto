@@ -58,10 +58,11 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         return 'manual_document_analysis';
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
         $changes = 0;
         foreach ($this->requests->pending() as $request) {
+            $heartbeat?->__invoke();
             try {
                 $hasFile = $this->hasFile($request);
             } catch (FilesystemException $failure) {

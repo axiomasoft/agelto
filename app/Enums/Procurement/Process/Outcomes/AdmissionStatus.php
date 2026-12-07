@@ -17,6 +17,7 @@ enum AdmissionStatus: string
     case HandlerUnavailable = 'handler_unavailable';
     case CapacityFull = 'capacity_full';
     case CohortCapped = 'cohort_capped';
+    case DocumentCapped = 'document_capped';
     case CursorMoved = 'cursor_moved';
     case Superseded = 'superseded';
     case SnapshotChanged = 'snapshot_changed';

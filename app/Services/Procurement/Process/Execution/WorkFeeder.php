@@ -32,6 +32,9 @@ final readonly class WorkFeeder
     /** Bounded число попыток выбора на один grant: cursor races не превращаются в busy loop. */
     private const int PASSES_PER_GRANT = 4;
 
+    /** Bounded число страниц кандидатов при пропуске заблокированных/исчерпанных задач. */
+    private const int MAX_CANDIDATE_PAGES = 20;
+
     public function __construct(
         private ProcessPolicy $policy,
         private StageRegistry $registry,
@@ -100,12 +103,43 @@ final readonly class WorkFeeder
             }
             $values = array_map(static fn (StageCode $code): string => $code->value, $eligible[$cohort] ?? throw new \LogicException('Missing eligible stages: '.$cohort));
             foreach (FairnessCursor::after($values, $cursor->lastStage($cohort)?->value) as $value) {
-                foreach ($this->admissions->candidates(StageCode::from($value), $cohort) as $workId) {
-                    $result = $this->admissions->admit($workId, $cursor, $count);
-                    if (in_array($result->status, [AdmissionStatus::Admitted, AdmissionStatus::CursorMoved, AdmissionStatus::SnapshotChanged], true)) {
-                        return $result->status;
-                    }
+                $status = $this->admitStage(StageCode::from($value), $cohort, $cursor, $count);
+                if (in_array($status, [AdmissionStatus::Admitted, AdmissionStatus::CursorMoved, AdmissionStatus::SnapshotChanged], true)) {
+                    return $status;
                 }
+                if ($status === AdmissionStatus::CohortCapped) {
+                    break;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function admitStage(StageCode $code, string $cohort, FairnessCursor $cursor, int $count): ?AdmissionStatus
+    {
+        $pageCursor = null;
+        for ($page = 0; $page < self::MAX_CANDIDATE_PAGES; $page++) {
+            $batch = $this->admissions->candidates($code, $cohort, $pageCursor);
+            if ($batch === []) {
+                return null;
+            }
+            foreach ($batch as $workId) {
+                $result = $this->admissions->admit($workId, $cursor, $count);
+                if (in_array($result->status, [
+                    AdmissionStatus::Admitted,
+                    AdmissionStatus::CursorMoved,
+                    AdmissionStatus::SnapshotChanged,
+                    AdmissionStatus::CohortCapped,
+                    AdmissionStatus::CapacityFull,
+                    AdmissionStatus::Paused,
+                    AdmissionStatus::HandlerUnavailable,
+                ], true)) {
+                    return $result->status;
+                }
+            }
+            if ($pageCursor === null) {
+                return null;
             }
         }
 

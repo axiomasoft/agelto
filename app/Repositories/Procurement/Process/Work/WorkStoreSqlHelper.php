@@ -28,7 +28,6 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\CheckpointStatus;
-use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Procurement\Process\AttemptCheckpointClosed;
 use App\Exceptions\Procurement\Process\LeaseLost;
@@ -115,26 +114,27 @@ final readonly class WorkStoreSqlHelper
 
     /**
      * @param  \Closure(StoreWorkData): void  $storeWork
+     * @return bool true, если активный intent перенесён на нетерминального преемника
      */
     public function carrySupersededRequirement(
         AuthoritySnapshot $snapshot,
         LockedPrefix $prefix,
         ProcessUuid $eventId,
         \Closure $storeWork,
-    ): void {
+    ): bool {
         $input = $snapshot->input;
         if (! $input instanceof DetailInput) {
-            return;
+            return false;
         }
         $owner = $prefix->subjects[$this->resolver->subjects($input)[0]->key()]
             ?? throw new \LogicException('Owner subject must be locked before supersede.');
         if ($owner->headGeneration === $input->expectedHeadGeneration) {
-            return;
+            return false;
         }
         $intentId = new ProcessUuid($prefix->work->nullableString('intent_id') ?? $input->intentId->value);
         $intent = LedgerRow::one('SELECT state FROM prc_operation_intents WHERE id = ? FOR UPDATE', [$intentId->value]);
         if ($intent === null || $intent->string('state') === IntentState::Pending->value) {
-            return;
+            return false;
         }
         $repinned = new DetailInput(
             $input->procurementId,
@@ -146,7 +146,7 @@ final readonly class WorkStoreSqlHelper
         );
         $identity = new WorkIdentity($repinned);
         $existing = LedgerRow::one(
-            "SELECT id, work_identity = ?::jsonb AS same FROM prc_process_work WHERE work_key = decode(?, 'hex')",
+            "SELECT id, state, work_identity = ?::jsonb AS same FROM prc_process_work WHERE work_key = decode(?, 'hex')",
             [$identity->payload()->json, $identity->key()->hex],
         );
         if ($existing !== null && ! $existing->bool('same')) {
@@ -154,6 +154,13 @@ final readonly class WorkStoreSqlHelper
         }
         if ($existing !== null) {
             $successor = new WorkId(new ProcessUuid($existing->string('id')));
+            $carried = $intent->string('state') === IntentState::Active->value
+                && ! in_array($existing->string('state'), [
+                    WorkState::Succeeded->value,
+                    WorkState::FailedItem->value,
+                    WorkState::Cancelled->value,
+                    WorkState::Superseded->value,
+                ], true);
         } elseif ($intent->string('state') === IntentState::Active->value) {
             $successor = new WorkId(ProcessUuid::derived('process-derived:v1:superseded-successor:work:'.$eventId->value));
             $work = $prefix->work;
@@ -175,10 +182,13 @@ final readonly class WorkStoreSqlHelper
                 'UPDATE prc_operation_intents SET expected_head_generation = ? WHERE id = ?',
                 [$owner->headGeneration, $intentId->value],
             );
+            $carried = true;
         } else {
-            return;
+            return false;
         }
         $this->carryRunLinks($snapshot->workId, $successor);
+
+        return $carried;
     }
 
     public function carryRunLinks(WorkId $from, WorkId $to): void
@@ -315,15 +325,23 @@ final readonly class WorkStoreSqlHelper
     {
         $stage = $snapshot->handler->stage;
         $previous = $prefix->work->int('dispatch_generation');
-        $row = LedgerRow::one(
-            "UPDATE prc_process_work
-             SET dispatch_generation = dispatch_generation + 1, dispatch_claim_until = clock_timestamp() + make_interval(secs => ?),
-                 transition_seq = transition_seq + 1, updated_at = clock_timestamp()
-             WHERE id = ? AND state = 'admitted' AND dispatch_generation = ?
-             RETURNING dispatch_generation, transition_seq",
-            [$this->policy->claimVisibilitySeconds($stage), $snapshot->workId->value->value, $previous],
-        ) ?? throw new \LogicException('CapacityWait fence did not match the locked admitted work.');
         $group = $prefix->group ?? throw new \LogicException('CapacityWait keeps the exact admission group.');
+        $claimVisibility = $this->policy->claimVisibilitySeconds($stage);
+        $maxClaimWindow = $claimVisibility * 2;
+        $row = LedgerRow::one(
+            "UPDATE prc_process_work w
+             SET dispatch_generation = w.dispatch_generation + 1,
+                 dispatch_claim_until = LEAST(
+                     clock_timestamp() + make_interval(secs => ?),
+                     GREATEST(w.dispatch_claim_until, g.admitted_at + make_interval(secs => ?))
+                 ),
+                 updated_at = clock_timestamp()
+             FROM prc_admission_groups g
+             WHERE w.id = ? AND w.state = 'admitted' AND w.dispatch_generation = ?
+               AND g.id = ? AND g.state = 'admitted' AND g.dispatch_generation = ?
+             RETURNING w.dispatch_generation",
+            [$claimVisibility, $maxClaimWindow, $snapshot->workId->value->value, $previous, $group->string('id'), $previous],
+        ) ?? throw new \LogicException('CapacityWait fence did not match the locked admitted work.');
         $updated = DB::update(
             "UPDATE prc_admission_groups SET dispatch_generation = ?, version = version + 1
              WHERE id = ? AND state = 'admitted' AND dispatch_generation = ? AND version = ?",
@@ -332,17 +350,6 @@ final readonly class WorkStoreSqlHelper
         if ($updated !== 1) {
             throw new \LogicException('CapacityWait must move the whole admission group to the new delivery generation.');
         }
-        $this->transitions->recordWork(new TransitionData(
-            eventId: $ids->eventId,
-            projectionMessageId: $ids->projectionMessageId,
-            entityId: $snapshot->workId->value,
-            entitySeq: $row->int('transition_seq'),
-            previousState: WorkState::Admitted->value,
-            newState: WorkState::Admitted->value,
-            reasonCode: DeferralReason::CapacityWait->value,
-            actor: ActorKind::Worker,
-            generation: $prefix->work->int('generation'),
-        ), enqueueProjection: false);
         $delayMs = random_int($this->policy->capacityWaitMinMs, $this->policy->capacityWaitMaxMs);
         $this->outbox->enqueueWorkWake($ids->wakeMessageId, $snapshot->workId, new DeliveryGeneration($row->int('dispatch_generation')), $stage, $delayMs / 1000);
     }

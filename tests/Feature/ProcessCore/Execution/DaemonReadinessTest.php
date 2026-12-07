@@ -141,7 +141,7 @@ test('ошибка producer не останавливает здоровый pro
             return 'fixture_failing';
         }
 
-        public function reconcile(): int
+        public function reconcile(?Closure $heartbeat = null): int
         {
             if ($this->fails) {
                 throw $this->failure;
@@ -159,7 +159,7 @@ test('ошибка producer не останавливает здоровый pro
             return 'fixture_healthy';
         }
 
-        public function reconcile(): int
+        public function reconcile(?Closure $heartbeat = null): int
         {
             $this->calls++;
 
@@ -175,7 +175,7 @@ test('ошибка producer не останавливает здоровый pro
             return 'fixture_later_failing';
         }
 
-        public function reconcile(): int
+        public function reconcile(?Closure $heartbeat = null): int
         {
             if ($this->fails) {
                 throw new LogicException('fixture later producer failure');
@@ -472,7 +472,7 @@ test('reconcile daemon: категории изолированы, сбой од
             return $this->name;
         }
 
-        public function reconcile(): int
+        public function reconcile(?Closure $heartbeat = null): int
         {
             return $this->result instanceof Throwable ? throw $this->result : $this->result;
         }

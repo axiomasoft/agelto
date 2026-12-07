@@ -9,12 +9,14 @@ use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Authority\ControlSnapshot;
 use App\Dto\Procurement\Process\Authority\FairnessCursor;
 use App\Dto\Procurement\Process\Authority\HandlerAuthoritySnapshot;
+use App\Dto\Procurement\Process\Authority\LockedSubject;
 use App\Dto\Procurement\Process\Governance\TransitionData;
 use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
@@ -32,7 +34,10 @@ use App\Services\Procurement\Process\Execution\SubjectLockResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Settings\PipelineConcurrencySettings;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
  * Admission ready/due work в admitted. Одна короткая
@@ -48,7 +53,10 @@ final readonly class AdmissionRepository
 {
     private const int MAX_RELOADS = 3;
 
-    private const string ELIGIBLE_WORK = "(w.state = 'ready' OR (w.state = 'deferred' AND w.due_at <= clock_timestamp()))
+    private const int DEFAULT_MAX_CONCURRENT_WINDOWS_PER_DOCUMENT = 2;
+
+    private const string ELIGIBLE_WORK = "w.state IN ('ready', 'deferred')
+        AND (w.state = 'ready' OR (w.state = 'deferred' AND w.due_at <= clock_timestamp()))
         AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.id = w.intent_id AND i.state = 'pending')";
 
     public function __construct(
@@ -82,7 +90,9 @@ final readonly class AdmissionRepository
                     : AdmissionStatus::NotEligible);
             }
             $eligibility = $this->authority->readEligibilityAuthority($this->parentEligiblePairs($snapshot));
-            $result = $this->transaction->run(fn (): AdmissionResult => $this->admitLocked($snapshot, $expectedCursor, $eligibleCohorts, $ids, $eligibility));
+            $perDocumentLimited = $this->policy->enforcesPerDocumentWindowLimit($snapshot->handler->stage);
+            $maxPerDocument = $perDocumentLimited ? $this->maxConcurrentWindowsPerDocument() : null;
+            $result = $this->transaction->run(fn (): AdmissionResult => $this->admitLocked($snapshot, $expectedCursor, $eligibleCohorts, $ids, $eligibility, $maxPerDocument));
             if ($result->status === AdmissionStatus::InvariantViolation) {
                 $this->transaction->run(fn () => $this->incidents->openMembershipIncident(
                     $snapshot->workId, 'lane:'.$this->policy->parentLane($snapshot->handler->stage), 'admit',
@@ -106,12 +116,44 @@ final readonly class AdmissionRepository
      */
     public function eligiblePairs(array $stages): array
     {
+        if ($stages === []) {
+            return [];
+        }
         $values = array_map(static fn (StageCode $code): string => $code->value, $stages);
+        $stageValues = implode(', ', array_fill(0, count($values), '(?::text)'));
 
         return array_map(static fn (LedgerRow $row): array => ['stage' => StageCode::from($row->string('stage')), 'cohort' => $row->string('cohort_key')], LedgerRow::all(
-            'SELECT w.stage, w.cohort_key FROM prc_process_work w
-             WHERE w.stage IN ('.LedgerRow::placeholders(count($values)).') AND '.self::ELIGIBLE_WORK.'
-             GROUP BY w.stage, w.cohort_key ORDER BY w.cohort_key COLLATE "C", w.stage::text COLLATE "C"',
+            "WITH RECURSIVE requested(stage) AS (VALUES {$stageValues}),
+             stage_cohorts(stage, cohort_key) AS (
+                 SELECT req.stage, first_row.cohort_key
+                 FROM requested req
+                 CROSS JOIN LATERAL (
+                     SELECT w.cohort_key
+                     FROM prc_process_work w
+                     WHERE w.stage = req.stage AND w.state IN ('ready', 'deferred')
+                     ORDER BY w.cohort_key ASC
+                     LIMIT 1
+                 ) first_row
+                 UNION ALL
+                 SELECT sc.stage, next_row.cohort_key
+                 FROM stage_cohorts sc
+                 CROSS JOIN LATERAL (
+                     SELECT w.cohort_key
+                     FROM prc_process_work w
+                     WHERE w.stage = sc.stage AND w.state IN ('ready', 'deferred')
+                       AND w.cohort_key > sc.cohort_key
+                     ORDER BY w.cohort_key ASC
+                     LIMIT 1
+                 ) next_row
+             )
+             SELECT sc.stage, sc.cohort_key
+             FROM stage_cohorts sc
+             WHERE EXISTS (
+                 SELECT 1 FROM prc_process_work w
+                 WHERE w.stage = sc.stage AND w.cohort_key = sc.cohort_key AND ".self::ELIGIBLE_WORK.'
+                 LIMIT 1
+             )
+             ORDER BY sc.cohort_key COLLATE "C", sc.stage::text COLLATE "C"',
             $values,
         ));
     }
@@ -140,29 +182,86 @@ final readonly class AdmissionRepository
      * Bounded candidates внутри уже выбранных cohort и stage: aged (immutable created_at старше
      * age900) первыми по возрасту без priority override; non-aged platform — priority, created_at,
      * id; manual non-aged — FIFO. due_at только predicate, не sort key.
+     * Поддерживает keyset cursor пагинацию мимо пропущенных задач и anti-monopoly фильтр для extraction.
      *
+     * @param  array{aged_before: string, bucket: int, priority: int, created_at: string, id: string}|null  $cursor
      * @return list<WorkId>
      */
-    public function candidates(StageCode $stage, string $cohort): array
+    public function candidates(StageCode $code, string $cohort, ?array &$cursor = null): array
     {
-        return array_map(static fn (LedgerRow $row): WorkId => new WorkId(new ProcessUuid($row->string('id'))), LedgerRow::all(
-            'WITH cutoff AS (SELECT clock_timestamp() - make_interval(secs => ?) AS aged_before)
-             SELECT w.id FROM prc_process_work w CROSS JOIN cutoff c
-             WHERE w.stage = ? AND w.cohort_key = ? AND '.self::ELIGIBLE_WORK."
-             ORDER BY (w.created_at <= c.aged_before) DESC,
-                      CASE WHEN w.created_at <= c.aged_before THEN w.created_at END ASC NULLS LAST,
-                      CASE WHEN w.created_at > c.aged_before AND w.cohort_key <> 'manual' THEN w.priority ELSE 100 END ASC,
-                      w.created_at, w.id
+        $cutoffSql = $cursor === null
+            ? 'WITH cutoff AS (SELECT clock_timestamp() - make_interval(secs => ?) AS aged_before)'
+            : 'WITH cutoff AS (SELECT ?::timestamptz AS aged_before)';
+        $bindings = [$cursor === null ? $this->policy->ageSeconds : $cursor['aged_before'], $code->value, $cohort];
+
+        $cursorFilter = '';
+        if ($cursor !== null) {
+            $cursorFilter = " AND (
+                CASE WHEN w.created_at <= c.aged_before THEN 0 ELSE 1 END,
+                CASE WHEN w.created_at <= c.aged_before THEN 0 WHEN w.cohort_key <> 'manual' THEN w.priority ELSE 100 END,
+                w.created_at,
+                w.id
+            ) > (?::int, ?::int, ?::timestamptz, ?::uuid)";
+            array_push($bindings, $cursor['bucket'], $cursor['priority'], $cursor['created_at'], $cursor['id']);
+        }
+
+        $documentFilter = '';
+        $perDocumentLimited = $this->policy->enforcesPerDocumentWindowLimit($code);
+        if ($perDocumentLimited) {
+            $lanes = $this->policy->requiredLanes($code);
+            $lastIndex = array_key_last($lanes);
+            $cappedVersions = $lastIndex !== null
+                ? $this->cappedDocumentVersionIds($lanes[$lastIndex], $this->maxConcurrentWindowsPerDocument())
+                : [];
+            if ($cappedVersions !== []) {
+                $documentFilter = ' AND NOT (COALESCE(
+                    (SELECT ar_cap.document_version_id FROM prc_analysis_runs ar_cap WHERE ar_cap.id = w.analysis_run_id),
+                    (SELECT ar_cap.document_version_id FROM prc_analysis_windows aw_cap JOIN prc_analysis_runs ar_cap ON ar_cap.id = aw_cap.run_id WHERE aw_cap.id = w.analysis_window_id),
+                    -1
+                ) = ANY(?::bigint[]))';
+                $bindings[] = '{'.implode(',', $cappedVersions).'}';
+            }
+        }
+
+        $bindings[] = $this->policy->candidateLimit;
+        $rows = LedgerRow::all(
+            "{$cutoffSql}
+             SELECT w.id,
+                    c.aged_before::text AS aged_before,
+                    CASE WHEN w.created_at <= c.aged_before THEN 0 ELSE 1 END AS bucket,
+                    CASE WHEN w.created_at <= c.aged_before THEN 0 WHEN w.cohort_key <> 'manual' THEN w.priority ELSE 100 END AS effective_priority,
+                    w.created_at::text AS created_at
+             FROM prc_process_work w CROSS JOIN cutoff c
+             WHERE w.stage = ? AND w.cohort_key = ? AND ".self::ELIGIBLE_WORK."{$cursorFilter}{$documentFilter}
+             ORDER BY CASE WHEN w.created_at <= c.aged_before THEN 0 ELSE 1 END ASC,
+                      CASE WHEN w.created_at <= c.aged_before THEN 0 WHEN w.cohort_key <> 'manual' THEN w.priority ELSE 100 END ASC,
+                      w.created_at ASC,
+                      w.id ASC
              LIMIT ?",
-            [$this->policy->ageSeconds, $stage->value, $cohort, $this->policy->candidateLimit],
-        ));
+            $bindings,
+        );
+
+        if (count($rows) === $this->policy->candidateLimit && $rows !== []) {
+            $last = $rows[array_key_last($rows)];
+            $cursor = [
+                'aged_before' => $last->string('aged_before'),
+                'bucket' => $last->int('bucket'),
+                'priority' => $last->int('effective_priority'),
+                'created_at' => $last->string('created_at'),
+                'id' => $last->string('id'),
+            ];
+        } else {
+            $cursor = null;
+        }
+
+        return array_map(static fn (LedgerRow $row): WorkId => new WorkId(new ProcessUuid($row->string('id'))), $rows);
     }
 
     /**
      * @param  array{group: ProcessUuid, event: ProcessUuid, projection: ProcessUuid, wake: ProcessUuid}  $ids
      * @param  array<string, EligibilityAuthority|AuthorityGap>  $eligibility
      */
-    private function admitLocked(AuthoritySnapshot $snapshot, FairnessCursor $expectedCursor, int $eligibleCohorts, array $ids, array $eligibility): AdmissionResult
+    private function admitLocked(AuthoritySnapshot $snapshot, FairnessCursor $expectedCursor, int $eligibleCohorts, array $ids, array $eligibility, ?int $maxPerDocument): AdmissionResult
     {
         $eligibilitySnapshots = array_values(array_filter(
             $eligibility,
@@ -222,6 +321,16 @@ final readonly class AdmissionRepository
         $cohort = $work->string('cohort_key');
         if ($currentCohorts >= 2 && ($this->activeByCohort($parent->id)[$cohort] ?? 0) >= (int) ceil($parent->maxOutstanding / 2)) {
             return AdmissionResult::refused(AdmissionStatus::CohortCapped);
+        }
+        if ($maxPerDocument !== null) {
+            $documentVersionId = self::lockedDocumentVersionId($prefix->subjects);
+            $lastLaneIndex = array_key_last($requiredLanes);
+            if ($documentVersionId !== null && $lastLaneIndex !== null) {
+                $leafLane = $prefix->lane($requiredLanes[$lastLaneIndex]);
+                if ($this->activeForDocumentVersion($leafLane->id, $documentVersionId) >= $maxPerDocument) {
+                    return AdmissionResult::refused(AdmissionStatus::DocumentCapped);
+                }
+            }
         }
 
         return $this->grantLocked($snapshot, $prefix, $cursor->advance($cohort, $code), $ids);
@@ -288,13 +397,108 @@ final readonly class AdmissionRepository
                 version: $row->int('version'),
             ),
         ], LedgerRow::all(
-            'SELECT DISTINCT h.stage, w.cohort_key, h.id, h.handler_version, h.state, h.version
-             FROM (VALUES '.implode(', ', $versions).') AS installed(stage, handler_version)
-             JOIN prc_process_handler_holds h USING (stage, handler_version)
-             JOIN prc_process_work w ON w.stage = h.stage
-             WHERE '.self::ELIGIBLE_WORK,
+            'WITH RECURSIVE installed(stage, handler_version) AS (
+                 VALUES '.implode(', ', $versions)."
+             ),
+             active_handlers AS MATERIALIZED (
+                 SELECT h.id, h.stage, h.handler_version, h.state, h.version
+                 FROM installed
+                 JOIN prc_process_handler_holds h USING (stage, handler_version)
+             ),
+             stage_cohorts(stage, cohort_key) AS (
+                 SELECT ah.stage, first_row.cohort_key
+                 FROM active_handlers ah
+                 CROSS JOIN LATERAL (
+                     SELECT w.cohort_key
+                     FROM prc_process_work w
+                     WHERE w.stage = ah.stage AND w.state IN ('ready', 'deferred')
+                     ORDER BY w.cohort_key ASC
+                     LIMIT 1
+                 ) first_row
+                 UNION ALL
+                 SELECT sc.stage, next_row.cohort_key
+                 FROM stage_cohorts sc
+                 CROSS JOIN LATERAL (
+                     SELECT w.cohort_key
+                     FROM prc_process_work w
+                     WHERE w.stage = sc.stage AND w.state IN ('ready', 'deferred')
+                       AND w.cohort_key > sc.cohort_key
+                     ORDER BY w.cohort_key ASC
+                     LIMIT 1
+                 ) next_row
+             )
+             SELECT ah.stage, sc.cohort_key, ah.id, ah.handler_version, ah.state, ah.version
+             FROM stage_cohorts sc
+             JOIN active_handlers ah ON ah.stage = sc.stage
+             WHERE EXISTS (
+                 SELECT 1 FROM prc_process_work w
+                 WHERE w.stage = sc.stage AND w.cohort_key = sc.cohort_key AND ".self::ELIGIBLE_WORK.'
+                 LIMIT 1
+             )',
             $bindings,
         ));
+    }
+
+    /**
+     * Число активных (admitted/running) задач данного document_version_id в leaf-lane extraction
+     * (под уже захваченным lock на lane). Учитывает и оконные (analysis_window_id), и цельнодокументные
+     * (analysis_run_id) задачи.
+     */
+    private function activeForDocumentVersion(string $leafLaneId, int $documentVersionId): int
+    {
+        return (LedgerRow::one(
+            "SELECT count(*) AS active
+             FROM prc_process_reservations r
+             JOIN prc_process_work w ON w.id = r.work_id
+             LEFT JOIN prc_analysis_windows aw ON aw.id = w.analysis_window_id
+             JOIN prc_analysis_runs ar ON ar.id = COALESCE(w.analysis_run_id, aw.run_id)
+             WHERE r.lane_id = ?
+               AND w.state IN ('admitted', 'running')
+               AND ar.document_version_id = ?",
+            [$leafLaneId, $documentVersionId],
+        ) ?? throw new \LogicException('Aggregate query always returns a row.'))->int('active');
+    }
+
+    /** @return list<int> */
+    private function cappedDocumentVersionIds(string $leafLaneKey, int $maxPerDocument): array
+    {
+        return array_map(
+            static fn (LedgerRow $row): int => $row->int('document_version_id'),
+            LedgerRow::all(
+                "SELECT ar.document_version_id
+                 FROM prc_process_reservations r
+                 JOIN prc_process_lanes l ON l.id = r.lane_id
+                 JOIN prc_process_work w ON w.id = r.work_id
+                 LEFT JOIN prc_analysis_windows aw ON aw.id = w.analysis_window_id
+                 JOIN prc_analysis_runs ar ON ar.id = COALESCE(w.analysis_run_id, aw.run_id)
+                 WHERE l.lane_key = ?
+                   AND w.state IN ('admitted', 'running')
+                 GROUP BY ar.document_version_id
+                 HAVING count(*) >= ?",
+                [$leafLaneKey, $maxPerDocument],
+            ),
+        );
+    }
+
+    private function maxConcurrentWindowsPerDocument(): int
+    {
+        try {
+            return max(1, app(PipelineConcurrencySettings::class)->max_concurrent_windows_per_document);
+        } catch (MissingSettings|QueryException) {
+            return self::DEFAULT_MAX_CONCURRENT_WINDOWS_PER_DOCUMENT;
+        }
+    }
+
+    /** @param array<string, LockedSubject> $subjects */
+    private static function lockedDocumentVersionId(array $subjects): ?int
+    {
+        foreach ($subjects as $locked) {
+            if ($locked->subject->kind === SubjectKind::DocumentVersion && is_int($locked->subject->id)) {
+                return $locked->subject->id;
+            }
+        }
+
+        return null;
     }
 
     /** @param array{group: ProcessUuid, event: ProcessUuid, projection: ProcessUuid, wake: ProcessUuid} $ids */

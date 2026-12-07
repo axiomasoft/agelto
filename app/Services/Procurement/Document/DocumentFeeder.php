@@ -17,18 +17,22 @@ final readonly class DocumentFeeder implements ReconcileCategory
         return 'document_intents';
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
         $created = 0;
         foreach ($this->works->dueRevalidationDocumentIds() as $documentId) {
+            $heartbeat?->__invoke();
             $created += (int) ($this->revalidator->allocate(documentId: $documentId) !== null);
         }
+        $heartbeat?->__invoke();
         $this->revalidator->recoverPreparationSources();
         foreach ($this->works->pendingDownloadDocumentIds() as $documentId) {
+            $heartbeat?->__invoke();
             $created += $this->works->activate(documentId: $documentId);
         }
         // Missing work only: a blocked/failed item keeps its history and cannot be reset by polling.
         foreach ($this->works->missingPreparationDocumentIds() as $documentId) {
+            $heartbeat?->__invoke();
             $created += $this->works->prepare(documentId: $documentId);
         }
 

@@ -311,14 +311,15 @@ final readonly class ProjectionRepository
      * Читается после захвата state locks. Параллельный prune мог уже удалить события из batch.
      *
      * @param  list<ProcessUuid>  $eventIds
-     * @return array<string, array{receiptKeys: list<string>, fanoutPending: bool}>
+     * @return array<string, array{receiptKeys: list<string>, fanoutPending: bool, projectionRequired: bool}>
      */
     public function pruneEventStatus(array $eventIds): array
     {
         CallerTransaction::require('Projection history eligibility');
         $events = [];
         foreach (LedgerRow::all(sql: <<<'SQL'
-            SELECT t.event_id::text AS event_id, r.projector_key, o.message_id IS NOT NULL AS fanout_pending
+            SELECT t.event_id::text AS event_id, r.projector_key, o.message_id IS NOT NULL AS fanout_pending,
+                   NOT (t.entity_kind = 'work' AND t.previous_state = 'admitted' AND t.new_state = 'admitted' AND t.reason_code = 'capacity_wait') AS projection_required
             FROM prc_process_transitions t
             LEFT JOIN prc_process_projection_receipts r ON r.event_id = t.event_id
             LEFT JOIN prc_process_outbox o ON o.dedup_key = 'project:' || t.event_id::text
@@ -326,7 +327,11 @@ final readonly class ProjectionRepository
             WHERE t.event_id = ANY(?::uuid[])
             SQL, bindings: [self::uuidArray($eventIds)]) as $row) {
             $id = $row->string('event_id');
-            $events[$id] ??= ['receiptKeys' => [], 'fanoutPending' => $row->bool('fanout_pending')];
+            $events[$id] ??= [
+                'receiptKeys' => [],
+                'fanoutPending' => $row->bool('fanout_pending'),
+                'projectionRequired' => $row->bool('projection_required'),
+            ];
             $key = $row->nullableString('projector_key');
             if ($key !== null) {
                 $events[$id]['receiptKeys'][] = $key;

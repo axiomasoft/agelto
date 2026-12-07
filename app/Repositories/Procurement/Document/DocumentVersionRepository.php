@@ -38,7 +38,7 @@ final readonly class DocumentVersionRepository
     public function observeBlobLocked(DocumentHead $expected, BlobReference $blob, SourceDocumentMetadata $metadata): DocumentRevision
     {
         CallerTransaction::require('Document revision publication');
-        DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$expected->documentId]);
+        DB::select('SELECT id FROM prc_documents WHERE id=? FOR NO KEY UPDATE', [$expected->documentId]);
         $head = $this->head($expected->documentId);
         if ($head != $expected) {
             throw new DocumentHeadChanged('Document head changed before publication.');

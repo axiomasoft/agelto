@@ -30,21 +30,24 @@ final class InvariantScan implements ReconcileCategory
         return 'invariant';
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
         $now = $this->clock->monotonicNs();
         if ($this->nextScanNs !== null && $now < $this->nextScanNs) {
             return 0;
         }
         if (DB::connection()->transactionLevel() !== 0) {
-            // A nested commit cannot release row locks. Leave cadence due for the next standalone
-            // tick; even a healthy nested read could otherwise cause a later caller lock upgrade.
+            // A nested commit cannot release row locks or switch isolation level. Leave cadence
+            // due for the next standalone tick.
             return 0;
         }
-        $violations = $this->transaction->run(fn (): array => $this->invariants->readBatch(RecoveryReconciler::BATCH));
+        $violations = $this->transaction->runReadOnlyRepeatableRead(
+            fn (): array => $this->invariants->readBatch(RecoveryReconciler::BATCH),
+        );
         $changed = 0;
         foreach ($violations as $violation) {
-            // Stable IDs outside retry. No read transaction/locks remain when control is mutated.
+            $heartbeat?->__invoke();
+            // Stable IDs outside retry. No read transaction remains when control is mutated.
             $ids = [ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random(), ProcessUuid::random()];
             if ($this->transaction->run(fn (): bool => $this->invariants->recordAndHold($violation, ...$ids))) {
                 $changed++;

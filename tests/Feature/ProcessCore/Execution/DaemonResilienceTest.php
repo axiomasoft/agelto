@@ -142,7 +142,7 @@ test('во время долгого тика сверки heartbeat обнов�
                 return $this->name;
             }
 
-            public function reconcile(): int
+            public function reconcile(?Closure $heartbeat = null): int
             {
                 ($this->category)();
 
@@ -177,7 +177,7 @@ test('при сбое producer и одной lane feeder одним обновл
             return 'fixture_failed_producer';
         }
 
-        public function reconcile(): int
+        public function reconcile(?Closure $heartbeat = null): int
         {
             throw new RuntimeException('fixture producer failure');
         }

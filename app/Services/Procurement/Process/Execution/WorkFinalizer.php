@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\CompletionResult;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Execution\HandlerFaultEvidence;
+use App\Dto\Procurement\Process\Execution\InputSuperseded;
 use App\Dto\Procurement\Process\Outcomes\FinishLockedResult;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
@@ -104,7 +105,16 @@ final readonly class WorkFinalizer
         return $this->apply($lease, $evidence);
     }
 
-    private function apply(ExecutionLease $lease, StageOutcome|HandlerFaultEvidence $outcome): CompletionResult
+    /**
+     * Не-сбойное завершение при устаревании входной версии документа во время исполнения:
+     * переводит работу в superseded под тем же ownership fence без fault_signature и incident.
+     */
+    public function finishInputSuperseded(ExecutionLease $lease): CompletionResult
+    {
+        return $this->apply($lease, new InputSuperseded);
+    }
+
+    private function apply(ExecutionLease $lease, StageOutcome|HandlerFaultEvidence|InputSuperseded $outcome): CompletionResult
     {
         $ids = [];
         foreach (['event', 'projection', 'feed', 'incident', 'incident_event', 'incident_projection', 'membership', 'membership_event', 'membership_projection'] as $name) {

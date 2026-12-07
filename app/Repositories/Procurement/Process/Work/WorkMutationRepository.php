@@ -217,7 +217,11 @@ final readonly class WorkMutationRepository
         if (($intentId = $work->nullableString('intent_id')) !== null) {
             $this->intents->releaseLocked($intentId);
         }
-        $this->outbox->enqueueFeederWake($ids['feed'], $this->policy->parentLane($snapshot->handler->stage));
+        $parentLaneKey = $this->policy->parentLane($snapshot->handler->stage);
+        $this->outbox->enqueueFeederWake($ids['feed'], $parentLaneKey);
+        if ($state === WorkState::Running) {
+            $this->outbox->wakeAdmittedForLane($prefix->lane($parentLaneKey)->id);
+        }
     }
 
     /**

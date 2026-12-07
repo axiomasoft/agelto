@@ -45,7 +45,7 @@ final readonly class PrepareStorageRepository
                 $this->policy->tmpBytes, StoragePhase::Prepare, $this->policy->temporaryDisk, $lease->workId->value, $lease->attemptId));
         try {
             return $this->transactions->run(function () use ($snapshot, $lease, $reservations, $domain, $tmp): PrepareReservations|StageBlocked {
-                $prefix = $this->authority->lockPrefix($snapshot, false, publication: new DownloadCapacityLocks($this->capacity, [$domain, $tmp]));
+                $prefix = $this->authority->lockPrefix($snapshot, false, storageDomains: [$domain, $tmp]);
                 if ($prefix instanceof PrefixFailure || ! $prefix->intentActive
                     || $prefix->work->string('state') !== 'running' || $prefix->work->bool('lease_expired')
                     || $prefix->work->int('generation') !== $lease->generation || $prefix->work->nullableString('owner_token') !== $lease->token->value

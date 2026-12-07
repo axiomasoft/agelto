@@ -15,6 +15,9 @@ interface ReconcileCategory
     /** Стабильное bounded имя для кода ошибки и telemetry. */
     public function name(): string;
 
-    /** @return int число обработанных единиц (не больше bounded batch категории) */
-    public function reconcile(): int;
+    /**
+     * @param  (\Closure(): void)|null  $heartbeat
+     * @return int число обработанных единиц (не больше bounded batch категории)
+     */
+    public function reconcile(?\Closure $heartbeat = null): int;
 }

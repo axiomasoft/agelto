@@ -25,6 +25,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Repositories\Procurement\Process\Support\SubjectRowLoader;
 use App\Services\Procurement\Process\Contracts\PublicationLocks;
+use App\Services\Procurement\Process\Contracts\StorageDomainLocks;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
@@ -194,6 +195,9 @@ final readonly class AuthorityRepository
             if ($member->kind === CapacityKind::Storage) {
                 $storageDomains[] = $member->id;
             }
+        }
+        if ($publication instanceof StorageDomainLocks) {
+            array_push($storageDomains, ...$publication->storageDomains());
         }
         $this->loader()->lockStorageDomains($storageDomains);
 

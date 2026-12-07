@@ -159,6 +159,7 @@ final readonly class PlatformMetricsReadRepository
         $row = LedgerRow::one("SELECT COALESCE(floor(extract(epoch FROM clock_timestamp()-min(t.occurred_at))),0)::bigint AS lag
             FROM prc_process_transitions t JOIN prc_process_work w ON w.id=t.work_id
             WHERE (w.cohort_key=? OR w.platform_id=(SELECT id FROM prc_platforms WHERE code=?))
+              AND NOT (t.entity_kind = 'work' AND t.previous_state = 'admitted' AND t.new_state = 'admitted' AND t.reason_code = 'capacity_wait')
               AND NOT EXISTS (SELECT 1 FROM prc_process_projection_receipts r
               WHERE r.projector_key='work_transitions' AND r.event_id=t.event_id)", ['platform:'.$platform->value, $platform->value]);
 

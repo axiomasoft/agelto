@@ -132,21 +132,52 @@ test('invariant multi-instance: два overlapping read snapshots дают од�
         ->and(DB::table('prc_process_lanes')->where('lane_key', 'acquisition.listing')->value('max_outstanding'))->toBe(10);
 });
 
-test('invariant healthy PG race: scan ждёт capacity полноценного finalize и не видит ложный partial group', function (): void {
+test('invariant healthy PG race: REPEATABLE READ READ ONLY scan не блокируется finalize и не видит ложный partial group', function (): void {
     FinalizeFixtures::authority([StageCode::Listing]);
     $work = ExecutionFixtures::listingWork();
     $lease = FinalizeFixtures::export(FinalizeFixtures::running($work));
-    $finish = '\\Tests\\Support\\ProcessCore\\FinalizeFixtures::bind(\\App\Enums\Procurement\Process\Core\StageCode::Listing);'
-        .'return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::holdUntilWaiter(function () {'
-        .'$result = app(\\App\Services\Procurement\Process\Execution\WorkFinalizer::class)->finish('
-        ."\\Tests\\Support\\ProcessCore\\FinalizeFixtures::import('".$lease."'),"
-        .'\\Tests\\Support\\ProcessCore\\FinalizeFixtures::succeeded(\\App\Enums\Procurement\Process\Core\StageCode::Listing, "healthy-race"));'
-        .'return ["status" => $result->status->value]; });';
-    $scan = 'return \\Tests\\Support\\ProcessCore\\FinalizeFixtures::afterHolder(function () {'
-        .'return ["changed" => app(\\App\Services\Procurement\Process\Diagnostics\InvariantScan::class)->reconcile()]; });';
+    $barriers = invariantBarrierCode();
+    $finish = $barriers.sprintf('$leaseData = %s;', var_export($lease, true)).<<<'PHP'
+        \Tests\Support\ProcessCore\FinalizeFixtures::bind(\App\Enums\Procurement\Process\Core\StageCode::Listing);
+        \Illuminate\Support\Facades\DB::beginTransaction();
+        try {
+            $result = app(\App\Services\Procurement\Process\Execution\WorkFinalizer::class)->finish(
+                \Tests\Support\ProcessCore\FinalizeFixtures::import($leaseData),
+                \Tests\Support\ProcessCore\FinalizeFixtures::succeeded(\App\Enums\Procurement\Process\Core\StageCode::Listing, 'healthy-race'),
+            );
+            \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(818015)');
+            $await(static fn (): bool => $signal(818016));
+            \Illuminate\Support\Facades\DB::commit();
+
+            return ['status' => $result->status->value];
+        } catch (Throwable $failure) {
+            \Illuminate\Support\Facades\DB::rollBack();
+            throw $failure;
+        } finally {
+            \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_unlock(818015)');
+        }
+        PHP;
+    $scan = $barriers.<<<'PHP'
+        $await(static fn (): bool => $signal(818015));
+        $isolation = null;
+        $readOnly = null;
+        $sharedLocks = 0;
+        \Illuminate\Support\Facades\DB::listen(static function (\Illuminate\Database\Events\QueryExecuted $query) use (&$sharedLocks): void {
+            if (str_contains($query->sql, 'FOR SHARE')) {
+                $sharedLocks++;
+            }
+        });
+        // Scan runs lock-free in REPEATABLE READ READ ONLY WHILE finish holds exclusive lane/work locks uncommitted!
+        $changed = app(\App\Services\Procurement\Process\Diagnostics\InvariantScan::class)->reconcile();
+        \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(818016)');
+        $await(static fn (): bool => ! $signal(818015));
+        \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_unlock(818016)');
+
+        return ['changed' => $changed, 'shared_locks' => $sharedLocks];
+        PHP;
     $results = ConcurrentTransactions::concurrently(['finish' => $finish, 'scan' => $scan]);
     expect($results['finish'])->toBe(['status' => 'applied'])
-        ->and($results['scan'])->toBe(['changed' => 0])
+        ->and($results['scan'])->toBe(['changed' => 0, 'shared_locks' => 0])
         ->and(ExecutionFixtures::work($work)->state)->toBe('succeeded')
         ->and(DB::table('prc_process_incidents')->count())->toBe(0)
         ->and(DB::table('prc_control_scopes')->where('desired_mode', 'paused')->count())->toBe(0)

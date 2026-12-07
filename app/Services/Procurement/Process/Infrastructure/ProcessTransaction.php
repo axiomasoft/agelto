@@ -24,13 +24,41 @@ final readonly class ProcessTransaction
      */
     public function run(Closure $operation, int $maxAttempts = 3): mixed
     {
+        return $this->execute($operation, $maxAttempts, readOnlyRepeatableRead: false);
+    }
+
+    /**
+     * Read-only REPEATABLE READ snapshot transaction без row locks: в outermost tx выставляет
+     * `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY` до первого запроса.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $operation
+     * @return T
+     */
+    public function runReadOnlyRepeatableRead(Closure $operation, int $maxAttempts = 3): mixed
+    {
+        return $this->execute($operation, $maxAttempts, readOnlyRepeatableRead: true);
+    }
+
+    /**
+     * @template T
+     *
+     * @param  Closure(): T  $operation
+     * @return T
+     */
+    private function execute(Closure $operation, int $maxAttempts, bool $readOnlyRepeatableRead): mixed
+    {
         if ($maxAttempts < 1) {
             throw new \InvalidArgumentException('Process transaction needs at least one attempt.');
         }
         $nested = DB::connection()->transactionLevel() > 0;
         for ($attempt = 1; ; $attempt++) {
             try {
-                return DB::transaction(static function () use ($operation): mixed {
+                return DB::transaction(static function () use ($operation, $nested, $readOnlyRepeatableRead): mixed {
+                    if ($readOnlyRepeatableRead && ! $nested) {
+                        DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+                    }
                     DB::statement("SET LOCAL lock_timeout = '2s'");
                     DB::statement("SET LOCAL statement_timeout = '5s'");
 

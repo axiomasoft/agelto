@@ -20,8 +20,10 @@ final readonly class NetworkReconcileCategory implements ReconcileCategory
         return 'outbound_expired_owners';
     }
 
-    public function reconcile(): int
+    public function reconcile(?\Closure $heartbeat = null): int
     {
+        $heartbeat?->__invoke();
+
         return $this->runner->expireStale(100)
             + $this->transaction->run(fn (): int => $this->adapters->reap(100));
     }

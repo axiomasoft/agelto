@@ -82,7 +82,7 @@ final class FeederDaemon implements ProcessDaemon
             foreach ($this->producers as $name => $producer) {
                 $heartbeat?->__invoke();
                 try {
-                    $granted += $producer->reconcile();
+                    $granted += $producer->reconcile($heartbeat);
                 } catch (\Throwable $failure) {
                     $firstFailure ??= $failure;
                     ProcessLog::daemonError(

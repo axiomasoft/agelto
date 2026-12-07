@@ -237,6 +237,58 @@ final readonly class OutboxRepository
         )?->nullableInt('lag');
     }
 
+    /**
+     * При освобождении running-слота мгновенно пробуждает самую раннюю отложенную (CapacityWait)
+     * work_wake задачу в этом parent lane, все требуемые lanes которой имеют свободный running-слот.
+     * Не берёт дополнительных row locks и не создаёт дублирующих outbox-сообщений.
+     */
+    public function wakeAdmittedForLane(string $parentLaneId): int
+    {
+        CallerTransaction::require('Admitted work wake');
+
+        return DB::update(
+            <<<'SQL'
+            WITH lane_running AS (
+                SELECT l.id AS lane_id, l.max_running,
+                       count(rr.work_id) AS running
+                FROM prc_process_lanes l
+                LEFT JOIN prc_process_reservations rr ON rr.lane_id = l.id AND rr.state = 'running'
+                WHERE l.id = ? OR l.parent_lane_id = ?
+                GROUP BY l.id, l.max_running
+            )
+            UPDATE prc_process_outbox o
+            SET available_at = clock_timestamp()
+            WHERE o.message_id = (
+                SELECT o2.message_id
+                FROM prc_process_reservations r
+                JOIN prc_process_work w ON w.id = r.work_id
+                JOIN prc_process_outbox o2
+                  ON o2.dedup_key = 'wake:' || w.id::text || ':' || w.dispatch_generation::text
+                 AND o2.kind = 'work_wake'
+                 AND o2.published_at IS NULL
+                 AND o2.available_at > clock_timestamp()
+                 AND (o2.claim_until IS NULL OR o2.claim_until <= clock_timestamp())
+                WHERE r.lane_id = ?
+                  AND r.state = 'admitted'
+                  AND w.state = 'admitted'
+                  AND w.dispatch_claim_until > clock_timestamp()
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM prc_process_reservations wr
+                      JOIN lane_running lr ON lr.lane_id = wr.lane_id
+                      WHERE wr.work_id = w.id
+                        AND lr.running >= lr.max_running
+                  )
+                ORDER BY o2.available_at, o2.message_id
+                LIMIT 1
+            )
+              AND o.published_at IS NULL
+              AND o.available_at > clock_timestamp()
+            SQL,
+            [$parentLaneId, $parentLaneId, $parentLaneId],
+        );
+    }
+
     /** Projection intent события: dedup `project:<event_id>`, конфликт — ошибка, не coalescing. */
     public function enqueueProjection(ProcessUuid $messageId, ProcessUuid $eventId): void
     {

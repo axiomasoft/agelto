@@ -65,7 +65,7 @@ final class ReconcileDaemon implements ProcessDaemon
         foreach ($this->categories as $category) {
             $heartbeat?->__invoke();
             try {
-                $processed += $category->reconcile();
+                $processed += $category->reconcile($heartbeat);
             } catch (\Throwable $failure) {
                 if (DatabaseFailureClassifier::isTransient($failure)) {
                     throw $failure;

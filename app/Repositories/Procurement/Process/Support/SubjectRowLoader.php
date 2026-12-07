@@ -289,7 +289,7 @@ final readonly class SubjectRowLoader
                 default => 'NULL::bigint AS analysis_generation',
             };
             $row = LedgerRow::one(
-                "SELECT {$headColumn}, {$revision} AS input_revision, {$currentVersion} AS current_version_id,{$extra} FROM {$expected->subject->kind->value} WHERE id = ? FOR UPDATE",
+                "SELECT {$headColumn}, {$revision} AS input_revision, {$currentVersion} AS current_version_id,{$extra} FROM {$expected->subject->kind->value} WHERE id = ? FOR NO KEY UPDATE",
                 [self::subjectId($expected->subject)],
             );
             if ($row === null || $row->int('head_generation') !== $expected->headGeneration) {
@@ -392,11 +392,16 @@ final readonly class SubjectRowLoader
     public function lockStorageDomains(array $domains): void
     {
         $ids = array_values(array_unique(array_map(static fn (ProcessUuid $id): string => $id->value, $domains)));
+        if ($ids === []) {
+            return;
+        }
         sort($ids, SORT_STRING);
-        foreach ($ids as $id) {
-            if (LedgerRow::one('SELECT id FROM prc_storage_domains WHERE id=? FOR UPDATE', [$id]) === null) {
-                throw new \LogicException('Missing declared storage capacity authority.');
-            }
+        $rows = LedgerRow::all(
+            'SELECT id FROM prc_storage_domains WHERE id IN ('.LedgerRow::placeholders(count($ids)).') ORDER BY id FOR UPDATE',
+            $ids,
+        );
+        if (count($rows) !== count($ids)) {
+            throw new \LogicException('Missing declared storage capacity authority.');
         }
     }
 

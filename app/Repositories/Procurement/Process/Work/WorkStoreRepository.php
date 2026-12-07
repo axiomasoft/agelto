@@ -72,6 +72,7 @@ final readonly class WorkStoreRepository implements LeaseKeeper
         private ProcessTransaction $transaction,
         private SubjectLockResolver $resolver,
         private StageRegistry $registry,
+        private IntentRepository $intents,
         private ?WorkStoreSqlHelper $helper = null,
     ) {}
 
@@ -208,7 +209,10 @@ final readonly class WorkStoreRepository implements LeaseKeeper
             actor: $actor,
             generation: $row->int('generation'),
         ));
-        $this->helper()->carrySupersededRequirement($snapshot, $prefix, $eventId, $this->storeWork(...));
+        $carried = $this->helper()->carrySupersededRequirement($snapshot, $prefix, $eventId, $this->storeWork(...));
+        if (! $carried && ($intentId = $prefix->work->nullableString('intent_id')) !== null) {
+            $this->intents->releaseLocked($intentId);
+        }
     }
 
     public function carryRunLinks(WorkId $from, WorkId $to): void

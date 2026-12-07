@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
 /** DB-only writer, invoked only after WorkFinalizer has fenced ownership and current input/head. */
 final readonly class DownloadFinalizer implements StagePublicationRepository
 {
-    public function __construct(private DocumentVersionRepository $versions, private StorageCapacityRepository $capacity, private DownloadPolicy $policy, private DocumentWorkRepository $documentWorks) {}
+    public function __construct(private DocumentVersionRepository $versions, private DownloadPolicy $policy, private DocumentWorkRepository $documentWorks) {}
 
     public function publicationLocks(WorkInput $input, ValidatedStageResult $result): PublicationLocks
     {
@@ -30,7 +30,7 @@ final readonly class DownloadFinalizer implements StagePublicationRepository
             throw new \InvalidArgumentException('Download result binding mismatch.');
         }
 
-        return new DownloadCapacityLocks($this->capacity, [$result->artifact->reservation->domainId]);
+        return new DownloadCapacityLocks([$result->artifact->reservation->domainId]);
     }
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void

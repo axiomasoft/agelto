@@ -147,7 +147,8 @@ test('C parent и child: CapacityWait сохраняет group, даёт нов�
         ->and([$group->state, $group->dispatch_generation, $group->version])->toBe(['admitted', 2, 2])
         ->and(DB::table('prc_process_reservations')->where('admission_group_id', $group->id)->pluck('state')->all())->toBe(['admitted', 'admitted'])
         ->and((float) $wake->delay)->toBeGreaterThan(4.0)->toBeLessThanOrEqual(10.0)
-        ->and([$transition->previous_state, $transition->new_state, $transition->reason_code])->toBe(['admitted', 'admitted', 'capacity_wait'])
+        ->and([$transition->previous_state, $transition->new_state, $transition->reason_code])->toBe(['ready', 'admitted', null])
+        ->and(DB::table('prc_process_transitions')->where('work_id', $id)->where('reason_code', 'capacity_wait')->exists())->toBeFalse()
         ->and(DB::table('prc_process_work')->where('id', $id)->value('item_failures'))->toBe(0)
         ->and($works->claim($listingB, new DeliveryGeneration(1))->status)->toBe(ClaimStatus::StaleDelivery);
 
