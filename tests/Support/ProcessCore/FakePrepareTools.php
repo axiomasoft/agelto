@@ -20,6 +20,7 @@ final class FakePrepareTools
         $this->log = '/dev/shm/'.basename($this->directory).'.jsonl';
         touch($this->log);
         chmod($this->log, 0600);
+        config(['documents.prepare.test_tool_log' => $this->log]);
     }
 
     public static function instance(): self
@@ -37,6 +38,7 @@ final class FakePrepareTools
             $tools = app(self::class);
             unlink($tools->log);
             PipelineTemporaryFile::deleteDirectory($tools->directory);
+            config(['documents.prepare.test_tool_log' => null]);
             app()->forgetInstance(self::class);
         }
     }

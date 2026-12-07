@@ -38,7 +38,7 @@ function claimLockTiers(Closure $operation): array
 {
     $tiers = [];
     DB::listen(function (QueryExecuted $query) use (&$tiers): void {
-        if (preg_match('/FOR (SHARE|UPDATE)/', $query->sql) !== 1) {
+        if (preg_match('/FOR (SHARE|NO KEY UPDATE|UPDATE)/', $query->sql) !== 1) {
             return;
         }
         $tiers[] = match (true) {

@@ -44,12 +44,14 @@ class SockFprog(ctypes.Structure):
 
 def main():
     proof_token = os.environ.pop('_AGELTO_SUPERVISOR_TOKEN', None)
+    test_log_file = os.environ.pop('_AGELTO_TEST_LOG_FILE', None)
     max_procs = 64
     max_output_bytes = None
     input_file = None
+    ro_dirs = []
     args = sys.argv[1:]
-    pos = []
     idx = 0
+    pos = []
     while idx < len(args):
         arg = args[idx]
         if arg == '--max-procs':
@@ -68,6 +70,10 @@ def main():
             continue
         if arg.startswith('--input-file='):
             input_file = arg.split('=', 1)[1]
+            idx += 1
+            continue
+        if arg.startswith('--ro-dir='):
+            ro_dirs.append(arg.split('=', 1)[1])
             idx += 1
             continue
         if len(pos) < 5:
@@ -126,7 +132,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     real_cwd = os.path.realpath(os.getcwd())
-    app_root = os.path.realpath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+    app_root = os.path.realpath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..'))
     forbidden_prefixes = (
         '/run',
         '/var/run',
@@ -147,6 +153,29 @@ def main():
         if input_file not in command[1:] or not os.path.isfile(real_input):
             write_receipt(True, 126, 'invalid_converter_input', None)
             return 0
+    allowed_ro_dir_roots = (
+        os.path.join(app_root, 'app'),
+        os.path.join(app_root, 'vendor'),
+        os.path.join(app_root, 'bootstrap', 'proxyma'),
+    )
+    validated_ro_dirs = []
+    for raw_ro_dir in ro_dirs:
+        real_ro_dir = os.path.realpath(raw_ro_dir)
+        if not os.path.isdir(real_ro_dir) or not any(is_within(real_ro_dir, root) for root in allowed_ro_dir_roots):
+            write_receipt(True, 126, 'invalid_ro_dir', None)
+            return 0
+        if real_ro_dir not in validated_ro_dirs:
+            validated_ro_dirs.append(real_ro_dir)
+            if real_ro_dir == os.path.join(app_root, 'bootstrap', 'proxyma'):
+                proxyma_boot = os.path.join(app_root, 'bootstrap', 'proxyma.php')
+                if os.path.isfile(proxyma_boot) and proxyma_boot not in ro_input_files:
+                    ro_input_files.append(proxyma_boot)
+    validated_test_log = None
+    if test_log_file is not None:
+        real_log = os.path.realpath(test_log_file)
+        log_name = os.path.basename(real_log)
+        if os.path.isfile(real_log) and log_name.startswith('fake_tools_') and log_name.endswith('.jsonl'):
+            validated_test_log = real_log
     # The executable path comes from tool configuration, independently of document metadata.
     if os.path.isabs(command[0]) and os.path.isfile(command[0]):
         ro_input_files.append(os.path.realpath(command[0]))
@@ -178,12 +207,18 @@ def main():
                 resource.setrlimit(resource.RLIMIT_NOFILE, (target_nofile, target_nofile))
         except (OSError, ValueError):
             pass
+        if libc.prctl(4, 0, 0, 0, 0) != 0:
+            raise OSError('prctl_set_dumpable_unavailable')
         if libc.prctl(38, 1, 0, 0, 0) != 0:
             raise OSError('no_new_privs_unavailable')
         abi = libc.syscall(444, ctypes.c_void_p(None), ctypes.c_size_t(0), ctypes.c_uint32(1))
         if abi < 1:
             raise OSError('landlock_unavailable')
-        fs_mask = (1 << 13) - 1 if abi == 1 else ((1 << 14) - 1 if abi == 2 else (1 << 15) - 1)
+        fs_mask = (
+            (1 << 13) - 1
+            if abi == 1
+            else ((1 << 14) - 1 if abi == 2 else ((1 << 15) - 1 if abi in (3, 4) else (1 << 16) - 1))
+        )
         net_mask = 3 if abi >= 4 else 0
         attr = LandlockRulesetAttr(fs_mask, net_mask)
         attr_size = ctypes.sizeof(attr) if abi >= 4 else 8
@@ -211,12 +246,16 @@ def main():
             finally:
                 os.close(fd)
         try:
-            for rw_path in (real_cwd, '/dev/null', '/dev/zero', '/dev/urandom', '/dev/random', '/dev/shm'):
+            for rw_path in (real_cwd, '/dev/null', '/dev/zero', '/dev/urandom', '/dev/random'):
                 add_landlock_path(rw_path, fs_mask)
+            if validated_test_log is not None:
+                add_landlock_path(validated_test_log, fs_mask)
             for sys_path in ('/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/etc', '/proc/self', '/sys', '/var/cache', '/var/lib'):
                 add_landlock_path(sys_path, ro_dir_mask)
             for proc_file in ('/proc/cpuinfo', '/proc/meminfo', '/proc/stat', '/proc/version', '/proc/filesystems', '/proc/sys/vm/overcommit_memory'):
                 add_landlock_path(proc_file, ro_file_mask)
+            for ro_dir in validated_ro_dirs:
+                add_landlock_path(ro_dir, ro_dir_mask)
             for ro_file in ro_input_files:
                 add_landlock_path(ro_file, ro_file_mask)
             if input_file is not None:
@@ -225,22 +264,33 @@ def main():
                 raise OSError('landlock_restrict_failed')
         finally:
             os.close(ruleset_fd)
-        insns = (SockFilter * 17)(
+        insns = (SockFilter * 28)(
             SockFilter(0x20, 0, 0, 4),
-            SockFilter(0x15, 0, 13, 0xc000003e),
+            SockFilter(0x15, 0, 24, 0xc000003e),
             SockFilter(0x20, 0, 0, 0),
-            SockFilter(0x15, 11, 0, 42),
-            SockFilter(0x15, 10, 0, 49),
-            SockFilter(0x15, 9, 0, 101),
-            SockFilter(0x15, 8, 0, 310),
-            SockFilter(0x15, 7, 0, 311),
-            SockFilter(0x15, 6, 0, 425),
-            SockFilter(0x15, 5, 0, 426),
-            SockFilter(0x15, 4, 0, 427),
-            SockFilter(0x15, 0, 4, 41),
+            SockFilter(0x35, 22, 0, 0x40000000),
+            SockFilter(0x15, 21, 0, 42),
+            SockFilter(0x15, 20, 0, 44),
+            SockFilter(0x15, 19, 0, 46),
+            SockFilter(0x15, 18, 0, 49),
+            SockFilter(0x15, 17, 0, 101),
+            SockFilter(0x15, 16, 0, 307),
+            SockFilter(0x15, 15, 0, 310),
+            SockFilter(0x15, 14, 0, 311),
+            SockFilter(0x15, 13, 0, 323),
+            SockFilter(0x15, 12, 0, 425),
+            SockFilter(0x15, 11, 0, 426),
+            SockFilter(0x15, 10, 0, 427),
+            SockFilter(0x15, 9, 0, 434),
+            SockFilter(0x15, 8, 0, 438),
+            SockFilter(0x15, 0, 8, 41),
             SockFilter(0x20, 0, 0, 16),
-            SockFilter(0x15, 1, 0, 2),
-            SockFilter(0x15, 0, 1, 10),
+            SockFilter(0x15, 5, 0, 2),
+            SockFilter(0x15, 4, 0, 10),
+            SockFilter(0x15, 3, 0, 16),
+            SockFilter(0x15, 2, 0, 17),
+            SockFilter(0x15, 1, 0, 38),
+            SockFilter(0x15, 0, 1, 40),
             SockFilter(0x06, 0, 0, 0x0005000d),
             SockFilter(0x06, 0, 0, 0x7fff0000),
         )
@@ -266,6 +316,16 @@ def main():
     child_env['TMPDIR'] = os.getcwd()
     child_env['HOME'] = os.getcwd()
     child_env['OMP_THREAD_LIMIT'] = '1'
+    child_env['MALLOC_ARENA_MAX'] = '2'
+    child_env['PHP_MEMORY_LIMIT'] = '512M'
+    child_env['PHP_DATE_TIMEZONE'] = 'UTC'
+    child_env['PHP_DISPLAY_ERRORS'] = 'Off'
+    child_env['PHP_DISPLAY_STARTUP_ERRORS'] = 'Off'
+    child_env['PHP_ERROR_LOG'] = '/dev/stderr'
+    child_env['PHP_OPCACHE_ENABLE'] = '0'
+    child_env['PHP_OPCACHE_ENABLE_CLI'] = '0'
+    child_env['PHP_OPCACHE_JIT'] = 'off'
+    child_env['PHP_OPCACHE_JIT_BUFFER_SIZE'] = '0'
     clk_tck = max(1, os.sysconf('SC_CLK_TCK'))
     page_size = max(4096, os.sysconf('SC_PAGE_SIZE'))
     seen_cpu = {}

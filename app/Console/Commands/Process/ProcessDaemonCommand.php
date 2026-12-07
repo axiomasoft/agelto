@@ -31,9 +31,9 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * (liveness: свежий heartbeat, readiness: нет текущей ошибки) и завершается кодом 0 только при
  * Healthy — это healthcheck compose-сервиса.
  */
-#[Description('Запускает Process daemon (relay, reconcile, feed, project) либо печатает его readiness (--health)')]
+#[Description('Запускает Process daemon (relay, reconcile, feed, project) либо печатает его readiness (--health / --alive)')]
 #[AsCommand(name: 'process:daemon')]
-#[Signature('process:daemon {daemon : relay|reconcile|feed|project} {--health : Показать readiness daemon и выйти}')]
+#[Signature('process:daemon {daemon : relay|reconcile|feed|project} {--health : Показать readiness daemon и выйти} {--alive : Liveness check: exit 0 для healthy и degraded, 1 только для down}')]
 final class ProcessDaemonCommand extends Command
 {
     private bool $stopping = false;
@@ -46,7 +46,7 @@ final class ProcessDaemonCommand extends Command
 
             return self::INVALID;
         }
-        if ($this->option('health')) {
+        if ($this->option('health') || $this->option('alive')) {
             $health = $readiness->of($kind);
             $this->line("{$kind->value}: {$health->value}");
             if ($this->getOutput()->isVerbose()) {
@@ -66,6 +66,10 @@ final class ProcessDaemonCommand extends Command
                 }
             }
 
+            if ($this->option('alive') && ! $this->option('health')) {
+                return $health !== DaemonHealth::Down ? self::SUCCESS : self::FAILURE;
+            }
+
             return $health === DaemonHealth::Healthy ? self::SUCCESS : self::FAILURE;
         }
 
@@ -76,7 +80,7 @@ final class ProcessDaemonCommand extends Command
         $instance = new ProcessUuid(Str::lower((string) Str::uuid()));
         $this->info("Process daemon {$kind->value} запущен: instance {$instance->value}.");
         DB::disableQueryLog();
-        $reason = $loop->run($daemon, $instance, fn (): bool => $this->stopping);
+        $reason = $loop->run($daemon, $instance, fn (): bool => $this->stopping, jitter: true);
         $this->info("Process daemon {$kind->value} остановлен: {$reason}.");
 
         return self::SUCCESS;

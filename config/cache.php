@@ -24,6 +24,9 @@ return [
     // от которой паразитную нагрузку и снимают; Redis в проекте уже поднят под очередями/Horizon.
     'default' => env('CACHE_STORE', 'redis'),
 
+    // RateLimiter не должен жить на LRU-кэше: в продакшне и dev счётчики лимитера хранятся на non-evicting Redis.
+    'limiter' => env('CACHE_LIMITER_STORE', env('CACHE_STORE', 'redis') === 'array' ? 'array' : 'readiness'),
+
     /*
     |--------------------------------------------------------------------------
     | Cache Stores

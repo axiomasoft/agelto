@@ -20,7 +20,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
  */
 #[Description('Проверяет зависшие/аномальные состояния пайплайна и алертит агрегированным сообщением')]
 #[AsCommand(name: 'process:diagnostics')]
-#[Signature('process:diagnostics')]
+#[Signature('process:diagnostics {--json : Вывести диагностику в JSON без отправки уведомления}')]
 final class ProcessDiagnosticsCommand extends Command
 {
     public function __construct(
@@ -33,6 +33,16 @@ final class ProcessDiagnosticsCommand extends Command
     public function handle(): int
     {
         $findings = ($this->inspector ?? app(ProcessDiagnosticsInspector::class))->inspectAll();
+
+        if ($this->option('json')) {
+            $this->line(json_encode([
+                'status' => $findings === [] ? 'ok' : 'alert',
+                'count' => count($findings),
+                'findings' => $findings,
+            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+            return self::SUCCESS;
+        }
 
         if ($findings === []) {
             $this->info('Зависших/аномальных состояний не обнаружено.');

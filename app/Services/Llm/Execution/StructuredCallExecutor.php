@@ -108,6 +108,17 @@ final readonly class StructuredCallExecutor
                     throw $captureFailure;
                 }
             } else {
+                try {
+                    LogChannel::Process->warning('process.llm_transport_without_receipt', [
+                        'physical_call_id' => $operation->physicalCallId,
+                        'failure' => $outcome->failure?->value,
+                        'curl_code' => $outcome->curlCode,
+                        'wire_bytes' => $outcome->wireBytes,
+                        'pre_send_failure' => $outcome->isPreSendFailure(),
+                    ]);
+                } catch (\Throwable) {
+                }
+
                 DB::transaction(fn () => $this->requests->interruptLocked($this->requests->get($operation->physicalCallId)));
             }
         } finally {

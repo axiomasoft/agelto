@@ -26,27 +26,43 @@ final class ConvertXlsxToPdfCommand extends Command
 {
     public function handle(): int
     {
+        $maxRowsRaw = $this->option('max-rows');
+        $maxRows = null;
+        if ($maxRowsRaw !== null) {
+            if (preg_match('/^[1-9][0-9]*$/D', $maxRowsRaw) !== 1) {
+                return self::FAILURE;
+            }
+            $maxRows = (int) $maxRowsRaw;
+        }
+
+        return self::convertFile(
+            input: (string) $this->argument('input'),
+            output: (string) $this->argument('output'),
+            maxRows: $maxRows,
+        ) ? self::SUCCESS : self::FAILURE;
+    }
+
+    public static function convertFile(string $input, string $output, ?int $maxRows = null): bool
+    {
         IOFactory::registerWriter('Pdf', MpdfWriter::class);
 
-        $input = (string) $this->argument('input');
         if (str_contains($input, '://')) {
-            return self::FAILURE;
+            return false;
         }
 
         $realInput = realpath($input);
 
         if ($realInput === false || ! is_file($realInput)) {
-            return self::FAILURE;
+            return false;
         }
 
         $reader = IOFactory::createReaderForFile($realInput);
-        $maxRows = $this->option('max-rows');
         if ($maxRows !== null && (
             (! $reader instanceof Xls && ! $reader instanceof Xlsx)
-            || preg_match('/^[1-9][0-9]*$/D', $maxRows) !== 1
-            || array_sum(array_column($reader->listWorksheetInfo($realInput), 'totalRows')) > (int) $maxRows
+            || $maxRows < 1
+            || array_sum(array_column($reader->listWorksheetInfo($realInput), 'totalRows')) > $maxRows
         )) {
-            return self::FAILURE;
+            return false;
         }
         $spreadsheet = $reader->load($realInput);
 
@@ -57,11 +73,14 @@ final class ConvertXlsxToPdfCommand extends Command
         }
 
         $writer = IOFactory::createWriter($spreadsheet, 'Pdf');
+        if ($writer instanceof MpdfWriter) {
+            $writer->setTempDir(sys_get_temp_dir());
+        }
         $writer->setPreCalculateFormulas(false);
-        $writer->save((string) $this->argument('output'));
+        $writer->save($output);
 
         $spreadsheet->disconnectWorksheets();
 
-        return self::SUCCESS;
+        return true;
     }
 }

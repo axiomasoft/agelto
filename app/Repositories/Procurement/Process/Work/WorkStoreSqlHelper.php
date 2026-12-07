@@ -342,7 +342,7 @@ final readonly class WorkStoreSqlHelper
             reasonCode: DeferralReason::CapacityWait->value,
             actor: ActorKind::Worker,
             generation: $prefix->work->int('generation'),
-        ));
+        ), enqueueProjection: false);
         $delayMs = random_int($this->policy->capacityWaitMinMs, $this->policy->capacityWaitMaxMs);
         $this->outbox->enqueueWorkWake($ids->wakeMessageId, $snapshot->workId, new DeliveryGeneration($row->int('dispatch_generation')), $stage, $delayMs / 1000);
     }

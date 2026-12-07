@@ -76,10 +76,16 @@ use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Queue\Events\JobExceptionOccurred;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\ParallelTesting;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Doctor\Facades\Doctor;
 use Livewire\Livewire;
@@ -257,6 +263,24 @@ class AppServiceProvider extends ServiceProvider
         Livewire::component('pulse.pipeline-stages', PipelineStagesCard::class);
         Livewire::component('pulse.llm-spend', LlmSpendCard::class);
         Livewire::component('pulse.process-platform-health', ProcessPlatformHealthCard::class);
+        Livewire::addPersistentMiddleware([AuthenticateSession::class]);
+
+        // Защита от утечки открытой DB-транзакции на границах Horizon/Queue-циклов.
+        $purgeLeakedQueueTransaction = function (): void {
+            if ($this->app->environment('testing')) {
+                return;
+            }
+            try {
+                if (DB::connection()->transactionLevel() > 0) {
+                    Log::warning('Purging leaked database transaction at queue boundary');
+                    DB::purge();
+                }
+            } catch (\Throwable) {
+            }
+        };
+        Queue::looping($purgeLeakedQueueTransaction);
+        Event::listen(JobFailed::class, $purgeLeakedQueueTransaction);
+        Event::listen(JobExceptionOccurred::class, $purgeLeakedQueueTransaction);
 
         // Pulse — отдельная страница за auth: отдаёт SQL-текст медленных запросов,
         // стектрейсы исключений и LLM-расход/стоимость, поэтому доступ разрешён только

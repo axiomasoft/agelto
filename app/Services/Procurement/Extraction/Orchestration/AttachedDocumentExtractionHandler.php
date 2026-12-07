@@ -179,21 +179,13 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             throw $this->temporaryUploadFailure($execution);
         }
         try {
-            $bytes = stream_get_contents($stream, $blob->int('size_bytes') + 1);
-        } finally {
-            fclose($stream);
-        }
-        if (! is_string($bytes) || strlen($bytes) !== $blob->int('size_bytes') || hash('sha256', $bytes) !== $blob->string('blob_hash')) {
-            ProcessLog::deliveryWarning('attached_blob_integrity_mismatch', [
-                'disk' => $blob->string('disk'),
-                'expected_bytes' => $blob->int('size_bytes'),
-            ]);
-
-            throw new DependencyUnavailable(Dependency::Storage);
-        }
-
-        try {
-            return $this->client->uploadFile($this->network->forExecution($hub, $execution, $run), $filename, $bytes);
+            return $this->client->uploadFileStream(
+                $this->network->forExecution($hub, $execution, $run),
+                $filename,
+                $stream,
+                $blob->int('size_bytes'),
+                $blob->string('blob_hash'),
+            );
         } catch (OutboundUnavailable $unavailable) {
             if ($unavailable->outcome->lastRequestId === null) {
                 throw $unavailable;
@@ -201,11 +193,21 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
             throw $this->temporaryUploadFailure($execution);
         } catch (OperationDenied $denied) {
+            if ($denied->getMessage() === 'agenthub_upload_integrity_mismatch') {
+                ProcessLog::deliveryWarning('attached_blob_integrity_mismatch', [
+                    'disk' => $blob->string('disk'),
+                    'expected_bytes' => $blob->int('size_bytes'),
+                ]);
+
+                throw new DependencyUnavailable(Dependency::Storage, previous: $denied);
+            }
             if ($denied->getMessage() !== 'provider_unavailable') {
                 throw $denied;
             }
 
             throw $this->temporaryUploadFailure($execution);
+        } finally {
+            fclose($stream);
         }
     }
 

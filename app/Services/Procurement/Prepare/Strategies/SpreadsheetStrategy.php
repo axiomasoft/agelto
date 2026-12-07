@@ -11,20 +11,23 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
 use App\Services\Procurement\Prepare\RepresentationWriter;
+use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\PreparedRepresentationHelper;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Prepare\Tools\XlsxResourceGuard;
 use App\Services\Storage\FileLocationResolver;
 use App\Support\Files\PipelineTemporaryFile;
+use App\Support\Time\Monotonic;
 use Composer\InstalledVersions;
 use Illuminate\Contracts\Filesystem\Filesystem;
-use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -59,6 +62,7 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
         private TextGridRenderer $textGridRenderer,
         private XlsxResourceGuard $xlsxResourceGuard,
         private FileLocationResolver $locationResolver,
+        private ?BoundedToolProcess $tools = null,
     ) {}
 
     public function process(Document $document, DocumentVersion $version, ?float $deadlineAt = null): PreparationResult
@@ -141,7 +145,7 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
 
             try {
                 $this->convert(input: $localInput, output: $localOutput, deadlineAt: $deadlineAt);
-            } catch (OperationBudgetExceeded $exception) {
+            } catch (OperationBudgetExceeded|ToolCleanupUnconfirmed $exception) {
                 throw $exception;
             } catch (RuntimeException) {
                 return false;
@@ -276,34 +280,43 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
             throw OperationBudgetExceeded::forOperation(operation: 'конвертации Excel', availableSeconds: $remaining, requiredSeconds: 1);
         }
 
-        $result = Process::path(base_path())
-            ->env($this->scrubbedSubprocessEnv())
-            ->timeout(min($timeout, $remaining))
-            ->quietly()
-            ->run([PHP_BINARY, '-d', "memory_limit={$memoryLimit}", 'artisan', 'procurement:convert-xlsx-to-pdf', $input, $output, "--max-rows={$maxRows}"]);
+        $tools = $this->tools ?? new BoundedToolProcess;
+        $source = $tools->inputPath($input);
+        $deadline = Monotonic::seconds() + min($timeout, $remaining);
+        $script = 'require $argv[1]; exit(\App\Console\Commands\Procurement\ConvertXlsxToPdfCommand::convertFile($argv[2], $argv[3], $argv[4] === "" ? null : (int) $argv[4]) ? 0 : 1);';
 
-        if ($result->failed() || ! file_exists($output)) {
+        try {
+            $tools->inWorkspace(prefix: 'xlsx_pdf_work_', operation: function (string $workDir) use ($tools, $source, $output, $memoryLimit, $maxRows, $deadline, $script): void {
+                $workOutput = $workDir.'/output.pdf';
+                $tools->run(
+                    command: [
+                        PHP_BINARY,
+                        '-d', 'allow_url_fopen=0',
+                        '-d', "memory_limit={$memoryLimit}",
+                        '-r', $script,
+                        '--',
+                        base_path('vendor/autoload.php'),
+                        $source,
+                        $workOutput,
+                        (string) $maxRows,
+                    ],
+                    directory: $workDir,
+                    execution: null,
+                    deadline: $deadline,
+                    inputPath: $source,
+                    roDirs: [base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')],
+                );
+                $tools->copyOutput(source: $workOutput, target: $output);
+            });
+        } catch (ToolCleanupUnconfirmed $exception) {
+            throw $exception;
+        } catch (ToolFailed|ToolUnavailable $exception) {
+            throw new RuntimeException('Конвертация Excel→PDF провалилась.', previous: $exception);
+        }
+
+        if (! file_exists($output)) {
             throw new RuntimeException('Конвертация Excel→PDF провалилась.');
         }
-    }
-
-    /** @return array<string, false> */
-    private function scrubbedSubprocessEnv(): array
-    {
-        return [
-            'GEMINI_API_KEY' => false,
-            'OPENAI_API_KEY' => false,
-            'OPENAI_COMPATIBLE_API_KEY' => false,
-            'AGENTHUB_CLIENT_TOKEN' => false,
-            'AWS_SECRET_ACCESS_KEY' => false,
-            'AWS_SECRET_ACCESS_KEY_FILE' => false,
-            'AWS_ACCESS_KEY_ID' => false,
-            'SENTRY_LARAVEL_DSN' => false,
-            'DB_PASSWORD' => false,
-            'DB_PASSWORD_FILE' => false,
-            'REDIS_PASSWORD' => false,
-            'REDIS_PASSWORD_FILE' => false,
-        ];
     }
 
     private function floatConfig(string $key, float|int $default): float

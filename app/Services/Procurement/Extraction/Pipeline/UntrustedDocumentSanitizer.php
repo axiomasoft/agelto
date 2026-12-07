@@ -11,7 +11,7 @@ final readonly class UntrustedDocumentSanitizer
     public function sanitize(string $text): string
     {
         $clean = preg_replace('/[\x{E0000}-\x{E007F}]/u', '', $text);
-        $clean = preg_replace('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $clean ?? $text);
+        $clean = preg_replace('/[\x{061C}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}\x{2066}-\x{2069}\x{FEFF}]/u', '', $clean ?? $text);
 
         return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $clean ?? $text) ?? $text;
     }

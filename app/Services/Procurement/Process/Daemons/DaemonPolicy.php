@@ -126,6 +126,25 @@ final readonly class DaemonPolicy
         return min($this->errorBackoffMaxSeconds, $this->errorBackoffMinSeconds * (2 ** $exponent)) * 1000;
     }
 
+    /** Equal Jitter поверх экспоненциального backoff [cap/2, cap] для продакшн-циклов. */
+    public function backoffJitteredMs(int $consecutiveFailures): int
+    {
+        $cap = $this->backoffMs($consecutiveFailures);
+        $half = max(1, intdiv($cap, 2));
+
+        return random_int($half, $cap);
+    }
+
+    /** Плановый max_runtime с равномерным jitter ±10% для рассинхронизации рестартов. */
+    public function maxRuntimeJitteredSeconds(): int
+    {
+        $spread = intdiv($this->maxRuntimeSeconds, 10);
+
+        return $spread > 0
+            ? random_int($this->maxRuntimeSeconds - $spread, $this->maxRuntimeSeconds + $spread)
+            : $this->maxRuntimeSeconds;
+    }
+
     /**
      * @param  list<string>  $keys
      *

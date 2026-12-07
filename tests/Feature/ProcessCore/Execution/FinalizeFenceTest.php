@@ -341,16 +341,17 @@ test('finalize берёт full prefix control SHARE → handler SHARE → capaci
     $result = app(WorkFinalizer::class)->finish($lease, FinalizeFixtures::succeeded(StageCode::Listing, 'paused'));
     $tiers = [];
     foreach ($statements as $sql) {
-        if (preg_match('/FOR (SHARE|UPDATE)/', $sql, $mode) !== 1) {
+        if (preg_match('/FOR (SHARE|NO KEY UPDATE|UPDATE)/', $sql, $mode) !== 1) {
             continue;
         }
+        $lockMode = str_ends_with($mode[1], 'UPDATE') ? 'UPDATE' : 'SHARE';
         $tiers[] = match (true) {
-            str_contains($sql, 'FROM prc_control_scopes') => [1, $mode[1]],
-            str_contains($sql, 'FROM prc_process_handler_holds') => [2, $mode[1]],
-            str_contains($sql, 'FROM prc_process_lanes') => [3, $mode[1]],
-            (bool) preg_match('/FROM (prc_crawl_blocks|prc_procurements|prc_documents) /', $sql) => [4, $mode[1]],
-            str_contains($sql, 'FROM prc_process_work') => [5, $mode[1]],
-            default => [99, $mode[1]],
+            str_contains($sql, 'FROM prc_control_scopes') => [1, $lockMode],
+            str_contains($sql, 'FROM prc_process_handler_holds') => [2, $lockMode],
+            str_contains($sql, 'FROM prc_process_lanes') => [3, $lockMode],
+            (bool) preg_match('/FROM (prc_crawl_blocks|prc_procurements|prc_documents) /', $sql) => [4, $lockMode],
+            str_contains($sql, 'FROM prc_process_work') => [5, $lockMode],
+            default => [99, $lockMode],
         };
     }
     $order = array_column($tiers, 0);

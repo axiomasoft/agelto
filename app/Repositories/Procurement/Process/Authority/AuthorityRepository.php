@@ -211,7 +211,7 @@ final readonly class AuthorityRepository
                     COALESCE(dispatch_claim_until <= clock_timestamp(), false) AS claim_expired,
                     COALESCE(lease_until <= clock_timestamp(), false) AS lease_expired,
                     COALESCE(state = 'deferred' AND due_at <= clock_timestamp(), false) AS due
-             FROM prc_process_work WHERE id = ? FOR UPDATE".($skipLockedWork ? ' SKIP LOCKED' : ''),
+             FROM prc_process_work WHERE id = ? FOR NO KEY UPDATE".($skipLockedWork ? ' SKIP LOCKED' : ''),
             [$snapshot->workId->value->value],
         );
         if ($work === null) {

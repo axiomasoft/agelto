@@ -46,7 +46,7 @@ final readonly class PageBatchOcr implements PdfPreparationTools
         $ocr = $prefix.'-ocr.pdf';
         $this->run(['qpdf', $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline);
         $native = $this->text($pdf, $range->length(), $directory, $execution, $deadline);
-        $this->run(['ocrmypdf', '--skip-text', '--jobs', '1', '--output-type', 'pdf', '--language', $this->policy->languages,
+        $this->run(['ocrmypdf', '--skip-text', '--jobs', '1', '--max-image-mpixels', '250', '--output-type', 'pdf', '--language', $this->policy->languages,
             '--tesseract-timeout', (string) $this->policy->tesseractTimeout, '--sidecar', $prefix.'.sidecar', $pdf, $ocr], $directory, $execution, $deadline);
         $all = $this->text($ocr, $range->length(), $directory, $execution, $deadline);
         $pages = [];

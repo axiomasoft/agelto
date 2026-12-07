@@ -12,6 +12,9 @@ use App\Dto\Procurement\Prepare\Gsfx\GsfxDocument as GsfxDocumentDto;
 use App\Enums\Procurement\Document\PreparationResult;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\UnprocessableReason;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
@@ -21,16 +24,20 @@ use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveUnsupportedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
+use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
 use App\Services\Procurement\Prepare\RepresentationWriter;
+use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\PreparedRepresentationHelper;
 use App\Services\Storage\FileLocationResolver;
 use App\Support\Config\TypedConfig;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Numbers\DecimalNormalizer;
+use App\Support\Time\Monotonic;
+use BackedEnum;
 use Illuminate\Contracts\Filesystem\Filesystem;
-use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use UnitEnum;
 
 /**
  * `.gsfx` — контейнер ГрандСметы: ZIP с `Properties.txt` (паспорт) + `Data.xml`
@@ -54,6 +61,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
         private ArchiveExtractor $extractor,
         private ArchiveEntryValidator $entryValidator,
         private FileLocationResolver $locationResolver,
+        private ?BoundedToolProcess $tools = null,
     ) {}
 
     public function process(Document $document, DocumentVersion $version, ?float $deadlineAt = null): PreparationResult
@@ -182,35 +190,37 @@ final readonly class GsfxStrategy implements PreparationStrategy
                 throw new \UnexpectedValueException('ai.prepare.gsfx_parse_memory_limit must be a non-empty string.');
             }
 
-            $result = Process::path(base_path())
-                ->env([
-                    'GEMINI_API_KEY' => false,
-                    'OPENAI_API_KEY' => false,
-                    'OPENAI_COMPATIBLE_API_KEY' => false,
-                    'AGENTHUB_CLIENT_TOKEN' => false,
-                    'AWS_SECRET_ACCESS_KEY' => false,
-                    'AWS_SECRET_ACCESS_KEY_FILE' => false,
-                    'AWS_ACCESS_KEY_ID' => false,
-                    'SENTRY_LARAVEL_DSN' => false,
-                    'DB_PASSWORD' => false,
-                    'DB_PASSWORD_FILE' => false,
-                    'REDIS_PASSWORD' => false,
-                    'REDIS_PASSWORD_FILE' => false,
-                ])
-                ->timeout(ArchiveWorkspaceHelper::boundedTimeout($timeout, $deadlineAt))
-                ->run([
-                    PHP_BINARY,
-                    '-d',
-                    "memory_limit={$memoryLimit}",
-                    'artisan',
-                    'procurement:parse-gsfx',
-                    $propertiesPath,
-                    $dataPath,
-                    $outputPath,
-                ]);
+            $tools = $this->tools ?? new BoundedToolProcess;
+            $deadline = Monotonic::seconds() + ArchiveWorkspaceHelper::boundedTimeout($timeout, $deadlineAt);
+            $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Strategies\GsfxStrategy::runSubprocess($argv[2], $argv[3], $argv[4]));';
 
-            if ($result->failed() || ! is_file($outputPath)) {
-                throw new GsfxUnreadableException('изолированный GSFX parser завершился с ошибкой: '.$result->errorOutput());
+            try {
+                $tools->run(
+                    command: [
+                        PHP_BINARY,
+                        '-d', 'allow_url_fopen=0',
+                        '-d', "memory_limit={$memoryLimit}",
+                        '-r', $script,
+                        '--',
+                        base_path('vendor/autoload.php'),
+                        $propertiesPath,
+                        $dataPath,
+                        $outputPath,
+                    ],
+                    directory: $workspace,
+                    execution: null,
+                    deadline: $deadline,
+                    roDirs: [base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')],
+                    reportStderr: true,
+                );
+            } catch (ToolCleanupUnconfirmed $exception) {
+                throw $exception;
+            } catch (ToolFailed|ToolUnavailable $exception) {
+                throw new GsfxUnreadableException('изолированный GSFX parser завершился с ошибкой: '.$exception->getMessage(), previous: $exception);
+            }
+
+            if (! is_file($outputPath)) {
+                throw new GsfxUnreadableException('изолированный GSFX parser не создал выходной файл.');
             }
 
             $payload = json_decode((string) file_get_contents($outputPath), true, flags: JSON_THROW_ON_ERROR);
@@ -219,6 +229,48 @@ final readonly class GsfxStrategy implements PreparationStrategy
         } finally {
             PipelineTemporaryFile::deleteDirectory($workspace);
         }
+    }
+
+    public static function runSubprocess(string $propertiesPath, string $dataPath, string $outputPath): int
+    {
+        $properties = @file_get_contents($propertiesPath);
+        $data = @file_get_contents($dataPath);
+        if (! is_string($properties) || ! is_string($data)) {
+            return 1;
+        }
+
+        $dto = (new GsfxReader)->parse($properties, $data);
+        $payload = json_encode(self::encodePlain($dto), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+        return file_put_contents($outputPath, $payload) === false ? 1 : 0;
+    }
+
+    private static function encodePlain(mixed $value): mixed
+    {
+        if ($value instanceof BackedEnum) {
+            return $value->value;
+        }
+        if ($value instanceof UnitEnum) {
+            return $value->name;
+        }
+        if (is_object($value)) {
+            $result = [];
+            foreach (get_object_vars($value) as $key => $prop) {
+                $result[$key] = self::encodePlain($prop);
+            }
+
+            return $result;
+        }
+        if (is_array($value)) {
+            $result = [];
+            foreach ($value as $key => $item) {
+                $result[$key] = self::encodePlain($item);
+            }
+
+            return $result;
+        }
+
+        return $value;
     }
 
     private function storeRepresentations(DocumentVersion $version, GsfxDocumentDto $gsfxDocument, Filesystem $disk, string $diskName): void

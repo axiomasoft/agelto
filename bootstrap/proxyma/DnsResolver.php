@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Proxyma\Infrastructure\Http;
 
+use App\Support\Time\Monotonic;
 use Closure;
 use InvalidArgumentException;
 use Proxyma\Infrastructure\Database\ConnectionScope;
@@ -13,6 +14,10 @@ use Symfony\Component\Process\Process;
 
 final readonly class DnsResolver
 {
+    private const float CACHE_TTL_SECONDS = 30.0;
+
+    private const int CACHE_MAX_ENTRIES = 128;
+
     public function __construct(private ConnectionScope $scope, private ?Closure $fixture = null) {}
 
     /** @return list<string> */
@@ -28,6 +33,15 @@ final readonly class DnsResolver
         if ($this->fixture !== null) {
             return ($this->fixture)($host, $timeoutMs);
         }
+
+        /** @var array<string, array{addresses: list<string>, expires_at: float}> $cache */
+        static $cache = [];
+        $now = Monotonic::seconds();
+        $cached = $cache[$host] ?? null;
+        if ($cached !== null && $cached['expires_at'] > $now) {
+            return $cached['addresses'];
+        }
+
         $script = <<<'PHP'
 $records = dns_get_record($argv[1], DNS_A | DNS_AAAA);
 if ($records === false) { exit(1); }
@@ -52,7 +66,19 @@ PHP;
         if ($result === []) {
             throw new RuntimeException('DNS resolution returned no addresses.');
         }
+        /** @var list<string> $addresses */
+        $addresses = array_values(array_filter($result, static fn (mixed $item): bool => is_string($item)));
+        if ($addresses === []) {
+            throw new RuntimeException('DNS resolution returned no addresses.');
+        }
+        if (count($cache) >= self::CACHE_MAX_ENTRIES) {
+            $cache = array_filter($cache, static fn (array $entry): bool => $entry['expires_at'] > $now);
+            if (count($cache) >= self::CACHE_MAX_ENTRIES) {
+                $cache = [];
+            }
+        }
+        $cache[$host] = ['addresses' => $addresses, 'expires_at' => $now + self::CACHE_TTL_SECONDS];
 
-        return $result;
+        return $addresses;
     }
 }

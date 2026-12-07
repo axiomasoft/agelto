@@ -139,7 +139,7 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
             $error === CURLE_SSL_CONNECT_ERROR => TransportFailure::Connect,
             $error === CURLE_OPERATION_TIMEDOUT => TransportFailure::Timeout,
             $error === CURLE_PARTIAL_FILE || ($error !== 0 && $state->status > 0) => TransportFailure::Truncated,
-            $error !== 0 && $wire->proxy !== null && in_array($proxyStatus, [200, 502, 503, 504], true) => TransportFailure::Connect,
+            $error !== 0 && $wire->proxy !== null && $proxyStatus === 200 => TransportFailure::Connect,
             $error !== 0 && $wire->proxy !== null => TransportFailure::ProxyConnect,
             $error !== 0 => TransportFailure::Connect,
             $head === null => TransportFailure::Protocol,
@@ -163,11 +163,14 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
             if ($failure === TransportFailure::Tls || $failure === TransportFailure::Timeout || $error === CURLE_SSL_CONNECT_ERROR) {
                 $detail = curl_error($curl);
                 $opensslCode = preg_match('/error:([0-9a-f]{8}):/i', $detail, $match) === 1 ? $match[1] : null;
+                $proxyError = defined('CURLINFO_PROXY_ERROR') ? (int) curl_getinfo($curl, CURLINFO_PROXY_ERROR) : 0;
                 Log::channel('network')->warning('Outbound handshake or transfer failed', [
                     'physical_attempt_id' => $wire->request->physicalAttemptId->value,
                     'route_id' => $wire->route->id->value,
                     'curl_errno' => $error,
+                    'proxy_error' => $proxyError,
                     'openssl_error_code' => $opensslCode,
+                    'openssl_unexpected_eof' => str_contains($detail, '0A000126') || stripos($detail, 'unexpected eof while reading') !== false,
                     'peer_reset' => stripos($detail, 'connection reset') !== false,
                     'tls_syscall_error' => str_contains($detail, 'SSL_ERROR_SYSCALL'),
                     'verify_result' => $verifyResult,
@@ -210,9 +213,32 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
         if ($trust->pinnedCertificateSha256 !== null) {
             throw new LogicException('Certificate pins require a handshake verifier; unsupported pins fail closed.');
         }
-        if ($trust->caBundlePath !== null && ($trust->caBundleSha256 === null || ! is_readable($trust->caBundlePath)
-            || ! hash_equals($trust->caBundleSha256->hex, (string) @hash_file('sha256', $trust->caBundlePath)))) {
-            throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+        if ($trust->caBundlePath !== null) {
+            if ($trust->caBundleSha256 === null || ! is_readable($trust->caBundlePath)) {
+                throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+            }
+            $stat = @stat($trust->caBundlePath);
+            if ($stat === false) {
+                throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+            }
+            $cacheKey = $trust->caBundlePath.'|'.$stat['mtime'].'|'.$stat['size'];
+            /** @var array<string, string> $caHashCache */
+            static $caHashCache = [];
+            $actualHash = $caHashCache[$cacheKey] ?? null;
+            if ($actualHash === null) {
+                $computed = @hash_file('sha256', $trust->caBundlePath);
+                if (! is_string($computed)) {
+                    throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+                }
+                if (count($caHashCache) >= 32) {
+                    $caHashCache = [];
+                }
+                $caHashCache[$cacheKey] = $computed;
+                $actualHash = $computed;
+            }
+            if (! hash_equals($trust->caBundleSha256->hex, $actualHash)) {
+                throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+            }
         }
     }
 
@@ -248,6 +274,10 @@ final readonly class AgeltoPhysicalHttpTransport implements PhysicalTransport
             CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_SUPPRESS_CONNECT_HEADERS => true, CURLOPT_HTTP_CONTENT_DECODING => false,
         ];
+        if ($wire->request->responseProfile->kind === 'binary') {
+            $options[CURLOPT_LOW_SPEED_LIMIT] = 16384;
+            $options[CURLOPT_LOW_SPEED_TIME] = 30;
+        }
         if ($wire->request->method === 'HEAD') {
             $options[CURLOPT_NOBODY] = true;
         }

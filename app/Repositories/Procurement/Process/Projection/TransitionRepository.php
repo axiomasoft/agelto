@@ -25,9 +25,9 @@ final readonly class TransitionRepository
             ->where('new_state', 'deferred')->where('reason_code', $reason->value)->count();
     }
 
-    public function recordWork(TransitionData $transition): void
+    public function recordWork(TransitionData $transition, bool $enqueueProjection = true): void
     {
-        $this->record(entityKind: 'work', transition: $transition);
+        $this->record(entityKind: 'work', transition: $transition, enqueueProjection: $enqueueProjection);
     }
 
     public function recordRun(TransitionData $transition): void
@@ -45,7 +45,7 @@ final readonly class TransitionRepository
         $this->record(entityKind: 'incident', transition: $transition);
     }
 
-    private function record(string $entityKind, TransitionData $transition): void
+    private function record(string $entityKind, TransitionData $transition, bool $enqueueProjection = true): void
     {
         CallerTransaction::require('Transition insert');
         $entityColumn = $entityKind.'_id';
@@ -63,6 +63,8 @@ final readonly class TransitionRepository
                 $hasDetails ? 1 : null,
             ],
         );
-        $this->outbox->enqueueProjection($transition->projectionMessageId, $transition->eventId);
+        if ($enqueueProjection) {
+            $this->outbox->enqueueProjection($transition->projectionMessageId, $transition->eventId);
+        }
     }
 }

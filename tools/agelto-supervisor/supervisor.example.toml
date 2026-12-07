@@ -1,0 +1,118 @@
+# Agelto Supervisor — Example Production Configuration
+#
+# Supervises the 4 PHP Process Core daemons with zero-gap Blue-Green rotation,
+# out-of-band stall detection (SOCK_DGRAM), external /proc/<pid>/status VmRSS
+# limits, and independent HTTP / artisan / disk watchdog probes.
+
+[supervisor]
+listen_addr = "127.0.0.1:9191"
+socket_path = "/tmp/agelto-supervisor/supervisor.sock"
+max_concurrent_rotations = 1
+rss_poll_ms = 2000
+
+[[services]]
+name = "relay"
+command = ["php", "-d", "opcache.jit=off", "/var/www/html/artisan", "process:daemon", "relay"]
+working_dir = "/var/www/html"
+critical = true
+ready_mode = "datagram"
+ready_timeout_ms = 15000
+max_runtime_secs = 3600
+runtime_jitter_pct = 15
+max_rss_mb = 256
+stall_timeout_secs = 90
+stop_grace_ms = 15000
+
+[[services]]
+name = "reconcile"
+command = ["php", "-d", "opcache.jit=off", "/var/www/html/artisan", "process:daemon", "reconcile"]
+working_dir = "/var/www/html"
+critical = true
+ready_mode = "datagram"
+ready_timeout_ms = 15000
+max_runtime_secs = 3600
+runtime_jitter_pct = 15
+max_rss_mb = 256
+stall_timeout_secs = 90
+stop_grace_ms = 15000
+
+[[services]]
+name = "feed"
+command = ["php", "-d", "opcache.jit=off", "/var/www/html/artisan", "process:daemon", "feed"]
+working_dir = "/var/www/html"
+critical = true
+ready_mode = "datagram"
+ready_timeout_ms = 15000
+max_runtime_secs = 3600
+runtime_jitter_pct = 15
+max_rss_mb = 256
+stall_timeout_secs = 90
+stop_grace_ms = 15000
+
+[[services]]
+name = "project"
+command = ["php", "-d", "opcache.jit=off", "/var/www/html/artisan", "process:daemon", "project"]
+working_dir = "/var/www/html"
+critical = true
+ready_mode = "datagram"
+ready_timeout_ms = 15000
+max_runtime_secs = 3600
+runtime_jitter_pct = 15
+max_rss_mb = 256
+stall_timeout_secs = 90
+stop_grace_ms = 15000
+
+[[checks]]
+name = "app_up"
+critical = true
+type = "http"
+url = "http://app:8080/up"
+expected_status = 200
+interval_secs = 15
+timeout_ms = 3000
+
+[[checks]]
+name = "app_readiness"
+critical = false
+type = "command"
+command = ["php", "/var/www/html/artisan", "app:readiness", "--format=json", "--isolated"]
+working_dir = "/var/www/html"
+parse_json = true
+interval_secs = 30
+timeout_ms = 12000
+
+[[checks]]
+name = "process_health_report"
+critical = false
+type = "command"
+command = ["php", "/var/www/html/artisan", "process:health-report", "--json"]
+working_dir = "/var/www/html"
+parse_json = true
+interval_secs = 60
+timeout_ms = 10000
+
+[[checks]]
+name = "process_diagnostics"
+critical = false
+type = "command"
+command = ["php", "/var/www/html/artisan", "process:diagnostics", "--json"]
+working_dir = "/var/www/html"
+parse_json = true
+interval_secs = 60
+timeout_ms = 10000
+
+[[checks]]
+name = "disk_storage"
+critical = true
+type = "disk"
+path = "/var/www/html/storage"
+min_free_percent = 10.0
+interval_secs = 30
+timeout_ms = 2000
+
+[alerts]
+cooldown_secs = 300
+timeout_ms = 5000
+# webhook_url = "https://example.invalid/agelto-alerts"
+# telegram_bot_token_env = "TELEGRAM_BOT_TOKEN"
+# telegram_chat_id = "-1001234567890"

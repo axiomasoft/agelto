@@ -129,12 +129,15 @@ pub async fn create(db: &mut SqliteConnection, path: &Path, name: &str) -> Resul
 
 pub fn launch(db: &Path, name: &str, browser: &Path) -> std::io::Error {
     let root = profile_root(db, name);
-    Command::new(browser)
-        .env("XDG_CONFIG_HOME", &root)
+    let mut cmd = Command::new(browser);
+    cmd.env("XDG_CONFIG_HOME", &root)
         .arg(format!("--user-data-dir={}", root.join("data").display()))
-        .arg("--no-first-run")
-        .arg("chrome://extensions/")
-        .exec()
+        .arg("--no-first-run");
+    if let Ok(Some(port)) = fetch_local_proxy_port(db, name) {
+        cmd.arg(format!("--proxy-server=http://127.0.0.1:{port}"))
+            .arg("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+    }
+    cmd.arg("chrome://extensions/").exec()
 }
 
 pub async fn is_connected(db: &mut SqliteConnection, name: &str) -> Result<bool> {
@@ -502,11 +505,21 @@ pub async fn proxy_status(db: &mut SqliteConnection) -> Result<Value> {
     Ok(json!(items))
 }
 
+fn sync_sock_path(db_path: &Path) -> PathBuf {
+    if let Some(raw) = std::env::var_os("AGELTO_DAEMON_SOCK") {
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            return p;
+        }
+    }
+    db_path.with_extension("sync.sock")
+}
+
 fn ping_sync_agent(db_path: &Path) -> Result<(), String> {
-    let sock_path = db_path.with_extension("sync.sock");
+    let sock_path = sync_sock_path(db_path);
     let mut stream = UnixStream::connect(&sock_path).map_err(|e| {
         format!(
-            "сокет {} недоступен ({e}); запустите tools/desktop-worker/sync/agent.mjs",
+            "сокет {} недоступен ({e}); запустите `agelto-desktop-worker daemon`",
             sock_path.display()
         )
     })?;
@@ -518,12 +531,35 @@ fn ping_sync_agent(db_path: &Path) -> Result<(), String> {
     let mut reader = BufReader::new(stream).take(4096);
     let mut line = String::new();
     let n = reader.read_line(&mut line).map_err(|e| {
-        format!("таймаут или сбой ответа sync.sock ({e}); проверьте зависание sync/agent.mjs")
+        format!("таймаут или сбой ответа sync.sock ({e}); проверьте работу daemon")
     })?;
     if n == 0 {
         return Err("sync.sock закрыл соединение без ответа".to_string());
     }
     Ok(())
+}
+
+fn fetch_local_proxy_port(db_path: &Path, name: &str) -> Result<Option<u16>, String> {
+    let sock_path = sync_sock_path(db_path);
+    let mut stream = UnixStream::connect(&sock_path)
+        .map_err(|e| format!("sync.sock недоступен ({e})"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+    let req = json!({"local_proxy": name}).to_string() + "\n";
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("ошибка записи в sync.sock ({e})"))?;
+    let mut reader = BufReader::new(stream).take(4096);
+    let mut line = String::new();
+    let n = reader
+        .read_line(&mut line)
+        .map_err(|e| format!("таймаут чтения sync.sock ({e})"))?;
+    if n == 0 {
+        return Ok(None);
+    }
+    let val: Value =
+        serde_json::from_str(&line).map_err(|e| format!("некорректный JSON от daemon ({e})"))?;
+    Ok(val["port"].as_u64().and_then(|p| u16::try_from(p).ok()))
 }
 
 pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -> Result<Value> {
@@ -561,7 +597,7 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
     let sync_agent_ok = sync_ping.is_ok();
     if let Err(err) = sync_ping {
         issues.push(format!(
-            "Агент синхронизации прокси (tools/desktop-worker/sync/agent.mjs) не отвечает: {err}."
+            "Демон синхронизации прокси (agelto-desktop-worker daemon) не отвечает: {err}."
         ));
     }
 
@@ -684,9 +720,9 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
 }
 
 fn fetch_live_proxy_from_agent(db_path: &Path, name: &str) -> Result<Option<Value>, String> {
-    let sock_path = db_path.with_extension("sync.sock");
+    let sock_path = sync_sock_path(db_path);
     let mut stream = UnixStream::connect(&sock_path).map_err(|e| {
-        format!("sync.sock недоступен ({e}); запустите tools/desktop-worker/sync/agent.mjs")
+        format!("sync.sock недоступен ({e}); запустите `agelto-desktop-worker daemon`")
     })?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));

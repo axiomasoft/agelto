@@ -1,5 +1,8 @@
 mod browser;
+mod daemon;
+mod html_card;
 mod profiles;
+mod proxy;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
@@ -11,8 +14,7 @@ use std::os::unix::process::CommandExt;
 use std::{
     io::Read,
     path::PathBuf,
-    process::Stdio,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -62,6 +64,25 @@ enum Command {
     NativeHost {
         name: String,
         origin: String,
+    },
+    /// Run the unified Rust sync daemon and per-profile transparent local HTTP CONNECT proxy.
+    Daemon {
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long, default_value = "AGELTO_SYNC_TOKEN")]
+        token_env: String,
+        #[arg(long, default_value_t = 3000)]
+        interval_ms: u64,
+        #[arg(long, default_value_t = 10000)]
+        fetch_timeout_ms: u64,
+        #[arg(long)]
+        bypass: Vec<String>,
+        #[arg(long, default_value_t = false)]
+        allow_insecure_http: bool,
+        #[arg(long)]
+        socket: Option<PathBuf>,
+        #[arg(long, default_value_t = false)]
+        once: bool,
     },
     /// Import a common-info HTML file saved by the operator.
     ImportCard {
@@ -291,7 +312,7 @@ pub(crate) fn resolve_asset(relative: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative)
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let path = match cli.db {
@@ -310,6 +331,35 @@ async fn main() -> Result<()> {
             state.join("jobs.sqlite")
         }
     };
+    if let Command::Daemon {
+        server,
+        token_env,
+        interval_ms,
+        fetch_timeout_ms,
+        bypass,
+        allow_insecure_http,
+        socket,
+        once,
+    } = cli.command
+    {
+        let server_url = server
+            .or_else(|| std::env::var("AGELTO_SYNC_URL").ok())
+            .filter(|s| !s.trim().is_empty())
+            .context("Set --server or AGELTO_SYNC_URL environment variable.")?;
+        let token = daemon::read_token_from_env(&token_env)?;
+        return daemon::run(daemon::DaemonOptions {
+            db_path: path,
+            server_url,
+            token,
+            interval_ms,
+            fetch_timeout_ms,
+            bypass_list: bypass,
+            allow_insecure_http,
+            socket_path: socket,
+            once,
+        })
+        .await;
+    }
     let registering = matches!(
         cli.command,
         Command::Start { .. }
@@ -363,8 +413,10 @@ async fn main() -> Result<()> {
             return Err(profiles::launch(&path, &name, &browser)).context("launch Yandex Browser");
         }
         Command::NativeHost { name, origin } => {
+            daemon::harden_process();
             return profiles::serve(&mut db, &path, &name, &origin).await;
         }
+        Command::Daemon { .. } => unreachable!(),
         Command::QueueCard {
             work,
             procedure,
@@ -377,67 +429,7 @@ async fn main() -> Result<()> {
             browser::enqueue(&mut db, work, &procedure, &number, profile.as_deref()).await?
         }
         Command::ImportCard { work, file } => {
-            const MAX_STDOUT: u64 = 8 * 1024 * 1024;
-            const MAX_STDERR: u64 = 64 * 1024;
-            const TIMEOUT: Duration = Duration::from_secs(15);
-
-            let mut child = std::process::Command::new("php")
-                .arg(resolve_asset("import-card.php"))
-                .arg(file)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .context("launch offline HTML parser")?;
-
-            let mut stdout_pipe = child.stdout.take().context("capture parser stdout")?;
-            let mut stderr_pipe = child.stderr.take().context("capture parser stderr")?;
-
-            let stdout_handle = std::thread::spawn(move || -> std::io::Result<(Vec<u8>, bool)> {
-                let mut buf = Vec::new();
-                let mut truncated = false;
-                (&mut stdout_pipe).take(MAX_STDOUT + 1).read_to_end(&mut buf)?;
-                if buf.len() as u64 > MAX_STDOUT {
-                    truncated = true;
-                    buf.truncate(MAX_STDOUT as usize);
-                }
-                Ok((buf, truncated))
-            });
-            let stderr_handle = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
-                let mut buf = Vec::new();
-                (&mut stderr_pipe).take(MAX_STDERR).read_to_end(&mut buf)?;
-                Ok(buf)
-            });
-
-            let deadline = Instant::now() + TIMEOUT;
-            let status = loop {
-                if let Some(status) = child.try_wait()? {
-                    break status;
-                }
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = stdout_handle.join();
-                    let _ = stderr_handle.join();
-                    bail!("offline HTML parser timed out after {}s", TIMEOUT.as_secs());
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            };
-
-            let (stdout, stdout_exceeded) = stdout_handle
-                .join()
-                .map_err(|_| anyhow::anyhow!("parser stdout reader panicked"))??;
-            let stderr = stderr_handle
-                .join()
-                .map_err(|_| anyhow::anyhow!("parser stderr reader panicked"))??;
-
-            ensure!(!stdout_exceeded, "offline HTML parser output exceeded 8 MiB");
-            ensure!(
-                status.success(),
-                "{}",
-                String::from_utf8_lossy(&stderr).trim()
-            );
-            let card: Value = serde_json::from_slice(&stdout)?;
+            let card = html_card::parse_card_file(&file)?;
             browser::request(
                 &mut db,
                 json!({"method":"import","work":work.to_string(),"card":card}),

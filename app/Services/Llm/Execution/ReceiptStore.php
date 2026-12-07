@@ -34,6 +34,7 @@ final readonly class ReceiptStore
             'logical_request_id' => $call->authorization->logicalRequestId, 'request_epoch' => $call->authorization->requestEpoch,
             'send_authorization_token' => $call->authorization->sendAuthorizationToken, 'purpose' => $call->purpose->value,
             'status' => $status, 'body' => $body]);
+        $expectedHash = hash('sha256', $bytes);
         $disk = Storage::disk($call->receiptDisk);
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
             throw new ReceiptUnavailable('Receipt disk requires atomic create-if-absent support.');
@@ -52,9 +53,10 @@ final readonly class ReceiptStore
                     throw new ReceiptUnavailable('Receipt immutable publish failed.');
                 }
             }
+            $bytes = '';
             $this->syncDurablePath($disk->path(''), $path);
             $verified = $this->inspect($call) ?? throw new ReceiptUnavailable('Receipt missing after put.');
-            if ($verified->hash !== hash('sha256', $bytes)) {
+            if ($verified->hash !== $expectedHash) {
                 throw new OperationDenied('immutable_receipt_conflict');
             }
 
@@ -85,6 +87,9 @@ final readonly class ReceiptStore
             if (! is_string($bytes)) {
                 throw new ReceiptUnavailable('Receipt read unavailable.');
             }
+            if (strlen($bytes) > self::MAX_ENVELOPE_BYTES) {
+                throw new ReceiptUnavailable('Receipt exceeds bounded codec.');
+            }
             if ($call->receiptHash === null && $disk->getAdapter() instanceof LocalFilesystemAdapter) {
                 $this->syncDurablePath($disk->path(''), $disk->path($call->receiptUploadKey));
             }
@@ -93,22 +98,24 @@ final readonly class ReceiptStore
         } catch (\Throwable $failure) {
             throw new ReceiptUnavailable('Receipt storage unavailable.', previous: $failure);
         }
+        $hash = hash('sha256', $bytes);
+        if ($call->receiptHash !== null && $call->receiptHash !== $hash) {
+            throw new ReceiptUnavailable('Pinned receipt hash mismatch.');
+        }
         try {
             $value = json_decode($bytes, associative: true, flags: JSON_THROW_ON_ERROR);
-            if (! is_array($value) || CanonicalJson::encode($value) !== $bytes || ($value['version'] ?? null) !== 1
+            if (! is_array($value) || ($value['version'] ?? null) !== 1
                 || ($value['physical_call_id'] ?? null) !== $call->authorization->physicalCallId
                 || ($value['logical_request_id'] ?? null) !== $call->authorization->logicalRequestId
                 || ($value['request_epoch'] ?? null) !== $call->authorization->requestEpoch
                 || ($value['send_authorization_token'] ?? null) !== $call->authorization->sendAuthorizationToken
                 || ($value['purpose'] ?? null) !== $call->purpose->value || ! is_int($value['status'] ?? null) || ! is_string($value['body'] ?? null)
                 || count($value) !== 8 || $value['status'] < 100 || $value['status'] > 599
-                || strlen($value['body']) > self::MAX_BYTES - 4096 || ! $call->claimed) {
+                || strlen($value['body']) > self::MAX_BYTES - 4096 || ! $call->claimed
+                || CanonicalJson::encode($value) !== $bytes) {
                 throw new ReceiptUnavailable('Receipt identity/codec mismatch.');
             }
-            $hash = hash('sha256', $bytes);
-            if ($call->receiptHash !== null && $call->receiptHash !== $hash) {
-                throw new ReceiptUnavailable('Pinned receipt hash mismatch.');
-            }
+            $bytes = '';
 
             return new VerifiedReceipt($call, $hash, $value['status'], $value['body'], $call->recordedAssessment
                 ?? $this->policies->assess($call->context->provider, $call->purpose, $value['status'], $value['body']));

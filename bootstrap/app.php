@@ -22,6 +22,8 @@ $app = Application::configure(basePath: dirname(__DIR__))
     ->withCommands([__DIR__.'/../app/Console/Platforms'])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_PROTO);
+        $middleware->trimStrings(except: [static fn (Request $request): bool => $request->is('api/desktop/v1/*')]);
+        $middleware->convertEmptyStringsToNull(except: [static fn (Request $request): bool => $request->is('api/desktop/v1/*')]);
         $middleware->append(SecurityHeadersMiddleware::class);
 
         // Сквозной trace_id — на все HTTP-запросы, дегидрируется в jobs-payload.

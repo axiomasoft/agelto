@@ -40,6 +40,26 @@ final readonly class ProviderTransportOutcome
         return $this->body;
     }
 
+    public function isPreSendFailure(): bool
+    {
+        if ($this->status !== null || $this->failure === null || $this->wireBytes > 0 || $this->networkResult?->head !== null) {
+            return false;
+        }
+
+        if ($this->failure === ProviderTransportFailure::Deadline
+            || $this->failure === ProviderTransportFailure::ProxyConnect
+            || $this->failure === ProviderTransportFailure::Tls) {
+            return true;
+        }
+
+        return $this->failure === ProviderTransportFailure::Connection && in_array($this->curlCode, [
+            CURLE_COULDNT_RESOLVE_PROXY,
+            CURLE_COULDNT_RESOLVE_HOST,
+            CURLE_COULDNT_CONNECT,
+            CURLE_SSL_CONNECT_ERROR,
+        ], true);
+    }
+
     /** @return array<string, bool|int|string|null> */
     public function __debugInfo(): array
     {
@@ -50,6 +70,7 @@ final readonly class ProviderTransportOutcome
             'wire_bytes' => $this->wireBytes,
             'entity_bytes' => $this->entityBytes,
             'wire_measured' => $this->wireMeasured,
+            'pre_send_failure' => $this->isPreSendFailure(),
         ];
     }
 }

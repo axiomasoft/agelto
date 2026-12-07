@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\Documentation\PrivateDocumentationController;
 use App\Http\Controllers\Procurement\DesktopWorkstationSyncController;
+use App\Http\Middleware\EnforceJsonDepthMiddleware;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Facades\Route;
@@ -25,7 +26,7 @@ Route::match(['GET', 'HEAD'], 'admin/documentation/{path?}', PrivateDocumentatio
     ->name('admin.documentation.show');
 
 Route::prefix('api/desktop/v1')
-    ->middleware(['throttle:120,1'])
+    ->middleware([EnforceJsonDepthMiddleware::class, 'throttle:120,1'])
     ->withoutMiddleware(['web'])
     ->group(function (): void {
         Route::get('config', [DesktopWorkstationSyncController::class, 'config'])->name('desktop.v1.config');

@@ -43,4 +43,20 @@ final readonly class DaemonReadiness
 
         return true;
     }
+
+    public function isAlive(DaemonKind $kind): bool
+    {
+        return $this->of($kind) !== DaemonHealth::Down;
+    }
+
+    public function alive(): bool
+    {
+        foreach ($this->all() as $health) {
+            if ($health === DaemonHealth::Down) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

@@ -20,6 +20,7 @@ use App\Models\Procurement\Parsing\ParsingRuleVersion;
 use App\Repositories\Procurement\Parsing\ParsingRuleReadRepository;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Procurement\Parsing\Validation\ParsingRuleValidator;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +62,7 @@ final class ParsingRuleAutoHealer
         }
 
         $activeVersion = $this->resolveActiveVersion($ruleSet);
+
         if ($activeVersion === null) {
             return null;
         }
@@ -103,6 +105,10 @@ final class ParsingRuleAutoHealer
                 throw new \DomainException('Auto-heal is disabled for this parsing rule set.');
             }
 
+            return null;
+        }
+
+        if (EisDefaultParsingRules::isAnubisHtml($brokenSample) || EisDefaultParsingRules::isTransientErrorHtml($brokenSample)) {
             return null;
         }
 
@@ -166,6 +172,20 @@ final class ParsingRuleAutoHealer
             actorId: $actorId,
             allowModeAutoActivate: false,
         );
+    }
+
+    /**
+     * @param  array<string, string>|list<array{name: string, part: string, body: string, negative?: bool}>  $regressionFixtures
+     */
+    private static function hasNegativeFixture(array $regressionFixtures): bool
+    {
+        foreach ($regressionFixtures as $fixture) {
+            if (is_array($fixture) && ($fixture['negative'] ?? false) === true) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function resolveActiveVersion(ParsingRuleSet $ruleSet): ?ParsingRuleVersion
@@ -248,7 +268,10 @@ final class ParsingRuleAutoHealer
             'dry_run' => $report->toArray(),
         ];
 
-        $explicitActivation = $autoActivate && ($allowModeAutoActivate || $regressionFixtures !== []);
+        $hasSufficientFixtures = $ruleSet->stage === StageCode::Detail
+            ? self::hasNegativeFixture($regressionFixtures)
+            : $regressionFixtures !== [];
+        $explicitActivation = $autoActivate && ($allowModeAutoActivate || $hasSufficientFixtures);
 
         // The candidate, its two audit events and the optional activation land together:
         // a crash in between must not leave a candidate without its verification record.

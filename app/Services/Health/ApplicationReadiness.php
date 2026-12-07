@@ -171,6 +171,14 @@ final readonly class ApplicationReadiness
                         throw new RuntimeException('session redis readiness deadline exceeded');
                     }
                 }
+                if (config('queue.default') === 'redis') {
+                    $queueConn = config('queue.connections.redis.connection');
+                    $queueConnectionName = is_string($queueConn) && $queueConn !== '' ? $queueConn : 'default';
+                    Redis::connection($queueConnectionName)->ping();
+                    if (Monotonic::nanoseconds() >= $deadlineNs) {
+                        throw new RuntimeException('queue redis readiness deadline exceeded');
+                    }
+                }
             } finally {
                 if ($written && Monotonic::nanoseconds() < $deadlineNs) {
                     try {
@@ -342,9 +350,16 @@ final readonly class ApplicationReadiness
             return true;
         }
 
-        $status = get_object_vars($master)['status'] ?? null;
+        $vars = get_object_vars($master);
+        $status = $vars['status'] ?? null;
+        if ($status !== 'running') {
+            return true;
+        }
+        if (array_key_exists('supervisors', $vars) && is_array($vars['supervisors']) && $vars['supervisors'] === []) {
+            return true;
+        }
 
-        return $status !== 'running';
+        return false;
     }
 
     /**

@@ -56,20 +56,23 @@ final class DaemonLoop
      * @param  Closure(): bool  $shouldStop
      * @return string STOP_* причина выхода
      */
-    public function run(ProcessDaemon $daemon, ProcessUuid $instance, Closure $shouldStop): string
+    public function run(ProcessDaemon $daemon, ProcessUuid $instance, Closure $shouldStop, bool $jitter = false): string
     {
         $heartbeatNs = Duration::seconds($this->policy->heartbeatSeconds)->nanos();
+        $maxRuntimeSeconds = $jitter ? $this->policy->maxRuntimeJitteredSeconds() : $this->policy->maxRuntimeSeconds;
         $started = $this->clock->monotonicNs();
         $lastBeat = $started;
         $reportedError = null;
         $failures = 0;
         $ticks = 0;
         $baselineTxLevel = $this->currentTransactionLevel();
+        $kindValue = $daemon->kind()->value;
         try {
             $this->heartbeats->register($instance, $daemon->kind());
         } catch (\Throwable $failure) {
-            ProcessLog::daemonError($daemon->kind()->value, 'heartbeat_register_failed', $failure);
+            ProcessLog::daemonError($kindValue, 'heartbeat_register_failed', $failure);
         }
+        $this->notifySupervisor('ready', $kindValue, $instance->value);
         $heartbeat = function () use ($daemon, $instance, $heartbeatNs, &$lastBeat, &$reportedError): void {
             if ($this->clock->monotonicNs() - $lastBeat >= $heartbeatNs) {
                 $this->beat($daemon, $instance, $reportedError);
@@ -79,13 +82,14 @@ final class DaemonLoop
 
         try {
             while (true) {
-                $stop = $this->stopReason($started, $shouldStop);
+                $stop = $this->stopReason($started, $maxRuntimeSeconds, $shouldStop);
                 if ($stop !== null) {
                     return $stop;
                 }
                 if ($this->currentTransactionLevel() > $baselineTxLevel) {
                     $this->purgeConnection();
                 }
+                $this->notifySupervisor('tick_start', $kindValue, $instance->value, $reportedError);
                 try {
                     $tick = $daemon->tick(heartbeat: $heartbeat);
                     $failures = 0;
@@ -96,13 +100,15 @@ final class DaemonLoop
                         $this->purgeConnection();
                     }
                     $tick = new DaemonTick(0, self::errorCode($failure));
-                    ProcessLog::daemonError($daemon->kind()->value, (string) $tick->errorCode, $failure);
-                    $delayMs = $this->policy->backoffMs($failures);
+                    ProcessLog::daemonError($kindValue, (string) $tick->errorCode, $failure);
+                    $delayMs = $jitter ? $this->policy->backoffJitteredMs($failures) : $this->policy->backoffMs($failures);
                 } finally {
                     libxml_clear_errors();
                     gc_collect_cycles();
+                    gc_mem_caches();
                     $ticks++;
                 }
+                $this->notifySupervisor('tick_done', $kindValue, $instance->value, $tick->errorCode);
                 if ($tick->errorCode !== $reportedError) {
                     $reportedError = $tick->errorCode;
                     $this->beat($daemon, $instance, $reportedError);
@@ -111,7 +117,7 @@ final class DaemonLoop
                     $heartbeat();
                 }
                 if ($this->policy->maxTicks !== null && $ticks >= $this->policy->maxTicks) {
-                    $stop = $this->stopReason($started, $shouldStop);
+                    $stop = $this->stopReason($started, $maxRuntimeSeconds, $shouldStop);
                     if ($stop !== null) {
                         return $stop;
                     }
@@ -119,7 +125,7 @@ final class DaemonLoop
                     return self::STOP_MAX_TICKS;
                 }
                 while ($delayMs > 0) {
-                    if ($this->stopReason($started, $shouldStop) !== null) {
+                    if ($this->stopReason($started, $maxRuntimeSeconds, $shouldStop) !== null) {
                         break;
                     }
                     $chunk = min($delayMs, self::SLEEP_CHUNK_MS);
@@ -129,17 +135,18 @@ final class DaemonLoop
                 }
             }
         } finally {
+            $this->notifySupervisor('stopping', $kindValue, $instance->value, $reportedError);
             $this->retire($daemon, $instance);
         }
     }
 
     /** @param Closure(): bool $shouldStop */
-    private function stopReason(int $started, Closure $shouldStop): ?string
+    private function stopReason(int $started, int $maxRuntimeSeconds, Closure $shouldStop): ?string
     {
         if ($shouldStop()) {
             return self::STOP_SIGNAL;
         }
-        if ($this->clock->monotonicNs() - $started >= Duration::seconds($this->policy->maxRuntimeSeconds)->nanos()) {
+        if ($this->clock->monotonicNs() - $started >= Duration::seconds($maxRuntimeSeconds)->nanos()) {
             return self::STOP_MAX_RUNTIME;
         }
         if (($this->memoryUsage)() >= $this->policy->memoryLimitMb * 1024 * 1024) {
@@ -184,6 +191,44 @@ final class DaemonLoop
     {
         try {
             DB::purge();
+        } catch (\Throwable) {
+        }
+    }
+
+    /** Fail-open non-blocking SOCK_DGRAM datagram emitter for external Rust supervisor. */
+    private function notifySupervisor(string $event, string $daemon, string $instanceId, ?string $errorCode = null): void
+    {
+        $sockPath = getenv('AGELTO_SUPERVISOR_SOCK');
+        if (! is_string($sockPath) || $sockPath === '') {
+            return;
+        }
+
+        $role = getenv('AGELTO_SUPERVISOR_ROLE');
+        $daemonName = is_string($role) && $role !== '' ? $role : $daemon;
+        $pid = getmypid();
+
+        try {
+            $payload = json_encode([
+                'event' => $event,
+                'daemon' => $daemonName,
+                'instance_id' => $instanceId,
+                'pid' => $pid === false ? 0 : $pid,
+                'error_code' => $errorCode,
+                'ts' => (int) floor(microtime(true) * 1000),
+            ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+            $errno = 0;
+            $errstr = '';
+            $stream = @stream_socket_client('udg://'.$sockPath, $errno, $errstr, 0);
+            if ($stream === false) {
+                return;
+            }
+            try {
+                stream_set_blocking($stream, false);
+                @fwrite($stream, $payload);
+            } finally {
+                @fclose($stream);
+            }
         } catch (\Throwable) {
         }
     }

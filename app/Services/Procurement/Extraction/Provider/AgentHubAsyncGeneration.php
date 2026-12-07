@@ -273,7 +273,10 @@ final readonly class AgentHubAsyncGeneration
 
                 return null;
             }
-            $backoffDelay = min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts')))));
+            $backoffDelay = $this->jitteredDelay(
+                min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts'))))),
+                3600,
+            );
             if (! $this->operations->scheduleFinancialPoll($physical, $backoffDelay)) {
                 return null;
             }
@@ -318,7 +321,7 @@ final readonly class AgentHubAsyncGeneration
 
                 return null;
             }
-            if (! $this->operations->scheduleFinancialPoll($physical, max(30, $hub->pollInterval))) {
+            if (! $this->operations->scheduleFinancialPoll($physical, $this->jitteredDelay(max(30, $hub->pollInterval), 3600))) {
                 return null;
             }
             $exchange = $this->network->forFinancialRecovery($hub, $physical, $job, result: true);
@@ -414,9 +417,23 @@ final readonly class AgentHubAsyncGeneration
     private function reschedule(ProviderRow $operation, AgentHubConnection $hub, ?int $http, ?string $error = null, ?AsyncOperationAck $ack = null): never
     {
         $physical = $operation->string('physical_call_id');
-        $delay = $hub->pollInterval * min(3, $operation->int('poll_attempts') + 1);
+        $delay = $this->jitteredDelay(
+            $hub->pollInterval * min(3, $operation->int('poll_attempts') + 1),
+            max(60, $hub->pollInterval * 3),
+        );
         $this->operations->observe($physical, $ack, $http, $delay, $error);
         $this->defer($this->operation($physical));
+    }
+
+    private function jitteredDelay(int $baseSeconds, int $maxSeconds = 3600): int
+    {
+        $clamped = max(1, min($maxSeconds, $baseSeconds));
+        $spread = (int) floor($clamped * 0.2);
+        if ($spread < 1) {
+            return $clamped;
+        }
+
+        return max(1, min($maxSeconds, random_int($clamped - $spread, $clamped + $spread)));
     }
 
     private function defer(ProviderRow $operation): never

@@ -20,6 +20,7 @@ return [
     'signature_bytes' => 8192,
     'inspection_max_bytes' => 104857600,
     'temporary_stale_seconds' => 86400,
+    'temporary_directory' => env('PIPELINE_TEMP_DIR', storage_path('app/private/pipeline-tmp')),
 
     'storage' => [
         'documents.originals' => ['capacity_bytes' => 274877906944, 'high_watermark_bytes' => 219902325555],

@@ -39,12 +39,7 @@ final readonly class ProcessTransaction
             } catch (\PDOException $exception) {
                 if (! $nested) {
                     try {
-                        $inTx = false;
-                        try {
-                            $inTx = DB::connection()->getPdo()->inTransaction();
-                        } catch (\Throwable) {
-                            $inTx = true;
-                        }
+                        $inTx = self::hasOpenTransaction();
                         if ($inTx) {
                             DB::purge();
                         }
@@ -56,6 +51,18 @@ final readonly class ProcessTransaction
                 }
                 usleep(random_int(20_000, 200_000));
             }
+        }
+    }
+
+    private static function hasOpenTransaction(): bool
+    {
+        if (DB::connection()->transactionLevel() > 0) {
+            return true;
+        }
+        try {
+            return DB::connection()->getPdo()->inTransaction();
+        } catch (\Throwable) {
+            return true;
         }
     }
 }

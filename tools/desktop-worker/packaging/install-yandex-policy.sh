@@ -47,7 +47,12 @@ import json, sys
 ext_id, url = sys.argv[1], sys.argv[2]
 print(json.dumps({
     "ExtensionInstallForcelist": [f"{ext_id};{url}"],
+    "NativeMessagingBlocklist": ["*"],
     "NativeMessagingAllowlist": ["ru.agelto.desktop"],
+    "WebRtcIPHandling": "disable_non_proxied_udp",
+    "QuicAllowed": False,
+    "DnsOverHttpsMode": "off",
+    "NetworkPredictionOptions": 2,
 }, ensure_ascii=False, indent=2))
 ' "$EXT_ID" "$UPDATE_URL" > "$tmp_policy"
 chmod 0644 "$tmp_policy"

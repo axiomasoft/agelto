@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
+use App\Enums\Llm\AsyncOperationStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
@@ -63,7 +64,8 @@ final class ProcessHealthReportCommand extends Command
      *     oldest_waiting_by_lane: list<array{lane_id: string, lane_key: string, oldest_waiting_seconds: float, waiting_count: int}>,
      *     stale_lease: array{running_total: int, stale_running: int, stale_lease_rate: float},
      *     pg_dead_tuples: list<array{relname: string, n_dead_tup: int, last_autovacuum: ?string, last_vacuum: ?string}>,
-     *     estimate_validation: array{total_estimates: int, valid_estimates: int, valid_rate: ?float}
+     *     estimate_validation: array{total_estimates: int, valid_estimates: int, valid_rate: ?float},
+     *     llm_health: array{unknown_calls: int, active_async_ops: int, registration_pending_ops: int, recovery_expired_ops: int}
      * }
      */
     private function sli(ProcessPolicy $policy): array
@@ -94,6 +96,15 @@ final class ProcessHealthReportCommand extends Command
             FROM pg_stat_user_tables WHERE relname IN ('prc_process_work', 'prc_process_outbox') ORDER BY relname");
         $estimates = LedgerRow::one("SELECT COUNT(*) AS total_estimates,
                    COUNT(*) FILTER (WHERE validation_status = 'valid') AS valid_estimates FROM prc_estimates");
+        $terminalStatuses = '{'.implode(',', AsyncOperationStatus::terminalValues()).'}';
+        $llmCalls = LedgerRow::one("SELECT COUNT(*) FILTER (WHERE outcome = 'unknown') AS unknown_calls FROM llm_provider_calls");
+        $llmAsync = LedgerRow::one(
+            "SELECT COUNT(*) FILTER (WHERE NOT (remote_status::text = ANY(?::text[]))) AS active_async_ops,
+                    COUNT(*) FILTER (WHERE last_error_code = 'registration_pending' AND NOT (remote_status::text = ANY(?::text[]))) AS registration_pending_ops,
+                    COUNT(*) FILTER (WHERE last_error_code = 'recovery_ttl_expired') AS recovery_expired_ops
+             FROM llm_async_operations",
+            [$terminalStatuses, $terminalStatuses],
+        );
 
         $runningTotal = $lease?->int('running_total') ?? 0;
         $staleRunning = $lease?->int('stale_running') ?? 0;
@@ -122,6 +133,12 @@ final class ProcessHealthReportCommand extends Command
                 'total_estimates' => $totalEstimates,
                 'valid_estimates' => $validEstimates,
                 'valid_rate' => $totalEstimates === 0 ? null : $validEstimates / $totalEstimates,
+            ],
+            'llm_health' => [
+                'unknown_calls' => $llmCalls?->int('unknown_calls') ?? 0,
+                'active_async_ops' => $llmAsync?->int('active_async_ops') ?? 0,
+                'registration_pending_ops' => $llmAsync?->int('registration_pending_ops') ?? 0,
+                'recovery_expired_ops' => $llmAsync?->int('recovery_expired_ops') ?? 0,
             ],
         ];
     }

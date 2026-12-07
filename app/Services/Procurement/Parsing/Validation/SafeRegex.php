@@ -20,9 +20,7 @@ final class SafeRegex
 
     private const string ALLOWED_FLAGS = 'uismD';
 
-    private const string PCRE_BACKTRACK_LIMIT = '50000';
-
-    private const string PCRE_RECURSION_LIMIT = '256';
+    private const string PCRE_INLINE_LIMITS = '(*LIMIT_MATCH=50000)(*LIMIT_DEPTH=256)';
 
     public static function assertSafe(string $pattern, ?int $minCaptureGroups = null): void
     {
@@ -77,31 +75,19 @@ final class SafeRegex
             throw new RegexExecutionFailed('Regex subject exceeds maximum allowed length of 65536 bytes.');
         }
 
-        $prevBacktrack = ini_set('pcre.backtrack_limit', self::PCRE_BACKTRACK_LIMIT);
-        $prevRecursion = ini_set('pcre.recursion_limit', self::PCRE_RECURSION_LIMIT);
+        /** @var int-mask<0, 256, 512> $pcreFlags */
+        $pcreFlags = $flags;
+        $result = @preg_match(self::withInlineLimits($pattern->pattern), $subject, $matches, $pcreFlags);
+        $lastError = preg_last_error();
 
-        try {
-            /** @var int-mask<0, 256, 512> $pcreFlags */
-            $pcreFlags = $flags;
-            $result = @preg_match($pattern->pattern, $subject, $matches, $pcreFlags);
-            $lastError = preg_last_error();
-
-            if ($result === false || $lastError !== PREG_NO_ERROR) {
-                throw new RegexExecutionFailed(sprintf(
-                    'Regex match failed with PCRE error code %d.',
-                    $lastError,
-                ));
-            }
-
-            return $result === 1;
-        } finally {
-            if ($prevBacktrack !== false) {
-                ini_set('pcre.backtrack_limit', $prevBacktrack);
-            }
-            if ($prevRecursion !== false) {
-                ini_set('pcre.recursion_limit', $prevRecursion);
-            }
+        if ($result === false || $lastError !== PREG_NO_ERROR) {
+            throw new RegexExecutionFailed(sprintf(
+                'Regex match failed with PCRE error code %d.',
+                $lastError,
+            ));
         }
+
+        return $result === 1;
     }
 
     /**
@@ -136,29 +122,26 @@ final class SafeRegex
             throw new RegexExecutionFailed('Regex subject exceeds maximum allowed length of 65536 bytes.');
         }
 
-        $prevBacktrack = ini_set('pcre.backtrack_limit', self::PCRE_BACKTRACK_LIMIT);
-        $prevRecursion = ini_set('pcre.recursion_limit', self::PCRE_RECURSION_LIMIT);
+        $result = @preg_replace(self::withInlineLimits($pattern->pattern), $replacement, $subject);
+        $lastError = preg_last_error();
 
-        try {
-            $result = @preg_replace($pattern->pattern, $replacement, $subject);
-            $lastError = preg_last_error();
-
-            if ($result === null || $lastError !== PREG_NO_ERROR) {
-                throw new RegexExecutionFailed(sprintf(
-                    'Regex replace failed with PCRE error code %d.',
-                    $lastError,
-                ));
-            }
-
-            return $result;
-        } finally {
-            if ($prevBacktrack !== false) {
-                ini_set('pcre.backtrack_limit', $prevBacktrack);
-            }
-            if ($prevRecursion !== false) {
-                ini_set('pcre.recursion_limit', $prevRecursion);
-            }
+        if ($result === null || $lastError !== PREG_NO_ERROR) {
+            throw new RegexExecutionFailed(sprintf(
+                'Regex replace failed with PCRE error code %d.',
+                $lastError,
+            ));
         }
+
+        return $result;
+    }
+
+    private static function withInlineLimits(string $pattern): string
+    {
+        if ($pattern === '') {
+            return $pattern;
+        }
+
+        return $pattern[0].self::PCRE_INLINE_LIMITS.substr($pattern, 1);
     }
 
     private static function scanPatternBody(string $body, string $delimiter): int

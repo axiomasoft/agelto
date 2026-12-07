@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Screening;
 
 use App\Exceptions\Procurement\Ai\PipelineDeadlineExceeded;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
+use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Support\Files\PipelineTemporaryFile;
-use Illuminate\Support\Facades\Process;
+use App\Support\Time\Monotonic;
 use RuntimeException;
 
 /**
@@ -19,6 +23,8 @@ use RuntimeException;
  */
 final readonly class PdfPageSlicer
 {
+    public function __construct(private ?BoundedToolProcess $tools = null) {}
+
     /**
      * Первые `$pages` страниц `$inputPath` во временный файл; документ короче/равен `$pages` —
      * возвращает `$inputPath` без изменений. Бросает `RuntimeException` с сырым stderr `qpdf`
@@ -36,14 +42,31 @@ final readonly class PdfPageSlicer
         $outputPath = PipelineTemporaryFile::create(prefix: 'screening_slice_', extension: 'pdf');
 
         try {
-            $result = Process::env($this->scrubbedEnv())->timeout($this->timeout(deadlineAt: $deadlineAt))
-                ->run(['qpdf', '--', $inputPath, '--pages', '.', "1-{$pages}", '--', $outputPath]);
-
-            if ($result->failed()) {
-                throw new RuntimeException("qpdf: не удалось вырезать первые {$pages} стр.: ".trim($result->errorOutput()));
-            }
+            $tools = $this->tools();
+            $source = $tools->inputPath($inputPath);
+            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt);
+            $tools->inWorkspace(prefix: 'pdf_slice_', operation: function (string $directory) use ($tools, $source, $pages, $outputPath, $deadline): void {
+                $stagedOutput = $directory.'/slice.pdf';
+                $tools->run(
+                    command: ['qpdf', '--', $source, '--pages', '.', "1-{$pages}", '--', $stagedOutput],
+                    directory: $directory,
+                    execution: null,
+                    deadline: $deadline,
+                    inputPath: $source,
+                    reportStderr: true,
+                );
+                $tools->copyOutput(source: $stagedOutput, target: $outputPath);
+            });
 
             return $outputPath;
+        } catch (ToolCleanupUnconfirmed|PipelineDeadlineExceeded $e) {
+            @unlink($outputPath);
+
+            throw $e;
+        } catch (ToolFailed|ToolUnavailable $e) {
+            @unlink($outputPath);
+
+            throw new RuntimeException("qpdf: не удалось вырезать первые {$pages} стр.: ".$e->getMessage(), previous: $e);
         } catch (\Throwable $e) {
             @unlink($outputPath);
 
@@ -57,13 +80,28 @@ final readonly class PdfPageSlicer
      */
     public function pageCount(string $path, ?float $deadlineAt = null): int
     {
-        $result = Process::env($this->scrubbedEnv())->timeout($this->timeout(deadlineAt: $deadlineAt))->run(['qpdf', '--show-npages', '--', $path]);
+        try {
+            $tools = $this->tools();
+            $source = $tools->inputPath($path);
+            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt);
+            $output = $tools->inWorkspace(
+                prefix: 'pdf_npages_',
+                operation: fn (string $directory): string => $tools->run(
+                    command: ['qpdf', '--show-npages', '--', $source],
+                    directory: $directory,
+                    execution: null,
+                    deadline: $deadline,
+                    inputPath: $source,
+                    reportStderr: true,
+                ),
+            );
 
-        if ($result->failed()) {
-            throw new RuntimeException('qpdf: не удалось прочитать документ: '.trim($result->errorOutput()));
+            return (int) trim($output);
+        } catch (ToolCleanupUnconfirmed|PipelineDeadlineExceeded $e) {
+            throw $e;
+        } catch (ToolFailed|ToolUnavailable $e) {
+            throw new RuntimeException('qpdf: не удалось прочитать документ: '.$e->getMessage(), previous: $e);
         }
-
-        return (int) trim($result->output());
     }
 
     /**
@@ -79,14 +117,31 @@ final readonly class PdfPageSlicer
         $outputPath = PipelineTemporaryFile::create(prefix: 'extraction_window_', extension: 'pdf');
 
         try {
-            $result = Process::env($this->scrubbedEnv())->timeout($this->timeout(deadlineAt: $deadlineAt))
-                ->run(['qpdf', '--', $inputPath, '--pages', '.', "{$pageStart}-{$pageEnd}", '--', $outputPath]);
-
-            if ($result->failed()) {
-                throw new RuntimeException("qpdf: не удалось вырезать страницы {$pageStart}-{$pageEnd}: ".trim($result->errorOutput()));
-            }
+            $tools = $this->tools();
+            $source = $tools->inputPath($inputPath);
+            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt);
+            $tools->inWorkspace(prefix: 'pdf_range_', operation: function (string $directory) use ($tools, $source, $pageStart, $pageEnd, $outputPath, $deadline): void {
+                $stagedOutput = $directory.'/slice.pdf';
+                $tools->run(
+                    command: ['qpdf', '--', $source, '--pages', '.', "{$pageStart}-{$pageEnd}", '--', $stagedOutput],
+                    directory: $directory,
+                    execution: null,
+                    deadline: $deadline,
+                    inputPath: $source,
+                    reportStderr: true,
+                );
+                $tools->copyOutput(source: $stagedOutput, target: $outputPath);
+            });
 
             return $outputPath;
+        } catch (ToolCleanupUnconfirmed|PipelineDeadlineExceeded $e) {
+            @unlink($outputPath);
+
+            throw $e;
+        } catch (ToolFailed|ToolUnavailable $e) {
+            @unlink($outputPath);
+
+            throw new RuntimeException("qpdf: не удалось вырезать страницы {$pageStart}-{$pageEnd}: ".$e->getMessage(), previous: $e);
         } catch (\Throwable $e) {
             @unlink($outputPath);
 
@@ -94,19 +149,9 @@ final readonly class PdfPageSlicer
         }
     }
 
-    /** @return array<string, string|false> */
-    private function scrubbedEnv(): array
+    private function tools(): BoundedToolProcess
     {
-        $env = [];
-        foreach (array_keys(getenv() + $_ENV + $_SERVER) as $key) {
-            if (is_string($key) && $key !== '') {
-                $env[$key] = false;
-            }
-        }
-        $env['PATH'] = getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin';
-        $env['TMPDIR'] = sys_get_temp_dir();
-
-        return $env;
+        return $this->tools ?? new BoundedToolProcess;
     }
 
     private function timeout(?float $deadlineAt): int

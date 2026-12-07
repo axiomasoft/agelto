@@ -32,6 +32,7 @@ use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\DownloadStorageRepository;
+use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
@@ -134,7 +135,7 @@ final readonly class DownloadHandler implements StageHandler
                     throw new ArtifactUnavailable('Downloaded stream unavailable.');
                 }
                 $mime = $this->detectSafeMime($stream);
-                if ($mime instanceof StageBlocked) {
+                if ($mime instanceof StageOutcome) {
                     return $mime;
                 }
 
@@ -207,7 +208,7 @@ final readonly class DownloadHandler implements StageHandler
     }
 
     /** @param resource $stream */
-    private function detectSafeMime($stream): string|StageBlocked
+    private function detectSafeMime($stream): string|StageOutcome
     {
         $prefix = fread($stream, 8192);
         if ($prefix === false) {
@@ -218,6 +219,15 @@ final readonly class DownloadHandler implements StageHandler
         }
         $mime = MimeDetector::of($prefix);
         if (in_array($mime, ['text/html', 'application/xhtml+xml'], true) || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix)) {
+            if (EisDefaultParsingRules::isAnubisHtml($prefix) || EisDefaultParsingRules::isTransientErrorHtml($prefix)) {
+                ProcessLog::deliveryWarning('download_deferred', [
+                    'stage' => 'download',
+                    'reason' => 'waf_or_transient_html_rejected',
+                    'mime' => $mime,
+                ]);
+
+                return $this->defer(DeferralReason::TargetCooldown);
+            }
             ProcessLog::deliveryWarning('download_blocked', [
                 'stage' => 'download',
                 'reason' => 'html_response_rejected',

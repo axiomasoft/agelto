@@ -18,7 +18,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[Signature('process:retention {--limit=500 : Maximum rows per batch for retired raw objects and published outbox messages} {--batches=1 : Maximum sequential batches per run}')]
 final class ProcessRetentionCommand extends Command
 {
-    private const int OUTBOX_RETENTION_DAYS = 30;
+    private const int OUTBOX_RETENTION_DAYS = 7;
 
     private const int STAGED_OUTBOUND_TTL_SECONDS = 7200;
 

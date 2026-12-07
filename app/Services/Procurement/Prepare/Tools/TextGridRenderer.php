@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Tools;
 
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Services\Procurement\Gold\WorksheetCellReader;
 use App\Support\Config\TypedConfig;
-use App\Support\Files\PipelineTemporaryFile;
-use Illuminate\Process\Exceptions\ProcessTimedOutException;
-use Illuminate\Support\Facades\Process;
+use App\Support\Time\Monotonic;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xls as XlsReader;
@@ -62,7 +63,10 @@ final readonly class TextGridRenderer
 {
     private const int MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
-    public function __construct(private XlsxResourceGuard $xlsxResourceGuard) {}
+    public function __construct(
+        private XlsxResourceGuard $xlsxResourceGuard,
+        private ?BoundedToolProcess $tools = null,
+    ) {}
 
     /**
      * @return array{text: string, sheets: int, rows: int}|false
@@ -94,48 +98,45 @@ final readonly class TextGridRenderer
         if ($remaining < 1) {
             return false;
         }
-        $outputPath = PipelineTemporaryFile::create(prefix: 'text_grid_', extension: 'json');
 
         try {
-            $env = [];
-            foreach (array_keys(getenv() + $_ENV + $_SERVER) as $key) {
-                if (is_string($key) && $key !== '') {
-                    $env[$key] = false;
+            $tools = $this->tools ?? new BoundedToolProcess;
+            $source = $tools->inputPath($realPath);
+            $deadline = Monotonic::seconds() + min($timeout, $remaining);
+            $rawOutput = $tools->inWorkspace(prefix: 'text_grid_work_', operation: function (string $workDir) use ($tools, $source, $extension, $maxRows, $maxCells, $memoryLimit, $deadline): string|false {
+                $outputPath = $workDir.'/output.json';
+                $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\TextGridRenderer::runSubprocess($argv[2], $argv[3], (int) $argv[4], (int) $argv[5], $argv[6]));';
+                $tools->run(
+                    command: [
+                        PHP_BINARY,
+                        '-d', 'allow_url_fopen=0',
+                        '-d', "memory_limit={$memoryLimit}",
+                        '-r', $script,
+                        '--',
+                        base_path('vendor/autoload.php'),
+                        $source,
+                        $extension,
+                        (string) $maxRows,
+                        (string) $maxCells,
+                        $outputPath,
+                    ],
+                    directory: $workDir,
+                    execution: null,
+                    deadline: $deadline,
+                    inputPath: $source,
+                    roDirs: [base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')],
+                );
+                if (is_link($outputPath) || ! is_file($outputPath)) {
+                    return false;
                 }
-            }
-            $env['PATH'] = getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin';
-            $env['TMPDIR'] = sys_get_temp_dir();
 
-            $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\TextGridRenderer::runSubprocess($argv[2], $argv[3], (int) $argv[4], (int) $argv[5], $argv[6]));';
-            $result = Process::path(base_path())
-                ->env($env)
-                ->timeout(min($timeout, $remaining))
-                ->quietly()
-                ->run([
-                    PHP_BINARY,
-                    '-d',
-                    "memory_limit={$memoryLimit}",
-                    '-r',
-                    $script,
-                    '--',
-                    base_path('vendor/autoload.php'),
-                    $realPath,
-                    $extension,
-                    (string) $maxRows,
-                    (string) $maxCells,
-                    $outputPath,
-                ]);
-            if ($result->failed() || is_link($outputPath) || ! is_file($outputPath)) {
-                return false;
-            }
-            $rawOutput = @file_get_contents(filename: $outputPath, length: self::MAX_OUTPUT_BYTES + 1);
+                return @file_get_contents(filename: $outputPath, length: self::MAX_OUTPUT_BYTES + 1);
+            });
             if ($rawOutput === false || strlen($rawOutput) > self::MAX_OUTPUT_BYTES) {
                 return false;
             }
-        } catch (ProcessTimedOutException) {
+        } catch (ToolCleanupUnconfirmed|ToolFailed|ToolUnavailable) {
             return false;
-        } finally {
-            @unlink($outputPath);
         }
 
         $decoded = json_decode($rawOutput, true);

@@ -32,6 +32,7 @@ final readonly class BoundedToolProcess
     /**
      * @param  non-empty-list<string>  $command
      * @param  (Closure(resource): void)|null  $consumeOutput
+     * @param  list<string>  $roDirs
      */
     public function run(
         array $command,
@@ -46,6 +47,7 @@ final readonly class BoundedToolProcess
         ?Closure $consumeOutput = null,
         int $maxOutputBytes = 8388608,
         bool $reportStderr = false,
+        array $roDirs = [],
     ): string {
         $execution?->tick();
         $seconds = $deadline - Monotonic::seconds();
@@ -59,6 +61,9 @@ final readonly class BoundedToolProcess
         $options = $inputPath === null ? [] : ["--input-file={$inputPath}"];
         if ($consumeOutput !== null) {
             $options[] = "--max-output-bytes={$maxOutputBytes}";
+        }
+        foreach ($roDirs as $dir) {
+            $options[] = "--ro-dir={$dir}";
         }
         $process = new Process(
             ['python3', __DIR__.'/tool_supervisor.py', $receipt, (string) $seconds,
@@ -219,6 +224,12 @@ final readonly class BoundedToolProcess
         $env['HOME'] = $directory;
         $env['OMP_THREAD_LIMIT'] = '1';
         $env['_AGELTO_SUPERVISOR_TOKEN'] = $proofToken;
+        if (function_exists('app') && app()->bound('env') && app()->environment('testing')) {
+            $testLog = config('documents.prepare.test_tool_log');
+            if (is_string($testLog) && $testLog !== '') {
+                $env['_AGELTO_TEST_LOG_FILE'] = $testLog;
+            }
+        }
 
         return $env;
     }

@@ -238,7 +238,7 @@ final readonly class SubjectRowLoader
         // A running owner needs the exact current lane set, but does not mutate its
         // capacity reservation. Shared locks retain the prefix fence against lane
         // configuration changes while allowing independent admitted owners to validate.
-        $lock = $readOnly ? 'FOR SHARE' : 'FOR UPDATE';
+        $lock = $readOnly ? 'FOR SHARE' : 'FOR NO KEY UPDATE';
         $laneRows = LedgerRow::all(
             "SELECT id, lane_key, parent_lane_id, max_outstanding, max_running,
                     fairness_cursor::text AS fairness_cursor, fairness_cursor_schema_version
