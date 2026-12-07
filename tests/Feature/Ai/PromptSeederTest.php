@@ -85,3 +85,44 @@ test('сидер не трогает операторские (не-protected) �
         ->and($operator->is_protected)->toBeFalse()
         ->and($operator->content)->toBe('корректирующий промт оператора');
 });
+
+test('сидер сохраняет операторскую (не-protected) запись с тем же document_type/key/version и все 11 промптов 2026 имеют ожидаемые версии', function (): void {
+    $customSameTriple = Prompt::factory()->create([
+        'document_type' => 'estimate',
+        'key' => 'extraction:column_mapper',
+        'step' => EstimatePromptStep::ExtractionColumnMapper->value,
+        'content' => 'кастомный операторский column_mapper v1',
+        'version' => 1,
+        'priority' => 0,
+        'is_active' => true,
+        'is_protected' => false,
+    ]);
+
+    app(PromptSeeder::class)->run();
+    app(PromptSeeder::class)->run();
+
+    $customSameTriple->refresh();
+    expect($customSameTriple->is_protected)->toBeFalse()
+        ->and($customSameTriple->is_active)->toBeTrue()
+        ->and($customSameTriple->content)->toBe('кастомный операторский column_mapper v1');
+
+    $expectedVersions = [
+        'global' => 3,
+        'screening:global' => 4,
+        'screening:classify' => 4,
+        'prompt:critic' => 1,
+        'extraction:column_mapper' => 1,
+        'extraction:global' => 3,
+        'extraction:discovery' => 3,
+        'extraction:passport' => 4,
+        'extraction:rows' => 4,
+        'extraction:totals' => 3,
+        'extraction:attached_full' => 1,
+        'extraction:repair' => 1,
+    ];
+
+    foreach ($expectedVersions as $key => $version) {
+        $row = Prompt::query()->where('key', $key)->where('is_active', true)->sole();
+        expect($row->version)->toBe($version);
+    }
+});

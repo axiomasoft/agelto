@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Enums\Llm\CorePromptStep;
+use App\Enums\Llm\DocumentTypeScope;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
 use App\Models\Llm\Prompt;
 use App\Repositories\Llm\ParsingDictionaryRepository;
+use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\PromptComposer;
 
 afterEach(function (): void {
@@ -106,4 +109,37 @@ test('compose() детерминирован между вызовами (баз
 
     expect($first->systemPart)->toBe($second->systemPart)
         ->and($first->rulesHash)->toBe($second->rulesHash);
+});
+
+test('PromptReadRepository отдает приоритет точному document_type перед any даже при меньшей version', function (): void {
+    Prompt::factory()->create([
+        'document_type' => DocumentTypeScope::Any->value,
+        'key' => 'domain-override-rule',
+        'step' => CorePromptStep::Global->value,
+        'content' => 'wildcard any v10',
+        'priority' => 0,
+        'version' => 10,
+        'is_active' => true,
+    ]);
+    Prompt::factory()->create([
+        'document_type' => AiDocumentType::Estimate->value,
+        'key' => 'domain-override-rule',
+        'step' => CorePromptStep::Global->value,
+        'content' => 'exact estimate v1',
+        'priority' => 0,
+        'version' => 1,
+        'is_active' => true,
+    ]);
+
+    $repository = app(PromptReadRepository::class);
+    $forEstimate = $repository->activeForSteps([CorePromptStep::Global], AiDocumentType::Estimate);
+    $forAny = $repository->activeForSteps([CorePromptStep::Global], DocumentTypeScope::Any);
+
+    expect($forEstimate)->toHaveCount(1)
+        ->and($forEstimate->first()->content)->toBe('exact estimate v1')
+        ->and($forEstimate->first()->version)->toBe(1)
+        ->and($forAny)->toHaveCount(1)
+        ->and($forAny->first()->content)->toBe('wildcard any v10')
+        ->and(promptComposer()->compose(EstimatePromptStep::ExtractionGlobal)->systemPart)->toBe('exact estimate v1')
+        ->and(promptComposer()->compose(CorePromptStep::ScreeningClassify)->systemPart)->toBe('wildcard any v10');
 });

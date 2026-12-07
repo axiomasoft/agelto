@@ -61,6 +61,7 @@ use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
 test('арифметика принимает документированный коэффициент в пределах настроенного допуска', function (): void {
+    AiFixtures::ensurePromptsSeeded();
     config(['ai.extraction.coefficient_tolerance' => '0.02']);
     $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $payload = json_decode(AiFixtures::raw(), associative: true, flags: JSON_THROW_ON_ERROR);
@@ -80,6 +81,7 @@ test('арифметика принимает документированный
 });
 
 test('явный итог по позициям сверяется с полным набором цен с учётом допуска округления', function (): void {
+    AiFixtures::ensurePromptsSeeded();
     config(['ai.extraction.rounding_tolerance' => '0.01']);
     $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $payload = json_decode(AiFixtures::raw(), associative: true, flags: JSON_THROW_ON_ERROR);
@@ -97,6 +99,7 @@ test('явный итог по позициям сверяется с полны
 });
 
 test('превышение размера ответа требует разбиения до декодирования JSON', function (): void {
+    AiFixtures::ensurePromptsSeeded();
     $task = (new ExtractionContract)->task(new RowRange(0, 1), 1, ['p0:r0' => 0]);
     $validator = app(StructuredTaskValidator::class);
 

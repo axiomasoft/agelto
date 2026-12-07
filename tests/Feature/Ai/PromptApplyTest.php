@@ -52,7 +52,7 @@ test('apply на approved (prompt_patch) поднимает версию, сох
         $suggestion = PromptSuggestion::factory()->approved()->create([
             'prompt_key' => 'extraction:totals',
             'prompt_step' => 'extraction:totals',
-            'base_version' => 2,
+            'base_version' => 3,
             'proposed_content' => 'Обновлённый (тестовый) текст правил итогов сметы.',
         ]);
 
@@ -61,13 +61,13 @@ test('apply на approved (prompt_patch) поднимает версию, сох
         $rewritten = file_get_contents(promptApplyTargetPath());
         expect($rewritten)->toContain('key: extraction:totals')
             ->toContain('step: extraction:totals')
-            ->toContain('version: 3')
+            ->toContain('version: 4')
             ->toContain('priority: 0')
             ->toContain('is_active: true')
             ->toContain('Обновлённый (тестовый) текст правил итогов сметы.');
 
         expect($suggestion->refresh()->status->value)->toBe('applied')
-            ->and($suggestion->applied_version)->toBe(3);
+            ->and($suggestion->applied_version)->toBe(4);
 
         $this->artisan('ai:prompts:sync')->assertExitCode(0);
         $this->artisan('ai:prompts:sync', ['--check' => true])->assertExitCode(0);
@@ -83,7 +83,7 @@ test('apply на approved (prompt_patch) находит файл кросс-до
         $suggestion = PromptSuggestion::factory()->approved()->create([
             'prompt_key' => 'global',
             'prompt_step' => 'global',
-            'base_version' => 2,
+            'base_version' => 3,
             'proposed_content' => 'Обновлённый (тестовый) текст глобального правила.',
         ]);
 
@@ -91,11 +91,11 @@ test('apply на approved (prompt_patch) находит файл кросс-до
 
         $rewritten = file_get_contents(promptApplyCoreTargetPath());
         expect($rewritten)->toContain('key: global')
-            ->toContain('version: 3')
+            ->toContain('version: 4')
             ->toContain('Обновлённый (тестовый) текст глобального правила.');
 
         expect($suggestion->refresh()->status->value)->toBe('applied')
-            ->and($suggestion->applied_version)->toBe(3);
+            ->and($suggestion->applied_version)->toBe(4);
 
         $this->artisan('ai:prompts:sync')->assertExitCode(0);
         $this->artisan('ai:prompts:sync', ['--check' => true])->assertExitCode(0);

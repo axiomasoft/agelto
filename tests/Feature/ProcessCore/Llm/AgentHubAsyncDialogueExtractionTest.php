@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Actions\Procurement\Process\CancelWork;
-use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
@@ -943,14 +942,14 @@ test('проверка результата принимает точные ба
 
 test('дробное представление номера страницы отклоняется в контракте вложенной сметы', function (string $field): void {
     $contract = new AttachedEstimateContract;
-    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+    $schema = $contract::schema();
     $raw = json_encode(['estimates' => [agentHubV2Estimate([$field => 1.0])]], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE);
     expect(fn () => $contract->validate($raw, $schema))->toThrow(InvalidArgumentException::class, 'Некорректный диапазон страниц.');
 })->with(['source_page_start', 'source_page_end']);
 
 test('арифметика вложенной сметы использует допуск округления рецепта', function (): void {
     $contract = new AttachedEstimateContract;
-    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+    $schema = $contract::schema();
     $raw = CanonicalJson::encode(['estimates' => [agentHubV2Estimate([
         'rows' => [agentHubV2Row([
             'quantity' => '2',

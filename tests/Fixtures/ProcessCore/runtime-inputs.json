@@ -206,7 +206,7 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/ai/prompts/global/0-global.md",
-            "sha256": "f456e1272b3dcb71a58a13d54da271a380071f53d77d5a3d5a3ee2fe7f66cee5",
+            "sha256": "6a62ff3e4bca0ba2adb97e44accbf4775ee38d4d6f1533c4e2f01f767865b428",
             "source": "resources/ai/prompts/global/0-global.md"
         },
         {
@@ -218,43 +218,43 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/ai/prompts/screening-classify/0-screening-classify.md",
-            "sha256": "e1194fb058923ba8f0fe94a824574e29857822fe7415aff37cd3f2c646112b01",
+            "sha256": "91a1772ee6c34b49946fc15d2f2861a49d13cbf3780fdbed647bb0fd86a80fe0",
             "source": "resources/ai/prompts/screening-classify/0-screening-classify.md"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/ai/prompts/screening-global/0-screening-global.md",
-            "sha256": "e93fca4c28c7af39b531740b3a04572c7db7088c1f2ee6cc21ee9abbfae0a04d",
+            "sha256": "e3b99798dabbedb56c684821e631dc852cee8cdec62d8efc5ae217966bf9b8cc",
             "source": "resources/ai/prompts/screening-global/0-screening-global.md"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md",
-            "sha256": "ee20f885e2f2a3ebba0be2aa3f48e53a28c0f63d86929bf1a0cbc6aad37a8a53",
+            "sha256": "383916b350302e40648728d4bd41997d2695c2fef4f2240dba5c2ece099cdf85",
             "source": "resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-global/0-extraction-global.md",
-            "sha256": "2f0a51f6d9dbeb19e450c72eda5fa999342f04288c5b1313be8ab1c9dcb5d477",
+            "sha256": "0d28a1350858f7a3da3166aa89423719eb2214c739726a7e18c94c491adfa120",
             "source": "resources/estimates/ai/prompts/extraction-global/0-extraction-global.md"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-passport/0-extraction-passport.md",
-            "sha256": "65fddf15c7aff40ba45266af883a642c36d41a3c48a7c969ff086d62880d655b",
+            "sha256": "955ae11203d9d0d958481bfa8523563ade22d6dc93c82767e5e5c34ab7efac38",
             "source": "resources/estimates/ai/prompts/extraction-passport/0-extraction-passport.md"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-rows/0-extraction-rows.md",
-            "sha256": "84c7121f3906e37159aa6fab1059f7cf84d3afabd282749ad123256687e7ac90",
+            "sha256": "83c27e03a0548c1613427c79f385744e476493f52b871ea090db8fc1fa1e6bc5",
             "source": "resources/estimates/ai/prompts/extraction-rows/0-extraction-rows.md"
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-totals/0-extraction-totals.md",
-            "sha256": "b49b41af35f40cf84ba05012c92079a7d008b31970e9ed1ef8b83631913ef7d5",
+            "sha256": "344c2e83deaea3e3f9ad16e386be6dc9cee1731d3eba01d2be06d36a6c9143ef",
             "source": "resources/estimates/ai/prompts/extraction-totals/0-extraction-totals.md"
         },
         {
@@ -280,6 +280,24 @@
             "runtime": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json",
             "sha256": "e926892c2ab1216dcc371d5755888a7a9b74eaa943d000c368809684b2e989ac",
             "source": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json"
+        },
+        {
+            "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
+            "runtime": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md",
+            "sha256": "ba1964b85fbd78bcb86d191e589fbe2f2af08647859f7e1d23060bcda9e4b13d",
+            "source": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md"
+        },
+        {
+            "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
+            "runtime": "resources/estimates/ai/prompts/extraction-column-mapper/0-extraction-column-mapper.md",
+            "sha256": "9a968638cf4c39bc81c976ad31191196863507570a415ebf3a15c88933e30ebc",
+            "source": "resources/estimates/ai/prompts/extraction-column-mapper/0-extraction-column-mapper.md"
+        },
+        {
+            "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
+            "runtime": "resources/estimates/ai/prompts/extraction-repair/0-extraction-repair.md",
+            "sha256": "b0aff9964ee924fe5758e70ac84717a84c200b042fd314bce8f22735b35b182d",
+            "source": "resources/estimates/ai/prompts/extraction-repair/0-extraction-repair.md"
         }
     ],
     "format": "process-core-runtime-inputs/v1",

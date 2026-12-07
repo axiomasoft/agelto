@@ -5,6 +5,14 @@ declare(strict_types=1);
 use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use Database\Seeders\PromptSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function (): void {
+    app(PromptSeeder::class)->run();
+});
 
 /**
  * @param  array<string, mixed>  $estimateOverrides
@@ -315,3 +323,15 @@ test('AttachedEstimateContract::validate отклоняет все некорр�
         'Структура ответа не соответствует схеме сметы.',
     ],
 ]);
+
+test('AttachedEstimateContract::snapshot использует PromptComposer с детерминированным rules_hash без хардкода и contracts/*.txt', function (): void {
+    $first = AttachedEstimateContract::snapshot();
+    $second = AttachedEstimateContract::snapshot();
+
+    expect($first['attached_system'])->toBe($second['attached_system'])
+        ->and($first['rules_hash'])->toBe($second['rules_hash'])
+        ->and($first['rules_hash'])->toBe(hash('sha256', $first['attached_system']))
+        ->and($first['attached_system'])->toContain('agelto_attached_estimate_result.v2.schema.json')
+        ->and($first['attached_system'])->toContain('425-ФЗ')
+        ->and(glob(resource_path('ai/prompts/contracts/*.txt')) ?: [])->toBe([]);
+});

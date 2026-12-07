@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
@@ -471,7 +470,7 @@ test('EstimateWriter и toContract() сохраняют quantity_formula (GGE VO
     // 2. Валидированный KS-3 payload с одной summary_row и 3 периодами ks3_amounts -> PostgreSQL -> toContract().
     $ks3Run = createPersistedRunForWriterTest(4);
     $contract = new AttachedEstimateContract;
-    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+    $schema = $contract::schema();
     $ks3Payload = [
         'estimates' => [[
             'ordinal' => 1,

@@ -22,12 +22,14 @@ use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Llm\StructuredDisposition;
+use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Ai\AnalysisRun;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Validation\StructuredTaskValidator;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionContract;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use Illuminate\Support\Facades\DB;
@@ -147,4 +149,20 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
         ->and(fn () => new ValidatedChunk(LedgerFixtures::uuid(), $window, new RowRange(0, 1), 0, $chunk->outputRef, $result))->toThrow(InvalidArgumentException::class, 'drift')
         ->and(fn () => new ValidatedChunk(LedgerFixtures::uuid(), $window, $window->range, 0, new ArtifactRef('local', 'wrong', ContentHash::of('wrong')), $result))->toThrow(InvalidArgumentException::class, 'hash mismatch');
     Http::assertNothingSent();
+});
+
+test('AnalysisRecipeFactory собирает промпты строго через PromptComposer и не зависит от удалённых contracts/*.txt', function (): void {
+    AiFixtures::ensurePromptsSeeded();
+    $legacy = AiFixtures::recipe();
+
+    $factoryA = app(AnalysisRecipeFactory::class);
+    $factoryB = app(AnalysisRecipeFactory::class);
+    $recipeA = $factoryA->make($legacy->preparationHash, $legacy->llm, $legacy->coverage);
+    $recipeB = $factoryB->make($legacy->preparationHash, $legacy->llm, $legacy->coverage);
+
+    expect($recipeA->hash)->toEqual($recipeB->hash)
+        ->and($recipeA->tasks->task(TaskPurpose::Screening)->prompt->content)->toContain('QuantityTakeoff-3_01')
+        ->and($recipeA->tasks->task(TaskPurpose::Discovery)->prompt->content)->toContain('PageDiscoveryOutput')
+        ->and($recipeA->tasks->task(TaskPurpose::Rows)->prompt->content)->toContain('у каждой сметы документа отсчёт начинается с 1')
+        ->and(glob(resource_path('ai/prompts/contracts/*.txt')) ?: [])->toBe([]);
 });

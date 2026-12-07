@@ -13,9 +13,15 @@ test('acceptance manifest связывает current contracts и каждый �
         ->and(BaselineVerifier::violations(base_path(), $manifest['inputs']))->toBe([])
         ->and(array_keys($manifest['scenario_tests']))->toBe(['T13', 'T14', 'T15', 'T22', 'T30', 'T35']);
     $paths = array_column($manifest['inputs'], 'path');
-    expect($paths)->toContain('resources/ai/prompts/contracts/screening-v1.txt', 'resources/ai/prompts/contracts/page-discovery-v1.txt',
-        'resources/ai/prompts/contracts/page-extraction-v1.txt', 'tests/Fixtures/ProcessCore/Llm/extraction-v1.json',
-        'tests/Fixtures/ProcessCore/Llm/assets-v1.json', 'tests/Fixtures/Llm/step-json-schemas.json');
+    expect($paths)->toContain(
+        'resources/ai/prompts/screening-classify/0-screening-classify.md',
+        'resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md',
+        'resources/estimates/ai/prompts/extraction-rows/0-extraction-rows.md',
+        'resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md',
+        'tests/Fixtures/ProcessCore/Llm/extraction-v1.json',
+        'tests/Fixtures/ProcessCore/Llm/assets-v1.json',
+        'tests/Fixtures/Llm/step-json-schemas.json',
+    );
     foreach ($manifest['scenario_tests'] as $scenario => $tests) {
         expect($tests)->not->toBeEmpty()->and($groups)->toHaveKey($scenario);
         foreach ($tests as $path) {

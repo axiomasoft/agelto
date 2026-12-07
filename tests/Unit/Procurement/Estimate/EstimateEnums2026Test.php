@@ -535,7 +535,7 @@ test('unit_scale_rub строго ограничен {1, 1000} в DTO и JSON Sc
 
 test('CanonicalEstimateDocument::fromAttached сохраняет KS-3 summary_row и все 3 периода ks3_amounts (rows_extracted = 1)', function (): void {
     $contract = new AttachedEstimateContract;
-    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+    $schema = $contract::schema();
 
     $payload = [
         'estimates' => [[

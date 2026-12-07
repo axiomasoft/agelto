@@ -20,6 +20,11 @@ final readonly class PromptStoreRepository
             'version' => $record['version'],
         ]);
 
+        // Операторские (не-protected) версии никогда не перезаписываются повторным сидом.
+        if ($prompt->exists && ! $prompt->is_protected) {
+            return $prompt;
+        }
+
         $prompt->fill([
             'step' => $record['step'],
             'content' => $record['content'],

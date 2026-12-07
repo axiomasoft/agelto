@@ -15,8 +15,13 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
+use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Enums\Llm\CorePromptStep;
+use App\Enums\Llm\PromptStep;
 use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Schema\ProviderSchemaCompiler;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
@@ -27,12 +32,13 @@ final readonly class AnalysisRecipeFactory
 {
     public TaskManifest $tasks;
 
-    public function __construct()
+    public function __construct(?PromptComposer $prompts = null)
     {
-        $screening = (new ScreeningContract)->task($this->prompt('screening-v1.txt'));
-        $discovery = new StructuredTask(PageDiscoveryOutput::class, $this->prompt('page-discovery-v1.txt'), TaskPurpose::Discovery,
+        $prompts ??= app(PromptComposer::class);
+        $screening = (new ScreeningContract)->task($this->prompt($prompts, CorePromptStep::ScreeningClassify, ScreeningResult::class));
+        $discovery = new StructuredTask(PageDiscoveryOutput::class, $this->prompt($prompts, EstimatePromptStep::ExtractionDiscovery, PageDiscoveryOutput::class), TaskPurpose::Discovery,
             new DiscoverySemanticValidator(new PageRange(0, 1)));
-        $rows = new StructuredTask(PageExtractionOutput::class, $this->prompt('page-extraction-v1.txt'), TaskPurpose::Rows,
+        $rows = new StructuredTask(PageExtractionOutput::class, $this->prompt($prompts, EstimatePromptStep::ExtractionRows, PageExtractionOutput::class), TaskPurpose::Rows,
             new ExtractionSemanticValidator(new PageRange(0, 1), 1, ['page:0' => 0]));
         $this->tasks = new TaskManifest(array_map(static fn (StructuredTask $task): TaskSnapshot => new TaskSnapshot($task->purpose, $task->prompt, $task->schema), [$screening, $discovery, $rows]));
         foreach ($this->tasks->tasks as $task) {
@@ -40,14 +46,16 @@ final readonly class AnalysisRecipeFactory
         }
     }
 
-    private function prompt(string $name): PromptSnapshot
+    /** @param class-string $schemaClass */
+    private function prompt(PromptComposer $prompts, PromptStep $step, string $schemaClass): PromptSnapshot
     {
-        $text = file_get_contents(resource_path('ai/prompts/contracts/'.$name));
-        if ($text === false) {
-            throw new \LogicException('Missing canonical analysis prompt.');
+        $composed = $prompts->compose($step, [$schemaClass]);
+        if ($composed->systemPart === '') {
+            throw new \LogicException("Missing canonical analysis prompt for step {$step->value}.");
         }
+        $version = max(1, ...array_values($composed->promptVersionSet));
 
-        return new PromptSnapshot($text, 1);
+        return new PromptSnapshot($composed->systemPart, $version);
     }
 
     public function make(ContentHash $preparation, PinnedLlmContext $context, CoverageStrategy $coverage,

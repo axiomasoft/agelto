@@ -29,10 +29,13 @@ test('композиция каждого шага непуста, а шаги, 
 
     $readsDocument = [
         CorePromptStep::ScreeningClassify,
+        EstimatePromptStep::ExtractionColumnMapper,
         EstimatePromptStep::ExtractionDiscovery,
         EstimatePromptStep::ExtractionPassport,
         EstimatePromptStep::ExtractionRows,
         EstimatePromptStep::ExtractionTotals,
+        EstimatePromptStep::ExtractionAttachedFull,
+        EstimatePromptStep::ExtractionRepair,
     ];
 
     foreach ([...CorePromptStep::cases(), ...EstimatePromptStep::cases()] as $step) {
@@ -193,4 +196,54 @@ test('печатный «№ п/п» не живёт в текстах пром�
     ));
 
     expect($offenders)->toBe([]);
+});
+
+test('все 11 промптов 2026 года содержат обязательные правила (НДС 22%/425-ФЗ, РИМ, ВОР П11.1, 12-гр. БИМ/РИМ, column_mapper, attached_full, repair)', function (): void {
+    $composer = app(PromptComposer::class);
+
+    $classify = $composer->compose(CorePromptStep::ScreeningClassify)->systemPart;
+    expect($classify)->toContain('QuantityTakeoff-3_01')
+        ->toContain("estimate_subtype = 'vor'")
+        ->toContain('complexity_tier')
+        ->toContain('complexity_signals');
+
+    $mapper = $composer->compose(EstimatePromptStep::ExtractionColumnMapper)->systemPart;
+    expect($mapper)->toContain('bim_421_12col')
+        ->toContain('rim_421_12col')
+        ->toContain('total_price_base')
+        ->toContain('unit_price_curr')
+        ->toContain('mds_81_35_11col');
+
+    $passport = $composer->compose(EstimatePromptStep::ExtractionPassport)->systemPart;
+    expect($passport)->toContain('resource_index')
+        ->toContain('tax_regime')
+        ->toContain('vat_rate')
+        ->toContain('frsn_date')
+        ->toContain('estimate_guid');
+
+    $rows = $composer->compose(EstimatePromptStep::ExtractionRows)->systemPart;
+    expect($rows)->not->toContain('incomplete_items')
+        ->not->toContain('split_by_page_end')
+        ->toContain('start - 1')
+        ->toContain('summary_row')
+        ->toContain('vor_formula')
+        ->toContain('equipment');
+
+    $totals = $composer->compose(EstimatePromptStep::ExtractionTotals)->systemPart;
+    expect($totals)->not->toContain('По умолчанию в РФ ставка НДС — 20%')
+        ->toContain('22%')
+        ->toContain('425-ФЗ')
+        ->toContain('input_vat_compensation')
+        ->toContain('subtotal_with_compensation')
+        ->toContain('returnable_informational');
+
+    $attached = $composer->compose(EstimatePromptStep::ExtractionAttachedFull)->systemPart;
+    expect($attached)->toContain('agelto_attached_estimate_result.v2.schema.json')
+        ->toContain('resource_index')
+        ->toContain('source_location');
+
+    $repair = $composer->compose(EstimatePromptStep::ExtractionRepair)->systemPart;
+    expect($repair)->toContain('ReaskPolicy')
+        ->toContain('EstimateArithmeticVerifier')
+        ->toContain('source_author_discrepancy');
 });

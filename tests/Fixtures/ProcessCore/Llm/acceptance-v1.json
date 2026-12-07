@@ -443,24 +443,24 @@
             "sha256": "a6566e34f8d352954a2b059ceda439e36d6c681f4bd61bd322d3f3d3979d561d"
         },
         {
-            "path": "resources/ai/prompts/contracts/extraction-v1.txt",
-            "sha256": "c2f5b54e8c2952f84018ef1164ed87b665bb074db1fc3c296793a255a958a410"
+            "path": "resources/estimates/ai/prompts/extraction-attached-full/0-extraction-attached-full.md",
+            "sha256": "ba1964b85fbd78bcb86d191e589fbe2f2af08647859f7e1d23060bcda9e4b13d"
         },
         {
-            "path": "resources/ai/prompts/contracts/page-discovery-v1.txt",
-            "sha256": "6726e5a2f69e6f3e7a8818eeb53d221efa7c5f8a7c9540a795ba29e0214add38"
+            "path": "resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md",
+            "sha256": "383916b350302e40648728d4bd41997d2695c2fef4f2240dba5c2ece099cdf85"
         },
         {
-            "path": "resources/ai/prompts/contracts/page-extraction-v1.txt",
-            "sha256": "3131408ec44814ed73d6b177a0e9b2fc15c5ab47c38413d8d9da3209cd7858b9"
+            "path": "resources/estimates/ai/prompts/extraction-rows/0-extraction-rows.md",
+            "sha256": "83c27e03a0548c1613427c79f385744e476493f52b871ea090db8fc1fa1e6bc5"
         },
         {
-            "path": "resources/ai/prompts/contracts/screening-v1.txt",
-            "sha256": "90819a482081c9bc45240a4dab5ecfcc41ddc0987a91d923e50c66aaaf8ff3b4"
+            "path": "resources/ai/prompts/screening-classify/0-screening-classify.md",
+            "sha256": "91a1772ee6c34b49946fc15d2f2861a49d13cbf3780fdbed647bb0fd86a80fe0"
         },
         {
             "path": "tests/Feature/ProcessCore/Llm/CanonicalContractTest.php",
-            "sha256": "75be3a81c6b14392b465d7fd027dcdb9d23d2241bf000967dc7ec7a881bc4b58",
+            "sha256": "5f6fc3f36beb95da88c118c7661e38ae6bf7ff85eadc01d081d1218014d08af1",
             "original_path": "tests/Feature/ProcessCore/Llm/T13CanonicalContractTest.php",
             "original_sha256": "e11f477df0c281fe77f25b3b27e20213b9120985b6195e92edad5dbd11d61063",
             "before_polish_sha256": "d6a687d5c084b0619a1f1464c39fa4ad37c9cce6c08e57a1af528d3cd84b8f5b"
@@ -504,14 +504,14 @@
         },
         {
             "path": "tests/Feature/ProcessCore/Llm/AcceptanceManifestTest.php",
-            "sha256": "0debe64d0ad48526f44baf4442c6e17e1460c0bd6144c85ea5074ad157887e12",
+            "sha256": "2d4405ad915a519a4d779de764e99cb392dadad15835de1fd92dc0599827eef6",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AcceptanceManifestTest.php",
             "original_sha256": "c73d20017806309288a6c887029b8d5bc45ed59bb120292e8a2f9f59e9af385a",
             "before_polish_sha256": "0c3bfc0ef550a21f2a52f5e14cf09ba4e24efc3a92e9cc9da4e2c8ed011e422e"
         },
         {
             "path": "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php",
-            "sha256": "af9e7021361ba66ebd65ade7b3d5be6a3db08e8d9347a48cd828415ccc3c8055",
+            "sha256": "53b6fbe6f05c0fe3c0d416e8249a76aeae45298d46a61a9e961f5e7388427d9d",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AnalysisRecipeTest.php",
             "original_sha256": "e11353a2d0268cbfc644ea9a14786d2d38220a3f6c7774aa2d0bee27957d0708",
             "before_polish_sha256": "5e6132042eb2134607c9878b4b1d29e65cea76362f187ba0cfc2467e197d1dbe"
