@@ -45,34 +45,57 @@ final readonly class ParsingDictionaryRepository
 
     private const int TTL_SECONDS = 300;
 
+    private const int VERSION_TTL_SECONDS = 86400;
+
     private const string KEY_PREFIX = 'llm:parsing_dict:';
 
-    public static function cacheKeyForCode(string $code, ?int $version = null): string
+    public static function cacheKeyForCode(string $code, ?string $version = null): string
     {
         $resolvedVersion = $version ?? app(self::class)->currentVersion();
 
         return self::KEY_PREFIX."v{$resolvedVersion}:code:{$code}";
     }
 
-    public static function cacheKeyForStep(string $documentType, string $step, ?int $version = null): string
+    public static function cacheKeyForStep(string $documentType, string $step, ?string $version = null): string
     {
         $resolvedVersion = $version ?? app(self::class)->currentVersion();
 
         return self::KEY_PREFIX."v{$resolvedVersion}:step:{$documentType}:{$step}";
     }
 
-    public static function cacheKeyForPreview(int $id, ?int $version = null): string
+    public static function cacheKeyForPreview(int $id, ?string $version = null): string
     {
         $resolvedVersion = $version ?? app(self::class)->currentVersion();
 
         return self::KEY_PREFIX."v{$resolvedVersion}:preview:{$id}";
     }
 
-    public function currentVersion(): int
+    public function currentVersion(): string
     {
         $raw = $this->store()->get(self::VERSION_KEY);
 
-        return is_numeric($raw) ? (int) $raw : 0;
+        if (is_string($raw) && $raw !== '') {
+            return $raw;
+        }
+
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $candidate = $this->generateVersionToken();
+
+            if ($this->store()->add(self::VERSION_KEY, $candidate, self::VERSION_TTL_SECONDS)) {
+                return $candidate;
+            }
+
+            $existing = $this->store()->get(self::VERSION_KEY);
+
+            if (is_string($existing) && $existing !== '') {
+                return $existing;
+            }
+        }
+
+        $fallback = $this->generateVersionToken();
+        $this->store()->put(self::VERSION_KEY, $fallback, self::VERSION_TTL_SECONDS);
+
+        return $fallback;
     }
 
     /**
@@ -238,7 +261,7 @@ final readonly class ParsingDictionaryRepository
     /**
      * @param  array<mixed>  $payload
      */
-    private function putIfFresh(string $key, array $payload, int $expectedVersion): void
+    private function putIfFresh(string $key, array $payload, string $expectedVersion): void
     {
         if (DB::connection()->transactionLevel() > 0) {
             return;
@@ -251,11 +274,17 @@ final readonly class ParsingDictionaryRepository
         $this->store()->put($key, $payload, self::TTL_SECONDS);
     }
 
-    private function bumpVersion(): int
+    private function bumpVersion(): string
     {
-        $next = $this->store()->increment(self::VERSION_KEY);
+        $next = $this->generateVersionToken();
+        $this->store()->put(self::VERSION_KEY, $next, self::VERSION_TTL_SECONDS);
 
-        return is_int($next) ? $next : $this->currentVersion();
+        return $next;
+    }
+
+    private function generateVersionToken(): string
+    {
+        return bin2hex(random_bytes(8));
     }
 
     /**

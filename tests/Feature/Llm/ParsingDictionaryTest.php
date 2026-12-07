@@ -19,6 +19,42 @@ afterEach(function (): void {
     app(ParsingDictionaryRepository::class)->invalidateAll();
 });
 
+function withIsolatedDictionaryCachePrefix(string $prefixStem, Closure $callback): mixed
+{
+    $prefix = $prefixStem.'_'.bin2hex(random_bytes(6));
+    $previousEnv = getenv('CACHE_PREFIX');
+    $hadServerPrefix = array_key_exists('CACHE_PREFIX', $_SERVER);
+    $previousServer = $_SERVER['CACHE_PREFIX'] ?? null;
+    $hadEnvPrefix = array_key_exists('CACHE_PREFIX', $_ENV);
+    $previousEnvArray = $_ENV['CACHE_PREFIX'] ?? null;
+
+    putenv("CACHE_PREFIX={$prefix}");
+    $_SERVER['CACHE_PREFIX'] = $prefix;
+    $_ENV['CACHE_PREFIX'] = $prefix;
+
+    try {
+        return $callback($prefix);
+    } finally {
+        if ($previousEnv === false) {
+            putenv('CACHE_PREFIX');
+        } else {
+            putenv("CACHE_PREFIX={$previousEnv}");
+        }
+
+        if ($hadServerPrefix) {
+            $_SERVER['CACHE_PREFIX'] = $previousServer;
+        } else {
+            unset($_SERVER['CACHE_PREFIX']);
+        }
+
+        if ($hadEnvPrefix) {
+            $_ENV['CACHE_PREFIX'] = $previousEnvArray;
+        } else {
+            unset($_ENV['CACHE_PREFIX']);
+        }
+    }
+}
+
 test('все 7 JSON-словарей содержат ровно 82 канонические записи и все 31 regex проходят SafeRegex и preg_match', function (): void {
     $expectedFiles = [
         'document_priority_tokens.json' => 2,
@@ -211,7 +247,8 @@ test('правка алиаса в БД мгновенно инвалидиру�
         expect($result['warmed_is_non_empty_array'])->toBeTrue()
             ->and($result['version_after_rollback'])->toBe($result['version_before_rollback'])
             ->and($result['version_inside_tx_before_commit'])->toBe($result['v1'])
-            ->and($result['v2'])->toBeGreaterThan($result['v1'])
+            ->and($result['v2'])->toBeString()->not->toBe('')
+            ->and($result['v2'])->not->toBe($result['v1'])
             ->and($result['block_changed'])->toBeTrue()
             ->and($result['block_has_alias'])->toBeTrue()
             ->and($result['system_has_alias'])->toBeTrue()
@@ -266,7 +303,8 @@ test('удаление или деактивация записи и слова�
 
         expect($result['before_not_null'])->toBeTrue()
             ->and($result['warmed_is_array'])->toBeTrue()
-            ->and($result['v2'])->toBeGreaterThan($result['v1'])
+            ->and($result['v2'])->toBeString()->not->toBe('')
+            ->and($result['v2'])->not->toBe($result['v1'])
             ->and($result['after_is_null'])->toBeTrue();
     } finally {
         ConcurrentTransactions::execute(<<<'PHP'
@@ -287,128 +325,139 @@ test('удаление или деактивация записи и слова�
 });
 
 test('2-worker race: медленный cache-miss читателя не перезаписывает свежезафиксированную правку', function (): void {
-    try {
-        $setup = ConcurrentTransactions::execute(<<<'PHP'
-            \App\Models\Llm\ParsingDictionary::query()->delete();
-            app(\Database\Seeders\ParsingDictionarySeeder::class)->run();
-            $redis = \Illuminate\Support\Facades\Cache::store('redis');
-            $redis->forget('p42:race:editor_armed');
-            $redis->forget('p42:race:reader_paused');
-            $repository = app(\App\Repositories\Llm\ParsingDictionaryRepository::class);
-            $repository->invalidateAll();
-            return ['v_start' => $repository->currentVersion()];
-        PHP);
+    withIsolatedDictionaryCachePrefix('agelto_p42_race', static function (string $racePrefix): void {
+        try {
+            $setup = ConcurrentTransactions::execute(<<<'PHP'
+                \App\Models\Llm\ParsingDictionary::query()->delete();
+                app(\Database\Seeders\ParsingDictionarySeeder::class)->run();
+                $redis = \Illuminate\Support\Facades\Cache::store('redis');
+                $redis->forget('p42:race:editor_armed');
+                $redis->forget('p42:race:reader_paused');
+                $repository = app(\App\Repositories\Llm\ParsingDictionaryRepository::class);
+                $repository->invalidateAll();
+                return [
+                    'v_start' => $repository->currentVersion(),
+                    'cache_prefix' => config('cache.prefix'),
+                ];
+            PHP);
 
-        $vStart = (int) $setup['v_start'];
+            $vStart = (string) $setup['v_start'];
+            expect($setup['cache_prefix'])->toBe($racePrefix);
 
-        $slowReader = <<<'PHP'
-            $redis = \Illuminate\Support\Facades\Cache::store('redis');
-            $deadline = hrtime(true) + 10_000_000_000;
-            while (! $redis->get('p42:race:editor_armed')) {
-                if (hrtime(true) > $deadline) {
-                    throw new \RuntimeException('Timed out waiting for editor arm.');
-                }
-                usleep(5_000);
-            }
-
-            $repository = app(\App\Repositories\Llm\ParsingDictionaryRepository::class);
-            $vBefore = $repository->currentVersion();
-            $intercepted = false;
-
-            \Illuminate\Support\Facades\DB::listen(static function (\Illuminate\Database\Events\QueryExecuted $query) use (&$intercepted, $redis): void {
-                if ($intercepted || ! str_contains($query->sql, 'llm_parsing_dictionary_entries')) {
-                    return;
-                }
-                $intercepted = true;
-                $redis->put('p42:race:reader_paused', 1, 30);
-                // Блокируемся до завершения коммита и инвалидации воркера editor.
-                \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(818422)');
-                \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_unlock(818422)');
-            });
-
-            $staleInFlight = $repository->findByCode('estimate_column_headers');
-            $vAfter = $repository->currentVersion();
-            $staleSlotAfterWriteAttempt = $redis->get(\App\Repositories\Llm\ParsingDictionaryRepository::cacheKeyForCode('estimate_column_headers', $vBefore));
-            $freshAfterRace = $repository->findByCode('estimate_column_headers');
-
-            $freshAliases = [];
-            foreach ($freshAfterRace['entries'] ?? [] as $entry) {
-                if ($entry['canonical_key'] === 'position_no') {
-                    $freshAliases = $entry['aliases'];
-                }
-            }
-
-            return [
-                'intercepted' => $intercepted,
-                'v_before' => $vBefore,
-                'v_after' => $vAfter,
-                'stale_slot_is_null' => $staleSlotAfterWriteAttempt === null,
-                'stale_in_flight_had_winner' => str_contains(json_encode($staleInFlight, JSON_THROW_ON_ERROR), 'RaceWinner_P42'),
-                'fresh_has_winner' => in_array('RaceWinner_P42', $freshAliases, true),
-            ];
-        PHP;
-
-        $editor = <<<'PHP'
-            $redis = \Illuminate\Support\Facades\Cache::store('redis');
-            \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(818422)');
-            try {
-                $redis->put('p42:race:editor_armed', 1, 30);
-
+            $slowReader = <<<'PHP'
+                $redis = \Illuminate\Support\Facades\Cache::store('redis');
                 $deadline = hrtime(true) + 10_000_000_000;
-                while (! $redis->get('p42:race:reader_paused')) {
+                while (! $redis->get('p42:race:editor_armed')) {
                     if (hrtime(true) > $deadline) {
-                        throw new \RuntimeException('Timed out waiting for slow reader pause.');
+                        throw new \RuntimeException('Timed out waiting for editor arm.');
                     }
                     usleep(5_000);
                 }
 
-                \Illuminate\Support\Facades\DB::transaction(static function (): void {
-                    $dictionary = \App\Models\Llm\ParsingDictionary::query()->where('code', 'estimate_column_headers')->firstOrFail();
-                    $entry = \App\Models\Llm\ParsingDictionaryEntry::query()
-                        ->where('dictionary_id', $dictionary->id)
-                        ->where('canonical_key', 'position_no')
-                        ->firstOrFail();
-                    $entry->update(['aliases' => [...$entry->aliases, 'RaceWinner_P42']]);
+                $repository = app(\App\Repositories\Llm\ParsingDictionaryRepository::class);
+                $vBefore = $repository->currentVersion();
+                $intercepted = false;
+
+                \Illuminate\Support\Facades\DB::listen(static function (\Illuminate\Database\Events\QueryExecuted $query) use (&$intercepted, $redis): void {
+                    if ($intercepted || ! str_contains($query->sql, 'llm_parsing_dictionary_entries')) {
+                        return;
+                    }
+                    $intercepted = true;
+                    $redis->put('p42:race:reader_paused', 1, 30);
+                    // Блокируемся до завершения коммита и инвалидации воркера editor.
+                    \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(818422)');
+                    \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_unlock(818422)');
                 });
-            } finally {
-                \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_unlock(818422)');
-            }
 
-            $fresh = app(\App\Repositories\Llm\ParsingDictionaryRepository::class)->findByCode('estimate_column_headers');
-            $aliases = [];
-            foreach ($fresh['entries'] ?? [] as $entry) {
-                if ($entry['canonical_key'] === 'position_no') {
-                    $aliases = $entry['aliases'];
+                $staleInFlight = $repository->findByCode('estimate_column_headers');
+                $vAfter = $repository->currentVersion();
+                $staleSlotAfterWriteAttempt = $redis->get(\App\Repositories\Llm\ParsingDictionaryRepository::cacheKeyForCode('estimate_column_headers', $vBefore));
+                $freshAfterRace = $repository->findByCode('estimate_column_headers');
+
+                $freshAliases = [];
+                foreach ($freshAfterRace['entries'] ?? [] as $entry) {
+                    if ($entry['canonical_key'] === 'position_no') {
+                        $freshAliases = $entry['aliases'];
+                    }
                 }
-            }
 
-            return [
-                'editor_sees_winner' => in_array('RaceWinner_P42', $aliases, true),
-            ];
-        PHP;
+                return [
+                    'cache_prefix' => config('cache.prefix'),
+                    'intercepted' => $intercepted,
+                    'v_before' => $vBefore,
+                    'v_after' => $vAfter,
+                    'stale_slot_is_null' => $staleSlotAfterWriteAttempt === null,
+                    'stale_in_flight_had_winner' => str_contains(json_encode($staleInFlight, JSON_THROW_ON_ERROR), 'RaceWinner_P42'),
+                    'fresh_has_winner' => in_array('RaceWinner_P42', $freshAliases, true),
+                ];
+            PHP;
 
-        $results = ConcurrentTransactions::concurrently([
-            'slow_reader' => $slowReader,
-            'editor' => $editor,
-        ]);
+            $editor = <<<'PHP'
+                $redis = \Illuminate\Support\Facades\Cache::store('redis');
+                \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(818422)');
+                try {
+                    $redis->put('p42:race:editor_armed', 1, 30);
 
-        expect($results['slow_reader']['intercepted'])->toBeTrue()
-            ->and($results['slow_reader']['v_before'])->toBe($vStart)
-            ->and($results['slow_reader']['v_after'])->toBeGreaterThan($vStart)
-            ->and($results['slow_reader']['stale_slot_is_null'])->toBeTrue()
-            ->and($results['slow_reader']['stale_in_flight_had_winner'])->toBeFalse()
-            ->and($results['slow_reader']['fresh_has_winner'])->toBeTrue()
-            ->and($results['editor']['editor_sees_winner'])->toBeTrue();
-    } finally {
-        ConcurrentTransactions::execute(<<<'PHP'
-            $redis = \Illuminate\Support\Facades\Cache::store('redis');
-            $redis->forget('p42:race:editor_armed');
-            $redis->forget('p42:race:reader_paused');
-            \App\Models\Llm\ParsingDictionary::query()->delete();
-            app(\App\Repositories\Llm\ParsingDictionaryRepository::class)->invalidateAll();
-            return ['cleaned' => true];
-        PHP);
-    }
+                    $deadline = hrtime(true) + 10_000_000_000;
+                    while (! $redis->get('p42:race:reader_paused')) {
+                        if (hrtime(true) > $deadline) {
+                            throw new \RuntimeException('Timed out waiting for slow reader pause.');
+                        }
+                        usleep(5_000);
+                    }
+
+                    \Illuminate\Support\Facades\DB::transaction(static function (): void {
+                        $dictionary = \App\Models\Llm\ParsingDictionary::query()->where('code', 'estimate_column_headers')->firstOrFail();
+                        $entry = \App\Models\Llm\ParsingDictionaryEntry::query()
+                            ->where('dictionary_id', $dictionary->id)
+                            ->where('canonical_key', 'position_no')
+                            ->firstOrFail();
+                        $entry->update(['aliases' => [...$entry->aliases, 'RaceWinner_P42']]);
+                    });
+                } finally {
+                    \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_unlock(818422)');
+                }
+
+                $fresh = app(\App\Repositories\Llm\ParsingDictionaryRepository::class)->findByCode('estimate_column_headers');
+                $aliases = [];
+                foreach ($fresh['entries'] ?? [] as $entry) {
+                    if ($entry['canonical_key'] === 'position_no') {
+                        $aliases = $entry['aliases'];
+                    }
+                }
+
+                return [
+                    'cache_prefix' => config('cache.prefix'),
+                    'editor_sees_winner' => in_array('RaceWinner_P42', $aliases, true),
+                ];
+            PHP;
+
+            $results = ConcurrentTransactions::concurrently([
+                'slow_reader' => $slowReader,
+                'editor' => $editor,
+            ]);
+
+            expect($results['slow_reader']['cache_prefix'])->toBe($racePrefix)
+                ->and($results['editor']['cache_prefix'])->toBe($racePrefix)
+                ->and($results['slow_reader']['intercepted'])->toBeTrue()
+                ->and($results['slow_reader']['v_before'])->toBe($vStart)
+                ->and($results['slow_reader']['v_after'])->not->toBe($vStart)
+                ->and($results['slow_reader']['stale_slot_is_null'])->toBeTrue()
+                ->and($results['slow_reader']['stale_in_flight_had_winner'])->toBeFalse()
+                ->and($results['slow_reader']['fresh_has_winner'])->toBeTrue()
+                ->and($results['editor']['editor_sees_winner'])->toBeTrue();
+        } finally {
+            ConcurrentTransactions::execute(<<<'PHP'
+                $redis = \Illuminate\Support\Facades\Cache::store('redis');
+                $redis->forget('p42:race:editor_armed');
+                $redis->forget('p42:race:reader_paused');
+                $redis->forget(\App\Repositories\Llm\ParsingDictionaryRepository::VERSION_KEY);
+                \App\Models\Llm\ParsingDictionary::query()->delete();
+                app(\App\Repositories\Llm\ParsingDictionaryRepository::class)->invalidateAll();
+                return ['cleaned' => true];
+            PHP);
+        }
+    });
 });
 
 test('код словаря _index и другие спецкоды не конфликтуют с метаданными Redis-кэша', function (): void {
@@ -449,7 +498,7 @@ test('код словаря _index и другие спецкоды не кон�
                 'preview_code' => $preview['code'] ?? null,
                 'code_cached_is_array' => is_array($redis->get($codeKey)),
                 'preview_cached_is_array' => is_array($redis->get($previewKey)),
-                'meta_version_numeric' => $metaVersionBefore === null || is_numeric($metaVersionBefore),
+                'meta_version_token' => is_string($metaVersionBefore) && $metaVersionBefore !== '',
                 'v1' => $v1,
                 'v2' => $v2,
             ];
@@ -463,8 +512,9 @@ test('код словаря _index и другие спецкоды не кон�
             ->and($result['preview_code'])->toBe('_index')
             ->and($result['code_cached_is_array'])->toBeTrue()
             ->and($result['preview_cached_is_array'])->toBeTrue()
-            ->and($result['meta_version_numeric'])->toBeTrue()
-            ->and($result['v2'])->toBeGreaterThan($result['v1']);
+            ->and($result['meta_version_token'])->toBeTrue()
+            ->and($result['v2'])->toBeString()->not->toBe('')
+            ->and($result['v2'])->not->toBe($result['v1']);
     } finally {
         ConcurrentTransactions::execute(<<<'PHP'
             \App\Models\Llm\ParsingDictionary::query()->delete();
@@ -519,7 +569,8 @@ test('ParsingDictionarySeeder под WithoutModelEvents (как в DatabaseSeede
         expect($result['before_code_is_null'])->toBeTrue()
             ->and($result['before_step_empty'])->toBeTrue()
             ->and($result['warmed_empty_array'])->toBeTrue()
-            ->and($result['v_after'])->toBeGreaterThan($result['v_before'])
+            ->and($result['v_after'])->toBeString()->not->toBe('')
+            ->and($result['v_after'])->not->toBe($result['v_before'])
             ->and($result['after_entries_count'])->toBe(22)
             ->and($result['after_step_count'])->toBeGreaterThan(0);
     } finally {
@@ -529,4 +580,74 @@ test('ParsingDictionarySeeder под WithoutModelEvents (как в DatabaseSeede
             return ['cleaned' => true];
         PHP);
     }
+});
+
+test('удаление meta:version при allkeys-lru не воскрешает кэш старого поколения A', function (): void {
+    withIsolatedDictionaryCachePrefix('agelto_p42_evict', static function (): void {
+        try {
+            $result = ConcurrentTransactions::execute(<<<'PHP'
+                \App\Models\Llm\ParsingDictionary::query()->delete();
+                app(\Database\Seeders\ParsingDictionarySeeder::class)->run();
+
+                $repository = app(\App\Repositories\Llm\ParsingDictionaryRepository::class);
+                $redis = \Illuminate\Support\Facades\Cache::store('redis');
+
+                // 1. Прогреваем поколение A.
+                $tokenA = $repository->currentVersion();
+                $keyA = \App\Repositories\Llm\ParsingDictionaryRepository::cacheKeyForCode('estimate_column_headers', $tokenA);
+                $warmA = $repository->findByCode('estimate_column_headers');
+                $cachedA = $redis->get($keyA);
+
+                // 2. Обновляем БД и инвалидируем кэш в поколение B.
+                $dictionary = \App\Models\Llm\ParsingDictionary::query()->where('code', 'estimate_column_headers')->firstOrFail();
+                $entry = \App\Models\Llm\ParsingDictionaryEntry::query()
+                    ->where('dictionary_id', $dictionary->id)
+                    ->where('canonical_key', 'position_no')
+                    ->firstOrFail();
+                $entry->update(['aliases' => [...$entry->aliases, 'FreshAfterEviction_P42']]);
+
+                $tokenB = $repository->currentVersion();
+
+                // 3. Эмулируем вытеснение ONLY meta:version политикой allkeys-lru, пока payload поколения A ещё в Redis.
+                $redis->forget(\App\Repositories\Llm\ParsingDictionaryRepository::VERSION_KEY);
+                $metaAfterEviction = $redis->get(\App\Repositories\Llm\ParsingDictionaryRepository::VERSION_KEY);
+                $stalePayloadStillCached = is_array($redis->get($keyA))
+                    && ! str_contains(json_encode($redis->get($keyA), JSON_THROW_ON_ERROR), 'FreshAfterEviction_P42');
+
+                // 4. Чтение после потери meta:version должно сгенерировать новый токен C и вернуть свежие данные из БД.
+                $afterEviction = $repository->findByCode('estimate_column_headers');
+                $tokenC = $repository->currentVersion();
+
+                return [
+                    'token_a' => $tokenA,
+                    'token_b' => $tokenB,
+                    'token_c' => $tokenC,
+                    'warm_a_had_fresh' => str_contains(json_encode($warmA, JSON_THROW_ON_ERROR), 'FreshAfterEviction_P42'),
+                    'cached_a_is_array' => is_array($cachedA),
+                    'meta_after_eviction_is_null' => $metaAfterEviction === null,
+                    'stale_payload_still_cached' => $stalePayloadStillCached,
+                    'after_eviction_has_fresh' => str_contains(json_encode($afterEviction, JSON_THROW_ON_ERROR), 'FreshAfterEviction_P42'),
+                ];
+            PHP);
+
+            expect($result['warm_a_had_fresh'])->toBeFalse()
+                ->and($result['cached_a_is_array'])->toBeTrue()
+                ->and($result['token_b'])->toBeString()->not->toBe('')
+                ->and($result['token_b'])->not->toBe($result['token_a'])
+                ->and($result['meta_after_eviction_is_null'])->toBeTrue()
+                ->and($result['stale_payload_still_cached'])->toBeTrue()
+                ->and($result['token_c'])->toBeString()->not->toBe('')
+                ->and($result['token_c'])->not->toBe($result['token_a'])
+                ->and($result['token_c'])->not->toBe($result['token_b'])
+                ->and($result['after_eviction_has_fresh'])->toBeTrue();
+        } finally {
+            ConcurrentTransactions::execute(<<<'PHP'
+                $redis = \Illuminate\Support\Facades\Cache::store('redis');
+                $redis->forget(\App\Repositories\Llm\ParsingDictionaryRepository::VERSION_KEY);
+                \App\Models\Llm\ParsingDictionary::query()->delete();
+                app(\App\Repositories\Llm\ParsingDictionaryRepository::class)->invalidateAll();
+                return ['cleaned' => true];
+            PHP);
+        }
+    });
 });
