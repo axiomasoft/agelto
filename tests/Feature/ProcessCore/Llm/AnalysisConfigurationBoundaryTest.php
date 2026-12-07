@@ -6,11 +6,15 @@ use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\ProviderUsage;
 use App\Enums\Llm\OperationPurpose;
+use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmModel;
 use App\Models\Llm\Provider;
+use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
+use App\Services\Procurement\Extraction\Orchestration\CatalogProfileBuilder;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use Carbon\CarbonImmutable;
 use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Support\Facades\Http;
 
@@ -182,4 +186,116 @@ test('PricingSnapshot поддерживает round-trip v1 и v2 со всем
         ->and($v2Restored->plannedCacheTtl)->toBe('30m')
         ->and($v2Restored->upperBound)->toBe('0.90750000')
         ->and($v2Restored->calculateActualCost(new ProviderUsage(300_000, 0, 10_000, 0, 0, false)))->toBe('0.74250000');
+});
+
+test('json профиль принимает v2 поля PricingSnapshot и сохраняет совместимость с v1', function (): void {
+    config(['llm.credentials' => ['example-key' => 'fixture-only'], 'llm.analysis_profile' => 'example-v2']);
+    $context = new PinnedLlmContext('openai', 'fixture-account', 'v1', 'gpt-6.1-terra', 'route/2', ['max_output_tokens' => 10_000], []);
+    $v2Profile = [
+        'context' => json_decode($context->json, flags: JSON_THROW_ON_ERROR),
+        'origin' => 'https://api.openai.com',
+        'period_id' => '',
+        'credential_key' => 'example-key',
+        'pricing' => [
+            'schema_version' => 2,
+            'currency' => 'USD',
+            'version' => 'fixture/2',
+            'input_max_tokens' => 300_000,
+            'output_max_tokens' => 10_000,
+            'thinking_max_tokens' => 10_000,
+            'thinking_included_in_output' => true,
+            'input_per_million' => 1_000_000,
+            'output_per_million' => 5_000_000,
+            'thinking_per_million' => 5_000_000,
+            'fixed_charge' => 0,
+            'bound_evidence' => 'fixture:v2',
+            'valid_until' => '2099-01-01T00:00:00Z',
+            'cached_input_per_million' => 50_000,
+            'cache_write_30m_per_million' => 1_250_000,
+            'cache_write_12h_per_million' => 2_500_000,
+            'long_context_threshold_tokens' => 272_000,
+            'long_context_input_multiplier' => '2.0',
+            'long_context_output_multiplier' => '1.5',
+            'service_tier' => 'standard',
+            'tier_multiplier' => '1.0',
+            'regional_multiplier' => '1.1',
+            'planned_cache_ttl' => '30m',
+        ],
+    ];
+    config(['llm.profiles_json' => json_encode(['example-v2' => $v2Profile], JSON_THROW_ON_ERROR)]);
+
+    $connection = (new AnalysisConfiguration)->connections['example-v2'];
+    expect($connection->pricing->schemaVersion)->toBe(2)
+        ->and($connection->pricing->cacheWrite30mPerMillion)->toBe(1_250_000)
+        ->and($connection->pricing->cacheWrite12hPerMillion)->toBe(2_500_000)
+        ->and($connection->pricing->longContextThresholdTokens)->toBe(272_000)
+        ->and($connection->pricing->longContextInputMultiplier)->toBe('2.0')
+        ->and($connection->pricing->longContextOutputMultiplier)->toBe('1.5')
+        ->and($connection->pricing->serviceTier)->toBe('standard')
+        ->and($connection->pricing->tierMultiplier)->toBe('1.0')
+        ->and($connection->pricing->regionalMultiplier)->toBe('1.1')
+        ->and($connection->pricing->plannedCacheTtl)->toBe('30m')
+        ->and($connection->pricing->upperBound)->toBe('0.90750000');
+});
+
+test('CatalogProfileBuilder не откатывается к активной модели и соблюдает disabled и cooldown целей на обоих путях', function (): void {
+    $openai = Provider::query()->where('code', 'openai')->sole();
+    $luna = LlmModel::query()->where('model_key', 'gpt-6-luna')->sole();
+    $terra = LlmModel::query()->where('model_key', 'gpt-6.1-terra')->sole();
+
+    $account = LlmAccount::query()->create([
+        'provider_id' => $openai->id,
+        'execution_via' => 'direct_api',
+        'label' => 'openai-targeted',
+        'credential_key' => 'openai',
+        'budget_account_id' => 'openai-targeted',
+        'billing_mode' => 'metered_api',
+        'billing_tier' => 'paid_standard',
+        'status' => 'active',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+
+    // 1) При 0 настроенных целей разрешены оба пути (провайдер/аккаунт и явный model_key)
+    expect(CatalogProfileBuilder::resolve('openai-targeted', ProviderCodecs::default(), 'catalog/2')['context']->model)->toBe('gpt-6-luna')
+        ->and(CatalogProfileBuilder::resolve('gpt-6.1-terra', ProviderCodecs::default(), 'catalog/2')['context']->model)->toBe('gpt-6.1-terra');
+
+    // 2) Отключённая цель: не откатывается на другую активную модель и блокирует явный model_key
+    $target = ExecutionTarget::query()->create([
+        'account_id' => $account->id,
+        'model_id' => $terra->id,
+        'remote_model_id' => 'gpt-6.1-terra',
+        'quota_group' => 'api',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'availability' => 'ready',
+        'is_available_remote' => true,
+        'locally_enabled' => false,
+    ]);
+
+    expect(CatalogProfileBuilder::resolve('openai-targeted', ProviderCodecs::default(), 'catalog/2'))->toBeNull()
+        ->and(CatalogProfileBuilder::resolve('openai', ProviderCodecs::default(), 'catalog/2'))->toBeNull()
+        ->and(CatalogProfileBuilder::resolve('gpt-6.1-terra', ProviderCodecs::default(), 'catalog/2'))->toBeNull()
+        ->and(CatalogProfileBuilder::resolve('gpt-6-luna', ProviderCodecs::default(), 'catalog/2'))->toBeNull();
+
+    // 3) Цель в cooldown: также блокирует оба пути до истечения cooldown
+    $target->update([
+        'locally_enabled' => true,
+        'availability' => 'cooldown',
+        'cooldown_until' => CarbonImmutable::now()->addMinutes(5),
+    ]);
+
+    expect(CatalogProfileBuilder::resolve('openai-targeted', ProviderCodecs::default(), 'catalog/2'))->toBeNull()
+        ->and(CatalogProfileBuilder::resolve('openai', ProviderCodecs::default(), 'catalog/2'))->toBeNull()
+        ->and(CatalogProfileBuilder::resolve('gpt-6.1-terra', ProviderCodecs::default(), 'catalog/2'))->toBeNull();
+
+    // 4) После истечения cooldown цель снова резолвится на обоих путях
+    $target->update([
+        'availability' => 'ready',
+        'cooldown_until' => CarbonImmutable::now()->subMinute(),
+    ]);
+
+    expect(CatalogProfileBuilder::resolve('openai-targeted', ProviderCodecs::default(), 'catalog/2')['context']->model)->toBe('gpt-6.1-terra')
+        ->and(CatalogProfileBuilder::resolve('gpt-6.1-terra', ProviderCodecs::default(), 'catalog/2')['context']->model)->toBe('gpt-6.1-terra')
+        ->and(CatalogProfileBuilder::resolve($luna->model_key, ProviderCodecs::default(), 'catalog/2'))->toBeNull();
 });

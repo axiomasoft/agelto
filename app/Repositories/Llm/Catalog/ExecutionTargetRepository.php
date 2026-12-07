@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Llm\Catalog;
 
+use App\Dto\Llm\AgentHub\AgentHubPricing;
 use App\Dto\Llm\Requests\FinancialAmount;
 use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
@@ -93,6 +94,7 @@ final class ExecutionTargetRepository
 
             foreach (array_chunk($targets, 500) as $batch) {
                 $rows = [];
+                $quarantinedPairs = [];
                 foreach ($batch as $target) {
                     LlmModel::assertAllowedModelKey($target['model_id']);
                     if (($target['capabilities']['allows_free_tier_commercial'] ?? false) === true) {
@@ -102,9 +104,11 @@ final class ExecutionTargetRepository
                     $normalizedPricing = self::normalizePricing($target['pricing'] ?? null);
                     $account = $this->upsertAccount($provider, $connection, $budgetAccount, $observedAt, $target);
                     $model = $this->resolveOrCreateModel($target, $normalizedPricing);
-                    $hasValidPricing = $target['billing_mode'] === 'subscription_quota'
-                        || self::hasValidatedCanonicalPricing($normalizedPricing ?? $model->pricing);
+                    $hasValidPricing = self::hasValidTargetLaunchPricing($target['billing_mode'], $normalizedPricing ?? $model->pricing);
                     $targetLocallyEnabled = $account->locally_enabled && $model->is_active && $hasValidPricing;
+                    if (! $targetLocallyEnabled) {
+                        $quarantinedPairs[] = ['account_id' => $account->id, 'model_id' => $model->id];
+                    }
 
                     $rows[] = [
                         'id' => (string) Str::uuid7(),
@@ -127,6 +131,15 @@ final class ExecutionTargetRepository
                     ];
                 }
                 DB::table('llm_execution_targets')->upsert($rows, ['account_id', 'model_id'], $update);
+                foreach ($quarantinedPairs as $pair) {
+                    DB::table('llm_execution_targets')
+                        ->where('account_id', $pair['account_id'])
+                        ->where('model_id', $pair['model_id'])
+                        ->update([
+                            'locally_enabled' => false,
+                            'updated_at' => DB::raw('clock_timestamp()'),
+                        ]);
+                }
             }
 
             $watermarks[$connection] = ['revision' => $revision, 'observed_at' => $observedAt];
@@ -164,8 +177,22 @@ final class ExecutionTargetRepository
                 'is_available_remote' => true,
                 'last_synced_at' => $observedAt,
             ];
-            if ($existing->billing_tier === 'unknown_unverified' && is_string($rawTier) && in_array($rawTier, self::VERIFIED_PAID_TIERS, true)) {
-                $attributes['billing_tier'] = $rawTier;
+            if ($existing->billing_mode !== $target['billing_mode']) {
+                if ($target['billing_mode'] === 'subscription_quota') {
+                    $attributes['billing_tier'] = is_string($rawTier) && $rawTier !== '' ? $rawTier : 'subscription_pro';
+                } elseif (is_string($rawTier) && in_array($rawTier, self::VERIFIED_PAID_TIERS, true)) {
+                    $attributes['billing_tier'] = $rawTier;
+                } else {
+                    $attributes['billing_tier'] = 'unknown_unverified';
+                    $attributes['locally_enabled'] = false;
+                }
+            } elseif ($target['billing_mode'] !== 'subscription_quota') {
+                if ($existing->billing_tier === 'unknown_unverified' && is_string($rawTier) && in_array($rawTier, self::VERIFIED_PAID_TIERS, true)) {
+                    $attributes['billing_tier'] = $rawTier;
+                } elseif ($rawTier === 'unknown_unverified' || ! in_array($existing->billing_tier, self::VERIFIED_PAID_TIERS, true)) {
+                    $attributes['billing_tier'] = 'unknown_unverified';
+                    $attributes['locally_enabled'] = false;
+                }
             }
             $existing->forceFill($attributes)->save();
 
@@ -278,24 +305,67 @@ final class ExecutionTargetRepository
         ];
 
         foreach ($ratePairs as [$microKey, $usdKey]) {
-            if (array_key_exists($microKey, $rawPricing) && (is_int($rawPricing[$microKey]) || is_numeric($rawPricing[$microKey]))) {
-                $micros = (int) $rawPricing[$microKey];
+            $micros = null;
+            $usdMicros = null;
+            $rawMicro = $rawPricing[$microKey] ?? null;
+            $rawUsd = $rawPricing[$usdKey] ?? null;
+
+            if ($rawMicro !== null) {
+                if (is_int($rawMicro)) {
+                    $micros = $rawMicro;
+                } elseif (is_string($rawMicro) && preg_match('/^-?\d+$/D', trim($rawMicro)) === 1) {
+                    $micros = (int) trim($rawMicro);
+                } else {
+                    throw new \InvalidArgumentException("Invalid integer pricing rate for {$microKey}.");
+                }
                 if ($micros < 0) {
                     throw new \InvalidArgumentException("Negative pricing rate for {$microKey}.");
                 }
-                $normalized[$microKey] = $micros;
-                if (! is_string($normalized[$usdKey] ?? null) || $normalized[$usdKey] === '') {
-                    $normalized[$usdKey] = bcdiv((string) $micros, '1000000', 6);
+            }
+
+            if ($rawUsd !== null && (! is_string($rawUsd) || trim($rawUsd) !== '')) {
+                if (! is_string($rawUsd)) {
+                    throw new \InvalidArgumentException("Invalid USD pricing rate for {$usdKey}.");
                 }
-            } elseif (is_string($rawPricing[$usdKey] ?? null) && trim($rawPricing[$usdKey]) !== '') {
-                $usd = FinancialAmount::normalize(trim($rawPricing[$usdKey]));
-                $micros = (int) bcmul($usd, '1000000', 0);
-                $normalized[$usdKey] = trim($rawPricing[$usdKey]);
-                $normalized[$microKey] = $micros;
+                $usd = FinancialAmount::normalize(trim($rawUsd));
+                if (bccomp($usd, '1000000', 8) > 0 || bccomp($usd, bcadd($usd, '0', 6), 8) !== 0) {
+                    throw new \InvalidArgumentException("Pricing rate out of range for {$usdKey}.");
+                }
+                $usdMicros = (int) bcmul($usd, '1000000', 0);
+            }
+
+            if ($micros !== null && $usdMicros !== null && $micros !== $usdMicros) {
+                throw new \InvalidArgumentException("Conflicting pricing rates for {$microKey} and {$usdKey}.");
+            }
+
+            $resolvedMicros = $micros ?? $usdMicros;
+            if ($resolvedMicros !== null) {
+                $normalized[$microKey] = $resolvedMicros;
+                $normalized[$usdKey] = bcdiv((string) $resolvedMicros, '1000000', 6);
             }
         }
 
         return $normalized;
+    }
+
+    /** @param array<string, mixed>|null $pricing */
+    public static function hasValidTargetLaunchPricing(string $billingMode, ?array $pricing): bool
+    {
+        if ($billingMode === 'subscription_quota') {
+            return true;
+        }
+
+        if ($billingMode !== 'metered_api' || $pricing === null || ! self::hasValidatedCanonicalPricing($pricing)) {
+            return false;
+        }
+
+        try {
+            AgentHubPricing::metered($pricing);
+
+            return true;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
     }
 
     /** @param array<string, mixed>|null $pricing */

@@ -26,8 +26,8 @@ final readonly class ReleaseStateReadiness
         $registry = $eis instanceof Platform
             ? Registry::query()->where('platform_id', $eis->id)->where('code', 'fz44')->first()
             : null;
-        $gemini = Provider::query()->where('code', 'gemini')->where('is_active', true)->first();
-        $openai = Provider::query()->where('code', 'openai')->where('is_active', true)->first();
+        $gemini = Provider::query()->where('code', 'gemini')->first();
+        $openai = Provider::query()->where('code', 'openai')->first();
 
         return Platform::query()->where('code', Platform::TRAINING_CODE)->exists()
             && $eis instanceof Platform
@@ -42,9 +42,7 @@ final readonly class ReleaseStateReadiness
             && $gemini instanceof Provider
             && $openai instanceof Provider
             && LlmModel::query()->count() >= 7
-            && LlmModel::query()->where('is_active', true)->exists()
             && LlmRoutingPolicy::query()->count() >= 24
-            && LlmRoutingPolicy::query()->where('is_active', true)->exists()
             && Prompt::query()->where('is_active', true)->where('is_protected', true)->exists()
             && $this->promptCanon->drift() === [];
     }

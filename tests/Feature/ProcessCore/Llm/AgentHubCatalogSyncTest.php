@@ -274,4 +274,167 @@ test('AgentHub picker/launch исключает direct_api цели и треб�
 
     expect(ExecutionTarget::query()->agentHubSelectable()->whereKey($missingRemoteTarget->id)->exists())->toBeFalse()
         ->and(fn () => ExecutionTargetSnapshot::select($missingRemoteTarget->load(['account', 'model']), 'low', false))->toThrow(InvalidArgumentException::class, 'remote_connection_id');
+
+    $emptyRemoteAccount = LlmAccount::query()->create([
+        'provider_id' => $agenthub->id,
+        'execution_via' => 'agenthub_cli',
+        'remote_connection_id' => '',
+        'remote_account_id' => '88888888-8888-4888-8888-888888888888',
+        'label' => 'agenthub-empty-remote-ids',
+        'budget_account_id' => 'agenthub-empty-remote-ids',
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
+        'status' => 'active',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+    $emptyRemoteTarget = ExecutionTarget::query()->create([
+        'account_id' => $emptyRemoteAccount->id,
+        'model_id' => $model->id,
+        'remote_model_id' => 'gpt-6-luna',
+        'quota_group' => 'codex',
+        'allowed_efforts' => ['none', 'low'],
+        'default_effort' => 'low',
+        'availability' => 'ready',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+
+    expect(ExecutionTarget::query()->agentHubSelectable()->whereKey($emptyRemoteTarget->id)->exists())->toBeFalse();
+});
+
+test('пересинхронизация при смене billing_mode с subscription_quota на metered_api без подтверждённого tier отправляет аккаунт и цель в карантин', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $repo = app(ExecutionTargetRepository::class);
+
+    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+        'account_id' => '55555555-5555-4555-8555-555555555555',
+        'model_id' => 'gemini-4-hydrogen',
+        'kind' => 'cli',
+        'provider' => 'agy',
+        'label' => 'gemini-cli-transition',
+        'display_name' => 'Gemini 4 Hydrogen',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+        'pricing' => null,
+        'quota_group' => 'gemini',
+        'billing_mode' => 'subscription_quota',
+        'availability' => 'ready',
+        'cooldown_until' => null,
+    ]]);
+
+    $account = LlmAccount::query()->where('label', 'gemini-cli-transition')->sole();
+    $target = ExecutionTarget::query()->where('account_id', $account->id)->sole();
+    expect($account->locally_enabled)->toBeTrue()
+        ->and($account->billing_tier)->toBe('subscription_pro')
+        ->and($target->locally_enabled)->toBeTrue()
+        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeTrue();
+
+    $repo->sync('default', 2, '2026-12-08T00:05:00Z', [[
+        'account_id' => '55555555-5555-4555-8555-555555555555',
+        'model_id' => 'gemini-4-hydrogen',
+        'kind' => 'api',
+        'provider' => 'gemini',
+        'label' => 'gemini-cli-transition',
+        'display_name' => 'Gemini 4 Hydrogen',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+        'pricing' => ['currency' => 'USD', 'input_per_million_usd' => '1.50', 'output_per_million_usd' => '7.50', 'max_cost_usd' => '1.00'],
+        'quota_group' => 'gemini',
+        'billing_mode' => 'metered_api',
+        'availability' => 'ready',
+        'cooldown_until' => null,
+    ]]);
+
+    $account->refresh();
+    $target->refresh();
+    expect($account->billing_mode)->toBe('metered_api')
+        ->and($account->billing_tier)->toBe('unknown_unverified')
+        ->and($account->locally_enabled)->toBeFalse()
+        ->and($target->locally_enabled)->toBeFalse()
+        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeFalse();
+});
+
+test('metered цель без max_cost_usd не включается автоматически и не попадает в AgentHub picker', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $repo = app(ExecutionTargetRepository::class);
+
+    $repo->sync('default', 1, '2026-12-08T00:00:00Z', [[
+        'account_id' => '66666666-6666-4666-8666-666666666666',
+        'model_id' => 'gemini-4-hydrogen',
+        'kind' => 'api',
+        'provider' => 'gemini',
+        'label' => 'gemini-missing-max-cost',
+        'display_name' => 'Gemini 4 Hydrogen',
+        'allowed_efforts' => ['low', 'medium'],
+        'default_effort' => 'medium',
+        'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+        'pricing' => ['currency' => 'USD', 'input_per_million_usd' => '1.50', 'output_per_million_usd' => '7.50'],
+        'quota_group' => 'gemini',
+        'billing_mode' => 'metered_api',
+        'billing_tier' => 'paid_standard',
+        'availability' => 'ready',
+        'cooldown_until' => null,
+    ]]);
+
+    $account = LlmAccount::query()->where('label', 'gemini-missing-max-cost')->sole();
+    $target = ExecutionTarget::query()->where('account_id', $account->id)->sole();
+    expect($account->locally_enabled)->toBeTrue()
+        ->and($target->locally_enabled)->toBeFalse()
+        ->and(ExecutionTarget::query()->agentHubSelectable()->whereKey($target->id)->exists())->toBeFalse();
+});
+
+test('ExecutionTargetRepository::normalizePricing отклоняет расходящиеся тарифы input_per_1m и input_per_million_usd', function (): void {
+    expect(fn () => ExecutionTargetRepository::normalizePricing([
+        'currency' => 'USD',
+        'input_per_1m' => 100_000,
+        'input_per_million_usd' => '5.00',
+        'output_per_1m' => 500_000,
+        'max_cost_usd' => '1.00',
+    ]))->toThrow(InvalidArgumentException::class, 'Conflicting pricing rates');
+});
+
+test('AgentHub ExecutionTarget сохраняет явно переданные allowed_efforts=[] и default_effort=null без отката к модели', function (): void {
+    (new LlmCatalogSeeder)->run();
+    $agenthub = Provider::query()->where('code', 'agenthub')->sole();
+    $model = LlmModel::query()->where('model_key', 'gemini-4-hydrogen')->sole();
+
+    $account = LlmAccount::query()->create([
+        'provider_id' => $agenthub->id,
+        'execution_via' => 'agenthub_cli',
+        'remote_connection_id' => 'default',
+        'remote_account_id' => '77777777-7777-4777-8777-777777777777',
+        'remote_provider' => 'agy',
+        'label' => 'agy-empty-efforts',
+        'budget_account_id' => 'agy-empty-efforts',
+        'billing_mode' => 'subscription_quota',
+        'billing_tier' => 'subscription_pro',
+        'status' => 'active',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ]);
+
+    $target = ExecutionTarget::query()->create([
+        'account_id' => $account->id,
+        'model_id' => $model->id,
+        'remote_model_id' => 'gemini-4-hydrogen',
+        'quota_group' => 'gemini',
+        'allowed_efforts' => [],
+        'default_effort' => null,
+        'capabilities_override' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true],
+        'availability' => 'ready',
+        'is_available_remote' => true,
+        'locally_enabled' => true,
+    ])->load(['account', 'model']);
+
+    expect($target->effectiveAllowedEfforts())->toBe([])
+        ->and($target->effectiveDefaultEffort())->toBeNull();
+
+    $snapshot = ExecutionTargetSnapshot::select($target, null, true);
+    expect($snapshot->effort)->toBeNull();
+
+    expect(fn () => ExecutionTargetSnapshot::select($target, 'low', true))
+        ->toThrow(InvalidArgumentException::class);
 });

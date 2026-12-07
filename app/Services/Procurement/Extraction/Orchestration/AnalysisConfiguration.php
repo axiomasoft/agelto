@@ -93,33 +93,55 @@ final readonly class AnalysisConfiguration
                 'thinking_included_in_output', 'input_per_million', 'output_per_million', 'thinking_per_million',
                 'fixed_charge', 'bound_evidence', 'valid_until',
             ],
-            optional: ['cached_input_per_million'],
+            optional: [
+                'cached_input_per_million',
+                'schema_version',
+                'cache_write_30m_per_million',
+                'cache_write_12h_per_million',
+                'long_context_threshold_tokens',
+                'long_context_input_multiplier',
+                'long_context_output_multiplier',
+                'service_tier',
+                'tier_multiplier',
+                'regional_multiplier',
+                'planned_cache_ttl',
+            ],
         );
         $included = $price->object->thinking_included_in_output;
         if (! is_bool($included)) {
             throw new \InvalidArgumentException('llm.profiles_json: thinking accounting must be explicit.');
         }
-        $cachedInputPerMillion = property_exists($price->object, 'cached_input_per_million') && $price->object->cached_input_per_million !== null
-            ? $price->integer('cached_input_per_million')
-            : null;
+        $schemaVersion = property_exists($price->object, 'schema_version')
+            ? $price->integer('schema_version')
+            : 1;
         $pricing = new PricingSnapshot(
-            $price->string('currency'),
-            $price->string('version'),
-            OperationPurpose::Generate,
-            $price->integer('input_max_tokens'),
-            $price->integer('output_max_tokens'),
-            $price->integer('thinking_max_tokens'),
-            $included,
-            $price->integer('input_per_million'),
-            $price->integer('output_per_million'),
-            $price->integer('thinking_per_million'),
-            $price->integer('fixed_charge'),
-            0,
-            0,
-            0,
-            $price->string('bound_evidence'),
-            $price->string('valid_until'),
-            $cachedInputPerMillion,
+            currency: $price->string('currency'),
+            version: $price->string('version'),
+            purpose: OperationPurpose::Generate,
+            inputMaxTokens: $price->integer('input_max_tokens'),
+            outputMaxTokens: $price->integer('output_max_tokens'),
+            thinkingMaxTokens: $price->integer('thinking_max_tokens'),
+            thinkingIncludedInOutput: $included,
+            inputPerMillion: $price->integer('input_per_million'),
+            outputPerMillion: $price->integer('output_per_million'),
+            thinkingPerMillion: $price->integer('thinking_per_million'),
+            fixedCharge: $price->integer('fixed_charge'),
+            cacheCreateCharge: 0,
+            storageTokenHoursMax: 0,
+            storagePerTokenHour: 0,
+            boundEvidence: $price->string('bound_evidence'),
+            validUntil: $price->string('valid_until'),
+            cachedInputPerMillion: $this->nullableInt($price, 'cached_input_per_million'),
+            schemaVersion: $schemaVersion,
+            cacheWrite30mPerMillion: $this->nullableInt($price, 'cache_write_30m_per_million'),
+            cacheWrite12hPerMillion: $this->nullableInt($price, 'cache_write_12h_per_million'),
+            longContextThresholdTokens: $this->nullableInt($price, 'long_context_threshold_tokens'),
+            longContextInputMultiplier: $this->nullableString($price, 'long_context_input_multiplier'),
+            longContextOutputMultiplier: $this->nullableString($price, 'long_context_output_multiplier'),
+            serviceTier: $this->nullableString($price, 'service_tier'),
+            tierMultiplier: $this->nullableString($price, 'tier_multiplier'),
+            regionalMultiplier: $this->nullableString($price, 'regional_multiplier'),
+            plannedCacheTtl: $this->nullableString($price, 'planned_cache_ttl'),
         );
         $period = $p->string('period_id');
         if ($period !== '') {
@@ -153,6 +175,20 @@ final readonly class AnalysisConfiguration
         $profile = new RequestProfile('provider.analysis', 5, 180, 240, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
 
         return new AnalysisProviderConnection($resolved['context'], $resolved['origin'], $resolved['pricing'], '', $profile, $secret);
+    }
+
+    private function nullableInt(PayloadReader $reader, string $key): ?int
+    {
+        return property_exists($reader->object, $key) && ! $reader->isNull($key)
+            ? $reader->integer($key)
+            : null;
+    }
+
+    private function nullableString(PayloadReader $reader, string $key): ?string
+    {
+        return property_exists($reader->object, $key) && ! $reader->isNull($key)
+            ? $reader->string($key)
+            : null;
     }
 
     /**

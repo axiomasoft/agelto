@@ -124,8 +124,8 @@ final class ExecutionTarget extends Model
             ->whereHas('account', static function (Builder $accountQuery): void {
                 /** @var Builder<LlmAccount> $accountQuery */
                 $accountQuery->whereIn('execution_via', ['agenthub_cli', 'agenthub_api'])
-                    ->whereNotNull('remote_connection_id')
-                    ->whereNotNull('remote_account_id');
+                    ->whereRaw("remote_connection_id IS NOT NULL AND remote_connection_id <> ''")
+                    ->whereRaw("remote_account_id IS NOT NULL AND remote_account_id::text <> ''");
             });
     }
 
@@ -159,6 +159,10 @@ final class ExecutionTarget extends Model
     /** @return list<string> */
     public function effectiveAllowedEfforts(): array
     {
+        if ($this->isAgentHubTarget()) {
+            return $this->allowed_efforts ?? [];
+        }
+
         $allowed = $this->allowed_efforts ?? [];
         if ($allowed !== []) {
             return $allowed;
@@ -169,7 +173,16 @@ final class ExecutionTarget extends Model
 
     public function effectiveDefaultEffort(): ?string
     {
+        if ($this->isAgentHubTarget()) {
+            return $this->default_effort;
+        }
+
         return $this->default_effort ?? $this->model?->default_effort;
+    }
+
+    private function isAgentHubTarget(): bool
+    {
+        return in_array($this->account?->execution_via, ['agenthub_cli', 'agenthub_api'], true);
     }
 
     protected function casts(): array

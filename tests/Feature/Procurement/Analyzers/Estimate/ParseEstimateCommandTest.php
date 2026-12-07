@@ -221,3 +221,50 @@ test('shipped config с LLM_ANALYSIS_PROFILE=openai провиженит кат�
         @unlink($gsfxPath);
     }
 });
+
+test('estimate:parse --profile=<model_key> переиспользует уже зарегистрированное соединение при LLM_ANALYSIS_PROFILE=openai', function (): void {
+    FinancialFixtures::reset();
+    $this->seed(LlmCatalogSeeder::class);
+    config([
+        'llm.profiles_json' => '{}',
+        'llm.analysis_profile' => 'openai',
+        'llm.credentials' => ['openai' => 'fixture-openai-key'],
+    ]);
+    app()->forgetInstance(AnalysisConfiguration::class);
+    app()->forgetInstance(AnalysisProviderConnections::class);
+
+    $dates = DB::selectOne("SELECT (clock_timestamp()-interval '1 hour')::text AS start,(clock_timestamp()+interval '1 hour')::text AS stop");
+    $this->artisan('process:sync-analysis', [
+        '--period-start' => $dates->start,
+        '--period-end' => $dates->stop,
+        '--cap' => '5.00000000',
+        '--reason' => 'Reuse existing connection context check',
+    ])->assertSuccessful();
+
+    $targetId = DB::table('prc_source_targets')->where('provider_key', 'openai')->soleValue('id');
+    ProxymaProviderFixtures::installTarget($targetId, 'https://api.openai.com', 'openai');
+
+    $gsfxPath = sys_get_temp_dir().'/parse_estimate_reuse_'.bin2hex(random_bytes(6)).'.gsfx';
+    $zip = new ZipArchive;
+    $zip->open($gsfxPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('Properties.txt', "Caption=Тестовая смета\n");
+    $zip->addFromString('Data.xml', '<?xml version="1.0" encoding="utf-8"?><Document><Chapters><Chapter Caption="Раздел 1"><Position Number="1" Code="ФЕР01" Caption="Работа" /></Chapter></Chapters></Document>');
+    $zip->close();
+
+    $exitCode = Artisan::call('estimate:parse', [
+        'source' => $gsfxPath,
+        '--profile' => 'gpt-6-luna',
+        '--live' => true,
+        '--stage' => 'screening',
+        '--cap' => '0.01',
+    ]);
+    $output = Artisan::output();
+
+    try {
+        expect($exitCode)->toBe(1, $output)
+            ->and($output)->toContain('Превышен --cap=')
+            ->and($output)->not->toContain('Duplicate immutable provider connection');
+    } finally {
+        @unlink($gsfxPath);
+    }
+});

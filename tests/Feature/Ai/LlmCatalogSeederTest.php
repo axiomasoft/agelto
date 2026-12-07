@@ -154,3 +154,13 @@ test('ReleaseStateReadiness остаётся ready при отключении A
 
     expect(app(ReleaseStateReadiness::class)->baseDataIsReady())->toBeTrue();
 });
+
+test('ReleaseStateReadiness остаётся ready при паузе обоих прямых провайдеров, всех моделей и всех политик маршрутизации', function (): void {
+    $this->seed(BaseSeeder::class);
+
+    Provider::query()->whereIn('code', ['gemini', 'openai'])->update(['is_active' => false]);
+    LlmModel::query()->update(['is_active' => false]);
+    LlmRoutingPolicy::query()->update(['is_active' => false]);
+
+    expect(app(ReleaseStateReadiness::class)->baseDataIsReady())->toBeTrue();
+});

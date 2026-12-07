@@ -89,6 +89,9 @@ final class CatalogProfileBuilder
             $provider = $account->provider;
             self::assertDirectProvider($provider, $codecs);
             $model = self::resolveModelForProvider($provider->code, $account);
+            if ($model === false) {
+                return null;
+            }
         } else {
             $providerRow = Provider::query()->where('code', $selected)->first();
             if ($providerRow !== null) {
@@ -102,6 +105,9 @@ final class CatalogProfileBuilder
                     return null;
                 }
                 $model = self::resolveModelForProvider($provider->code, $account);
+                if ($model === false) {
+                    return null;
+                }
             } else {
                 $modelRow = LlmModel::query()
                     ->where('model_key', $selected)
@@ -119,7 +125,7 @@ final class CatalogProfileBuilder
                 }
                 self::assertDirectProvider($providerRow, $codecs);
                 $provider = $providerRow;
-                $account = self::resolveDirectAccount($provider);
+                $account = self::resolveDirectAccount($provider, $modelRow->id);
                 if ($account === false) {
                     return null;
                 }
@@ -205,10 +211,11 @@ final class CatalogProfileBuilder
     }
 
     /**
-     * Возвращает: LlmAccount если настроен и доступен, null если ни одного direct_api аккаунта
-     * ещё не заведено, или false если аккаунты заведены, но все отключены/заблокированы.
+     * Возвращает: LlmAccount если настроен и доступен (с учётом target-ограничений при их наличии),
+     * null если ни одного direct_api аккаунта ещё не заведено, или false если аккаунты/их цели
+     * заведены, но все отключены/на cooldown/не допускают запрашиваемую модель.
      */
-    private static function resolveDirectAccount(Provider $provider): LlmAccount|null|false
+    private static function resolveDirectAccount(Provider $provider, ?int $modelId = null): LlmAccount|null|false
     {
         $hasAccounts = LlmAccount::query()
             ->where('provider_id', $provider->id)
@@ -219,28 +226,57 @@ final class CatalogProfileBuilder
             return null;
         }
 
-        $selectable = LlmAccount::query()
+        $selectableAccounts = LlmAccount::query()
             ->selectable()
             ->where('provider_id', $provider->id)
             ->where('execution_via', 'direct_api')
             ->orderBy('label')
-            ->first();
+            ->get();
 
-        return $selectable ?? false;
+        foreach ($selectableAccounts as $candidate) {
+            if (! ExecutionTarget::query()->where('account_id', $candidate->id)->exists()) {
+                return $candidate;
+            }
+
+            $targetQuery = ExecutionTarget::query()
+                ->selectable()
+                ->where('account_id', $candidate->id)
+                ->whereHas('model', static function ($query): void {
+                    $query->whereNull('eol_date')
+                        ->orWhere('eol_date', '>', CarbonImmutable::today()->toDateString());
+                });
+
+            if ($modelId !== null) {
+                $targetQuery->where('model_id', $modelId);
+            }
+
+            if ($targetQuery->exists()) {
+                return $candidate;
+            }
+        }
+
+        return false;
     }
 
-    private static function resolveModelForProvider(string $providerCode, ?LlmAccount $account): ?LlmModel
+    /**
+     * Возвращает: LlmModel, null если в каталоге нет активных моделей провайдера, или false если
+     * у аккаунта явно настроены цели (targets), но все они отключены, на cooldown или EOL.
+     */
+    private static function resolveModelForProvider(string $providerCode, ?LlmAccount $account): LlmModel|null|false
     {
-        if ($account !== null) {
+        if ($account !== null && ExecutionTarget::query()->where('account_id', $account->id)->exists()) {
             $target = ExecutionTarget::query()
                 ->with('model')
                 ->selectable()
                 ->where('account_id', $account->id)
+                ->whereHas('model', static function ($query): void {
+                    $query->whereNull('eol_date')
+                        ->orWhere('eol_date', '>', CarbonImmutable::today()->toDateString());
+                })
                 ->orderBy('priority')
                 ->first();
-            if ($target?->model instanceof LlmModel && ($target->model->eol_date === null || $target->model->eol_date->gt(CarbonImmutable::today()))) {
-                return $target->model;
-            }
+
+            return $target?->model instanceof LlmModel ? $target->model : false;
         }
 
         return LlmModel::query()

@@ -540,6 +540,12 @@ final class ParseEstimateCommand extends Command
                 throw new OperationDenied("profile_not_provisioned:{$profileName}");
             }
 
+            try {
+                return $registry->for($resolved['context']);
+            } catch (OperationDenied) {
+                // Register only when this immutable connection context is not yet registered.
+            }
+
             $connection = new AnalysisProviderConnection(
                 context: $resolved['context'],
                 origin: $resolved['origin'],
