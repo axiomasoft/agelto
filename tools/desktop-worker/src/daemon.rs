@@ -29,6 +29,7 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 const DEFAULT_DOWNLOAD_LEASE_SECS: u64 = 180;
 const HEARTBEAT_REMAINING_THRESHOLD_MS: u64 = 60_000;
 const HEARTBEAT_MIN_INTERVAL_MS: u64 = 20_000;
+const DEFAULT_UPLOAD_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(35);
 
 pub struct DaemonOptions {
     pub db_path: PathBuf,
@@ -85,6 +86,7 @@ impl ActiveDownloadJob {
             "mode": self.mode,
             "target_url": self.source_url,
             "referer_url": self.referer_url,
+            "expected_filename": self.expected_filename,
             "allowed_redirect_hosts": self.allowed_redirect_hosts,
             "max_bytes": self.max_bytes,
             "upload": upload_json,
@@ -124,6 +126,7 @@ struct DaemonRuntime {
     token: Zeroizing<String>,
     control_client: reqwest::Client,
     upload_client: reqwest::Client,
+    upload_heartbeat_interval: Duration,
     db_tx: mpsc::UnboundedSender<DownloadTaskDbUpdate>,
 }
 
@@ -569,6 +572,41 @@ async fn send_download_fail(
         .await;
 }
 
+/// Sanitize a document filename to a pure basename, stripping any workstation path
+/// prefixes and rejecting internal `.bin`/`.part` staging filenames.
+pub fn sanitize_upload_basename(raw: &str, job_id: &str) -> Option<String> {
+    let base = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|&c| !c.is_control())
+        .collect::<String>();
+    let trimmed = base.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let job_lower = job_id.to_ascii_lowercase();
+    if !job_lower.is_empty()
+        && (lower == format!("{job_lower}.bin")
+            || lower == format!("{job_lower}.part")
+            || lower == format!("{job_lower}.tier2.part"))
+    {
+        return None;
+    }
+    let mut end = trimmed.len().min(255);
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let out = trimmed[..end].trim();
+    if out.is_empty() || out == "." || out == ".." {
+        None
+    } else {
+        Some(out.to_string())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn stream_upload_file_to_agelto(
     runtime: Arc<DaemonRuntime>,
@@ -585,6 +623,9 @@ async fn stream_upload_file_to_agelto(
         .await
         .map_err(|e| (None, format!("open upload file failed: {e}")))?;
     let auth_header = Zeroizing::new(format!("Bearer {}", runtime.token.as_str()));
+    let safe_filename = filename
+        .as_deref()
+        .and_then(|f| sanitize_upload_basename(f, &job_id));
 
     let mut req = runtime
         .upload_client
@@ -597,29 +638,82 @@ async fn stream_upload_file_to_agelto(
         .header(reqwest::header::CONTENT_LENGTH, size_bytes)
         .header("X-Content-SHA256", sha256_hex)
         .header("X-Transfer-Mode", transfer_mode)
-        .header("X-Profile-Name", profile);
+        .header("X-Profile-Name", &profile);
 
-    if let Some(fname) = filename.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(fname) = safe_filename.as_deref() {
         req = req.header("X-Filename-Base64", STANDARD.encode(fname.as_bytes()));
     }
     if let Some(ct) = content_type.as_deref().filter(|s| !s.trim().is_empty()) {
         req = req.header("X-Http-Content-Type", ct);
     }
 
-    let resp = req
-        .body(reqwest::Body::from(file))
-        .send()
-        .await
-        .map_err(|e| (None, sanitize_error_text(&e.to_string())))?;
+    // Spawn continuous background lease-renewal heartbeat while streaming (up to 600s vs 180s lease).
+    type UploadErrorSlot = Arc<tokio::sync::Mutex<Option<(Option<u16>, String)>>>;
+    let hb_cancel = CancellationToken::new();
+    let abort_cancel = CancellationToken::new();
+    let lease_err: UploadErrorSlot = Arc::new(tokio::sync::Mutex::new(None));
 
-    let status = resp.status();
-    if status.is_success() {
-        let body: Value = resp.json().await.unwrap_or_else(|_| json!({"ok": true}));
-        Ok(body)
-    } else {
-        let hint = read_safe_error_hint(resp).await;
-        Err((Some(status.as_u16()), hint))
-    }
+    let hb_task = {
+        let hb_rt = Arc::clone(&runtime);
+        let hb_job = job_id.clone();
+        let hb_prof = profile.clone();
+        let hb_tok = hb_cancel.clone();
+        let ab_tok = abort_cancel.clone();
+        let err_slot = Arc::clone(&lease_err);
+        let interval = runtime.upload_heartbeat_interval;
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = hb_tok.cancelled() => break,
+                    _ = tokio::time::sleep(interval) => {
+                        match send_download_heartbeat(&hb_rt, &hb_job, &hb_prof, size_bytes).await {
+                            Ok(new_lease_ms) => {
+                                let mut guard = hb_rt.shared.write().await;
+                                if let Some(job) = guard.active_downloads.get_mut(&hb_prof)
+                                    && job.job_id == hb_job
+                                {
+                                    job.lease_until_ms = new_lease_ms;
+                                    job.last_heartbeat_ms = now_unix_ms();
+                                }
+                            }
+                            Err((Some(code @ (401 | 403 | 404 | 409)), hint)) => {
+                                *err_slot.lock().await = Some((Some(code), hint));
+                                ab_tok.cancel();
+                                break;
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                }
+            }
+        })
+    };
+
+    let send_result = tokio::select! {
+        _ = abort_cancel.cancelled() => {
+            let err = lease_err.lock().await.take().unwrap_or((Some(409), "lease lost during upload".to_string()));
+            Err(err)
+        }
+        res = req.body(reqwest::Body::from(file)).send() => {
+            match res {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_success() {
+                        let body: Value = resp.json().await.unwrap_or_else(|_| json!({"ok": true}));
+                        Ok(body)
+                    } else {
+                        let hint = read_safe_error_hint(resp).await;
+                        Err((Some(status.as_u16()), hint))
+                    }
+                }
+                Err(e) => Err((None, sanitize_error_text(&e.to_string()))),
+            }
+        }
+    };
+
+    hb_cancel.cancel();
+    let _ = hb_task.await;
+    send_result
 }
 
 pub fn resolve_tier2_path_contained(downloads_root: &Path, relative_path: &str) -> Result<PathBuf> {
@@ -706,8 +800,11 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                         }
                         json!({"ok": true, "abort": false, "lease_until_ms": new_lease_ms})
                     }
-                    Err((Some(code @ (403 | 404 | 409)), hint)) => {
-                        runtime.ingest.abort_job(&job_id).await;
+                    Err((Some(code @ (401 | 403 | 404 | 409)), hint)) => {
+                        runtime
+                            .ingest
+                            .abort_job_for_profile(&job_id, &profile)
+                            .await;
                         let mut guard = runtime.shared.write().await;
                         if guard
                             .active_downloads
@@ -716,6 +813,15 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                         {
                             guard.active_downloads.remove(&profile);
                         }
+                        let _ = runtime.db_tx.send(DownloadTaskDbUpdate {
+                            job_id: job_id.clone(),
+                            status: "failed",
+                            sha256: None,
+                            size_bytes: None,
+                            filename: None,
+                            content_type: None,
+                            transport_tier: None,
+                        });
                         json!({"ok": false, "abort": true, "http_status": code, "error": hint})
                     }
                     Err((_, hint)) => {
@@ -750,8 +856,11 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                     }
                     json!({"ok": true, "abort": false, "lease_until_ms": new_lease_ms})
                 }
-                Err((Some(403 | 404 | 409), _)) => {
-                    runtime.ingest.abort_job(&job_id).await;
+                Err((Some(code @ (401 | 403 | 404 | 409)), hint)) => {
+                    runtime
+                        .ingest
+                        .abort_job_for_profile(&job_id, &profile)
+                        .await;
                     let mut guard = runtime.shared.write().await;
                     if guard
                         .active_downloads
@@ -760,42 +869,73 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                     {
                         guard.active_downloads.remove(&profile);
                     }
-                    json!({"ok": false, "abort": true})
+                    let _ = runtime.db_tx.send(DownloadTaskDbUpdate {
+                        job_id: job_id.clone(),
+                        status: "failed",
+                        sha256: None,
+                        size_bytes: None,
+                        filename: None,
+                        content_type: None,
+                        transport_tier: None,
+                    });
+                    json!({"ok": false, "abort": true, "http_status": code, "error": hint})
                 }
                 Err(_) => json!({"ok": true, "abort": false}),
             }
         }
         "download_done" => {
-            let Some(committed) = runtime.ingest.take_committed(&job_id).await else {
+            let now_ms = now_unix_ms();
+            let (fallback_filename, fallback_ct) = {
+                let mut guard = runtime.shared.write().await;
+                let Some(job) = guard.active_downloads.get_mut(&profile) else {
+                    return json!({"ok": false, "error": "no_active_job"});
+                };
+                if job.job_id != job_id {
+                    return json!({"ok": false, "error": "job_id_mismatch"});
+                }
+                if job.uploading {
+                    return json!({"ok": false, "error": "already_uploading"});
+                }
+                if job.lease_until_ms <= now_ms {
+                    return json!({"ok": false, "error": "lease_expired"});
+                }
+                job.uploading = true;
+                (
+                    job.observed_filename
+                        .clone()
+                        .or_else(|| job.expected_filename.clone()),
+                    job.observed_content_type.clone(),
+                )
+            };
+
+            let Some(committed) = runtime
+                .ingest
+                .take_committed_for_profile(&job_id, &profile)
+                .await
+            else {
+                clear_active_download(&runtime, &profile, &job_id).await;
                 return json!({"ok": false, "error": "committed_ingest_not_found"});
             };
             if committed.profile != profile || committed.job_id != job_id {
                 let _ = fs::remove_file(&committed.staging_path);
+                clear_active_download(&runtime, &profile, &job_id).await;
                 return json!({"ok": false, "error": "profile_mismatch"});
             }
 
-            let (fallback_filename, fallback_ct) = {
-                let mut guard = runtime.shared.write().await;
-                if let Some(job) = guard.active_downloads.get_mut(&profile)
-                    && job.job_id == job_id
-                {
-                    job.uploading = true;
-                    (
-                        job.observed_filename
-                            .clone()
-                            .or_else(|| job.expected_filename.clone()),
-                        job.observed_content_type.clone(),
-                    )
-                } else {
-                    (None, None)
-                }
-            };
-
             let filename = evt["filename"]
                 .as_str()
-                .map(str::to_string)
-                .or(committed.filename.clone())
-                .or(fallback_filename);
+                .and_then(|s| sanitize_upload_basename(s, &job_id))
+                .or_else(|| {
+                    committed
+                        .filename
+                        .as_deref()
+                        .and_then(|s| sanitize_upload_basename(s, &job_id))
+                })
+                .or_else(|| {
+                    fallback_filename
+                        .as_deref()
+                        .and_then(|s| sanitize_upload_basename(s, &job_id))
+                });
             let content_type = evt["content_type"]
                 .as_str()
                 .map(str::to_string)
@@ -824,14 +964,21 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
         "download_tier2_complete" => {
             let download_id = evt["download_id"].as_i64().unwrap_or(0);
             let relative_path = evt["relative_path"].as_str().unwrap_or_default();
+            let now_ms = now_unix_ms();
 
             let (max_bytes, fallback_filename) = {
                 let mut guard = runtime.shared.write().await;
                 let Some(job) = guard.active_downloads.get_mut(&profile) else {
-                    return json!({"ok": false, "error": "no_active_job", "cleanup_download_id": download_id});
+                    return json!({"ok": false, "error": "no_active_job"});
                 };
                 if job.job_id != job_id {
-                    return json!({"ok": false, "error": "job_id_mismatch", "cleanup_download_id": download_id});
+                    return json!({"ok": false, "error": "job_id_mismatch"});
+                }
+                if job.uploading {
+                    return json!({"ok": false, "error": "already_uploading"});
+                }
+                if job.lease_until_ms <= now_ms {
+                    return json!({"ok": false, "error": "lease_expired"});
                 }
                 job.uploading = true;
                 (job.max_bytes, job.expected_filename.clone())
@@ -908,153 +1055,57 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                 return json!({"ok": false, "error": code, "cleanup_download_id": download_id});
             }
 
-            // Stream-inspect first 8 KiB (Anubis/HTML guard) and compute SHA-256 in O(1) RAM.
-            let scan_res: Result<(String, u64, bool)> = async {
-                let mut f = tokio::fs::File::open(&canon_file).await?;
-                let mut hasher = Sha256::new();
-                let mut prefix = Vec::with_capacity(ANUBIS_PREFIX_BYTES);
-                let mut buf = vec![0u8; 64 * 1024];
-                let mut total = 0u64;
-                loop {
-                    let n = f.read(&mut buf).await?;
-                    if n == 0 {
-                        break;
-                    }
-                    if prefix.len() < ANUBIS_PREFIX_BYTES {
-                        let need = ANUBIS_PREFIX_BYTES - prefix.len();
-                        let take = need.min(n);
-                        prefix.extend_from_slice(&buf[..take]);
-                    }
-                    hasher.update(&buf[..n]);
-                    total += n as u64;
-                }
-                let blocked_html = ingest::is_disallowed_html_or_anubis(&prefix);
-                Ok((hex::encode(hasher.finalize()), total, blocked_html))
-            }
-            .await;
-
-            let (sha256_hex, size_bytes, blocked_html) = match scan_res {
-                Ok(v) => v,
-                Err(err) => {
-                    let _ = fs::remove_file(&canon_file);
-                    send_download_fail(
-                        Arc::clone(&runtime),
-                        job_id.clone(),
-                        profile.clone(),
-                        "source_unavailable".to_string(),
-                        Some(err.to_string()),
-                        true,
-                        false,
-                    )
-                    .await;
-                    clear_active_download(&runtime, &profile, &job_id).await;
-                    return json!({"ok": false, "error": "read_failed", "cleanup_download_id": download_id});
-                }
-            };
-
-            if blocked_html {
+            // Atomically claim the Tier-2 file into daemon-owned private staging BEFORE returning
+            // cleanup_download_id so browser history/file cleanup can never race the async upload task.
+            let staged_path = runtime
+                .ingest
+                .staging_dir()
+                .join(format!("{job_id}.tier2.part"));
+            if let Err(move_err) = move_to_private_staging(&canon_file, &staged_path) {
                 let _ = fs::remove_file(&canon_file);
                 send_download_fail(
                     Arc::clone(&runtime),
                     job_id.clone(),
                     profile.clone(),
-                    "anubis_blocked".to_string(),
-                    Some("tier2 payload rejected by 8 KiB Anubis/HTML guard".to_string()),
+                    "source_unavailable".to_string(),
+                    Some(move_err.to_string()),
                     true,
                     false,
                 )
                 .await;
-                let _ = runtime.db_tx.send(DownloadTaskDbUpdate {
-                    job_id: job_id.clone(),
-                    status: "failed",
-                    sha256: None,
-                    size_bytes: Some(size_bytes as i64),
-                    filename: None,
-                    content_type: None,
-                    transport_tier: Some("chrome_downloads"),
-                });
                 clear_active_download(&runtime, &profile, &job_id).await;
-                return json!({
-                    "ok": false,
-                    "error": "anubis_or_html_payload",
-                    "cleanup_download_id": download_id,
-                });
+                return json!({"ok": false, "error": "staging_move_failed", "cleanup_download_id": download_id});
             }
 
-            let filename = evt["filename"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_string)
-                .or(fallback_filename);
+            let filename = fallback_filename
+                .as_deref()
+                .and_then(|s| sanitize_upload_basename(s, &job_id))
+                .or_else(|| {
+                    evt["filename"]
+                        .as_str()
+                        .and_then(|s| sanitize_upload_basename(s, &job_id))
+                });
             let mime = evt["mime"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
                 .map(str::to_string);
 
-            let upload_res = stream_upload_file_to_agelto(
-                Arc::clone(&runtime),
-                job_id.clone(),
-                profile.clone(),
-                canon_file.clone(),
-                size_bytes,
-                sha256_hex.clone(),
-                "chrome_downloads",
-                filename.clone(),
-                mime.clone(),
-            )
-            .await;
+            let rt = Arc::clone(&runtime);
+            tokio::spawn(run_tier2_upload_task(
+                rt,
+                profile,
+                job_id,
+                staged_path,
+                meta_len,
+                filename,
+                mime,
+            ));
 
-            let _ = fs::remove_file(&canon_file);
-            clear_active_download(&runtime, &profile, &job_id).await;
-
-            match upload_res {
-                Ok(server_resp) => {
-                    let _ = runtime.db_tx.send(DownloadTaskDbUpdate {
-                        job_id: job_id.clone(),
-                        status: "uploaded",
-                        sha256: Some(sha256_hex.clone()),
-                        size_bytes: Some(size_bytes as i64),
-                        filename: filename.clone(),
-                        content_type: mime.clone(),
-                        transport_tier: Some("chrome_downloads"),
-                    });
-                    json!({
-                        "ok": true,
-                        "cleanup_download_id": download_id,
-                        "sha256": sha256_hex,
-                        "bytes": size_bytes,
-                        "server": server_resp,
-                    })
-                }
-                Err((status_opt, hint)) => {
-                    if status_opt != Some(409) {
-                        send_download_fail(
-                            Arc::clone(&runtime),
-                            job_id.clone(),
-                            profile.clone(),
-                            "source_unavailable".to_string(),
-                            Some(hint.clone()),
-                            true,
-                            false,
-                        )
-                        .await;
-                    }
-                    let _ = runtime.db_tx.send(DownloadTaskDbUpdate {
-                        job_id: job_id.clone(),
-                        status: "failed",
-                        sha256: None,
-                        size_bytes: None,
-                        filename: None,
-                        content_type: None,
-                        transport_tier: Some("chrome_downloads"),
-                    });
-                    json!({
-                        "ok": false,
-                        "error": hint,
-                        "cleanup_download_id": download_id,
-                    })
-                }
-            }
+            json!({
+                "ok": true,
+                "queued_upload": true,
+                "cleanup_download_id": download_id,
+            })
         }
         "download_failed" => {
             let error_code = evt["error_code"].as_str().unwrap_or("source_unavailable");
@@ -1063,39 +1114,51 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
             let fallback_recommended = evt["fallback_to_downloads_recommended"]
                 .as_bool()
                 .unwrap_or(false);
+            let now_ms = now_unix_ms();
 
-            runtime.ingest.abort_job(&job_id).await;
-
-            // Tier-2 escalation within the same active lease when Tier-1 recommends fallback.
-            if fallback_recommended {
-                let escalated = {
-                    let mut guard = runtime.shared.write().await;
-                    if let Some(job) = guard.active_downloads.get_mut(&profile)
-                        && job.job_id == job_id
-                        && job.mode == "mv3_loopback"
-                        && job.lease_until_ms > now_unix_ms()
-                    {
-                        job.mode = "downloads_api".to_string();
-                        job.upload = None;
-                        job.relative_filename = Some(format!("agelto-jobs/{job_id}.bin"));
-                        job.uploading = false;
-                        true
-                    } else {
-                        false
-                    }
+            // Verify active profile & lease match BEFORE aborting ingest or failing the task.
+            let action = {
+                let mut guard = runtime.shared.write().await;
+                let Some(job) = guard.active_downloads.get_mut(&profile) else {
+                    return json!({"ok": false, "ignored": true, "error": "no_active_job"});
                 };
-                if escalated {
-                    let _ = runtime.db_tx.send(DownloadTaskDbUpdate {
-                        job_id: job_id.clone(),
-                        status: "escalated_tier2",
-                        sha256: None,
-                        size_bytes: None,
-                        filename: None,
-                        content_type: None,
-                        transport_tier: Some("chrome_downloads"),
-                    });
-                    return json!({"ok": true, "escalated_to_tier2": true});
+                if job.job_id != job_id {
+                    return json!({"ok": false, "ignored": true, "error": "job_id_mismatch"});
                 }
+                if job.uploading {
+                    return json!({"ok": false, "ignored": true, "error": "already_uploading"});
+                }
+                if job.lease_until_ms <= now_ms {
+                    return json!({"ok": false, "ignored": true, "error": "lease_expired"});
+                }
+                if fallback_recommended && job.mode == "mv3_loopback" {
+                    job.mode = "downloads_api".to_string();
+                    job.upload = None;
+                    job.relative_filename = Some(format!("agelto-jobs/{job_id}.bin"));
+                    job.uploading = false;
+                    true
+                } else {
+                    guard.active_downloads.remove(&profile);
+                    false
+                }
+            };
+
+            runtime
+                .ingest
+                .abort_job_for_profile(&job_id, &profile)
+                .await;
+
+            if action {
+                let _ = runtime.db_tx.send(DownloadTaskDbUpdate {
+                    job_id: job_id.clone(),
+                    status: "escalated_tier2",
+                    sha256: None,
+                    size_bytes: None,
+                    filename: None,
+                    content_type: None,
+                    transport_tier: Some("chrome_downloads"),
+                });
+                return json!({"ok": true, "escalated_to_tier2": true});
             }
 
             send_download_fail(
@@ -1117,11 +1180,190 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                 content_type: None,
                 transport_tier: None,
             });
-            clear_active_download(&runtime, &profile, &job_id).await;
             json!({"ok": true})
         }
         other => json!({"ok": false, "error": format!("unknown download event: {other}")}),
     }
+}
+
+fn move_to_private_staging(src: &Path, dst: &Path) -> Result<()> {
+    if let Some(parent) = dst.parent() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+    }
+    let _ = fs::remove_file(dst);
+    match fs::rename(src, dst) {
+        Ok(()) => {
+            fs::set_permissions(dst, fs::Permissions::from_mode(0o600))?;
+            Ok(())
+        }
+        Err(_) => {
+            let mut tmp = tempfile::NamedTempFile::new_in(
+                dst.parent().context("missing staging parent dir")?,
+            )?;
+            let mut in_f = fs::File::open(src)?;
+            std::io::copy(&mut in_f, &mut tmp)?;
+            tmp.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o600))?;
+            tmp.as_file().sync_all()?;
+            tmp.persist(dst)?;
+            let _ = fs::remove_file(src);
+            Ok(())
+        }
+    }
+}
+
+async fn run_tier2_upload_task(
+    rt: Arc<DaemonRuntime>,
+    profile_bg: String,
+    job_id_bg: String,
+    staged_path: PathBuf,
+    size_bytes: u64,
+    filename: Option<String>,
+    content_type: Option<String>,
+) {
+    let scan_res: Result<(String, u64, bool)> = async {
+        let mut f = tokio::fs::File::open(&staged_path).await?;
+        let mut hasher = Sha256::new();
+        let mut prefix = Vec::with_capacity(ANUBIS_PREFIX_BYTES);
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut total = 0u64;
+        loop {
+            let n = f.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            if prefix.len() < ANUBIS_PREFIX_BYTES {
+                let need = ANUBIS_PREFIX_BYTES - prefix.len();
+                let take = need.min(n);
+                prefix.extend_from_slice(&buf[..take]);
+            }
+            hasher.update(&buf[..n]);
+            total += n as u64;
+        }
+        let blocked_html = ingest::is_disallowed_html_or_anubis(&prefix);
+        Ok((hex::encode(hasher.finalize()), total, blocked_html))
+    }
+    .await;
+
+    let (sha256_hex, verified_size, blocked_html) = match scan_res {
+        Ok(v) => v,
+        Err(err) => {
+            let _ = fs::remove_file(&staged_path);
+            send_download_fail(
+                Arc::clone(&rt),
+                job_id_bg.clone(),
+                profile_bg.clone(),
+                "source_unavailable".to_string(),
+                Some(err.to_string()),
+                true,
+                false,
+            )
+            .await;
+            let _ = rt.db_tx.send(DownloadTaskDbUpdate {
+                job_id: job_id_bg.clone(),
+                status: "failed",
+                sha256: None,
+                size_bytes: Some(size_bytes as i64),
+                filename: None,
+                content_type: None,
+                transport_tier: Some("chrome_downloads"),
+            });
+            clear_active_download(&rt, &profile_bg, &job_id_bg).await;
+            return;
+        }
+    };
+
+    if blocked_html {
+        let _ = fs::remove_file(&staged_path);
+        send_download_fail(
+            Arc::clone(&rt),
+            job_id_bg.clone(),
+            profile_bg.clone(),
+            "anubis_blocked".to_string(),
+            Some("tier2 payload rejected by 8 KiB Anubis/HTML guard".to_string()),
+            true,
+            false,
+        )
+        .await;
+        let _ = rt.db_tx.send(DownloadTaskDbUpdate {
+            job_id: job_id_bg.clone(),
+            status: "failed",
+            sha256: None,
+            size_bytes: Some(verified_size as i64),
+            filename: None,
+            content_type: None,
+            transport_tier: Some("chrome_downloads"),
+        });
+        clear_active_download(&rt, &profile_bg, &job_id_bg).await;
+        return;
+    }
+
+    let _ = rt.db_tx.send(DownloadTaskDbUpdate {
+        job_id: job_id_bg.clone(),
+        status: "uploading",
+        sha256: Some(sha256_hex.clone()),
+        size_bytes: Some(verified_size as i64),
+        filename: filename.clone(),
+        content_type: content_type.clone(),
+        transport_tier: Some("chrome_downloads"),
+    });
+
+    let upload_res = stream_upload_file_to_agelto(
+        Arc::clone(&rt),
+        job_id_bg.clone(),
+        profile_bg.clone(),
+        staged_path.clone(),
+        verified_size,
+        sha256_hex.clone(),
+        "chrome_downloads",
+        filename.clone(),
+        content_type.clone(),
+    )
+    .await;
+
+    let _ = fs::remove_file(&staged_path);
+
+    match upload_res {
+        Ok(_) => {
+            let _ = rt.db_tx.send(DownloadTaskDbUpdate {
+                job_id: job_id_bg.clone(),
+                status: "uploaded",
+                sha256: Some(sha256_hex),
+                size_bytes: Some(verified_size as i64),
+                filename,
+                content_type,
+                transport_tier: Some("chrome_downloads"),
+            });
+        }
+        Err((status_opt, hint)) => {
+            if !matches!(status_opt, Some(401 | 409)) {
+                send_download_fail(
+                    Arc::clone(&rt),
+                    job_id_bg.clone(),
+                    profile_bg.clone(),
+                    "source_unavailable".to_string(),
+                    Some(hint),
+                    true,
+                    false,
+                )
+                .await;
+            }
+            let _ = rt.db_tx.send(DownloadTaskDbUpdate {
+                job_id: job_id_bg.clone(),
+                status: "failed",
+                sha256: None,
+                size_bytes: None,
+                filename: None,
+                content_type: None,
+                transport_tier: Some("chrome_downloads"),
+            });
+        }
+    }
+
+    clear_active_download(&rt, &profile_bg, &job_id_bg).await;
 }
 
 async fn run_tier1_upload_task(
@@ -1175,10 +1417,10 @@ async fn run_tier1_upload_task(
                 Some(422) if hint.contains("anubis") || hint.contains("html") => {
                     ("anubis_blocked", true)
                 }
-                Some(409) => ("lease_expired", false),
+                Some(401 | 403 | 404 | 409) => ("lease_expired", false),
                 _ => ("source_unavailable", true),
             };
-            if status_opt != Some(409) {
+            if !matches!(status_opt, Some(401 | 409)) {
                 send_download_fail(
                     Arc::clone(&rt),
                     job_id_bg.clone(),
@@ -1263,6 +1505,7 @@ fn append_deadletter(deadletter_path: &Path, entry: &Value) -> Result<()> {
             .mode(0o700)
             .create(parent)?;
     }
+    let newly_created = !deadletter_path.exists();
     let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -1271,6 +1514,10 @@ fn append_deadletter(deadletter_path: &Path, entry: &Value) -> Result<()> {
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
     writeln!(file, "{entry}")?;
     file.flush()?;
+    file.sync_all()?;
+    if newly_created && let Some(parent) = deadletter_path.parent() {
+        fs::File::open(parent)?.sync_all()?;
+    }
     Ok(())
 }
 
@@ -1285,6 +1532,7 @@ struct SyncState<'a> {
     db_rx: &'a mut mpsc::UnboundedReceiver<DownloadTaskDbUpdate>,
     sent_acks: &'a mut HashMap<String, String>,
     created_profiles: &'a mut HashSet<String>,
+    reconciled_prefs: &'a mut HashSet<String>,
 }
 
 async fn abort_all_active_downloads(runtime: &DaemonRuntime) {
@@ -1309,6 +1557,75 @@ async fn abort_profile_download(runtime: &DaemonRuntime, profile: &str) {
     if let Some(id) = maybe_id {
         runtime.ingest.abort_job(&id).await;
     }
+}
+
+fn build_desired_proxy_batch(
+    workstation_id: &Value,
+    incoming_profiles: &[Value],
+) -> Result<(Vec<Value>, HashSet<String>)> {
+    let mut desired_batch = Vec::with_capacity(incoming_profiles.len());
+    let mut incoming_names = HashSet::with_capacity(incoming_profiles.len());
+    for item in incoming_profiles {
+        let profile_name = item["profile"]
+            .as_str()
+            .context("missing profile name in config")?;
+        incoming_names.insert(profile_name.to_string());
+        desired_batch.push(json!({
+            "profile": profile_name,
+            "workstation_id": workstation_id,
+            "route_id": item["route_id"],
+            "generation": item["generation"],
+            "mode": item["mode"],
+            "scheme": item["proxy"]["scheme"],
+            "host": item["proxy"]["host"],
+            "port": item["proxy"]["port"],
+            "credential_version": item["proxy"]["credential_version"],
+            "force_revoke": item["force_revoke"].as_bool().unwrap_or(false),
+            "block_reason": item["block_reason"],
+        }));
+    }
+    Ok((desired_batch, incoming_names))
+}
+
+async fn provision_profiles_fail_closed(
+    db: &mut SqliteConnection,
+    db_path: &Path,
+    workstation_id: &Value,
+    incoming_profiles: &[Value],
+    created_profiles: &mut HashSet<String>,
+    reconciled_prefs: &mut HashSet<String>,
+    simulate_interrupt_before_create: bool,
+) -> Result<HashSet<String>> {
+    let (desired_batch, incoming_names) =
+        build_desired_proxy_batch(workstation_id, incoming_profiles)?;
+
+    profiles::set_proxy_desired_sync(
+        db,
+        json!({
+            "workstation_id": workstation_id,
+            "profiles": desired_batch,
+            "prune_missing": true,
+            "block_reason": "binding_deleted",
+        }),
+    )
+    .await?;
+
+    if simulate_interrupt_before_create {
+        bail!("simulated crash after proxy binding persistence and before profile registration");
+    }
+
+    for profile_name in &incoming_names {
+        if !created_profiles.contains(profile_name) {
+            profiles::create(db, db_path, profile_name).await?;
+            created_profiles.insert(profile_name.clone());
+            reconciled_prefs.insert(profile_name.clone());
+        } else if !reconciled_prefs.contains(profile_name) {
+            profiles::ensure_profile_download_preferences(db_path, profile_name)?;
+            reconciled_prefs.insert(profile_name.clone());
+        }
+    }
+
+    Ok(incoming_names)
 }
 
 async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
@@ -1385,44 +1702,22 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
         for p in arr {
             if let Some(name) = p["name"].as_str() {
                 state.created_profiles.insert(name.to_string());
+                if !state.reconciled_prefs.contains(name) {
+                    profiles::ensure_profile_download_preferences(state.db_path, name)?;
+                    state.reconciled_prefs.insert(name.to_string());
+                }
             }
         }
     }
 
-    let mut desired_batch = Vec::with_capacity(incoming_profiles.len());
-    let mut incoming_names = HashSet::with_capacity(incoming_profiles.len());
-    for item in &incoming_profiles {
-        let profile_name = item["profile"]
-            .as_str()
-            .context("missing profile name in config")?;
-        incoming_names.insert(profile_name.to_string());
-        if !state.created_profiles.contains(profile_name) {
-            profiles::create(state.db, state.db_path, profile_name).await?;
-            state.created_profiles.insert(profile_name.to_string());
-        }
-        desired_batch.push(json!({
-            "profile": profile_name,
-            "workstation_id": workstation_id,
-            "route_id": item["route_id"],
-            "generation": item["generation"],
-            "mode": item["mode"],
-            "scheme": item["proxy"]["scheme"],
-            "host": item["proxy"]["host"],
-            "port": item["proxy"]["port"],
-            "credential_version": item["proxy"]["credential_version"],
-            "force_revoke": item["force_revoke"].as_bool().unwrap_or(false),
-            "block_reason": item["block_reason"],
-        }));
-    }
-
-    profiles::set_proxy_desired_sync(
+    let incoming_names = provision_profiles_fail_closed(
         state.db,
-        json!({
-            "workstation_id": workstation_id,
-            "profiles": desired_batch,
-            "prune_missing": true,
-            "block_reason": "binding_deleted",
-        }),
+        state.db_path,
+        &workstation_id,
+        &incoming_profiles,
+        state.created_profiles,
+        state.reconciled_prefs,
+        false,
     )
     .await?;
 
@@ -2150,6 +2445,7 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
         token: opts.token.clone(),
         control_client,
         upload_client,
+        upload_heartbeat_interval: DEFAULT_UPLOAD_HEARTBEAT_INTERVAL,
         db_tx,
     });
 
@@ -2159,6 +2455,7 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
 
     let mut sent_acks = HashMap::new();
     let mut created_profiles = HashSet::new();
+    let mut reconciled_prefs = HashSet::new();
 
     let mut state = SyncState {
         db: &mut db,
@@ -2171,6 +2468,7 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
         db_rx: &mut db_rx,
         sent_acks: &mut sent_acks,
         created_profiles: &mut created_profiles,
+        reconciled_prefs: &mut reconciled_prefs,
     };
 
     if opts.once {
@@ -2308,5 +2606,431 @@ mod tests {
         assert!(resolve_tier2_path_contained(&downloads, "../secret.txt").is_err());
         assert!(resolve_tier2_path_contained(&downloads, "/etc/passwd").is_err());
         assert!(resolve_tier2_path_contained(&downloads, "agelto-jobs/escape.bin").is_err());
+    }
+
+    #[test]
+    fn job_start_includes_expected_filename_and_sanitizes_basenames_without_leak() {
+        let job_id = "0194b8c0-7f2a-7d10-9a11-4f8c2a1b3e99";
+        let job = ActiveDownloadJob {
+            job_id: job_id.to_string(),
+            source_url: "https://zakupki.gov.ru/file?id=1".to_string(),
+            referer_url: Some("https://zakupki.gov.ru/card".to_string()),
+            expected_filename: Some("ЛСР_01.zip".to_string()),
+            allowed_redirect_hosts: vec!["zakupki.gov.ru".to_string()],
+            max_bytes: 1024,
+            mode: "mv3_loopback".to_string(),
+            upload: None,
+            relative_filename: None,
+            lease_until_ms: now_unix_ms() + 60_000,
+            last_heartbeat_ms: 0,
+            uploading: false,
+            bytes_sent: 0,
+            observed_filename: None,
+            observed_content_type: None,
+        };
+        let js = job.to_job_start_json();
+        assert_eq!(js["expected_filename"], "ЛСР_01.zip");
+
+        assert_eq!(
+            sanitize_upload_basename(
+                "/home/operator/.local/state/agelto/docs/Смета_2026.pdf",
+                job_id
+            ),
+            Some("Смета_2026.pdf".to_string())
+        );
+        assert_eq!(
+            sanitize_upload_basename(r"C:\Users\op\Downloads\contract.docx", job_id),
+            Some("contract.docx".to_string())
+        );
+        assert_eq!(
+            sanitize_upload_basename(
+                &format!("/home/operator/jobs.profiles/alpha/downloads/agelto-jobs/{job_id}.bin"),
+                job_id
+            ),
+            None
+        );
+        assert_eq!(
+            sanitize_upload_basename(&format!("{job_id}.part"), job_id),
+            None
+        );
+        assert_eq!(sanitize_upload_basename("..", job_id), None);
+    }
+
+    #[tokio::test]
+    async fn fail_closed_provisioning_order_blocks_direct_launch_on_interruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("jobs.sqlite");
+        let mut db = connect_db(db_path.clone()).await.unwrap();
+        let mut created = HashSet::new();
+        let mut reconciled = HashSet::new();
+        let workstation_id = json!("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+        let incoming = vec![json!({
+            "profile": "pxm-10",
+            "route_id": "11111111-2222-4333-8444-555555555555",
+            "generation": "b1:r1:e1:c1",
+            "mode": "proxy",
+            "force_revoke": false,
+            "proxy": {
+                "scheme": "http",
+                "host": "10.0.0.1",
+                "port": 3128,
+                "credential_version": 1
+            }
+        })];
+
+        // 1. Simulate crash right after persisting proxy binding and before registering profile.
+        let interrupted = provision_profiles_fail_closed(
+            &mut db,
+            &db_path,
+            &workstation_id,
+            &incoming,
+            &mut created,
+            &mut reconciled,
+            true,
+        )
+        .await;
+        assert!(interrupted.is_err());
+
+        // Profile MUST NOT be launchable while interrupted (registered fails -> refuses launch).
+        assert!(profiles::registered(&mut db, "pxm-10").await.is_err());
+        // Proxy binding IS already persisted as managed!
+        assert!(
+            profiles::is_managed_proxy_profile(&mut db, "pxm-10")
+                .await
+                .unwrap()
+        );
+
+        // 2. Complete provisioning -> registered succeeds, managed=true, direct launch without proxy fails closed.
+        provision_profiles_fail_closed(
+            &mut db,
+            &db_path,
+            &workstation_id,
+            &incoming,
+            &mut created,
+            &mut reconciled,
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(profiles::registered(&mut db, "pxm-10").await.is_ok());
+        let managed = profiles::is_managed_proxy_profile(&mut db, "pxm-10")
+            .await
+            .unwrap();
+        assert!(managed);
+        assert!(profiles::build_launch_args(&db_path, "pxm-10", managed, Ok(None)).is_err());
+    }
+
+    async fn build_test_runtime(
+        dir: &Path,
+        base_url: String,
+        upload_hb_interval: Duration,
+    ) -> (
+        Arc<DaemonRuntime>,
+        mpsc::UnboundedReceiver<DownloadTaskDbUpdate>,
+    ) {
+        let staging = dir.join("downloads");
+        let ingest = IngestServer::start(staging).await.unwrap();
+        let (db_tx, db_rx) = mpsc::unbounded_channel();
+        let control_client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let upload_client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let rt = Arc::new(DaemonRuntime {
+            shared: Arc::new(RwLock::new(DaemonSharedState::default())),
+            ingest,
+            db_path: dir.join("jobs.sqlite"),
+            base_url,
+            token: Zeroizing::new("unit-token".to_string()),
+            control_client,
+            upload_client,
+            upload_heartbeat_interval: upload_hb_interval,
+            db_tx,
+        });
+        (rt, db_rx)
+    }
+
+    #[tokio::test]
+    async fn heartbeat_401_aborts_active_download_and_ingest_immediately() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv_task = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}";
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let (rt, _db_rx) = build_test_runtime(
+            dir.path(),
+            format!("http://127.0.0.1:{}", addr.port()),
+            Duration::from_secs(30),
+        )
+        .await;
+
+        let job_id = "0194b8c0-7f2a-7d10-9a11-4f8c2a1b3e01";
+        let reg = rt
+            .ingest
+            .register_job(job_id, "alpha", 1024 * 1024, Duration::from_secs(60))
+            .await
+            .unwrap();
+        rt.shared.write().await.active_downloads.insert(
+            "alpha".to_string(),
+            ActiveDownloadJob {
+                job_id: job_id.to_string(),
+                source_url: "https://zakupki.gov.ru/file?id=1".to_string(),
+                referer_url: None,
+                expected_filename: None,
+                allowed_redirect_hosts: vec![],
+                max_bytes: 1024 * 1024,
+                mode: "mv3_loopback".to_string(),
+                upload: Some(reg),
+                relative_filename: None,
+                lease_until_ms: now_unix_ms() + 10_000, // remaining < 60s forces heartbeat
+                last_heartbeat_ms: 0,
+                uploading: false,
+                bytes_sent: 1024,
+                observed_filename: None,
+                observed_content_type: None,
+            },
+        );
+
+        let reply = handle_download_event(
+            Arc::clone(&rt),
+            json!({"method":"download_progress","profile":"alpha","job_id":job_id,"bytes_sent":1024}),
+        )
+        .await;
+        assert_eq!(reply["abort"], true);
+        assert_eq!(reply["http_status"], 401);
+        assert!(
+            !rt.shared
+                .read()
+                .await
+                .active_downloads
+                .contains_key("alpha")
+        );
+        assert!(
+            !rt.ingest
+                .extend_job_ttl(job_id, now_unix_ms() + 60_000)
+                .await
+        );
+
+        let _ = srv_task.await;
+        rt.ingest.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn delayed_download_done_and_failed_do_not_mutate_ingest_for_wrong_profile_or_expired_lease()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let (rt, _db_rx) = build_test_runtime(
+            dir.path(),
+            "http://127.0.0.1:1".to_string(),
+            Duration::from_secs(30),
+        )
+        .await;
+
+        let job_id = "0194b8c0-7f2a-7d10-9a11-4f8c2a1b3e02";
+        let reg = rt
+            .ingest
+            .register_job(job_id, "beta", 1024 * 1024, Duration::from_secs(60))
+            .await
+            .unwrap();
+        let port = rt.ingest.port();
+
+        // Commit valid data for `beta`
+        let payload = b"PK\x03\x04valid-zip-bytes";
+        let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let put_req = format!(
+            "PUT /v1/jobs/{job_id}/chunks/0 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {}\r\nSec-Fetch-Site: none\r\nAuthorization: Bearer {}\r\nContent-Type: application/octet-stream\r\nX-Chunk-Offset: 0\r\nContent-Length: {}\r\n\r\n",
+            ingest::EXPECTED_EXTENSION_ORIGIN,
+            reg.bearer_token.as_str(),
+            payload.len()
+        );
+        conn.write_all(put_req.as_bytes()).await.unwrap();
+        conn.write_all(payload).await.unwrap();
+        let mut rbuf = [0u8; 512];
+        let _ = conn.read(&mut rbuf).await.unwrap();
+
+        let c_body =
+            json!({"total_bytes": payload.len(), "expected_content_length": payload.len()})
+                .to_string();
+        let c_req = format!(
+            "POST /v1/jobs/{job_id}/commit HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {}\r\nSec-Fetch-Site: none\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{c_body}",
+            ingest::EXPECTED_EXTENSION_ORIGIN,
+            reg.bearer_token.as_str(),
+            c_body.len()
+        );
+        conn.write_all(c_req.as_bytes()).await.unwrap();
+        let mut cout = Vec::new();
+        let _ = conn.read_to_end(&mut cout).await;
+
+        rt.shared.write().await.active_downloads.insert(
+            "beta".to_string(),
+            ActiveDownloadJob {
+                job_id: job_id.to_string(),
+                source_url: "https://zakupki.gov.ru/file?id=2".to_string(),
+                referer_url: None,
+                expected_filename: Some("ok.zip".to_string()),
+                allowed_redirect_hosts: vec![],
+                max_bytes: 1024 * 1024,
+                mode: "mv3_loopback".to_string(),
+                upload: Some(reg),
+                relative_filename: None,
+                lease_until_ms: now_unix_ms() + 60_000,
+                last_heartbeat_ms: now_unix_ms(),
+                uploading: false,
+                bytes_sent: payload.len() as u64,
+                observed_filename: None,
+                observed_content_type: None,
+            },
+        );
+
+        // 1. Delayed download_failed from wrong profile `alpha` MUST be ignored and leave ingest intact!
+        let bad_fail = handle_download_event(
+            Arc::clone(&rt),
+            json!({"method":"download_failed","profile":"alpha","job_id":job_id,"error_code":"browser_timeout"}),
+        )
+        .await;
+        assert_eq!(bad_fail["ok"], false);
+        assert_eq!(bad_fail["ignored"], true);
+
+        // 2. Delayed download_done from wrong profile `alpha` MUST NOT consume beta's committed ingest!
+        let bad_done = handle_download_event(
+            Arc::clone(&rt),
+            json!({"method":"download_done","profile":"alpha","job_id":job_id}),
+        )
+        .await;
+        assert_eq!(bad_done["ok"], false);
+
+        // 3. Expired lease on `beta` MUST NOT consume committed ingest!
+        rt.shared
+            .write()
+            .await
+            .active_downloads
+            .get_mut("beta")
+            .unwrap()
+            .lease_until_ms = 1;
+        let expired_done = handle_download_event(
+            Arc::clone(&rt),
+            json!({"method":"download_done","profile":"beta","job_id":job_id}),
+        )
+        .await;
+        assert_eq!(expired_done["ok"], false);
+        assert_eq!(expired_done["error"], "lease_expired");
+
+        // 4. Valid active lease on `beta` STILL has committed ingest intact!
+        let committed = rt
+            .ingest
+            .take_committed_for_profile(job_id, "beta")
+            .await
+            .unwrap();
+        assert_eq!(committed.size_bytes, payload.len() as u64);
+        assert!(committed.staging_path.is_file());
+
+        rt.ingest.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn slow_upload_spawns_background_heartbeat_renewal_and_cancels_on_finish() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hb_count = Arc::new(AtomicUsize::new(0));
+        let hb_count_srv = Arc::clone(&hb_count);
+        let cancel_srv = CancellationToken::new();
+        let cancel_srv_loop = cancel_srv.clone();
+
+        let srv_task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel_srv_loop.cancelled() => break,
+                    acc = listener.accept() => {
+                        let Ok((mut sock, _)) = acc else { break; };
+                        let hb_c = Arc::clone(&hb_count_srv);
+                        tokio::spawn(async move {
+                            let mut buf = Vec::new();
+                            let mut tmp = [0u8; 2048];
+                            let head_end = loop {
+                                let Ok(n) = sock.read(&mut tmp).await else { return; };
+                                if n == 0 { return; }
+                                buf.extend_from_slice(&tmp[..n]);
+                                if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    break p + 4;
+                                }
+                            };
+                            let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+                            let req_line = head.lines().next().unwrap_or("");
+                            if req_line.contains("/heartbeat") {
+                                hb_c.fetch_add(1, Ordering::SeqCst);
+                                let body = r#"{"lease_until":"2099-01-01T00:00:00+00:00"}"#;
+                                let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                            } else if req_line.contains("/upload") {
+                                // Simulate a slow Agelto upload (~300ms) while heartbeat ticks every 60ms
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                                let body = r#"{"ok":true}"#;
+                                let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                            }
+                        });
+                    }
+                }
+            }
+        });
+
+        let (rt, _db_rx) = build_test_runtime(
+            dir.path(),
+            format!("http://127.0.0.1:{}", addr.port()),
+            Duration::from_millis(60),
+        )
+        .await;
+
+        let upload_file = dir.path().join("staged.bin");
+        let content = b"%PDF-1.7\nhello slow upload";
+        fs::write(&upload_file, content).unwrap();
+        let sha = hex::encode(Sha256::digest(content));
+
+        let res = stream_upload_file_to_agelto(
+            Arc::clone(&rt),
+            "0194b8c0-7f2a-7d10-9a11-4f8c2a1b3e03".to_string(),
+            "alpha".to_string(),
+            upload_file,
+            content.len() as u64,
+            sha,
+            "mv3_loopback",
+            Some("/tmp/local/path/report.pdf".to_string()),
+            Some("application/pdf".to_string()),
+        )
+        .await;
+        assert!(res.is_ok(), "slow upload failed: {:?}", res);
+        let count_at_finish = hb_count.load(Ordering::SeqCst);
+        assert!(
+            count_at_finish >= 2,
+            "expected >= 2 heartbeat renewals during slow upload, got {count_at_finish}"
+        );
+
+        // Verify background heartbeat task stopped cleanly on finish (no extra heartbeats after finish).
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(hb_count.load(Ordering::SeqCst), count_at_finish);
+
+        cancel_srv.cancel();
+        let _ = srv_task.await;
+        rt.ingest.shutdown().await;
     }
 }

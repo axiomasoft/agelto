@@ -1034,6 +1034,7 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     assert_eq!(job1["type"], "JOB_START");
     assert_eq!(job1["job_id"], task1_id);
     assert_eq!(job1["mode"], "mv3_loopback");
+    assert_eq!(job1["expected_filename"], "ЛСР_01.zip");
     assert_eq!(job1["upload"]["chunk_bytes"], 4_194_304);
     let endpoint = job1["upload"]["endpoint"].as_str().unwrap().to_string();
     let bearer = job1["upload"]["bearer_token"].as_str().unwrap().to_string();
@@ -1244,10 +1245,24 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
         }),
     );
     let t2a_reply = read_native_msg(host_out);
-    assert_eq!(t2a_reply["data"]["ok"], false);
-    assert_eq!(t2a_reply["data"]["error"], "anubis_or_html_payload");
+    assert_eq!(t2a_reply["data"]["ok"], true);
+    assert_eq!(t2a_reply["data"]["queued_upload"], true);
     assert_eq!(t2a_reply["data"]["cleanup_download_id"], 42);
-    assert!(!tier2_path2.exists(), "Anubis tier2 file must be deleted");
+    assert!(
+        !tier2_path2.exists(),
+        "Anubis tier2 file must be moved out of downloads dir immediately"
+    );
+    let fail_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            Instant::now() < fail_deadline,
+            "timeout waiting for async Tier-2 Anubis rejection"
+        );
+        if !mock_state.lock().unwrap().fails.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
     assert_eq!(mock_state.lock().unwrap().fails.len(), 1);
     assert_eq!(
         mock_state.lock().unwrap().fails[0].1["error_code"],
@@ -1297,10 +1312,29 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     );
     let t2b_reply = read_native_msg(host_out);
     assert_eq!(t2b_reply["data"]["ok"], true);
+    assert_eq!(t2b_reply["data"]["queued_upload"], true);
     assert_eq!(t2b_reply["data"]["cleanup_download_id"], 99);
     assert!(
         !tier2_path3.exists(),
-        "Tier2 file must be deleted after upload"
+        "Tier2 file must be moved out of downloads dir immediately"
+    );
+    let t2_up_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            Instant::now() < t2_up_deadline,
+            "timeout waiting for async Tier-2 upload"
+        );
+        if mock_state.lock().unwrap().uploads.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(
+        !dir.path()
+            .join("downloads")
+            .join(format!("{task3_id}.tier2.part"))
+            .exists(),
+        "Tier2 staged file must be deleted after async upload"
     );
     {
         let guard = mock_state.lock().unwrap();

@@ -2,7 +2,10 @@ export const MAX_CHUNK_BYTES = 4 * 1024 * 1024;
 export const ANUBIS_PREFIX_BYTES = 8 * 1024;
 export const MAX_REDIRECTS = 3;
 export const HEARTBEAT_INTERVAL_MS = 8500;
+export const STALL_TIMEOUT_MS = 30_000;
 export const MIN_TIER1_SPEED_BYTES_PER_SEC = 0.85 * 1024 * 1024;
+export const MAX_CHROME_ERROR_RETRIES = 2;
+export const CHROME_ERROR_BACKOFF_MS = 5000;
 
 export function filterProxyBypassList(rawBypass) {
     if (!Array.isArray(rawBypass)) return [];
@@ -135,4 +138,187 @@ export function isProxyStatusAllowed(reply) {
         && typeof reply.data?.proxy?.status === 'string'
         && ['applied', 'unmanaged', 'pending_drain'].includes(reply.data.proxy.status),
     );
+}
+
+export function normalizeProgressControlReply(reply) {
+    if (!reply || reply.error || !reply.data || typeof reply.data !== 'object') {
+        return {
+            abort: true,
+            error: reply?.error || 'control_plane_unavailable',
+        };
+    }
+    return {
+        ...reply.data,
+        abort: Boolean(reply.data.abort),
+    };
+}
+
+export function sanitizeBasename(raw, jobId = '') {
+    if (typeof raw !== 'string') return null;
+    const base = raw.replace(/[\x00-\x1F\x7F]/g, '').trim().replace(/\\/g, '/').split('/').pop()?.trim() || '';
+    if (!base || base === '.' || base === '..') {
+        return null;
+    }
+    const lower = base.toLowerCase();
+    const jobLower = typeof jobId === 'string' ? jobId.trim().toLowerCase() : '';
+    if (
+        jobLower
+        && (lower === `${jobLower}.bin`
+            || lower === `${jobLower}.part`
+            || lower === `${jobLower}.tier2.part`)
+    ) {
+        return null;
+    }
+    if (base.length > 255) {
+        return base.slice(0, 255);
+    }
+    return base;
+}
+
+export function isTier2DangerSafe(danger) {
+    return danger === 'safe';
+}
+
+export function evaluateTier2CompletionItem(item, job, allowHttp = false) {
+    if (!item || !isTier2DangerSafe(item.danger)) {
+        return {
+            ok: false,
+            errorCode: 'protect_quarantined',
+            detail: 'Yandex Protect danger=' + (item?.danger ?? 'unknown'),
+            retryable: false,
+        };
+    }
+    const finalUrl = item.finalUrl || item.url;
+    if (finalUrl && job?.target_url && finalUrl !== job.target_url) {
+        const verdict = isAllowedRedirectUrl(
+            finalUrl,
+            job.target_url,
+            job.allowed_redirect_hosts,
+            allowHttp,
+        );
+        if (!verdict.allowed) {
+            return {
+                ok: false,
+                errorCode: 'redirect_disallowed',
+                detail: verdict.reason || 'Tier-2 redirect host outside allowlist',
+                retryable: false,
+            };
+        }
+    }
+    return { ok: true, errorCode: null, detail: null, retryable: false };
+}
+
+export function buildDownloadRefererRule(ruleId, targetUrl, refererUrl, resourceTypes) {
+    if (!targetUrl || !refererUrl) return null;
+    let normalized;
+    try {
+        normalized = new URL(targetUrl).href;
+    } catch {
+        return null;
+    }
+    const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return {
+        id: ruleId,
+        priority: 1,
+        action: {
+            type: 'modifyHeaders',
+            requestHeaders: [{
+                header: 'Referer',
+                operation: 'set',
+                value: refererUrl,
+            }],
+        },
+        condition: {
+            regexFilter: `^${escaped}$`,
+            resourceTypes,
+        },
+    };
+}
+
+export function buildRedirectBlockRule(ruleId, allowedHosts, resourceTypes) {
+    if (!Array.isArray(allowedHosts) || allowedHosts.length === 0) return null;
+    const domains = [...new Set(
+        allowedHosts
+            .filter(h => typeof h === 'string' && h.trim() !== '')
+            .map(h => h.trim().toLowerCase())
+            .concat(['127.0.0.1', 'localhost']),
+    )];
+    return {
+        id: ruleId,
+        priority: 1,
+        action: { type: 'block' },
+        condition: {
+            tabIds: [-1],
+            excludedRequestDomains: domains,
+            resourceTypes,
+        },
+    };
+}
+
+export class RedirectTracker {
+    constructor(allowedHosts, allowHttp = false, maxRedirects = MAX_REDIRECTS) {
+        this.allowedHosts = allowedHosts;
+        this.allowHttp = allowHttp;
+        this.maxRedirects = maxRedirects;
+        this.hopsByRequest = new Map();
+    }
+
+    recordRedirect(requestId, fromUrl, toUrl) {
+        const key = String(requestId);
+        const hops = (this.hopsByRequest.get(key) || 0) + 1;
+        this.hopsByRequest.set(key, hops);
+        if (this.hopsByRequest.size > 200) {
+            const oldest = this.hopsByRequest.keys().next().value;
+            if (oldest !== undefined) this.hopsByRequest.delete(oldest);
+        }
+        if (hops > this.maxRedirects) {
+            return { allowed: false, url: toUrl || null, reason: 'maximum_redirects_exceeded' };
+        }
+        return isAllowedRedirectUrl(toUrl, fromUrl, this.allowedHosts, this.allowHttp);
+    }
+
+    clearRequest(requestId) {
+        this.hopsByRequest.delete(String(requestId));
+    }
+
+    reset() {
+        this.hopsByRequest.clear();
+    }
+}
+
+export class WorkTabRetryTracker {
+    constructor({ maxRetries = MAX_CHROME_ERROR_RETRIES, baseBackoffMs = CHROME_ERROR_BACKOFF_MS } = {}) {
+        this.maxRetries = maxRetries;
+        this.baseBackoffMs = baseBackoffMs;
+        this.state = new Map();
+    }
+
+    canAttempt(workId, now = Date.now()) {
+        const entry = this.state.get(workId);
+        if (!entry) return true;
+        if (entry.exhausted) return false;
+        return now >= entry.nextRetryAt;
+    }
+
+    recordChromeError(workId, now = Date.now()) {
+        const prev = this.state.get(workId) || { attempts: 0, nextRetryAt: 0, exhausted: false };
+        const attempts = prev.attempts + 1;
+        const exhausted = attempts >= this.maxRetries;
+        const delay = this.baseBackoffMs * (2 ** Math.max(0, attempts - 1));
+        const next = {
+            attempts,
+            nextRetryAt: exhausted ? Infinity : now + delay,
+            exhausted,
+        };
+        if (!this.state.has(workId) && this.state.size >= 200) {
+            const oldest = this.state.keys().next().value;
+            if (oldest !== undefined) this.state.delete(oldest);
+        }
+        this.state.set(workId, next);
+        return next;
+    }
+
+    clear(workId) {
+        this.state.delete(workId);
+    }
 }

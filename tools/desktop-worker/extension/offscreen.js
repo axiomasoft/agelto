@@ -4,15 +4,17 @@ import {
     MAX_CHUNK_BYTES,
     MAX_REDIRECTS,
     MIN_TIER1_SPEED_BYTES_PER_SEC,
+    STALL_TIMEOUT_MS,
     inspectInitialBytes,
     isAllowedRedirectUrl,
     parseContentDispositionFilename,
+    sanitizeBasename,
     validateContentRange,
 } from './download-utils.mjs';
 
 const activeControllers = new Map();
 
-class DownloadError extends Error {
+export class DownloadError extends Error {
     constructor(errorCode, detail, { httpStatus = null, retryable = true, fallbackRecommended = false } = {}) {
         super(detail || errorCode);
         this.errorCode = errorCode;
@@ -22,15 +24,21 @@ class DownloadError extends Error {
     }
 }
 
-async function fetchWithManualRedirects(targetUrl, allowedHosts, signal, extraHeaders = {}) {
+export async function fetchWithValidatedRedirects(
+    targetUrl,
+    allowedHosts,
+    signal,
+    extraHeaders = {},
+    fetchFn = globalThis.fetch,
+) {
     let currentUrl = targetUrl;
     const allowHttp = currentUrl.startsWith('http://127.0.0.1') || currentUrl.startsWith('http://localhost');
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-        const res = await fetch(currentUrl, {
+        const res = await fetchFn(currentUrl, {
             method: 'GET',
             credentials: 'include',
-            redirect: 'manual',
+            redirect: 'follow',
             signal,
             headers: extraHeaders,
         });
@@ -49,7 +57,7 @@ async function fetchWithManualRedirects(targetUrl, allowedHosts, signal, extraHe
                     retryable: false,
                 });
             }
-            const location = res.headers.get('location');
+            const location = res.headers?.get?.('location');
             const verdict = isAllowedRedirectUrl(location, currentUrl, allowedHosts, allowHttp);
             if (!verdict.allowed || !verdict.url) {
                 throw new DownloadError('redirect_disallowed', verdict.reason || 'Redirect host outside allowlist', {
@@ -59,6 +67,21 @@ async function fetchWithManualRedirects(targetUrl, allowedHosts, signal, extraHe
             }
             currentUrl = verdict.url;
             continue;
+        }
+
+        const observedUrl = typeof res.url === 'string' && res.url ? res.url : currentUrl;
+        if (res.redirected || observedUrl !== currentUrl) {
+            const verdict = isAllowedRedirectUrl(observedUrl, currentUrl, allowedHosts, allowHttp);
+            if (!verdict.allowed || !verdict.url) {
+                if (res.body?.cancel) {
+                    try { await res.body.cancel(); } catch {}
+                }
+                throw new DownloadError('redirect_disallowed', verdict.reason || 'Redirect host outside allowlist', {
+                    httpStatus: res.status || 302,
+                    retryable: false,
+                });
+            }
+            return { response: res, finalUrl: verdict.url };
         }
 
         return { response: res, finalUrl: currentUrl };
@@ -71,10 +94,10 @@ async function sendToBackground(payload) {
     return await chrome.runtime.sendMessage({ ...payload, target: 'background' });
 }
 
-async function abortIngest(upload, reason) {
+async function abortIngest(upload, reason, fetchFn = globalThis.fetch) {
     if (!upload || !upload.endpoint || !upload.bearer_token) return;
     try {
-        await fetch(`${upload.endpoint}/abort`, {
+        await fetchFn(`${upload.endpoint}/abort`, {
             method: 'POST',
             headers: {
                 Authorization: `Bearer ${upload.bearer_token}`,
@@ -87,8 +110,8 @@ async function abortIngest(upload, reason) {
     }
 }
 
-async function putChunk(upload, seq, offset, chunkView, signal) {
-    const res = await fetch(`${upload.endpoint}/chunks/${seq}`, {
+async function putChunk(upload, seq, offset, chunkView, signal, fetchFn = globalThis.fetch) {
+    const res = await fetchFn(`${upload.endpoint}/chunks/${seq}`, {
         method: 'PUT',
         signal,
         headers: {
@@ -127,8 +150,8 @@ async function putChunk(upload, seq, offset, chunkView, signal) {
     });
 }
 
-async function commitIngest(upload, totalBytes, expectedContentLength, filename, contentType, signal) {
-    const res = await fetch(`${upload.endpoint}/commit`, {
+async function commitIngest(upload, totalBytes, expectedContentLength, filename, contentType, signal, fetchFn = globalThis.fetch) {
+    const res = await fetchFn(`${upload.endpoint}/commit`, {
         method: 'POST',
         signal,
         headers: {
@@ -152,11 +175,20 @@ async function commitIngest(upload, totalBytes, expectedContentLength, filename,
     return await res.json();
 }
 
-async function runTier1Download(job) {
+export async function runTier1Download(job, deps = {}) {
+    const fetchFn = deps.fetch || globalThis.fetch;
+    const sendFn = deps.sendToBackground || sendToBackground;
+    const stallTimeoutMs = Number.isFinite(deps.stallTimeoutMs) && deps.stallTimeoutMs > 0
+        ? deps.stallTimeoutMs
+        : STALL_TIMEOUT_MS;
+    const heartbeatIntervalMs = Number.isFinite(deps.heartbeatIntervalMs) && deps.heartbeatIntervalMs > 0
+        ? deps.heartbeatIntervalMs
+        : HEARTBEAT_INTERVAL_MS;
+
     const jobId = job.job_id;
     const upload = job.upload;
     if (!jobId || !job.target_url || !upload?.endpoint || !upload?.bearer_token) {
-        await sendToBackground({
+        await sendFn({
             type: 'DOWNLOAD_FAILED',
             job_id: jobId || '',
             error_code: 'source_unavailable',
@@ -176,22 +208,60 @@ async function runTier1Download(job) {
     let seq = 0;
     let ingestAborted = false;
     let skipAbortOnExit = false;
+    let stalled = false;
+    let stallTimer = null;
     const startedAt = Date.now();
 
+    const clearStallDeadline = () => {
+        if (stallTimer !== null) {
+            clearTimeout(stallTimer);
+            stallTimer = null;
+        }
+    };
+
+    const armStallDeadline = () => {
+        clearStallDeadline();
+        return new Promise((_, reject) => {
+            stallTimer = setTimeout(() => {
+                stalled = true;
+                controller.abort();
+                const err = new DownloadError(
+                    'browser_timeout',
+                    `No stream progress within ${stallTimeoutMs}ms stall deadline`,
+                    { retryable: true, fallbackRecommended: true },
+                );
+                reject(err);
+            }, stallTimeoutMs);
+        });
+    };
+
+    const awaitWithStallDeadline = async promise => {
+        const stallPromise = armStallDeadline();
+        // Prevent unhandled rejection if `promise` rejects first or stall fires after resolution
+        promise.catch(() => {});
+        try {
+            return await Promise.race([promise, stallPromise]);
+        } finally {
+            clearStallDeadline();
+        }
+    };
+
     const heartbeatTimer = setInterval(() => {
-        sendToBackground({
+        sendFn({
             type: 'DOWNLOAD_PROGRESS',
             job_id: jobId,
             bytes_sent: committedBytes,
             chunk_seq: seq,
         })
             .then(reply => {
-                if (reply?.abort) {
+                if (!reply || reply.error || reply.abort) {
                     controller.abort();
                 }
             })
-            .catch(() => {});
-    }, HEARTBEAT_INTERVAL_MS);
+            .catch(() => {
+                controller.abort();
+            });
+    }, heartbeatIntervalMs);
 
     try {
         const chunkLimit = Math.min(upload.chunk_bytes || MAX_CHUNK_BYTES, MAX_CHUNK_BYTES);
@@ -199,10 +269,14 @@ async function runTier1Download(job) {
         const chunkBuf = new Uint8Array(chunkLimit);
         let filled = 0;
 
-        let { response, finalUrl } = await fetchWithManualRedirects(
-            job.target_url,
-            job.allowed_redirect_hosts,
-            signal,
+        let { response, finalUrl } = await awaitWithStallDeadline(
+            fetchWithValidatedRedirects(
+                job.target_url,
+                job.allowed_redirect_hosts,
+                signal,
+                {},
+                fetchFn,
+            ),
         );
 
         if (response.status === 404) {
@@ -243,7 +317,8 @@ async function runTier1Download(job) {
 
         const etag = response.headers.get('etag');
         const acceptRanges = response.headers.get('accept-ranges') || 'none';
-        const filename = parseContentDispositionFilename(response.headers.get('content-disposition'));
+        const filename = parseContentDispositionFilename(response.headers.get('content-disposition'))
+            || sanitizeBasename(job.expected_filename, jobId);
 
         if (!response.body) {
             throw new DownloadError('varnish_empty', 'Response body stream is null', {
@@ -265,7 +340,7 @@ async function runTier1Download(job) {
                 try {
                     await reader.cancel();
                 } catch {}
-                await sendToBackground({
+                await sendFn({
                     type: 'DOWNLOAD_NEED_CHALLENGE',
                     job_id: jobId,
                     http_status: 200,
@@ -279,7 +354,7 @@ async function runTier1Download(job) {
                     retryable: true,
                 });
             }
-            const hdrReply = await sendToBackground({
+            const hdrReply = await sendFn({
                 type: 'DOWNLOAD_HEADERS',
                 job_id: jobId,
                 http_status: 200,
@@ -288,7 +363,7 @@ async function runTier1Download(job) {
                 filename,
                 accept_ranges: acceptRanges,
             });
-            if (hdrReply?.abort) {
+            if (!hdrReply || hdrReply.error || hdrReply.abort) {
                 throw new DownloadError('browser_timeout', 'Lease lost during download_headers', {
                     retryable: false,
                 });
@@ -299,7 +374,7 @@ async function runTier1Download(job) {
 
         const flushBuffer = async () => {
             if (filled === 0) return;
-            await putChunk(upload, seq, committedBytes, chunkBuf.subarray(0, filled), signal);
+            await putChunk(upload, seq, committedBytes, chunkBuf.subarray(0, filled), signal, fetchFn);
             committedBytes += filled;
             seq += 1;
             filled = 0;
@@ -320,12 +395,21 @@ async function runTier1Download(job) {
             }
         };
 
-        // Main streaming loop with Probe-and-Adapt Range resume on mid-stream drop
+        // Main streaming loop with Probe-and-Adapt Range resume and no-progress stall deadline
         while (true) {
             let chunkRead;
             try {
-                chunkRead = await reader.read();
+                chunkRead = await awaitWithStallDeadline(reader.read());
             } catch (readErr) {
+                if (stalled) {
+                    try { await reader.cancel(); } catch {}
+                    throw readErr instanceof DownloadError
+                        ? readErr
+                        : new DownloadError('browser_timeout', 'Stream stalled with no progress', {
+                            retryable: true,
+                            fallbackRecommended: true,
+                        });
+                }
                 if (signal.aborted) {
                     throw new DownloadError('browser_timeout', 'Download aborted by signal', { retryable: false });
                 }
@@ -336,11 +420,14 @@ async function runTier1Download(job) {
                     if (etag) {
                         rangeHeaders['If-Range'] = etag;
                     }
-                    const resumed = await fetchWithManualRedirects(
-                        finalUrl,
-                        job.allowed_redirect_hosts,
-                        signal,
-                        rangeHeaders,
+                    const resumed = await awaitWithStallDeadline(
+                        fetchWithValidatedRedirects(
+                            finalUrl,
+                            job.allowed_redirect_hosts,
+                            signal,
+                            rangeHeaders,
+                            fetchFn,
+                        ),
                     );
                     if (
                         resumed.response.status === 206
@@ -352,7 +439,7 @@ async function runTier1Download(job) {
                     }
                     if (resumed.response.status === 200) {
                         // Server ignored Range or ETag changed -> abort ingest and request clean restart from offset 0
-                        await abortIngest(upload, 'range_resume_returned_200');
+                        await abortIngest(upload, 'range_resume_returned_200', fetchFn);
                         ingestAborted = true;
                         throw new DownloadError('source_unavailable', 'Range resume returned 200; restart from offset 0 required', {
                             httpStatus: 200,
@@ -411,9 +498,9 @@ async function runTier1Download(job) {
             }
         }
 
-        const committed = await commitIngest(upload, committedBytes, contentLength, filename, contentType, signal);
+        const committed = await commitIngest(upload, committedBytes, contentLength, filename, contentType, signal, fetchFn);
         skipAbortOnExit = true;
-        await sendToBackground({
+        await sendFn({
             type: 'DOWNLOAD_DONE',
             job_id: jobId,
             mode: 'mv3_loopback',
@@ -424,7 +511,7 @@ async function runTier1Download(job) {
         });
     } catch (err) {
         if (!ingestAborted && !skipAbortOnExit) {
-            await abortIngest(upload, err?.errorCode || err?.message || 'download_failed');
+            await abortIngest(upload, err?.errorCode || err?.message || 'download_failed', fetchFn);
             ingestAborted = true;
         }
         const errorCode = err instanceof DownloadError ? err.errorCode : 'source_unavailable';
@@ -433,7 +520,7 @@ async function runTier1Download(job) {
         const fallbackRecommended = err instanceof DownloadError
             ? err.fallbackRecommended
             : err?.name === 'TypeError';
-        await sendToBackground({
+        await sendFn({
             type: 'DOWNLOAD_FAILED',
             job_id: jobId,
             error_code: errorCode,
@@ -443,6 +530,7 @@ async function runTier1Download(job) {
             fallback_to_downloads_recommended: fallbackRecommended,
         });
     } finally {
+        clearStallDeadline();
         clearInterval(heartbeatTimer);
         activeControllers.delete(jobId);
         if (upload && typeof upload === 'object') {

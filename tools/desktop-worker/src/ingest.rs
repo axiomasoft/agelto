@@ -172,6 +172,10 @@ impl IngestServer {
         self.port
     }
 
+    pub fn staging_dir(&self) -> &std::path::Path {
+        &self.staging_dir
+    }
+
     pub async fn register_job(
         &self,
         job_id: &str,
@@ -238,18 +242,21 @@ impl IngestServer {
         true
     }
 
-    pub async fn take_committed(&self, job_id: &str) -> Option<CommittedUpload> {
-        let entry = {
-            let mut guard = self.jobs.write().await;
-            guard.remove(job_id)
-        }?;
+    pub async fn take_committed_for_profile(
+        &self,
+        job_id: &str,
+        profile: &str,
+    ) -> Option<CommittedUpload> {
+        let mut guard = self.jobs.write().await;
+        let entry = guard.get(job_id)?.clone();
         let mut inner = entry.lock().await;
+        if inner.profile != profile || !matches!(inner.state, IngestJobState::Committed(_)) {
+            return None;
+        }
+        guard.remove(job_id);
         match std::mem::replace(&mut inner.state, IngestJobState::Aborted) {
             IngestJobState::Committed(committed) => Some(committed),
-            _ => {
-                inner.invalidate_and_abort();
-                None
-            }
+            _ => unreachable!(),
         }
     }
 
@@ -262,6 +269,21 @@ impl IngestServer {
             let mut inner = entry.lock().await;
             inner.invalidate_and_abort();
         }
+    }
+
+    pub async fn abort_job_for_profile(&self, job_id: &str, profile: &str) -> bool {
+        let mut guard = self.jobs.write().await;
+        let Some(entry) = guard.get(job_id).cloned() else {
+            return false;
+        };
+        let mut inner = entry.lock().await;
+        if inner.profile != profile {
+            return false;
+        }
+        inner.invalidate_and_abort();
+        drop(inner);
+        guard.remove(job_id);
+        true
     }
 
     pub async fn shutdown(&self) {
@@ -748,6 +770,76 @@ async fn handle_put_chunk(
         return false;
     };
 
+    {
+        let job = job_arc.lock().await;
+        if !job.verify_token(provided_token, now_unix_ms()) {
+            write_response(
+                stream,
+                "401 Unauthorized",
+                Some(EXPECTED_EXTENSION_ORIGIN),
+                false,
+                Some(json!({"error": "unauthorized"}).to_string()),
+            )
+            .await;
+            return false;
+        }
+
+        if seq != job.expected_seq || chunk_offset != job.written_bytes {
+            write_response(
+                stream,
+                "409 Conflict",
+                Some(EXPECTED_EXTENSION_ORIGIN),
+                false,
+                Some(
+                    json!({
+                        "error": "chunk_sequence_or_offset_mismatch",
+                        "expected_seq": job.expected_seq,
+                        "expected_offset": job.written_bytes,
+                    })
+                    .to_string(),
+                ),
+            )
+            .await;
+            return false;
+        }
+
+        if job
+            .written_bytes
+            .checked_add(content_length)
+            .is_none_or(|total| total > job.max_bytes)
+        {
+            drop(job);
+            let mut job = job_arc.lock().await;
+            job.invalidate_and_abort();
+            write_response(
+                stream,
+                "413 Payload Too Large",
+                Some(EXPECTED_EXTENSION_ORIGIN),
+                false,
+                Some(json!({"error": "max_bytes_exceeded"}).to_string()),
+            )
+            .await;
+            return false;
+        }
+    }
+
+    // Buffer the entire bounded (<= 4 MiB) chunk in RAM BEFORE touching `.part` or SHA-256 state,
+    // so an interrupted/truncated PUT body can never corrupt the staging file or digest.
+    let chunk_len = content_length as usize;
+    let mut chunk_buf = vec![0u8; chunk_len];
+    let mut read_offset = 0usize;
+    while read_offset < chunk_len {
+        let end = (read_offset + STREAM_SLICE_BYTES).min(chunk_len);
+        let read_res = tokio::select! {
+            _ = cancel.cancelled() => return false,
+            res = tokio::time::timeout(READ_BODY_TIMEOUT, read_exact_buffered(stream, read_buf, &mut chunk_buf[read_offset..end])) => res,
+        };
+        if !matches!(read_res, Ok(Ok(()))) {
+            return false;
+        }
+        read_offset = end;
+    }
+
     let mut job = job_arc.lock().await;
     if !job.verify_token(provided_token, now_unix_ms()) {
         write_response(
@@ -797,22 +889,14 @@ async fn handle_put_chunk(
         return false;
     }
 
-    let mut remaining = content_length as usize;
-
-    // On seq == 0, inspect the first 8 KiB BEFORE touching disk for Anubis/HTML rejection!
-    if seq == 0 {
-        let prefix_len = remaining.min(ANUBIS_PREFIX_BYTES);
-        let mut prefix = vec![0u8; prefix_len];
-        let read_prefix = tokio::select! {
-            _ = cancel.cancelled() => return false,
-            res = tokio::time::timeout(READ_BODY_TIMEOUT, read_exact_buffered(stream, read_buf, &mut prefix)) => res,
-        };
-        if !matches!(read_prefix, Ok(Ok(()))) {
-            return false;
-        }
-        remaining -= prefix_len;
-
-        if is_disallowed_html_or_anubis(&prefix) {
+    // Enforce the 8 KiB Anubis/HTML guard BEFORE opening or writing to `.part` on disk.
+    if job.prefix_buf.len() < ANUBIS_PREFIX_BYTES {
+        let need = ANUBIS_PREFIX_BYTES - job.prefix_buf.len();
+        let take = need.min(chunk_buf.len());
+        let mut check_prefix = Vec::with_capacity(job.prefix_buf.len() + take);
+        check_prefix.extend_from_slice(&job.prefix_buf);
+        check_prefix.extend_from_slice(&chunk_buf[..take]);
+        if is_disallowed_html_or_anubis(&check_prefix) {
             job.invalidate_and_abort();
             write_response(
                 stream,
@@ -824,8 +908,10 @@ async fn handle_put_chunk(
             .await;
             return false;
         }
+        job.prefix_buf = check_prefix;
+    }
 
-        // Open `.part` file with strict 0600 permissions only after first 8 KiB passes guard.
+    if job.file.is_none() {
         let file = match OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -850,71 +936,23 @@ async fn handle_put_chunk(
         };
         let _ = fs::set_permissions(&job.staging_path, fs::Permissions::from_mode(0o600));
         job.file = Some(file);
-
-        if let Some(f) = job.file.as_mut()
-            && f.write_all(&prefix).await.is_err()
-        {
-            job.invalidate_and_abort();
-            write_response(
-                stream,
-                "500 Internal Server Error",
-                Some(EXPECTED_EXTENSION_ORIGIN),
-                false,
-                Some(json!({"error": "staging_write_failed"}).to_string()),
-            )
-            .await;
-            return false;
-        }
-        job.prefix_buf.extend_from_slice(&prefix);
-        job.hasher.update(&prefix);
     }
 
-    let mut slice_buf = vec![0u8; remaining.min(STREAM_SLICE_BYTES)];
-    while remaining > 0 {
-        let to_read = remaining.min(slice_buf.len());
-        let slice = &mut slice_buf[..to_read];
-        let read_res = tokio::select! {
-            _ = cancel.cancelled() => return false,
-            res = tokio::time::timeout(READ_BODY_TIMEOUT, read_exact_buffered(stream, read_buf, slice)) => res,
-        };
-        if !matches!(read_res, Ok(Ok(()))) {
-            return false;
-        }
-        if job.prefix_buf.len() < ANUBIS_PREFIX_BYTES {
-            let need = ANUBIS_PREFIX_BYTES - job.prefix_buf.len();
-            let take = need.min(slice.len());
-            job.prefix_buf.extend_from_slice(&slice[..take]);
-            if is_disallowed_html_or_anubis(&job.prefix_buf) {
-                job.invalidate_and_abort();
-                write_response(
-                    stream,
-                    "422 Unprocessable Entity",
-                    Some(EXPECTED_EXTENSION_ORIGIN),
-                    false,
-                    Some(json!({"error": "anubis_or_html_payload"}).to_string()),
-                )
-                .await;
-                return false;
-            }
-        }
-        if let Some(f) = job.file.as_mut()
-            && f.write_all(slice).await.is_err()
-        {
-            job.invalidate_and_abort();
-            write_response(
-                stream,
-                "500 Internal Server Error",
-                Some(EXPECTED_EXTENSION_ORIGIN),
-                false,
-                Some(json!({"error": "staging_write_failed"}).to_string()),
-            )
-            .await;
-            return false;
-        }
-        job.hasher.update(slice);
-        remaining -= to_read;
+    if let Some(f) = job.file.as_mut()
+        && f.write_all(&chunk_buf).await.is_err()
+    {
+        job.invalidate_and_abort();
+        write_response(
+            stream,
+            "500 Internal Server Error",
+            Some(EXPECTED_EXTENSION_ORIGIN),
+            false,
+            Some(json!({"error": "staging_write_failed"}).to_string()),
+        )
+        .await;
+        return false;
     }
-
+    job.hasher.update(&chunk_buf);
     job.written_bytes += content_length;
     job.expected_seq += 1;
 
@@ -1551,7 +1589,10 @@ mod tests {
             "token replay must fail with 401, got: {replay_resp}"
         );
 
-        let committed = srv.take_committed("job-4mib-1").await.unwrap();
+        let committed = srv
+            .take_committed_for_profile("job-4mib-1", "alpha")
+            .await
+            .unwrap();
         assert_eq!(committed.sha256_hex, expected_sha);
         assert_eq!(committed.size_bytes, total as u64);
         assert_eq!(committed.filename.as_deref(), Some("ЛСР_01.zip"));
@@ -1657,6 +1698,141 @@ mod tests {
         assert!(is_disallowed_html_or_anubis(
             "Не удалось подтвердить, что запрос выполнен пользователем".as_bytes()
         ));
+
+        srv.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn interrupted_put_chunk_leaves_staging_file_and_sha256_completely_uncorrupted() {
+        let dir = tempfile::tempdir().unwrap();
+        let srv = IngestServer::start(dir.path().to_path_buf()).await.unwrap();
+        let reg = srv
+            .register_job(
+                "job-atomic-1",
+                "alpha",
+                1024 * 1024,
+                Duration::from_secs(60),
+            )
+            .await
+            .unwrap();
+        let port = srv.port();
+
+        let mut chunk0 = vec![0x33u8; 4096];
+        chunk0[0..4].copy_from_slice(b"PK\x03\x04");
+        let chunk1 = vec![0x77u8; 4096];
+
+        let mut expected_hasher = Sha256::new();
+        expected_hasher.update(&chunk0);
+        expected_hasher.update(&chunk1);
+        let expected_sha = hex::encode(expected_hasher.finalize());
+
+        // 1. Upload chunk 0 completely
+        let mut conn0 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let h0 = format!(
+            "PUT /v1/jobs/job-atomic-1/chunks/0 HTTP/1.1\r\n\
+             Host: 127.0.0.1:{port}\r\n\
+             Origin: {EXPECTED_EXTENSION_ORIGIN}\r\n\
+             Sec-Fetch-Site: none\r\n\
+             Authorization: Bearer {}\r\n\
+             Content-Type: application/octet-stream\r\n\
+             X-Chunk-Offset: 0\r\n\
+             Content-Length: 4096\r\n\
+             Connection: close\r\n\r\n",
+            reg.bearer_token.as_str()
+        );
+        conn0.write_all(h0.as_bytes()).await.unwrap();
+        conn0.write_all(&chunk0).await.unwrap();
+        let mut r0 = String::new();
+        conn0.read_to_string(&mut r0).await.unwrap();
+        assert!(r0.starts_with("HTTP/1.1 204"), "chunk 0 resp: {r0}");
+
+        // 2. Start chunk 1 with Content-Length: 4096, send only 256 garbage bytes and drop!
+        {
+            let mut truncated = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let h_trunc = format!(
+                "PUT /v1/jobs/job-atomic-1/chunks/1 HTTP/1.1\r\n\
+                 Host: 127.0.0.1:{port}\r\n\
+                 Origin: {EXPECTED_EXTENSION_ORIGIN}\r\n\
+                 Sec-Fetch-Site: none\r\n\
+                 Authorization: Bearer {}\r\n\
+                 Content-Type: application/octet-stream\r\n\
+                 X-Chunk-Offset: 4096\r\n\
+                 Content-Length: 4096\r\n\r\n",
+                reg.bearer_token.as_str()
+            );
+            truncated.write_all(h_trunc.as_bytes()).await.unwrap();
+            truncated.write_all(&vec![0xFFu8; 256]).await.unwrap();
+            truncated.flush().await.unwrap();
+            drop(truncated);
+        }
+
+        // Wait briefly for server handler to observe EOF on truncated connection
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // Staging file MUST still be exact 4096 bytes of chunk 0 with zero partial bytes from truncated PUT!
+        let part_bytes = fs::read(dir.path().join("job-atomic-1.part")).unwrap();
+        assert_eq!(part_bytes.len(), 4096);
+        assert_eq!(part_bytes, chunk0);
+
+        // 3. Retry valid chunk 1 and commit -> SHA-256 and file contents must be 100% uncorrupted!
+        let mut conn1 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let h1 = format!(
+            "PUT /v1/jobs/job-atomic-1/chunks/1 HTTP/1.1\r\n\
+             Host: 127.0.0.1:{port}\r\n\
+             Origin: {EXPECTED_EXTENSION_ORIGIN}\r\n\
+             Sec-Fetch-Site: none\r\n\
+             Authorization: Bearer {}\r\n\
+             Content-Type: application/octet-stream\r\n\
+             X-Chunk-Offset: 4096\r\n\
+             Content-Length: 4096\r\n\r\n",
+            reg.bearer_token.as_str()
+        );
+        conn1.write_all(h1.as_bytes()).await.unwrap();
+        conn1.write_all(&chunk1).await.unwrap();
+        let mut rbuf = [0u8; 512];
+        let n1 = conn1.read(&mut rbuf).await.unwrap();
+        assert!(String::from_utf8_lossy(&rbuf[..n1]).starts_with("HTTP/1.1 204"));
+
+        let commit_body = json!({
+            "total_bytes": 8192,
+            "expected_content_length": 8192,
+            "filename": "clean.zip",
+            "content_type": "application/zip"
+        })
+        .to_string();
+        let hc = format!(
+            "POST /v1/jobs/job-atomic-1/commit HTTP/1.1\r\n\
+             Host: 127.0.0.1:{port}\r\n\
+             Origin: {EXPECTED_EXTENSION_ORIGIN}\r\n\
+             Sec-Fetch-Site: none\r\n\
+             Authorization: Bearer {}\r\n\
+             Content-Type: application/json\r\n\
+             Content-Length: {}\r\n\
+             Connection: close\r\n\r\n{commit_body}",
+            reg.bearer_token.as_str(),
+            commit_body.len()
+        );
+        conn1.write_all(hc.as_bytes()).await.unwrap();
+        let mut commit_raw = Vec::new();
+        conn1.read_to_end(&mut commit_raw).await.unwrap();
+        let commit_text = String::from_utf8_lossy(&commit_raw);
+        assert!(
+            commit_text.starts_with("HTTP/1.1 200"),
+            "got: {commit_text}"
+        );
+        let body_part = commit_text.split("\r\n\r\n").nth(1).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(body_part).unwrap();
+        assert_eq!(parsed["sha256"], expected_sha);
+        assert_eq!(parsed["bytes"], 8192);
+
+        let committed = srv
+            .take_committed_for_profile("job-atomic-1", "alpha")
+            .await
+            .unwrap();
+        assert_eq!(committed.sha256_hex, expected_sha);
+        let final_disk = fs::read(&committed.staging_path).unwrap();
+        assert_eq!(&final_disk[..4096], &chunk0[..]);
+        assert_eq!(&final_disk[4096..], &chunk1[..]);
 
         srv.shutdown().await;
     }

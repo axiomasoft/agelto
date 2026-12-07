@@ -98,6 +98,63 @@ fn quote(path: &Path) -> Result<String> {
     ))
 }
 
+pub fn ensure_profile_download_preferences(path: &Path, name: &str) -> Result<()> {
+    valid_name(name)?;
+    let root = profile_root(path, name);
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(root.join("data"))?;
+    let downloads_dir = root.join("downloads");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(&downloads_dir)?;
+    fs::set_permissions(&downloads_dir, fs::Permissions::from_mode(0o700))?;
+
+    let prefs_path = root.join("data/Default/Preferences");
+    let mut prefs_map = if prefs_path.is_file() {
+        match fs::read(&prefs_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        {
+            Some(Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        }
+    } else {
+        serde_json::Map::new()
+    };
+    let before = Value::Object(prefs_map.clone());
+
+    let download_entry = prefs_map
+        .entry("download".to_string())
+        .or_insert_with(|| json!({}));
+    if !download_entry.is_object() {
+        *download_entry = json!({});
+    }
+    if let Some(dl_obj) = download_entry.as_object_mut() {
+        dl_obj.insert("default_directory".to_string(), json!(downloads_dir));
+        dl_obj.insert("prompt_for_download".to_string(), json!(false));
+    }
+
+    let sb_entry = prefs_map
+        .entry("safebrowsing".to_string())
+        .or_insert_with(|| json!({}));
+    if !sb_entry.is_object() {
+        *sb_entry = json!({});
+    }
+    if let Some(sb_obj) = sb_entry.as_object_mut() {
+        sb_obj.insert("enabled".to_string(), json!(false));
+        sb_obj.insert("enhanced".to_string(), json!(false));
+    }
+
+    let after = Value::Object(prefs_map);
+    if !prefs_path.exists() || before != after {
+        install_file(&prefs_path, &serde_json::to_vec_pretty(&after)?, 0o600)?;
+    }
+    Ok(())
+}
+
 pub async fn create(db: &mut SqliteConnection, path: &Path, name: &str) -> Result<Value> {
     valid_name(name)?;
     let root = profile_root(path, name);
@@ -114,38 +171,12 @@ pub async fn create(db: &mut SqliteConnection, path: &Path, name: &str) -> Resul
         .join("data/NativeMessagingHosts")
         .join(format!("{HOST}.json"));
     install_file(&config, &serde_json::to_vec_pretty(&manifest)?, 0o600)?;
+    ensure_profile_download_preferences(path, name)?;
+    // Register profile as launchable ONLY after filesystem/Preferences setup is complete.
     sqlx::query("INSERT INTO desktop_profiles(name) VALUES(?) ON CONFLICT(name) DO NOTHING")
         .bind(name)
         .execute(db)
         .await?;
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(root.join("data"))?;
-    let downloads_dir = root.join("downloads");
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(&downloads_dir)?;
-    fs::set_permissions(&downloads_dir, fs::Permissions::from_mode(0o700))?;
-    let prefs_path = root.join("data/Default/Preferences");
-    if !prefs_path.exists() {
-        let initial_prefs = json!({
-            "download": {
-                "default_directory": downloads_dir,
-                "prompt_for_download": false
-            },
-            "safebrowsing": {
-                "enabled": false,
-                "enhanced": false
-            }
-        });
-        install_file(
-            &prefs_path,
-            &serde_json::to_vec_pretty(&initial_prefs)?,
-            0o600,
-        )?;
-    }
     Ok(
         json!({"profile":name,"directory":root.join("data"),"extension":crate::resolve_asset("extension")}),
     )
@@ -1178,11 +1209,7 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                 obj.insert("job_id".to_string(), json!(job_id));
                 obj.remove("id");
             }
-            let timeout = if method == "download_tier2_complete" {
-                Duration::from_secs(90)
-            } else {
-                Duration::from_secs(10)
-            };
+            let timeout = Duration::from_secs(10);
             query_daemon_unix(path, &json!({"download_event": forwarded}), timeout)
                 .map_err(|e| anyhow::anyhow!(e))
         }
@@ -1331,4 +1358,49 @@ pub async fn serve(db: &mut SqliteConnection, path: &Path, name: &str, origin: &
         .execute(db)
         .await?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconciles_tier2_download_preferences_without_clobbering_unrelated_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("jobs.sqlite");
+        let root = profile_root(&db, "pxm-1");
+        let prefs_path = root.join("data/Default/Preferences");
+        fs::create_dir_all(prefs_path.parent().unwrap()).unwrap();
+        let existing = json!({
+            "browser": {
+                "show_home_button": true,
+                "custom_flag": "keep-me"
+            },
+            "download": {
+                "default_directory": "/home/user/Downloads",
+                "prompt_for_download": true,
+                "extensions_to_open": "pdf"
+            },
+            "profile": {
+                "name": "Operator Profile"
+            }
+        });
+        fs::write(&prefs_path, serde_json::to_vec_pretty(&existing).unwrap()).unwrap();
+
+        ensure_profile_download_preferences(&db, "pxm-1").unwrap();
+
+        let updated: Value = serde_json::from_slice(&fs::read(&prefs_path).unwrap()).unwrap();
+        let expected_dl_dir = root.join("downloads");
+        assert_eq!(
+            updated["download"]["default_directory"],
+            json!(expected_dl_dir)
+        );
+        assert_eq!(updated["download"]["prompt_for_download"], json!(false));
+        assert_eq!(updated["download"]["extensions_to_open"], json!("pdf"));
+        assert_eq!(updated["safebrowsing"]["enabled"], json!(false));
+        assert_eq!(updated["safebrowsing"]["enhanced"], json!(false));
+        assert_eq!(updated["browser"]["show_home_button"], json!(true));
+        assert_eq!(updated["browser"]["custom_flag"], json!("keep-me"));
+        assert_eq!(updated["profile"]["name"], json!("Operator Profile"));
+    }
 }
