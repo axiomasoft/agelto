@@ -135,10 +135,10 @@ class SchemaInventoryTest(unittest.TestCase):
     def test_complete_inventory_and_full_document_pass(self):
         # Приложение загружает также таблицы пакета Proxyma.
         self.assertEqual(self.inventory["current_item"], "P3.17")
-        self.assertEqual(len(self.inventory["migrations"]), 71)
-        self.assertEqual(len(self.inventory["baseline"]["tables"]), 172)
+        self.assertEqual(len(self.inventory["migrations"]), 67)
+        self.assertEqual(len(self.inventory["baseline"]["tables"]), 151)
         # Sealed coverage/publication metadata, estimate provenance and repair ownership are required.
-        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 2026)
+        self.assertEqual(sum(len(t["columns"]) for t in self.inventory["baseline"]["tables"].values()), 1860)
         adapter_columns = {c["column_name"]: (c["udt_name"], c["is_nullable"])
                            for c in self.inventory["baseline"]["tables"]["prc_outbound_operations"]["columns"]
                            if c["column_name"] in ("adapter_health_id", "adapter_health_epoch")}
@@ -215,17 +215,20 @@ class SchemaInventoryTest(unittest.TestCase):
         self.inventory["conventions"]["work_states"].append("partial")
         self.assertRejected("nine canonical values")
         self.inventory = copy.deepcopy(self.original)
-        self.inventory["baseline"]["enums"]["prc_process_work_state"].append("partial")
-        self.assertRejected("work state ENUM differs")
+        self.inventory["baseline"]["enums"]["dummy_enum"] = ["a"]
+        self.assertRejected("PG ENUM types are forbidden")
         self.inventory = copy.deepcopy(self.original)
-        self.inventory["carriers"]["prc_network_permit_scopes"]["columns"]["budget_id"]["references"]["on_delete"] = "CASCADE"
+        self.inventory["carriers"]["prc_process_work"]["columns"]["state"]["type"] = "text_custom"
+        self.assertRejected("work state column must be text")
+        self.inventory = copy.deepcopy(self.original)
+        self.inventory["carriers"]["prc_process_reservations"]["columns"]["work_id"]["references"]["on_delete"] = "CASCADE"
         self.assertRejected("unauthorized CASCADE")
 
     def test_composition_child_cascade_and_budget_fk_are_mandatory(self):
-        self.inventory["carriers"]["prc_network_permit_scopes"]["columns"]["permit_id"]["references"]["on_delete"] = "NO ACTION"
+        self.inventory["carriers"]["prc_process_reservations"]["columns"]["admission_group_id"]["references"]["on_delete"] = "NO ACTION"
         self.assertRejected("composition-child CASCADE missing")
         self.inventory = copy.deepcopy(self.original)
-        del self.inventory["carriers"]["prc_network_permit_scopes"]["columns"]["budget_id"]["references"]
+        del self.inventory["carriers"]["prc_process_reservations"]["columns"]["lane_id"]["references"]
         self.assertRejected("target FK contract differs")
 
     def test_placeholder_and_premature_subject_fk_fail(self):
@@ -254,13 +257,13 @@ class SchemaInventoryTest(unittest.TestCase):
         self.inventory["staging"][5]["active"].append("screening")
         self.assertRejected("real handler precedes owning cutover")
         self.inventory = copy.deepcopy(self.original)
-        self.inventory["baseline"]["enums"]["prc_process_stage"].remove("download")
-        self.assertRejected("current stage ENUM differs")
+        self.inventory["carriers"]["prc_process_work"]["columns"]["stage"]["type"] = "text_custom"
+        self.assertRejected("stage column must be text")
 
     def test_real_enum_labels_and_order_are_checked(self):
         actual = self.baseline_actual()
-        actual["catalog"]["enums"]["llm_remote_provider"].reverse()
-        self.assertRejected("real ENUM labels differ from inventory", actual=actual)
+        actual["catalog"]["enums"]["llm_remote_provider"] = ["openai"]
+        self.assertRejected("real PG ENUM types must be empty", actual=actual)
 
     def test_missing_work_check_and_index_fail(self):
         work = self.inventory["carriers"]["prc_process_work"]

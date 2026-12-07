@@ -8,7 +8,6 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -34,6 +33,7 @@ return new class extends Migration
                 ->constrained(table: (new Estimate)->getTable())
                 ->nullOnDelete();
 
+            $table->text('document_type')->comment('тип документа, к которому относится правка; значения — AiDocumentType');
             $table->text('field_path')->nullable()->comment('JSONPath конкретного поля; null = весь документ');
             $table->text('reason')->comment('wrong_value/missed_row/extra_row/wrong_type/split_error/other');
             $table->text('content')->comment('текст оператора «что не так»');
@@ -49,10 +49,6 @@ return new class extends Migration
 
             $table->timestamps();
         });
-
-        DB::statement("ALTER TABLE {$this->table()}
-            ADD COLUMN document_type prc_ai_document_type NOT NULL");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'тип документа, к которому относится правка; значения — AiDocumentType'");
 
     }
 

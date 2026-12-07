@@ -22,7 +22,8 @@ return new class extends Migration
                 ->cascadeOnDelete();
 
             // text + PHP Backed enum (App\Enums\Procurement\Estimate\ResourceType), не Postgres native enum.
-            $table->text('resource_type')->comment('labor/machine/material/overhead/other');
+            $table->text('resource_type')->comment('labor|machine|material|equipment|overhead|other');
+            $table->boolean('is_deductible')->default(false);
             $table->text('code')->nullable();
             $table->text('name');
             $table->text('unit')->nullable()->comment('цитата документа; база+множитель — соседние колонки');
@@ -32,6 +33,8 @@ return new class extends Migration
 
             // индекс пересчёта — скаляр на ресурсе.
             $table->text('index_code')->nullable();
+            $table->decimal('transport_cost', 18, 4)->nullable();
+            $table->decimal('zsr_cost', 18, 4)->nullable();
 
             $table->timestamps();
             $table->jsonb('analysis_provenance')->nullable();

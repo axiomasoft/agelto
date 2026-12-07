@@ -67,9 +67,9 @@ return new class extends Migration
         });
 
         DB::statement("ALTER TABLE {$this->table()}
-            ADD COLUMN document_type prc_ai_document_type NULL,
-            ADD COLUMN step prc_ai_analysis_step NOT NULL,
-            ADD COLUMN status prc_ai_result_status NOT NULL");
+            ADD COLUMN document_type text NULL,
+            ADD COLUMN step text NOT NULL,
+            ADD COLUMN status text NOT NULL");
         DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'вердикт скрининга; значения — AiDocumentType'");
         DB::statement("COMMENT ON COLUMN {$this->table()}.step IS 'screening/extraction'");
         DB::statement("COMMENT ON COLUMN {$this->table()}.status IS 'Accepted result metadata; execution authority is prc_process_work.'");

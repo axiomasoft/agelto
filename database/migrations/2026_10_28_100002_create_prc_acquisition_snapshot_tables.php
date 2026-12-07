@@ -15,7 +15,7 @@ return new class extends Migration
               procurement_id bigint NOT NULL REFERENCES prc_procurements(id),
               input_revision bigint NOT NULL CHECK(input_revision>=1),
               part_key text NOT NULL,
-              completeness prc_detail_completeness NOT NULL,
+              completeness text NOT NULL,
               result_ref jsonb NOT NULL,
               result_ref_schema_version smallint NOT NULL,
               source_version text NULL,

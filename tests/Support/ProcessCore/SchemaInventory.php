@@ -234,12 +234,11 @@ final class SchemaInventory
         }
 
         $enums = $inventory['baseline']['enums'] ?? [];
+        $require($enums === [], 'PG ENUM types are forbidden in baseline.enums');
         $work = $carriers['prc_process_work'] ?? [];
-        $require(($work['columns']['state']['type'] ?? null) === 'prc_process_work_state'
-            && ($enums['prc_process_work_state'] ?? null) === self::STATES, 'work state ENUM differs from nine canonical values');
+        $require(($work['columns']['state']['type'] ?? null) === 'text', 'work state column must be text');
         foreach (['prc_process_work', 'prc_operation_intents', 'prc_process_reservations', 'prc_process_handler_holds'] as $name) {
-            $require(($carriers[$name]['columns']['stage']['type'] ?? null) === 'prc_process_stage'
-                && ($enums['prc_process_stage'] ?? null) === array_keys(self::OWNERS), 'current stage ENUM differs from SchemaSupportedStages: '.$name);
+            $require(($carriers[$name]['columns']['stage']['type'] ?? null) === 'text', 'stage column must be text: '.$name);
         }
         foreach (['provider_recovery_due_check', 'owner_check', 'checkpoint_schema_check', 'running_lease_check', 'admitted_claim_check', 'due_state_check'] as $rule) {
             $require(str_contains(implode(' ', $work['constraints'] ?? []), 'prc_process_work_'.$rule), 'missing work CHECK: '.$rule);
@@ -363,6 +362,7 @@ final class SchemaInventory
     private static function checkCatalog(array $baseline, array $enums, array $actual, callable $require): void
     {
         $catalog = $actual['catalog'];
+        $require(($catalog['enums'] ?? []) === [], 'real PG ENUM types must be empty');
         $require(self::canonicalizeMaps($catalog['enums'] ?? []) === self::canonicalizeMaps($enums), 'real ENUM labels differ from inventory');
         $children = array_map(static fn (array $p): string => preg_replace('/^public\./', '', $p['child']), $catalog['partitions']);
         preg_match_all('/CREATE TABLE public\.(\w+) \(\n[\s\S]*?\n\)[^;]*;/', $actual['schema'], $matches, PREG_SET_ORDER);

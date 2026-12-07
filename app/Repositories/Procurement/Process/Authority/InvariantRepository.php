@@ -49,7 +49,7 @@ final readonly class InvariantRepository
         foreach (StageCode::cases() as $stage) {
             $keys = $this->policy->requiredLanes($stage);
             sort($keys, SORT_STRING);
-            $values[] = '(?::prc_process_stage, ?::text[], ?::text)';
+            $values[] = '(?::text, ?::text[], ?::text)';
             array_push($bindings, $stage->value, '{'.implode(',', $keys).'}', $this->policy->requiredLaneSetHash($stage)->hex);
         }
         $required = implode(', ', $values);

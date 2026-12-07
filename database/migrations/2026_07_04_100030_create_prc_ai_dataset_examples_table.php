@@ -8,7 +8,6 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\User;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -37,6 +36,8 @@ return new class extends Migration
                 ->constrained(table: (new Analysis)->getTable())
                 ->nullOnDelete();
 
+            $table->text('document_type')->comment('тип разобранного документа — эталон всегда про конкретный документ, значения AiDocumentType');
+            $table->text('task')->comment('screening/extraction');
             $table->jsonb('gold')->nullable();
             $table->text('gold_ref')->nullable()->comment('object storage — для крупных эталонов');
             $table->text('source')->comment('llm/manual/corrected');
@@ -52,12 +53,6 @@ return new class extends Migration
 
             $table->timestamps();
         });
-
-        DB::statement("ALTER TABLE {$this->table()}
-            ADD COLUMN document_type prc_ai_document_type NOT NULL,
-            ADD COLUMN task prc_ai_analysis_step NOT NULL");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'тип разобранного документа — эталон всегда про конкретный документ, значения AiDocumentType'");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.task IS 'screening/extraction'");
 
     }
 

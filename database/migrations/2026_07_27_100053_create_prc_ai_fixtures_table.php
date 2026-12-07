@@ -8,7 +8,6 @@ use App\Models\Procurement\Document\Document;
 use App\Models\User;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -24,6 +23,8 @@ return new class extends Migration
             $table->id();
 
             $table->text('code')->unique();
+            $table->text('document_type')->comment('фактический тип файла = ожидаемый вердикт скрининга; значения — AiDocumentType');
+            $table->text('owner_document_type')->comment('тип, чей анализатор владеет корпусом и валидирует type_profile (§6.1 document-type-axis.md)');
             $table->text('source_format');
             $table->text('storage_path');
             $table->text('disk')->nullable()->comment('null = диск эталонов config(ai.fixtures.disk)');
@@ -59,12 +60,6 @@ return new class extends Migration
 
             $table->timestamps();
         });
-
-        DB::statement("ALTER TABLE {$this->table()}
-            ADD COLUMN document_type prc_ai_document_type NOT NULL,
-            ADD COLUMN owner_document_type prc_ai_document_type NOT NULL");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'фактический тип файла = ожидаемый вердикт скрининга; значения — AiDocumentType'");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.owner_document_type IS 'тип, чей анализатор владеет корпусом и валидирует type_profile (§6.1 document-type-axis.md)'");
 
         Schema::table((new DatasetExample)->getTable(), function (Blueprint $table): void {
             $table->foreign('fixture_id')

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Process\Core\DiscoveryOutcome;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Models\Procurement\Procurement;
@@ -12,21 +13,6 @@ use Illuminate\Support\Str;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
 pest()->group('ledger-authority');
-
-/** @return list<string> */
-function processLedgerEnumValues(string $table, string $column): array
-{
-    return array_map(
-        static fn (object $row): string => $row->enumlabel,
-        DB::select(
-            'SELECT e.enumlabel FROM pg_enum e
-             JOIN pg_attribute a ON a.atttypid = e.enumtypid
-             WHERE a.attrelid = to_regclass(?) AND a.attname = ?
-             ORDER BY e.enumsortorder',
-            [$table, $column],
-        ),
-    );
-}
 
 test('baseline создаёт весь ledger в порядке FK и не создаёт prc_process_controls', function (): void {
     $tables = collect(DB::select("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"))->pluck('tablename');
@@ -68,29 +54,43 @@ test('partial indexes due lease claim fairness provider recovery и fault budget
            AND tablename IN ('prc_process_work','prc_process_attempts','prc_admission_groups','prc_operation_intents','prc_process_incidents','prc_process_outbox','prc_process_transitions')",
     ))->mapWithKeys(fn (object $row): array => [$row->indexname => $row->indexdef]);
 
-    expect($indexes['prc_process_work_due_idx'])->toEndWith("(due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::prc_process_work_state, 'deferred'::prc_process_work_state]))")
-        ->and($indexes['prc_process_work_lease_idx'])->toEndWith("(lease_until, id) WHERE (state = 'running'::prc_process_work_state)")
-        ->and($indexes['prc_process_work_claim_idx'])->toEndWith("(dispatch_claim_until, id) WHERE (state = 'admitted'::prc_process_work_state)")
-        ->and($indexes['prc_process_work_fairness_idx'])->toEndWith("(stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::prc_process_work_state, 'deferred'::prc_process_work_state]))")
-        ->and($indexes['prc_process_work_provider_recovery_due_idx'])->toEndWith("(provider_recovery_due_at, id) WHERE ((state = 'blocked'::prc_process_work_state) AND (reason_code = 'provider_result_unknown'::text))")
+    expect($indexes['prc_process_work_due_idx'])->toEndWith("(due_at, priority, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))")
+        ->and($indexes['prc_process_work_lease_idx'])->toEndWith("(lease_until, id) WHERE (state = 'running'::text)")
+        ->and($indexes['prc_process_work_claim_idx'])->toEndWith("(dispatch_claim_until, id) WHERE (state = 'admitted'::text)")
+        ->and($indexes['prc_process_work_fairness_idx'])->toEndWith("(stage, cohort_key, created_at, id) WHERE (state = ANY (ARRAY['ready'::text, 'deferred'::text]))")
+        ->and($indexes['prc_process_work_provider_recovery_due_idx'])->toEndWith("(provider_recovery_due_at, id) WHERE ((state = 'blocked'::text) AND (reason_code = 'provider_result_unknown'::text))")
         ->and($indexes['prc_process_attempts_work_fault_idx'])->toEndWith('(work_id, handler_version) WHERE ((fault_signature IS NOT NULL) AND (finished_at IS NOT NULL))')
         ->and($indexes['prc_process_attempts_fault_policy_pending_idx'])->toEndWith('(finished_at, id) WHERE ((fault_signature IS NOT NULL) AND (fault_policy_checked_at IS NULL))')
-        ->and($indexes['prc_admission_groups_active_work_unique'])->toStartWith('CREATE UNIQUE INDEX')->toEndWith("(work_id) WHERE (state <> 'released'::prc_admission_group_state)")
-        ->and($indexes['prc_operation_intents_one_active_unique'])->toStartWith('CREATE UNIQUE INDEX')->toEndWith("(stage, subject_kind, subject_id) WHERE (state = 'active'::prc_operation_intents_state)")
-        ->and($indexes['prc_process_incidents_active_fingerprint_unique'])->toEndWith("(fingerprint) WHERE (state <> 'resolved'::prc_process_incidents_state)")
+        ->and($indexes['prc_admission_groups_active_work_unique'])->toStartWith('CREATE UNIQUE INDEX')->toEndWith("(work_id) WHERE (state <> 'released'::text)")
+        ->and($indexes['prc_operation_intents_one_active_unique'])->toStartWith('CREATE UNIQUE INDEX')->toEndWith("(stage, subject_kind, subject_id) WHERE (state = 'active'::text)")
+        ->and($indexes['prc_process_incidents_active_fingerprint_unique'])->toEndWith("(fingerprint) WHERE (state <> 'resolved'::text)")
         ->and($indexes['prc_process_outbox_pending_idx'])->toEndWith('(kind, available_at, message_id) WHERE (published_at IS NULL)')
         ->and($indexes['prc_process_transitions_incident_seq_unique'])->toEndWith('(incident_id, entity_seq) WHERE (incident_id IS NOT NULL)');
 });
 
 test('значения ENUM стадий и состояний совпадают с контрактом Process Core', function (): void {
     $supported = array_map(fn (StageCode $stage): string => $stage->value, SchemaSupportedStages::stages());
+    $pgEnums = DB::select(
+        "SELECT t.typname FROM pg_type t
+         JOIN pg_namespace n ON n.oid = t.typnamespace
+         WHERE n.nspname = 'public' AND t.typtype = 'e'
+         ORDER BY t.typname",
+    );
 
-    expect($supported)->toBe(['listing', 'detail', 'status_refresh', 'download', 'prepare', 'screening', 'extraction', 'publication']);
+    expect($pgEnums)->toBe([])
+        ->and($supported)->toBe(['listing', 'detail', 'status_refresh', 'download', 'prepare', 'screening', 'extraction', 'publication'])
+        ->and(array_column(WorkState::cases(), 'value'))->toBe(['ready', 'admitted', 'running', 'deferred', 'blocked', 'succeeded', 'failed_item', 'cancelled', 'superseded']);
     foreach (['prc_process_work', 'prc_operation_intents', 'prc_process_reservations', 'prc_process_handler_holds'] as $table) {
-        expect(processLedgerEnumValues($table, 'stage'))->toBe($supported, $table);
+        $stageCol = DB::selectOne(
+            "SELECT udt_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ? AND column_name = 'stage'",
+            [$table],
+        );
+        expect($stageCol?->udt_name)->toBe('text', $table);
     }
-    expect(processLedgerEnumValues('prc_process_work', 'state'))
-        ->toBe(array_column(WorkState::cases(), 'value'));
+    $stateCol = DB::selectOne(
+        "SELECT udt_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'prc_process_work' AND column_name = 'state'",
+    );
+    expect($stateCol?->udt_name)->toBe('text');
     foreach ([StageCode::Extraction, StageCode::Publication] as $stage) {
         expect(SchemaSupportedStages::supports($stage))->toBeTrue();
     }
@@ -179,8 +179,8 @@ test('остальные null pairs и entity CHECK journal, crawl block и hand
         ->and(LedgerFixtures::sqlState($transition([])))->toBe('23505')
         ->and(LedgerFixtures::sqlState($hold([])))->toBeNull()
         ->and(LedgerFixtures::sqlState($hold(['state' => 'held'])))->toBe('23514')
-        ->and(LedgerFixtures::sqlState($hold(['stage' => 'extraction'])))->toBeNull()
-        ->and(LedgerFixtures::sqlState($hold(['stage' => 'invented_stage'])))->toBe('22P02');
+        ->and(LedgerFixtures::sqlState($hold(['stage' => 'extraction'])))->toBeNull();
+    expect(fn () => StageCode::from('invented_stage'))->toThrow(ValueError::class);
 });
 
 test('discovery_outcome только collecting/complete/incomplete с согласованными closed_at и reason', function (string $case, string $outcome, bool $closed, ?string $reason, ?string $expected): void {
@@ -200,8 +200,11 @@ test('discovery_outcome только collecting/complete/incomplete с согл�
     'complete с reason' => ['complete-reason', 'complete', true, 'cancelled', '23514'],
     'incomplete с reason' => ['incomplete', 'incomplete', true, 'cancelled', null],
     'incomplete без reason' => ['incomplete-no-reason', 'incomplete', true, null, '23514'],
-    'cancelled не outcome' => ['cancelled', 'cancelled', true, 'cancelled', '22P02'],
 ]);
+
+test('DiscoveryOutcome отвергает недопустимое значение на уровне PHP enum', function (): void {
+    expect(fn () => DiscoveryOutcome::from('cancelled'))->toThrow(ValueError::class);
+});
 
 test('partial unique: один active intent на subject, один active admission group на work и composition CASCADE members', function (): void {
     $subject = LedgerFixtures::crawlBlock();

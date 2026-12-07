@@ -6,7 +6,6 @@ use App\Models\Llm\LlmRoute;
 use App\Models\Llm\Provider;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -20,6 +19,7 @@ return new class extends Migration
         Schema::create($this->table(), function (Blueprint $table): void {
             $table->id();
 
+            $table->text('document_type')->comment('ключ маршрутизации: значение AiDocumentType либо сентинел any (кросс-документный маршрут)');
             $table->text('purpose')->comment('совпадает с llm_provider_calls.purpose');
 
             $table->foreignId('provider_id')
@@ -35,12 +35,8 @@ return new class extends Migration
 
             $table->timestamps();
 
+            $table->unique(['document_type', 'purpose', 'priority', 'shadow'], 'llm_routes_document_type_purpose_priority_shadow_unique');
         });
-
-        DB::statement("ALTER TABLE {$this->table()}
-            ADD COLUMN document_type prc_ai_document_scope NOT NULL,
-            ADD CONSTRAINT llm_routes_document_type_purpose_priority_shadow_unique UNIQUE (document_type, purpose, priority, shadow)");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'ключ маршрутизации: значение AiDocumentType либо сентинел any (кросс-документный маршрут)'");
 
     }
 

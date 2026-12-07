@@ -102,10 +102,17 @@ return new class extends Migration
             // Адрес сметы в многосметном документе (дополнение) — заполняет БЭКЕНД;
             // система координат колонкой не хранится, вычисляется аксессором Estimate::sourceKind().
             $table->text('source_sheet_name')->nullable();
-            $table->smallInteger('source_row_start')->nullable();
-            $table->smallInteger('source_row_end')->nullable();
+            $table->integer('source_row_start')->nullable();
+            $table->integer('source_row_end')->nullable();
             $table->smallInteger('source_page_start')->nullable();
             $table->smallInteger('source_page_end')->nullable();
+
+            $table->foreignId('duplicate_of_estimate_id')
+                ->nullable()
+                ->index()
+                ->constrained(table: $this->table())
+                ->nullOnDelete();
+            $table->text('tax_regime')->nullable()->index();
 
             $table->timestamps();
 

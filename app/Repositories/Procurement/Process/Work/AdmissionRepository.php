@@ -270,7 +270,7 @@ final readonly class AdmissionRepository
         foreach ($this->policy->stagesOfParentLane($this->policy->parentLane($candidate->handler->stage)) as $stage) {
             $version = $this->registry->handlerVersion($stage);
             if ($version !== null) {
-                $versions[] = '(?::prc_process_stage, ?::text)';
+                $versions[] = '(?::text, ?::text)';
                 array_push($bindings, $stage->value, $version);
             }
         }

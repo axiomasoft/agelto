@@ -51,10 +51,10 @@ return new class extends Migration
             <<<'SQL'
             CREATE TABLE prc_control_scopes (
               id uuid PRIMARY KEY,
-              scope_kind prc_control_scopes_scope_kind NOT NULL,
+              scope_kind text NOT NULL,
               scope_key text NOT NULL,
               parent_id uuid NULL REFERENCES prc_control_scopes(id),
-              desired_mode prc_control_scopes_desired_mode NOT NULL DEFAULT 'enabled',
+              desired_mode text NOT NULL DEFAULT 'enabled',
               control_version bigint NOT NULL DEFAULT 1 CHECK (control_version >= 1),
               changed_by bigint NULL REFERENCES users(id),
               change_reason text NULL,
@@ -82,7 +82,7 @@ return new class extends Migration
             <<<'SQL'
             CREATE TABLE prc_process_runs (
               id uuid PRIMARY KEY,
-              kind prc_process_runs_kind NOT NULL,
+              kind text NOT NULL,
               trigger_key text NULL,
               profile_id bigint NULL REFERENCES prc_crawlers(id),
               configuration_snapshot jsonb NOT NULL,
@@ -94,7 +94,7 @@ return new class extends Migration
               finished_at timestamptz NULL,
               discovery_closed_at timestamptz NULL,
               cancel_requested_at timestamptz NULL,
-              discovery_outcome prc_process_runs_discovery_outcome NOT NULL DEFAULT 'collecting',
+              discovery_outcome text NOT NULL DEFAULT 'collecting',
               discovery_reason_code text NULL,
               transition_seq bigint NOT NULL DEFAULT 0 CHECK (transition_seq >= 0),
               projection_version bigint NOT NULL DEFAULT 0 CHECK (projection_version >= 0),
@@ -112,7 +112,7 @@ return new class extends Migration
               scope_key text NOT NULL,
               health_epoch bigint NULL,
               kind text NOT NULL,
-              state prc_process_incidents_state NOT NULL,
+              state text NOT NULL,
               first_seen_at timestamptz NOT NULL,
               last_seen_at timestamptz NOT NULL,
               occurrences bigint NOT NULL DEFAULT 1 CHECK (occurrences >= 1),
@@ -129,9 +129,9 @@ return new class extends Migration
             <<<'SQL'
             CREATE TABLE prc_process_handler_holds (
               id uuid PRIMARY KEY,
-              stage prc_process_stage NOT NULL,
+              stage text NOT NULL,
               handler_version text NOT NULL,
-              state prc_handler_hold_state NOT NULL DEFAULT 'healthy',
+              state text NOT NULL DEFAULT 'healthy',
               version bigint NOT NULL DEFAULT 1 CHECK (version >= 1),
               fault_signature bytea NULL CHECK (fault_signature IS NULL OR octet_length(fault_signature)=32),
               incident_id uuid NULL REFERENCES prc_process_incidents(id),
@@ -145,7 +145,7 @@ return new class extends Migration
             CREATE TABLE prc_crawl_runs (
               id uuid PRIMARY KEY,
               process_run_id uuid NOT NULL REFERENCES prc_process_runs(id),
-              listing_kind prc_acquisition_kind NOT NULL,
+              listing_kind text NOT NULL,
               filter_payload jsonb NOT NULL,
               filter_schema_version smallint NOT NULL CHECK (filter_schema_version > 0),
               filter_hash bytea NOT NULL CHECK (octet_length(filter_hash)=32),
@@ -180,14 +180,14 @@ return new class extends Migration
             CREATE TABLE prc_operation_intents (
               id uuid PRIMARY KEY,
               intent_key bytea NOT NULL CHECK (octet_length(intent_key)=32),
-              stage prc_process_stage NOT NULL,
+              stage text NOT NULL,
               subject_kind text NOT NULL,
               subject_id text NOT NULL,
               semantic_policy_hash bytea NOT NULL CHECK (octet_length(semantic_policy_hash)=32),
               access_policy_hash bytea NOT NULL CHECK (octet_length(access_policy_hash)=32),
               cycle_seq bigint NOT NULL DEFAULT 1 CHECK (cycle_seq >= 1),
               expected_head_generation bigint NOT NULL CHECK (expected_head_generation >= 1),
-              state prc_operation_intents_state NOT NULL,
+              state text NOT NULL,
               pending_reason text NULL CHECK (pending_reason IS NULL OR (state='pending' AND pending_reason='handler_not_activated')),
               requested_at timestamptz NOT NULL,
               next_due_at timestamptz NULL,
@@ -200,7 +200,7 @@ return new class extends Migration
             <<<'SQL'
             CREATE TABLE prc_process_work (
               id uuid PRIMARY KEY,
-              stage prc_process_stage NOT NULL,
+              stage text NOT NULL,
               work_key bytea NOT NULL CHECK (octet_length(work_key)=32),
               work_identity jsonb NOT NULL,
               work_identity_schema_version smallint NOT NULL,
@@ -209,7 +209,7 @@ return new class extends Migration
               input_hash bytea NOT NULL CHECK (octet_length(input_hash)=32),
               input_payload jsonb NOT NULL,
               input_schema_version smallint NOT NULL,
-              state prc_process_work_state NOT NULL,
+              state text NOT NULL,
               reason_code text NULL,
               due_at timestamptz NULL,
               provider_recovery_due_at timestamptz NULL,
@@ -289,7 +289,7 @@ return new class extends Migration
               finished_at timestamptz NULL,
               last_heartbeat_at timestamptz NULL,
               last_checkpoint_at timestamptz NULL,
-              terminal_kind prc_process_attempts_terminal_kind NULL,
+              terminal_kind text NULL,
               worker_host text NOT NULL,
               worker_pid integer NOT NULL,
               CONSTRAINT prc_process_attempts_work_generation_unique UNIQUE (work_id, generation),
@@ -307,7 +307,7 @@ return new class extends Migration
               dispatch_generation bigint NOT NULL CHECK (dispatch_generation >= 1),
               required_lane_set_hash bytea NOT NULL CHECK (octet_length(required_lane_set_hash)=32),
               attempt_id uuid NULL REFERENCES prc_process_attempts(id),
-              state prc_admission_group_state NOT NULL,
+              state text NOT NULL,
               version bigint NOT NULL DEFAULT 1 CHECK (version >= 1),
               admitted_at timestamptz NOT NULL,
               released_at timestamptz NULL,
@@ -321,8 +321,8 @@ return new class extends Migration
               admission_group_id uuid NOT NULL REFERENCES prc_admission_groups(id) ON DELETE CASCADE,
               lane_id uuid NOT NULL REFERENCES prc_process_lanes(id),
               work_id uuid NOT NULL REFERENCES prc_process_work(id),
-              stage prc_process_stage NOT NULL,
-              state prc_reservation_state NOT NULL,
+              stage text NOT NULL,
+              state text NOT NULL,
               PRIMARY KEY (admission_group_id, lane_id)
             )
             SQL,
@@ -331,8 +331,8 @@ return new class extends Migration
             CREATE TABLE prc_process_run_work (
               run_id uuid NOT NULL REFERENCES prc_process_runs(id),
               work_id uuid NOT NULL REFERENCES prc_process_work(id),
-              relation prc_process_run_work_relation NOT NULL,
-              accounting_role prc_process_run_work_accounting_role NOT NULL,
+              relation text NOT NULL,
+              accounting_role text NOT NULL,
               PRIMARY KEY (run_id, work_id)
             )
             SQL,
@@ -340,7 +340,7 @@ return new class extends Migration
             <<<'SQL'
             CREATE TABLE prc_process_transitions (
               event_id uuid PRIMARY KEY,
-              entity_kind prc_process_transitions_entity_kind NOT NULL,
+              entity_kind text NOT NULL,
               work_id uuid NULL REFERENCES prc_process_work(id),
               run_id uuid NULL REFERENCES prc_process_runs(id),
               control_id uuid NULL REFERENCES prc_control_scopes(id),
@@ -349,7 +349,7 @@ return new class extends Migration
               previous_state text NULL,
               new_state text NOT NULL,
               reason_code text NULL,
-              actor_kind prc_process_transitions_actor_kind NOT NULL,
+              actor_kind text NOT NULL,
               actor_id bigint NULL,
               generation bigint NULL,
               details jsonb NULL,
@@ -378,7 +378,7 @@ return new class extends Migration
             CREATE TABLE prc_process_outbox (
               message_id uuid PRIMARY KEY,
               dedup_key text NOT NULL,
-              kind prc_process_outbox_kind NOT NULL,
+              kind text NOT NULL,
               payload jsonb NOT NULL,
               payload_schema_version smallint NOT NULL,
               available_at timestamptz NOT NULL,
@@ -396,7 +396,7 @@ return new class extends Migration
             <<<'SQL'
             CREATE TABLE prc_process_daemon_heartbeats (
               instance_id uuid PRIMARY KEY,
-              daemon prc_process_daemon_heartbeats_daemon NOT NULL,
+              daemon text NOT NULL,
               host text NOT NULL,
               pid integer NOT NULL,
               started_at timestamptz NOT NULL,

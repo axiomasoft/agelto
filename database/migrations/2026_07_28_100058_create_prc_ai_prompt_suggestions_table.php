@@ -9,7 +9,6 @@ use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Models\User;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -27,6 +26,8 @@ return new class extends Migration
 
             $table->text('kind');
             $table->text('status')->default('pending');
+            $table->text('document_type')->comment('предмет предложения (D21): значение AiDocumentType либо сентинел any (кросс-документный промт), заполняется для ВСЕХ форм kind');
+            $table->text('analysis_step')->nullable()->comment('стадия AnalysisStep, к которой относится предложение (D21); NULL — предложение не привязано к одной стадии (патч кросс-стадийного промта global)');
 
             $table->foreignId('analysis_id')
                 ->nullable()
@@ -74,13 +75,6 @@ return new class extends Migration
             $table->index('status');
             $table->index('prompt_key');
         });
-
-        DB::statement("ALTER TABLE {$this->table()}
-            ADD COLUMN document_type prc_ai_document_scope NOT NULL,
-            ADD COLUMN analysis_step prc_ai_analysis_step NULL");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'предмет предложения (D21): значение AiDocumentType либо сентинел any (кросс-документный промт), заполняется для ВСЕХ форм kind'");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.analysis_step IS 'стадия AnalysisStep, к которой относится предложение (D21); NULL — предложение не привязано к одной стадии (патч кросс-стадийного промта global)'");
-
     }
 
     public function down(): void

@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Models\Procurement\Ai\EvalRun;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -15,6 +14,8 @@ return new class extends Migration
         Schema::create($this->table(), function (Blueprint $table): void {
             $table->id();
 
+            $table->text('document_type')->comment('тип разбираемого документа в этом прогоне, либо сентинел any для кросс-документного прогона скрининга — значения AiDocumentType');
+            $table->text('task')->comment('screening/extraction — какую задачу прогоняет этот EvalRun');
             $table->text('dataset_version');
             $table->text('provider');
             $table->text('model');
@@ -27,12 +28,6 @@ return new class extends Migration
 
             $table->timestamps();
         });
-
-        DB::statement("ALTER TABLE {$this->table()}
-            ADD COLUMN document_type prc_ai_document_scope NOT NULL,
-            ADD COLUMN task prc_ai_analysis_step NOT NULL");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.document_type IS 'тип разбираемого документа в этом прогоне, либо сентинел any для кросс-документного прогона скрининга — значения AiDocumentType'");
-        DB::statement("COMMENT ON COLUMN {$this->table()}.task IS 'screening/extraction — какую задачу прогоняет этот EvalRun'");
 
     }
 

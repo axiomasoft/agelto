@@ -32,7 +32,7 @@ return new class extends Migration
             $table->text('label');
 
             // Text + PHP backed enum TotalKind; без значения модели поле остаётся пустым.
-            $table->text('kind')->nullable()->comment('overhead/profit/vat/total/additional/other');
+            $table->text('kind')->nullable()->comment('direct_costs|labor|machinist_salary|materials|machines|equipment|overhead|profit|limited|contingency_reserve|subtotal_no_vat|input_vat_compensation|subtotal_with_compensation|vat|grand_total|returnable_informational|total|additional|other');
 
             // Nullable: начисление-процент может не иметь суммы вовсе — признак «задано
             // процентом» это rate IS NOT NULL, фиктивный ноль не пишется.

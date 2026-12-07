@@ -23,10 +23,13 @@ return new class extends Migration
             expected_analysis_generation bigint NOT NULL CHECK(expected_analysis_generation>=1),
             requested_reason text NOT NULL,
             supersedes_run_id uuid NULL REFERENCES prc_analysis_runs(id),
-            publication_status prc_analysis_runs_publication_status NOT NULL,
-            run_role prc_analysis_runs_run_role NOT NULL DEFAULT \'default\',
-            input_mode prc_analysis_runs_input_mode NOT NULL DEFAULT \'windowed_structured\',
+            publication_status text NOT NULL,
+            run_role text NOT NULL DEFAULT \'default\',
+            input_mode text NOT NULL DEFAULT \'windowed_structured\',
             basis_run_id uuid NULL REFERENCES prc_analysis_runs(id),
+            reused_from_run_id uuid NULL REFERENCES prc_analysis_runs(id),
+            complexity_tier text NULL,
+            analysis_track text NULL,
             CONSTRAINT prc_analysis_runs_coverage_pair CHECK ((declared_coverage IS NULL) = (declared_coverage_schema_version IS NULL)),
             CONSTRAINT prc_analysis_runs_coverage_schema CHECK (declared_coverage_schema_version IS NULL OR declared_coverage_schema_version IN (1,2)),
             CONSTRAINT prc_analysis_runs_coverage_source CHECK (declared_coverage_schema_version IS DISTINCT FROM 2 OR
@@ -36,13 +39,13 @@ return new class extends Migration
             CONSTRAINT prc_analysis_runs_publication_pair CHECK((publication_status=\'published\')=(publication_digest IS NOT NULL)),
             screening_result jsonb NULL,
             screening_result_schema_version smallint NULL,
-            screening_disposition prc_analysis_runs_screening_disposition NULL,
+            screening_disposition text NULL,
             declared_coverage jsonb NULL,
             declared_coverage_schema_version smallint NULL,
             publication_digest bytea NULL CHECK(publication_digest IS NULL OR octet_length(publication_digest)=32),
             CONSTRAINT prc_analysis_runs_screening_schema_pair CHECK ((screening_result IS NULL) = (screening_result_schema_version IS NULL)),
             CONSTRAINT prc_analysis_runs_screening_disposition_pair CHECK ((screening_result IS NULL) = (screening_disposition IS NULL)),
-            CONSTRAINT prc_analysis_runs_screening_schema_check CHECK (screening_result_schema_version IS NULL OR screening_result_schema_version=1),
+            CONSTRAINT prc_analysis_runs_screening_schema_check CHECK (screening_result_schema_version IS NULL OR screening_result_schema_version >= 1),
             CHECK (recipe_schema_version > 0)
         )');
         DB::statement('CREATE TABLE prc_analysis_windows (
@@ -103,7 +106,7 @@ return new class extends Migration
                     RAISE EXCEPTION 'Analysis provenance is immutable' USING ERRCODE='23514';
                 END IF;
                 IF TG_TABLE_NAME='prc_analysis_runs' THEN
-                    IF (to_jsonb(OLD)-ARRAY['generation','publication_status','publication_digest','declared_coverage','declared_coverage_schema_version','screening_result','screening_result_schema_version','screening_disposition']) IS DISTINCT FROM (to_jsonb(NEW)-ARRAY['generation','publication_status','publication_digest','declared_coverage','declared_coverage_schema_version','screening_result','screening_result_schema_version','screening_disposition']) THEN
+                    IF (to_jsonb(OLD)-ARRAY['generation','publication_status','publication_digest','declared_coverage','declared_coverage_schema_version','screening_result','screening_result_schema_version','screening_disposition','complexity_tier','analysis_track']) IS DISTINCT FROM (to_jsonb(NEW)-ARRAY['generation','publication_status','publication_digest','declared_coverage','declared_coverage_schema_version','screening_result','screening_result_schema_version','screening_disposition','complexity_tier','analysis_track']) THEN
                         RAISE EXCEPTION 'Analysis recipe is immutable' USING ERRCODE='23514';
                     END IF;
                     IF OLD.declared_coverage IS NOT NULL AND (OLD.declared_coverage,OLD.declared_coverage_schema_version) IS DISTINCT FROM (NEW.declared_coverage,NEW.declared_coverage_schema_version)

@@ -74,7 +74,7 @@ final class ProcessHealthReportCommand extends Command
         $bindings = [];
         foreach (StageCode::cases() as $stage) {
             foreach ($policy->requiredLanes($stage) as $laneKey) {
-                $stageLanes[] = '(?::prc_process_stage, ?)';
+                $stageLanes[] = '(?::text, ?)';
                 $bindings[] = $stage->value;
                 $bindings[] = $laneKey;
             }

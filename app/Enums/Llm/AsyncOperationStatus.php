@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Enums\Llm;
 
 /**
- * State of an AgentHub async operation; mirrors the PostgreSQL type `llm_async_status`.
+ * State of an AgentHub async operation; stored as a `text` column validated by this PHP enum.
  *
  * `uploading` and `submitting` are local steps before the hub accepts the job; the hub
  * reports every other value itself. Terminal states never change once stored.

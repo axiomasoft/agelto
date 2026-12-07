@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 use App\Dto\Llm\AgentHub\AsyncOperationAck;
 use App\Enums\Llm\AsyncOperationStatus;
+use App\Repositories\Llm\Async\AsyncOperationRepository;
 
-test('перечисление статусов совпадает с типом llm_async_status в БД', function (): void {
-    $migration = (string) file_get_contents(base_path('database/migrations/2026_07_04_099999_create_domain_enum_types.php'));
-    preg_match("~'llm_async_status' => \[([^\]]+)\]~", $migration, $match);
-    preg_match_all("~'([a-z_]+)'~", $match[1] ?? '', $values);
-
+test('перечисление статусов соответствует контракту AgentHub и колонке text в БД', function (): void {
     expect(array_map(static fn (AsyncOperationStatus $s): string => $s->value, AsyncOperationStatus::cases()))
-        ->toBe($values[1]);
+        ->toBe([
+            'uploading', 'submitting', 'queued', 'ingesting', 'running', 'validating',
+            'repairing', 'completed', 'failed', 'validation_failed', 'cancelled', 'unknown_outcome',
+        ])
+        ->and(fn () => AsyncOperationStatus::from('invalid_status'))->toThrow(ValueError::class)
+        ->and(method_exists(AsyncOperationRepository::class, 'observe'))->toBeTrue();
 });
 
 test('терминальны только итоговые статусы хаба, остальные покрыты индексом опроса', function (): void {

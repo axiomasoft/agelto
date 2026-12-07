@@ -6,7 +6,6 @@ use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Registry;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -35,10 +34,10 @@ return new class extends Migration
             $table->uuid('route_profile_id')->nullable();
 
             $table->boolean('is_active')->default(true);
+            $table->text('listing_kind')->default('fresh');
 
             $table->timestamps();
         });
-        DB::statement("ALTER TABLE {$this->table()} ADD COLUMN listing_kind prc_acquisition_kind NOT NULL DEFAULT 'fresh'");
     }
 
     public function down(): void

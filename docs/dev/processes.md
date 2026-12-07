@@ -41,7 +41,7 @@ flowchart LR
 
 ## Жизненный цикл работы
 
-Состояния — PostgreSQL-тип `prc_process_work_state`. Терминальные состояния (`succeeded`,
+Состояния хранятся в колонке `text` и валидируются PHP-enum `WorkState`. Терминальные состояния (`succeeded`,
 `failed_item`, `cancelled`, `superseded`) никто не переписывает. Полная таблица переходов с
 владельцами — в [Process Core → State machine](process-core.md#state-machine).
 
@@ -169,7 +169,7 @@ flowchart TD
 ## Асинхронные задачи AgentHub
 
 Длинные вызовы модели через AgentHub идут как удалённая задача. Состояние — в
-`llm_async_operations`, статусы — `AsyncOperationStatus` (тип `llm_async_status`).
+`llm_async_operations`, статусы хранятся в `text` и валидируются `AsyncOperationStatus`.
 
 ```mermaid
 flowchart LR
