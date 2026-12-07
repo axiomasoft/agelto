@@ -102,7 +102,7 @@ test('format corpus: архив создаёт children, каждый прохо
         document: $parent,
         content: archivePipelineZip([
             'supported/sample.pdf' => archivePipelineFixture('sample-v1.pdf'),
-            'unsupported/payload.exe' => 'not an executable',
+            'unsupported/payload.bin' => 'not a supported format',
             'nested/archive.zip' => $nestedArchive,
         ]),
     );
@@ -119,7 +119,7 @@ test('format corpus: архив создаёт children, каждый прохо
         ->and($children->pluck('archive_entry_path')->all())->toBe([
             'nested/archive.zip',
             'supported/sample.pdf',
-            'unsupported/payload.exe',
+            'unsupported/payload.bin',
         ])
         ->and($children->every(fn (DocumentVersion $version): bool => $version->disk === 's3'))->toBeTrue();
 
@@ -128,7 +128,7 @@ test('format corpus: архив создаёт children, каждый прохо
 
     $childrenByPath = $children->keyBy('archive_entry_path');
     $supported = $childrenByPath['supported/sample.pdf']->document;
-    $unsupported = $childrenByPath['unsupported/payload.exe']->document;
+    $unsupported = $childrenByPath['unsupported/payload.bin']->document;
     $nested = $childrenByPath['nested/archive.zip']->document;
 
     (new PreparationStrategyProbe(documentId: $supported->id))->handle();

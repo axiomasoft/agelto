@@ -183,6 +183,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_08_100000_add_webhook_event_ids_to_llm_async_operations.php` | alter | P2.3 | Add durable webhook_event_ids jsonb deduplication column to llm_async_operations seeded from last_webhook_event_id. |
 | `2026_12_08_100001_create_prc_desktop_download_tasks_table.php` | create | P0.3 | Create prc_desktop_download_tasks table for dual-plane MV3 desktop downloads. |
 | `2026_12_08_100002_create_llm_parsing_dictionaries_tables.php` | create | P0.3 | Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables. |
+| `2026_12_08_100007_create_prc_archive_entry_reservations_table.php` | create | P3.5 | Create prc_archive_entry_reservations table for atomic recursive archive entry/byte reservation across concurrent siblings. |
 
 ### Legacy lifecycle
 
@@ -3345,6 +3346,31 @@ Indexes:
 - `prc_analysis_windows_identity_unique`: `CREATE UNIQUE INDEX prc_analysis_windows_identity_unique ON public.prc_analysis_windows USING btree (id, run_id, window_key)`
 - `prc_analysis_windows_pkey`: `CREATE UNIQUE INDEX prc_analysis_windows_pkey ON public.prc_analysis_windows USING btree (id)`
 - `prc_analysis_windows_run_id_window_key_key`: `CREATE UNIQUE INDEX prc_analysis_windows_run_id_window_key_key ON public.prc_analysis_windows USING btree (run_id, window_key)`
+
+#### prc_archive_entry_reservations
+
+Owner: Procurement/Document; retention: artifacts.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| root_version_id | bigint / int8 | NO | bigint NOT NULL |
+| parent_version_id | bigint / int8 | NO | bigint NOT NULL |
+| is_directory | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| member_key | text / text | NO | text NOT NULL |
+| reserved_bytes | bigint / int8 | NO | bigint DEFAULT '0'::bigint NOT NULL |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+
+Constraints:
+- `prc_archive_entry_res_parent_dir_member_unique`: `UNIQUE (parent_version_id, is_directory, member_key)`
+- `prc_archive_entry_reservations_parent_version_id_foreign`: `FOREIGN KEY (parent_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE`
+- `prc_archive_entry_reservations_pkey`: `PRIMARY KEY (id)`
+- `prc_archive_entry_reservations_root_version_id_foreign`: `FOREIGN KEY (root_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE`
+
+Indexes:
+- `prc_archive_entry_res_parent_dir_member_unique`: `CREATE UNIQUE INDEX prc_archive_entry_res_parent_dir_member_unique ON public.prc_archive_entry_reservations USING btree (parent_version_id, is_directory, member_key)`
+- `prc_archive_entry_res_root_idx`: `CREATE INDEX prc_archive_entry_res_root_idx ON public.prc_archive_entry_reservations USING btree (root_version_id)`
+- `prc_archive_entry_reservations_pkey`: `CREATE UNIQUE INDEX prc_archive_entry_reservations_pkey ON public.prc_archive_entry_reservations USING btree (id)`
 
 #### prc_awards
 

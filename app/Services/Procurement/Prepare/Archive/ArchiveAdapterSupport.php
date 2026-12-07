@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Prepare\Archive;
 
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
@@ -21,24 +22,111 @@ use Throwable;
 /** Shared stream, encoding, deadline, and external tool helpers for archive adapters. */
 final class ArchiveAdapterSupport
 {
-    public static function decodeEntryName(string $rawName): string
+    public static function decodeEntryName(string $rawName, bool $utf8Flag = false, string $preferredEncoding = 'Windows-1251'): string
     {
-        if (mb_check_encoding($rawName, 'UTF-8')) {
+        if ($utf8Flag && mb_check_encoding($rawName, 'UTF-8')) {
             return $rawName;
         }
 
-        $isWindows1251 = preg_match('/[\xB0-\xDF\xF2-\xFB\xFD-\xFF]/', $rawName) === 1
-            && preg_match('/[\x80-\xA7\xA9-\xAF]/', $rawName) !== 1;
-        $encodings = $isWindows1251 ? ['Windows-1251', 'CP866'] : ['CP866', 'Windows-1251'];
+        if (mb_check_encoding($rawName, 'UTF-8') && preg_match('/[\x{0080}-\x{009F}]/u', $rawName) !== 1) {
+            return $rawName;
+        }
 
-        foreach ($encodings as $encoding) {
+        $candidates = $preferredEncoding === 'CP866'
+            ? ['CP866', 'Windows-1251']
+            : ['Windows-1251', 'CP866'];
+
+        $bestName = null;
+        $bestScore = PHP_INT_MIN;
+
+        foreach ($candidates as $encoding) {
             $converted = @iconv($encoding, 'UTF-8', $rawName);
-            if (is_string($converted) && $converted !== '' && mb_check_encoding($converted, 'UTF-8')) {
-                return $converted;
+            if (! is_string($converted) || $converted === '' || ! mb_check_encoding($converted, 'UTF-8')) {
+                continue;
+            }
+
+            $score = self::readabilityScore($converted);
+            if ($encoding === $preferredEncoding && preg_match('/[\x{2500}-\x{259F}\x{0080}-\x{009F}]/u', $converted) !== 1) {
+                // Honour archive-level vote for ambiguous short names (e.g. CP866 '№1.xls' vs Win-1251 'ь1.xls')
+                // while still allowing decisively readable alternate-encoding entries in mixed archives.
+                $score += 5;
+            }
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $bestName = $converted;
             }
         }
 
+        if ($bestName !== null) {
+            return $bestName;
+        }
+
         throw new ArchiveUnsupportedException('не удалось декодировать имя записи архива');
+    }
+
+    /**
+     * Archive-level encoding voting across all legacy non-UTF-8 non-ASCII entries.
+     * Prefers CP866 when DOS/OEM ZIP creator OS is set or archive-level readability favours CP866.
+     *
+     * @param  list<string>  $rawNames
+     */
+    public static function voteLegacyEncoding(array $rawNames, bool $dosCreator = false): string
+    {
+        $totals = ['Windows-1251' => 0, 'CP866' => 0];
+
+        foreach ($rawNames as $rawName) {
+            foreach (['Windows-1251', 'CP866'] as $encoding) {
+                $converted = @iconv($encoding, 'UTF-8', $rawName);
+                if (! is_string($converted) || $converted === '' || ! mb_check_encoding($converted, 'UTF-8')) {
+                    $totals[$encoding] -= 100;
+
+                    continue;
+                }
+                $totals[$encoding] += self::readabilityScore($converted);
+            }
+        }
+
+        if ($totals['CP866'] > $totals['Windows-1251']) {
+            return 'CP866';
+        }
+        if ($totals['Windows-1251'] > $totals['CP866']) {
+            return 'Windows-1251';
+        }
+
+        return $dosCreator ? 'CP866' : 'Windows-1251';
+    }
+
+    /**
+     * Scores CP866 vs Windows-1251 candidates by Russian readability:
+     * Cyrillic letters [А-Яа-яЁё] = +3, common Russian typography = +1,
+     * box drawing (U+2500..U+259F) or C1 control chars (U+0080..U+009F) = -10.
+     */
+    private static function readabilityScore(string $text): int
+    {
+        $chars = preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        if (! is_array($chars)) {
+            return PHP_INT_MIN;
+        }
+
+        $score = 0;
+        foreach ($chars as $char) {
+            $code = mb_ord($char, 'UTF-8');
+            if (($code >= 0x0410 && $code <= 0x044F) || $code === 0x0401 || $code === 0x0451) {
+                $score += 3;
+
+                continue;
+            }
+            if (($code >= 0x2500 && $code <= 0x259F) || ($code >= 0x0080 && $code <= 0x009F)) {
+                $score -= 10;
+
+                continue;
+            }
+            if (str_contains('«»–—№.,-_()[] /\\', $char)) {
+                $score += 1;
+            }
+        }
+
+        return $score;
     }
 
     /** @param resource $input */
@@ -109,6 +197,8 @@ final class ArchiveAdapterSupport
         ?string $member = null,
         ?Closure $consumeOutput = null,
         int $maxOutputBytes = 8388608,
+        ?string $workspaceDirectory = null,
+        ?ExecutionContext $execution = null,
     ): string {
         $deadline = Monotonic::seconds() + self::timeout($deadlineAt);
 
@@ -124,13 +214,14 @@ final class ArchiveAdapterSupport
                 operation: static fn (string $directory): string => $tools->run(
                     command: $command,
                     directory: $directory,
-                    execution: null,
+                    execution: $execution,
                     deadline: $deadline,
                     tmpBytes: $maxOutputBytes + 1048576,
                     inputPath: $source,
                     consumeOutput: $consumeOutput,
                     maxOutputBytes: $maxOutputBytes,
                     reportStderr: true,
+                    activeDirectory: $workspaceDirectory,
                 ),
             );
         } catch (ToolUnavailable $exception) {
@@ -143,7 +234,7 @@ final class ArchiveAdapterSupport
 
                 throw new RuntimeException('Истекло время работы распаковщика.', previous: $exception);
             }
-            if (in_array($exception->reason, ['tool_output_limit', 'tmp_limit'], true)) {
+            if (in_array($exception->reason, ['tool_output_limit', 'tool_stderr_limit', 'tmp_limit'], true)) {
                 throw new ArchiveValidationException('вывод распаковщика превысил бюджет', previous: $exception);
             }
 

@@ -19,7 +19,7 @@ use Illuminate\Support\Str;
 /** Capacity tier precedes subjects/work. Slot release never releases storage reservations. */
 final readonly class StorageCapacityRepository
 {
-    private const int IMPORT_LEASE_SECONDS = 120;
+    public const int IMPORT_LEASE_SECONDS = 120;
 
     private const string STORED_UPLOAD = "s.work_id IS NULL AND s.operation_id IS NULL AND s.phase = 'prepare'
         AND EXISTS (SELECT 1 FROM prc_storage_domains d WHERE d.id = s.domain_id AND d.domain_key = 'documents.import:' || s.disk)";
@@ -32,12 +32,30 @@ final readonly class StorageCapacityRepository
         if (preg_match('/^[a-z][a-z0-9_.:-]{0,95}$/D', $key) !== 1 || $capacity < 1 || $highWatermark < 1 || $highWatermark > $capacity) {
             throw new \InvalidArgumentException('Invalid storage domain policy.');
         }
-        DB::insert('INSERT INTO prc_storage_domains(id,domain_key,capacity_bytes,high_watermark_bytes,accounted_durable_bytes,policy_version)
-            VALUES (?,?,?,?,0,1) ON CONFLICT DO NOTHING', [$id->value, $key, $capacity, $highWatermark]);
-        $row = LedgerRow::one('SELECT * FROM prc_storage_domains WHERE id=?', [$id->value]) ?? throw new \LogicException('Missing storage domain.');
-        if ($row->string('domain_key') !== $key || $row->int('capacity_bytes') !== $capacity || $row->int('high_watermark_bytes') !== $highWatermark) {
-            throw new \LogicException('Storage policy changes require a versioned capacity mutation.');
-        }
+        $this->transactions->run(function () use ($id, $key, $capacity, $highWatermark): void {
+            DB::insert('INSERT INTO prc_storage_domains(id,domain_key,capacity_bytes,high_watermark_bytes,accounted_durable_bytes,policy_version)
+                VALUES (?,?,?,?,0,1) ON CONFLICT DO NOTHING', [$id->value, $key, $capacity, $highWatermark]);
+            $row = LedgerRow::one('SELECT * FROM prc_storage_domains WHERE id=? FOR UPDATE', [$id->value])
+                ?? throw new \LogicException('Missing storage domain.');
+            if ($row->string('domain_key') !== $key) {
+                throw new \LogicException('Storage domain key mismatch.');
+            }
+            if ($row->int('capacity_bytes') === $capacity && $row->int('high_watermark_bytes') === $highWatermark) {
+                return;
+            }
+            $reserved = LedgerRow::one(
+                "SELECT COALESCE(SUM(byte_upper_bound),0)::bigint AS bytes FROM prc_storage_reservations
+                 WHERE domain_id=? AND status IN ('reserved','writing','staged','cleaning')",
+                [$id->value],
+            )?->int('bytes') ?? 0;
+            if ($capacity < $row->int('accounted_durable_bytes') + $reserved) {
+                throw new \LogicException('Storage capacity cannot be reduced below accounted durable and active reserved bytes.');
+            }
+            DB::update(
+                'UPDATE prc_storage_domains SET capacity_bytes=?, high_watermark_bytes=?, policy_version=policy_version+1 WHERE id=?',
+                [$capacity, $highWatermark, $id->value],
+            );
+        });
     }
 
     /** Explicit stored-import provisioning, independent of the reservation-backed upload lifecycle. */
@@ -219,10 +237,10 @@ final readonly class StorageCapacityRepository
                AND NOT EXISTS (SELECT 1 FROM prc_document_blobs b WHERE b.disk=s.disk AND b.object_key=s.object_key)
                AND (
                    (s.work_id IS NOT NULL AND (w.state<>'running' OR w.generation<>s.generation OR w.owner_token IS DISTINCT FROM s.owner_token))
-                   OR (s.work_id IS NULL AND s.operation_id IS NOT NULL AND o.state<>'open')
+                   OR (s.work_id IS NULL AND s.operation_id IS NOT NULL AND o.state IS DISTINCT FROM 'open')
                    OR (({$storedUpload}) AND clock_timestamp() >= s.created_at + make_interval(secs => ?))
                )
-               AND (s.operation_id IS NULL OR o.state<>'open')
+               AND (s.operation_id IS NULL OR o.state IS DISTINCT FROM 'open')
                AND (?::uuid IS NULL OR s.id>?::uuid)
              ORDER BY s.id LIMIT ?",
             [self::IMPORT_LEASE_SECONDS, $afterId?->value, $afterId?->value, max(1, min(100, $limit))],

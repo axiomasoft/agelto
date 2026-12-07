@@ -7,10 +7,12 @@ namespace App\Repositories\Procurement\Document;
 use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Document\StoragePhase;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /** Repair lease workflow for durable document blobs. No object I/O here. */
 final readonly class ArtifactRepairRepository
@@ -18,14 +20,14 @@ final readonly class ArtifactRepairRepository
     public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions) {}
 
     /** Durable repair ownership survives connection loss; an uncertain writer never loses its pin. */
-    public function beginRepair(BlobReference $blob): bool
+    public function beginRepair(BlobReference $blob, bool $takeoverStopped = false): bool
     {
-        return $this->claimRepair($blob) !== null;
+        return $this->claimRepair($blob, takeoverStopped: $takeoverStopped) !== null;
     }
 
-    public function beginRemoteRepair(BlobReference $blob, StorageReservationRequest $source): ?string
+    public function beginRemoteRepair(BlobReference $blob, StorageReservationRequest $source, bool $storedUpload = false): ?string
     {
-        return $this->claimRepair($blob, source: $source);
+        return $this->claimRepair($blob, source: $source, storedUpload: $storedUpload);
     }
 
     /** A confirmed completed write can release its extra charge even if read-back is unavailable. */
@@ -66,30 +68,75 @@ final readonly class ArtifactRepairRepository
         return array_map(ArtifactRepository::reference(...), $rows);
     }
 
-    private function claimRepair(BlobReference $blob, ?StorageReservationRequest $source = null): ?string
-    {
-        return $this->transactions->run(function () use ($blob, $source): ?string {
+    private function claimRepair(
+        BlobReference $blob,
+        ?StorageReservationRequest $source = null,
+        bool $takeoverStopped = false,
+        bool $storedUpload = false,
+    ): ?string {
+        return $this->transactions->run(function () use ($blob, $source, $takeoverStopped, $storedUpload): ?string {
             $this->capacity->lockDomains([$blob->domainId]);
-            $reservation = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=? FOR UPDATE', [$blob->id->value]);
             $row = LedgerRow::one("SELECT *,encode(content_hash,'hex') AS hash FROM prc_document_blobs WHERE id=? FOR UPDATE", [$blob->id->value]);
             if ($row === null) {
                 return null;
             }
-            if (! $this->matchesReservation($reservation, $row, $blob, 'transferred')) {
+            if (ArtifactRepository::reference($row) != $blob || $row->nullableString('deletion_marked_at') !== null) {
+                throw new ArtifactUnavailable('Canonical repair requires an active catalogued blob.');
+            }
+            $reservation = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=? FOR UPDATE', [$blob->id->value]);
+            $takingOver = false;
+            if ($reservation === null) {
+                // Guard against any conflicting reservation row occupying the same (disk, object_key).
+                $byKey = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE disk=? AND object_key=? FOR UPDATE', [$blob->disk, $blob->objectKey]);
+                if ($byKey !== null) {
+                    throw new ArtifactUnavailable('Canonical repair requires an unclaimed durable reservation.');
+                }
+            } elseif ($takeoverStopped
+                && $source === null
+                && $reservation->nullableString('repair_attempt_id') === null
+                && $this->matchesReservation($reservation, $row, $blob, 'writing')) {
+                $takingOver = true;
+            } elseif (! $this->matchesReservation($reservation, $row, $blob, 'transferred')) {
                 throw new ArtifactUnavailable('Canonical repair requires an unclaimed durable reservation.');
             }
-            $domain = LedgerRow::one('SELECT * FROM prc_storage_domains WHERE id=?', [$blob->domainId->value]);
-            $reserved = LedgerRow::one("SELECT COALESCE(SUM(byte_upper_bound),0)::bigint AS bytes FROM prc_storage_reservations
-                WHERE domain_id=? AND status IN ('reserved','writing','staged','cleaning')", [$blob->domainId->value])?->int('bytes') ?? 0;
-            if ($domain === null || $reservation->int('byte_upper_bound') > $domain->int('capacity_bytes') - $domain->int('accounted_durable_bytes') - $reserved) {
-                throw new ArtifactUnavailable('Canonical repair storage capacity unavailable.');
+            if (! $takingOver) {
+                $chargeBytes = $reservation !== null ? $reservation->int('byte_upper_bound') : max(1, $blob->sizeBytes);
+                $domain = LedgerRow::one('SELECT * FROM prc_storage_domains WHERE id=?', [$blob->domainId->value]);
+                $reserved = LedgerRow::one("SELECT COALESCE(SUM(byte_upper_bound),0)::bigint AS bytes FROM prc_storage_reservations
+                    WHERE domain_id=? AND status IN ('reserved','writing','staged','cleaning')", [$blob->domainId->value])?->int('bytes') ?? 0;
+                if ($domain === null || $chargeBytes > $domain->int('capacity_bytes') - $domain->int('accounted_durable_bytes') - $reserved) {
+                    throw new ArtifactUnavailable('Canonical repair storage capacity unavailable.');
+                }
             }
-            if ($source !== null && LedgerRow::one("SELECT 1 FROM prc_process_attempts a
-                JOIN prc_process_work w ON w.id=a.work_id WHERE a.id=? AND w.id=? AND a.generation=?
-                AND a.finished_at IS NULL AND w.generation=a.generation AND w.owner_token=?
-                AND w.state='running' AND w.lease_until > clock_timestamp() FOR SHARE OF w",
-                [$source->attemptId?->value, $source->workId?->value, $source->generation, $source->ownerToken->value]) === null) {
-                throw new ArtifactUnavailable('Canonical repair requires a live writer lease.');
+            if ($source !== null) {
+                $isStoredUpload = $storedUpload || ($source->workId === null && $source->attemptId === null && $source->operationId === null && $source->phase === StoragePhase::Prepare);
+                if ($isStoredUpload) {
+                    $this->capacity->assertStoredUploadLease($source);
+                } elseif (LedgerRow::one("SELECT 1 FROM prc_process_attempts a
+                    JOIN prc_process_work w ON w.id=a.work_id WHERE a.id=? AND w.id=? AND a.generation=?
+                    AND a.finished_at IS NULL AND w.generation=a.generation AND w.owner_token=?
+                    AND w.state='running' AND w.lease_until > clock_timestamp() FOR SHARE OF w",
+                    [$source->attemptId?->value, $source->workId?->value, $source->generation, $source->ownerToken->value]) === null) {
+                    throw new ArtifactUnavailable('Canonical repair requires a live writer lease.');
+                }
+            }
+
+            if ($reservation === null) {
+                return LedgerRow::one(
+                    "INSERT INTO prc_storage_reservations(id,domain_id,work_id,attempt_id,operation_id,upload_intent_id,owner_token,generation,byte_upper_bound,phase,status,repair_attempt_id,repair_claimed_at,disk,object_key,created_at)
+                     VALUES (?,?,NULL,NULL,NULL,?,?,1,?,'prepare','writing',?,clock_timestamp(),?,?,clock_timestamp())
+                     RETURNING repair_claimed_at::text AS claim",
+                    [
+                        $blob->id->value,
+                        $blob->domainId->value,
+                        $blob->id->value,
+                        $source?->ownerToken->value ?? (string) Str::uuid(),
+                        $chargeBytes,
+                        $source?->attemptId?->value,
+                        $blob->disk,
+                        $blob->objectKey,
+                    ],
+                )?->string('claim');
             }
 
             return LedgerRow::one("UPDATE prc_storage_reservations
@@ -105,7 +152,7 @@ final readonly class ArtifactRepairRepository
             $this->capacity->lockDomains([$blob->domainId]);
             $reservation = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=? FOR UPDATE', [$blob->id->value]);
             $row = LedgerRow::one("SELECT *,encode(content_hash,'hex') AS hash FROM prc_document_blobs WHERE id=? FOR UPDATE", [$blob->id->value]);
-            if ($row === null || ! $this->matchesReservation($reservation, $row, $blob, 'writing')
+            if ($row === null || $reservation === null || ! $this->matchesReservation($reservation, $row, $blob, 'writing')
                 || ($claim === null && $reservation->nullableString('repair_attempt_id') !== null)
                 || ($claim !== null && $reservation->nullableString('repair_claimed_at') !== $claim)) {
                 return false;
@@ -116,13 +163,9 @@ final readonly class ArtifactRepairRepository
         });
     }
 
-    /**
-     * @phpstan-assert-if-true LedgerRow $reservation
-     */
-    private function matchesReservation(?LedgerRow $reservation, LedgerRow $blobRow, BlobReference $blob, string $expectedStatus): bool
+    private function matchesReservation(LedgerRow $reservation, LedgerRow $blobRow, BlobReference $blob, string $expectedStatus): bool
     {
-        return $reservation !== null
-            && ArtifactRepository::reference($blobRow) == $blob
+        return ArtifactRepository::reference($blobRow) == $blob
             && $blobRow->nullableString('deletion_marked_at') === null
             && $reservation->string('status') === $expectedStatus
             && $reservation->string('domain_id') === $blob->domainId->value

@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Document;
 
 use App\Dto\Procurement\Document\Download\DocumentRange;
+use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
+use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
@@ -21,6 +23,7 @@ use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Exceptions\Procurement\Document\DocumentHeadChanged;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -31,15 +34,23 @@ use Illuminate\Support\Facades\DB;
 
 final readonly class PrepareFinalizer implements StagePublicationRepository
 {
-    public function __construct(private DocumentRepresentationRepository $representations, private PreparePolicy $policy) {}
+    public function __construct(
+        private DocumentRepresentationRepository $representations,
+        private PreparePolicy $policy,
+        private DocumentWorkRepository $documentWorks,
+    ) {}
 
     public function publicationLocks(WorkInput $input, ValidatedStageResult $result): PublicationLocks
     {
-        if (! $result instanceof PreparedDocument) {
-            throw new \InvalidArgumentException('Prepared result required.');
+        if ($result instanceof PreparedDocument) {
+            return new DownloadCapacityLocks([$result->text->reservation->domainId, ...array_map(fn ($b): ProcessUuid => $b->artifact->reservation->domainId, $result->manifest->batches)]);
         }
 
-        return new DownloadCapacityLocks([$result->text->reservation->domainId, ...array_map(fn ($b): ProcessUuid => $b->artifact->reservation->domainId, $result->manifest->batches)]);
+        if ($result instanceof ExpandedArchiveResult || $result instanceof UnprocessableDocumentResult) {
+            return new DownloadCapacityLocks([]);
+        }
+
+        throw new \InvalidArgumentException('Prepared result required.');
     }
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
@@ -52,12 +63,24 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
     public function storeResult(WorkInput $input, ValidatedStageResult $result): array
     {
         CallerTransaction::require('Fenced preparation publication');
-        if (! $input instanceof PrepareInput || ! $result instanceof PreparedDocument || $input->documentVersionId !== $result->head->versionId
+        if (! $input instanceof PrepareInput || $input->preparationRecipeHash != $this->policy->hash) {
+            throw new \InvalidArgumentException('Incomplete or unbound preparation.');
+        }
+
+        if ($result instanceof ExpandedArchiveResult) {
+            return $this->storeExpandedArchive($input, $result);
+        }
+
+        if ($result instanceof UnprocessableDocumentResult) {
+            return $this->storeUnprocessable($input, $result);
+        }
+
+        if (! $result instanceof PreparedDocument || $input->documentVersionId !== $result->head->versionId
             || $input->preparationRecipeHash != $result->manifest->recipeHash || ! $result->manifest->coverage()->complete()) {
             throw new \InvalidArgumentException('Incomplete or unbound preparation.');
         }
         $source = LedgerRow::one("SELECT encode(content_hash,'hex') AS content_hash FROM prc_document_versions WHERE id=? AND document_id=?", [$input->documentVersionId, $result->head->documentId]);
-        if ($source === null || $source->string('content_hash') !== $result->manifest->sourceHash?->hex || $input->preparationRecipeHash != $this->policy->hash) {
+        if ($source === null || $source->string('content_hash') !== $result->manifest->sourceHash?->hex) {
             throw new \InvalidArgumentException('Preparation result source/recipe mismatch.');
         }
         $owner = $result->text->reservation;
@@ -96,10 +119,129 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
                 IntentState::Pending);
         }
 
-        DB::update("UPDATE prc_documents SET status='prepared' WHERE id=?", [$result->head->documentId]);
+        DB::update("UPDATE prc_documents SET status='prepared', updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
 
         return []; // Independent analysis planning seals the recipe and creates ready screening work.
     }
 
     public function afterSuccessors(WorkInput $input, WorkId $workId, ProcessUuid $eventId, ProcessUuid $projectionId): void {}
+
+    /** @return list<WorkInput> */
+    private function storeExpandedArchive(PrepareInput $input, ExpandedArchiveResult $result): array
+    {
+        if ($input->documentVersionId !== $result->head->versionId) {
+            throw new \InvalidArgumentException('Expanded archive version mismatch.');
+        }
+        $parent = LedgerRow::one(
+            'SELECT id, procurement_id, current_version_id, removed_at FROM prc_documents WHERE id=? FOR UPDATE',
+            [$result->head->documentId],
+        );
+        if ($parent === null
+            || $parent->nullableString('removed_at') !== null
+            || $parent->nullableInt('current_version_id') !== $input->documentVersionId
+            || LedgerRow::one('SELECT id FROM prc_document_versions WHERE id=? AND document_id=?', [$input->documentVersionId, $result->head->documentId]) === null) {
+            throw new DocumentHeadChanged('Expanded archive parent head changed.');
+        }
+
+        DB::update("UPDATE prc_documents SET status='expanded', unprocessable_reason=NULL, last_error=NULL, updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
+
+        $membershipRows = LedgerRow::all(
+            'SELECT procurement_id, removed_at FROM prc_procurement_documents WHERE document_id = ? ORDER BY procurement_id FOR SHARE',
+            [$result->head->documentId],
+        );
+        $activeProcurementIds = [];
+        foreach ($membershipRows as $membership) {
+            if ($membership->nullableString('removed_at') === null) {
+                $activeProcurementIds[] = $membership->int('procurement_id');
+            }
+        }
+        if ($membershipRows === [] && $parent->nullableInt('procurement_id') !== null) {
+            $activeProcurementIds[] = $parent->int('procurement_id');
+        }
+
+        $persistedChildIds = array_map(
+            static fn (LedgerRow $row): int => $row->int('document_id'),
+            LedgerRow::all('SELECT DISTINCT document_id FROM prc_document_versions WHERE parent_version_id=?', [$input->documentVersionId]),
+        );
+        $childIds = array_values(array_unique([...$result->expandedChildDocumentIds, ...$persistedChildIds]));
+        sort($childIds, SORT_NUMERIC);
+
+        foreach ($childIds as $childId) {
+            if ($childId === $result->head->documentId) {
+                continue;
+            }
+            $child = LedgerRow::one(
+                'SELECT d.current_version_id, d.head_generation, d.platform_id, d.removed_at
+                 FROM prc_documents d
+                 JOIN prc_document_versions v ON v.id = d.current_version_id
+                 WHERE d.id=? AND d.parent_document_id=? AND v.parent_version_id=?
+                 FOR NO KEY UPDATE OF d',
+                [$childId, $result->head->documentId, $input->documentVersionId],
+            );
+            if ($child === null || $child->nullableInt('current_version_id') === null) {
+                continue;
+            }
+            if ($child->nullableString('removed_at') !== null) {
+                DB::update(
+                    'UPDATE prc_documents SET removed_at = NULL, updated_at = clock_timestamp() WHERE id = ?',
+                    [$childId],
+                );
+            }
+            foreach ($activeProcurementIds as $procurementId) {
+                DB::insert(
+                    'INSERT INTO prc_procurement_documents(procurement_id, document_id, observed_at, removed_at)
+                     VALUES (?, ?, clock_timestamp(), NULL)
+                     ON CONFLICT (procurement_id, document_id)
+                     DO UPDATE SET observed_at = clock_timestamp(), removed_at = NULL
+                     WHERE prc_procurement_documents.removed_at IS NOT NULL',
+                    [$procurementId, $childId],
+                );
+            }
+            $this->documentWorks->prepareLocked(
+                versionId: $child->int('current_version_id'),
+                generation: $child->int('head_generation'),
+                platformId: $child->int('platform_id'),
+            );
+        }
+
+        return [];
+    }
+
+    /** @return list<WorkInput> */
+    private function storeUnprocessable(PrepareInput $input, UnprocessableDocumentResult $result): array
+    {
+        if ($input->documentVersionId !== $result->head->versionId) {
+            throw new \InvalidArgumentException('Unprocessable document version mismatch.');
+        }
+        if (LedgerRow::one('SELECT id FROM prc_document_versions WHERE id=? AND document_id=?', [$input->documentVersionId, $result->head->documentId]) === null) {
+            throw new \InvalidArgumentException('Unprocessable document source missing.');
+        }
+
+        DB::update(
+            "UPDATE prc_documents SET status='unprocessable', unprocessable_reason=?, last_error=?, updated_at=clock_timestamp() WHERE id=?",
+            [$result->reason->value, "unprocessable:{$result->reason->value}: {$result->detail}", $result->head->documentId],
+        );
+
+        $partialChildIds = array_map(
+            static fn (LedgerRow $row): int => $row->int('document_id'),
+            LedgerRow::all('SELECT DISTINCT document_id FROM prc_document_versions WHERE parent_version_id=?', [$input->documentVersionId]),
+        );
+        if ($partialChildIds !== []) {
+            $encodedIds = json_encode($partialChildIds, JSON_THROW_ON_ERROR);
+            DB::update(
+                'UPDATE prc_documents SET removed_at=COALESCE(removed_at, clock_timestamp()), updated_at=clock_timestamp()
+                 WHERE id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb))
+                   AND parent_document_id=?',
+                [$encodedIds, $result->head->documentId],
+            );
+            DB::update(
+                'UPDATE prc_procurement_documents SET removed_at=COALESCE(removed_at, clock_timestamp())
+                 WHERE document_id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb))
+                   AND removed_at IS NULL',
+                [$encodedIds],
+            );
+        }
+
+        return [];
+    }
 }

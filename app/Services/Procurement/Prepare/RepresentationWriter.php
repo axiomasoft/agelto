@@ -5,18 +5,30 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Prepare;
 
 use App\Actions\Procurement\Document\FinalizeRepresentationAction;
+use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Services\Procurement\Document\ArtifactGarbageCollector;
+use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use Illuminate\Contracts\Filesystem\Filesystem;
-use Illuminate\Support\Str;
-use League\Flysystem\FilesystemException;
 
+/**
+ * Publishes prepared representations via BlobStore::put() (single PUT + verified read-back),
+ * eliminating ListObjectsV2 staging scans, double PUTs, and unguarded object deletes.
+ */
 final readonly class RepresentationWriter
 {
-    public function __construct(private FinalizeRepresentationAction $finalize) {}
+    public function __construct(
+        private FinalizeRepresentationAction $finalize,
+        private StorageCapacityRepository $capacity,
+        private BlobStore $blobs,
+        private ArtifactGarbageCollector $gc,
+    ) {}
 
     /** @param array<string, mixed> $attributes */
     public function write(Filesystem $disk, DocumentVersion $version, RepresentationKind $kind, string $path, string $content, array $attributes): DocumentRepresentation
@@ -56,95 +68,45 @@ final readonly class RepresentationWriter
         }
 
         $this->rewind($stream);
-        [$contentHash] = $this->hash($stream);
-        $storagePath = $this->contentAddressedPath(path: $path, contentHash: $contentHash);
-        $this->cleanupOrphanedStaging(disk: $disk, path: $path);
-        $stagingPath = "{$storagePath}.staging.".Str::uuid();
+        [$contentHash, $sizeBytes] = $this->hash($stream);
+        $this->rewind($stream);
+
+        $configuredDisk = config('documents.disk');
+        $diskName = is_string($attributes['disk'] ?? null) && $attributes['disk'] !== ''
+            ? $attributes['disk']
+            : (is_string($configuredDisk) && $configuredDisk !== '' ? $configuredDisk : 'documents');
+
+        $reservation = $this->capacity->reserveStoredUpload(disk: $diskName, sizeBytes: $sizeBytes);
 
         try {
-            $this->rewind($stream);
+            $upload = $this->blobs->put(
+                reservation: new StoredBlobUpload(
+                    reservation: $reservation,
+                    hash: new ContentHash(hex: $contentHash),
+                    sizeBytes: $sizeBytes,
+                ),
+                source: $stream,
+            );
+            $this->blobs->verifyExisting($upload, storedUpload: true);
 
-            if ($disk->writeStream(path: $stagingPath, resource: $stream) !== true) {
-                throw new \RuntimeException("Не удалось сохранить staging representation: {$stagingPath}");
-            }
+            $attributes['disk'] = $diskName;
+            $attributes['storage_path'] = $upload->reservation->objectKey();
+            $attributes['size_bytes'] = $sizeBytes;
+            $attributes['content_hash'] = $contentHash;
 
-            [$stagedHash] = $this->hashStored(disk: $disk, path: $stagingPath);
-
-            if (! hash_equals($contentHash, $stagedHash)) {
-                throw new \RuntimeException("Object storage вернул неполный staging representation: {$stagingPath}");
-            }
-
-            $published = $disk->exists(path: $storagePath)
-                ? $this->storedMatches(disk: $disk, path: $storagePath, expectedHash: $contentHash)
-                : false;
-
-            if (! $published) {
-                $staged = $disk->readStream(path: $stagingPath);
-
-                if (! is_resource($staged)) {
-                    throw new \RuntimeException("Object storage не вернул staging stream: {$stagingPath}");
-                }
-
-                try {
-                    if ($disk->writeStream(path: $storagePath, resource: $staged) !== true
-                        && ! $this->storedMatches(disk: $disk, path: $storagePath, expectedHash: $contentHash)) {
-                        throw new \RuntimeException("Не удалось опубликовать representation: {$storagePath}");
-                    }
-                } finally {
-                    fclose($staged);
-                }
-            }
-
-            [$storedHash, $storedSize] = $this->hashStored(disk: $disk, path: $storagePath);
+            return $this->finalize->execute(
+                version: $version,
+                kind: $kind,
+                attributes: $attributes,
+                upload: $upload,
+            );
         } finally {
+            // Only un-transferred staging reservations are cleaned; canonical blobs stay intact.
             try {
-                if ($disk->exists(path: $stagingPath)) {
-                    $disk->delete($stagingPath);
-                }
+                $this->gc->cleanup($reservation);
             } catch (\Throwable $cleanupFailure) {
                 ProcessLog::dependencyUnavailable(Dependency::Storage, $cleanupFailure);
             }
-        }
-
-        if (! hash_equals($contentHash, $storedHash)) {
-            throw new \RuntimeException("Object storage вернул неполный representation: {$storagePath}");
-        }
-
-        $attributes['storage_path'] = $storagePath;
-        $attributes['size_bytes'] = $storedSize;
-
-        $representation = $this->finalize->execute(version: $version, kind: $kind, attributes: $attributes);
-        if ($representation->storage_path !== $storagePath && $disk->exists(path: $storagePath)) {
-            $disk->delete($storagePath);
-        }
-
-        return $representation;
-    }
-
-    /** @return array{string, int} */
-    private function hashStored(Filesystem $disk, string $path): array
-    {
-        $stored = $disk->readStream(path: $path);
-
-        if (! is_resource($stored)) {
-            throw new \RuntimeException("Object storage не вернул поток representation: {$path}");
-        }
-
-        try {
-            return $this->hash($stored);
-        } finally {
-            fclose($stored);
-        }
-    }
-
-    private function storedMatches(Filesystem $disk, string $path, string $expectedHash): bool
-    {
-        try {
-            [$hash] = $this->hashStored(disk: $disk, path: $path);
-
-            return hash_equals($expectedHash, $hash);
-        } catch (FilesystemException|\RuntimeException) {
-            return false;
         }
     }
 
@@ -166,56 +128,5 @@ final readonly class RepresentationWriter
         $size = hash_update_stream($context, $stream);
 
         return [hash_final($context), $size];
-    }
-
-    private function contentAddressedPath(string $path, string $contentHash): string
-    {
-        $extension = pathinfo($path, PATHINFO_EXTENSION);
-
-        if ($extension === '') {
-            return "{$path}.{$contentHash}";
-        }
-
-        $stem = substr($path, 0, -strlen($extension) - 1);
-
-        return "{$stem}.{$contentHash}.{$extension}";
-    }
-
-    private function cleanupOrphanedStaging(Filesystem $disk, string $path): void
-    {
-        $cutoff = now()->getTimestamp() - config()->integer('documents.temporary_stale_seconds');
-
-        try {
-            $candidates = $disk->files(dirname($path));
-        } catch (FilesystemException $exception) {
-            report($exception);
-
-            return;
-        }
-
-        foreach ($candidates as $candidate) {
-            if (! $this->isStagingPathFor(candidate: $candidate, path: $path)) {
-                continue;
-            }
-
-            try {
-                if ($disk->lastModified($candidate) < $cutoff) {
-                    $disk->delete($candidate);
-                }
-            } catch (FilesystemException $exception) {
-                report($exception);
-            }
-        }
-    }
-
-    private function isStagingPathFor(string $candidate, string $path): bool
-    {
-        $extension = pathinfo($path, PATHINFO_EXTENSION);
-        $stem = $extension === '' ? $path : substr($path, 0, -strlen($extension) - 1);
-        $suffix = $extension === '' ? '' : '\\.'.preg_quote($extension, '~');
-        $hashedPath = preg_quote($stem, '~').'\\.[a-f0-9]{64}'.$suffix;
-
-        return preg_match("~^{$hashedPath}\\.staging\\.([0-9a-fA-F-]{36})$~D", $candidate, $matches) === 1
-            && Str::isUuid($matches[1]);
     }
 }

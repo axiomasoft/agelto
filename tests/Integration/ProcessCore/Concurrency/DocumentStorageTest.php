@@ -6,6 +6,7 @@ use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Document\Storage\BlobDeletion;
+use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\RepresentationKind;
@@ -18,7 +19,9 @@ use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
+use App\Services\Procurement\Document\WorkspaceLockHandle;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\Postgres\ConcurrentTransactions;
@@ -283,7 +286,7 @@ test('durable repair pin запрещает concurrent GC и повторный 
         ->and(DB::table('prc_document_blobs')->where('id', $blob->id->value)->exists())->toBeTrue();
 })->with([true, false]);
 
-test('repair без reservation или свободной capacity не начинает перезапись canonical bytes', function (string $failure): void {
+test('repair без свободной capacity не начинает перезапись, а reservationless blob успешно восстанавливается под durable repair-claim', function (string $scenario): void {
     $domain = Fx::domain();
     $original = Fx::upload('same bytes', $domain);
     $blob = app(ProcessTransaction::class)->run(function () use ($domain, $original) {
@@ -294,18 +297,23 @@ test('repair без reservation или свободной capacity не начи
     $duplicate = Fx::upload('same bytes', $domain);
     $disk = Storage::disk($blob->disk);
     $disk->put($blob->objectKey, 'corrupt');
-    if ($failure === 'reservation') {
-        // Imported canonical objects may have no original upload reservation to own a repair.
+    if ($scenario === 'reservation') {
+        // Imported canonical objects (adoptStoredLocked) have no original upload reservation.
         DB::table('prc_storage_reservations')->where('id', $blob->id->value)->delete();
-    } else {
-        DB::table('prc_storage_domains')->where('id', $domain->value)->update(['capacity_bytes' => 20, 'high_watermark_bytes' => 20]);
+        app(BlobStore::class)->verifyExisting($duplicate);
+        expect($disk->get($blob->objectKey))->toBe('same bytes')
+            ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');
+
+        return;
     }
+
+    DB::table('prc_storage_domains')->where('id', $domain->value)->update(['capacity_bytes' => 20, 'high_watermark_bytes' => 20]);
     expect(fn () => app(BlobStore::class)->verifyExisting($duplicate))->toThrow(ArtifactUnavailable::class)
         ->and($disk->get($blob->objectKey))->toBe('corrupt')
         ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->where('status', 'writing')->exists())->toBeFalse();
 })->with(['reservation', 'capacity']);
 
-test('подтверждённый repair с временным read-back failure не оставляет вечный writing pin', function (): void {
+test('сбой read-back verification после put оставляет repair pinned до подтверждённого recoverStoppedRepair', function (): void {
     $domain = Fx::domain();
     $original = Fx::upload('same bytes', $domain);
     $blob = app(ProcessTransaction::class)->run(function () use ($domain, $original) {
@@ -323,9 +331,10 @@ test('подтверждённый repair с временным read-back failur
     });
     Storage::partialMock()->shouldReceive('disk')->with($blob->disk)->andReturn($mock);
     expect(fn () => app(BlobStore::class)->verifyExisting($duplicate))->toThrow(ArtifactUnavailable::class)
-        ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');
-    app(BlobStore::class)->verifyExisting($duplicate);
-    expect($disk->get($blob->objectKey))->toBe('same bytes');
+        ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('writing');
+    expect(app(BlobStore::class)->recoverStoppedRepair($blob))->toBeTrue()
+        ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred')
+        ->and($disk->get($blob->objectKey))->toBe('same bytes');
 });
 
 test('corrupt read-back не создаёт blob и сохраняет reservation, current pointer не ссылается на чужой документ', function (): void {
@@ -349,4 +358,110 @@ test('corrupt read-back не создаёт blob и сохраняет reservati
     expect(DB::table('prc_document_representations')->count())->toBe(0)
         ->and(app(DocumentVersionRepository::class)->head($revision->head->documentId))->toEqual($replacement->head)
         ->and(DB::table('prc_storage_reservations')->where('id', $prepared->reservation->id->value)->value('status'))->toBe('staged');
+});
+
+test('repair записывает .repair-owner до DB writing и новый source забирает остановленный partial repair с повреждённым файлом', function (): void {
+    $domain = Fx::domain();
+    $original = Fx::upload('canonical verified payload', $domain);
+    $blob = app(ProcessTransaction::class)->run(function () use ($domain, $original) {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(ArtifactRepository::class)->acquireLocked($original);
+    });
+
+    $disk = Storage::disk($blob->disk);
+    $ownerPath = $disk->path($blob->objectKey).'.repair-owner';
+
+    // 1. Crash-before-claim: if a prior writer crashed after writing .repair-owner but BEFORE committing
+    //    DB status='writing', DB stays 'transferred' and a subsequent verified source takes over cleanly.
+    $disk->put($blob->objectKey, 'corrupt-1');
+    file_put_contents($ownerPath, json_encode([
+        'blob' => $blob->id->value,
+        'key' => $blob->objectKey,
+        'pid' => 999_999_999,
+        'lock' => basename($blob->objectKey).'.repair-lock',
+    ], JSON_THROW_ON_ERROR));
+
+    $duplicate1 = Fx::upload('canonical verified payload', $domain);
+    $mock = Mockery::mock($disk)->makePartial();
+    $mock->shouldReceive('put')->once()->with($blob->objectKey, Mockery::type('resource'))
+        ->andReturnUsing(function (string $key, $source) use ($disk): bool {
+            $disk->put($key, 'partial-damaged-bytes');
+
+            throw new RuntimeException('simulated crash during partial repair put');
+        });
+    Storage::set($blob->disk, $mock);
+    try {
+        expect(fn () => app(BlobStore::class)->verifyExisting($duplicate1))->toThrow(RuntimeException::class, 'simulated crash during partial repair put')
+            ->and(is_file($ownerPath))->toBeTrue()
+            ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('writing');
+    } finally {
+        Storage::set($blob->disk, $disk);
+    }
+
+    expect($disk->get($blob->objectKey))->toBe('partial-damaged-bytes');
+
+    // 2. Partial-write takeover: new verified source takes over the confirmed-stopped partial repair
+    //    even though the canonical file does NOT match target hash, and repairs it completely!
+    $duplicate2 = Fx::upload('canonical verified payload', $domain);
+    app(BlobStore::class)->verifyExisting($duplicate2);
+
+    expect($disk->get($blob->objectKey))->toBe('canonical verified payload')
+        ->and(is_file($ownerPath))->toBeFalse()
+        ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');
+});
+
+test('R2-6: finishRepair() коммитится при удержанном repair flock() и .repair-owner удаляется только после коммита', function (): void {
+    $domain = Fx::domain(capacity: 100_000, prefix: 'r2-6');
+    $disk = Storage::disk('local');
+    $first = Fx::upload('canonical repair payload', $domain);
+    $blob = app(ProcessTransaction::class)->run(function () use ($domain, $first): BlobReference {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(ArtifactRepository::class)->acquireLocked($first);
+    });
+
+    // Corrupt canonical object so verifyExisting() enters repair path.
+    $disk->put($blob->objectKey, 'corrupted');
+    $ownerPath = $disk->path($blob->objectKey).'.repair-owner';
+    $lockPath = $disk->path($blob->objectKey).'.repair-lock';
+
+    $duplicate = Fx::upload('canonical repair payload', $domain);
+
+    // Inject DB failure when finishRepair() attempts to transition status='transferred' during verifyExisting():
+    // .repair-owner MUST STILL BE PRESENT because clearRepairWriter() only runs AFTER finishRepair() commits!
+    DB::unprepared(
+        "CREATE OR REPLACE FUNCTION p35_reject_repair_finish() RETURNS trigger LANGUAGE plpgsql AS \$\$
+         BEGIN
+             IF OLD.status = 'writing' AND NEW.status = 'transferred' THEN
+                 RAISE EXCEPTION 'simulated finishRepair commit failure';
+             END IF;
+             RETURN NEW;
+         END \$\$;
+         CREATE TRIGGER p35_reject_repair_finish BEFORE UPDATE ON prc_storage_reservations FOR EACH ROW EXECUTE FUNCTION p35_reject_repair_finish();"
+    );
+
+    try {
+        expect(fn () => app(BlobStore::class)->verifyExisting($duplicate))
+            ->toThrow(QueryException::class, 'simulated finishRepair commit failure');
+
+        expect(is_file($ownerPath))->toBeTrue()
+            ->and(WorkspaceLockHandle::isLocked($lockPath))->toBeFalse()
+            ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('writing');
+
+        // Similarly, recoverStoppedRepair() failing finishRepair() MUST retain .repair-owner!
+        expect(fn () => app(BlobStore::class)->recoverStoppedRepair($blob))
+            ->toThrow(QueryException::class, 'simulated finishRepair commit failure');
+
+        expect(is_file($ownerPath))->toBeTrue()
+            ->and(WorkspaceLockHandle::isLocked($lockPath))->toBeFalse()
+            ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('writing');
+    } finally {
+        DB::unprepared('DROP TRIGGER IF EXISTS p35_reject_repair_finish ON prc_storage_reservations; DROP FUNCTION IF EXISTS p35_reject_repair_finish()');
+    }
+
+    // Once DB commits cleanly, recoverStoppedRepair() succeeds and removes .repair-owner ONLY AFTER finishRepair()!
+    expect(app(BlobStore::class)->recoverStoppedRepair($blob))->toBeTrue()
+        ->and(is_file($ownerPath))->toBeFalse()
+        ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');
 });

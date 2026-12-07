@@ -30,9 +30,9 @@ use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DocumentRuntime;
+use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Document\RuntimeDownloadHandler;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
-use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
@@ -56,7 +56,6 @@ use Tests\Support\ProcessCore\PreparedFixtureAnalysisHandler;
 use Tests\Support\ProcessCore\PreparedFixturePublicationRepository;
 use Tests\Support\ProcessCore\PrepareFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
-use Tests\Support\ProcessCore\ProxymaFixtures;
 use Tests\Support\ProcessCore\StubPdfTools;
 
 pest()->group('document-processing', 'admission-fairness');
@@ -233,6 +232,7 @@ test('анализ скачивает исходник, восстанавлив
         $storage->delete($version->storage_path);
         $runWork('prepare', $prepare);
         expect(DB::table('prc_process_work')->where('id', $prepare->id)->value('reason_code'))->toBe('storage_unavailable')
+            ->and(app(DocumentStorageReconciler::class)->reconcile())->toBe(1)
             ->and(app(DocumentFeeder::class)->reconcile())->toBe(1);
         $runWork('download', DB::table('prc_process_work')->where('stage', 'download')->where('input_revision', 2)->sole());
         expect($storage->get($version->storage_path))->toBe($bytes);

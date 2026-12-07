@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support\Files;
 
+use App\Services\Procurement\Document\PrepareWorkspace;
 use RuntimeException;
 use SplFileInfo;
 use Symfony\Component\Filesystem\Filesystem;
@@ -92,6 +93,9 @@ final class PipelineTemporaryFile
             }
 
             if ($file->isDir()) {
+                if (PrepareWorkspace::directoryHasActiveTools($file->getPathname())) {
+                    continue;
+                }
                 (new Filesystem)->remove($file->getPathname());
                 $removed++;
 

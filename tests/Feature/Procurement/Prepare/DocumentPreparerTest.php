@@ -280,7 +280,7 @@ test('format corpus: архив сверх лимита вложенности (
 
     $document->refresh();
     expect($document->status)->toBe(DocumentStatus::Unprocessable)
-        ->and($document->last_error)->toContain('zip_bomb');
+        ->and($document->last_error)->toContain('archive_depth_exceeded');
 
     expect(Document::query()->where('id', '!=', $document->id)->count())->toBe(0);
 });

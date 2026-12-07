@@ -15,5 +15,7 @@ final readonly class ArchiveEntry
         public bool $isEncrypted = false,
         public string $type = 'file',
         public ?int $compressionBlock = null,
+        public ?string $rawPath = null,
+        public ?int $entryIndex = null,
     ) {}
 }

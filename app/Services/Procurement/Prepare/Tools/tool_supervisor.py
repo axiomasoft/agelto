@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Bounded local converter supervisor. Survives worker death; reaps adopted tool descendants."""
 import ctypes
+import fcntl
 import json
 import os
 import platform
@@ -47,6 +48,11 @@ def main():
     test_log_file = os.environ.pop('_AGELTO_TEST_LOG_FILE', None)
     max_procs = 64
     max_output_bytes = None
+    max_stderr_bytes = None
+    active_marker = None
+    lock_file = None
+    started_file = None
+    stop_receipt = None
     input_file = None
     ro_dirs = []
     args = sys.argv[1:]
@@ -68,6 +74,26 @@ def main():
             max_output_bytes = int(arg.split('=', 1)[1])
             idx += 1
             continue
+        if arg.startswith('--max-stderr-bytes='):
+            max_stderr_bytes = int(arg.split('=', 1)[1])
+            idx += 1
+            continue
+        if arg.startswith('--active-marker='):
+            active_marker = arg.split('=', 1)[1]
+            idx += 1
+            continue
+        if arg.startswith('--lock-file='):
+            lock_file = arg.split('=', 1)[1]
+            idx += 1
+            continue
+        if arg.startswith('--started-file='):
+            started_file = arg.split('=', 1)[1]
+            idx += 1
+            continue
+        if arg.startswith('--stop-receipt='):
+            stop_receipt = arg.split('=', 1)[1]
+            idx += 1
+            continue
         if arg.startswith('--input-file='):
             input_file = arg.split('=', 1)[1]
             idx += 1
@@ -84,6 +110,75 @@ def main():
     receipt, seconds, ceiling, memory, cpu = pos
     command = args[idx:]
     seconds, ceiling, memory, cpu = float(seconds), int(ceiling), int(memory), int(cpu)
+    def current_pid_ns():
+        try:
+            return os.readlink('/proc/self/ns/pid')
+        except OSError:
+            return None
+
+    def write_atomic_text(path, text):
+        tmp_path = path + '.new'
+        try:
+            os.unlink(tmp_path)
+        except FileNotFoundError:
+            pass
+        with open(tmp_path, 'w') as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+
+    def write_active_metadata(group_id):
+        if active_marker is None:
+            return
+        payload = {
+            'state': 'supervised',
+            'supervisor_pid': os.getpid(),
+            'pgid': group_id,
+            'pid_ns': current_pid_ns(),
+        }
+        write_atomic_text(active_marker, json.dumps(payload))
+
+    lock_fd = None
+    if lock_file is not None:
+        lock_fd = os.open(lock_file, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        os.ftruncate(lock_fd, 0)
+        os.lseek(lock_fd, 0, os.SEEK_SET)
+        os.write(lock_fd, b'supervised')
+        os.fsync(lock_fd)
+
+    write_active_metadata(None)
+
+    if started_file is not None:
+        write_atomic_text(started_file, 'started')
+
+    def release_supervisor_lock(unlink_lock):
+        nonlocal lock_fd
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(lock_fd)
+            finally:
+                lock_fd = None
+        if unlink_lock and lock_file is not None:
+            try:
+                os.unlink(lock_file)
+            except FileNotFoundError:
+                pass
+
+    def sync_active_marker(path, stopped_ok):
+        if stopped_ok:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+        else:
+            write_atomic_text(path, 'unconfirmed')
+
     def write_receipt(stopped_ok, exit_code, stop_reason, group_id):
         payload = {
             'stopped': stopped_ok,
@@ -93,27 +188,20 @@ def main():
         }
         if proof_token is not None:
             payload['token'] = proof_token
-        tmp_receipt = receipt + '.new'
-        try:
-            os.unlink(tmp_receipt)
-        except FileNotFoundError:
-            pass
-        with open(tmp_receipt, 'w') as f:
-            json.dump(payload, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_receipt, receipt)
-        active_path = receipt + '.active'
-        if stopped_ok:
-            try:
-                os.unlink(active_path)
-            except FileNotFoundError:
-                pass
-        else:
-            with open(active_path, 'w') as f:
-                f.write('supervised')
-                f.flush()
-                os.fsync(f.fileno())
+        write_atomic_text(receipt, json.dumps(payload))
+        if stopped_ok and stop_receipt is not None:
+            stop_payload = {
+                'stopped': True,
+                'exit': exit_code,
+                'reason': stop_reason,
+                'pgid': group_id,
+                'supervisor_pid': os.getpid(),
+            }
+            write_atomic_text(stop_receipt, json.dumps(stop_payload))
+        sync_active_marker(receipt + '.active', stopped_ok)
+        if active_marker is not None:
+            sync_active_marker(active_marker, stopped_ok)
+        release_supervisor_lock(stopped_ok)
     machine = platform.machine()
     if platform.system() != 'Linux' or machine != 'x86_64' or ctypes.sizeof(ctypes.c_void_p) != 8:
         print(f'Unsupported sandbox platform: {platform.system()} {machine}', file=sys.stderr)
@@ -156,7 +244,6 @@ def main():
     allowed_ro_dir_roots = (
         os.path.join(app_root, 'app'),
         os.path.join(app_root, 'vendor'),
-        os.path.join(app_root, 'bootstrap', 'proxyma'),
     )
     validated_ro_dirs = []
     for raw_ro_dir in ro_dirs:
@@ -166,10 +253,6 @@ def main():
             return 0
         if real_ro_dir not in validated_ro_dirs:
             validated_ro_dirs.append(real_ro_dir)
-            if real_ro_dir == os.path.join(app_root, 'bootstrap', 'proxyma'):
-                proxyma_boot = os.path.join(app_root, 'bootstrap', 'proxyma.php')
-                if os.path.isfile(proxyma_boot) and proxyma_boot not in ro_input_files:
-                    ro_input_files.append(proxyma_boot)
     validated_test_log = None
     if test_log_file is not None:
         real_log = os.path.realpath(test_log_file)
@@ -297,11 +380,14 @@ def main():
         prog = SockFprog(len(insns), insns)
         if libc.prctl(22, 2, ctypes.addressof(prog), 0, 0) != 0:
             raise OSError('seccomp_unavailable')
+    active_marker_abs = os.path.abspath(active_marker) if active_marker is not None else None
     def workspace_size():
         total = 0
         for base, dirs, files in os.walk(os.getcwd()):
             for name in files:
                 path = os.path.join(base, name)
+                if active_marker_abs is not None and os.path.abspath(path) == active_marker_abs:
+                    continue
                 if not os.path.islink(path):
                     try:
                         total += os.stat(path).st_size
@@ -342,6 +428,7 @@ def main():
             write_receipt(True, 126, 'sandbox_setup_failed', None)
             return 0
         pgid = child.pid
+        write_active_metadata(pgid)
         def group_alive():
             try:
                 os.killpg(pgid, 0)
@@ -410,6 +497,7 @@ def main():
                         child.returncode = child_exit
             except ChildProcessError:
                 pass
+        last_workspace_check = 0.0
         try:
             while poll_child() is None:
                 reap_nonblocking()
@@ -418,7 +506,8 @@ def main():
                 if stopped:
                     reason = 'cancelled'
                     break
-                if time.monotonic() - started >= seconds:
+                now = time.monotonic()
+                if now - started >= seconds:
                     reason = 'page_timeout'
                     break
                 pids = descendants()
@@ -451,11 +540,16 @@ def main():
                 if max(sum(seen_cpu.values()), reaped_cpu + live_cpu) > cpu:
                     reason = 'cpu_limit'
                     break
-                if workspace_size() > ceiling:
-                    reason = 'tmp_limit'
-                    break
+                if now - last_workspace_check >= 0.25:
+                    last_workspace_check = now
+                    if workspace_size() > ceiling:
+                        reason = 'tmp_limit'
+                        break
                 if max_output_bytes is not None and os.fstat(out.fileno()).st_size > max_output_bytes:
                     reason = 'tool_output_limit'
+                    break
+                if max_stderr_bytes is not None and os.fstat(err.fileno()).st_size > max_stderr_bytes:
+                    reason = 'tool_stderr_limit'
                     break
                 time.sleep(.02)
         finally:
@@ -505,6 +599,8 @@ def main():
                 reason = 'tmp_limit'
             if reason is None and max_output_bytes is not None and os.fstat(out.fileno()).st_size > max_output_bytes:
                 reason = 'tool_output_limit'
+            if reason is None and max_stderr_bytes is not None and os.fstat(err.fileno()).st_size > max_stderr_bytes:
+                reason = 'tool_stderr_limit'
             clean = not group_alive() and not descendants()
             write_receipt(clean, child_exit if child_exit is not None else child.returncode, reason, pgid)
     return 0

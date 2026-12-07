@@ -41,7 +41,10 @@ final class DocumentVersionFactory extends Factory
     public function configure(): static
     {
         return $this->afterCreating(function (DocumentVersion $version): void {
-            DB::table('prc_documents')->where('id', $version->document_id)->update(['current_version_id' => $version->id]);
+            DB::update(
+                "UPDATE prc_documents SET current_version_id=?, status=CASE WHEN status='discovered' THEN 'downloaded' ELSE status END WHERE id=?",
+                [$version->id, $version->document_id],
+            );
         });
     }
 

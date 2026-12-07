@@ -6,16 +6,15 @@ namespace App\Services\Procurement\Prepare\Archive;
 
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Support\Config\TypedConfig;
+use Closure;
 
-final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
+final readonly class SevenZipArchiveAdapter implements ArchiveFormatAdapter
 {
-    /** @var array<string, array<string, string>> */
-    private array $rawMemberPaths = [];
-
     public function __construct(
-        private readonly BoundedToolProcess $tools,
+        private BoundedToolProcess $tools,
     ) {}
 
     public function format(): string
@@ -24,9 +23,8 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
     }
 
     /** @return list<ArchiveEntry> */
-    public function listEntries(string $archivePath, ?float $deadlineAt = null): array
+    public function listEntries(string $archivePath, ?float $deadlineAt = null, ?string $workspaceDirectory = null, ?int $maxEntries = null, ?ExecutionContext $execution = null): array
     {
-        unset($this->rawMemberPaths[$archivePath]);
         $entries = [];
 
         ArchiveAdapterSupport::runTool(
@@ -41,9 +39,11 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
             ],
             archivePath: $archivePath,
             deadlineAt: $deadlineAt,
-            consumeOutput: function ($input) use ($archivePath, $deadlineAt, &$entries): void {
-                $entries = $this->readListing($input, $archivePath, $deadlineAt);
+            consumeOutput: function ($input) use ($deadlineAt, $maxEntries, &$entries): void {
+                $entries = $this->readListing($input, $deadlineAt, $maxEntries);
             },
+            workspaceDirectory: $workspaceDirectory,
+            execution: $execution,
         );
 
         return $entries;
@@ -56,6 +56,8 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
         ArchiveBudget $budget,
         int &$totalBytes,
         ?float $deadlineAt = null,
+        ?string $workspaceDirectory = null,
+        ?ExecutionContext $execution = null,
     ): void {
         $limit = min($entry->declaredSize, $budget->maxEntryBytes, $budget->maxTotalBytes - $totalBytes);
         if ($limit < 0) {
@@ -67,19 +69,46 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
             command: [TypedConfig::nonEmptyString('ai.tools.sevenzip_bin'), 'x', '-so', '-y', '-p', '-spd', '--'],
             archivePath: $archivePath,
             deadlineAt: $deadlineAt,
-            member: $this->rawMemberPath($archivePath, $entry->path),
+            member: $entry->rawPath ?? $entry->path,
             consumeOutput: static function ($input) use ($targetPath, $entry, $budget, &$totalBytes, $deadlineAt): void {
                 ArchiveAdapterSupport::copyBounded($input, $targetPath, $entry, $budget, $totalBytes, $deadlineAt);
             },
             maxOutputBytes: $limit,
+            workspaceDirectory: $workspaceDirectory,
+            execution: $execution,
         );
+    }
+
+    /**
+     * @param  list<ArchiveEntry>  $entries
+     * @param  Closure(ArchiveEntry, Closure(string): void): void  $onEntry
+     */
+    public function extractEntries(
+        string $archivePath,
+        array $entries,
+        Closure $onEntry,
+        ArchiveBudget $budget,
+        int &$totalBytes,
+        ?float $deadlineAt = null,
+        ?string $workspaceDirectory = null,
+        ?ExecutionContext $execution = null,
+    ): void {
+        foreach ($entries as $entry) {
+            if ($entry->isDirectory) {
+                continue;
+            }
+            ArchiveAdapterSupport::assertWithinDeadline($deadlineAt);
+            $onEntry($entry, function (string $targetPath) use ($archivePath, $entry, $budget, &$totalBytes, $deadlineAt, $workspaceDirectory, $execution): void {
+                $this->extractEntry($archivePath, $entry, $targetPath, $budget, $totalBytes, $deadlineAt, $workspaceDirectory, $execution);
+            });
+        }
     }
 
     /**
      * @param  resource  $input
      * @return list<ArchiveEntry>
      */
-    private function readListing($input, string $archivePath, ?float $deadlineAt): array
+    private function readListing($input, ?float $deadlineAt, ?int $maxEntries = null): array
     {
         $entries = [];
         $fields = [];
@@ -97,8 +126,11 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
                 continue;
             }
             if ($line === '') {
-                $entry = $this->parseEntry($fields, $archivePath);
+                $entry = $this->parseEntry($fields);
                 if ($entry !== null) {
+                    if ($maxEntries !== null && count($entries) >= $maxEntries) {
+                        throw new ArchiveValidationException('превышен лимит числа записей архива');
+                    }
                     $entries[] = $entry;
                 }
                 $fields = [];
@@ -117,8 +149,11 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
         if (! feof($input)) {
             throw new ArchiveUnsupportedException('ошибка чтения списка записей 7z');
         }
-        $entry = $this->parseEntry($fields, $archivePath);
+        $entry = $this->parseEntry($fields);
         if ($entry !== null) {
+            if ($maxEntries !== null && count($entries) >= $maxEntries) {
+                throw new ArchiveValidationException('превышен лимит числа записей архива');
+            }
             $entries[] = $entry;
         }
 
@@ -126,7 +161,7 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
     }
 
     /** @param array<string, string> $values */
-    private function parseEntry(array $values, string $archivePath): ?ArchiveEntry
+    private function parseEntry(array $values): ?ArchiveEntry
     {
         if (! isset($values['Path'])) {
             return null;
@@ -134,7 +169,6 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
 
         $rawPath = $values['Path'];
         $path = ArchiveAdapterSupport::decodeEntryName($rawPath);
-        $this->rememberRawMemberPath($archivePath, $rawPath, $path);
 
         $attributes = $values['Attributes'] ?? '';
         $isDirectory = str_contains($attributes, 'D') || (($values['Folder'] ?? '') === '+') || str_ends_with($path, '/') || str_ends_with($path, '\\');
@@ -157,6 +191,7 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
             isEncrypted: ($values['Encrypted'] ?? '') === '+',
             type: $type,
             compressionBlock: $block,
+            rawPath: $rawPath,
         );
     }
 
@@ -172,22 +207,5 @@ final class SevenZipArchiveAdapter implements ArchiveFormatAdapter
         }
 
         return $number;
-    }
-
-    private function rememberRawMemberPath(string $archivePath, string $rawPath, string $decodedPath): void
-    {
-        $this->rawMemberPaths[$archivePath][$rawPath] = $rawPath;
-        $this->rawMemberPaths[$archivePath][$decodedPath] = $rawPath;
-        $normalized = rtrim(str_replace('\\', '/', $decodedPath), '/');
-        if ($normalized !== '') {
-            $this->rawMemberPaths[$archivePath][$normalized] = $rawPath;
-        }
-    }
-
-    private function rawMemberPath(string $archivePath, string $entryPath): string
-    {
-        return $this->rawMemberPaths[$archivePath][$entryPath]
-            ?? $this->rawMemberPaths[$archivePath][rtrim(str_replace('\\', '/', $entryPath), '/')]
-            ?? $entryPath;
     }
 }

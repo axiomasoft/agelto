@@ -134,15 +134,19 @@ test('prepare publication и pending analysis intent откатываются в
     }
 });
 
-test('idempotent storage provisioning не маскирует иной id или изменение capacity policy', function (): void {
+test('idempotent storage provisioning не маскирует иной id и поддерживает версионированное обновление capacity policy', function (): void {
     $id = DocumentStorageFixtures::domain(100, 'policy');
     $key = DB::table('prc_storage_domains')->where('id', $id->value)->value('domain_key');
     $capacity = app(StorageCapacityRepository::class);
     $capacity->ensureDomain($id, $key, 100, 100);
     expect(fn () => $capacity->ensureDomain(LedgerFixtures::uuid(), $key, 100, 100))->toThrow(LogicException::class)
-        ->and(fn () => $capacity->ensureDomain($id, $key, 200, 200))->toThrow(LogicException::class)
-        ->and(DB::table('prc_storage_domains')->count())->toBe(1)
-        ->and(DB::table('prc_storage_domains')->where('id', $id->value)->value('capacity_bytes'))->toBe(100);
+        ->and(DB::table('prc_storage_domains')->where('id', $id->value)->value('policy_version'))->toBe(1);
+
+    $capacity->ensureDomain($id, $key, 200, 180);
+    expect(DB::table('prc_storage_domains')->count())->toBe(1)
+        ->and(DB::table('prc_storage_domains')->where('id', $id->value)->value('capacity_bytes'))->toBe(200)
+        ->and(DB::table('prc_storage_domains')->where('id', $id->value)->value('high_watermark_bytes'))->toBe(180)
+        ->and(DB::table('prc_storage_domains')->where('id', $id->value)->value('policy_version'))->toBe(2);
 
     config(['documents.storage' => ['documents.originals' => ['capacity_bytes' => 100, 'high_watermark_bytes' => 55]]]);
     $writer = app(StoredDocumentWriter::class);

@@ -12,7 +12,6 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
-use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -244,8 +243,8 @@ test('DocumentFormatInspector отличает сбой объектного х�
         'size_bytes' => 128,
     ]);
 
-    $evidence = app(DocumentFormatInspector::class)->inspect($missingVersion);
-    expect($evidence->reason)->toBe(UnprocessableReason::FormatMismatch);
+    expect(fn () => app(DocumentFormatInspector::class)->inspect($missingVersion))
+        ->toThrow(DependencyUnavailable::class);
 });
 
 test('консольные команды диагностики и управления валидируют аргументы и выдают понятные ошибки', function (): void {

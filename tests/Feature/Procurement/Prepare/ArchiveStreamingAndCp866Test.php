@@ -24,7 +24,6 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemAdapter as FlysystemAdapter;
-use League\Flysystem\UnableToRetrieveMetadata;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\FakePrepareTools;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
@@ -583,38 +582,39 @@ test('сумма Packed Size не может превысить физическ
         ->toThrow(ArchiveValidationException::class, 'превышен суммарный коэффициент сжатия архива');
 });
 
-test('повторная запись представления удаляет старые staging-объекты и сохраняет свежие записи и соседние файлы', function (): void {
+test('запись представления через BlobStore::put() не вызывает ListObjectsV2 и очищает неиспользуемый upload при дедупликации', function (): void {
     $version = DocumentVersion::factory()->create();
-    $disk = Storage::fake('representation-orphan-cleanup');
+    $secondVersion = DocumentVersion::factory()->create();
+    $baseDisk = Storage::fake('representation-blobstore');
+    $mock = Mockery::mock($baseDisk)->makePartial();
+    $mock->shouldNotReceive('files');
+    Storage::set('representation-blobstore', $mock);
     $content = '%PDF-1.4 cleaned representation';
-    $path = 'documents/ab/sample.prepared.pdf';
-    $contentHash = hash('sha256', $content);
-    $otherHash = hash('sha256', 'previous crashed attempt bytes');
-    $storagePath = "documents/ab/sample.prepared.{$contentHash}.pdf";
 
-    $orphanSameHash = "{$storagePath}.staging.11111111-1111-4111-8111-111111111111";
-    $orphanOtherHash = "documents/ab/sample.prepared.{$otherHash}.pdf.staging.22222222-2222-4222-8222-222222222222";
-    $activeStaging = "{$storagePath}.staging.33333333-3333-4333-8333-333333333333";
-    $unrelatedFile = 'documents/ab/sample.prepared.other.pdf.staging.44444444-4444-4444-8444-444444444444';
-
-    $disk->put($orphanSameHash, 'crashed partial 1');
-    $disk->put($orphanOtherHash, 'crashed partial 2');
-    $disk->put($activeStaging, 'active bytes');
-    $disk->put($unrelatedFile, 'keep me');
-    $stale = now()->getTimestamp() - config()->integer('documents.temporary_stale_seconds') - 1;
-    foreach ([$orphanSameHash, $orphanOtherHash, $unrelatedFile] as $oldFile) {
-        expect(touch($disk->path($oldFile), $stale))->toBeTrue();
-    }
-
-    $representation = app(RepresentationWriter::class)->write(
-        disk: $disk,
+    $first = app(RepresentationWriter::class)->write(
+        disk: $mock,
         version: $version,
         kind: RepresentationKind::Pdf,
-        path: $path,
+        path: 'documents/ab/sample.prepared.pdf',
         content: $content,
         attributes: [
-            'storage_path' => $path,
-            'disk' => 'representation-orphan-cleanup',
+            'storage_path' => 'documents/ab/sample.prepared.pdf',
+            'disk' => 'representation-blobstore',
+            'size_bytes' => strlen($content),
+            'mime' => 'application/pdf',
+            'meta' => ['tool' => 'libreoffice', 'tool_version' => '1'],
+            'generated_at' => now(),
+        ],
+    );
+    $second = app(RepresentationWriter::class)->write(
+        disk: $mock,
+        version: $secondVersion,
+        kind: RepresentationKind::Pdf,
+        path: 'documents/ab/sample-second.prepared.pdf',
+        content: $content,
+        attributes: [
+            'storage_path' => 'documents/ab/sample-second.prepared.pdf',
+            'disk' => 'representation-blobstore',
             'size_bytes' => strlen($content),
             'mime' => 'application/pdf',
             'meta' => ['tool' => 'libreoffice', 'tool_version' => '1'],
@@ -622,44 +622,38 @@ test('повторная запись представления удаляет 
         ],
     );
 
-    expect($representation->storage_path)->toBe($storagePath)
-        ->and($disk->exists($orphanSameHash))->toBeFalse()
-        ->and($disk->exists($orphanOtherHash))->toBeFalse()
-        ->and($disk->get($activeStaging))->toBe('active bytes')
-        ->and($disk->get($unrelatedFile))->toBe('keep me')
-        ->and($disk->get($storagePath))->toBe($content)
-        ->and($disk->allFiles())->toEqualCanonicalizing([$storagePath, $activeStaging, $unrelatedFile]);
+    $objectFiles = array_values(array_filter(
+        $baseDisk->allFiles(),
+        static fn (string $file): bool => ! str_ends_with($file, '.lock'),
+    ));
+
+    expect($second->storage_path)->toBe($first->storage_path)
+        ->and($baseDisk->get($first->storage_path))->toBe($content)
+        ->and($objectFiles)->toEqualCanonicalizing([$first->storage_path]);
 });
 
-test('старая временная запись удаляется до новой загрузки, даже если соседний объект уже исчез', function (): void {
-    $version = DocumentVersion::factory()->create();
-    $disk = Storage::fake('representation-retry-cleanup');
-    $path = 'documents/ab/sample.pdf';
-    $content = '%PDF-1.4 retry fixture';
-    $hashedPath = 'documents/ab/sample.'.hash('sha256', $content).'.pdf';
-    $disappeared = "{$hashedPath}.staging.11111111-1111-4111-8111-111111111111";
-    $orphan = "{$hashedPath}.staging.22222222-2222-4222-8222-222222222222";
-    $disk->put($disappeared, 'first interrupted write');
-    $disk->put($orphan, 'second interrupted write');
-    $stale = now()->getTimestamp() - config()->integer('documents.temporary_stale_seconds') - 1;
-    expect(touch($disk->path($orphan), $stale))->toBeTrue();
+test('R2-13: CP866-голосование декодирует короткое имя №1.xls как №1.xls и сохраняет UTF-8 bit-11', function (): void {
+    $cp866Long = iconv('UTF-8', 'CP866', 'Локальная смета №1.txt');
+    $cp866Short = iconv('UTF-8', 'CP866', '№1.xls');
+    expect($cp866Long)->toBeString()
+        ->and($cp866Short)->toBeString();
 
-    $mock = Mockery::mock($disk)->makePartial();
-    $mock->shouldReceive('lastModified')->once()->with($disappeared)->andReturnUsing(function () use ($disk, $disappeared): never {
-        $disk->delete($disappeared);
+    $archivePath = buildRawEncodedZip([
+        $cp866Long => 'смета',
+        $cp866Short => 'таблица',
+        'UTF8_лист_№2.xlsx' => 'utf8-bit11',
+    ]);
 
-        throw UnableToRetrieveMetadata::lastModified($disappeared);
-    });
-    $mock->shouldReceive('writeStream')->once()->with(Mockery::pattern('/\.staging\./'), Mockery::type('resource'))->andReturnFalse();
+    try {
+        $entries = app(ArchiveExtractor::class)->listEntries($archivePath, 'zip');
+        $paths = array_map(static fn (ArchiveEntry $entry): string => $entry->path, $entries);
 
-    expect(fn () => app(RepresentationWriter::class)->write(
-        disk: $mock,
-        version: $version,
-        kind: RepresentationKind::Pdf,
-        path: $path,
-        content: '%PDF-1.4 retry fixture',
-        attributes: [],
-    ))->toThrow(RuntimeException::class, 'Не удалось сохранить staging representation');
-
-    expect($disk->exists($orphan))->toBeFalse();
+        expect($paths)->toBe([
+            'Локальная смета №1.txt',
+            '№1.xls',
+            'UTF8_лист_№2.xlsx',
+        ]);
+    } finally {
+        @unlink($archivePath);
+    }
 });

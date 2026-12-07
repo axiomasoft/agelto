@@ -179,27 +179,21 @@ test('WordStrategy и SpreadsheetStrategy читают исходник чере
     $realDisk->put('documents/valid.rtf', $rtfSource);
     $realDisk->put('documents/valid.xlsx', $xlsxSource);
 
-    $disk = Mockery::mock(Filesystem::class);
+    $disk = Mockery::mock($realDisk)->makePartial();
     $disk->shouldNotReceive('get');
-    $disk->shouldNotReceive('put');
+    $disk->shouldNotReceive('files');
     $disk->shouldReceive('readStream')
         ->atLeast()
         ->times(4)
         ->andReturnUsing(static fn (string $path) => $realDisk->readStream($path));
-    $disk->shouldReceive('writeStream')
+    $disk->shouldReceive('put')
         ->atLeast()
         ->twice()
         ->with(
-            Mockery::type('string'),
+            Mockery::pattern('#^documents/uploads/#'),
             Mockery::on(static fn (mixed $stream): bool => is_resource($stream)),
         )
-        ->andReturnUsing(static fn (string $path, mixed $stream): bool => $realDisk->writeStream($path, $stream));
-    $disk->shouldReceive('exists')
-        ->andReturnUsing(static fn (string $path): bool => $realDisk->exists($path));
-    $disk->shouldReceive('delete')
-        ->andReturnUsing(static fn (string|array $paths): bool => $realDisk->delete($paths));
-    $disk->shouldReceive('files')
-        ->andReturnUsing(static fn (?string $directory = null, bool $recursive = false): array => $realDisk->files($directory, $recursive));
+        ->andReturnUsing(static fn (string $path, mixed $stream): bool => $realDisk->put($path, $stream));
     Storage::set($diskName, $disk);
 
     config(['ai.prepare.xlsx_max_mb' => 0]);

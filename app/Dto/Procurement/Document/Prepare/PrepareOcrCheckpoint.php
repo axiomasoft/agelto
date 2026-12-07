@@ -30,7 +30,8 @@ final readonly class PrepareOcrCheckpoint implements StageCheckpoint
      */
     public function __construct(public ?ContentHash $sourceHash = null, public ?ContentHash $recipeHash = null,
         public int $originalPages = 0, public int $pageLimit = 0, array $pending = [],
-        array $batches = [], array $failed = [], public int $nextBatchSize = 5)
+        array $batches = [], array $failed = [], public int $nextBatchSize = 5,
+        public ?int $archiveNextOrdinal = null, public ?ContentHash $archiveRulesHash = null)
     {
         if (! array_is_list($pending) || ! array_is_list($batches) || ! array_is_list($failed)) {
             throw new \InvalidArgumentException('Manifest lists required.');
@@ -39,11 +40,21 @@ final readonly class PrepareOcrCheckpoint implements StageCheckpoint
         $this->batches = $batches;
         $this->failed = $failed;
         if ($sourceHash === null || $recipeHash === null) {
-            if ($sourceHash !== null || $recipeHash !== null || $originalPages !== 0 || $pageLimit !== 0 || $pending !== [] || $batches !== [] || $failed !== []) {
+            if ($sourceHash !== null || $recipeHash !== null || $originalPages !== 0 || $pageLimit !== 0 || $pending !== [] || $batches !== [] || $failed !== [] || $archiveNextOrdinal !== null || $archiveRulesHash !== null) {
                 throw new \InvalidArgumentException('Only an empty checkpoint may be unbound.');
             }
 
             return;
+        }
+        if ($archiveNextOrdinal !== null) {
+            if ($archiveNextOrdinal < 0 || $originalPages !== 0 || $pageLimit !== 0 || $pending !== [] || $batches !== [] || $failed !== []) {
+                throw new \InvalidArgumentException('Invalid archive checkpoint.');
+            }
+
+            return;
+        }
+        if ($archiveRulesHash !== null) {
+            throw new \InvalidArgumentException('Archive rules hash requires archive ordinal.');
         }
         if ($originalPages < 1 || $originalPages > 100000 || $pageLimit < 1 || $pageLimit > $originalPages || $nextBatchSize < 1 || $nextBatchSize > 20
         ) {

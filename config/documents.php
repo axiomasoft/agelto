@@ -23,7 +23,7 @@ return [
         'storage.zakupki.gov.ru',
     ],
     'signature_bytes' => 8192,
-    'inspection_max_bytes' => 104857600,
+    'inspection_max_bytes' => 268435456,
     'temporary_stale_seconds' => 86400,
     'temporary_directory' => env('PIPELINE_TEMP_DIR', storage_path('app/private/pipeline-tmp')),
 

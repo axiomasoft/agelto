@@ -1506,13 +1506,21 @@ final readonly class DownloadHandler implements StageHandler
         $lastModified = $modified === null ? false : \DateTimeImmutable::createFromFormat(DATE_RFC7231, $modified);
         $resolvedFilename = $this->filename($plan->filename, $response->header('Content-Disposition'));
         $streamMeta = stream_get_meta_data($stream);
-        $localPath = is_string($streamMeta['uri'] ?? null) && $streamMeta['uri'] !== '' && is_file($streamMeta['uri'])
+        $streamUri = is_string($streamMeta['uri'] ?? null) && $streamMeta['uri'] !== '' && is_file($streamMeta['uri'])
             ? $streamMeta['uri']
             : null;
         if ($streamMeta['seekable'] === true) {
             @rewind($stream);
         }
-        $detectedExtension = DocumentExtensionDetector::fromContent($mime, $prefix, $resolvedFilename, $localPath, $stream);
+        $spoolPath = Storage::disk($reservations->temporary->disk)->path($reservations->temporary->objectKey());
+        $localPath = $streamUri ?? (is_file($spoolPath) ? $spoolPath : null);
+        $detectedExtension = DocumentExtensionDetector::fromContent(
+            mime: $mime,
+            contentHead: $prefix,
+            filename: $resolvedFilename,
+            localPath: $localPath,
+            stream: $stream,
+        );
 
         $published = true;
 

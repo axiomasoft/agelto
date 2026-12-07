@@ -29,4 +29,6 @@ enum UnprocessableReason: string
     case ConversionFailed = 'conversion_failed';
     case OcrFailed = 'ocr_failed';
     case ArchiveUnsupported = 'archive_unsupported';
+    case ArchiveDepthExceeded = 'archive_depth_exceeded';
+    case SignatureFile = 'signature_file';
 }

@@ -88,7 +88,7 @@ return [
         | фактическому потоку одной записи.
         */
         'archive' => [
-            'max_depth' => (int) env('AI_PREPARE_ARCHIVE_MAX_DEPTH', 2),
+            'max_depth' => (int) env('AI_PREPARE_ARCHIVE_MAX_DEPTH', 3),
             'max_files' => (int) env('AI_PREPARE_ARCHIVE_MAX_FILES', 200),
             'max_total_mb' => (int) env('AI_PREPARE_ARCHIVE_MAX_TOTAL_MB', 500),
             'max_entry_mb' => (int) env('AI_PREPARE_ARCHIVE_MAX_ENTRY_MB', 100),

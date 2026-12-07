@@ -97,7 +97,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
                 ArchiveWorkspaceHelper::copyToLocal($sourceDisk, $version->storage_path, $localZip, $budget, $deadlineAt);
                 // Полный hostile listing проходит общий gate ДО чтения Data.xml/Properties.txt.
                 $entries = $this->entryValidator->validate(
-                    entries: $this->extractor->listEntries(archivePath: $localZip, format: 'zip', deadlineAt: $deadlineAt),
+                    entries: $this->extractor->listEntries(archivePath: $localZip, format: 'zip', deadlineAt: $deadlineAt, maxEntries: $budget->maxEntries),
                     budget: $budget,
                 );
                 $gsfxDocument = $this->readCore(archivePath: $localZip, entries: $entries, budget: $budget, deadlineAt: $deadlineAt);
@@ -210,7 +210,7 @@ final readonly class GsfxStrategy implements PreparationStrategy
                     directory: $workspace,
                     execution: null,
                     deadline: $deadline,
-                    roDirs: [base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')],
+                    roDirs: [base_path('app'), base_path('vendor')],
                     reportStderr: true,
                 );
             } catch (ToolCleanupUnconfirmed $exception) {

@@ -74,8 +74,28 @@ final readonly class DocumentCatalogRepository
     public function reconcile(int $procurementId, array $active): void
     {
         CallerTransaction::require('Document relationship reconciliation');
-        $removed = DB::select('UPDATE prc_procurement_documents SET removed_at=clock_timestamp() WHERE procurement_id=? AND removed_at IS NULL
-            AND document_id NOT IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb)) RETURNING document_id', [$procurementId, json_encode($active, JSON_THROW_ON_ERROR)]);
+        $activeJson = json_encode($active, JSON_THROW_ON_ERROR);
+        $removed = DB::select(<<<'SQL'
+            WITH RECURSIVE active_tree AS (
+                SELECT d.id, d.current_version_id
+                FROM prc_documents d
+                WHERE d.id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb))
+                  AND d.removed_at IS NULL
+                UNION
+                SELECT c.id, c.current_version_id
+                FROM prc_documents c
+                JOIN prc_document_versions vc ON vc.id = c.current_version_id
+                JOIN active_tree p ON c.parent_document_id = p.id
+                  AND vc.parent_version_id = p.current_version_id
+                WHERE c.removed_at IS NULL
+            )
+            UPDATE prc_procurement_documents pd
+            SET removed_at = clock_timestamp()
+            WHERE pd.procurement_id = ?
+              AND pd.removed_at IS NULL
+              AND pd.document_id NOT IN (SELECT id FROM active_tree)
+            RETURNING pd.document_id
+            SQL, [$activeJson, $procurementId]);
         foreach ($removed as $row) {
             if (! $row instanceof \stdClass || ! is_int($row->document_id)) {
                 throw new \LogicException('Invalid document relationship identity.');
@@ -83,6 +103,27 @@ final readonly class DocumentCatalogRepository
             $this->procurements->storeEvent(procurementId: $procurementId,
                 eventType: ProcurementEventType::DocumentRemoved, occurredAt: now(), entityRef: ['document_id' => $row->document_id]);
         }
+        DB::insert(<<<'SQL'
+            WITH RECURSIVE active_tree AS (
+                SELECT d.id, d.current_version_id
+                FROM prc_documents d
+                WHERE d.id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb))
+                  AND d.removed_at IS NULL
+                UNION
+                SELECT c.id, c.current_version_id
+                FROM prc_documents c
+                JOIN prc_document_versions vc ON vc.id = c.current_version_id
+                JOIN active_tree p ON c.parent_document_id = p.id
+                  AND vc.parent_version_id = p.current_version_id
+                WHERE c.removed_at IS NULL
+            )
+            INSERT INTO prc_procurement_documents(procurement_id, document_id, observed_at, removed_at)
+            SELECT ?, id, clock_timestamp(), NULL
+            FROM active_tree
+            ON CONFLICT (procurement_id, document_id)
+            DO UPDATE SET observed_at = clock_timestamp(), removed_at = NULL
+            WHERE prc_procurement_documents.removed_at IS NOT NULL
+            SQL, [$activeJson, $procurementId]);
         // Removing one procurement link cannot delete shared immutable bytes or cancel document work.
     }
 }

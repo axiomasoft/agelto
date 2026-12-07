@@ -146,7 +146,7 @@ test('PdfPageSlicer, TextGridRenderer и ConvertXlsxToPdfCommand выполня�
                 execution: null,
                 deadline: Monotonic::seconds() + 30.0,
                 inputPath: $source,
-                roDirs: [base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')],
+                roDirs: [base_path('app'), base_path('vendor')],
             );
             $tools->copyOutput($workOut, $pdfOut);
         });

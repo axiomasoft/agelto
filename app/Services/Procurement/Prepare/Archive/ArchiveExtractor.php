@@ -6,7 +6,9 @@ namespace App\Services\Procurement\Prepare\Archive;
 
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use Closure;
 
 /** Adapter metadata/byte stream only: security policy lives in ArchiveEntryValidator. */
 final readonly class ArchiveExtractor
@@ -16,9 +18,9 @@ final readonly class ArchiveExtractor
 
     public function __construct(
         BoundedToolProcess $tools,
-        ?ZipArchiveAdapter $zip = null,
-        ?SevenZipArchiveAdapter $sevenZip = null,
-        ?RarArchiveAdapter $rar = null,
+        ?ArchiveFormatAdapter $zip = null,
+        ?ArchiveFormatAdapter $sevenZip = null,
+        ?ArchiveFormatAdapter $rar = null,
     ) {
         $this->adapters = [
             'zip' => $zip ?? new ZipArchiveAdapter,
@@ -28,9 +30,9 @@ final readonly class ArchiveExtractor
     }
 
     /** @return list<ArchiveEntry> */
-    public function listEntries(string $archivePath, string $format, ?float $deadlineAt = null): array
+    public function listEntries(string $archivePath, string $format, ?float $deadlineAt = null, ?string $workspaceDirectory = null, ?int $maxEntries = null, ?ExecutionContext $execution = null): array
     {
-        return $this->adapterFor($format)->listEntries($archivePath, $deadlineAt);
+        return $this->adapterFor($format)->listEntries($archivePath, $deadlineAt, $workspaceDirectory, $maxEntries, $execution);
     }
 
     /**
@@ -46,8 +48,31 @@ final readonly class ArchiveExtractor
         ArchiveBudget $budget,
         int &$totalBytes,
         ?float $deadlineAt = null,
+        ?string $workspaceDirectory = null,
+        ?ExecutionContext $execution = null,
     ): void {
-        $this->adapterFor($format)->extractEntry($archivePath, $entry, $targetPath, $budget, $totalBytes, $deadlineAt);
+        $this->adapterFor($format)->extractEntry($archivePath, $entry, $targetPath, $budget, $totalBytes, $deadlineAt, $workspaceDirectory, $execution);
+    }
+
+    /**
+     * Streams validated entries one by one through $onEntry using a single archive session where supported.
+     *
+     * @param  list<ArchiveEntry>  $entries
+     * @param  Closure(ArchiveEntry, Closure(string): void): void  $onEntry
+     * @param  int  $totalBytes  actual aggregate, maintained by caller for one archive
+     */
+    public function extractEntries(
+        string $archivePath,
+        string $format,
+        array $entries,
+        Closure $onEntry,
+        ArchiveBudget $budget,
+        int &$totalBytes,
+        ?float $deadlineAt = null,
+        ?string $workspaceDirectory = null,
+        ?ExecutionContext $execution = null,
+    ): void {
+        $this->adapterFor($format)->extractEntries($archivePath, $entries, $onEntry, $budget, $totalBytes, $deadlineAt, $workspaceDirectory, $execution);
     }
 
     private function adapterFor(string $format): ArchiveFormatAdapter

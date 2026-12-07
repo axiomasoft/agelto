@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Process\Daemons;
 
 use App\Dto\Procurement\Process\Governance\DaemonTick;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
+use App\Services\Procurement\Process\Contracts\HeartbeatReconcileCategory;
 use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
@@ -65,7 +66,9 @@ final class ReconcileDaemon implements ProcessDaemon
         foreach ($this->categories as $category) {
             $heartbeat?->__invoke();
             try {
-                $processed += $category->reconcile($heartbeat);
+                $processed += $category instanceof HeartbeatReconcileCategory
+                    ? $category->reconcileWithHeartbeat($heartbeat)
+                    : $category->reconcile($heartbeat);
             } catch (\Throwable $failure) {
                 if (DatabaseFailureClassifier::isTransient($failure)) {
                     throw $failure;

@@ -63,21 +63,46 @@ final readonly class DocumentWorkRepository
 
     /**
      * Existing blocked/failed prepare work is not recreated by polling.
+     * Excludes expanded, unprocessable, prepared, ignored, failed, and deduplicated siblings.
      *
      * @return list<int>
      */
     public function missingPreparationDocumentIds(): array
     {
         return array_map(static fn (LedgerRow $row): int => $row->int('id'), LedgerRow::all(
-            "SELECT d.id FROM prc_documents d WHERE d.removed_at IS NULL AND d.current_version_id IS NOT NULL AND NOT EXISTS
-            (SELECT 1 FROM prc_process_work w WHERE w.stage='prepare' AND w.document_version_id=d.current_version_id
-            AND w.input_payload->>'preparation_recipe_hash'=?) ORDER BY d.id LIMIT 50",
+            "SELECT d.id
+            FROM prc_documents d
+            JOIN prc_document_versions v ON v.id = d.current_version_id
+            WHERE d.removed_at IS NULL
+              AND d.current_version_id IS NOT NULL
+              AND d.status = 'downloaded'
+              AND d.failed_permanently = false
+              AND d.deduplicated_by_document_id IS NULL
+              AND (
+                  d.parent_document_id IS NULL
+                  OR EXISTS (
+                      SELECT 1
+                      FROM prc_documents p
+                      WHERE p.id = d.parent_document_id
+                        AND p.removed_at IS NULL
+                        AND p.status IN ('expanded', 'prepared')
+                        AND p.current_version_id = v.parent_version_id
+                  )
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM prc_process_work w
+                  WHERE w.stage = 'prepare'
+                    AND w.document_version_id = d.current_version_id
+                    AND w.input_payload->>'preparation_recipe_hash' = ?
+              )
+            ORDER BY d.id
+            LIMIT 50",
             [$this->prepare->hash->hex],
         ));
     }
 
     /** @return list<LedgerRow> */
-    public function preparationStorageWaits(): array
+    public function preparationStorageWaits(?ProcessUuid $afterId = null, int $limit = 50): array
     {
         return LedgerRow::all("SELECT w.id, d.id AS document_id, d.head_generation, b.disk, b.object_key
             FROM prc_process_work w
@@ -87,10 +112,11 @@ final readonly class DocumentWorkRepository
             WHERE w.stage='prepare' AND w.state='deferred' AND w.reason_code='storage_unavailable'
               AND d.removed_at IS NULL AND d.source_document_key IS NOT NULL
               AND w.input_payload->>'preparation_recipe_hash'=?
+              AND (?::uuid IS NULL OR w.id > ?::uuid)
               AND NOT EXISTS (SELECT 1 FROM prc_operation_intents i WHERE i.stage='download'
                   AND i.subject_kind='prc_documents' AND i.subject_id=d.id::text
                   AND i.state IN ('active', 'pending'))
-            ORDER BY w.updated_at,w.id LIMIT 50", [$this->prepare->hash->hex]);
+            ORDER BY w.id LIMIT ?", [$this->prepare->hash->hex, $afterId?->value, $afterId?->value, max(1, min(100, $limit))]);
     }
 
     /** Revalidate due/head/policy under the document lock in the caller's transaction. */

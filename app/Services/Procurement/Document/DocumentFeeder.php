@@ -24,8 +24,6 @@ final readonly class DocumentFeeder implements ReconcileCategory
             $heartbeat?->__invoke();
             $created += (int) ($this->revalidator->allocate(documentId: $documentId) !== null);
         }
-        $heartbeat?->__invoke();
-        $this->revalidator->recoverPreparationSources();
         foreach ($this->works->pendingDownloadDocumentIds() as $documentId) {
             $heartbeat?->__invoke();
             $created += $this->works->activate(documentId: $documentId);

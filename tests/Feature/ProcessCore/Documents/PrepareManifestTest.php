@@ -102,8 +102,19 @@ test('сбой или изменение повторного чтения batch
     $artifact = $partial->checkpoint->batches[0]->artifact;
     $disk = Storage::disk($artifact->reservation->disk);
     $mock = Mockery::mock($disk)->makePartial();
-    $mock->shouldReceive('get')->once()->with($artifact->reservation->objectKey())
-        ->andReturn($missing ? null : str_repeat('x', $artifact->sizeBytes));
+    $mock->shouldNotReceive('get');
+    $mock->shouldReceive('readStream')->once()->with($artifact->reservation->objectKey())
+        ->andReturnUsing(static function () use ($missing, $artifact) {
+            if ($missing) {
+                return false;
+            }
+            $corrupt = fopen('php://memory', 'w+b');
+            assert(is_resource($corrupt));
+            fwrite($corrupt, str_repeat('x', $artifact->sizeBytes));
+            rewind($corrupt);
+
+            return $corrupt;
+        });
     Storage::set($artifact->reservation->disk, $mock);
 
     $ctx = $f->context();
@@ -261,8 +272,9 @@ test('cancel между verified object put и checkpoint CAS оставляет
     expect(fn () => $f->handler(new StubPdfTools(2))->execute($f->input, $ctx))->toThrow(LeaseLost::class);
     expect(DB::table('prc_process_work')->where('id', $f->work->value->value)->value('checkpoint'))->toBeNull()
         ->and(DB::table('prc_document_representations')->count())->toBe(0)
-        ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->where('status', 'staged')->count())->toBe(1)
-        ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->where('status', 'writing')->count())->toBe(0);
+        ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->where('status', 'staged')->count())->toBe(0)
+        ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->where('status', 'writing')->count())->toBe(0)
+        ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->where('status', 'cleaned')->count())->toBe(3);
 });
 
 test('израсходованный setup budget блокирует несовместимый converter profile без page failures и пустого Partial', function (): void {

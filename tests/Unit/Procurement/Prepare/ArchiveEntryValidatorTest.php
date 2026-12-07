@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
+use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Services\Procurement\Prepare\Archive\ArchiveEntryValidator;
 use App\Services\Procurement\Prepare\Archive\ArchiveExtractor;
 use App\Services\Procurement\Prepare\Archive\ArchivePasswordProtectedException;
 use App\Services\Procurement\Prepare\Archive\ArchiveValidationException;
+use App\Services\Procurement\Prepare\Archive\ZipArchiveAdapter;
 use App\Support\Files\PipelineTemporaryFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
@@ -47,7 +49,6 @@ test('отклоняет hostile пути, коллизии и special entry', f
     'list file' => [archiveEntry('@files.txt')],
     'wildcard star' => [archiveEntry('nested/*.pdf')],
     'wildcard question' => [archiveEntry('file?.pdf')],
-    'wildcard brackets' => [archiveEntry('[ab].pdf')],
     'metadata newline' => [archiveEntry("file\nSize = 0")],
     'terminal escape' => [archiveEntry("file\x1b.pdf")],
 ])->throws(ArchiveValidationException::class);
@@ -119,9 +120,21 @@ test('просроченный archive deadline не запускает новы
         archivePath: '/tmp/not-read.7z',
         format: '7z',
         deadlineAt: microtime(true) - 1,
-    ))->toThrow(ArchiveValidationException::class);
+    ))->toThrow(OperationBudgetExceeded::class);
 
     Process::assertNothingRan();
+});
+
+test('разрешает литеральные квадратные скобки в именах записей архива', function (): void {
+    $budget = new ArchiveBudget(maxDepth: 3, maxEntries: 5, maxEntryBytes: 1024, maxTotalBytes: 2048, maxCompressionRatio: 10, maxPathLength: 240);
+    $entries = app(ArchiveEntryValidator::class)->validate([
+        archiveEntry('ЛСР [ред. 2].xlsx'),
+        archiveEntry('Раздел 1/[ab].pdf'),
+    ], $budget);
+
+    expect($entries)->toHaveCount(2)
+        ->and($entries[0]->path)->toBe('ЛСР [ред. 2].xlsx')
+        ->and($entries[1]->path)->toBe('Раздел 1/[ab].pdf');
 });
 
 test('solid 7z member без собственного Packed Size не считается zero-byte metadata', function (): void {
@@ -197,3 +210,125 @@ test('реальные solid 7z, non-solid 7z и zip проходят listing, v
     'non-solid 7z' => ['7z', ['-ms=off']],
     'zip' => ['zip', []],
 ]);
+
+test('ZipArchiveAdapter отклоняет ZIP с numFiles > maxEntries до перечисления записей', function (): void {
+    $zipPath = PipelineTemporaryFile::create(prefix: 'zip_max_entries_', extension: 'zip');
+    try {
+        $zip = new ZipArchive;
+        expect($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue();
+        foreach (['a.txt', 'b.txt', 'c.txt', 'secret.txt'] as $name) {
+            expect($zip->addFromString($name, 'ok'))->toBeTrue();
+        }
+        expect($zip->setEncryptionName('secret.txt', ZipArchive::EM_AES_256, 'pw'))->toBeTrue()
+            ->and($zip->close())->toBeTrue();
+
+        $adapter = new ZipArchiveAdapter;
+        expect(fn () => $adapter->listEntries($zipPath, maxEntries: 3))
+            ->toThrow(ArchiveValidationException::class, 'превышен лимит числа записей архива');
+
+        // Confirm within budget still enumerates all 4 entries including the encrypted flag.
+        expect($adapter->listEntries($zipPath, maxEntries: 4))->toHaveCount(4);
+    } finally {
+        @unlink($zipPath);
+    }
+});
+
+test('CP866 сср.xls, Win-1251 «Смета» — [ред. 2].xlsx, ZIP UTF-8 bit 11 и Info-ZIP 0x7075 декодируются корректно', function (): void {
+    $adapter = new ZipArchiveAdapter;
+
+    // 1. Short CP866 name "сср.xls" with DOS/OEM creator OS decodes cleanly without colliding into Win-1251 "бба.xls".
+    $cp866Short = iconv('UTF-8', 'CP866', 'сср.xls');
+    expect($cp866Short)->toBeString();
+    $cp866DosZip = PipelineTemporaryFile::create(prefix: 'cp866_dos_', extension: 'zip');
+    try {
+        $zip = new ZipArchive;
+        expect($zip->open($cp866DosZip, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue()
+            ->and($zip->addFromString($cp866Short, 'cp866-short'))->toBeTrue()
+            ->and($zip->setExternalAttributesName($cp866Short, ZipArchive::OPSYS_DOS, 0x20))->toBeTrue()
+            ->and($zip->close())->toBeTrue();
+
+        // Force version_made_by upper byte = OPSYS_DOS (0) in the central directory header as DOS PKZIP does.
+        $bytes = (string) file_get_contents($cp866DosZip);
+        $cdPos = strpos($bytes, "PK\x01\x02");
+        expect($cdPos)->toBeInt();
+        $bytes[$cdPos + 5] = "\x00";
+        file_put_contents($cp866DosZip, $bytes);
+
+        $listed = $adapter->listEntries($cp866DosZip);
+        expect($listed)->toHaveCount(1)->and($listed[0]->path)->toBe('сср.xls');
+    } finally {
+        @unlink($cp866DosZip);
+    }
+
+    // 2. Archive-level voting favours CP866 for "сср.xls" even without OPSYS_DOS when paired with clear CP866 entries.
+    $cp866Long = iconv('UTF-8', 'CP866', 'Локальная смета №1.txt');
+    expect($cp866Long)->toBeString();
+    $cp866VotedZip = PipelineTemporaryFile::create(prefix: 'cp866_vote_', extension: 'zip');
+    try {
+        $zip = new ZipArchive;
+        expect($zip->open($cp866VotedZip, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue()
+            ->and($zip->addFromString($cp866Short, 'cp866-short'))->toBeTrue()
+            ->and($zip->addFromString($cp866Long, 'cp866-long'))->toBeTrue()
+            ->and($zip->close())->toBeTrue();
+
+        $paths = array_map(static fn (ArchiveEntry $e): string => $e->path, $adapter->listEntries($cp866VotedZip));
+        expect($paths)->toBe(['сср.xls', 'Локальная смета №1.txt']);
+    } finally {
+        @unlink($cp866VotedZip);
+    }
+
+    // 3. Win-1251 "«Смета» — [ред. 2].xlsx" still decodes cleanly even when DOS/OEM creator OS is set.
+    $win1251Name = iconv('UTF-8', 'Windows-1251', '«Смета» — [ред. 2].xlsx');
+    expect($win1251Name)->toBeString();
+    $winZip = PipelineTemporaryFile::create(prefix: 'win1251_dos_', extension: 'zip');
+    try {
+        $zip = new ZipArchive;
+        expect($zip->open($winZip, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue()
+            ->and($zip->addFromString($win1251Name, 'win1251'))->toBeTrue()
+            ->and($zip->close())->toBeTrue();
+
+        $bytes = (string) file_get_contents($winZip);
+        $cdPos = strpos($bytes, "PK\x01\x02");
+        expect($cdPos)->toBeInt();
+        $bytes[$cdPos + 5] = "\x00";
+        file_put_contents($winZip, $bytes);
+
+        $listed = $adapter->listEntries($winZip);
+        expect($listed)->toHaveCount(1)->and($listed[0]->path)->toBe('«Смета» — [ред. 2].xlsx');
+    } finally {
+        @unlink($winZip);
+    }
+
+    // 4. Authoritative UTF-8 bit 11 and Info-ZIP Unicode Path extra field (0x7075).
+    $utf8Bit11Zip = PipelineTemporaryFile::create(prefix: 'utf8_bit11_', extension: 'zip');
+    try {
+        $zip = new ZipArchive;
+        expect($zip->open($utf8Bit11Zip, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue()
+            ->and($zip->addFromString('Сметы/«Смета» — [ред. 2].xlsx', 'utf8'))->toBeTrue()
+            ->and($zip->close())->toBeTrue();
+        expect($adapter->listEntries($utf8Bit11Zip)[0]->path)->toBe('Сметы/«Смета» — [ред. 2].xlsx');
+    } finally {
+        @unlink($utf8Bit11Zip);
+    }
+
+    // Build a minimal ZIP with legacy ASCII raw name "fallback.txt" and Info-ZIP 0x7075 extra field carrying "«Юникод» — тест.xlsx".
+    $infoZipPath = PipelineTemporaryFile::create(prefix: 'infozip_7075_', extension: 'zip');
+    try {
+        $legacyRaw = 'fallback.txt';
+        $unicodeTarget = '«Юникод» — тест.xlsx';
+        $extra7075 = pack('vvCV', 0x7075, 5 + strlen($unicodeTarget), 1, crc32($legacyRaw)).$unicodeTarget;
+        $localHeader = pack('VvvvvvVVVvv', 0x04034B50, 20, 0, 0, 0, 0, 0, 0, 0, strlen($legacyRaw), 0).$legacyRaw;
+        $cdOffset = strlen($localHeader);
+        $cdHeader = pack(
+            'VvvvvvvVVVvvvvvVV',
+            0x02014B50, 0x031E, 20, 0, 0, 0, 0, 0, 0, 0,
+            strlen($legacyRaw), strlen($extra7075), 0, 0, 0, 0, 0,
+        ).$legacyRaw.$extra7075;
+        $eocd = pack('VvvvvVVv', 0x06054B50, 0, 0, 1, 1, strlen($cdHeader), $cdOffset, 0);
+        file_put_contents($infoZipPath, $localHeader.$cdHeader.$eocd);
+
+        expect($adapter->listEntries($infoZipPath)[0]->path)->toBe($unicodeTarget);
+    } finally {
+        @unlink($infoZipPath);
+    }
+});

@@ -157,7 +157,8 @@
             "database/migrations/2026_11_11_100000_create_prc_proxyma_adapter_links.php": "c1bfc6f1260e1f9627c79861496d462530f258597b7d596fbe2c3712dd0a7c0e",
             "database/migrations/2026_11_28_100000_create_prc_parsing_rule_tables.php": "91797db775cb7286b24b2a4d1fdc84de4a8f1d97c9ca136f8825c0b779a367f6",
             "database/migrations/2026_11_30_100000_create_llm_execution_targets_and_async.php": "60bc99444dad006e92b6ba161214a0a9bc7b37492537fbc60b8b7d22a13e4787",
-            "database/migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php": "14bf8d2ef09cf164f2f78c975a70618f915574289f9659550f44cd1c5c74ed8c"
+            "database/migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php": "14bf8d2ef09cf164f2f78c975a70618f915574289f9659550f44cd1c5c74ed8c",
+            "database/migrations/2026_12_08_100007_create_prc_archive_entry_reservations_table.php": "98796add28f612bb63af53ff92e7c4231f108798b2919a0d87016d204363a53b"
         },
         "note": "P0.3 Round-2 live PostgreSQL 19.0 clean-install capture with pinned proxyma-core 9daa56a552b21971c1e692411892cd279bf0291f (12 migrations) and all 68 app migrations.",
         "amendments": [
@@ -902,6 +903,13 @@
             "action": "create",
             "owner_item": "P0.3",
             "reason": "Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables."
+        },
+        {
+            "path": "database/migrations/2026_12_08_100007_create_prc_archive_entry_reservations_table.php",
+            "sha256": "98796add28f612bb63af53ff92e7c4231f108798b2919a0d87016d204363a53b",
+            "action": "create",
+            "owner_item": "P3.5",
+            "reason": "Create prc_archive_entry_reservations table for atomic recursive archive entry/byte reservation across concurrent siblings."
         }
     ],
     "baseline": {
@@ -10925,6 +10933,133 @@
                         "indexname": "prc_analysis_windows_run_id_window_key_key",
                         "schemaname": "public",
                         "tablename": "prc_analysis_windows"
+                    }
+                ]
+            },
+            "prc_archive_entry_reservations": {
+                "owner": "Procurement/Document",
+                "retention": "artifacts",
+                "definition": "CREATE TABLE public.prc_archive_entry_reservations (\n    id bigint NOT NULL,\n    root_version_id bigint NOT NULL,\n    parent_version_id bigint NOT NULL,\n    is_directory boolean DEFAULT false NOT NULL,\n    member_key text NOT NULL,\n    reserved_bytes bigint DEFAULT '0'::bigint NOT NULL,\n    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n);",
+                "columns": [
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "column_name": "id",
+                        "ordinal_position": 1,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "nextval('prc_archive_entry_reservations_id_seq'::regclass)"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "column_name": "root_version_id",
+                        "ordinal_position": 2,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "column_name": "parent_version_id",
+                        "ordinal_position": 3,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "column_name": "is_directory",
+                        "ordinal_position": 4,
+                        "data_type": "boolean",
+                        "udt_name": "bool",
+                        "is_nullable": "NO",
+                        "column_default": "false"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "column_name": "member_key",
+                        "ordinal_position": 5,
+                        "data_type": "text",
+                        "udt_name": "text",
+                        "is_nullable": "NO",
+                        "column_default": null
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "column_name": "reserved_bytes",
+                        "ordinal_position": 6,
+                        "data_type": "bigint",
+                        "udt_name": "int8",
+                        "is_nullable": "NO",
+                        "column_default": "'0'::bigint"
+                    },
+                    {
+                        "table_schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "column_name": "created_at",
+                        "ordinal_position": 7,
+                        "data_type": "timestamp with time zone",
+                        "udt_name": "timestamptz",
+                        "is_nullable": "NO",
+                        "column_default": "CURRENT_TIMESTAMP"
+                    }
+                ],
+                "constraints": [
+                    {
+                        "schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "name": "prc_archive_entry_res_parent_dir_member_unique",
+                        "type": "u",
+                        "definition": "UNIQUE (parent_version_id, is_directory, member_key)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "name": "prc_archive_entry_reservations_parent_version_id_foreign",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (parent_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "name": "prc_archive_entry_reservations_pkey",
+                        "type": "p",
+                        "definition": "PRIMARY KEY (id)"
+                    },
+                    {
+                        "schema": "public",
+                        "table_name": "prc_archive_entry_reservations",
+                        "name": "prc_archive_entry_reservations_root_version_id_foreign",
+                        "type": "f",
+                        "definition": "FOREIGN KEY (root_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE"
+                    }
+                ],
+                "indexes": [
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_archive_entry_reservations",
+                        "indexname": "prc_archive_entry_res_parent_dir_member_unique",
+                        "indexdef": "CREATE UNIQUE INDEX prc_archive_entry_res_parent_dir_member_unique ON public.prc_archive_entry_reservations USING btree (parent_version_id, is_directory, member_key)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_archive_entry_reservations",
+                        "indexname": "prc_archive_entry_res_root_idx",
+                        "indexdef": "CREATE INDEX prc_archive_entry_res_root_idx ON public.prc_archive_entry_reservations USING btree (root_version_id)"
+                    },
+                    {
+                        "schemaname": "public",
+                        "tablename": "prc_archive_entry_reservations",
+                        "indexname": "prc_archive_entry_reservations_pkey",
+                        "indexdef": "CREATE UNIQUE INDEX prc_archive_entry_reservations_pkey ON public.prc_archive_entry_reservations USING btree (id)"
                     }
                 ]
             },

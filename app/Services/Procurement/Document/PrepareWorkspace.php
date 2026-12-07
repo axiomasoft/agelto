@@ -26,7 +26,16 @@ final readonly class PrepareWorkspace
 
     private const int S3_GRACE_SECONDS = 30;
 
-    public function __construct(private StorageCapacityRepository $capacity, private ArtifactGarbageCollector $gc, private ProcessPolicy $policy) {}
+    private WorkspaceLockPool $locks;
+
+    public function __construct(
+        private StorageCapacityRepository $capacity,
+        private ArtifactGarbageCollector $gc,
+        private ProcessPolicy $policy,
+        ?WorkspaceLockPool $locks = null,
+    ) {
+        $this->locks = $locks ?? new WorkspaceLockPool;
+    }
 
     public function open(StorageReservationRequest $reservation): string
     {
@@ -46,13 +55,13 @@ final readonly class PrepareWorkspace
         }
         $key = $reservation->objectKey();
         $dir = $disk->path($key);
+        $lockPath = $dir.'.lock';
         $cleanupOnFailure = true;
         $writing = false;
         try {
             if (! $disk->makeDirectory(dirname($key))) {
                 throw new ArtifactUnavailable('Prepare workspace unavailable.');
             }
-            $cleanupOnFailure = false;
             // The parent survives workspace cleanup, so concurrent opens lock the same directory.
             $lock = @fopen(dirname($dir), 'r');
             if (! is_resource($lock)) {
@@ -62,17 +71,19 @@ final readonly class PrepareWorkspace
                 if (! flock($lock, LOCK_EX | LOCK_NB)) {
                     throw new ArtifactUnavailable('Prepare workspace initialization lock unavailable.');
                 }
+                // Acquire cross-container VFS flock() first, then inspect reservation status before touching .owner.
+                $this->locks->acquire($lockPath);
                 $row = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])
                     ?? throw new \LogicException('Missing reservation.');
                 $this->capacity->assertIdentity($reservation, $row);
                 if ($row->string('status') !== 'reserved') {
+                    $cleanupOnFailure = false;
+
                     throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
                 }
                 if (! $directory) {
                     $this->capacity->assertStoredUploadLease($reservation);
                 }
-                $cleanupOnFailure = true;
-                // Publish a recoverable writer identity before there can be a writing reservation.
                 $this->writeFileOwner($reservation, $dir.'.owner');
                 $this->capacity->beginWrite($reservation);
                 $writing = true;
@@ -88,6 +99,7 @@ final readonly class PrepareWorkspace
                 fclose($lock);
             }
         } catch (\Throwable $failure) {
+            $this->locks->release($lockPath, unlink: false);
             // No caller has the workspace path yet, so no tool or spool writer can still use it.
             if ($cleanupOnFailure) {
                 try {
@@ -113,11 +125,12 @@ final readonly class PrepareWorkspace
         if (is_dir($dir) && file_put_contents($dir.'/php-finished', $reservation->id->value) === false) {
             return false;
         }
+        $this->locks->release($dir.'.lock', unlink: false);
 
         return $this->cleanup($reservation);
     }
 
-    /** Safe to retry after a PHP kill and wrapper deadline; active PHP identity or tool marker holds bytes. */
+    /** Safe to retry after a PHP kill and wrapper deadline; active flock(), DB lease, or tool marker holds bytes. */
     public function cleanup(StorageReservationRequest $reservation): bool
     {
         $disk = Storage::disk($reservation->disk);
@@ -131,6 +144,7 @@ final readonly class PrepareWorkspace
                 return $this->cleanupStoppedFile($reservation);
             }
             if (is_file($cleanupProof) && trim((string) file_get_contents($cleanupProof)) === $reservation->id->value) {
+                $this->locks->release($dir.'.lock', unlink: false);
                 $this->capacity->finishStoppedWrite($reservation);
             }
 
@@ -143,10 +157,10 @@ final readonly class PrepareWorkspace
             return false;
         }
         $finished = is_file($dir.'/php-finished') && trim((string) file_get_contents($dir.'/php-finished')) === $reservation->id->value;
-        if (! $finished && $this->isProcessAlive($owner['pid'], $owner['start'])) {
+        if (! $finished && (WorkspaceLockHandle::isLocked($dir.'.lock') || $this->isLedgerOwnerActive($reservation))) {
             return false;
         }
-        if (glob($dir.'/*.active') !== []) {
+        if ($this->hasActiveSupervisorTools($dir)) {
             return false;
         }
         foreach (glob($dir.'/tool-*') ?: [] as $path) {
@@ -168,6 +182,7 @@ final readonly class PrepareWorkspace
         if (! $disk->deleteDirectory($reservation->objectKey()) || $disk->exists($reservation->objectKey())) {
             return false;
         }
+        $this->locks->release($dir.'.lock', unlink: false);
         $this->capacity->finishStoppedWrite($reservation);
 
         return $this->gc->cleanup($reservation);
@@ -188,6 +203,46 @@ final readonly class PrepareWorkspace
         return $this->cleanupStoppedFile($reservation);
     }
 
+    /** Atomically acquire flock(), verify reservation is still 'reserved', write .owner, and claim 'writing'. */
+    public function beginFileWrite(StorageReservationRequest $reservation): void
+    {
+        $disk = Storage::disk($reservation->disk);
+        if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
+            $this->capacity->beginWrite($reservation);
+
+            return;
+        }
+        if (! $disk->makeDirectory(dirname($reservation->objectKey()))) {
+            throw new ArtifactUnavailable('Local writer directory unavailable.');
+        }
+        $path = $disk->path($reservation->objectKey());
+        $lockPath = $path.'.lock';
+        $ownerPath = $path.'.owner';
+        $this->locks->acquire($lockPath);
+        $wroteOwner = false;
+        try {
+            $row = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])
+                ?? throw new \LogicException('Missing reservation.');
+            $this->capacity->assertIdentity($reservation, $row);
+            if ($row->string('status') !== 'reserved') {
+                throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
+            }
+            $this->writeFileOwner($reservation, $ownerPath);
+            $wroteOwner = true;
+            $this->capacity->beginWrite($reservation);
+        } catch (\Throwable $failure) {
+            if ($wroteOwner && is_file($ownerPath)) {
+                $status = LedgerRow::one('SELECT status FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])?->string('status');
+                if ($status === 'reserved') {
+                    @unlink($ownerPath);
+                }
+            }
+            $this->locks->release($lockPath, unlink: false);
+
+            throw $failure;
+        }
+    }
+
     public function recordFileWriter(StorageReservationRequest $reservation): void
     {
         $disk = Storage::disk($reservation->disk);
@@ -197,7 +252,21 @@ final readonly class PrepareWorkspace
         if (! $disk->makeDirectory(dirname($reservation->objectKey()))) {
             throw new ArtifactUnavailable('Local writer directory unavailable.');
         }
-        $this->writeFileOwner($reservation, $disk->path($reservation->objectKey()).'.owner');
+        $path = $disk->path($reservation->objectKey());
+        $this->locks->acquire($path.'.lock');
+        try {
+            if (is_file($path.'.owner')) {
+                $status = LedgerRow::one('SELECT status FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])?->string('status');
+                if ($status === 'writing') {
+                    throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
+                }
+            }
+            $this->writeFileOwner($reservation, $path.'.owner');
+        } catch (\Throwable $failure) {
+            $this->locks->release($path.'.lock', unlink: false);
+
+            throw $failure;
+        }
     }
 
     public function clearFileWriter(StorageReservationRequest $reservation): void
@@ -206,10 +275,15 @@ final readonly class PrepareWorkspace
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
             return;
         }
-        $ownerPath = $disk->path($reservation->objectKey()).'.owner';
+        $path = $disk->path($reservation->objectKey());
+        if (! $this->locks->has($path.'.lock')) {
+            return;
+        }
+        $ownerPath = $path.'.owner';
         if (is_file($ownerPath)) {
             @unlink($ownerPath);
         }
+        $this->locks->release($path.'.lock');
     }
 
     public function cleanupStoppedFile(StorageReservationRequest $reservation): bool
@@ -225,6 +299,7 @@ final readonly class PrepareWorkspace
             if ((is_file($path) && ! @unlink($path)) || (is_file($ownerPath) && ! @unlink($ownerPath)) || is_file($path) || is_file($ownerPath)) {
                 return false;
             }
+            $this->locks->release($path.'.lock', unlink: false);
             $this->capacity->finishStoppedWrite($reservation);
 
             return $this->gc->cleanup($reservation);
@@ -236,7 +311,7 @@ final readonly class PrepareWorkspace
             'generation' => $reservation->generation,
             'key' => $reservation->objectKey(),
         ], $rawProof);
-        if ($owner === null || $this->isProcessAlive($owner['pid'], $owner['start'], countSelfAsAlive: true)) {
+        if ($owner === null || WorkspaceLockHandle::isLocked($path.'.lock') || $this->isLedgerOwnerActive($reservation)) {
             return false;
         }
         // The owner may have published owner.json and started tools before it stopped.
@@ -249,6 +324,7 @@ final readonly class PrepareWorkspace
         if ((is_file($path) && ! @unlink($path)) || (is_file($ownerPath) && ! @unlink($ownerPath)) || is_file($path) || is_file($ownerPath)) {
             return false;
         }
+        $this->locks->release($path.'.lock', unlink: false);
         $this->capacity->finishStoppedWrite($reservation);
 
         return $this->gc->cleanup($reservation);
@@ -260,14 +336,18 @@ final readonly class PrepareWorkspace
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
             return;
         }
-        $pid = $this->pid();
+        $path = $disk->path($blob->objectKey);
+        $lockPath = $path.'.repair-lock';
+        $this->locks->acquire($lockPath);
         $owner = [
             'blob' => $blob->id->value,
             'key' => $blob->objectKey,
-            'pid' => $pid,
-            'start' => $this->start($pid),
+            'pid' => $this->pid(),
+            'lock' => basename($lockPath),
         ];
-        if (file_put_contents($disk->path($blob->objectKey).'.repair-owner', json_encode($owner, JSON_THROW_ON_ERROR)) === false) {
+        if (@file_put_contents($path.'.repair-owner', json_encode($owner, JSON_THROW_ON_ERROR)) === false) {
+            $this->locks->release($lockPath, unlink: true);
+
             throw new ArtifactUnavailable('Canonical repair owner proof unavailable.');
         }
     }
@@ -278,10 +358,36 @@ final readonly class PrepareWorkspace
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
             return;
         }
-        $ownerPath = $disk->path($blob->objectKey).'.repair-owner';
+        $path = $disk->path($blob->objectKey);
+        $lockPath = $path.'.repair-lock';
+        if (! $this->locks->has($lockPath) && ! $this->repairWriterStopped($blob)) {
+            return;
+        }
+        $ownerPath = $path.'.repair-owner';
         if (is_file($ownerPath)) {
             @unlink($ownerPath);
         }
+        $this->locks->release($lockPath);
+    }
+
+    /** Acquire repair flock() without overwriting existing .repair-owner proof (used during recovery). */
+    public function acquireRepairLock(BlobReference $blob): void
+    {
+        $disk = Storage::disk($blob->disk);
+        if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
+            return;
+        }
+        $this->locks->acquire($disk->path($blob->objectKey).'.repair-lock');
+    }
+
+    /** Release repair flock() after an unconfirmed write while keeping .repair-owner proof for reconciliation. */
+    public function releaseRepairLock(BlobReference $blob): void
+    {
+        $disk = Storage::disk($blob->disk);
+        if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
+            return;
+        }
+        $this->locks->release($disk->path($blob->objectKey).'.repair-lock', unlink: false);
     }
 
     public function repairWriterStopped(BlobReference $blob): bool
@@ -290,17 +396,18 @@ final readonly class PrepareWorkspace
         if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
             return false;
         }
-        $owner = $this->readOwnerProof($disk->path($blob->objectKey).'.repair-owner', [
+        $path = $disk->path($blob->objectKey);
+        $owner = $this->readOwnerProof($path.'.repair-owner', [
             'blob' => $blob->id->value,
             'key' => $blob->objectKey,
         ]);
 
-        return $owner !== null && ! $this->isProcessAlive($owner['pid'], $owner['start']);
+        return $owner !== null && ! WorkspaceLockHandle::isLocked($path.'.repair-lock');
     }
 
     /**
      * @param  array<string, int|string>  $expectedFields
-     * @return array{pid: int, start: string}|null
+     * @return array{pid: int}|null
      */
     private function readOwnerProof(string $path, array $expectedFields = [], ?string &$rawProof = null): ?array
     {
@@ -316,7 +423,7 @@ final readonly class PrepareWorkspace
         } catch (\JsonException) {
             return null;
         }
-        if (! is_array($owner) || ! is_int($owner['pid'] ?? null) || ! is_string($owner['start'] ?? null)) {
+        if (! is_array($owner) || ! is_int($owner['pid'] ?? null)) {
             return null;
         }
         foreach ($expectedFields as $field => $expected) {
@@ -326,16 +433,27 @@ final readonly class PrepareWorkspace
         }
         $rawProof = $raw;
 
-        return ['pid' => $owner['pid'], 'start' => $owner['start']];
+        return ['pid' => $owner['pid']];
     }
 
-    private function isProcessAlive(int $pid, string $start, bool $countSelfAsAlive = false): bool
+    /** Cross-check ledger ownership so an unlocked file never frees a still-running work attempt or lease. */
+    private function isLedgerOwnerActive(StorageReservationRequest $reservation): bool
     {
-        if ($pid === $this->pid()) {
-            return $countSelfAsAlive;
+        if ($reservation->workId !== null) {
+            return LedgerRow::one(
+                "SELECT 1 FROM prc_process_work WHERE id = ? AND state = 'running' AND generation = ? AND owner_token = ?",
+                [$reservation->workId->value, $reservation->generation, $reservation->ownerToken->value],
+            ) !== null;
         }
 
-        return $this->start($pid) === $start;
+        if ($reservation->operationId !== null) {
+            return LedgerRow::one(
+                "SELECT 1 FROM prc_outbound_operations WHERE id = ? AND state = 'open'",
+                [$reservation->operationId->value],
+            ) !== null;
+        }
+
+        return $this->capacity->storedUploadLeaseExpired(request: $reservation, graceSeconds: 0) === false;
     }
 
     // --- Remote S3 lease-margin checks ---
@@ -381,6 +499,155 @@ final readonly class PrepareWorkspace
         return new \DateTimeImmutable($attempt->string('db_now')) >= $until->modify("+{$margin} seconds");
     }
 
+    public function remoteStoredRepairStopped(string $disk, string $claimedAt): bool
+    {
+        $margin = $this->remoteStopMargin($disk);
+        if ($margin === null) {
+            return false;
+        }
+
+        return LedgerRow::one(
+            'SELECT (clock_timestamp() >= ?::timestamptz + make_interval(secs => ?)) AS stopped',
+            [$claimedAt, StorageCapacityRepository::IMPORT_LEASE_SECONDS + $margin],
+        )?->bool('stopped') === true;
+    }
+
+    public static function directoryHasActiveTools(string $dir): bool
+    {
+        foreach (glob($dir.'/*.lock') ?: [] as $lockFile) {
+            if (WorkspaceLockHandle::isLocked($lockFile)) {
+                return true;
+            }
+        }
+        foreach (glob($dir.'/*.stopped') ?: [] as $stopFile) {
+            try {
+                $proof = json_decode((string) @file_get_contents($stopFile), true, flags: JSON_THROW_ON_ERROR);
+            } catch (\JsonException) {
+                return true;
+            }
+            if (! is_array($proof) || ($proof['stopped'] ?? null) !== true) {
+                return true;
+            }
+        }
+        $currentPidNs = self::currentPidNamespace();
+        foreach (glob($dir.'/*.active') ?: [] as $activeFile) {
+            if (WorkspaceLockHandle::isLocked($activeFile)) {
+                return true;
+            }
+            $raw = @file_get_contents($activeFile);
+            if ($raw === false) {
+                return true;
+            }
+            $trimmed = trim($raw);
+            $pairedLock = preg_replace('/\.active$/', '.lock', $activeFile);
+            $pairedStop = preg_replace('/\.active$/', '.stopped', $activeFile);
+            if (! is_string($pairedLock) || ! is_string($pairedStop)) {
+                return true;
+            }
+            if (! is_file($pairedLock) && $trimmed === 'starting') {
+                continue;
+            }
+            if ($trimmed === 'unconfirmed') {
+                return true;
+            }
+            if (is_file($pairedStop)) {
+                continue;
+            }
+            try {
+                $meta = json_decode($trimmed, true, flags: JSON_THROW_ON_ERROR);
+            } catch (\JsonException) {
+                $meta = null;
+            }
+            if (is_array($meta)
+                && ($meta['state'] ?? null) === 'supervised'
+                && is_string($meta['pid_ns'] ?? null)
+                && is_int($meta['supervisor_pid'] ?? null)
+                && $meta['supervisor_pid'] > 0
+                && $currentPidNs !== null
+                && $meta['pid_ns'] === $currentPidNs) {
+                $supervisorDead = self::isProcessDead($meta['supervisor_pid']);
+                $pgid = $meta['pgid'] ?? null;
+                $groupDead = $pgid === null || (is_int($pgid) && $pgid > 0 && self::isProcessGroupDead($pgid));
+                if ($supervisorDead && $groupDead) {
+                    continue;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private function hasActiveSupervisorTools(string $dir): bool
+    {
+        return self::directoryHasActiveTools($dir);
+    }
+
+    private static function currentPidNamespace(): ?string
+    {
+        $link = @readlink('/proc/self/ns/pid');
+
+        return is_string($link) ? $link : null;
+    }
+
+    private static function isProcessDead(int $pid): bool
+    {
+        if (! function_exists('posix_kill')) {
+            return false;
+        }
+        if (! posix_kill($pid, 0)) {
+            return posix_get_last_error() === 3;
+        }
+        $stat = self::readProcStat("/proc/{$pid}/stat");
+
+        return $stat !== null && in_array($stat['state'], ['Z', 'X'], strict: true);
+    }
+
+    private static function isProcessGroupDead(int $pgid): bool
+    {
+        if (! function_exists('posix_kill')) {
+            return false;
+        }
+        if (! posix_kill(-$pgid, 0)) {
+            return posix_get_last_error() === 3;
+        }
+        if (! is_dir('/proc/self')) {
+            return false;
+        }
+        $stats = glob('/proc/[0-9]*/stat');
+        if ($stats === false) {
+            return false;
+        }
+        foreach ($stats as $path) {
+            $stat = self::readProcStat($path);
+            if ($stat !== null && $stat['pgrp'] === $pgid && ! in_array($stat['state'], ['Z', 'X'], strict: true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @return array{state: string, pgrp: int}|null */
+    private static function readProcStat(string $path): ?array
+    {
+        $raw = @file_get_contents($path);
+        if (! is_string($raw)) {
+            return null;
+        }
+        $closeParen = strrpos($raw, ')');
+        if ($closeParen === false) {
+            return null;
+        }
+        $rest = preg_split('/\s+/', trim(substr($raw, $closeParen + 1)));
+        if (! is_array($rest) || count($rest) < 3 || ! is_numeric($rest[2])) {
+            return null;
+        }
+
+        return ['state' => $rest[0], 'pgrp' => (int) $rest[2]];
+    }
+
     private function remoteStoredUploadStopped(StorageReservationRequest $reservation): bool
     {
         $margin = $this->remoteStopMargin($reservation->disk);
@@ -400,15 +667,13 @@ final readonly class PrepareWorkspace
 
     private function writeFileOwner(StorageReservationRequest $reservation, string $path): void
     {
-        $pid = $this->pid();
-        $start = $this->start($pid) ?? throw new ArtifactUnavailable('Local writer process identity unavailable.');
         $proof = json_encode([
             'reservation' => $reservation->id->value,
             'owner_token' => $reservation->ownerToken->value,
             'generation' => $reservation->generation,
             'key' => $reservation->objectKey(),
-            'pid' => $pid,
-            'start' => $start,
+            'pid' => $this->pid(),
+            'lock' => basename($reservation->objectKey()).'.lock',
         ], JSON_THROW_ON_ERROR);
         if (@file_put_contents($path, $proof) !== strlen($proof)) {
             throw new ArtifactUnavailable('Local writer owner proof unavailable.');
@@ -420,17 +685,5 @@ final readonly class PrepareWorkspace
         $pid = getmypid();
 
         return $pid === false ? throw new \RuntimeException('Local process identity unavailable.') : $pid;
-    }
-
-    private function start(int $pid): ?string
-    {
-        $file = '/proc/'.$pid.'/stat';
-        $stat = is_file($file) ? file_get_contents($file) : false;
-        if ($stat === false) {
-            return null;
-        }
-        $tail = substr($stat, (int) strrpos($stat, ')') + 2);
-
-        return explode(' ', $tail)[19] ?? null;
     }
 }

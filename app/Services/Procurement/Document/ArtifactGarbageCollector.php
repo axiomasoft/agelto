@@ -47,6 +47,19 @@ final readonly class ArtifactGarbageCollector
         } finally {
             $heartbeat?->__invoke();
         }
+        if ($disk->getAdapter() instanceof LocalFilesystemAdapter) {
+            $path = $disk->path($blob->objectKey);
+            foreach (['.owner', '.lock', '.repair-owner', '.repair-lock'] as $suffix) {
+                $sidecar = $path.$suffix;
+                if (is_file($sidecar)) {
+                    @unlink($sidecar);
+                }
+            }
+            $parentDir = dirname($path);
+            if (basename($parentDir) === $blob->id->value && is_dir($parentDir)) {
+                @rmdir($parentDir);
+            }
+        }
 
         return $this->artifacts->finishDeletion($deletion);
     }
@@ -90,6 +103,9 @@ final readonly class ArtifactGarbageCollector
     {
         $heartbeat?->__invoke();
         try {
+            if ($local && WorkspaceLockHandle::isLocked($disk->path($reservation->objectKey()).'.lock')) {
+                return false;
+            }
             if ($local && $reservation->phase === StoragePhase::Prepare && is_dir($disk->path($reservation->objectKey()))) {
                 $dirDeleted = $disk->deleteDirectory($reservation->objectKey());
                 $heartbeat?->__invoke();
@@ -115,11 +131,16 @@ final readonly class ArtifactGarbageCollector
             $heartbeat?->__invoke();
         }
         if ($local) {
-            foreach (['.cleanup', '.owner'] as $suffix) {
-                $sidecar = $disk->path($reservation->objectKey()).$suffix;
+            $path = $disk->path($reservation->objectKey());
+            foreach (['.cleanup', '.owner', '.lock'] as $suffix) {
+                $sidecar = $path.$suffix;
                 if (is_file($sidecar) && (! @unlink($sidecar) || is_file($sidecar))) {
                     return false;
                 }
+            }
+            $parentDir = dirname($path);
+            if (basename($parentDir) === $reservation->id->value && is_dir($parentDir)) {
+                @rmdir($parentDir);
             }
         }
         $this->artifacts->finishCleanup($reservation);

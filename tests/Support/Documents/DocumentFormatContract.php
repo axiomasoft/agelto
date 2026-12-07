@@ -25,22 +25,22 @@ final class DocumentFormatContract
     {
         return [
             DocumentFormat::Pdf->value => self::entry(['pdf'], ['application/pdf'], ScanStrategy::class, 'text/plain'),
-            DocumentFormat::Xls->value => self::entry(['xls'], ['application/vnd.ms-excel'], SpreadsheetStrategy::class, 'application/pdf'),
-            DocumentFormat::Xlsx->value => self::entry(['xlsx'], ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], SpreadsheetStrategy::class, 'application/zip'),
-            DocumentFormat::Ods->value => self::entry(['ods'], ['application/vnd.oasis.opendocument.spreadsheet'], SpreadsheetStrategy::class, 'application/zip'),
-            DocumentFormat::Doc->value => self::entry(['doc'], ['application/msword'], WordStrategy::class, 'application/pdf'),
-            DocumentFormat::Docx->value => self::entry(['docx'], ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'], WordStrategy::class, 'application/zip'),
+            DocumentFormat::Xls->value => self::entry(['xls'], ['application/vnd.ms-excel', 'application/CDFV2', 'application/x-ole-storage', 'application/octet-stream'], SpreadsheetStrategy::class, 'application/pdf'),
+            DocumentFormat::Xlsx->value => self::entry(['xlsx'], ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'], SpreadsheetStrategy::class, 'application/pdf'),
+            DocumentFormat::Ods->value => self::entry(['ods'], ['application/vnd.oasis.opendocument.spreadsheet', 'application/zip'], SpreadsheetStrategy::class, 'application/pdf'),
+            DocumentFormat::Doc->value => self::entry(['doc'], ['application/msword', 'application/CDFV2', 'application/x-ole-storage', 'application/octet-stream'], WordStrategy::class, 'application/pdf'),
+            DocumentFormat::Docx->value => self::entry(['docx'], ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip'], WordStrategy::class, 'application/pdf'),
             DocumentFormat::Rtf->value => self::entry(['rtf'], ['application/rtf', 'text/rtf'], WordStrategy::class, 'application/pdf'),
-            DocumentFormat::Odt->value => self::entry(['odt'], ['application/vnd.oasis.opendocument.text'], WordStrategy::class, 'application/zip'),
+            DocumentFormat::Odt->value => self::entry(['odt'], ['application/vnd.oasis.opendocument.text', 'application/zip'], WordStrategy::class, 'application/pdf'),
             DocumentFormat::Png->value => self::entry(['png'], ['image/png'], ImageStrategy::class, 'image/jpeg'),
             DocumentFormat::Jpeg->value => self::entry(['jpg', 'jpeg'], ['image/jpeg'], ImageStrategy::class, 'image/png'),
             DocumentFormat::Tiff->value => self::entry(['tif', 'tiff'], ['image/tiff'], ImageStrategy::class, 'image/png'),
-            DocumentFormat::Bmp->value => self::entry(['bmp'], ['image/bmp'], ImageStrategy::class, 'image/png'),
+            DocumentFormat::Bmp->value => self::entry(['bmp'], ['image/bmp', 'image/x-ms-bmp'], ImageStrategy::class, 'image/png'),
             DocumentFormat::Webp->value => self::entry(['webp'], ['image/webp'], ImageStrategy::class, 'image/png'),
             DocumentFormat::Gsfx->value => self::entry(['gsfx'], ['application/zip'], GsfxStrategy::class, 'application/pdf'),
             DocumentFormat::Zip->value => self::entry(['zip'], ['application/zip'], ArchiveStrategy::class, 'application/pdf', PreparationResult::ExpandedContainer),
             DocumentFormat::SevenZip->value => self::entry(['7z'], ['application/x-7z-compressed'], ArchiveStrategy::class, 'application/zip', PreparationResult::ExpandedContainer),
-            DocumentFormat::Rar->value => self::entry(['rar'], ['application/vnd.rar'], ArchiveStrategy::class, 'application/zip', PreparationResult::ExpandedContainer),
+            DocumentFormat::Rar->value => self::entry(['rar'], ['application/vnd.rar', 'application/x-rar', 'application/x-rar-compressed'], ArchiveStrategy::class, 'application/zip', PreparationResult::ExpandedContainer),
         ];
     }
 

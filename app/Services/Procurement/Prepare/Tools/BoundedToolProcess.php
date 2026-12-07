@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
+use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Time\Monotonic;
 use Closure;
@@ -17,6 +18,8 @@ use Symfony\Component\Process\Process;
 /** No shell, alarms or heartbeat fork. The independent wrapper enforces the hard wall bound. */
 final readonly class BoundedToolProcess
 {
+    private const int MAX_STDERR_BYTES = 1_048_576;
+
     private const array ALLOWED_ENV = [
         'PATH',
         'LANG',
@@ -48,6 +51,7 @@ final readonly class BoundedToolProcess
         int $maxOutputBytes = 8388608,
         bool $reportStderr = false,
         array $roDirs = [],
+        ?string $activeDirectory = null,
     ): string {
         $execution?->tick();
         $seconds = $deadline - Monotonic::seconds();
@@ -55,13 +59,48 @@ final readonly class BoundedToolProcess
             throw new ToolFailed('page_timeout', reason: 'page_timeout');
         }
         $controlDir = PipelineTemporaryFile::createDirectory('tool_ctl_');
-        $receipt = $controlDir.'/tool-'.bin2hex(random_bytes(8));
+        $toolId = 'tool-'.bin2hex(random_bytes(8));
+        $receipt = $controlDir.'/'.$toolId;
+        $activeDir = rtrim($activeDirectory ?? $directory, '/');
+        $workspaceActive = $activeDir.'/'.$toolId.'.active';
+        $supervisorLock = $activeDir.'/'.$toolId.'.lock';
+        $workspaceStopReceipt = $activeDir.'/'.$toolId.'.stopped';
+        $startedFile = $receipt.'.started';
         $proofToken = bin2hex(random_bytes(32));
+        $startupTemp = $workspaceActive.'.new';
+        $startupHandle = @fopen($startupTemp, 'x+b');
+        if (! is_resource($startupHandle)) {
+            PipelineTemporaryFile::deleteDirectory($controlDir);
+
+            throw new RuntimeException("Unable to create tool active marker: {$workspaceActive}");
+        }
+        @chmod($startupTemp, 0600);
+        if (! flock($startupHandle, LOCK_EX | LOCK_NB)
+            || fwrite($startupHandle, 'starting') !== 8
+            || ! fflush($startupHandle)) {
+            flock($startupHandle, LOCK_UN);
+            fclose($startupHandle);
+            @unlink($startupTemp);
+            PipelineTemporaryFile::deleteDirectory($controlDir);
+
+            throw new RuntimeException("Unable to lock tool startup handoff: {$workspaceActive}");
+        }
+        if (! @rename($startupTemp, $workspaceActive)) {
+            flock($startupHandle, LOCK_UN);
+            fclose($startupHandle);
+            @unlink($startupTemp);
+            PipelineTemporaryFile::deleteDirectory($controlDir);
+
+            throw new RuntimeException("Unable to publish tool active marker: {$workspaceActive}");
+        }
         file_put_contents($receipt.'.active', 'supervised');
         $options = $inputPath === null ? [] : ["--input-file={$inputPath}"];
-        if ($consumeOutput !== null) {
-            $options[] = "--max-output-bytes={$maxOutputBytes}";
-        }
+        $options[] = "--max-output-bytes={$maxOutputBytes}";
+        $options[] = '--max-stderr-bytes='.self::MAX_STDERR_BYTES;
+        $options[] = "--active-marker={$workspaceActive}";
+        $options[] = "--lock-file={$supervisorLock}";
+        $options[] = "--started-file={$startedFile}";
+        $options[] = "--stop-receipt={$workspaceStopReceipt}";
         foreach ($roDirs as $dir) {
             $options[] = "--ro-dir={$dir}";
         }
@@ -73,14 +112,31 @@ final readonly class BoundedToolProcess
         );
         $process->setTimeout(null);
         $cleanupControl = true;
+        $leaseLost = null;
+        $status = null;
+        $releaseStartupHandoff = static function () use (&$startupHandle): void {
+            if (is_resource($startupHandle)) {
+                flock($startupHandle, LOCK_UN);
+                fclose($startupHandle);
+                $startupHandle = null;
+            }
+        };
         try {
             try {
                 $process->start();
+                while (! is_file($startedFile) && $this->running($process)) {
+                    $execution?->tick();
+                    usleep(5000);
+                }
+                $releaseStartupHandoff();
                 while ($this->running($process)) {
                     $execution?->tick();
                     usleep(100000);
                 }
+            } catch (LeaseLost $exception) {
+                $leaseLost = $exception;
             } finally {
+                $releaseStartupHandoff();
                 // Signal supervisor only: it stops the entire tool group and reaps before acknowledging.
                 if ($this->running($process)) {
                     $process->signal(SIGTERM);
@@ -92,29 +148,51 @@ final readonly class BoundedToolProcess
                         usleep(20000);
                     }
                 }
-                if ($this->running($process) || ! is_file($receipt)) {
+                $unconfirmedMessage = null;
+                $stillRunning = $this->running($process);
+                if ($stillRunning || ! is_file($receipt)) {
+                    $unconfirmedMessage = 'Converter group stop/reap is unconfirmed; retain tmp reservation.';
+                } else {
+                    try {
+                        $process->wait();
+                    } catch (\Throwable) {
+                    }
+                    try {
+                        $decoded = json_decode((string) file_get_contents($receipt), true, flags: JSON_THROW_ON_ERROR);
+                        $status = is_array($decoded) ? $decoded : null;
+                    } catch (\JsonException) {
+                        $status = null;
+                    }
+                    if (! is_array($status)
+                        || ($status['stopped'] ?? null) !== true
+                        || ! is_string($status['token'] ?? null)
+                        || ! hash_equals($proofToken, $status['token'])
+                        || is_file($receipt.'.active')) {
+                        $unconfirmedMessage = 'Converter group is not confirmed stopped.';
+                    }
+                }
+                if ($unconfirmedMessage !== null) {
                     $cleanupControl = false;
-
-                    throw new ToolCleanupUnconfirmed('Converter group stop/reap is unconfirmed; retain tmp reservation.');
+                    // If the supervisor itself already exited unconfirmed, keep explicit marker;
+                    // while the supervisor is still running, its own flock() holds the workspace.
+                    if (! $stillRunning) {
+                        $unconfirmedTemp = $workspaceActive.'.new';
+                        if (@file_put_contents($unconfirmedTemp, 'unconfirmed') !== false) {
+                            @rename($unconfirmedTemp, $workspaceActive);
+                        }
+                    }
+                    if ($leaseLost === null) {
+                        throw new ToolCleanupUnconfirmed($unconfirmedMessage);
+                    }
+                } elseif (is_file($workspaceActive) && (is_file($workspaceStopReceipt) || (! is_file($supervisorLock) && ! is_file($startedFile)))) {
+                    @unlink($workspaceActive);
                 }
-                try {
-                    $process->wait();
-                } catch (\Throwable) {
-                }
-                try {
-                    $status = json_decode((string) file_get_contents($receipt), true, flags: JSON_THROW_ON_ERROR);
-                } catch (\JsonException) {
-                    $status = null;
-                }
-                if (! is_array($status)
-                    || ($status['stopped'] ?? null) !== true
-                    || ! is_string($status['token'] ?? null)
-                    || ! hash_equals($proofToken, $status['token'])
-                    || is_file($receipt.'.active')) {
-                    $cleanupControl = false;
-
-                    throw new ToolCleanupUnconfirmed('Converter group is not confirmed stopped.');
-                }
+            }
+            if ($leaseLost !== null) {
+                throw $leaseLost;
+            }
+            if (! is_array($status)) {
+                throw new ToolCleanupUnconfirmed('Converter group is not confirmed stopped.');
             }
             if (($status['exit'] ?? null) === 127) {
                 throw new ToolUnavailable('converter_unavailable');

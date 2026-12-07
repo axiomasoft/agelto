@@ -452,32 +452,13 @@ test('DocumentStorageReconciler восстанавливает и очищает
     $capacity->beginWrite($uncertainDownload);
     Storage::disk('local')->put($deadDownload->objectKey(), 'partial-dead-writer');
     Storage::disk('local')->put($uncertainDownload->objectKey(), 'partial-uncertain-writer');
-    $workspace->recordFileWriter($deadDownload);
-    file_put_contents(
-        Storage::disk('local')->path($deadDownload->objectKey()).'.owner',
-        json_encode([
-            'reservation' => $deadDownload->id->value,
-            'owner_token' => $deadDownload->ownerToken->value,
-            'generation' => $deadDownload->generation,
-            'key' => $deadDownload->objectKey(),
-            'pid' => 999_999_999,
-            'start' => 'dead-start',
-        ], JSON_THROW_ON_ERROR),
-    );
+    // Simulate dead writer whose flock() handle was released by the OS on process termination.
+    app(PrepareWorkspace::class)->recordFileWriter($deadDownload);
 
-    // 2. Прерванный repair канонического блоба с валидными байтами на диске и мёртвым PID в .repair-owner переводится в transferred без удаления блоба.
+    // 2. Прерванный repair канонического блоба с валидными байтами на диске и отпущенным flock переводится в transferred без удаления блоба.
     $canonicalBlob = auditDocAcquireBlob($domain, 'canonical-repair-bytes');
     expect(app(ArtifactRepairRepository::class)->beginRepair($canonicalBlob))->toBeTrue();
-    $workspace->recordRepairWriter($canonicalBlob);
-    file_put_contents(
-        Storage::disk('local')->path($canonicalBlob->objectKey).'.repair-owner',
-        json_encode([
-            'blob' => $canonicalBlob->id->value,
-            'key' => $canonicalBlob->objectKey,
-            'pid' => 999_999_999,
-            'start' => 'dead-start',
-        ], JSON_THROW_ON_ERROR),
-    );
+    app(PrepareWorkspace::class)->recordRepairWriter($canonicalBlob);
 
     // 3. Staged-резервация, привязанная к закрытой outbound-операции (work_id IS NULL, operation_id IS NOT NULL), освобождается.
     $opReservation = new StorageReservationRequest(
@@ -558,7 +539,8 @@ test('невосстановимые repair и ошибка первого об�
     Storage::partialMock()->shouldReceive('disk')->with('local')->andReturn($mock);
     $reconciler = app(DocumentStorageReconciler::class);
 
-    expect($reconciler->reconcile())->toBe(0)->and($failed)->toBeTrue()
+    expect(fn () => $reconciler->reconcile())->toThrow(RuntimeException::class, 'First canonical repair read is temporarily unavailable.');
+    expect($failed)->toBeTrue()
         ->and(DB::table('prc_storage_reservations')->where('domain_id', $domain->value)->where('status', 'writing')->count())->toBe(26);
     expect($reconciler->reconcile())->toBe(1)
         ->and(DB::table('prc_storage_reservations')->where('id', $repairs[25]->id->value)->value('status'))->toBe('transferred')
@@ -585,10 +567,10 @@ test('DocumentStorageReconciler изолирует сбой удаления о�
         'disk' => 'failing_audit_disk',
     ]);
 
-    $deleted = app(DocumentStorageReconciler::class)->reconcile();
+    expect(fn () => app(DocumentStorageReconciler::class)->reconcile())
+        ->toThrow(RuntimeException::class, 'Simulated storage driver outage');
 
-    expect($deleted)->toBe(1)
-        ->and(DB::table('prc_document_blobs')->where('id', $brokenBlob->id->value)->exists())->toBeTrue()
+    expect(DB::table('prc_document_blobs')->where('id', $brokenBlob->id->value)->exists())->toBeTrue()
         ->and(DB::table('prc_document_blobs')->where('id', $healthyBlob->id->value)->exists())->toBeFalse()
         ->and(Storage::disk('local')->exists($healthyBlob->objectKey))->toBeFalse();
 });

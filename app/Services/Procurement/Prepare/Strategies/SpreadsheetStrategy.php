@@ -304,7 +304,7 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
                     execution: null,
                     deadline: $deadline,
                     inputPath: $source,
-                    roDirs: [base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')],
+                    roDirs: [base_path('app'), base_path('vendor')],
                 );
                 $tools->copyOutput(source: $workOutput, target: $output);
             });

@@ -66,6 +66,9 @@ Schedule::command('process:retention --batches=20')
     ->hourly()
     ->withoutOverlapping(30)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
+Schedule::command('documents:purge-temp')
+    ->hourly()
+    ->withoutOverlapping(30);
 Schedule::command('proxyma:prune')
     ->hourly()
     ->withoutOverlapping(30)

@@ -7,18 +7,31 @@ namespace App\Services\Procurement\Document;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Closure;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Flysystem\FilesystemException;
 
-/** Allocates durable due cycles only. DocumentFeeder owns activation. */
+/** Allocates durable due cycles only. DocumentFeeder owns activation; ReconcileDaemon owns source recovery. */
 final readonly class DocumentRevalidator
 {
     public function __construct(private ProcessTransaction $transactions, private DocumentWorkRepository $works) {}
 
-    public function recoverPreparationSources(): void
+    /**
+     * @param  (Closure(): void)|null  $heartbeat
+     */
+    public function recoverPreparationSources(?Closure $heartbeat = null, ?ProcessUuid &$cursor = null, int $limit = 50): int
     {
-        foreach ($this->works->preparationStorageWaits() as $work) {
+        $rows = $this->works->preparationStorageWaits(afterId: $cursor, limit: $limit);
+        if ($rows === [] && $cursor !== null) {
+            $cursor = null;
+            $rows = $this->works->preparationStorageWaits(limit: $limit);
+        }
+
+        $recovered = 0;
+        foreach ($rows as $work) {
+            $cursor = new ProcessUuid($work->string('id'));
+            $heartbeat?->__invoke();
             try {
                 $present = Storage::disk($work->string('disk'))->fileExists($work->string('object_key'));
             } catch (FilesystemException) {
@@ -26,13 +39,22 @@ final readonly class DocumentRevalidator
             }
 
             if (! $present) {
-                $this->transactions->run(fn (): bool => $this->works->ensureAnalysisDownloadLocked(
+                $scheduled = $this->transactions->run(fn (): bool => $this->works->ensureAnalysisDownloadLocked(
                     $work->int('document_id'),
                     ProcessUuid::derived('prepare-download-recovery:'.$work->string('id')),
                     $work->int('head_generation'),
                 ));
+                if ($scheduled) {
+                    $recovered++;
+                }
             }
         }
+
+        if (count($rows) < $limit) {
+            $cursor = null;
+        }
+
+        return $recovered;
     }
 
     public function allocate(int $documentId): ?ProcessUuid

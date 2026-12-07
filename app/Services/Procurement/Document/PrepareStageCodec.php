@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Document;
 
 use App\Dto\Procurement\Document\Download\DocumentHead;
+use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PreparedBatch;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Dto\Procurement\Document\Prepare\PrepareRange;
+use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
@@ -19,6 +21,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Services\Procurement\Process\Infrastructure\StagePayloadCodec;
@@ -52,38 +55,113 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
 
     public function encodeResult(ValidatedStageResult $result): VersionedPayload
     {
-        if (! $result instanceof PreparedDocument) {
-            throw new \InvalidArgumentException('Prepared result required.');
+        if ($result instanceof PreparedDocument) {
+            return $this->encode([
+                'head' => [$result->head->documentId, $result->head->generation, $result->head->versionId],
+                'manifest' => $this->progress($result->manifest),
+                'text' => $this->artifact($result->text),
+            ]);
         }
 
-        return $this->encode(['head' => [$result->head->documentId, $result->head->generation, $result->head->versionId],
-            'manifest' => $this->progress($result->manifest), 'text' => $this->artifact($result->text)]);
+        if ($result instanceof ExpandedArchiveResult) {
+            return $this->encode([
+                'variant' => 'expanded_archive',
+                'head' => [$result->head->documentId, $result->head->generation, $result->head->versionId],
+                'child_document_ids' => $result->expandedChildDocumentIds,
+                'skipped_entries' => $result->skippedEntries,
+            ]);
+        }
+
+        if ($result instanceof UnprocessableDocumentResult) {
+            return $this->encode([
+                'variant' => 'unprocessable',
+                'head' => [$result->head->documentId, $result->head->generation, $result->head->versionId],
+                'reason' => $result->reason->value,
+                'detail' => $result->detail,
+            ]);
+        }
+
+        throw new \InvalidArgumentException('Prepared result required.');
     }
 
     public function decodeResult(VersionedPayload $payload): ValidatedStageResult
     {
         $r = $this->reader($payload);
+        if (property_exists($r->object, 'variant')) {
+            $variant = $r->string('variant');
+            if ($variant === 'expanded_archive') {
+                $r->keys(['variant', 'head', 'child_document_ids', 'skipped_entries']);
+                $childIds = [];
+                foreach ($this->list($r, 'child_document_ids') as $id) {
+                    if (! is_int($id) || $id < 1) {
+                        throw new \InvalidArgumentException('Invalid expanded child document id.');
+                    }
+                    $childIds[] = $id;
+                }
+
+                return new ExpandedArchiveResult(
+                    head: $this->readHead($r),
+                    expandedChildDocumentIds: $childIds,
+                    skippedEntries: $r->integer('skipped_entries'),
+                );
+            }
+            if ($variant === 'unprocessable') {
+                $r->keys(['variant', 'head', 'reason', 'detail']);
+
+                return new UnprocessableDocumentResult(
+                    head: $this->readHead($r),
+                    reason: UnprocessableReason::from($r->string('reason')),
+                    detail: $r->string('detail'),
+                );
+            }
+
+            throw new \InvalidArgumentException('Unknown prepare result variant.');
+        }
+
         $r->keys(['head', 'manifest', 'text']);
+
+        return new PreparedDocument($this->readHead($r), $this->checkpoint($r->object('manifest')), $this->readArtifact($r->object('text')));
+    }
+
+    private function readHead(PayloadReader $r): DocumentHead
+    {
         $h = $r->object->head;
         if (! is_array($h) || count($h) !== 3 || ! array_is_list($h) || ! is_int($h[0]) || ! is_int($h[1]) || ! is_int($h[2])) {
             throw new \InvalidArgumentException('Invalid document head.');
         }
 
-        return new PreparedDocument(new DocumentHead($h[0], $h[1], $h[2]), $this->checkpoint($r->object('manifest')), $this->readArtifact($r->object('text')));
+        return new DocumentHead($h[0], $h[1], $h[2]);
     }
 
     /** @return array<string,mixed> */
     private function progress(PrepareOcrCheckpoint $c): array
     {
-        return ['source' => $c->sourceHash?->hex, 'recipe' => $c->recipeHash?->hex, 'pages' => $c->originalPages, 'limit' => $c->pageLimit, 'next' => $c->nextBatchSize,
+        $data = ['source' => $c->sourceHash?->hex, 'recipe' => $c->recipeHash?->hex, 'pages' => $c->originalPages, 'limit' => $c->pageLimit, 'next' => $c->nextBatchSize,
             'pending' => array_map(fn (PrepareRange $r): array => [$r->start, $r->end, $r->failures], $c->pending),
             'batches' => array_map(fn (PreparedBatch $b): array => ['artifact' => $this->artifact($b->artifact), 'pages' => $this->pages($b->pages)], $c->batches),
             'failed' => $this->pages($c->failed)];
+        if ($c->archiveNextOrdinal !== null) {
+            $data['archive_next_ordinal'] = $c->archiveNextOrdinal;
+        }
+        if ($c->archiveRulesHash !== null) {
+            $data['archive_rules_hash'] = $c->archiveRulesHash->hex;
+        }
+
+        return $data;
     }
 
     private function checkpoint(PayloadReader $r): PrepareOcrCheckpoint
     {
-        $r->keys(['source', 'recipe', 'pages', 'limit', 'next', 'pending', 'batches', 'failed']);
+        $hasArchiveOrdinal = property_exists($r->object, 'archive_next_ordinal');
+        $hasArchiveRulesHash = property_exists($r->object, 'archive_rules_hash');
+        $keys = ['source', 'recipe', 'pages', 'limit', 'next', 'pending', 'batches', 'failed'];
+        if ($hasArchiveOrdinal) {
+            $keys[] = 'archive_next_ordinal';
+        }
+        if ($hasArchiveRulesHash) {
+            $keys[] = 'archive_rules_hash';
+        }
+        $r->keys($keys);
         $pending = [];
         foreach ($this->list($r, 'pending') as $range) {
             if (! is_array($range) || count($range) !== 3 || ! array_is_list($range) || ! is_int($range[0]) || ! is_int($range[1]) || ! is_int($range[2])) {
@@ -105,9 +183,18 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
             $batches[] = new PreparedBatch($this->readArtifact($br->object('artifact')), $pages);
         }
 
-        return new PrepareOcrCheckpoint($r->isNull('source') ? null : new ContentHash($r->string('source')),
-            $r->isNull('recipe') ? null : new ContentHash($r->string('recipe')), $r->integer('pages'), $r->integer('limit'),
-            $pending, $batches, $this->readPages($r, 'failed'), $r->integer('next'));
+        return new PrepareOcrCheckpoint(
+            $r->isNull('source') ? null : new ContentHash($r->string('source')),
+            $r->isNull('recipe') ? null : new ContentHash($r->string('recipe')),
+            $r->integer('pages'),
+            $r->integer('limit'),
+            $pending,
+            $batches,
+            $this->readPages($r, 'failed'),
+            $r->integer('next'),
+            $hasArchiveOrdinal ? $r->integer('archive_next_ordinal') : null,
+            $hasArchiveRulesHash && ! $r->isNull('archive_rules_hash') ? new ContentHash($r->string('archive_rules_hash')) : null,
+        );
     }
 
     /**

@@ -78,6 +78,8 @@ final class ArchiveEntryValidator
                 isEncrypted: $entry->isEncrypted,
                 type: $entry->type,
                 compressionBlock: $entry->compressionBlock,
+                rawPath: $entry->rawPath,
+                entryIndex: $entry->entryIndex,
             );
         }
 
