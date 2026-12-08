@@ -33,6 +33,9 @@ export default defineConfig({
                         { text: 'С чего начать', link: '/managers/' },
                         { text: 'Продукт и ценность', link: '/managers/overview' },
                         { text: 'Как работает система', link: '/managers/how-it-works' },
+                        { text: 'Как разбираются сметы', link: '/managers/estimate-parsing' },
+                        { text: 'Что есть в панели', link: '/managers/panel' },
+                        { text: 'Настройки пайплайна', link: '/managers/pipeline-settings' },
                         { text: 'Надёжность', link: '/managers/reliability' },
                         { text: 'Дорожная карта', link: '/managers/roadmap' },
                     ],
@@ -69,6 +72,18 @@ export default defineConfig({
                     ],
                 },
                 {
+                    text: 'Управление конвейером',
+                    collapsed: true,
+                    items: [
+                        { text: 'Управление парсингом смет', link: '/operators/how-to/control-estimate-pipeline' },
+                        { text: 'Настройки пайплайна', link: '/operators/how-to/change-pipeline-settings' },
+                        { text: 'Каталог ИИ', link: '/operators/how-to/manage-llm-catalog' },
+                        { text: 'Словари парсинга', link: '/operators/how-to/manage-parsing-dictionaries' },
+                        { text: 'Проверка на эталонах', link: '/operators/how-to/verify-changes-on-golden-set' },
+                        { text: 'Desktop-воркер', link: '/operators/how-to/connect-desktop-worker' },
+                    ],
+                },
+                {
                     text: 'Работа с результатами',
                     collapsed: true,
                     items: [
@@ -99,8 +114,14 @@ export default defineConfig({
                         { text: 'Краулинг', link: '/dev/crawling-pipeline' },
                         { text: 'Документы', link: '/dev/document-pipeline' },
                         { text: 'Нейросети и маршруты моделей', link: '/dev/llm-providers' },
+                        { text: 'Каталог LLM и маршрут', link: '/dev/llm-catalog' },
+                        { text: 'Desktop-воркер', link: '/dev/desktop-worker' },
                         { text: 'Извлечение смет', link: '/dev/ai/estimate-extraction' },
+                        { text: 'Треки разбора смет', link: '/dev/ai/estimate-tracks' },
+                        { text: 'Словари парсинга', link: '/dev/ai/parsing-dictionaries' },
+                        { text: 'Golden Eval Gate', link: '/dev/ai/golden-eval-gate' },
                         { text: 'Промты', link: '/dev/ai/prompts' },
+                        { text: 'Настройки пайплайна', link: '/dev/runtime-settings' },
                     ],
                 },
                 {

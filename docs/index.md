@@ -28,11 +28,13 @@ production-сервером и кодом. Верхнее меню выбира�
 | Выпустить уже собранный образ без сборки на сервере | [Сценарии повторного релиза](operators/production/deployment.md#5-повторный-релиз-уже-настроенного-окружения) |
 | Понять, почему изменение кода всё-таки требует нового образа | [Граница immutable-образа](operators/production/deployment.md#что-на-самом-деле-означают-классы-релиза) |
 | Проверить результат AI-разбора | [Проверить AI-анализ](operators/how-to/check-ai-analysis.md) |
+| Видеть и направлять конвейер разбора смет | [Управление парсингом смет](operators/how-to/control-estimate-pipeline.md), [настройки пайплайна](operators/how-to/change-pipeline-settings.md) |
+| Понять, как система разбирает сметы и сколько это стоит | [Как система разбирает сметы](managers/estimate-parsing.md) |
 | Запустить проект локально | [Локальный запуск](dev/getting-started.md) |
 | Понять архитектуру и границы доменов | [Архитектура](dev/architecture.md) |
 | Увидеть все процессы в схемах | [Процессы в схемах](dev/processes.md) |
 | Понять, что происходит при сбоях | [Надёжность](dev/reliability.md), [для менеджеров](managers/reliability.md) |
-| Настроить модели, маршруты и промты | [Нейросети и маршруты моделей](dev/llm-providers.md) → [Промты](dev/ai/prompts.md) |
+| Настроить модели, маршруты и промты | [Каталог ИИ](operators/how-to/manage-llm-catalog.md); для разработчика [Нейросети и маршруты моделей](dev/llm-providers.md) → [каталог](dev/llm-catalog.md) → [Промты](dev/ai/prompts.md) |
 
 ```mermaid
 flowchart LR

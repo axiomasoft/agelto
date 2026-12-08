@@ -28,8 +28,11 @@ status: living
 | Как устроена система и данные | [Архитектура](architecture.md), [база данных](database.md), [жизненный цикл сущностей](entity-lifecycle-map.md) |
 | Как работает сбор и обработка | [Процессы в схемах](processes.md), [краулинг](crawling-pipeline.md), [документы](document-pipeline.md) |
 | Что происходит при сбоях | [Надёжность и обработка отказов](reliability.md), [runbooks](runbooks/_index.md) |
-| Где что настраивается | [Конфигурация](configuration.md) |
-| Как работают нейросети | [LLM-провайдеры](llm-providers.md), [извлечение смет](ai/estimate-extraction.md), [промты](ai/prompts.md) |
+| Где что настраивается | [Конфигурация](configuration.md), [настройки пайплайна в панели](runtime-settings.md) |
+| Как работают нейросети | [LLM-провайдеры](llm-providers.md), [каталог и выбор маршрута](llm-catalog.md), [извлечение смет](ai/estimate-extraction.md), [промты](ai/prompts.md) |
+| Как выбирается способ разбора сметы | [Треки разбора смет](ai/estimate-tracks.md), [словари парсинга](ai/parsing-dictionaries.md) |
+| Как проверить, что правка не ухудшила разбор | [Golden Eval Gate](ai/golden-eval-gate.md) |
+| Как скачиваются документы, когда HTTP не проходит | [Desktop-воркер](desktop-worker.md) |
 | Как запустить и проверить код | [Локальный запуск](getting-started.md), [команды](commands.md), [тестирование](process/testing.md), [CI](ci.md) |
 | Как готовится production-артефакт | [Docker production](docker/production.md), [модель релизов](process/deploy.md), [руководство оператора](../operators/production/deployment.md) |
 
@@ -53,15 +56,21 @@ status: living
 - [Краулинг](crawling-pipeline.md)
 - [Документы](document-pipeline.md)
 - [LLM-провайдеры](llm-providers.md)
+- [Каталог LLM и выбор маршрута](llm-catalog.md)
+- [Desktop-воркер и резервное скачивание](desktop-worker.md)
 - [Контракт извлечения смет](ai/estimate-extraction.md)
+- [Треки разбора смет](ai/estimate-tracks.md)
 - [Процессы в схемах](processes.md)
 - [Надёжность и обработка отказов](reliability.md)
 - [Конфигурация](configuration.md)
+- [Настройки пайплайна (панель)](runtime-settings.md)
 - [CI](ci.md)
 
 ## AI и контекст агента
 
 - [Промты](ai/prompts.md)
+- [Словари парсинга](ai/parsing-dictionaries.md)
+- [Golden Eval Gate](ai/golden-eval-gate.md)
 - [Промт-инженерия](ai/prompt-engineering.md)
 - [Экономика AI](ai/economics.md)
 - [Feature card: screening](ai/feature-card-screening.md)
