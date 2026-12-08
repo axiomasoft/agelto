@@ -1,7 +1,7 @@
 {
     "proxies": [
         {
-            "url": "http://user:password@192.0.2.10:9999",
+            "url": "socks5://user:password@192.0.2.10:9999",
             "enabled": true
         }
     ]
