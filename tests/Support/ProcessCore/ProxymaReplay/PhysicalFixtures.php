@@ -104,7 +104,9 @@ trait PhysicalFixtures
         $this->originBudget = new Uuid($this->table('budgets')->where('scope_key', $url->origin->budgetScopeKey())->value('id'));
         $this->quota->configure($this->tenant, $this->originBudget, 20, 40, 1);
         $id = Uuid::random();
-        $timeouts ??= new RequestTimeoutPolicy(500, 500, 1500, 0, maxAttempts: 3, maxDistinctRoutes: 3);
+        // Tests that expect a timeout pass their own policy. The catalog caps the connect window at 500 ms, but the
+        // 500 ms read and 1.5 s total windows were missed on a loaded CI runner and looked like an undelivered request.
+        $timeouts ??= new RequestTimeoutPolicy(500, 3_000, 4_000, 0, maxAttempts: 3, maxDistinctRoutes: 3);
         $operation = new OperationCorrelation($id, new OwnerRef($this->tenant, 'standalone', $id->value, 'fixture-token'), new DateTimeImmutable('+1 minute'), 'wire:'.$id->value);
         $this->operations->create($operation, $this->catalog['profile'], $targetId, $timeouts);
         $request = new WireRequest($id, Uuid::random(), $targetId, 1, 'POST', $url, $timeouts, $operation->deadlineAt,
