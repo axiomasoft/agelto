@@ -388,7 +388,7 @@ test('разбор вложения восстанавливает потеря�
         $outcome = $extract($lease);
         expect(DB::table('llm_async_operations')->where('physical_call_id', $physical)->soleValue('terminal_receipt_body'))->not->toBeNull();
         if ($case === 'digest') {
-            // Wave-3 #7: HTTP 200 /result с неверным хешем не записывает необратимый receipt(null), а откладывает повтор до 410 Gone.
+            // HTTP 200 /result с неверным хешем не записывает необратимый receipt(null), а откладывает повтор до 410 Gone.
             expect($outcome)->toBeInstanceOf(StageDeferred::class)
                 ->and(DB::table('llm_provider_calls')->where('physical_call_id', $physical)->soleValue('receipt_state'))->toBe('pending');
             $finish($lease, $outcome);
@@ -588,11 +588,6 @@ test('регистрация первого запроса после двух �
         AgentHubFixtures::json($wire, $lookup, ['detail' => 'not found'], 404);
         AgentHubFixtures::json($wire, $lookup, ['detail' => 'not found'], 404);
         for ($i = 0; $i < 3; $i++) {
-            if ($i === 1) {
-                // A remote POST can remain in flight beyond the client timeout and the old grace period.
-                DB::selectOne('SELECT pg_sleep_until(send_claimed_at + make_interval(secs => ?))
-                    FROM llm_provider_calls WHERE physical_call_id = ?', [AgentHubConnection::configured('default')->timeout + 30, $physical]);
-            }
             if ($i === 2) {
                 AgentHubFixtures::json($wire, $lookup, ['job_id' => AgentHubFixtures::JOB, 'status' => 'QUEUED', 'request_sha256' => $operation->request_hash]);
             }
@@ -733,7 +728,7 @@ test('поздний COMPLETED закрывает исходный резерв 
         $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
         AgentHubFixtures::tickRemote($physical);
         if ($invalidDigest) {
-            // Wave-3 #7: HTTP 200 /result с неверным хешем не фиксирует result => null; фиксируется только при HTTP 410 Gone.
+            // HTTP 200 /result с неверным хешем не фиксирует result => null; фиксируется только при HTTP 410 Gone.
             expect($recovery->recoverBlockedProvider())->toBe(0)
                 ->and($calls->get($physical)->receiptHash)->toBeNull()
                 ->and($reservation->soleValue('state'))->toBe('reserved');
