@@ -105,6 +105,58 @@ class RigGuardsTest(unittest.TestCase):
             with self.subTest(value=value), patch.dict(os.environ, {"SHARD": value}), self.assertRaises(rig.GuardError):
                 rig.shard_selection()
 
+    def test_шарды_падений_необязательны_и_ограничены_двумя(self):
+        with patch.dict(os.environ, {"SHARD": ""}):
+            self.assertIsNone(rig.shard_selection(**rig.SHARDED_SUITES["faults"]))
+            with self.assertRaises(rig.GuardError):
+                rig.shard_selection(**rig.SHARDED_SUITES["shard"])
+        for value in ("1/2", "2/2"):
+            with patch.dict(os.environ, {"SHARD": value}):
+                self.assertEqual(rig.shard_selection(**rig.SHARDED_SUITES["faults"]), value)
+        for value in ("0/2", "3/2", "1/4"):
+            with self.subTest(value=value), patch.dict(os.environ, {"SHARD": value}), self.assertRaises(rig.GuardError):
+                rig.shard_selection(**rig.SHARDED_SUITES["faults"])
+
+    def test_auto_берёт_по_процессу_на_ядро_в_допустимых_границах(self):
+        for cores, expected in ((None, 2), (1, 2), (4, 4), (64, 16)):
+            with self.subTest(cores=cores), patch.dict(os.environ, {"CORE_TEST_PARALLEL": "auto"}), \
+                    patch.object(rig.os, "process_cpu_count", return_value=cores):
+                self.assertEqual(rig.parallel_processes(), expected)
+
+    def run_suite_commands(self, name, environment):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, environment, clear=False), \
+                patch.object(rig, "verify_composer_install"), patch.object(rig, "readiness"), \
+                patch.object(rig, "stop_workers"), patch.object(rig, "verify_fixture_inputs"), \
+                patch.object(rig, "prepare_runtime"), patch.object(rig, "compose") as compose:
+            folder = Path(temp)
+            commands = []
+
+            def execute(*args, **kwargs):
+                commands.append(args)
+                if args[0] == "cp":
+                    suite = rig.ET.Element("testsuite")
+                    rig.ET.SubElement(suite, "testcase", name="case", assertions="1")
+                    rig.ET.ElementTree(suite).write(folder / "junit.xml")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            compose.side_effect = execute
+            rig.suite(folder, name)
+            return next(command for command in commands if command[0] == "exec")
+
+    def test_шард_исключает_падения_и_работает_параллельно(self):
+        pest = self.run_suite_commands("shard", {"SHARD": "2/4", "CORE_TEST_PARALLEL": "4"})
+        for argument in ("--shard=2/4", "--exclude-group=faults", "--parallel", "--processes=4"):
+            self.assertIn(argument, pest)
+
+    def test_набор_падений_выполняет_все_свои_файлы_и_делится_только_по_запросу(self):
+        whole = self.run_suite_commands("faults", {"SHARD": ""})
+        self.assertFalse([argument for argument in whole if argument.startswith(("--shard", "--exclude-group"))])
+        self.assertEqual(list(whole[-len(rig.SUITE_PATHS["faults"]):]), rig.SUITE_PATHS["faults"])
+        half = self.run_suite_commands("faults", {"SHARD": "1/2"})
+        self.assertIn("--shard=1/2", half)
+        self.assertNotIn("--parallel", half)
+        self.assertEqual(list(half[-len(rig.SUITE_PATHS["faults"]):]), rig.SUITE_PATHS["faults"])
+
     def test_gsfx_отклоняет_локальный_архив_из_манифеста(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

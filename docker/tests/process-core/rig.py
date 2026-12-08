@@ -48,6 +48,15 @@ FAST_TESTSUITES = "--testsuite=Unit,Feature"
 GSFX_FIXTURE = "tests/Fixtures/ProcessCore/synthetic-estimate.gsfx"
 # Domain suites execute their owning assertions; concurrency tests use separate processes and
 # database connections. Transport, platform adapters and reconciliation have their own suites.
+# Suites that run one time-balanced slice of their tests: the shard suite always, the faults
+# suite only when SHARD is set.
+SHARDED_SUITES = {"shard": {"total": 4}, "faults": {"total": 2, "required": False}}
+FAULTS_GROUP = "faults"
+# One release-quality sample or coverage shard per CI job; docker/scripts/release-quality-groups.py
+# binds them to the candidate.
+RELEASE_SAMPLE_GROUPS = ({"profile", "coverage"} | {f"coverage-{i}" for i in range(1, 5)}
+                         | {f"serial-{i}" for i in range(1, 6)} | {f"selected-serial-{i}" for i in range(1, 4)}
+                         | {f"random-{seed}" for seed in (104729, 130363, 155921)})
 SUITE_PATHS = {"ai": ["tests/Feature/ProcessCore/Llm", "tests/Feature/Llm/GeminiBillingAndReceiptPolicyTest.php",
                      "tests/Feature/Procurement/Ai/HoldoutAndReviewIntegrityTest.php",
                      "tests/Feature/Procurement/Ai/ExtractionAndCacheCleanupTest.php"], "documents": ["tests/Feature/ProcessCore/Documents", "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php", "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php", "tests/Feature/Procurement/Prepare", "tests/Feature/Procurement/Document/S3CrashRecoveryTest.php", "tests/Feature/Document/DocumentDownloaderTest.php"], "acquisition": ["tests/Feature/ProcessCore/Acquisition", "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php"], "execution": ["tests/Feature/ProcessCore/Execution", "tests/Integration/ProcessCore/Concurrency"],
@@ -743,14 +752,17 @@ def load_width():
     return int(value)
 
 
-def shard_selection():
+def shard_selection(total=4, required=True):
     shard = os.environ.get("SHARD", "")
-    require(re.fullmatch(r"[1-4]/4", shard), "SHARD must be one of 1/4, 2/4, 3/4, 4/4")
+    if not shard and not required:
+        return None
+    allowed = [f"{index}/{total}" for index in range(1, total + 1)]
+    require(shard in allowed, "SHARD must be one of " + ", ".join(allowed))
     return shard
 
 
 def detected_processes():
-    # The fast suite uses every core available to this process; CORE_TEST_PARALLEL overrides it.
+    # One worker per core available to this process (CPU affinity aware), within the supported range.
     return min(16, max(2, os.process_cpu_count() or 2))
 
 
@@ -758,6 +770,8 @@ def parallel_processes(default=None):
     raw = os.environ.get("CORE_TEST_PARALLEL", "").strip()
     if not raw:
         return default
+    if raw == "auto":
+        return detected_processes()
     require(re.fullmatch(r"\d+", raw) is not None and 2 <= int(raw) <= 16,
             "CORE_TEST_PARALLEL must be an integer between 2 and 16")
     return int(raw)
@@ -849,10 +863,10 @@ def bounded_pest(folder, name, command, log_path, options=()):
 def suite(folder, name):
     verify_composer_install()
     selected = [single_test_path()] if name == "file" else None
-    shard = shard_selection() if name == "shard" else None
+    shard = shard_selection(**SHARDED_SUITES[name]) if name in SHARDED_SUITES else None
     parallel = parallel_processes(detected_processes() if name == "fast" else None)
-    require(parallel is None or name in {"unit", "fast", "regression"},
-            "CORE_TEST_PARALLEL is supported only for unit, fast and regression suites")
+    require(parallel is None or name in {"unit", "fast", "regression", "shard"},
+            "CORE_TEST_PARALLEL is supported only for unit, fast, regression and shard suites")
     if name == "unit":
         # Pure tests need the isolated runtime identity, not a migrated domain schema.
         identity()
@@ -874,6 +888,10 @@ def suite(folder, name):
     if parallel is not None:
         command += ["--parallel", f"--processes={parallel}"]
     command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
+    if name == "shard":
+        # Fault tests kill real worker processes, so they never share a rig with parallel
+        # workers. The faults job runs them on its own rig.
+        command += ["--exclude-group=" + FAULTS_GROUP]
     if shard is not None:
         command += ["--ci", "--shard=" + shard]
     command += selected if selected is not None else (["--testsuite=Unit"] if name == "unit"
@@ -969,8 +987,7 @@ def quality(folder):
 
 def release_group(sample):
     group = os.environ.get("PROCESS_CORE_RELEASE_GROUP", "") if sample else "all"
-    require(group in ({"serial", "profile", "coverage", "coverage-1", "coverage-2", "coverage-3", "coverage-4", "random", "selected"} if sample else {"all"}),
-            "unknown release quality sample group")
+    require(group in (RELEASE_SAMPLE_GROUPS if sample else {"all"}), "unknown release quality sample group")
     return group
 
 
@@ -1019,8 +1036,8 @@ def execute(command, name):
             result["width"] = load_width()  # Reject invalid input before reset or any mutation.
         if name in {"install", "e2e", "faults", "load", "regression"} or command == "core-quality":
             result["runtime"] = acceptance_runtime()
-        if name == "shard":
-            shard_selection()
+        if name in SHARDED_SUITES:
+            shard_selection(**SHARDED_SUITES[name])
         if name == "release-sample":
             release_group(True)  # Reject invalid input before reset or any mutation.
         if name in RESET_SUITES | {"reset", "install", "release", "release-sample"}:

@@ -76,14 +76,25 @@ for name, target in {'quality': 'core-quality', 'tests': 'core-test-shard',
                      'load': 'core-test-load'}.items():
     assert './.github/actions/setup-core-test' in jobs[name], f'{name} must boot the isolated rig'
     assert f'run: make {target}' in jobs[name], f'{name} must run {target}'
-for event in ('schedule', 'workflow_dispatch', 'release'):
-    for name in ('release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'load'):
-        condition = re.search(r'^    if: (.*)$', jobs[name], re.M).group(1)
-        assert f"github.event_name == '{event}'" in condition
-        assert "'pull_request'" not in condition and "'push'" not in condition
-assert "if: github.event_name != 'pull_request'" in jobs['faults']
+for name in ('release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'load'):
+    condition = re.search(r'^    if: (.*)$', jobs[name], re.M).group(1)
+    assert condition == "needs.changes.outputs.release == 'true'", f'{name} runs only on the release path'
+for name in ('quality', 'tests'):
+    assert "needs.changes.outputs.routine == 'true'" in jobs[name], f'{name} runs only on the routine path'
+routing = jobs['changes'].split('      - id: full\n', 1)[1].split('      - id: filter\n', 1)[0]
+for event, routine, release in (('pull_request', 'true', 'false'), ('push', 'true', 'false'), ('schedule', 'false', 'true'), ('release', 'false', 'true')):
+    run = subprocess.run(['bash', '-c', textwrap.dedent(routing.split('        run: |\n', 1)[1])], capture_output=True, text=True,
+                         env={'EVENT': event, 'SCOPE': '', 'GITHUB_OUTPUT': '/dev/stdout'}, check=True)
+    assert f'routine={routine}' in run.stdout and f'release={release}' in run.stdout, (event, run.stdout)
+for scope, routine, release in (('routine', 'true', 'false'), ('full', 'false', 'true'), ('', 'false', 'true')):
+    run = subprocess.run(['bash', '-c', textwrap.dedent(routing.split('        run: |\n', 1)[1])], capture_output=True, text=True,
+                         env={'EVENT': 'workflow_dispatch', 'SCOPE': scope, 'GITHUB_OUTPUT': '/dev/stdout'}, check=True)
+    assert 'all=true' in run.stdout and f'routine={routine}' in run.stdout and f'release={release}' in run.stdout, (scope, run.stdout)
+assert "if: needs.changes.outputs.php == 'true'" in jobs['faults']
+assert 'shard: [1, 2]' in jobs['faults'] and 'SHARD: ${{ matrix.shard }}/2' in jobs['faults']
 assert 'shard: [1, 2, 3, 4]' in jobs['tests'] and 'max-parallel: 4' in jobs['tests']
 assert "SHARD: ${{ matrix.shard }}/4" in jobs['tests']
+assert 'CORE_TEST_PARALLEL: auto' in jobs['tests']
 assert 'ENV_FILE: .env.example' in ci and 'ENV_FILE: .env.example' in tia
 assert 'run: make bootstrap MODE=dev' not in ci + tia
 assert 'make core-test-tia' in tia and './.github/actions/setup-core-test' in tia
@@ -94,11 +105,14 @@ assert "'docker/tests/clean-install-e2e.sh'" in browser_filter
 for name in ('quality', 'tests', 'faults', 'e2e'):
     assert re.search(r'^    needs: \[changes, preflight\]$', jobs[name], re.M), f'{name} must wait for preflight'
 for name in ('release-samples', 'coverage-shards', 'load'):
-    assert re.search(r'^    needs: preflight$', jobs[name], re.M), f'{name} must wait for preflight'
-assert re.search(r'^    needs: \[preflight, coverage-shards\]$', jobs['coverage-merge'], re.M)
-assert re.search(r'^    needs: \[preflight, release-samples, coverage-merge\]$', jobs['release-quality'], re.M)
-assert 'group: [serial, profile, random, selected]' in jobs['release-samples']
-assert 'PROCESS_CORE_RELEASE_GROUP: ${{ matrix.group }}' in jobs['release-samples']
+    assert re.search(r'^    needs: \[changes, preflight\]$', jobs[name], re.M), f'{name} must wait for preflight'
+assert re.search(r'^    needs: \[changes, preflight, coverage-shards\]$', jobs['coverage-merge'], re.M)
+assert re.search(r'^    needs: \[changes, preflight, release-samples, coverage-merge\]$', jobs['release-quality'], re.M)
+# One job per release sample: 5 serial, 3 selected-serial, 3 random orders and the profile run.
+samples = re.findall(r'^          - (\S+)$', jobs['release-samples'].split('        sample:\n', 1)[1], re.M)
+assert samples == ['profile', *(f'serial-{i}' for i in range(1, 6)), *(f'selected-serial-{i}' for i in range(1, 4)),
+                   'random-104729', 'random-130363', 'random-155921'], samples
+assert 'PROCESS_CORE_RELEASE_GROUP: ${{ matrix.sample }}' in jobs['release-samples']
 assert 'check-sample-budget.py' in jobs['release-samples']
 assert 'PROCESS_CORE_RELEASE_GROUP: coverage-${{ matrix.shard }}' in jobs['coverage-shards']
 assert 'shard: [1, 2, 3, 4]' in jobs['coverage-shards']
@@ -121,19 +135,18 @@ gate_shell = textwrap.dedent(gate.split('        run: |\n', 1)[1])
 release = {name: 'success' for name in gate_needs}
 release.update(quality='skipped', tests='skipped')
 
-def check_gate(event, statuses, success):
+def check_gate(release_path, statuses, success):
     results = {name: {'result': status} for name, status in statuses.items()}
     run = subprocess.run(['bash', '-c', gate_shell], capture_output=True, text=True,
-                         env={'GITHUB_EVENT_NAME': event, 'RESULTS': json.dumps(results)})
-    assert (run.returncode == 0) == success, (event, statuses, run.stdout, run.stderr)
+                         env={'RELEASE': release_path, 'RESULTS': json.dumps(results)})
+    assert (run.returncode == 0) == success, (release_path, statuses, run.stdout, run.stderr)
 
-for event in ('schedule', 'release', 'workflow_dispatch'):
-    check_gate(event, release, True)
+check_gate('true', release, True)
 for name in ('changes', 'preflight', 'release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'faults', 'load', 'e2e', 'build-security'):
-    check_gate('workflow_dispatch', {**release, name: 'skipped'}, False)
-check_gate('pull_request', {**release, 'load': 'skipped'}, True)
+    check_gate('true', {**release, name: 'skipped'}, False)
+check_gate('false', {**release, 'load': 'skipped'}, True)
 for status in ('failure', 'cancelled'):
-    check_gate('pull_request', {**release, 'tests': status}, False)
+    check_gate('false', {**release, 'tests': status}, False)
 assert all('timeout-minutes:' in body for body in jobs.values()), 'every job needs a timeout'
 PYCODE
 grep -Fq 'coverage_contract' docker/scripts/check-release-quality.py
