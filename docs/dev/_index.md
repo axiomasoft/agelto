@@ -27,6 +27,8 @@ status: living
 |---|---|
 | Как устроена система и данные | [Архитектура](architecture.md), [база данных](database.md), [сетевой слой](network-layer.md), [жизненный цикл сущностей](entity-lifecycle-map.md) |
 | Как работает сбор и обработка | [Процессы в схемах](processes.md), [краулинг](crawling-pipeline.md), [документы](document-pipeline.md) |
+| Как разбирается документ от файла до сметы | [Парсинг документов](parsing/_index.md) |
+| Что показывает и меняет админка | [Админ-панель](admin-panel.md), [руководство по админке](../operators/panel/_index.md) |
 | Что происходит при сбоях | [Надёжность и обработка отказов](reliability.md), [runbooks](runbooks/_index.md) |
 | Где что настраивается | [Конфигурация](configuration.md), [настройки пайплайна в панели](runtime-settings.md) |
 | Как работают нейросети | [LLM-провайдеры](llm-providers.md), [каталог и выбор маршрута](llm-catalog.md), [извлечение смет](ai/estimate-extraction.md), [промты](ai/prompts.md) |
@@ -35,6 +37,20 @@ status: living
 | Как скачиваются документы, когда HTTP не проходит | [Desktop-воркер](desktop-worker.md) |
 | Как запустить и проверить код | [Локальный запуск](getting-started.md), [команды](commands.md), [тестирование](process/testing.md), [CI](ci.md) |
 | Как готовится production-артефакт | [Docker production](docker/production.md), [модель релизов](process/deploy.md), [руководство оператора](../operators/production/deployment.md) |
+
+## Парсинг документов
+
+- [Карта и сквозной путь](parsing/_index.md)
+- [Скрининг и поиск структуры](parsing/screening-and-discovery.md)
+- [Окна и склейка](parsing/windows-and-stitching.md)
+- [Провайдеры и кэши](parsing/provider-wires.md)
+- [Контекст колонок и заголовков](parsing/column-context.md)
+- [Сканы и чтение PDF «глазами»](parsing/scans-and-vision.md)
+- [Несколько смет в одном PDF](parsing/multi-estimate.md)
+- [Форматы и архивы](parsing/formats-and-archives.md)
+- [Барьеры дедупликации](parsing/dedup-barriers.md)
+- [Слои хранения](parsing/storage-layers.md)
+- [Запуск только с ключом API](parsing/api-key-only.md)
 
 ## Основа и интерфейсы
 

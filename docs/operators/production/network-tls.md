@@ -18,7 +18,7 @@ loopback-порт и замените upstream одновременно с `APP_
 для HTTP-challenge. NGINX 1.28: `listen 443 ssl;`, `listen [::]:443 ssl;`, `http2 on;` вместо
 устаревшего `listen ... http2`. Сохраните собственную резервную копию, проверьте `nginx -t`, затем
 выполните reload. Не меняйте чужие sites, default и сертификаты. Полные команды:
-[ручная настройка TLS](manual-deployment.md#6-dns-nginx-и-tls).
+[ручная настройка TLS](manual-deployment.md#_6-dns-nginx-и-tls).
 Проверяйте `/up`, HTTPS-ссылки на assets и запросы Livewire. Если приложение видит подключение
 хостового NGINX с адреса Docker-шлюза, задайте этот точный адрес в `TRUSTED_PROXIES`.
 По умолчанию Laravel доверяет loopback. Внешний NGINX публикует HSTS для HTTPS и принимает

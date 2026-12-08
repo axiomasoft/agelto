@@ -6,7 +6,7 @@ status: living
 
 # Rollback and restore preparation
 
-Для local-only images используйте [manual rollback](manual-deployment.md#повторный-ручной-релиз-и-rollback):
+Для local-only images используйте [manual rollback](manual-deployment.md#повторныи-ручнои-релиз-и-rollback):
 сохранённые app/doctor IDs, previous tag, совместимая schema, scoped worker drain, смена tag
 и recreate без pull/build, затем readiness/Doctor/HTTPS. Не вызывайте registry promotion helpers.
 Первый release не имеет previous successful version. Dry-run или переключение между tags
@@ -27,7 +27,7 @@ project name: не запускайте его на shared host без адап�
 что не подходит при запрете удаления ресурсов. Фактически выполненные scoped backup/restore
 команды, archive hash и retained rehearsal DB должны быть записаны в журнале конкретной
 backup/restore операции вне Git, без секретов. Исторический результат и ссылка на историю
-в Git приведены в [manual deployment](manual-deployment.md#последний-зафиксированный-результат-и-история).
+в Git приведены в [manual deployment](manual-deployment.md#последнии-зафиксированныи-результат-и-история).
 
 ## Ручная локальная PostgreSQL rehearsal
 

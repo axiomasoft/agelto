@@ -67,7 +67,7 @@ last-reviewed: 2026-12-08
 
 ## Ссылки
 
-- [Статусы и причины](../reference/statuses.md#причина-unprocessable-unprocessablereason)
+- [Статусы и причины](../reference/statuses.md#причина-«не-поддерживается»-unprocessable)
 - [Перезапустить упавшую обработку](restart-failed-run.md) — отличие от временного `failed`
 - [Изменить настройки пайплайна](change-pipeline-settings.md)
 - [Подготовка по форматам (для разработчика)](../../dev/document-pipeline.md#подготовка-по-форматам)

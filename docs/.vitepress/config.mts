@@ -12,6 +12,9 @@ export default defineConfig({
         'dev/runbooks/_index.md': 'dev/runbooks/index.md',
         'operators/_index.md': 'operators/index.md',
         'operators/production/_index.md': 'operators/production/index.md',
+        'operators/panel/_index.md': 'operators/panel/index.md',
+        'workflow/parsing/_index.md': 'workflow/parsing/index.md',
+        'dev/parsing/_index.md': 'dev/parsing/index.md',
     },
     title: 'Agelto',
     description: 'Рабочая документация Agelto: процессы, эксплуатация и разработка',
@@ -34,6 +37,7 @@ export default defineConfig({
                         { text: 'Продукт и ценность', link: '/managers/overview' },
                         { text: 'Как работает система', link: '/managers/how-it-works' },
                         { text: 'Как разбираются сметы', link: '/managers/estimate-parsing' },
+                        { text: 'От файла до сметы (схемы)', link: '/workflow/parsing/' },
                         { text: 'Что есть в панели', link: '/managers/panel' },
                         { text: 'Настройки пайплайна', link: '/managers/pipeline-settings' },
                         { text: 'Надёжность', link: '/managers/reliability' },
@@ -52,6 +56,14 @@ export default defineConfig({
                         { text: 'Глоссарий', link: '/workflow/glossary' },
                     ],
                 },
+                {
+                    text: 'Разбор документов',
+                    items: [
+                        { text: 'От файла до сметы', link: '/workflow/parsing/' },
+                        { text: 'Вызовы ИИ по типам документов', link: '/workflow/parsing/calls-per-document' },
+                        { text: 'Смета как напечатано', link: '/workflow/parsing/estimate-as-printed' },
+                    ],
+                },
             ],
             '/operators/': [
                 {
@@ -59,6 +71,18 @@ export default defineConfig({
                     items: [
                         { text: 'Для оператора', link: '/operators/' },
                         { text: 'Статусы в админке', link: '/operators/reference/statuses' },
+                    ],
+                },
+                {
+                    text: 'Руководство по админке',
+                    items: [
+                        { text: 'Карта меню и роли', link: '/operators/panel/' },
+                        { text: 'Закупки и результаты', link: '/operators/panel/procurement' },
+                        { text: 'Площадки и источники', link: '/operators/panel/platforms' },
+                        { text: 'Сбор и обработка', link: '/operators/panel/collection' },
+                        { text: 'Настройка ИИ', link: '/operators/panel/ai-setup' },
+                        { text: 'Пример: аккаунт → модель → политика', link: '/operators/panel/ai-walkthrough' },
+                        { text: 'Система, прокси, документация', link: '/operators/panel/system' },
                     ],
                 },
                 {
@@ -106,6 +130,22 @@ export default defineConfig({
                         { text: 'Надёжность и отказы', link: '/dev/reliability' },
                         { text: 'Конфигурация', link: '/dev/configuration' },
                         { text: 'Команды разработки', link: '/dev/commands' },
+                    ],
+                },
+                {
+                    text: 'Парсинг документов',
+                    items: [
+                        { text: 'Карта и сквозной путь', link: '/dev/parsing/' },
+                        { text: 'Скрининг и поиск структуры', link: '/dev/parsing/screening-and-discovery' },
+                        { text: 'Окна и склейка', link: '/dev/parsing/windows-and-stitching' },
+                        { text: 'Провайдеры и кэши', link: '/dev/parsing/provider-wires' },
+                        { text: 'Контекст колонок и заголовков', link: '/dev/parsing/column-context' },
+                        { text: 'Сканы и чтение «глазами»', link: '/dev/parsing/scans-and-vision' },
+                        { text: 'Несколько смет в PDF', link: '/dev/parsing/multi-estimate' },
+                        { text: 'Форматы и архивы', link: '/dev/parsing/formats-and-archives' },
+                        { text: 'Барьеры дедупликации', link: '/dev/parsing/dedup-barriers' },
+                        { text: 'Слои хранения', link: '/dev/parsing/storage-layers' },
+                        { text: 'Запуск только с ключом API', link: '/dev/parsing/api-key-only' },
                     ],
                 },
                 {
