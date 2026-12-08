@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Database\Seeders\Platforms\Eis;
 
+use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -68,9 +69,12 @@ final class EisCrawlerProxySeeder extends Seeder
         $entries = $this->loadProxyEntries();
         $actor = static fn (string $key, int $revision = 0): CatalogMutationActor => new CatalogMutationActor(
             $operator, 'Initial EIS catalog', $revision, 'eis-install:'.$key);
-        foreach ($entries as $address => $entry) {
-            $endpoint = self::id('endpoint:'.$address);
-            $route = self::id('route:'.$address);
+        foreach ($entries as $identityKey => $entry) {
+            $endpoint = self::id('endpoint:'.$identityKey);
+            $route = self::id('route:'.$identityKey);
+            $routeName = $entry['browser_profile'] !== null
+                ? 'eis.'.$entry['browser_profile']
+                : 'eis.'.$route->value;
             $catalog->upsertEndpoint(new UpsertEndpointCommand($endpoint, $tenant, $entry['protocol'],
                 $entry['host'], $entry['port'], null, $actor('endpoint:'.$endpoint->value)));
             app(RotateCredentials::class)->handle($endpoint, $tenant, $entry['user'], $entry['pass'],
@@ -80,9 +84,13 @@ final class EisCrawlerProxySeeder extends Seeder
                 $this->budget('route_origin_budget', $origin->routeScopeKey($route)),
                 $this->budget('egress_origin_budget', $origin->egressScopeKey($egress)),
             ];
-            $catalog->upsertRoute(new UpsertRouteCommand($route, $tenant, 'eis.'.$route->value, RouteKind::Proxy,
+            $catalog->upsertRoute(new UpsertRouteCommand($route, $tenant, $routeName, RouteKind::Proxy,
                 $endpoint, true, $egress, 'eis-proxy-provider', false, $actor('route:'.$route->value), $budgets));
             $routes[] = $route;
+
+            if ($entry['browser_profile'] !== null) {
+                $this->syncDesktopProfileBindings($entry['browser_profile'], $route->value);
+            }
         }
         $keys = array_unique(['eis.audit', config()->string('outbound.routing.default_profile'), ...config()->array('platforms.eis.stage_route_profiles')]);
         foreach ($keys as $key) {
@@ -128,7 +136,7 @@ final class EisCrawlerProxySeeder extends Seeder
     /**
      * Загружает список прокси из JSON-файла (`resources/proxies/list.json`).
      *
-     * @return array<string, array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string}>
+     * @return array<string, array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string, browser_profile: ?string}>
      */
     private function loadProxyEntries(): array
     {
@@ -149,10 +157,13 @@ final class EisCrawlerProxySeeder extends Seeder
      * Разбирает JSON-манифест прокси.
      *
      * Поддерживаются два формата элемента в `"proxies"`:
-     * - структурированный: `{"protocol": "socks5", "host": "...", "port": 9999, "username": "...", "password": "...", "enabled": true}`;
-     * - универсальный URL: `{"url": "socks5://user:pass@host:port", "enabled": true}` или строка `"socks5://..."`.
+     * - структурированный: `{"browser_profile": "eis-1", "protocol": "socks5", "host": "...", "port": 9999, "username": "...", "password": "...", "enabled": true}`;
+     * - универсальный URL: `{"browser_profile": "eis-1", "url": "socks5://user:pass@host:port", "enabled": true}` или строка `"socks5://..."`.
      *
-     * @return array<string, array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string}>
+     * Если указан `browser_profile` (или `browser_profile_id`), он выступает стабильным ключом
+     * маршрута/endpoint'а: смена IP/порта/учётных данных обновляет тот же маршрут и не создаёт новый профиль.
+     *
+     * @return array<string, array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string, browser_profile: ?string}>
      */
     public static function parseProxyListJson(string $json): array
     {
@@ -167,13 +178,16 @@ final class EisCrawlerProxySeeder extends Seeder
         }
 
         $entries = [];
+        $seenProfiles = [];
         foreach ($decoded['proxies'] as $item) {
+            $browserProfile = null;
             if (is_string($item)) {
                 $parsed = self::parseProxyUrl($item);
             } elseif (is_array($item)) {
                 if (($item['enabled'] ?? true) === false) {
                     continue;
                 }
+                $browserProfile = self::parseBrowserProfile($item);
                 if (array_key_exists('url', $item)) {
                     if (! is_string($item['url'])) {
                         throw new \RuntimeException('Proxy "url" must be a string.');
@@ -186,8 +200,17 @@ final class EisCrawlerProxySeeder extends Seeder
                 throw new \RuntimeException('Invalid proxy entry format in JSON.');
             }
 
-            $key = $parsed['protocol']->value.'://'.strtolower($parsed['host']).':'.$parsed['port'];
-            $entries[$key] = $parsed;
+            if ($browserProfile !== null) {
+                if (isset($seenProfiles[$browserProfile])) {
+                    throw new \RuntimeException("Duplicate browser_profile in proxy list: {$browserProfile}");
+                }
+                $seenProfiles[$browserProfile] = true;
+                $key = 'profile:'.$browserProfile;
+            } else {
+                $key = $parsed['protocol']->value.'://'.strtolower($parsed['host']).':'.$parsed['port'];
+            }
+
+            $entries[$key] = [...$parsed, 'browser_profile' => $browserProfile];
         }
 
         if ($entries === []) {
@@ -197,6 +220,50 @@ final class EisCrawlerProxySeeder extends Seeder
         ksort($entries);
 
         return $entries;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $item
+     */
+    private static function parseBrowserProfile(array $item): ?string
+    {
+        $raw = $item['browser_profile'] ?? $item['browser_profile_id'] ?? null;
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (! is_string($raw)) {
+            throw new \RuntimeException('Proxy "browser_profile" must be a string.');
+        }
+        $trimmed = trim($raw);
+        if ($trimmed === '' || strlen($trimmed) > 48 || preg_match('/^[A-Za-z0-9._-]+$/', $trimmed) !== 1) {
+            throw new \RuntimeException("Invalid browser_profile value: {$raw}");
+        }
+
+        return $trimmed;
+    }
+
+    private function syncDesktopProfileBindings(string $browserProfile, string $routeId): void
+    {
+        $workstationIds = DB::table('prc_desktop_workstations')
+            ->where('enabled', true)
+            ->pluck('id');
+
+        if ($workstationIds->isEmpty()) {
+            return;
+        }
+
+        $sync = app(DesktopWorkstationSyncService::class);
+        foreach ($workstationIds as $workstationId) {
+            if (! is_string($workstationId) || $workstationId === '') {
+                continue;
+            }
+            $sync->bindProfile(
+                workstationId: $workstationId,
+                profileName: $browserProfile,
+                routeId: $routeId,
+                platformCode: 'eis',
+            );
+        }
     }
 
     /**
