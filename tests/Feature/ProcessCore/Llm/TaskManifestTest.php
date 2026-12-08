@@ -91,7 +91,7 @@ test('semantic task purpose changes both typed subrange input and sealed wire fi
         return new ProviderWireRequest($plan, 'POST', 'https://generativelanguage.googleapis.com/v1beta/models/fixture-model:generateContent',
             'https://generativelanguage.googleapis.com', '{}');
     };
-    expect($window->subrangeInputHash($window->range, TaskPurpose::Rows))->not->toEqual($window->subrangeInputHash($window->range, TaskPurpose::Passport))
+    expect($window->subrangeInputHash($window->range, TaskPurpose::Rows))->not->toEqual($window->subrangeInputHash($window->range, TaskPurpose::Discovery))
         ->and($wire(TaskPurpose::Rows)->fingerprint)->not->toBe($wire(TaskPurpose::Screening)->fingerprint)
         ->and($window->run->recipe->tasks->matches($wire(TaskPurpose::Screening)->operation->generation))->toBeFalse();
     Http::assertNothingSent();

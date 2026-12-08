@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers\Filament;
 
 use App\Filament\Pages\Dashboard;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Guards\Admin\Permissions\DocumentationPermission;
 use App\Http\Controllers\Procurement\DownloadDocumentController;
 use AzGuard\Filament\AzGuardPlugin;
@@ -12,7 +13,6 @@ use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
-use Filament\Navigation\NavigationGroup;
 use Filament\Navigation\NavigationItem;
 use Filament\Panel;
 use Filament\PanelProvider;
@@ -50,8 +50,8 @@ class AdminPanelProvider extends PanelProvider
                     doctor: false,
                 ),
                 ProxymaPlugin::make()
-                    ->navigationGroup('Прокси')
-                    ->operationsNavigationGroup('Прокси · Диагностика'),
+                    ->navigationGroup(AdminNavigationGroup::Proxy)
+                    ->operationsNavigationGroup(AdminNavigationGroup::ProxyDiagnostics),
             ])
             // Ресурсы раскладываются по доменным подпапкам (зеркало app/Models/**);
             // discoverResources рекурсивен — подхватывает вложенные namespace.
@@ -64,19 +64,11 @@ class AdminPanelProvider extends PanelProvider
             ->widgets([
                 AccountWidget::class,
             ])
-            // Стабильный порядок навигации; ресурсы используют только эти группы.
-            ->navigationGroups([
-                'Закупки' => NavigationGroup::make('Закупки'),
-                'Площадки' => NavigationGroup::make('Площадки'),
-                'Сбор и обработка' => NavigationGroup::make('Сбор и обработка'),
-                'Настройка ИИ' => NavigationGroup::make('Настройка ИИ'),
-                'Прокси' => NavigationGroup::make('Прокси'),
-                'Прокси · Диагностика' => NavigationGroup::make('Прокси · Диагностика')->collapsed(),
-                'Система' => NavigationGroup::make('Система'),
-            ])
+            // Stable navigation order: the enum case order is the sidebar order.
+            ->navigationGroups(AdminNavigationGroup::class)
             ->navigationItems([
                 NavigationItem::make('Документация')
-                    ->group('Система')
+                    ->group(AdminNavigationGroup::System)
                     ->sort(20)
                     ->url(fn (): string => route(name: 'documentation.show'))
                     ->visible(fn (): bool => auth()->user()?->hasPermission(

@@ -9,6 +9,7 @@ use App\Filament\Resources\Procurement\Crawler\Crawlers\Pages\EditCrawler;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\Pages\ListCrawlers;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\Schemas\CrawlerForm;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\Tables\CrawlersTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Crawler\Crawler;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -27,7 +28,7 @@ class CrawlerResource extends Resource
 
     protected static ?string $model = Crawler::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Processing;
 
     protected static ?int $navigationSort = 10;
 

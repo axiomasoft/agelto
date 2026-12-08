@@ -8,6 +8,7 @@ use App\Filament\Resources\Procurement\Ai\PromptSuggestions\Pages\ListPromptSugg
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\Pages\ViewPromptSuggestion;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\Schemas\PromptSuggestionInfolist;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\Tables\PromptSuggestionsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -34,10 +35,10 @@ class PromptSuggestionResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedInboxStack;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiPrompts;
 
     // Сразу после PromptResource (30): очередь — про те же промты.
-    protected static ?int $navigationSort = 50;
+    protected static ?int $navigationSort = 40;
 
     protected static ?string $navigationLabel = 'Правки инструкций';
 

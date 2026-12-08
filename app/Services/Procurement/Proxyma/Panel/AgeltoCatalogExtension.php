@@ -14,7 +14,6 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Override;
 use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\Route;
@@ -89,7 +88,7 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
     #[Override]
     public function extraFormComponents(string $kind): array
     {
-        if ($kind !== 'route' || ! self::hasDesktopBindingsTables()) {
+        if ($kind !== 'route') {
             return [];
         }
 
@@ -147,7 +146,7 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
 
             $routeIds = $routes->pluck('id')->filter(static fn (mixed $id): bool => is_string($id))->values()->all();
             $profilesByRoute = [];
-            if ($routeIds !== [] && self::hasDesktopBindingsTables()) {
+            if ($routeIds !== []) {
                 $bindings = DB::table('prc_desktop_profile_bindings')
                     ->whereIn('route_id', $routeIds)
                     ->get(['route_id', 'profile_name']);
@@ -178,10 +177,6 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
         }
 
         if ($kind === 'route') {
-            if (! self::hasDesktopBindingsTables()) {
-                return [];
-            }
-
             $rows = DB::table('prc_desktop_profile_bindings as b')
                 ->join('prc_desktop_workstations as w', 'w.id', '=', 'b.workstation_id')
                 ->whereIn('b.route_id', $recordIds)
@@ -221,7 +216,7 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
     #[Override]
     public function hydrateFormData(string $kind, string $recordId): array
     {
-        if ($kind !== 'route' || ! self::hasDesktopBindingsTables()) {
+        if ($kind !== 'route') {
             return $this->defaultFormData($kind);
         }
 
@@ -254,7 +249,7 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
     #[Override]
     public function afterSave(string $kind, Endpoint|Route|RouteProfile $entity, array $formData): void
     {
-        if ($kind !== 'route' || ! $entity instanceof Route || ! self::hasDesktopBindingsTables()) {
+        if ($kind !== 'route' || ! $entity instanceof Route) {
             return;
         }
 
@@ -287,10 +282,4 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
 
     #[Override]
     public function afterRetire(string $kind, Endpoint $entity): void {}
-
-    private static function hasDesktopBindingsTables(): bool
-    {
-        return Schema::hasTable('prc_desktop_profile_bindings')
-            && Schema::hasTable('prc_desktop_workstations');
-    }
 }

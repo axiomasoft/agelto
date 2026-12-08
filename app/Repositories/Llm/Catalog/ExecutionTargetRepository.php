@@ -10,6 +10,7 @@ use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmModel;
 use App\Models\Llm\Provider;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -52,6 +53,53 @@ final class ExecutionTargetRepository
             ->lockForUpdate()
             ->first()
             ?? throw new \InvalidArgumentException('Цель AgentHub недоступна для новых разборов.');
+    }
+
+    /**
+     * Gives every direct API account a route to each active model of its provider.
+     *
+     * AgentHub targets arrive with its catalog sync; a direct account has no remote catalog,
+     * so without these rows SmartTargetResolver never sees it and routing policies end in
+     * llm_all_routes_exhausted. Rows only fill gaps: existing targets, including ones an
+     * operator disabled or tuned, are left untouched. Efforts and capabilities stay empty so
+     * the model's own values apply.
+     *
+     * @return int number of targets created
+     */
+    public function provisionDirectApi(?string $accountId = null, ?int $modelId = null): int
+    {
+        $pairs = LedgerRow::all(<<<'SQL'
+            SELECT a.id AS account_id, m.id AS model_id, m.model_key, m.sort_order, p.code AS provider_code
+            FROM llm_accounts a
+            JOIN llm_providers p ON p.id = a.provider_id
+            JOIN llm_models m ON m.vendor = p.code
+            WHERE a.execution_via = 'direct_api'
+              AND p.transport_kind <> 'agenthub_gateway'
+              AND m.is_active
+              AND (CAST(? AS uuid) IS NULL OR a.id = CAST(? AS uuid))
+              AND (CAST(? AS bigint) IS NULL OR m.id = CAST(? AS bigint))
+              AND NOT EXISTS (SELECT 1 FROM llm_execution_targets t WHERE t.account_id = a.id AND t.model_id = m.id)
+            ORDER BY a.id, m.id
+        SQL, [$accountId, $accountId, $modelId, $modelId]);
+
+        $rows = [];
+        foreach ($pairs as $pair) {
+            $modelKey = $pair->string('model_key');
+            if (LlmModel::isBannedModelKey($modelKey)) {
+                continue;
+            }
+            $rows[] = [
+                'id' => (string) Str::uuid7(),
+                'account_id' => $pair->string('account_id'),
+                'model_id' => $pair->int('model_id'),
+                'remote_model_id' => $modelKey,
+                'quota_group' => $pair->string('provider_code'),
+                // Keeps the provider's catalog order for callers that pick an account's first target.
+                'priority' => $pair->int('sort_order'),
+            ];
+        }
+
+        return $rows === [] ? 0 : DB::table('llm_execution_targets')->insertOrIgnore($rows);
     }
 
     /** @param list<CatalogTarget> $targets */

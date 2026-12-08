@@ -52,26 +52,6 @@ final class ColumnMapperOutput extends Data implements StructurallyValidatable
         ));
     }
 
-    public function withReplacedSheet(string $sheetName, ColumnMapperSheet $replacement): self
-    {
-        $updated = [];
-        $replaced = false;
-        foreach ($this->sheets as $sheet) {
-            if (! $replaced && mb_strtolower(trim($sheet->sheet_name), 'UTF-8') === mb_strtolower(trim($sheetName), 'UTF-8')) {
-                $updated[] = $replacement;
-                $replaced = true;
-            } else {
-                $updated[] = $sheet;
-            }
-        }
-
-        if (! $replaced) {
-            $updated[] = $replacement;
-        }
-
-        return new self($updated);
-    }
-
     public function structuralError(): ?string
     {
         $seenNames = [];

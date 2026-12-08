@@ -33,7 +33,6 @@ use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * DB-only validation: safe both before finalization and under its existing subject locks.
@@ -291,13 +290,11 @@ final readonly class EstimatePublisher
             'attached' => $payload['attached'],
         ];
 
-        if (Schema::hasTable('prc_settings')) {
-            $now = now();
-            DB::table('prc_settings')->updateOrInsert(
-                ['group' => self::NATIVE_STAGE_GROUP, 'name' => $run->id->value],
-                ['locked' => false, 'payload' => CanonicalJson::encode($staged), 'created_at' => $now, 'updated_at' => $now],
-            );
-        }
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::NATIVE_STAGE_GROUP, 'name' => $run->id->value],
+            ['locked' => false, 'payload' => CanonicalJson::encode($staged), 'created_at' => $now, 'updated_at' => $now],
+        );
 
         return [
             'digest' => $digest,
@@ -315,10 +312,6 @@ final readonly class EstimatePublisher
      */
     private function readStagedNative(AnalysisRunSnapshot $run): ?array
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
         $raw = DB::table('prc_settings')
             ->where('group', self::NATIVE_STAGE_GROUP)
             ->where('name', $run->id->value)

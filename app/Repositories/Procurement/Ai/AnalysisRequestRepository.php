@@ -24,8 +24,8 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /** Explicit active linkage, never ORDER BY latest call. Historical physical rows remain immutable. */
 final class AnalysisRequestRepository
@@ -140,10 +140,6 @@ final class AnalysisRequestRepository
 
     public function storeDocumentRoutingInputs(int $documentVersionId, TargetSelectionRequest $request): void
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
         $now = now();
         $payload = json_encode([
             'doc_type' => $request->docType,
@@ -156,10 +152,7 @@ final class AnalysisRequestRepository
             'preferred_mode' => $request->preferredMode,
         ], JSON_THROW_ON_ERROR);
 
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::ROUTING_INPUTS_GROUP, 'name' => (string) $documentVersionId],
-            ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
-        );
+        $this->putState(self::ROUTING_INPUTS_GROUP, (string) $documentVersionId, $payload, at: $now);
     }
 
     /**
@@ -176,14 +169,7 @@ final class AnalysisRequestRepository
      */
     public function readDocumentRoutingInputs(int $documentVersionId): ?array
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::ROUTING_INPUTS_GROUP)
-            ->where('name', (string) $documentVersionId)
-            ->value('payload');
+        $raw = $this->statePayload(self::ROUTING_INPUTS_GROUP, (string) $documentVersionId);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -229,10 +215,7 @@ final class AnalysisRequestRepository
             'updated_at' => $now->toIso8601String(),
         ], JSON_THROW_ON_ERROR);
 
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::FAILOVER_STATE_GROUP, 'name' => $this->failoverStateKey($workId, $purpose)],
-            ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
-        );
+        $this->putState(self::FAILOVER_STATE_GROUP, $this->failoverStateKey($workId, $purpose), $payload, at: $now);
     }
 
     /**
@@ -240,14 +223,7 @@ final class AnalysisRequestRepository
      */
     public function failoverState(WorkId $workId, ?TaskPurpose $purpose = null): ?array
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::FAILOVER_STATE_GROUP)
-            ->where('name', $this->failoverStateKey($workId, $purpose))
-            ->value('payload');
+        $raw = $this->statePayload(self::FAILOVER_STATE_GROUP, $this->failoverStateKey($workId, $purpose));
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -276,27 +252,12 @@ final class AnalysisRequestRepository
 
     public function storeExtractionContext(ProcessUuid $runId, PinnedLlmContext $context): void
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
-        $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::EXTRACTION_CONTEXT_GROUP, 'name' => $runId->value],
-            ['locked' => false, 'payload' => $context->json, 'created_at' => $now, 'updated_at' => $now],
-        );
+        $this->putState(self::EXTRACTION_CONTEXT_GROUP, $runId->value, $context->json);
     }
 
     public function extractionContext(ProcessUuid $runId): ?PinnedLlmContext
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::EXTRACTION_CONTEXT_GROUP)
-            ->where('name', $runId->value)
-            ->value('payload');
+        $raw = $this->statePayload(self::EXTRACTION_CONTEXT_GROUP, $runId->value);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -321,31 +282,28 @@ final class AnalysisRequestRepository
         bool $documentBearing = true,
         ?int $usedTokens = null,
     ): void {
-        if ($physicalCallId === '' || $interactionId === '' || ! $documentBearing || $scope === 'screening' || ! Schema::hasTable('prc_settings')) {
+        if ($physicalCallId === '' || $interactionId === '' || ! $documentBearing || $scope === 'screening') {
             return;
         }
 
         $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::CALL_INTERACTION_GROUP, 'name' => $physicalCallId],
-            [
-                'locked' => false,
-                'payload' => json_encode([
-                    'run_id' => $runId->value,
-                    'physical_call_id' => $physicalCallId,
-                    'account' => $account,
-                    'catalog_account_id' => $catalogAccountId,
-                    'model' => $model,
-                    'scope' => $scope,
-                    'predecessor_id' => $predecessorId,
-                    'interaction_id' => $interactionId,
-                    'document_bearing' => true,
-                    'used_tokens' => $usedTokens,
-                    'updated_at' => $now->toIso8601String(),
-                ], JSON_THROW_ON_ERROR),
-                'created_at' => $now,
-                'updated_at' => $now,
-            ],
+        $this->putState(
+            self::CALL_INTERACTION_GROUP,
+            $physicalCallId,
+            json_encode([
+                'run_id' => $runId->value,
+                'physical_call_id' => $physicalCallId,
+                'account' => $account,
+                'catalog_account_id' => $catalogAccountId,
+                'model' => $model,
+                'scope' => $scope,
+                'predecessor_id' => $predecessorId,
+                'interaction_id' => $interactionId,
+                'document_bearing' => true,
+                'used_tokens' => $usedTokens,
+                'updated_at' => $now->toIso8601String(),
+            ], JSON_THROW_ON_ERROR),
+            at: $now,
         );
     }
 
@@ -365,14 +323,11 @@ final class AnalysisRequestRepository
      */
     public function callInteraction(string $physicalCallId): ?array
     {
-        if ($physicalCallId === '' || ! Schema::hasTable('prc_settings')) {
+        if ($physicalCallId === '') {
             return null;
         }
 
-        $raw = DB::table('prc_settings')
-            ->where('group', self::CALL_INTERACTION_GROUP)
-            ->where('name', $physicalCallId)
-            ->value('payload');
+        $raw = $this->statePayload(self::CALL_INTERACTION_GROUP, $physicalCallId);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -416,32 +371,29 @@ final class AnalysisRequestRepository
         ?string $catalogAccountId = null,
         ?int $usedTokens = null,
     ): void {
-        if ($interactionId === '' || ! $documentBearing || $scopeOverride === 'screening' || ! Schema::hasTable('prc_settings')) {
+        if ($interactionId === '' || ! $documentBearing || $scopeOverride === 'screening') {
             return;
         }
 
         $scope = $scopeOverride ?? ($workId !== null ? 'work:'.$workId->value->value : ($account !== null || $model !== null ? 'discovery' : null));
         $name = $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId);
         $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::INTERACTION_ID_GROUP, 'name' => $name],
-            [
-                'locked' => false,
-                'payload' => json_encode([
-                    'run_id' => $runId->value,
-                    'account' => $account,
-                    'catalog_account_id' => $catalogAccountId,
-                    'model' => $model,
-                    'scope' => $scope,
-                    'predecessor_id' => $predecessorId,
-                    'interaction_id' => $interactionId,
-                    'document_bearing' => true,
-                    'used_tokens' => $usedTokens,
-                    'updated_at' => $now->toIso8601String(),
-                ], JSON_THROW_ON_ERROR),
-                'created_at' => $now,
-                'updated_at' => $now,
-            ],
+        $this->putState(
+            self::INTERACTION_ID_GROUP,
+            $name,
+            json_encode([
+                'run_id' => $runId->value,
+                'account' => $account,
+                'catalog_account_id' => $catalogAccountId,
+                'model' => $model,
+                'scope' => $scope,
+                'predecessor_id' => $predecessorId,
+                'interaction_id' => $interactionId,
+                'document_bearing' => true,
+                'used_tokens' => $usedTokens,
+                'updated_at' => $now->toIso8601String(),
+            ], JSON_THROW_ON_ERROR),
+            at: $now,
         );
     }
 
@@ -477,10 +429,6 @@ final class AnalysisRequestRepository
         ?WorkId $workId = null,
         ?string $catalogAccountId = null,
     ): ?string {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
         if ($account === null && $model === null && $workId === null && $catalogAccountId === null) {
             return $this->readScopedInteractionId($runId->value, null, null, null);
         }
@@ -510,14 +458,7 @@ final class AnalysisRequestRepository
      */
     public function interactionRecord(ProcessUuid $runId, string $account, string $model, string $scope, ?string $catalogAccountId = null): ?array
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::INTERACTION_ID_GROUP)
-            ->where('name', $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId))
-            ->value('payload');
+        $raw = $this->statePayload(self::INTERACTION_ID_GROUP, $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId));
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -551,10 +492,7 @@ final class AnalysisRequestRepository
 
     private function readScopedInteractionId(string $name, ?string $expectedAccount, ?string $expectedModel, ?string $expectedCatalogAccountId): ?string
     {
-        $raw = DB::table('prc_settings')
-            ->where('group', self::INTERACTION_ID_GROUP)
-            ->where('name', $name)
-            ->value('payload');
+        $raw = $this->statePayload(self::INTERACTION_ID_GROUP, $name);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -594,14 +532,7 @@ final class AnalysisRequestRepository
 
     public function filePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash): int
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return 0;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::FILE_POLL_GROUP)
-            ->where('name', $runId->value.':'.$workId->value->value.':'.$fileKeyHash)
-            ->value('payload');
+        $raw = $this->statePayload(self::FILE_POLL_GROUP, $runId->value.':'.$workId->value->value.':'.$fileKeyHash);
         if (! is_string($raw) || $raw === '') {
             return 0;
         }
@@ -613,28 +544,17 @@ final class AnalysisRequestRepository
 
     public function advanceFilePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash, int $completedOrdinal): void
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
         $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::FILE_POLL_GROUP, 'name' => $runId->value.':'.$workId->value->value.':'.$fileKeyHash],
-            [
-                'locked' => false,
-                'payload' => json_encode(['ordinal' => $completedOrdinal + 1, 'updated_at' => $now->toIso8601String()], JSON_THROW_ON_ERROR),
-                'created_at' => $now,
-                'updated_at' => $now,
-            ],
+        $this->putState(
+            self::FILE_POLL_GROUP,
+            $runId->value.':'.$workId->value->value.':'.$fileKeyHash,
+            json_encode(['ordinal' => $completedOrdinal + 1, 'updated_at' => $now->toIso8601String()], JSON_THROW_ON_ERROR),
+            at: $now,
         );
     }
 
     public function clearFilePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash): void
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
         DB::table('prc_settings')
             ->where('group', self::FILE_POLL_GROUP)
             ->where('name', $runId->value.':'.$workId->value->value.':'.$fileKeyHash)
@@ -676,27 +596,12 @@ final class AnalysisRequestRepository
 
     public function storeColumnMapperContext(ProcessUuid $runId, PinnedLlmContext $context): void
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
-        $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::COLUMN_MAPPER_CONTEXT_GROUP, 'name' => $runId->value],
-            ['locked' => false, 'payload' => $context->json, 'created_at' => $now, 'updated_at' => $now],
-        );
+        $this->putState(self::COLUMN_MAPPER_CONTEXT_GROUP, $runId->value, $context->json);
     }
 
     public function columnMapperContext(ProcessUuid $runId): ?PinnedLlmContext
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::COLUMN_MAPPER_CONTEXT_GROUP)
-            ->where('name', $runId->value)
-            ->value('payload');
+        $raw = $this->statePayload(self::COLUMN_MAPPER_CONTEXT_GROUP, $runId->value);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -749,10 +654,6 @@ final class AnalysisRequestRepository
 
     private function isExtractionWork(WorkId $workId): bool
     {
-        if (! Schema::hasTable('prc_process_work')) {
-            return false;
-        }
-
         return LedgerRow::one(
             "SELECT 1 AS ok FROM prc_process_work WHERE id = ? AND stage = 'extraction' LIMIT 1",
             [$workId->value->value],
@@ -783,10 +684,6 @@ final class AnalysisRequestRepository
     public function storeHybridExcelResultLocked(ProcessUuid $runId, array $payload): void
     {
         CallerTransaction::require('Hybrid excel result commit');
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
         $existing = $this->hybridExcelResult($runId);
         if ($existing !== null) {
             $sameHash = ($existing['output_hash'] ?? null) === ($payload['output_hash'] ?? null);
@@ -813,48 +710,11 @@ final class AnalysisRequestRepository
     }
 
     /**
-     * @param  array<string, mixed>  $payload
-     */
-    public function storeHybridExcelResult(ProcessUuid $runId, array $payload): void
-    {
-        $this->storeHybridExcelResultLocked($runId, $payload);
-    }
-
-    /**
      * @return array<string, mixed>|null
      */
     public function hybridExcelResult(ProcessUuid $runId): ?array
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::HYBRID_EXCEL_RESULT_GROUP)
-            ->where('name', $runId->value)
-            ->value('payload');
-
-        if (! is_string($raw) || $raw === '') {
-            return null;
-        }
-
-        try {
-            $decoded = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
-            if (! is_array($decoded)) {
-                return null;
-            }
-
-            $out = [];
-            foreach ($decoded as $key => $value) {
-                if (is_string($key)) {
-                    $out[$key] = $value;
-                }
-            }
-
-            return $out;
-        } catch (\JsonException) {
-            return null;
-        }
+        return $this->stringKeyedState(self::HYBRID_EXCEL_RESULT_GROUP, $runId->value);
     }
 
     /**
@@ -863,10 +723,6 @@ final class AnalysisRequestRepository
     public function storeHybridEscalationLocked(ProcessUuid $runId, array $telemetry): void
     {
         CallerTransaction::require('Hybrid excel escalation commit');
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
         if ($this->hybridExcelResult($runId) !== null) {
             throw new \LogicException('Hybrid escalation conflict: accepted hybrid result already exists.');
         }
@@ -880,27 +736,7 @@ final class AnalysisRequestRepository
             }
         }
 
-        $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::HYBRID_EXCEL_ESCALATION_GROUP, 'name' => $runId->value],
-            ['locked' => true, 'payload' => json_encode($telemetry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'created_at' => $now, 'updated_at' => $now],
-        );
-    }
-
-    /**
-     * @param  array<string, mixed>  $telemetry
-     */
-    public function storeHybridEscalation(ProcessUuid $runId, array $telemetry): void
-    {
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
-        $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::HYBRID_EXCEL_ESCALATION_GROUP, 'name' => $runId->value],
-            ['locked' => false, 'payload' => json_encode($telemetry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'created_at' => $now, 'updated_at' => $now],
-        );
+        $this->putState(self::HYBRID_EXCEL_ESCALATION_GROUP, $runId->value, json_encode($telemetry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), locked: true);
     }
 
     /**
@@ -908,36 +744,7 @@ final class AnalysisRequestRepository
      */
     public function hybridEscalation(ProcessUuid $runId): ?array
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::HYBRID_EXCEL_ESCALATION_GROUP)
-            ->where('name', $runId->value)
-            ->value('payload');
-
-        if (! is_string($raw) || $raw === '') {
-            return null;
-        }
-
-        try {
-            $decoded = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
-            if (! is_array($decoded)) {
-                return null;
-            }
-
-            $out = [];
-            foreach ($decoded as $key => $value) {
-                if (is_string($key)) {
-                    $out[$key] = $value;
-                }
-            }
-
-            return $out;
-        } catch (\JsonException) {
-            return null;
-        }
+        return $this->stringKeyedState(self::HYBRID_EXCEL_ESCALATION_GROUP, $runId->value);
     }
 
     /**
@@ -946,12 +753,6 @@ final class AnalysisRequestRepository
      */
     public function settledPrimaryCostUsd(int $documentVersionId): ?string
     {
-        if (! Schema::hasTable('llm_provider_calls')
-            || ! Schema::hasTable('prc_analysis_llm_requests')
-            || ! Schema::hasTable('prc_analysis_runs')) {
-            return null;
-        }
-
         $repairCallIds = $this->docRepairState($documentVersionId)['physical_call_ids'];
         /** @var list<\stdClass> $rows */
         $rows = DB::select(
@@ -993,8 +794,7 @@ final class AnalysisRequestRepository
         $sum = '0.00000000';
         $resolvedIds = [];
 
-        if ($state['physical_call_ids'] !== []
-            && Schema::hasTable('llm_provider_calls')) {
+        if ($state['physical_call_ids'] !== []) {
             $placeholders = implode(',', array_fill(0, count($state['physical_call_ids']), '?'));
             /** @var list<\stdClass> $rows */
             $rows = DB::select(
@@ -1045,15 +845,6 @@ final class AnalysisRequestRepository
         int $maxReasks = 1,
         ?string $physicalCallId = null,
     ): array {
-        if (! Schema::hasTable('prc_settings')) {
-            return [
-                'allowed' => false,
-                'reason' => 'budget_pricing_unavailable',
-                'attempts' => 0,
-                'cumulative_cost_usd' => '0.00000000',
-            ];
-        }
-
         $runner = function () use ($documentVersionId, $repairKey, $primaryCostUsd, $repairUpperBoundUsd, $maxReasks, $physicalCallId): array {
             if (DB::connection()->getDriverName() === 'pgsql') {
                 DB::statement('SELECT pg_advisory_xact_lock(?)', [7_100_000_000 + $documentVersionId]);
@@ -1143,7 +934,7 @@ final class AnalysisRequestRepository
 
     public function recordRepairPhysicalCall(int $documentVersionId, string $physicalCallId): void
     {
-        if ($physicalCallId === '' || ! Schema::hasTable('prc_settings')) {
+        if ($physicalCallId === '') {
             return;
         }
         $state = $this->docRepairState($documentVersionId);
@@ -1155,10 +946,6 @@ final class AnalysisRequestRepository
 
     public function recordRunRepairState(ProcessUuid $runId, int $attempts, ?string $reason): void
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return;
-        }
-
         $now = now();
         $payload = json_encode([
             'attempts' => max(0, $attempts),
@@ -1166,23 +953,13 @@ final class AnalysisRequestRepository
             'updated_at' => $now->toIso8601String(),
         ], JSON_THROW_ON_ERROR);
 
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::RUN_REPAIR_STATE_GROUP, 'name' => $runId->value],
-            ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
-        );
+        $this->putState(self::RUN_REPAIR_STATE_GROUP, $runId->value, $payload, at: $now);
     }
 
     /** @return ?array{attempts: int, reason: ?string} */
     public function runRepairState(ProcessUuid $runId): ?array
     {
-        if (! Schema::hasTable('prc_settings')) {
-            return null;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::RUN_REPAIR_STATE_GROUP)
-            ->where('name', $runId->value)
-            ->value('payload');
+        $raw = $this->statePayload(self::RUN_REPAIR_STATE_GROUP, $runId->value);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -1222,14 +999,7 @@ final class AnalysisRequestRepository
             'physical_call_ids' => [],
         ];
 
-        if (! Schema::hasTable('prc_settings')) {
-            return $empty;
-        }
-
-        $raw = DB::table('prc_settings')
-            ->where('group', self::DOC_REPAIR_STATE_GROUP)
-            ->where('name', (string) $documentVersionId)
-            ->value('payload');
+        $raw = $this->statePayload(self::DOC_REPAIR_STATE_GROUP, (string) $documentVersionId);
 
         if (! is_string($raw) || $raw === '') {
             return $empty;
@@ -1278,11 +1048,46 @@ final class AnalysisRequestRepository
      */
     private function persistDocRepairState(int $documentVersionId, array $state): void
     {
-        $now = now();
+        $this->putState(self::DOC_REPAIR_STATE_GROUP, (string) $documentVersionId, json_encode($state, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Per-run pipeline state lives in prc_settings rows keyed by (group, name).
+     */
+    private function statePayload(string $group, string $name): mixed
+    {
+        return DB::table('prc_settings')->where('group', $group)->where('name', $name)->value('payload');
+    }
+
+    private function putState(string $group, string $name, string $payload, bool $locked = false, ?CarbonInterface $at = null): void
+    {
+        $at ??= now();
         DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::DOC_REPAIR_STATE_GROUP, 'name' => (string) $documentVersionId],
-            ['locked' => false, 'payload' => json_encode($state, JSON_THROW_ON_ERROR), 'created_at' => $now, 'updated_at' => $now],
+            ['group' => $group, 'name' => $name],
+            ['locked' => $locked, 'payload' => $payload, 'created_at' => $at, 'updated_at' => $at],
         );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function stringKeyedState(string $group, string $name): ?array
+    {
+        $raw = $this->statePayload($group, $name);
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        try {
+            $decoded = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        return array_filter($decoded, is_string(...), ARRAY_FILTER_USE_KEY);
     }
 
     private function link(LedgerRow $row): AnalysisRequestLink

@@ -63,11 +63,6 @@ final readonly class HttpRequestPayload
         $this->headers = $normalized;
     }
 
-    public function acrossOrigin(): self
-    {
-        return new self(array_intersect_key($this->headers, array_flip(['accept', 'user-agent'])));
-    }
-
     /** @return never */
     public function __serialize(): array
     {

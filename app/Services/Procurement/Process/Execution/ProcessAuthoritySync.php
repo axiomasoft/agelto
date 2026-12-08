@@ -16,7 +16,6 @@ use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
@@ -100,10 +99,6 @@ final readonly class ProcessAuthoritySync
     private function loadLaneTargetsFromDatabase(): ?array
     {
         try {
-            if (! Schema::hasTable('prc_settings')) {
-                return null;
-            }
-
             return DB::transaction(static function (): array {
                 // Instantiate directly rather than resolving through the container so
                 // ensureBaseline() always bypasses Redis cache and reads committed DB rows

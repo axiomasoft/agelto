@@ -11,7 +11,6 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Services\Procurement\Bench\FormatBenchRunner;
-use App\Services\Procurement\Prepare\RepresentationResolver;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -111,44 +110,6 @@ test('ячейка с несуществующим вариантом — not_ap
         ->and($artifact['cells'][0]['variant'])->toBe('pdf_ocr')
         ->and($artifact['cells'][0]['applicable'])->toBeFalse()
         ->and($artifact['cells'][0]['representation'])->toBeNull();
-});
-
-test('принуждение kind отдаёт именно его — отсутствующий вариант даёт null (not_applicable)', function (): void {
-    $version = DocumentVersion::factory()->create(['extension' => 'xlsx']);
-
-    DocumentRepresentation::factory()->create([
-        'document_version_id' => $version->id,
-        'kind' => RepresentationKind::TextGrid,
-        'storage_path' => 'documents/forced/grid.txt',
-        'mime' => 'text/plain',
-    ]);
-
-    $forced = app(RepresentationResolver::class)->forLlm($version, RepresentationKind::TextGrid);
-    $missing = app(RepresentationResolver::class)->forLlm($version, RepresentationKind::PdfOcr);
-
-    expect($forced)->not->toBeNull()
-        ->and($forced['storagePath'])->toBe('documents/forced/grid.txt')
-        ->and($forced['extension'])->toBe('txt')
-        ->and($missing)->toBeNull();
-});
-
-test('forceKind = null даёт сегодняшнее поведение резолвера байт-в-байт', function (): void {
-    $version = DocumentVersion::factory()->create([
-        'extension' => 'xlsx',
-        'mime' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'storage_path' => 'documents/bb/original.xlsx',
-    ]);
-
-    $withoutForce = app(RepresentationResolver::class)->forLlm($version);
-    $withNullForce = app(RepresentationResolver::class)->forLlm($version, null);
-
-    expect($withNullForce)->toBe($withoutForce)
-        ->and($withoutForce)->toBe([
-            'storagePath' => 'documents/bb/original.xlsx',
-            'disk' => (string) config('documents.disk'),
-            'extension' => 'xlsx',
-            'mime' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
 });
 
 test('документ — НЕ рабочая копия этого эталона (fixture->document_id не совпадает) — отказ, прогон не падает', function (): void {

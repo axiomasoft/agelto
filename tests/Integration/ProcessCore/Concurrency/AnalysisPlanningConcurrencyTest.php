@@ -23,7 +23,7 @@ test('два producer после одного pre-read сериализуют ve
         .'[$llm,$period]=unserialize(base64_decode('.$payload.'));'
         .'$connection=new \App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection($llm,\'https://fixture.test\',\Tests\Support\ProcessCore\FinancialFixtures::pricing(),$period,'
         .'new \App\Dto\Procurement\Platform\Definition\RequestProfile(\'fixture.analysis\',1,2,3,8000000,null,0,1,1,[],\App\Enums\Procurement\Network\ResponseKind::Binary,null,1),\'fixture-only\');'
-        .'app()->bind(\App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector::class, \App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector::class);'
+        .'app()->bind(\App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector::class, \Tests\Support\Doubles\DefaultEnvTargetSelector::class);'
         .'app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register($connection,preferred:true);'
         .'$count=app(\App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder::class)->reconcile();'
         .'return ["created"=>$count,"pid"=>\Illuminate\Support\Facades\DB::selectOne("SELECT pg_backend_pid() AS id")->id];';

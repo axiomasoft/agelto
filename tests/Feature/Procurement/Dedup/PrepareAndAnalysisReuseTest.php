@@ -64,7 +64,7 @@ use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
-use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;

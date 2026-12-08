@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Process\Runs;
 
 use App\Filament\Resources\Procurement\Process\Runs\Pages\ListProcessRuns;
 use App\Filament\Resources\Procurement\Process\Runs\Tables\ProcessRunsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Process\ProcessRun;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -25,7 +26,7 @@ final class ProcessRunResource extends Resource
 
     protected static ?string $model = ProcessRun::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Processing;
 
     protected static ?int $navigationSort = 20;
 

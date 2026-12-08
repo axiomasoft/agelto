@@ -16,9 +16,7 @@ enum EstimatePromptStep: string implements PromptStep
 {
     case ExtractionGlobal = 'extraction:global';
     case ExtractionDiscovery = 'extraction:discovery';
-    case ExtractionPassport = 'extraction:passport';
     case ExtractionRows = 'extraction:rows';
-    case ExtractionTotals = 'extraction:totals';
     case ExtractionColumnMapper = 'extraction:column_mapper';
     case ExtractionAttachedFull = 'extraction:attached_full';
     case ExtractionRepair = 'extraction:repair';
@@ -29,9 +27,7 @@ enum EstimatePromptStep: string implements PromptStep
             self::ExtractionGlobal => [CorePromptStep::Global, self::ExtractionGlobal],
             self::ExtractionColumnMapper => [CorePromptStep::Global, self::ExtractionColumnMapper],
             self::ExtractionDiscovery,
-            self::ExtractionPassport,
             self::ExtractionRows,
-            self::ExtractionTotals,
             self::ExtractionAttachedFull,
             self::ExtractionRepair => [CorePromptStep::Global, self::ExtractionGlobal, $this],
         };

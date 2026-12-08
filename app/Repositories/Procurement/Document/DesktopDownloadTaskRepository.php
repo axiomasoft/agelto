@@ -99,28 +99,6 @@ final readonly class DesktopDownloadTaskRepository
         });
     }
 
-    public function findLatestForWork(ProcessUuid $workId): ?DesktopDownloadTask
-    {
-        return DesktopDownloadTask::query()
-            ->where('work_id', $workId->value)
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
-            ->first();
-    }
-
-    public function findUploadedForWork(ProcessUuid $workId): ?LedgerRow
-    {
-        return LedgerRow::one(
-            "SELECT id, work_id, document_id, uploaded_blob_id, uploaded_filename, uploaded_mime,
-                    uploaded_size_bytes, encode(uploaded_sha256, 'hex') AS uploaded_sha256_hex
-             FROM prc_desktop_download_tasks
-             WHERE work_id = ? AND status = 'uploaded'
-             ORDER BY created_at DESC, id DESC
-             LIMIT 1",
-            [$workId->value],
-        );
-    }
-
     /**
      * Атомарно забирает следующую pending или истёкшую leased задачу для указанного профиля станции.
      *

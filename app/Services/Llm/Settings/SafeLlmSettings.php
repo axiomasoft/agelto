@@ -9,7 +9,6 @@ use App\Settings\BudgetAndLimitsSettings;
 use App\Settings\LlmRoutingSettings;
 use Illuminate\Container\Container;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
@@ -223,10 +222,6 @@ final readonly class SafeLlmSettings
         }
 
         try {
-            if (! Schema::hasTable('prc_settings')) {
-                return null;
-            }
-
             $resolved = $container->make($settingsClass);
 
             return $resolved instanceof $settingsClass ? $resolved : null;

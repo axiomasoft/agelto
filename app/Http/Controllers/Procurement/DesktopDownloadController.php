@@ -27,7 +27,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /** HTTP-контроллер задач резервного скачивания документов для desktop-worker (`/api/desktop/v1/downloads/*`). */
@@ -409,9 +408,7 @@ final readonly class DesktopDownloadController
     private function defaultLeaseSeconds(): int
     {
         try {
-            if (Schema::hasTable('prc_settings')) {
-                return app(DocumentAcquisitionSettings::class)->desktop_download_lease_seconds;
-            }
+            return app(DocumentAcquisitionSettings::class)->desktop_download_lease_seconds;
         } catch (MissingSettings|QueryException) {
             // Fallback when settings are unseeded.
         }
@@ -423,11 +420,9 @@ final readonly class DesktopDownloadController
     {
         $configCeiling = config()->integer('documents.download.max_bytes');
         try {
-            if (Schema::hasTable('prc_settings')) {
-                $settingsMb = app(DocumentAcquisitionSettings::class)->download_max_mb;
+            $settingsMb = app(DocumentAcquisitionSettings::class)->download_max_mb;
 
-                return min($configCeiling, $settingsMb * 1024 * 1024);
-            }
+            return min($configCeiling, $settingsMb * 1024 * 1024);
         } catch (MissingSettings|QueryException) {
             // Fallback when settings are unseeded.
         }

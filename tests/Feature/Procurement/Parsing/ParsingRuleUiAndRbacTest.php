@@ -71,8 +71,8 @@ test('оператор и суперадмин открывают список, 
 });
 
 test('ресурс правил парсинга имеет корректные метаданные навигации в группе Площадки', function (): void {
-    expect(ParsingRuleSetResource::getNavigationGroup())->toBe('Площадки')
-        ->and(ParsingRuleSetResource::getNavigationLabel())->toBe('Правила чтения')
+    expect(ParsingRuleSetResource::getNavigationGroup()?->getLabel())->toBe('Площадки')
+        ->and(ParsingRuleSetResource::getNavigationLabel())->toBe('Правила парсинга')
         ->and(ParsingRuleSetResource::getNavigationSort())->toBe(50);
 });
 

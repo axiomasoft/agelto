@@ -97,7 +97,7 @@ test('all 6 Spatie Settings classes load exact defaults from prc_settings after 
         ->and($parsing->line_rounding_tolerance_pct)->toBe(0.001)
         ->and($parsing->section_tolerance_pct)->toBe(0.0005)
         ->and($parsing->legacy_whole_ruble_mode)->toBeFalse()
-        ->and($parsing->max_reasks_per_document)->toBe(2)
+        ->and($parsing->max_reasks_per_document)->toBe(1)
         ->and($parsing->reask_budget_cap_ratio)->toBe(0.35);
 
     $acquisition = app(DocumentAcquisitionSettings::class);
@@ -796,4 +796,25 @@ test('cold settings load inside an uncommitted transaction does not poison Redis
             return ['cleaned' => true];
         PHP);
     }
+});
+
+test('max_reasks_per_document допускает только то, что реально исполняет ReaskPolicy (0–1)', function (): void {
+    $rules = ['max_reasks_per_document' => EstimateParsingSettings::rules()['max_reasks_per_document']];
+
+    expect(Validator::make(['max_reasks_per_document' => 1], $rules)->passes())->toBeTrue()
+        ->and(Validator::make(['max_reasks_per_document' => 0], $rules)->passes())->toBeTrue()
+        ->and(Validator::make(['max_reasks_per_document' => 2], $rules)->fails())->toBeTrue();
+});
+
+test('миграция настроек приводит сохранённое max_reasks_per_document к потолку', function (): void {
+    DB::table('prc_settings')
+        ->where('group', EstimateParsingSettings::group())
+        ->where('name', 'max_reasks_per_document')
+        ->update(['payload' => json_encode(5)]);
+
+    $migration = require database_path('settings/2026_12_08_100007_clamp_max_reasks_per_document.php');
+    $migration->up();
+
+    app()->forgetInstance(EstimateParsingSettings::class);
+    expect(app(EstimateParsingSettings::class)->max_reasks_per_document)->toBe(1);
 });

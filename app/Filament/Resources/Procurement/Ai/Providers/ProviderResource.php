@@ -9,6 +9,7 @@ use App\Filament\Resources\Procurement\Ai\Providers\Pages\EditProvider;
 use App\Filament\Resources\Procurement\Ai\Providers\Pages\ListProviders;
 use App\Filament\Resources\Procurement\Ai\Providers\Schemas\ProviderForm;
 use App\Filament\Resources\Procurement\Ai\Providers\Tables\ProvidersTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\Provider;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -25,11 +26,11 @@ class ProviderResource extends Resource
 
     protected static ?string $model = Provider::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiConnections;
 
     protected static ?int $navigationSort = 10;
 
-    protected static ?string $navigationLabel = 'Провайдеры ИИ';
+    protected static ?string $navigationLabel = 'Провайдеры';
 
     protected static ?string $modelLabel = 'AI-провайдер';
 

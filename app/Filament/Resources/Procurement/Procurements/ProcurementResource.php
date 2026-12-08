@@ -15,6 +15,7 @@ use App\Filament\Resources\Procurement\Procurements\RelationManagers\EventsRelat
 use App\Filament\Resources\Procurement\Procurements\RelationManagers\RevisionsRelationManager;
 use App\Filament\Resources\Procurement\Procurements\Schemas\ProcurementInfolist;
 use App\Filament\Resources\Procurement\Procurements\Tables\ProcurementsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Procurement;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Platform\PlatformUiResolver;
@@ -44,11 +45,11 @@ class ProcurementResource extends Resource implements HasOwnerVisibilityQuery
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Закупки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Procurements;
 
     protected static ?int $navigationSort = 10;
 
-    protected static ?string $navigationLabel = 'Реестр закупок';
+    protected static ?string $navigationLabel = 'Список закупок';
 
     protected static ?string $recordTitleAttribute = 'title';
 

@@ -8,6 +8,7 @@ use App\Dto\Llm\Prompt\ComposedPrompt;
 use App\Enums\Llm\DocumentTypeScope;
 use App\Enums\Llm\PromptStep;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Filament\Support\LlmPresentation;
 use App\Models\Llm\Prompt;
 use App\Repositories\Llm\PromptReadRepository;
@@ -28,9 +29,9 @@ final class PromptCompositionPage extends Page
 
     protected static ?string $slug = 'prompt-composition';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiPrompts;
 
-    protected static ?int $navigationSort = 40;
+    protected static ?int $navigationSort = 20;
 
     protected static string|\BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentText;
 

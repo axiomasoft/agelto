@@ -44,26 +44,26 @@ test('назначает всем обнаруженным ресурсам ос
         ->values();
 
     $expected = [
-        ProcurementResource::class => ['Закупки', 'Реестр закупок', 10],
+        ProcurementResource::class => ['Закупки', 'Список закупок', 10],
         DocumentResource::class => ['Закупки', 'Документы закупок', 15],
         EstimateResource::class => ['Закупки', 'Сметы', 20],
         AnalysisResource::class => ['Закупки', 'Анализ документов', 30],
         PlatformResource::class => ['Площадки', 'Площадки', 10],
-        RegistryResource::class => ['Площадки', 'Реестры закупок', 20],
+        RegistryResource::class => ['Площадки', 'Реестры площадок', 20],
         StatusMappingResource::class => ['Площадки', 'Статусы площадок', 30],
-        PlatformCheckResource::class => ['Площадки', 'Проверки площадок', 40],
+        PlatformCheckResource::class => ['Сбор и обработка', 'Проверки площадок', 55],
         ParsingRuleSetResource::class => ['Площадки', 'Правила чтения', 50],
         CrawlerResource::class => ['Сбор и обработка', 'Настройки сбора', 10],
-        FixtureResource::class => ['Настройка ИИ', 'Эталонные документы', 55],
-        DatasetExampleResource::class => ['Настройка ИИ', 'Эталонные ответы', 58],
-        ExecutionTargetResource::class => ['Настройка ИИ', 'Доступные агенты', 60],
-        ProviderResource::class => ['Настройка ИИ', 'Провайдеры ИИ', 10],
-        LlmModelResource::class => ['Настройка ИИ', 'Каталог моделей ИИ', 15],
-        LlmAccountResource::class => ['Настройка ИИ', 'Аккаунты и квоты ИИ', 20],
-        LlmRoutingPolicyResource::class => ['Настройка ИИ', 'Политики маршрутизации', 25],
-        PromptResource::class => ['Настройка ИИ', 'Инструкции', 30],
-        ParsingDictionaryResource::class => ['Настройка ИИ', 'Словари парсинга', 45],
-        PromptSuggestionResource::class => ['Настройка ИИ', 'Правки инструкций', 50],
+        FixtureResource::class => ['ИИ · Качество', 'Эталонные документы', 10],
+        DatasetExampleResource::class => ['ИИ · Качество', 'Эталонные ответы', 20],
+        ExecutionTargetResource::class => ['ИИ · Подключения', 'Доступные агенты', 40],
+        ProviderResource::class => ['ИИ · Подключения', 'Провайдеры', 10],
+        LlmModelResource::class => ['ИИ · Подключения', 'Модели', 20],
+        LlmAccountResource::class => ['ИИ · Подключения', 'Аккаунты и квоты', 30],
+        LlmRoutingPolicyResource::class => ['ИИ · Маршрутизация', 'Политики маршрутизации', 10],
+        PromptResource::class => ['ИИ · Инструкции', 'Инструкции', 10],
+        ParsingDictionaryResource::class => ['ИИ · Инструкции', 'Словари парсинга', 30],
+        PromptSuggestionResource::class => ['ИИ · Инструкции', 'Правки инструкций', 40],
         OperationLogResource::class => ['Сбор и обработка', 'Журнал обработки', 60],
         ControlScopeResource::class => ['Сбор и обработка', 'Паузы обработки', 50],
         IncidentResource::class => ['Сбор и обработка', 'Сбои', 40],
@@ -75,7 +75,7 @@ test('назначает всем обнаруженным ресурсам ос
 
     foreach ($resources as $resource) {
         expect($expected)->toHaveKey($resource)
-            ->and($resource::getNavigationGroup())->toBe($expected[$resource][0])
+            ->and($resource::getNavigationGroup()?->getLabel())->toBe($expected[$resource][0])
             ->and($resource::getNavigationLabel())->toBe($expected[$resource][1])
             ->and($resource::getNavigationSort())->toBe($expected[$resource][2])
             ->and($resource::getModelLabel())->not->toBe('')
@@ -95,7 +95,10 @@ test('фиксирует точный порядок групп и application p
         'Закупки',
         'Площадки',
         'Сбор и обработка',
-        'Настройка ИИ',
+        'ИИ · Подключения',
+        'ИИ · Маршрутизация',
+        'ИИ · Инструкции',
+        'ИИ · Качество',
         'Прокси',
         'Прокси · Диагностика',
         'Система',
@@ -103,13 +106,13 @@ test('фиксирует точный порядок групп и application p
         ->and(Dashboard::getNavigationSort())->toBe(-100)
         ->and(Filament::getPanel('admin')->getPages())->toContain(RouteProfiles::class, Endpoints::class, Routes::class)
         ->and(Filament::getPanel('admin')->getPlugin('azguard')->hasEditor('roles'))->toBeFalse()
-        ->and(PromptCompositionPage::getNavigationGroup())->toBe('Настройка ИИ')
+        ->and(PromptCompositionPage::getNavigationGroup()?->getLabel())->toBe('ИИ · Инструкции')
         ->and(PromptCompositionPage::getNavigationLabel())->toBe('Сборка инструкции')
-        ->and(PromptCompositionPage::getNavigationSort())->toBe(40)
-        ->and(PipelineSettingsPage::getNavigationGroup())->toBe('Система')
+        ->and(PromptCompositionPage::getNavigationSort())->toBe(20)
+        ->and(PipelineSettingsPage::getNavigationGroup()?->getLabel())->toBe('Система')
         ->and(PipelineSettingsPage::getNavigationLabel())->toBe('Настройки пайплайна')
         ->and(PipelineSettingsPage::getNavigationSort())->toBe(10)
-        ->and(EstimatePipelineControlPage::getNavigationGroup())->toBe('Сбор и обработка')
+        ->and(EstimatePipelineControlPage::getNavigationGroup()?->getLabel())->toBe('Сбор и обработка')
         ->and(EstimatePipelineControlPage::getNavigationLabel())->toBe('Управление парсингом смет')
-        ->and(EstimatePipelineControlPage::getNavigationSort())->toBe(15);
+        ->and(EstimatePipelineControlPage::getNavigationSort())->toBe(5);
 });

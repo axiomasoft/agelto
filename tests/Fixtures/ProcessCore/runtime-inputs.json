@@ -241,21 +241,9 @@
         },
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
-            "runtime": "resources/estimates/ai/prompts/extraction-passport/0-extraction-passport.md",
-            "sha256": "955ae11203d9d0d958481bfa8523563ade22d6dc93c82767e5e5c34ab7efac38",
-            "source": "resources/estimates/ai/prompts/extraction-passport/0-extraction-passport.md"
-        },
-        {
-            "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-rows/0-extraction-rows.md",
             "sha256": "a0ad1822fd863a2e37e8b6f17b7e29f07b77d082c9ba239ccf34f40688066a73",
             "source": "resources/estimates/ai/prompts/extraction-rows/0-extraction-rows.md"
-        },
-        {
-            "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
-            "runtime": "resources/estimates/ai/prompts/extraction-totals/0-extraction-totals.md",
-            "sha256": "344c2e83deaea3e3f9ad16e386be6dc9cee1731d3eba01d2be06d36a6c9143ef",
-            "source": "resources/estimates/ai/prompts/extraction-totals/0-extraction-totals.md"
         },
         {
             "provenance": "versioned AgentHub wire contract",

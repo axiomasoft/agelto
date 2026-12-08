@@ -229,23 +229,6 @@ final class ColumnMapperColumns extends Data implements StructurallyValidatable
     }
 
     /**
-     * Standard 8-column KS-2 (ОКУД 0322005).
-     */
-    public static function forKs2(int $offset = 0): self
-    {
-        return self::fromPartial([
-            'position_no' => $offset,
-            'estimate_position_no' => $offset + 1,
-            'name' => $offset + 2,
-            'code' => $offset + 3,
-            'unit' => $offset + 4,
-            'quantity' => $offset + 5,
-            'unit_price_curr' => $offset + 6,
-            'total_price_curr' => $offset + 7,
-        ]);
-    }
-
-    /**
      * Standard 6-column KS-3 (ОКУД 0322001).
      */
     public static function forKs3(int $offset = 0): self
@@ -333,14 +316,6 @@ final class ColumnMapperColumns extends Data implements StructurallyValidatable
             'ks3_period' => $this->ks3_period,
             'vor_project_link' => $this->vor_project_link,
         ];
-    }
-
-    public function hasAnyPriceColumn(): bool
-    {
-        return $this->unit_price_base !== null
-            || $this->unit_price_curr !== null
-            || $this->total_price_base !== null
-            || $this->total_price_curr !== null;
     }
 
     public function hasAnyKs3Column(): bool

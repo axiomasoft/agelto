@@ -55,7 +55,7 @@ test('шаг без активных словарей или без алиасо
     $generator = app(PromptContextGenerator::class);
 
     expect($generator->generateForStep(CorePromptStep::ScreeningClassify))->toBe('')
-        ->and($generator->generateForStep(EstimatePromptStep::ExtractionTotals))->toBe('')
+        ->and($generator->generateForStep(EstimatePromptStep::ExtractionRows))->toBe('')
         ->and($generator->generateForStep(EstimatePromptStep::ExtractionDiscovery))->toBe('');
 });
 

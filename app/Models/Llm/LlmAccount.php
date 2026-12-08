@@ -127,14 +127,6 @@ final class LlmAccount extends Model
         'unknown_unverified' => 'Не подтверждён (исключён из авто-выбора)',
     ];
 
-    public const array BLOCKED_STATUSES = [
-        'disabled',
-        'auth_expired',
-        'balance_exhausted',
-        'quota_exhausted',
-        'spend_limit_exceeded',
-    ];
-
     public static function isVerifiedTierForMode(string $billingMode, string $billingTier): bool
     {
         return match ($billingMode) {

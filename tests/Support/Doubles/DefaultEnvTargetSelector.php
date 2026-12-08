@@ -2,13 +2,14 @@
 
 declare(strict_types=1);
 
-namespace App\Services\Procurement\Extraction\Orchestration;
+namespace Tests\Support\Doubles;
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 
+/** Test double: always selects the preferred configured provider connection. */
 final readonly class DefaultEnvTargetSelector implements AnalysisTargetSelector
 {
     public function __construct(private AnalysisProviderConnections $connections) {}

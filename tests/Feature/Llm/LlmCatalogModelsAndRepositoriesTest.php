@@ -9,7 +9,6 @@ use App\Models\Llm\LlmModel;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use App\Repositories\Llm\Catalog\LlmAccountRepository;
-use App\Repositories\Llm\Catalog\LlmModelRepository;
 use App\Repositories\Llm\Catalog\LlmRoutingPolicyRepository;
 use App\Services\Health\ReleaseStateReadiness;
 use App\Services\Llm\LlmProviderFactory;
@@ -127,13 +126,11 @@ test('LlmAccountRepository::markBalanceExhausted паузит всю billing_gro
         ->and($refreshed->estimatedRemainingMicros())->toBe(4_800_000);
 });
 
-test('LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сортируют кандидатов и проверяют ограничения БД', function (): void {
+test('LlmRoutingPolicyRepository::candidatesFor сортирует кандидатов и проверяет ограничения БД', function (): void {
     (new LlmCatalogSeeder)->run();
 
-    $models = app(LlmModelRepository::class);
-    expect($models->findActiveByKey('gpt-6.1-terra')?->model_key)->toBe('gpt-6.1-terra')
-        ->and($models->active())->toHaveCount(7)
-        ->and(fn () => $models->findActiveByKey('gemini-4-argon'))->toThrow(InvalidArgumentException::class);
+    expect(LlmModel::query()->where('is_active', true)->count())->toBe(7)
+        ->and(fn () => LlmModel::assertAllowedModelKey('gemini-4-argon'))->toThrow(InvalidArgumentException::class);
 
     $policies = app(LlmRoutingPolicyRepository::class);
 
@@ -143,7 +140,7 @@ test('LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сорти
     $over75 = $policies->candidatesFor('estimate', 'extraction', 'medium', 120);
     expect($over75->pluck('priority')->all())->toBe([0, 1, 3, 4]);
 
-    $luna = $models->findActiveByKey('gpt-6-luna');
+    $luna = LlmModel::query()->where('model_key', 'gpt-6-luna')->firstOrFail();
     expect(LedgerFixtures::sqlState(fn () => DB::table('llm_routing_policies')->insert([
         'document_type' => 'estimate',
         'purpose' => 'extraction',
@@ -157,8 +154,7 @@ test('LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сорти
 });
 
 test('DI-контейнер чисто резолвит все репозитории и сервисы каталога без legacy LlmRoute классов', function (): void {
-    expect(app(LlmModelRepository::class))->toBeInstanceOf(LlmModelRepository::class)
-        ->and(app(LlmAccountRepository::class))->toBeInstanceOf(LlmAccountRepository::class)
+    expect(app(LlmAccountRepository::class))->toBeInstanceOf(LlmAccountRepository::class)
         ->and(app(LlmRoutingPolicyRepository::class))->toBeInstanceOf(LlmRoutingPolicyRepository::class)
         ->and(app(ExecutionTargetRepository::class))->toBeInstanceOf(ExecutionTargetRepository::class)
         ->and(app(LlmProviderFactory::class))->toBeInstanceOf(LlmProviderFactory::class)

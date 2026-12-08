@@ -26,7 +26,6 @@ use App\Settings\EstimateParsingSettings;
 use Illuminate\Container\Container;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
@@ -191,7 +190,7 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
                     $composer = $container->make(PromptComposer::class);
                 }
             }
-            if ($composer !== null && Schema::hasTable('llm_prompts')) {
+            if ($composer !== null) {
                 $composed = $composer->compose(CorePromptStep::ScreeningClassify);
                 if ($composed->systemPart !== '') {
                     return strlen($composed->systemPart);
@@ -214,10 +213,6 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
 
     private function hasActiveScreeningPolicy(): bool
     {
-        if (! Schema::hasTable('llm_routing_policies')) {
-            return false;
-        }
-
         return DB::table('llm_routing_policies')
             ->where('purpose', TaskPurpose::Screening->value)
             ->where('is_active', true)

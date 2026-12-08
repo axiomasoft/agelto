@@ -623,7 +623,7 @@ test('WindowPlanner dense pages, CanonicalSchemaValidator limit, StructuredTaskV
             new StructuredTask(
                 FlatTotalNode::class,
                 new PromptSnapshot('sys', 1),
-                TaskPurpose::Totals,
+                TaskPurpose::Rows,
                 new class implements SemanticValidator
                 {
                     public function errors(Data $data): array

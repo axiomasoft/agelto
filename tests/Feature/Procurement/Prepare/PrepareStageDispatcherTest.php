@@ -55,7 +55,7 @@ use App\Services\Procurement\Document\PrepareStageCodec;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
-use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Prepare\Dispatcher\ImagePrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\NativeEstimatePrepareStrategy;

@@ -79,9 +79,7 @@ test('анализатор сметы объявляет только СВОИ �
         ->and($analyzer->promptSteps())->toBe([
             EstimatePromptStep::ExtractionGlobal,
             EstimatePromptStep::ExtractionDiscovery,
-            EstimatePromptStep::ExtractionPassport,
             EstimatePromptStep::ExtractionRows,
-            EstimatePromptStep::ExtractionTotals,
             EstimatePromptStep::ExtractionColumnMapper,
             EstimatePromptStep::ExtractionAttachedFull,
             EstimatePromptStep::ExtractionRepair,

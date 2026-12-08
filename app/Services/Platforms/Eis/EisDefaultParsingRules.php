@@ -23,7 +23,6 @@ use App\Dto\Procurement\Parsing\Rules\ListingTransportRule;
 use App\Dto\Procurement\Parsing\Rules\PartiesRule;
 use App\Dto\Procurement\Parsing\Rules\SupplierResultsRule;
 use App\Enums\Organization\ProcurementPartyRole;
-use App\Enums\Platforms\Eis\EisProcedureType;
 use App\Enums\Procurement\Parsing\ParsingFormat;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Enums\Procurement\ProtocolType;
@@ -364,31 +363,5 @@ final readonly class EisDefaultParsingRules
                 winnerMarkers: ['Победитель', 'Признан победителем'],
             ),
         );
-    }
-
-    /**
-     * Карта соответствия сырой метки способа определения поставщика (44-ФЗ) значению {@see EisProcedureType}.
-     *
-     * @return array<string, string>
-     */
-    public static function procedureTypeMap(): array
-    {
-        return [
-            'электронный аукцион' => EisProcedureType::ElectronicAuction->value,
-            'электронный аукцион на проведение работ по строительству, реконструкции, кап. ремонту, сносу объекта кап. строительства в соответствии с п. 8 ч. 1 ст. 33 закона № 44-фз' => EisProcedureType::ElectronicAuction->value,
-            'открытый конкурс в электронной форме' => EisProcedureType::OpenCompetition->value,
-            'конкурс в электронной форме' => EisProcedureType::OpenCompetition->value,
-            'открытый конкурс в электронной форме на проведение работ по строительству, реконструкции, кап. ремонту, сносу объекта кап. строительства в соответствии с п. 8 ч. 1 ст. 33 закона № 44-фз' => EisProcedureType::OpenCompetition->value,
-            'конкурс с ограниченным участием в электронной форме' => EisProcedureType::LimitedParticipationCompetition->value,
-            'двухэтапный конкурс в электронной форме' => EisProcedureType::TwoStageCompetition->value,
-            'запрос котировок в электронной форме' => EisProcedureType::QuotationRequest->value,
-            'запрос котировок в электронной форме на проведение работ по строительству, реконструкции, кап. ремонту, сносу объекта кап. строительства в соответствии с п. 8 ч. 1 ст. 33 закона № 44-фз' => EisProcedureType::QuotationRequest->value,
-            'запрос предложений в электронной форме' => EisProcedureType::ProposalRequest->value,
-            'закупка у единственного поставщика (подрядчика, исполнителя)' => EisProcedureType::SingleSupplier->value,
-            'закупка у единственного поставщика' => EisProcedureType::SingleSupplier->value,
-            'закупка, осуществляемая в соответствии с частью 12 статьи 93 закона № 44-фз' => EisProcedureType::Part12Article93Purchase->value,
-            'электронный аукцион на оказание услуг или выполнение работ по капитальному ремонту общего имущества в многоквартирном доме' => EisProcedureType::CapitalRepairAuction->value,
-            'предварительный отбор квалифицированных подрядных организаций' => EisProcedureType::PreliminarySelection->value,
-        ];
     }
 }

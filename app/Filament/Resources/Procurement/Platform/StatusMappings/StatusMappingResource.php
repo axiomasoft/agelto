@@ -9,6 +9,7 @@ use App\Filament\Resources\Procurement\Platform\StatusMappings\Pages\EditStatusM
 use App\Filament\Resources\Procurement\Platform\StatusMappings\Pages\ListStatusMappings;
 use App\Filament\Resources\Procurement\Platform\StatusMappings\Schemas\StatusMappingForm;
 use App\Filament\Resources\Procurement\Platform\StatusMappings\Tables\StatusMappingsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Platform\StatusMapping;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -31,7 +32,7 @@ final class StatusMappingResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'source_stage';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Площадки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Platforms;
 
     protected static ?int $navigationSort = 30;
 

@@ -24,7 +24,6 @@ use App\Services\Procurement\Network\UrlPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Container\Attributes\Singleton;
 use Illuminate\Container\Container;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /** Explicit provisioned account/pricing bindings; missing configuration fails before authorization. */
@@ -120,7 +119,7 @@ final class AnalysisProviderConnections
     private function resolveFromCatalog(PinnedLlmContext $context): ?AnalysisProviderConnection
     {
         $container = Container::getInstance();
-        if (! $container->bound('db') || ! Schema::hasTable('llm_accounts')) {
+        if (! $container->bound('db')) {
             return null;
         }
 

@@ -8,6 +8,7 @@ use App\Filament\Resources\Procurement\Health\PlatformChecks\Pages\ListPlatformC
 use App\Filament\Resources\Procurement\Health\PlatformChecks\Pages\ViewPlatformCheck;
 use App\Filament\Resources\Procurement\Health\PlatformChecks\Schemas\PlatformCheckInfolist;
 use App\Filament\Resources\Procurement\Health\PlatformChecks\Tables\PlatformChecksTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Health\PlatformCheck;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -28,9 +29,9 @@ class PlatformCheckResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedHeart;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Площадки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Processing;
 
-    protected static ?int $navigationSort = 40;
+    protected static ?int $navigationSort = 55;
 
     protected static ?string $navigationLabel = 'Проверки площадок';
 

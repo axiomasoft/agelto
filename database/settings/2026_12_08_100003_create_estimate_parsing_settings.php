@@ -34,7 +34,7 @@ return new class extends SettingsMigration
         'line_rounding_tolerance_pct' => 0.001,
         'section_tolerance_pct' => 0.0005,
         'legacy_whole_ruble_mode' => false,
-        'max_reasks_per_document' => 2,
+        'max_reasks_per_document' => 1,
         'reask_budget_cap_ratio' => 0.35,
     ];
 

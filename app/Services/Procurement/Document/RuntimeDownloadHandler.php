@@ -31,7 +31,6 @@ use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use App\Settings\DocumentAcquisitionSettings;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /** Each operation gets its own transfer counters and the sole recorded physical-send gate. */
@@ -91,11 +90,9 @@ final readonly class RuntimeDownloadHandler implements StageHandler
         $stageProfile = $definition->stageRouteProfileKey(StageCode::Download);
         if ($stageProfile !== null) {
             try {
-                if (Schema::hasTable('prc_settings')) {
-                    $configured = trim(app(DocumentAcquisitionSettings::class)->eis_download_route_profile);
-                    if ($configured !== '') {
-                        return $configured;
-                    }
+                $configured = trim(app(DocumentAcquisitionSettings::class)->eis_download_route_profile);
+                if ($configured !== '') {
+                    return $configured;
                 }
             } catch (MissingSettings|QueryException) {
                 // Fall back to static platform definition when settings are absent.

@@ -38,7 +38,7 @@ enum RepresentationKind: string
 
     /**
      * Расширение файла представления — нужно потребителю, который кладёт его во временный файл
-     * перед upload'ом (`RepresentationResolver::forLlm`).
+     * перед upload'ом.
      */
     public function extension(): string
     {

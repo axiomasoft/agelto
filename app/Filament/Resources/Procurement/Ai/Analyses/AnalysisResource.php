@@ -10,6 +10,7 @@ use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ViewAnalysis;
 use App\Filament\Resources\Procurement\Ai\Analyses\RelationManagers\CorrectionsRelationManager;
 use App\Filament\Resources\Procurement\Ai\Analyses\Schemas\AnalysisInfolist;
 use App\Filament\Resources\Procurement\Ai\Analyses\Tables\AnalysesTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Ai\Analysis;
 use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
@@ -36,7 +37,7 @@ class AnalysisResource extends Resource implements HasOwnerVisibilityQuery
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Закупки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Procurements;
 
     protected static ?int $navigationSort = 30;
 

@@ -14,7 +14,6 @@ use App\Models\Llm\Provider;
 use App\Services\Llm\Execution\ProviderCodecs;
 use Carbon\CarbonImmutable;
 use Illuminate\Container\Container;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Единый построитель профиля запуска из каталога БД (`llm_providers` / `llm_models` / `llm_accounts`).
@@ -25,7 +24,7 @@ final class CatalogProfileBuilder
     {
         LlmModel::assertAllowedModelKey($modelKey);
 
-        if (! Container::getInstance()->bound('db') || ! Schema::hasTable('llm_models')) {
+        if (! Container::getInstance()->bound('db')) {
             return;
         }
 

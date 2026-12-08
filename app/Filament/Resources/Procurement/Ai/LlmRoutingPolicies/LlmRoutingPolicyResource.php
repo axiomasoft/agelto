@@ -10,6 +10,7 @@ use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\ListLlmRoutin
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\ViewLlmRoutingPolicy;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Schemas\LlmRoutingPolicyForm;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Tables\LlmRoutingPoliciesTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\LlmRoutingPolicy;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -30,9 +31,9 @@ class LlmRoutingPolicyResource extends Resource
 
     protected static ?string $model = LlmRoutingPolicy::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiRouting;
 
-    protected static ?int $navigationSort = 25;
+    protected static ?int $navigationSort = 10;
 
     protected static ?string $navigationLabel = 'Политики маршрутизации';
 
