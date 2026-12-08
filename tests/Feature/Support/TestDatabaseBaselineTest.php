@@ -14,9 +14,12 @@ function commitOutsideTestTransaction(): void
 }
 
 test('baseline возвращает committed данные, seeded строки и sequences к состоянию после миграций', function () {
+    commitOutsideTestTransaction();
+    // Earlier tests can advance a sequence without leaving rows (rolled-back inserts), so the
+    // reference state is the baseline itself, not whatever this worker happened to have.
+    expect(TestDatabaseBaseline::restore(DB::connection()))->toBeTrue();
     $settings = DB::table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
     $sequence = DB::table('pg_sequences')->where('schemaname', 'public')->where('sequencename', 'prc_settings_id_seq')->value('last_value');
-    commitOutsideTestTransaction();
 
     DB::table('cache')->insert(['key' => 'baseline-probe', 'value' => 'committed', 'expiration' => 1]);
     DB::table('prc_settings')->where('id', $settings[0]['id'])->delete();
