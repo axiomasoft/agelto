@@ -23,7 +23,7 @@ final readonly class ArchiveExtractor
         ?ArchiveFormatAdapter $rar = null,
     ) {
         $this->adapters = [
-            'zip' => $zip ?? new ZipArchiveAdapter,
+            'zip' => $zip ?? new ZipArchiveAdapter($tools),
             '7z' => $sevenZip ?? new SevenZipArchiveAdapter($tools),
             'rar' => $rar ?? new RarArchiveAdapter($tools),
         ];

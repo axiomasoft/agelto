@@ -288,9 +288,7 @@ final readonly class ApplicationReadiness
             if (Monotonic::nanoseconds() >= $deadlineNs) {
                 throw new RuntimeException('Horizon readiness deadline exceeded');
             }
-            $masters = $this->masters->all();
-
-            if ($masters === [] || collect($masters)->contains(static fn (mixed $master): bool => self::horizonMasterIsNotRunning($master))) {
+            if (! HorizonRoleStatus::mastersAreReady($this->masters)) {
                 throw new RuntimeException('Horizon is not running');
             }
         });
@@ -342,24 +340,6 @@ final readonly class ApplicationReadiness
         }
 
         return new ReadinessCheckResult(code: $code, passed: true, message: 'ready');
-    }
-
-    private static function horizonMasterIsNotRunning(mixed $master): bool
-    {
-        if (! is_object($master)) {
-            return true;
-        }
-
-        $vars = get_object_vars($master);
-        $status = $vars['status'] ?? null;
-        if ($status !== 'running') {
-            return true;
-        }
-        if (array_key_exists('supervisors', $vars) && is_array($vars['supervisors']) && $vars['supervisors'] === []) {
-            return true;
-        }
-
-        return false;
     }
 
     /**

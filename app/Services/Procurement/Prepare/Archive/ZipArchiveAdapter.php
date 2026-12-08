@@ -7,11 +7,24 @@ namespace App\Services\Procurement\Prepare\Archive;
 use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Prepare\Archive\ArchiveEntry;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
+use App\Exceptions\Procurement\Process\LeaseLost;
+use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Support\Config\TypedConfig;
+use App\Support\Time\Monotonic;
 use Closure;
+use RuntimeException;
 use ZipArchive;
 
 final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
 {
+    public function __construct(
+        private ?BoundedToolProcess $tools = null,
+    ) {}
+
     public function format(): string
     {
         return 'zip';
@@ -19,6 +32,368 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
 
     /** @return list<ArchiveEntry> */
     public function listEntries(string $archivePath, ?float $deadlineAt = null, ?string $workspaceDirectory = null, ?int $maxEntries = null, ?ExecutionContext $execution = null): array
+    {
+        ArchiveAdapterSupport::assertWithinDeadline($deadlineAt);
+
+        $tools = $this->tools();
+        $deadline = Monotonic::seconds() + $this->timeout($deadlineAt);
+
+        try {
+            $source = $tools->inputPath($archivePath);
+        } catch (ToolFailed $exception) {
+            throw new ArchiveUnsupportedException("не удалось открыть ZIP-архив: {$archivePath}", previous: $exception);
+        }
+
+        return $tools->inWorkspace(
+            prefix: 'zip_list_',
+            operation: function (string $directory) use ($tools, $source, $archivePath, $deadline, $deadlineAt, $maxEntries, $execution, $workspaceDirectory): array {
+                $outputJson = $directory.'/entries.json';
+                $script = 'require $argv[1]; exit(\\App\\Services\\Procurement\\Prepare\\Archive\\ZipArchiveAdapter::runListSubprocess($argv[2], $argv[3], $argv[4]));';
+
+                try {
+                    $tools->run(
+                        command: [
+                            PHP_BINARY,
+                            '-d', 'allow_url_fopen=0',
+                            '-d', 'memory_limit=256M',
+                            '-r', $script,
+                            '--',
+                            base_path('vendor/autoload.php'),
+                            $source,
+                            $maxEntries === null ? '' : (string) $maxEntries,
+                            $outputJson,
+                        ],
+                        directory: $directory,
+                        execution: $execution,
+                        deadline: $deadline,
+                        tmpBytes: 33_554_432,
+                        inputPath: $source,
+                        maxOutputBytes: 1_048_576,
+                        reportStderr: true,
+                        roDirs: [base_path('app'), base_path('vendor')],
+                        activeDirectory: $workspaceDirectory,
+                    );
+                } catch (ToolCleanupUnconfirmed|ToolUnavailable|LeaseLost $exception) {
+                    throw $exception;
+                } catch (ToolFailed $exception) {
+                    throw $this->mapSubprocessFailure($exception, $deadlineAt, "не удалось открыть ZIP-архив: {$archivePath}");
+                }
+
+                $decoded = $this->readSubprocessPayload($outputJson, "ZIP metadata неполна: {$archivePath}");
+                if (($decoded['ok'] ?? false) !== true) {
+                    throw $this->decodeSubprocessException($decoded);
+                }
+
+                $rawEntries = $decoded['entries'] ?? null;
+                if (! is_array($rawEntries)) {
+                    throw new ArchiveUnsupportedException('ZIP metadata неполна');
+                }
+
+                $entries = [];
+                foreach ($rawEntries as $row) {
+                    if (! is_array($row)) {
+                        throw new ArchiveUnsupportedException('ZIP metadata неполна');
+                    }
+
+                    $path = is_string($row['path_b64'] ?? null) ? base64_decode($row['path_b64'], true) : false;
+                    $rawPath = is_string($row['raw_path_b64'] ?? null) ? base64_decode($row['raw_path_b64'], true) : null;
+                    if (! is_string($path) || $rawPath === false) {
+                        throw new ArchiveUnsupportedException('ZIP metadata неполна');
+                    }
+
+                    $entries[] = new ArchiveEntry(
+                        path: $path,
+                        declaredSize: ArchiveAdapterSupport::nonNegativeInt($row['declaredSize'] ?? null, 'ZIP size'),
+                        compressedSize: ArchiveAdapterSupport::nonNegativeInt($row['compressedSize'] ?? null, 'ZIP compressed size'),
+                        isDirectory: (bool) ($row['isDirectory'] ?? false),
+                        isEncrypted: (bool) ($row['isEncrypted'] ?? false),
+                        type: is_string($row['type'] ?? null) ? $row['type'] : 'file',
+                        rawPath: $rawPath,
+                        entryIndex: is_int($row['entryIndex'] ?? null) ? $row['entryIndex'] : null,
+                    );
+                }
+
+                return $entries;
+            },
+        );
+    }
+
+    public function extractEntry(
+        string $archivePath,
+        ArchiveEntry $entry,
+        string $targetPath,
+        ArchiveBudget $budget,
+        int &$totalBytes,
+        ?float $deadlineAt = null,
+        ?string $workspaceDirectory = null,
+        ?ExecutionContext $execution = null,
+    ): void {
+        $this->extractViaSubprocess(
+            archivePath: $archivePath,
+            entry: $entry,
+            targetPath: $targetPath,
+            budget: $budget,
+            totalBytes: $totalBytes,
+            deadlineAt: $deadlineAt,
+            workspaceDirectory: $workspaceDirectory,
+            execution: $execution,
+        );
+    }
+
+    /**
+     * Extracts requested entries on demand through bounded ZIP subprocesses.
+     *
+     * @param  list<ArchiveEntry>  $entries
+     * @param  Closure(ArchiveEntry, Closure(string): void): void  $onEntry
+     */
+    public function extractEntries(
+        string $archivePath,
+        array $entries,
+        Closure $onEntry,
+        ArchiveBudget $budget,
+        int &$totalBytes,
+        ?float $deadlineAt = null,
+        ?string $workspaceDirectory = null,
+        ?ExecutionContext $execution = null,
+    ): void {
+        if ($entries === []) {
+            return;
+        }
+
+        foreach ($entries as $entry) {
+            if ($entry->isDirectory) {
+                continue;
+            }
+            ArchiveAdapterSupport::assertWithinDeadline($deadlineAt);
+            $onEntry($entry, function (string $targetPath) use ($archivePath, $entry, $budget, &$totalBytes, $deadlineAt, $workspaceDirectory, $execution): void {
+                $this->extractViaSubprocess(
+                    archivePath: $archivePath,
+                    entry: $entry,
+                    targetPath: $targetPath,
+                    budget: $budget,
+                    totalBytes: $totalBytes,
+                    deadlineAt: $deadlineAt,
+                    workspaceDirectory: $workspaceDirectory,
+                    execution: $execution,
+                );
+            });
+        }
+    }
+
+    public static function runListSubprocess(string $archivePath, string $maxEntriesRaw, string $outputJson): int
+    {
+        $maxEntries = $maxEntriesRaw !== '' && ctype_digit($maxEntriesRaw) ? (int) $maxEntriesRaw : null;
+
+        try {
+            $adapter = new self;
+            $entries = $adapter->listEntriesInProcess($archivePath, $maxEntries);
+            $encoded = array_map(static fn (ArchiveEntry $entry): array => [
+                'path_b64' => base64_encode($entry->path),
+                'declaredSize' => $entry->declaredSize,
+                'compressedSize' => $entry->compressedSize,
+                'isDirectory' => $entry->isDirectory,
+                'isEncrypted' => $entry->isEncrypted,
+                'type' => $entry->type,
+                'raw_path_b64' => $entry->rawPath !== null ? base64_encode($entry->rawPath) : null,
+                'entryIndex' => $entry->entryIndex,
+            ], $entries);
+
+            file_put_contents($outputJson, json_encode(['ok' => true, 'entries' => $encoded], JSON_THROW_ON_ERROR));
+
+            return 0;
+        } catch (ArchiveValidationException $exception) {
+            file_put_contents($outputJson, json_encode([
+                'ok' => false,
+                'error_type' => 'validation',
+                'message' => $exception->getMessage(),
+            ], JSON_THROW_ON_ERROR));
+
+            return 0;
+        } catch (ArchiveUnsupportedException $exception) {
+            file_put_contents($outputJson, json_encode([
+                'ok' => false,
+                'error_type' => 'unsupported',
+                'message' => $exception->getMessage(),
+            ], JSON_THROW_ON_ERROR));
+
+            return 0;
+        }
+    }
+
+    public static function runExtractSubprocess(
+        string $archivePath,
+        string $entrySpecJson,
+        string $stagedOutput,
+        string $metaJson,
+    ): int {
+        try {
+            $spec = json_decode((string) file_get_contents($entrySpecJson), true, flags: JSON_THROW_ON_ERROR);
+            if (! is_array($spec)) {
+                throw new ArchiveUnsupportedException('некорректная спецификация ZIP entry');
+            }
+
+            $entryPath = is_string($spec['path_b64'] ?? null) ? base64_decode($spec['path_b64'], true) : false;
+            $rawPath = is_string($spec['raw_path_b64'] ?? null) ? base64_decode($spec['raw_path_b64'], true) : null;
+            if (! is_string($entryPath) || $rawPath === false) {
+                throw new ArchiveUnsupportedException('некорректный путь ZIP entry');
+            }
+
+            $entry = new ArchiveEntry(
+                path: $entryPath,
+                declaredSize: ArchiveAdapterSupport::nonNegativeInt($spec['declaredSize'] ?? null, 'ZIP size'),
+                compressedSize: is_int($spec['compressedSize'] ?? null) ? $spec['compressedSize'] : null,
+                isDirectory: (bool) ($spec['isDirectory'] ?? false),
+                isEncrypted: (bool) ($spec['isEncrypted'] ?? false),
+                type: is_string($spec['type'] ?? null) ? $spec['type'] : 'file',
+                rawPath: $rawPath,
+                entryIndex: is_int($spec['entryIndex'] ?? null) ? $spec['entryIndex'] : null,
+            );
+
+            $budget = new ArchiveBudget(
+                maxDepth: max(1, is_int($spec['maxDepth'] ?? null) ? $spec['maxDepth'] : 1),
+                maxEntries: max(1, is_int($spec['maxEntries'] ?? null) ? $spec['maxEntries'] : 1),
+                maxEntryBytes: max(0, is_int($spec['maxEntryBytes'] ?? null) ? $spec['maxEntryBytes'] : 0),
+                maxTotalBytes: max(0, is_int($spec['remainingBytes'] ?? null) ? $spec['remainingBytes'] : 0),
+                maxCompressionRatio: max(1, is_int($spec['maxCompressionRatio'] ?? null) ? $spec['maxCompressionRatio'] : 1),
+                maxPathLength: max(1, is_int($spec['maxPathLength'] ?? null) ? $spec['maxPathLength'] : 1),
+            );
+
+            $adapter = new self;
+            $zip = $adapter->openArchive($archivePath);
+            $extractedBytes = 0;
+
+            try {
+                $adapter->extractFromOpenArchive($zip, $entry, $stagedOutput, $budget, $extractedBytes, null);
+            } finally {
+                $zip->close();
+            }
+
+            file_put_contents($metaJson, json_encode(['ok' => true, 'bytes' => $extractedBytes], JSON_THROW_ON_ERROR));
+
+            return 0;
+        } catch (ArchiveValidationException $exception) {
+            file_put_contents($metaJson, json_encode([
+                'ok' => false,
+                'error_type' => 'validation',
+                'message' => $exception->getMessage(),
+            ], JSON_THROW_ON_ERROR));
+
+            return 0;
+        } catch (ArchiveUnsupportedException $exception) {
+            file_put_contents($metaJson, json_encode([
+                'ok' => false,
+                'error_type' => 'unsupported',
+                'message' => $exception->getMessage(),
+            ], JSON_THROW_ON_ERROR));
+
+            return 0;
+        }
+    }
+
+    private function extractViaSubprocess(
+        string $archivePath,
+        ArchiveEntry $entry,
+        string $targetPath,
+        ArchiveBudget $budget,
+        int &$totalBytes,
+        ?float $deadlineAt,
+        ?string $workspaceDirectory,
+        ?ExecutionContext $execution,
+    ): void {
+        ArchiveAdapterSupport::assertWithinDeadline($deadlineAt);
+
+        if (file_exists($targetPath) || is_link($targetPath)) {
+            throw new RuntimeException("не удалось создать временный файл entry: {$targetPath}");
+        }
+
+        $remainingBytes = max(0, $budget->maxTotalBytes - $totalBytes);
+        $limit = min($entry->declaredSize, $budget->maxEntryBytes, $remainingBytes);
+        $tools = $this->tools();
+        $deadline = Monotonic::seconds() + $this->timeout($deadlineAt);
+
+        try {
+            $source = $tools->inputPath($archivePath);
+        } catch (ToolFailed $exception) {
+            throw new ArchiveUnsupportedException("не удалось открыть ZIP-архив: {$archivePath}", previous: $exception);
+        }
+
+        $extractedBytes = $tools->inWorkspace(
+            prefix: 'zip_extract_',
+            operation: function (string $directory) use ($tools, $source, $archivePath, $entry, $targetPath, $budget, $remainingBytes, $limit, $deadline, $deadlineAt, $workspaceDirectory, $execution): int {
+                $specJson = $directory.'/spec.json';
+                $stagedOutput = $directory.'/entry.bin';
+                $metaJson = $directory.'/meta.json';
+
+                file_put_contents($specJson, json_encode([
+                    'path_b64' => base64_encode($entry->path),
+                    'raw_path_b64' => $entry->rawPath !== null ? base64_encode($entry->rawPath) : null,
+                    'declaredSize' => $entry->declaredSize,
+                    'compressedSize' => $entry->compressedSize,
+                    'isDirectory' => $entry->isDirectory,
+                    'isEncrypted' => $entry->isEncrypted,
+                    'type' => $entry->type,
+                    'entryIndex' => $entry->entryIndex,
+                    'maxDepth' => $budget->maxDepth,
+                    'maxEntries' => $budget->maxEntries,
+                    'maxEntryBytes' => $budget->maxEntryBytes,
+                    'remainingBytes' => $remainingBytes,
+                    'maxCompressionRatio' => $budget->maxCompressionRatio,
+                    'maxPathLength' => $budget->maxPathLength,
+                ], JSON_THROW_ON_ERROR));
+
+                $script = 'require $argv[1]; exit(\\App\\Services\\Procurement\\Prepare\\Archive\\ZipArchiveAdapter::runExtractSubprocess($argv[2], $argv[3], $argv[4], $argv[5]));';
+
+                try {
+                    $tools->run(
+                        command: [
+                            PHP_BINARY,
+                            '-d', 'allow_url_fopen=0',
+                            '-d', 'memory_limit=256M',
+                            '-r', $script,
+                            '--',
+                            base_path('vendor/autoload.php'),
+                            $source,
+                            $specJson,
+                            $stagedOutput,
+                            $metaJson,
+                        ],
+                        directory: $directory,
+                        execution: $execution,
+                        deadline: $deadline,
+                        tmpBytes: max(4_194_304, $limit + 2_097_152),
+                        inputPath: $source,
+                        maxOutputBytes: 1_048_576,
+                        reportStderr: true,
+                        roDirs: [base_path('app'), base_path('vendor')],
+                        activeDirectory: $workspaceDirectory,
+                    );
+                } catch (ToolCleanupUnconfirmed|ToolUnavailable|LeaseLost $exception) {
+                    throw $exception;
+                } catch (ToolFailed $exception) {
+                    throw $this->mapSubprocessFailure($exception, $deadlineAt, "не удалось открыть ZIP-архив: {$archivePath}");
+                }
+
+                $meta = $this->readSubprocessPayload($metaJson, "не удалось открыть ZIP entry: {$entry->path}");
+                if (($meta['ok'] ?? false) !== true) {
+                    throw $this->decodeSubprocessException($meta);
+                }
+
+                $extracted = $meta['bytes'] ?? null;
+                if (! is_int($extracted) || $extracted < 0 || ! is_file($stagedOutput)) {
+                    throw new ArchiveUnsupportedException("не удалось открыть ZIP entry: {$entry->path}");
+                }
+
+                $tools->copyOutput($stagedOutput, $targetPath);
+
+                return $extracted;
+            },
+        );
+
+        $totalBytes += $extractedBytes;
+    }
+
+    /** @return list<ArchiveEntry> */
+    private function listEntriesInProcess(string $archivePath, ?int $maxEntries = null): array
     {
         $zip = $this->openArchive($archivePath);
 
@@ -33,7 +408,6 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
             $dosCreator = false;
 
             for ($index = 0; $index < $zip->numFiles; $index++) {
-                ArchiveAdapterSupport::assertWithinDeadline($deadlineAt);
                 $stat = $zip->statIndex($index, ZipArchive::FL_ENC_RAW);
                 if ($stat === false) {
                     throw new ArchiveUnsupportedException('ZIP metadata неполна');
@@ -122,62 +496,6 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
             }
 
             return $entries;
-        } finally {
-            $zip->close();
-        }
-    }
-
-    public function extractEntry(
-        string $archivePath,
-        ArchiveEntry $entry,
-        string $targetPath,
-        ArchiveBudget $budget,
-        int &$totalBytes,
-        ?float $deadlineAt = null,
-        ?string $workspaceDirectory = null,
-        ?ExecutionContext $execution = null,
-    ): void {
-        $zip = $this->openArchive($archivePath);
-
-        try {
-            $this->extractFromOpenArchive($zip, $entry, $targetPath, $budget, $totalBytes, $deadlineAt);
-        } finally {
-            $zip->close();
-        }
-    }
-
-    /**
-     * Opens the ZIP central directory once for the entire entry-by-entry extraction loop.
-     *
-     * @param  list<ArchiveEntry>  $entries
-     * @param  Closure(ArchiveEntry, Closure(string): void): void  $onEntry
-     */
-    public function extractEntries(
-        string $archivePath,
-        array $entries,
-        Closure $onEntry,
-        ArchiveBudget $budget,
-        int &$totalBytes,
-        ?float $deadlineAt = null,
-        ?string $workspaceDirectory = null,
-        ?ExecutionContext $execution = null,
-    ): void {
-        if ($entries === []) {
-            return;
-        }
-
-        $zip = $this->openArchive($archivePath);
-
-        try {
-            foreach ($entries as $entry) {
-                if ($entry->isDirectory) {
-                    continue;
-                }
-                ArchiveAdapterSupport::assertWithinDeadline($deadlineAt);
-                $onEntry($entry, function (string $targetPath) use ($zip, $entry, $budget, &$totalBytes, $deadlineAt): void {
-                    $this->extractFromOpenArchive($zip, $entry, $targetPath, $budget, $totalBytes, $deadlineAt);
-                });
-            }
         } finally {
             $zip->close();
         }
@@ -433,5 +751,81 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
         $value = $data[$key] ?? 0;
 
         return is_int($value) || is_float($value) || is_string($value) ? (int) $value : 0;
+    }
+
+    private function tools(): BoundedToolProcess
+    {
+        return $this->tools ?? new BoundedToolProcess;
+    }
+
+    private function timeout(?float $deadlineAt): int
+    {
+        $configured = TypedConfig::nonNegativeInt(
+            'ai.prepare.archive.timeout_seconds',
+            TypedConfig::nonNegativeInt('ai.tools.default_timeout_seconds', 180),
+        );
+
+        if ($deadlineAt === null) {
+            return $configured;
+        }
+
+        $persistence = TypedConfig::nonNegativeInt('documents.format_tools.persistence_seconds', 120);
+        $remaining = (int) floor($deadlineAt - microtime(true) - $persistence);
+        if ($remaining < 1) {
+            throw OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: $remaining, requiredSeconds: 1);
+        }
+
+        return min($configured, $remaining);
+    }
+
+    /** @return array<string, mixed> */
+    private function readSubprocessPayload(string $path, string $fallbackError): array
+    {
+        if (! is_file($path) || is_link($path)) {
+            throw new ArchiveUnsupportedException($fallbackError);
+        }
+
+        try {
+            $decoded = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new ArchiveUnsupportedException($fallbackError, previous: $exception);
+        }
+
+        if (! is_array($decoded)) {
+            throw new ArchiveUnsupportedException($fallbackError);
+        }
+
+        /** @var array<string, mixed> $decoded */
+        return $decoded;
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function decodeSubprocessException(array $payload): \Throwable
+    {
+        $message = is_string($payload['message'] ?? null) && $payload['message'] !== ''
+            ? $payload['message']
+            : 'ошибка обработки ZIP-архива';
+
+        return ($payload['error_type'] ?? null) === 'validation'
+            ? new ArchiveValidationException($message)
+            : new ArchiveUnsupportedException($message);
+    }
+
+    private function mapSubprocessFailure(ToolFailed $exception, ?float $deadlineAt, string $fallbackMessage): \Throwable
+    {
+        if ($exception->reason === 'page_timeout') {
+            $persistence = TypedConfig::nonNegativeInt('documents.format_tools.persistence_seconds', 120);
+            if ($deadlineAt !== null && $deadlineAt - microtime(true) - $persistence < 1) {
+                return OperationBudgetExceeded::forOperation(operation: 'распаковка архива', availableSeconds: 0, requiredSeconds: 1);
+            }
+
+            return new RuntimeException('Истекло время работы распаковщика.', previous: $exception);
+        }
+
+        if (in_array($exception->reason, ['tool_output_limit', 'tool_stderr_limit', 'tmp_limit'], true)) {
+            return new ArchiveValidationException('вывод распаковщика превысил бюджет', previous: $exception);
+        }
+
+        return new ArchiveUnsupportedException($fallbackMessage, previous: $exception);
     }
 }

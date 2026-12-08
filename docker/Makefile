@@ -287,7 +287,7 @@ prod\:storage\:init:
 	$(COMPOSE_PROD) run --rm --no-deps --entrypoint sh -e MINIO_ROOT_USER $(STORAGE_BOOTSTRAP_MOUNTS) app $(STORAGE_BOOTSTRAP)
 
 prod\:workers\:up:
-	$(COMPOSE_PROD) up -d --no-build --wait horizon scheduler process-relay process-reconciler process-feeder process-projector
+	$(COMPOSE_PROD) up -d --no-build --wait horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector
 
 image\:build:
 	@test -n "$(IMAGE_TAG)" || (echo "IMAGE_TAG is required" >&2; exit 2)

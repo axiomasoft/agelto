@@ -22,6 +22,7 @@ services:
       DB_PASSWORD_FILE: /run/secrets/db_password
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_CACHE_HOST: redis-cache
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
       AWS_ACCESS_KEY_ID: ${MINIO_APP_USER:-agelto_app}
       AWS_SECRET_ACCESS_KEY_FILE: /run/secrets/minio_app_password
@@ -54,6 +55,7 @@ services:
       - ./:/var/www/html
       - app_bootstrap_cache:/var/www/html/bootstrap/cache
       - app_storage_framework:/var/www/html/storage/framework
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
       - app_pest_tia:/var/www/.pest
       # Dev-only override — pcov.enabled=1 постоянно, без правки Dockerfile/prod-образа
       # (docs/dev/process/testing.md §Tia).
@@ -63,6 +65,7 @@ services:
     environment: &app_env
       APP_NAME: ${APP_NAME}
       APP_ENV: ${APP_ENV}
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/app-config.php
       APP_KEY_FILE: /run/secrets/app_key
       PROXYMA_WIRE_DIGEST_KEY_FILE: /run/secrets/proxyma_wire_digest_key
       APP_DEBUG: ${APP_DEBUG}
@@ -75,6 +78,7 @@ services:
       DB_PASSWORD_FILE: /run/secrets/db_password
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_CACHE_HOST: redis-cache
       REDIS_PREFIX:
       HORIZON_PREFIX:
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
@@ -101,6 +105,7 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
       minio: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/up >/dev/null || exit 1"]
@@ -115,20 +120,29 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
-      target: development-prepare
+      target: development
     restart: "no"
     stop_signal: SIGTERM
     # Цепочка таймаутов Process Core: ExecuteWorkJob::$timeout (400s) < supervisor-process-ai (420s)
     # < stop_grace_period (450s) < process_ai.retry_after (480s).
     stop_grace_period: 450s
     working_dir: /var/www/html
-    command: ["php", "artisan", "horizon"]
+    mem_limit: 6g
+    pids_limit: 1024
+    command: ["php", "artisan", "horizon", "--environment=local-core"]
     volumes:
       - ./:/var/www/html
-      - app_bootstrap_cache:/var/www/html/bootstrap/cache
+      - horizon_bootstrap_cache:/var/www/html/bootstrap/cache
       - app_storage_framework:/var/www/html/storage/framework
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+      - prepare_workspaces:/var/www/html/storage/app/private/documents/uploads
       - app_pest_tia:/var/www/.pest
-    environment: *app_env
+    environment:
+      <<: *app_env
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/horizon-config.php
+      HORIZON_ENV: local-core
+      HORIZON_ROLE: core
+      HORIZON_NAME: horizon
     secrets:
       - app_key
       - proxyma_wire_digest_key
@@ -139,14 +153,98 @@ services:
       app: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+      minio: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "php artisan horizon:status 2>/dev/null | grep -qiE 'running' || exit 1"]
+      test: ["CMD-SHELL", "php artisan horizon:role-status --role=core --environment=local-core >/dev/null 2>&1 || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
     networks:
       - agelto_network
+
+  horizon-prepare:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      target: development-prepare
+    restart: "no"
+    stop_signal: SIGTERM
+    stop_grace_period: 450s
+    working_dir: /var/www/html
+    user: "33:33"
+    mem_limit: 4g
+    pids_limit: 1024
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=1g,uid=33,gid=33,mode=1777
+      - /run/agelto-secrets:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0700
+      - /var/www/html/bootstrap/cache:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0775
+    entrypoint: ["/usr/local/bin/docker-php-serversideup-entrypoint"]
+    command: ["php", "artisan", "horizon", "--environment=prepare"]
+    # Zero-Secrets mount boundary: explicit :ro code mounts exclude .env*, local/secrets, and shared storage/config caches.
+    volumes:
+      - ./app:/var/www/html/app:ro
+      - ./bootstrap/app.php:/var/www/html/bootstrap/app.php:ro
+      - ./bootstrap/providers.php:/var/www/html/bootstrap/providers.php:ro
+      - ./config:/var/www/html/config:ro
+      - ./database:/var/www/html/database:ro
+      - ./resources:/var/www/html/resources:ro
+      - ./routes:/var/www/html/routes:ro
+      - ./vendor:/var/www/html/vendor:ro
+      - ./artisan:/var/www/html/artisan:ro
+      - ./composer.json:/var/www/html/composer.json:ro
+      - ./composer.lock:/var/www/html/composer.lock:ro
+      - horizon_prepare_storage:/var/www/html/storage
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+      - prepare_workspaces:/var/www/html/storage/app/private/documents/uploads
+    environment:
+      <<: *app_env
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/horizon-prepare-config.php
+      HORIZON_ENV: prepare
+      HORIZON_ROLE: prepare
+      HORIZON_NAME: horizon-prepare
+      # Zero-Secrets isolation: never expose LLM, Telegram, AgentHub, or outbound Proxyma credentials to untrusted document converters.
+      GEMINI_API_KEY: ""
+      OPENAI_API_KEY: ""
+      OPENAI_ADMIN_KEY: ""
+      OPENAI_COMPATIBLE_API_KEY: ""
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CHAT_ID: ""
+      AGENTHUB_CLIENT_TOKEN: ""
+      AGENTHUB_WEBHOOK_SECRET: ""
+      AGENTHUB_ENABLED: "false"
+      PROXYMA_WIRE_DIGEST_KEY: ""
+      PROXYMA_WIRE_DIGEST_KEY_FILE: ""
+      SENTRY_LARAVEL_DSN: ""
+    secrets:
+      - source: prepare_app_key
+        target: app_key
+      - source: prepare_db_password
+        target: db_password
+      - source: prepare_redis_password
+        target: redis_password
+      - source: prepare_minio_app_password
+        target: minio_app_password
+    depends_on:
+      app: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "php artisan horizon:role-status --role=prepare --environment=prepare >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - document-sandbox
 
   scheduler:
     build:
@@ -161,10 +259,14 @@ services:
     command: ["php", "artisan", "schedule:work"]
     volumes:
       - ./:/var/www/html
-      - app_bootstrap_cache:/var/www/html/bootstrap/cache
+      - workers_bootstrap_cache:/var/www/html/bootstrap/cache
       - app_storage_framework:/var/www/html/storage/framework
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+      - prepare_workspaces:/var/www/html/storage/app/private/documents/uploads
       - app_pest_tia:/var/www/.pest
-    environment: *app_env
+    environment:
+      <<: *app_env
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/workers-config.php
     secrets:
       - app_key
       - proxyma_wire_digest_key
@@ -175,6 +277,8 @@ services:
       app: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+      minio: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f '[a]rtisan schedule:work' >/dev/null || exit 1"]
       interval: 30s
@@ -194,9 +298,11 @@ services:
     command: ["php", "artisan", "process:daemon", "relay"]
     volumes:
       - ./:/var/www/html
-      - app_bootstrap_cache:/var/www/html/bootstrap/cache
+      - workers_bootstrap_cache:/var/www/html/bootstrap/cache
       - app_storage_framework:/var/www/html/storage/framework
-    environment: *app_env
+    environment:
+      <<: *app_env
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/workers-config.php
     secrets:
       - app_key
       - proxyma_wire_digest_key
@@ -207,6 +313,8 @@ services:
       app: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+      minio: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "php", "artisan", "process:daemon", "relay", "--health"]
       interval: 10s
@@ -219,6 +327,12 @@ services:
   process-reconciler:
     <<: *process_daemon
     command: ["php", "artisan", "process:daemon", "reconcile"]
+    volumes:
+      - ./:/var/www/html
+      - workers_bootstrap_cache:/var/www/html/bootstrap/cache
+      - app_storage_framework:/var/www/html/storage/framework
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+      - prepare_workspaces:/var/www/html/storage/app/private/documents/uploads
     healthcheck:
       test: ["CMD", "php", "artisan", "process:daemon", "reconcile", "--health"]
       interval: 10s
@@ -324,6 +438,7 @@ services:
       retries: 10
     networks:
       - agelto_network
+      - document-sandbox
 
   redis:
     image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
@@ -347,6 +462,28 @@ services:
       retries: 10
     networks:
       - agelto_network
+      - document-sandbox
+
+  redis-cache:
+    image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    restart: "no"
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    command: ["redis-server", "--aclfile", "/run/secrets/redis_acl", "--save", "", "--appendonly", "no", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - ./docker/redis/entrypoint.sh:/usr/local/bin/agelto-redis-entrypoint:ro
+    secrets:
+      - redis_acl
+    entrypoint: ["/usr/local/bin/agelto-redis-entrypoint"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "--user", "health", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - agelto_network
+      - document-sandbox
 
   minio:
     image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329
@@ -372,6 +509,7 @@ services:
       retries: 10
     networks:
       - agelto_network
+      - document-sandbox
 
   # Задел под Фазу 8 (research/tz-v2/playwright-service.md): будущий Node+Playwright
   # рендер-сервис для площадок с клиентским рендерингом. Для ЕИС HTTP-first достаточен
@@ -386,6 +524,9 @@ services:
 networks:
   agelto_network:
     driver: bridge
+  document-sandbox:
+    driver: bridge
+    internal: true
 
 volumes:
   pgsql_data:
@@ -393,7 +534,12 @@ volumes:
   redis_data:
   minio_data:
   app_bootstrap_cache:
+  horizon_bootstrap_cache:
+  workers_bootstrap_cache:
   app_storage_framework:
+  horizon_prepare_storage:
+  pipeline_tmp:
+  prepare_workspaces:
   app_pest_tia:
   vite_node_modules:
   vite_pnpm_store:
@@ -413,3 +559,11 @@ secrets:
     file: ./local/secrets/minio_root_password
   minio_app_password:
     file: ./local/secrets/minio_app_password
+  prepare_app_key:
+    file: ./local/secrets/prepare/app_key
+  prepare_db_password:
+    file: ./local/secrets/prepare/db_password
+  prepare_redis_password:
+    file: ./local/secrets/prepare/redis_password
+  prepare_minio_app_password:
+    file: ./local/secrets/prepare/minio_app_password

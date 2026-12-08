@@ -22,7 +22,7 @@ expect_fail() {
 bash -n "$script"
 mapfile -t described < <("$script" check | cut -d'|' -f1)
 [[ ${described[*]} == "${stages[*]}" ]] || fail 'check mode does not expose the closed stage order'
-"$script" check | grep -Fx 'workers|mutation|horizon,scheduler,process-relay,process-reconciler,process-feeder,process-projector health|resume at workers' >/dev/null || fail 'worker health matrix differs from production services'
+"$script" check | grep -Fx 'workers|mutation|horizon,horizon-prepare,scheduler,process-relay,process-reconciler,process-feeder,process-projector health|resume at workers' >/dev/null || fail 'worker health matrix differs from production services'
 
 fixture_root=$(mktemp -d)
 trap 'find "$fixture_root" -depth -delete' EXIT
@@ -96,9 +96,21 @@ expect_fail 'state symlink' \
 expect_fail 'live apply' "$script" apply
 expect_fail 'unknown mode' "$script" unknown
 
-! rg -n -- 'docker build|migrate:fresh|seed-demo|down --volumes|eval|\|\| true|password|secret.*(argv|echo)' "$script" >/dev/null
-! rg -n -- 'SENTINEL' "$state" "$fixture_root/calls" >/dev/null
+! grep -En -- 'docker build|migrate:fresh|seed-demo|down --volumes|eval|\|\| true|password|secret.*(argv|echo)' "$script" >/dev/null
+! grep -En -- 'SENTINEL' "$state" "$fixture_root/calls" >/dev/null
 grep -F 'он не запускает production' "$root/docs/operators/production/first-deploy.md" >/dev/null
-grep -F 'failure state and resume' "$root/docs/operators/production/troubleshooting.md" >/dev/null
+grep -F 'состояние сбоя и продолжение' "$root/docs/operators/production/troubleshooting.md" >/dev/null
+
+# Verify preflight secrets staging aligns non-root horizon-prepare (UID 33) minimal permissions
+stage_repo="$fixture_root/stage-repo"
+mkdir -p "$stage_repo/docker/scripts" "$stage_repo/local/secrets"
+cp "$root/docker/secrets.contract" "$stage_repo/docker/secrets.contract"
+bash "$root/docker/scripts/secrets-init.sh" --root "$stage_repo" >/dev/null
+test "$(stat -c %a "$stage_repo/local/secrets/prepare")" = 750 || fail 'prepare staging dir must be 0750'
+for sec in app_key db_password redis_password minio_app_password; do
+    test "$(stat -c %a "$stage_repo/local/secrets/prepare/$sec")" = 640 || fail "prepare/$sec must be 0640"
+done
+test ! -e "$stage_repo/local/secrets/prepare/proxyma_wire_digest_key" || fail 'prepare staging must exclude proxyma_wire_digest_key'
+test ! -e "$stage_repo/local/secrets/prepare/minio_root_password" || fail 'prepare staging must exclude minio_root_password'
 
 printf 'First deploy contract passed\n'

@@ -1,0 +1,59 @@
+# Agelto Supervisor — Monitoring Sidecar Configuration (Option A)
+# Used by docker/compose.supervisor.yml: observes external containers via HTTP,
+# shared SOCK_DGRAM socket volume, and read-only storage mount (no local PHP runtime).
+
+[supervisor]
+listen_addr = "127.0.0.1:9191"
+socket_path = "/var/run/agelto-supervisor/supervisor.sock"
+max_concurrent_rotations = 1
+rss_poll_ms = 2000
+
+[[heartbeats]]
+name = "feed"
+service_name = "process-feeder"
+critical = true
+expiry_secs = 90
+startup_grace_secs = 60
+
+[[heartbeats]]
+name = "relay"
+service_name = "process-relay"
+critical = true
+expiry_secs = 90
+startup_grace_secs = 60
+
+[[heartbeats]]
+name = "project"
+service_name = "process-projector"
+critical = true
+expiry_secs = 90
+startup_grace_secs = 60
+
+[[heartbeats]]
+name = "reconcile"
+service_name = "process-reconciler"
+critical = true
+expiry_secs = 90
+startup_grace_secs = 60
+
+[[checks]]
+name = "app_up"
+critical = true
+type = "http"
+url = "http://app:8080/up"
+expected_status = 200
+interval_secs = 15
+timeout_ms = 3000
+
+[[checks]]
+name = "disk_storage"
+critical = true
+type = "disk"
+path = "/var/www/html/storage"
+min_free_percent = 10.0
+interval_secs = 30
+timeout_ms = 2000
+
+[alerts]
+cooldown_secs = 300
+timeout_ms = 5000

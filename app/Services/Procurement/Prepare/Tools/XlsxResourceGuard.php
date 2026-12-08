@@ -4,14 +4,24 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Tools;
 
+use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Prepare\ToolFailed;
+use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Support\Config\TypedConfig;
+use App\Support\Files\PipelineTemporaryFile;
+use App\Support\Time\Monotonic;
+use Closure;
 use RuntimeException;
 use XMLReader;
 use ZipArchive;
 
-/** Rejects unsafe XML in office ZIP containers before a document reader opens them. */
+/** Rejects unsafe XML in office ZIP containers inside a bounded subprocess before readers open them. */
 final class XlsxResourceGuard
 {
+    public function __construct(
+        private readonly ?BoundedToolProcess $tools = null,
+    ) {}
+
     public function accepts(string $path, string $extension, bool $checkXmlEntities = true): bool
     {
         $realPath = $this->resolveSafeLocalPath($path);
@@ -23,15 +33,61 @@ final class XlsxResourceGuard
             return true;
         }
 
-        $zip = new ZipArchive;
-        if (@$zip->open($realPath, ZipArchive::CHECKCONS) !== true) {
-            return false;
-        }
+        $maxEntries = TypedConfig::positiveInt('ai.prepare.xlsx_max_zip_entries', 10_000);
+        $maxDecoded = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
+        $maxRatio = TypedConfig::positiveInt('ai.prepare.xlsx_max_compression_ratio', 100);
+        $maxCells = TypedConfig::positiveInt('ai.prepare.xlsx_max_cells', 2_000_000);
+        $tools = $this->tools();
+        $deadline = Monotonic::seconds() + TypedConfig::positiveInt('ai.tools.default_timeout_seconds', 180);
 
         try {
-            return $this->validateXlsxZip($zip, $realPath, $checkXmlEntities);
-        } finally {
-            $zip->close();
+            $source = $tools->inputPath($realPath);
+
+            return $tools->inWorkspace(
+                prefix: 'xlsx_guard_',
+                operation: static function (string $directory) use ($tools, $source, $checkXmlEntities, $maxEntries, $maxDecoded, $maxRatio, $maxCells, $deadline): bool {
+                    $outputJson = $directory.'/result.json';
+                    $script = 'require $argv[1]; exit(\\App\\Services\\Procurement\\Prepare\\Tools\\XlsxResourceGuard::runAcceptsSubprocess($argv[2], $argv[3], $argv[4], $argv[5], $argv[6], $argv[7], $argv[8]));';
+
+                    $tools->run(
+                        command: [
+                            PHP_BINARY,
+                            '-d', 'allow_url_fopen=0',
+                            '-d', 'memory_limit=256M',
+                            '-r', $script,
+                            '--',
+                            base_path('vendor/autoload.php'),
+                            $source,
+                            $checkXmlEntities ? '1' : '0',
+                            (string) $maxEntries,
+                            (string) $maxDecoded,
+                            (string) $maxRatio,
+                            (string) $maxCells,
+                            $outputJson,
+                        ],
+                        directory: $directory,
+                        execution: null,
+                        deadline: $deadline,
+                        tmpBytes: max(4_194_304, $maxDecoded + 2_097_152),
+                        inputPath: $source,
+                        maxOutputBytes: 1_048_576,
+                        reportStderr: true,
+                        roDirs: [base_path('app'), base_path('vendor')],
+                    );
+
+                    if (! is_file($outputJson) || is_link($outputJson)) {
+                        return false;
+                    }
+
+                    $decoded = json_decode((string) file_get_contents($outputJson), true);
+
+                    return is_array($decoded) && ($decoded['accepted'] ?? false) === true;
+                },
+            );
+        } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {
+            throw $exception;
+        } catch (ToolFailed) {
+            return false;
         }
     }
 
@@ -42,19 +98,138 @@ final class XlsxResourceGuard
             throw new RuntimeException('Файл офисного документа недоступен или указан через потоковую обёртку.');
         }
 
+        $maxEntries = TypedConfig::positiveInt('ai.prepare.xlsx_max_zip_entries', 10_000);
+        $maxDecoded = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
+        $maxRatio = TypedConfig::positiveInt('ai.prepare.xlsx_max_compression_ratio', 100);
+        $tools = $this->tools();
+        $deadline = Monotonic::seconds() + TypedConfig::positiveInt('ai.tools.default_timeout_seconds', 180);
+
+        $source = $tools->inputPath($realPath);
+
+        $result = $tools->inWorkspace(
+            prefix: 'xlsx_xml_',
+            operation: static function (string $directory) use ($tools, $source, $maxEntries, $maxDecoded, $maxRatio, $deadline): array {
+                $outputJson = $directory.'/result.json';
+                $script = 'require $argv[1]; exit(\\App\\Services\\Procurement\\Prepare\\Tools\\XlsxResourceGuard::runAssertSafeXmlSubprocess($argv[2], $argv[3], $argv[4], $argv[5], $argv[6]));';
+
+                $tools->run(
+                    command: [
+                        PHP_BINARY,
+                        '-d', 'allow_url_fopen=0',
+                        '-d', 'memory_limit=256M',
+                        '-r', $script,
+                        '--',
+                        base_path('vendor/autoload.php'),
+                        $source,
+                        (string) $maxEntries,
+                        (string) $maxDecoded,
+                        (string) $maxRatio,
+                        $outputJson,
+                    ],
+                    directory: $directory,
+                    execution: null,
+                    deadline: $deadline,
+                    tmpBytes: 33_554_432,
+                    inputPath: $source,
+                    maxOutputBytes: 1_048_576,
+                    reportStderr: true,
+                    roDirs: [base_path('app'), base_path('vendor')],
+                );
+
+                if (! is_file($outputJson) || is_link($outputJson)) {
+                    throw new RuntimeException('Не удалось проверить XML-записи офисного документа.');
+                }
+
+                $decoded = json_decode((string) file_get_contents($outputJson), true);
+                if (! is_array($decoded)) {
+                    throw new RuntimeException('Не удалось декодировать результат проверки XML офисного документа.');
+                }
+
+                return $decoded;
+            },
+        );
+
+        if (($result['ok'] ?? false) !== true) {
+            $message = is_string($result['message'] ?? null) && $result['message'] !== ''
+                ? $result['message']
+                : 'Ошибка проверки XML-записей офисного документа.';
+
+            throw new RuntimeException($message);
+        }
+    }
+
+    public static function runAcceptsSubprocess(
+        string $realPath,
+        string $checkXmlEntitiesRaw,
+        string $maxEntriesRaw,
+        string $maxDecodedRaw,
+        string $maxRatioRaw,
+        string $maxCellsRaw,
+        string $outputJson,
+    ): int {
+        $guard = new self;
+        $checkXmlEntities = $checkXmlEntitiesRaw === '1';
+        $maxEntries = max(1, (int) $maxEntriesRaw);
+        $maxDecoded = max(1, (int) $maxDecodedRaw);
+        $maxRatio = max(1, (int) $maxRatioRaw);
+        $maxCells = max(1, (int) $maxCellsRaw);
+
+        $zip = new ZipArchive;
+        if (@$zip->open($realPath, ZipArchive::CHECKCONS) !== true) {
+            file_put_contents($outputJson, json_encode(['accepted' => false], JSON_THROW_ON_ERROR));
+
+            return 0;
+        }
+
+        try {
+            $accepted = $guard->validateXlsxZip($zip, $checkXmlEntities, $maxEntries, $maxDecoded, $maxRatio, $maxCells);
+            file_put_contents($outputJson, json_encode(['accepted' => $accepted], JSON_THROW_ON_ERROR));
+
+            return 0;
+        } finally {
+            $zip->close();
+        }
+    }
+
+    public static function runAssertSafeXmlSubprocess(
+        string $realPath,
+        string $maxEntriesRaw,
+        string $maxDecodedRaw,
+        string $maxRatioRaw,
+        string $outputJson,
+    ): int {
+        $guard = new self;
+        $maxEntries = max(1, (int) $maxEntriesRaw);
+        $maxDecoded = max(1, (int) $maxDecodedRaw);
+        $maxRatio = max(1, (int) $maxRatioRaw);
+
+        try {
+            $guard->assertSafeXmlEntriesInProcess($realPath, $maxEntries, $maxDecoded, $maxRatio);
+            file_put_contents($outputJson, json_encode(['ok' => true], JSON_THROW_ON_ERROR));
+
+            return 0;
+        } catch (RuntimeException $exception) {
+            file_put_contents($outputJson, json_encode([
+                'ok' => false,
+                'message' => $exception->getMessage(),
+            ], JSON_THROW_ON_ERROR));
+
+            return 0;
+        }
+    }
+
+    private function assertSafeXmlEntriesInProcess(string $realPath, int $maxEntries, int $maxDecoded, int $maxRatio): void
+    {
         $zip = new ZipArchive;
         if (@$zip->open($realPath, ZipArchive::CHECKCONS) !== true) {
             throw new RuntimeException('Не удалось открыть ZIP-контейнер офисного документа.');
         }
 
         try {
-            $maxEntries = TypedConfig::positiveInt('ai.prepare.xlsx_max_zip_entries', 10_000);
             if ($zip->numFiles > $maxEntries) {
                 throw new RuntimeException('Количество записей в ZIP-контейнере офисного документа превышает лимит.');
             }
 
-            $maxDecoded = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
-            $maxRatio = TypedConfig::positiveInt('ai.prepare.xlsx_max_compression_ratio', 100);
             $decoded = 0;
             $compressed = 0;
 
@@ -83,16 +258,17 @@ final class XlsxResourceGuard
         }
     }
 
-    private function validateXlsxZip(ZipArchive $zip, string $realPath, bool $checkXmlEntities): bool
-    {
-        $maxEntries = TypedConfig::positiveInt('ai.prepare.xlsx_max_zip_entries', 10_000);
+    private function validateXlsxZip(
+        ZipArchive $zip,
+        bool $checkXmlEntities,
+        int $maxEntries,
+        int $maxDecoded,
+        int $maxRatio,
+        int $maxCells,
+    ): bool {
         if ($zip->numFiles > $maxEntries) {
             return false;
         }
-
-        $maxDecoded = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
-        $maxRatio = TypedConfig::positiveInt('ai.prepare.xlsx_max_compression_ratio', 100);
-        $maxCells = TypedConfig::positiveInt('ai.prepare.xlsx_max_cells', 2_000_000);
 
         $decoded = 0;
         $compressed = 0;
@@ -100,7 +276,6 @@ final class XlsxResourceGuard
 
         $ok = $this->iterateZipEntries($zip, function (array $stat) use (
             $zip,
-            $realPath,
             $checkXmlEntities,
             $maxDecoded,
             $maxCells,
@@ -121,12 +296,12 @@ final class XlsxResourceGuard
             }
 
             if (preg_match('#^xl/worksheets/[^/]+\.xml$#', $name) === 1
-                && ! $this->countWorksheetCells($realPath, $name, $cells, $maxCells)) {
+                && ! $this->countWorksheetCells($zip, $name, $cells, $maxCells, $maxDecoded, $checkXmlEntities)) {
                 return false;
             }
 
             if ($name === 'content.xml'
-                && ! $this->countOdsCells($realPath, $name, $cells, $maxCells)) {
+                && ! $this->countOdsCells($zip, $name, $cells, $maxCells, $maxDecoded, $checkXmlEntities)) {
                 return false;
             }
 
@@ -159,14 +334,9 @@ final class XlsxResourceGuard
         return true;
     }
 
-    private function countWorksheetCells(string $realPath, string $name, int &$cells, int $maxCells): bool
+    private function countWorksheetCells(ZipArchive $zip, string $name, int &$cells, int $maxCells, int $maxDecoded, bool $checkXmlEntities): bool
     {
-        $reader = new XMLReader;
-        if (! $reader->open('zip://'.$realPath.'#'.$name, null, LIBXML_NONET | LIBXML_COMPACT)) {
-            return false;
-        }
-
-        try {
+        return $this->withSanitizedXmlReader($zip, $name, $maxDecoded, $checkXmlEntities, static function (XMLReader $reader) use (&$cells, $maxCells): bool {
             while ($reader->read()) {
                 if ($reader->nodeType === XMLReader::DOC_TYPE) {
                     return false;
@@ -178,22 +348,15 @@ final class XlsxResourceGuard
             }
 
             return true;
-        } finally {
-            $reader->close();
-        }
+        });
     }
 
-    private function countOdsCells(string $realPath, string $name, int &$cells, int $maxCells): bool
+    private function countOdsCells(ZipArchive $zip, string $name, int &$cells, int $maxCells, int $maxDecoded, bool $checkXmlEntities): bool
     {
-        $reader = new XMLReader;
-        if (! $reader->open('zip://'.$realPath.'#'.$name, null, LIBXML_NONET | LIBXML_COMPACT)) {
-            return false;
-        }
+        return $this->withSanitizedXmlReader($zip, $name, $maxDecoded, $checkXmlEntities, static function (XMLReader $reader) use (&$cells, $maxCells): bool {
+            $rowRepeat = 1;
+            $tableNs = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
 
-        $rowRepeat = 1;
-        $tableNs = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
-
-        try {
             while ($reader->read()) {
                 if ($reader->nodeType === XMLReader::DOC_TYPE) {
                     return false;
@@ -235,9 +398,60 @@ final class XlsxResourceGuard
             }
 
             return true;
+        });
+    }
+
+    /** @param Closure(XMLReader): bool $consumer */
+    private function withSanitizedXmlReader(ZipArchive $zip, string $name, int $maxDecoded, bool $checkXmlEntities, Closure $consumer): bool
+    {
+        $sanitizedXml = $this->stageSanitizedXmlEntry($zip, $name, $maxDecoded, $checkXmlEntities);
+        if ($sanitizedXml === null) {
+            return false;
+        }
+
+        $reader = new XMLReader;
+        if (! $reader->open($sanitizedXml, null, LIBXML_NONET | LIBXML_COMPACT)) {
+            @unlink($sanitizedXml);
+
+            return false;
+        }
+
+        try {
+            return $consumer($reader);
         } finally {
             $reader->close();
+            @unlink($sanitizedXml);
         }
+    }
+
+    private function stageSanitizedXmlEntry(ZipArchive $zip, string $name, int $maxBytes, bool $checkProhibitedXml): ?string
+    {
+        $tempPath = PipelineTemporaryFile::create(prefix: 'xml_preflight_', extension: 'xml');
+        $sink = @fopen($tempPath, 'wb');
+        if (! is_resource($sink)) {
+            @unlink($tempPath);
+
+            return null;
+        }
+
+        $ok = false;
+
+        try {
+            $ok = $this->scanEntryStream(
+                zip: $zip,
+                name: $name,
+                maxBytes: $maxBytes,
+                checkProhibitedXml: $checkProhibitedXml,
+                onChunk: static fn (string $chunk): bool => fwrite($sink, $chunk) === strlen($chunk),
+            );
+        } finally {
+            fclose($sink);
+            if (! $ok) {
+                @unlink($tempPath);
+            }
+        }
+
+        return $ok ? $tempPath : null;
     }
 
     private function isXmlOrRels(string $name): bool
@@ -247,9 +461,15 @@ final class XlsxResourceGuard
 
     private function entryContainsProhibitedXml(ZipArchive $zip, string $name, int $maxBytes): bool
     {
+        return ! $this->scanEntryStream(zip: $zip, name: $name, maxBytes: $maxBytes, checkProhibitedXml: true);
+    }
+
+    /** @param (Closure(string): bool)|null $onChunk */
+    private function scanEntryStream(ZipArchive $zip, string $name, int $maxBytes, bool $checkProhibitedXml, ?Closure $onChunk = null): bool
+    {
         $stream = @$zip->getStream($name);
         if (! is_resource($stream)) {
-            return true;
+            return false;
         }
 
         try {
@@ -260,36 +480,42 @@ final class XlsxResourceGuard
             while (($remaining = $maxBytes - $read) > 0 && ! feof($stream)) {
                 $chunk = @fread($stream, min(65536, $remaining));
                 if ($chunk === false) {
-                    return true;
+                    return false;
                 }
                 if ($chunk === '') {
-                    return ! feof($stream);
+                    return feof($stream);
                 }
 
                 $read += strlen($chunk);
-                $window = $tail.$chunk;
-                $normalized = str_replace("\x00", '', $window);
+                if ($checkProhibitedXml) {
+                    $window = $tail.$chunk;
+                    $normalized = str_replace("\x00", '', $window);
 
-                if ($firstChunk && $this->hasProhibitedXmlEncoding($chunk)) {
-                    return true;
+                    if ($firstChunk && $this->hasProhibitedXmlEncoding($chunk)) {
+                        return false;
+                    }
+
+                    $firstChunk = false;
+
+                    if (str_contains($window, "\x1B") || stripos($normalized, '+ADw-') !== false
+                        || stripos($normalized, '<!doctype') !== false || stripos($normalized, '<!entity') !== false) {
+                        return false;
+                    }
+
+                    $tail = substr($window, -64);
                 }
 
-                $firstChunk = false;
-
-                if (str_contains($window, "\x1B") || stripos($normalized, '+ADw-') !== false
-                    || stripos($normalized, '<!doctype') !== false || stripos($normalized, '<!entity') !== false) {
-                    return true;
+                if ($onChunk !== null && ! $onChunk($chunk)) {
+                    return false;
                 }
-
-                $tail = substr($window, -64);
             }
 
             // A full final chunk may leave EOF unset even when the entry fits exactly.
             if ($read >= $maxBytes && ! feof($stream)) {
-                return @fread($stream, 1) !== '' || ! feof($stream);
+                return @fread($stream, 1) === '' && feof($stream);
             }
 
-            return false;
+            return true;
         } finally {
             fclose($stream);
         }
@@ -325,5 +551,10 @@ final class XlsxResourceGuard
         return ! in_array(strtoupper($encoding[2]), [
             'UTF-8', 'UTF-16', 'UTF-16LE', 'UTF-16BE', 'WINDOWS-1251', 'CP1251',
         ], true);
+    }
+
+    private function tools(): BoundedToolProcess
+    {
+        return $this->tools ?? new BoundedToolProcess;
     }
 }

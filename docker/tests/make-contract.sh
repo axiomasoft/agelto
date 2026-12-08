@@ -88,12 +88,12 @@ fi
 for target in prod:deploy:code prod:deploy:php-deps prod:deploy:frontend prod:deploy:runtime prod:image:promote prod:deploy:image; do
     run_make "$target" ENV_FILE=.env.example IMAGE_TAG=contract-tag COMPOSE_PROJECT_NAME=agelto_contract
 done
-grep -F 'pull app horizon scheduler process-relay process-reconciler process-feeder process-projector' "$log_file" >/dev/null
+grep -F 'pull app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector' "$log_file" >/dev/null
 grep -Fx 'pull agelto/app:contract-tag' "$log_file" >/dev/null
 grep -Fx 'pull agelto/worker-prepare:contract-tag' "$log_file" >/dev/null
 grep -Fx 'pull agelto/doctor:contract-tag' "$log_file" >/dev/null
 grep -Fx 'pull agelto/postgres:contract-tag' "$log_file" >/dev/null
-grep -F 'up -d --no-build --wait --remove-orphans app horizon scheduler process-relay process-reconciler process-feeder process-projector' "$log_file" >/dev/null
+grep -F 'up -d --no-build --wait --remove-orphans app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector' "$log_file" >/dev/null
 if grep -Eq '(^| )(build|down|latest)( |$)' "$log_file"; then
     echo 'Contract failed: a production release target built, tore down, or used latest' >&2
     exit 1
@@ -113,7 +113,7 @@ grep -F 'app-policy.json:/run/agelto/storage/app-policy.json:ro app /run/agelto/
 storage_bootstrap="$root_dir/docker/scripts/storage-bootstrap.sh"
 grep -F 'ADMIN_ALIAS=agelto-bootstrap' "$storage_bootstrap" >/dev/null
 grep -F 'read_secret "$AWS_SECRET_ACCESS_KEY_FILE"' "$storage_bootstrap" >/dev/null
-grep -F 'up -d --no-build --wait horizon scheduler process-relay process-reconciler process-feeder process-projector' "$log_file" >/dev/null
-grep -F '"${compose[@]}" up -d --wait app horizon scheduler process-relay process-reconciler process-feeder process-projector' "$root_dir/docker/tests/clean-install-e2e.sh" >/dev/null
+grep -F 'up -d --no-build --wait horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector' "$log_file" >/dev/null
+grep -F '"${compose[@]}" up -d --wait app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector' "$root_dir/docker/tests/clean-install-e2e.sh" >/dev/null
 grep -F '/run/secrets/initial_admin_password:ro' "$log_file" >/dev/null
 grep -F 'exec -T app php artisan app:readiness --format=agent' "$log_file" >/dev/null

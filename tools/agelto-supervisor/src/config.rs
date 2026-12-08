@@ -12,9 +12,33 @@ pub struct Config {
     #[serde(default)]
     pub services: Vec<ServiceConfig>,
     #[serde(default)]
+    pub heartbeats: Vec<HeartbeatConfig>,
+    #[serde(default)]
     pub checks: Vec<CheckConfig>,
     #[serde(default)]
     pub alerts: AlertsConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct HeartbeatConfig {
+    pub name: String,
+    #[serde(default)]
+    pub service_name: Option<String>,
+    #[serde(default = "default_true")]
+    pub critical: bool,
+    pub expiry_secs: u64,
+    #[serde(default)]
+    pub startup_grace_secs: Option<u64>,
+}
+
+impl HeartbeatConfig {
+    pub fn display_name(&self) -> &str {
+        self.service_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.name)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -241,6 +265,28 @@ impl Config {
                 && stall == 0
             {
                 bail!("service '{}' stall_timeout_secs must be > 0", svc.name);
+            }
+        }
+
+        let mut heartbeat_names = HashSet::new();
+        for hb in &self.heartbeats {
+            if hb.name.trim().is_empty() {
+                bail!("heartbeat.name must not be empty");
+            }
+            if !heartbeat_names.insert(hb.name.clone()) || service_names.contains(&hb.name) {
+                bail!("duplicate service/heartbeat route '{}'", hb.name);
+            }
+            let display = hb.display_name().to_string();
+            if display != hb.name && (!heartbeat_names.insert(display.clone()) || service_names.contains(&display)) {
+                bail!("duplicate service/heartbeat name '{}'", display);
+            }
+            if hb.expiry_secs == 0 {
+                bail!("heartbeat '{}' expiry_secs must be > 0", hb.name);
+            }
+            if let Some(grace) = hb.startup_grace_secs
+                && grace == 0
+            {
+                bail!("heartbeat '{}' startup_grace_secs must be > 0", hb.name);
             }
         }
 

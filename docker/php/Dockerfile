@@ -20,6 +20,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
     curl \
+    qpdf \
     libicu-dev \
     libpq-dev \
     && docker-php-ext-install -j"$(nproc)" intl pdo_pgsql pgsql bcmath pcntl \
@@ -41,6 +42,10 @@ RUN install -d -m 0755 -o root -g root /var/www/html \
     && install -d -m 0775 -o www-data -g www-data \
         storage \
         storage/app \
+        storage/app/private \
+        storage/app/private/pipeline-tmp \
+        storage/app/private/documents \
+        storage/app/private/documents/uploads \
         storage/logs \
         storage/framework \
         storage/framework/sessions \
@@ -150,8 +155,8 @@ RUN rm -f .env \
     && DB_CONNECTION=sqlite DB_DATABASE=/var/www/html/database/database.sqlite php artisan filament:assets --no-interaction \
     && DB_CONNECTION=sqlite DB_DATABASE=/var/www/html/database/database.sqlite php artisan livewire:publish --assets --no-interaction \
     && rm -f database/database.sqlite \
-    && mkdir -p storage/app storage/framework/{cache,sessions,views} storage/logs bootstrap/cache \
-    && install -d -m 0775 -o www-data -g www-data /var/www/html/storage /var/www/html/bootstrap/cache \
+    && mkdir -p storage/app/private/pipeline-tmp storage/app/private/documents/uploads storage/framework/{cache,sessions,views} storage/logs bootstrap/cache \
+    && install -d -m 0775 -o www-data -g www-data /var/www/html/storage /var/www/html/storage/app/private/pipeline-tmp /var/www/html/storage/app/private/documents/uploads /var/www/html/bootstrap/cache \
     && install -d -m 0755 /usr/share/agelto \
     && printf '%s\n' "$VENDOR_LOCK_SHA" > /usr/share/agelto/vendor-lock.sha \
     && chown -R root:root app bootstrap/app.php bootstrap/providers.php config database public resources routes vendor artisan \

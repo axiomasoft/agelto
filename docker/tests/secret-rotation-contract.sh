@@ -20,7 +20,7 @@ expect_fail() {
 
 bash -n "$script"
 matrix=$("$script" check)
-app_consumers='app,horizon,scheduler,process-relay,process-reconciler,process-feeder,process-projector,doctor'
+app_consumers='app,horizon,horizon-prepare,scheduler,process-relay,process-reconciler,process-feeder,process-projector,doctor'
 for credential in APP DB REDIS MINIO MINIO_ROOT; do
     expected="$app_consumers"
     case "$credential" in
@@ -64,7 +64,7 @@ for credential in APP DB REDIS MINIO MINIO_ROOT; do
     expected=$(sed -n "s/^$credential://p" <<<"$matrix" | tr ',' '\n')
     observed=$(sed -n "s/^verify-consumer:$credential://p" "$ROTATION_LOG")
     [[ $observed == "$expected" ]] || fail "$credential did not verify every declared consumer in order"
-    ! rg -n 'SENTINEL' "$ROTATION_LOG" "$state" >/dev/null
+    ! grep -En 'SENTINEL' "$ROTATION_LOG" "$state" >/dev/null
 done
 
 export ROTATION_LOG="$fixture_root/failure.log"
@@ -73,7 +73,7 @@ expect_fail 'partial DB cutover' env FAIL_CONSUMER=scheduler ROTATION_LOG="$ROTA
     --adapter "$adapter" --state-file "$fixture_root/failure.state" --lock-file "$lock"
 ! grep -q '^retire-old:' "$ROTATION_LOG"
 mapfile -t rollback_order < <(sed -n 's/^rollback-consumer:DB://p' "$ROTATION_LOG")
-[[ ${rollback_order[*]} == 'horizon app' ]] || fail 'partial cutover did not roll back consumers in reverse order'
+[[ ${rollback_order[*]} == 'horizon-prepare horizon app' ]] || fail 'partial cutover did not roll back consumers in reverse order'
 
 cp "$before" "$fixture_root/same"
 chmod 0600 "$fixture_root/same"
@@ -94,5 +94,23 @@ flock -u 8
 
 expect_fail 'live apply' "$script" apply
 grep -Fq 'minio_app_password' "$script" || fail 'rotation script must declare minio_app_password'
-! rg -n -- 'eval|\|\| true|SENTINEL|token|printf.*(before_file|next_file)|cat.*(before_file|next_file)' "$script" >/dev/null
+! grep -Fq 'horizon-prepare' <<<"$(sed -n 's/^MINIO_ROOT://p' <<<"$matrix")" || fail 'horizon-prepare must never consume MINIO_ROOT'
+
+# Non-root worker-prepare staged secret permissions & Zero-Secrets boundary
+stage_repo="$fixture_root/stage-repo"
+mkdir -p "$stage_repo/docker/scripts" "$stage_repo/local/secrets"
+cp "$root/docker/secrets.contract" "$stage_repo/docker/secrets.contract"
+bash "$root/docker/scripts/secrets-init.sh" --root "$stage_repo" >/dev/null
+for sec in app_key db_password redis_password minio_app_password; do
+    test "$(stat -c %a "$stage_repo/local/secrets/prepare/$sec")" = 640 || fail "staged prepare/$sec must be 0640"
+done
+for forbidden in proxyma_wire_digest_key minio_root_password admin_initial_password redis_acl; do
+    test ! -e "$stage_repo/local/secrets/prepare/$forbidden" || fail "forbidden secret $forbidden staged for prepare"
+done
+bash "$root/docker/scripts/secrets-init.sh" --root "$stage_repo" --rotate db_password >/dev/null
+test "$(stat -c %a "$stage_repo/local/secrets/prepare/db_password.next")" = 640 || fail 'rotated prepare db_password.next must be 0640'
+expect_fail 'prepare rejects leaked LLM key' env -i PATH="$PATH" APP_ENV=production APP_DEBUG=false HORIZON_ROLE=prepare GEMINI_API_KEY=leaked sh "$root/docker/php/entrypoint.d/10-secrets.sh"
+expect_fail 'prepare rejects proxyma wire key' env -i PATH="$PATH" APP_ENV=production APP_DEBUG=false HORIZON_ROLE=prepare PROXYMA_WIRE_DIGEST_KEY=leaked sh "$root/docker/php/entrypoint.d/10-secrets.sh"
+
+! grep -En -- 'eval|\|\| true|SENTINEL|token|printf.*(before_file|next_file)|cat.*(before_file|next_file)' "$script" >/dev/null
 printf 'Secret rotation contract passed\n'

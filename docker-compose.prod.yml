@@ -75,6 +75,9 @@ services:
       - no-new-privileges:true
     volumes:
       - app_storage:/var/www/html/storage
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+    tmpfs:
+      - /var/www/html/bootstrap/cache:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0775
     ports:
       - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8080}:8080"
     # File-backed secrets are generated into ignored local/secrets/.
@@ -87,6 +90,7 @@ services:
     environment: &prod_env
       APP_ENV: production
       APP_DEBUG: "false"
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/app-config.php
       APP_URL: ${APP_URL}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       DB_CONNECTION: pgsql
@@ -143,7 +147,7 @@ services:
     logging: *default_logging
 
   horizon:
-    image: ${IMAGE_TAG:+${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}agelto/worker-prepare:}${IMAGE_TAG:-image-tag-required.invalid/agelto/worker-prepare:unconfigured}
+    image: ${IMAGE_TAG:+${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}agelto/app:}${IMAGE_TAG:-image-tag-required.invalid/agelto/app:unconfigured}
     restart: unless-stopped
     # The FPM/Nginx base image uses SIGQUIT; Horizon listens for SIGTERM.
     stop_signal: SIGTERM
@@ -156,7 +160,7 @@ services:
     working_dir: /var/www/html
     mem_limit: 6g
     cpus: 4.0
-    pids_limit: 512
+    pids_limit: 1024
     # Решение ревизии БД (F-11 называет это дремлющим дефектом — Postgres нуждается в shm, не
     # PHP-воркер): блок ОСТАЁТСЯ здесь как есть, а не переносится. CLAUDE.md («Очереди: Laravel
     # Horizon») резервирует этот контейнер под будущую браузерную автоматизацию
@@ -167,7 +171,11 @@ services:
       - no-new-privileges:true
     volumes:
       - app_storage:/var/www/html/storage
-    command: ["php", "artisan", "horizon"]
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+      - prepare_workspaces:/var/www/html/storage/app/private/documents/uploads
+    tmpfs:
+      - /var/www/html/bootstrap/cache:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0775
+    command: ["php", "artisan", "horizon", "--environment=production-core"]
     secrets:
       - app_key
       - proxyma_wire_digest_key
@@ -175,18 +183,93 @@ services:
       - redis_password
       - minio_app_password
     healthcheck:
-      test: ["CMD-SHELL", "php artisan horizon:status 2>/dev/null | grep -qiE 'running' || exit 1"]
+      test: ["CMD-SHELL", "php artisan horizon:role-status --role=core --environment=production-core >/dev/null 2>&1 || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 30s
-    environment: *prod_env
+    environment:
+      <<: *prod_env
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/horizon-config.php
+      HORIZON_ENV: production-core
+      HORIZON_ROLE: core
+      HORIZON_NAME: horizon
     depends_on:
       app: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+      minio: { condition: service_healthy }
     networks:
       - agelto_network
+    logging: *default_logging
+
+  horizon-prepare:
+    image: ${IMAGE_TAG:+${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}agelto/worker-prepare:}${IMAGE_TAG:-image-tag-required.invalid/agelto/worker-prepare:unconfigured}
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: ${HORIZON_STOP_GRACE_PERIOD:-450s}
+    working_dir: /var/www/html
+    user: "33:33"
+    mem_limit: 4g
+    cpus: 4.0
+    pids_limit: 1024
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=1g,uid=33,gid=33,mode=1777
+      - /run/agelto-secrets:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0700
+      - /var/www/html/bootstrap/cache:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0775
+    volumes:
+      - horizon_prepare_storage:/var/www/html/storage
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+      - prepare_workspaces:/var/www/html/storage/app/private/documents/uploads
+    command: ["php", "artisan", "horizon", "--environment=prepare"]
+    secrets:
+      - source: prepare_app_key
+        target: app_key
+      - source: prepare_db_password
+        target: db_password
+      - source: prepare_redis_password
+        target: redis_password
+      - source: prepare_minio_app_password
+        target: minio_app_password
+    healthcheck:
+      test: ["CMD-SHELL", "php artisan horizon:role-status --role=prepare --environment=prepare >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    environment:
+      <<: *prod_env
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/horizon-prepare-config.php
+      HORIZON_ENV: prepare
+      HORIZON_ROLE: prepare
+      HORIZON_NAME: horizon-prepare
+      # Zero-Secrets isolation: never expose LLM, Telegram, AgentHub, or outbound Proxyma credentials to untrusted document converters.
+      GEMINI_API_KEY: ""
+      OPENAI_API_KEY: ""
+      OPENAI_ADMIN_KEY: ""
+      OPENAI_COMPATIBLE_API_KEY: ""
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CHAT_ID: ""
+      AGENTHUB_CLIENT_TOKEN: ""
+      AGENTHUB_WEBHOOK_SECRET: ""
+      AGENTHUB_ENABLED: "false"
+      PROXYMA_WIRE_DIGEST_KEY: ""
+      PROXYMA_WIRE_DIGEST_KEY_FILE: ""
+      SENTRY_LARAVEL_DSN: ""
+    depends_on:
+      app: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    networks:
+      - document-sandbox
     logging: *default_logging
 
   scheduler:
@@ -202,6 +285,10 @@ services:
       - no-new-privileges:true
     volumes:
       - app_storage:/var/www/html/storage
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+      - prepare_workspaces:/var/www/html/storage/app/private/documents/uploads
+    tmpfs:
+      - /var/www/html/bootstrap/cache:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0775
     command: ["php", "artisan", "schedule:work"]
     secrets:
       - app_key
@@ -215,11 +302,15 @@ services:
       timeout: 15s
       retries: 3
       start_period: 30s
-    environment: *prod_env
+    environment:
+      <<: *prod_env
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/workers-config.php
     depends_on:
       app: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+      minio: { condition: service_healthy }
     networks:
       - agelto_network
     logging: *default_logging
@@ -239,7 +330,11 @@ services:
     command: ["php", "artisan", "process:daemon", "relay"]
     volumes:
       - app_storage:/var/www/html/storage
-    environment: *prod_env
+    tmpfs:
+      - /var/www/html/bootstrap/cache:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0775
+    environment:
+      <<: *prod_env
+      APP_CONFIG_CACHE: /var/www/html/bootstrap/cache/workers-config.php
     secrets:
       - app_key
       - proxyma_wire_digest_key
@@ -250,6 +345,8 @@ services:
       app: { condition: service_healthy }
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+      minio: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "php", "artisan", "process:daemon", "relay", "--health"]
       interval: 10s
@@ -263,6 +360,10 @@ services:
   process-reconciler:
     <<: *process_daemon
     command: ["php", "artisan", "process:daemon", "reconcile"]
+    volumes:
+      - app_storage:/var/www/html/storage
+      - pipeline_tmp:/var/www/html/storage/app/private/pipeline-tmp
+      - prepare_workspaces:/var/www/html/storage/app/private/documents/uploads
     healthcheck:
       test: ["CMD", "php", "artisan", "process:daemon", "reconcile", "--health"]
       interval: 10s
@@ -334,6 +435,7 @@ services:
       retries: 10
     networks:
       - agelto_network
+      - document-sandbox
     logging: *default_logging
 
   redis:
@@ -367,6 +469,7 @@ services:
       retries: 10
     networks:
       - agelto_network
+      - document-sandbox
     logging: *default_logging
 
   redis-cache:
@@ -391,6 +494,7 @@ services:
       retries: 10
     networks:
       - agelto_network
+      - document-sandbox
     logging: *default_logging
 
   redis-session:
@@ -445,11 +549,15 @@ services:
       retries: 10
     networks:
       - agelto_network
+      - document-sandbox
     logging: *default_logging
 
 networks:
   agelto_network:
     driver: bridge
+  document-sandbox:
+    driver: bridge
+    internal: true
 
 volumes:
   pgsql_data:
@@ -458,6 +566,9 @@ volumes:
   redis_session_data:
   minio_data:
   app_storage:
+  horizon_prepare_storage:
+  pipeline_tmp:
+  prepare_workspaces:
 
 secrets:
   app_key:
@@ -474,3 +585,11 @@ secrets:
     file: ./local/secrets/minio_root_password
   minio_app_password:
     file: ./local/secrets/minio_app_password
+  prepare_app_key:
+    file: ./local/secrets/prepare/app_key
+  prepare_db_password:
+    file: ./local/secrets/prepare/db_password
+  prepare_redis_password:
+    file: ./local/secrets/prepare/redis_password
+  prepare_minio_app_password:
+    file: ./local/secrets/prepare/minio_app_password

@@ -48,6 +48,30 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Horizon Environment
+    |--------------------------------------------------------------------------
+    |
+    | Allows splitting worker containers (e.g. "production-core", "local-core",
+    | and Zero-Secrets "prepare") without duplicating queue definitions.
+    |
+    */
+
+    'env' => env('HORIZON_ENV'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Horizon Role
+    |--------------------------------------------------------------------------
+    |
+    | Logical worker role ("core" or "prepare") used for role-scoped health
+    | checks and Zero-Secrets isolation.
+    |
+    */
+
+    'role' => env('HORIZON_ROLE'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Horizon Redis Connection
     |--------------------------------------------------------------------------
     |
@@ -325,9 +349,53 @@ return [
             ],
         ],
 
+        'production-core' => [
+            'supervisor-1' => [
+                'maxProcesses' => 10,
+                'balanceMaxShift' => 1,
+                'balanceCooldown' => 3,
+            ],
+            'supervisor-process-prepare' => [
+                'maxProcesses' => 0,
+            ],
+        ],
+
         'local' => [
             'supervisor-1' => [
                 'maxProcesses' => 3,
+            ],
+        ],
+
+        'local-core' => [
+            'supervisor-1' => [
+                'maxProcesses' => 3,
+            ],
+            'supervisor-process-prepare' => [
+                'maxProcesses' => 0,
+            ],
+        ],
+
+        'prepare' => [
+            'supervisor-1' => [
+                'maxProcesses' => 0,
+            ],
+            'supervisor-process-listing' => [
+                'maxProcesses' => 0,
+            ],
+            'supervisor-process-acquisition' => [
+                'maxProcesses' => 0,
+            ],
+            'supervisor-process-download' => [
+                'maxProcesses' => 0,
+            ],
+            'supervisor-process-prepare' => [
+                'maxProcesses' => (int) env('HORIZON_PREPARE_MAX_PROCESSES', 8),
+            ],
+            'supervisor-process-ai' => [
+                'maxProcesses' => 0,
+            ],
+            'supervisor-process-publication' => [
+                'maxProcesses' => 0,
             ],
         ],
     ],

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Health\ReadinessCheckCode;
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\User;
@@ -28,7 +29,22 @@ beforeEach(function (): void {
     $admin->assignRole(SuperAdminRole::class);
 
     $masters = Mockery::mock(MasterSupervisorRepository::class);
-    $masters->shouldReceive('all')->andReturn([(object) ['status' => 'running']]);
+    $masters->shouldReceive('all')->andReturn([
+        (object) [
+            'name' => 'core-master',
+            'environment' => 'production-core',
+            'pid' => 101,
+            'status' => 'running',
+            'supervisors' => ['core-master:supervisor-1', 'core-master:supervisor-process-ai'],
+        ],
+        (object) [
+            'name' => 'prepare-master',
+            'environment' => 'prepare',
+            'pid' => 102,
+            'status' => 'running',
+            'supervisors' => ['prepare-master:supervisor-process-prepare'],
+        ],
+    ]);
     $this->instance(MasterSupervisorRepository::class, $masters);
 
     ApplicationReadiness::recordSchedulerHeartbeat();
@@ -147,3 +163,101 @@ test('соединение pgsql фиксирует часовой пояс UTC,
     ));
     expect($timeoutMs)->toBeGreaterThanOrEqual(1)->toBeLessThanOrEqual(500);
 });
+
+test('ApplicationReadiness в split-развёртывании требует одновременной работы core и prepare мастеров Horizon', function (array $mastersList, bool $expectedPassed): void {
+    $masters = Mockery::mock(MasterSupervisorRepository::class);
+    $masters->shouldReceive('all')->andReturn($mastersList);
+    $this->instance(MasterSupervisorRepository::class, $masters);
+
+    $horizon = collect(app(ApplicationReadiness::class)->check(only: [ReadinessCheckCode::Horizon]))
+        ->sole(fn ($result): bool => $result->code === ReadinessCheckCode::Horizon);
+
+    expect($horizon->passed)->toBe($expectedPassed);
+})->with([
+    'both production-core and prepare running' => [[
+        (object) [
+            'name' => 'core-1',
+            'environment' => 'production-core',
+            'status' => 'running',
+            'supervisors' => ['core-1:supervisor-1', 'core-1:supervisor-process-ai'],
+        ],
+        (object) [
+            'name' => 'prepare-1',
+            'environment' => 'prepare',
+            'status' => 'running',
+            'supervisors' => ['prepare-1:supervisor-process-prepare'],
+        ],
+    ], true],
+    'both local-core and prepare running' => [[
+        (object) [
+            'name' => 'core-local',
+            'environment' => 'local-core',
+            'status' => 'running',
+            'supervisors' => ['core-local:supervisor-1'],
+        ],
+        (object) [
+            'name' => 'prepare-local',
+            'environment' => 'prepare',
+            'status' => 'running',
+            'supervisors' => ['prepare-local:supervisor-process-prepare'],
+        ],
+    ], true],
+    'only core running without prepare' => [[
+        (object) [
+            'name' => 'core-only',
+            'environment' => 'production-core',
+            'status' => 'running',
+            'supervisors' => ['core-only:supervisor-1'],
+        ],
+    ], false],
+    'only prepare running without core' => [[
+        (object) [
+            'name' => 'prepare-only',
+            'environment' => 'prepare',
+            'status' => 'running',
+            'supervisors' => ['prepare-only:supervisor-process-prepare'],
+        ],
+    ], false],
+    'prepare paused while core running' => [[
+        (object) [
+            'name' => 'core-1',
+            'environment' => 'production-core',
+            'status' => 'running',
+            'supervisors' => ['core-1:supervisor-1'],
+        ],
+        (object) [
+            'name' => 'prepare-paused',
+            'environment' => 'prepare',
+            'status' => 'paused',
+            'supervisors' => ['prepare-paused:supervisor-process-prepare'],
+        ],
+    ], false],
+    'prepare running with empty supervisors' => [[
+        (object) [
+            'name' => 'core-1',
+            'environment' => 'production-core',
+            'status' => 'running',
+            'supervisors' => ['core-1:supervisor-1'],
+        ],
+        (object) [
+            'name' => 'prepare-empty',
+            'environment' => 'prepare',
+            'status' => 'running',
+            'supervisors' => [],
+        ],
+    ], false],
+    'core leaked prepare supervisor' => [[
+        (object) [
+            'name' => 'core-leaked',
+            'environment' => 'production-core',
+            'status' => 'running',
+            'supervisors' => ['core-leaked:supervisor-1', 'core-leaked:supervisor-process-prepare'],
+        ],
+        (object) [
+            'name' => 'prepare-1',
+            'environment' => 'prepare',
+            'status' => 'running',
+            'supervisors' => ['prepare-1:supervisor-process-prepare'],
+        ],
+    ], false],
+]);

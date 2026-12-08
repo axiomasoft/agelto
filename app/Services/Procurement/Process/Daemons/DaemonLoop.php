@@ -74,9 +74,10 @@ final class DaemonLoop
             ProcessLog::daemonError($kindValue, 'heartbeat_register_failed', $failure);
         }
         $this->notifySupervisor('ready', $kindValue, $instance->value);
-        $heartbeat = function () use ($daemon, $instance, $heartbeatNs, &$lastBeat, &$reportedError): void {
+        $heartbeat = function () use ($daemon, $instance, $heartbeatNs, $kindValue, &$lastBeat, &$reportedError): void {
             if ($this->clock->monotonicNs() - $lastBeat >= $heartbeatNs) {
                 $this->beat($daemon, $instance, $reportedError);
+                $this->notifySupervisor('heartbeat', $kindValue, $instance->value, $reportedError);
                 $lastBeat = $this->clock->monotonicNs();
             }
         };

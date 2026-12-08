@@ -8,7 +8,6 @@ use App\Services\Storage\PartitionMaintenanceService;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
@@ -29,13 +28,13 @@ final class MaintainPartitions extends Command
 {
     public function handle(PartitionMaintenanceService $service = new PartitionMaintenanceService): int
     {
-        return DB::transaction(function () use ($service): int {
-            if (! $service->acquireAdvisoryLock()) {
-                $this->info('Обслуживание партиций уже выполняется другим процессом.');
+        if (! $service->acquireAdvisoryLock()) {
+            $this->info('Обслуживание партиций уже выполняется другим процессом.');
 
-                return self::SUCCESS;
-            }
+            return self::SUCCESS;
+        }
 
+        try {
             if ($service->maintain()) {
                 $this->info('Партиции обновлены через pg_partman (run_maintenance, вкл. retention-DROP по part_config).');
 
@@ -45,6 +44,8 @@ final class MaintainPartitions extends Command
             $this->info('pg_partman недоступен — партиции досозданы и просрочённые дропнуты fallback-командой.');
 
             return self::SUCCESS;
-        });
+        } finally {
+            $service->releaseAdvisoryLock();
+        }
     }
 }

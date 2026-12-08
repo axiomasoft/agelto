@@ -86,6 +86,27 @@ impl SupervisorState {
                 },
             );
         }
+        for hb in &cfg.heartbeats {
+            let display_name = hb.display_name().to_string();
+            services.insert(
+                display_name.clone(),
+                ServiceStatus {
+                    name: display_name,
+                    critical: hb.critical,
+                    health: ServiceHealth::Starting,
+                    active_pid: None,
+                    rss_bytes: 0,
+                    uptime_secs: 0,
+                    last_event: None,
+                    last_error_code: None,
+                    last_progress_epoch_ms: None,
+                    restarts_total: 0,
+                    rotations_total: 0,
+                    rotation_failures_total: 0,
+                    stalls_total: 0,
+                },
+            );
+        }
         let mut checks = BTreeMap::new();
         for chk in &cfg.checks {
             checks.insert(

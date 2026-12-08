@@ -21,7 +21,9 @@ use crate::config::Config;
 use crate::dgram::{bind_datagram_socket, run_dgram_listener};
 use crate::process::enable_subreaper;
 use crate::state::{SharedState, SupervisorState};
-use crate::supervisor::{SupervisorContext, spawn_service_supervisors};
+use crate::supervisor::{
+    SupervisorContext, spawn_external_heartbeat_monitors, spawn_service_supervisors,
+};
 use crate::watchdog::spawn_watchdog_tasks;
 
 pub struct RunningSupervisor {
@@ -49,6 +51,16 @@ pub async fn start_supervisor(
         let (tx, rx) = mpsc::unbounded_channel();
         routes.insert(svc.name.clone(), tx);
         rxs.insert(svc.name.clone(), rx);
+    }
+    let mut hb_rxs = HashMap::new();
+    for hb in &cfg.heartbeats {
+        let (tx, rx) = mpsc::unbounded_channel();
+        routes.insert(hb.name.clone(), tx.clone());
+        let display_name = hb.display_name().to_string();
+        if display_name != hb.name {
+            routes.insert(display_name, tx);
+        }
+        hb_rxs.insert(hb.name.clone(), rx);
     }
 
     let listener = TcpListener::bind(&cfg.supervisor.listen_addr)
@@ -80,7 +92,15 @@ pub async fn start_supervisor(
     );
 
     let watchdog_handles =
-        spawn_watchdog_tasks(cfg.checks.clone(), state.clone(), alerts, shutdown_rx.clone());
+        spawn_watchdog_tasks(cfg.checks.clone(), state.clone(), alerts.clone(), shutdown_rx.clone());
+    let heartbeat_handles = spawn_external_heartbeat_monitors(
+        cfg.heartbeats.clone(),
+        cfg.supervisor.rss_poll_ms,
+        state.clone(),
+        alerts,
+        shutdown_rx.clone(),
+        hb_rxs,
+    );
 
     let mut http_shutdown = shutdown_rx.clone();
     let http_task = tokio::spawn(async move {
@@ -102,6 +122,9 @@ pub async fn start_supervisor(
             let _ = h.await;
         }
         for h in watchdog_handles {
+            let _ = h.await;
+        }
+        for h in heartbeat_handles {
             let _ = h.await;
         }
         dgram_task.abort();

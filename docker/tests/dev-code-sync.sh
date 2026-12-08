@@ -41,6 +41,9 @@ export CODE_SYNC_SECRET_DIR="$temp_dir/local/secrets"
     for name in app_key proxyma_wire_digest_key db_password redis_password redis_acl minio_root_password minio_app_password; do
         printf '  %s:\n    file: "${CODE_SYNC_SECRET_DIR:?}/%s"\n' "$name" "$name"
     done
+    for name in app_key db_password redis_password minio_app_password; do
+        printf '  prepare_%s:\n    file: "${CODE_SYNC_SECRET_DIR:?}/prepare/%s"\n' "$name" "$name"
+    done
 } > "$temp_dir/secrets.yml"
 
 "${compose[@]}" up --detach --no-deps --build app

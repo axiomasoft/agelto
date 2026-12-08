@@ -32,8 +32,71 @@ compose=(
     --project-directory "$root_dir"
     --project-name "$COMPOSE_PROJECT_NAME"
     --env-file "$root_dir/$env_file"
-    -f "$root_dir/docker-compose.prod.yml"
 )
+
+supervisor_overlay=false
+compose_files=()
+if [[ -n "${COMPOSE_FILE:-}" ]]; then
+    sep=${COMPOSE_PATH_SEPARATOR:-:}
+    IFS="$sep" read -r -a raw_compose_files <<<"$COMPOSE_FILE"
+    for item in "${raw_compose_files[@]}"; do
+        [[ -n "$item" ]] || continue
+        if [[ "$item" != /* ]]; then
+            item="$root_dir/$item"
+        fi
+        compose_files+=("$item")
+        if [[ "$item" == */compose.supervisor.yml || "$item" == "$root_dir/docker/compose.supervisor.yml" ]]; then
+            supervisor_overlay=true
+        fi
+    done
+fi
+
+if (( ${#compose_files[@]} == 0 )); then
+    compose_files+=("$root_dir/docker-compose.prod.yml")
+fi
+
+case "${AGELTO_SUPERVISOR_ENABLED:-}" in
+    1|true|TRUE|yes|YES)
+        supervisor_overlay=true
+        ;;
+    0|false|FALSE|no|NO)
+        supervisor_overlay=false
+        ;;
+    '')
+        if ! "$supervisor_overlay"; then
+            supervisor_containers=$(docker ps -a -q \
+                --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+                --filter "label=com.docker.compose.service=agelto-supervisor") || {
+                echo 'Failed to inspect existing agelto-supervisor containers' >&2
+                exit 1
+            }
+            if [[ -n "$supervisor_containers" ]]; then
+                supervisor_overlay=true
+            fi
+        fi
+        ;;
+    *)
+        echo "Invalid AGELTO_SUPERVISOR_ENABLED value: ${AGELTO_SUPERVISOR_ENABLED}" >&2
+        exit 64
+        ;;
+esac
+
+if "$supervisor_overlay"; then
+    has_supervisor_file=false
+    for item in "${compose_files[@]}"; do
+        if [[ "$item" == */compose.supervisor.yml ]]; then
+            has_supervisor_file=true
+            break
+        fi
+    done
+    if ! "$has_supervisor_file"; then
+        compose_files+=("$root_dir/docker/compose.supervisor.yml")
+    fi
+fi
+
+for item in "${compose_files[@]}"; do
+    compose+=(-f "$item")
+done
 
 "${compose[@]}" config >/dev/null
 
@@ -49,7 +112,12 @@ if [[ "$deploy_class" == 'image-promotion' ]]; then
     worker_image="$prefix/worker-prepare:$IMAGE_TAG"
     doctor_image="$prefix/doctor:$IMAGE_TAG"
     postgres_image="$prefix/postgres:$IMAGE_TAG"
-    for image in "$app_image" "$worker_image" "$doctor_image" "$postgres_image"; do
+    pull_images=("$app_image" "$worker_image" "$doctor_image" "$postgres_image")
+    if "$supervisor_overlay"; then
+        supervisor_image="$prefix/supervisor:$IMAGE_TAG"
+        pull_images+=("$supervisor_image")
+    fi
+    for image in "${pull_images[@]}"; do
         docker pull "$image"
     done
 
@@ -70,6 +138,10 @@ if [[ "$deploy_class" == 'image-promotion' ]]; then
         echo "Image $postgres_image revision label mismatch" >&2
         exit 2
     fi
+    if "$supervisor_overlay" && [[ "$(docker image inspect --format "$revision_label" "$supervisor_image")" != "${app_labels%%:*}" ]]; then
+        echo "Image $supervisor_image revision label mismatch" >&2
+        exit 2
+    fi
     if [[ -n "${EXPECTED_SOURCE_SHA:-}" && "${app_labels%%:*}" != "$EXPECTED_SOURCE_SHA" ]]; then
         echo "Image $app_image revision does not match EXPECTED_SOURCE_SHA" >&2
         exit 2
@@ -77,9 +149,24 @@ if [[ "$deploy_class" == 'image-promotion' ]]; then
     exit 0
 fi
 
+has_existing_secrets=false
+for secret_name in app_key db_password redis_password minio_app_password; do
+    if [[ -e "$root_dir/local/secrets/$secret_name" ]]; then
+        has_existing_secrets=true
+        break
+    fi
+done
+if "$has_existing_secrets"; then
+    bash "$root_dir/docker/scripts/secrets-init.sh" --root "$root_dir" --stage-prepare
+fi
+
 # Every invalidation class consumes an already promoted immutable image. Production hosts never
 # build application images: the class selects operator intent/preflight, not a host-side build path.
-services=(app horizon scheduler process-relay process-reconciler process-feeder process-projector)
-"${compose[@]}" pull "${services[@]}"
-"${compose[@]}" up -d --no-build --wait --remove-orphans "${services[@]}"
+services=(app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector)
+up_services=("${services[@]}")
+if "$supervisor_overlay"; then
+    up_services+=(agelto-supervisor)
+fi
+"${compose[@]}" pull "${up_services[@]}"
+"${compose[@]}" up -d --no-build --wait --remove-orphans "${up_services[@]}"
 "${compose[@]}" exec -T app php artisan app:readiness --format=agent

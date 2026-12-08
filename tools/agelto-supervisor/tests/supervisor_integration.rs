@@ -17,7 +17,8 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, watch};
 
 use agelto_supervisor::config::{
-    AlertsConfig, CheckConfig, CheckKind, Config, ReadyMode, ServiceConfig, SupervisorConfig,
+    AlertsConfig, CheckConfig, CheckKind, Config, HeartbeatConfig, ReadyMode, ServiceConfig,
+    SupervisorConfig,
 };
 use agelto_supervisor::process::{read_disk_free_percent, read_proc_rss_bytes};
 use agelto_supervisor::start_supervisor;
@@ -58,6 +59,7 @@ fn base_config(dir: &TempDir, services: Vec<ServiceConfig>, checks: Vec<CheckCon
             rss_poll_ms: 100,
         },
         services,
+        heartbeats: vec![],
         checks,
         alerts: AlertsConfig {
             webhook_url: None,
@@ -337,6 +339,63 @@ else:
         })
         .await;
     }
+
+    let _ = tx.send(true);
+    let _ = sup.handle.await;
+}
+
+#[tokio::test]
+async fn heartbeat_during_stalled_tick_does_not_reset_stall_timeout() {
+    let dir = TempDir::new().unwrap();
+    let first_run = dir.path().join("stalled_with_hb_once");
+
+    let script = format!(
+        r#"
+import json, os, socket, time
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+addr = os.environ['AGELTO_SUPERVISOR_SOCK']
+role = os.environ['AGELTO_SUPERVISOR_ROLE']
+pid = os.getpid()
+sock.sendto(json.dumps({{"event": "ready", "daemon": role, "pid": pid}}).encode(), addr)
+if not os.path.exists({first_run:?}):
+    open({first_run:?}, 'w').write('1')
+    sock.sendto(json.dumps({{"event": "tick_start", "daemon": role, "pid": pid}}).encode(), addr)
+    # Keep sending heartbeat every 150ms without tick_done; stall_timeout_secs=1 must still trip.
+    while True:
+        time.sleep(0.15)
+        sock.sendto(json.dumps({{"event": "heartbeat", "daemon": role, "pid": pid, "error_code": None}}).encode(), addr)
+else:
+    while True:
+        sock.sendto(json.dumps({{"event": "tick_start", "daemon": role, "pid": pid}}).encode(), addr)
+        sock.sendto(json.dumps({{"event": "tick_done", "daemon": role, "pid": pid, "error_code": None}}).encode(), addr)
+        time.sleep(0.2)
+"#,
+        first_run = first_run.to_string_lossy().to_string(),
+    );
+
+    let mut svc = base_service("relay", &script);
+    svc.stall_timeout_secs = Some(1);
+    let cfg = base_config(&dir, vec![svc], vec![]);
+
+    let (tx, rx) = watch::channel(false);
+    let sup = start_supervisor(cfg, rx).await.unwrap();
+    let client = reqwest::Client::new();
+    let base_url = format!("http://{}", sup.addr);
+
+    wait_until(Duration::from_secs(8), || async {
+        let Ok(resp) = client.get(format!("{base_url}/healthz")).send().await else {
+            return false;
+        };
+        let Ok(val) = resp.json::<Value>().await else {
+            return false;
+        };
+        val["services"]["relay"]["stalls_total"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+            && val["services"]["relay"]["health"].as_str() == Some("healthy")
+    })
+    .await;
 
     let _ = tx.send(true);
     let _ = sup.handle.await;
@@ -634,4 +693,141 @@ async fn watchdog_checks_alert_dedup_recovery_and_cli_probe_validate() {
     let _ = tx.send(true);
     let _ = sup.handle.await;
     mock_server.abort();
+}
+
+#[tokio::test]
+async fn external_heartbeat_routes_gate_readiness_and_validate_sidecar_toml() {
+    use std::os::unix::net::UnixDatagram;
+
+    let bin = env!("CARGO_BIN_EXE_agelto-supervisor");
+    let sidecar_cfg = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("docker")
+        .join("supervisor")
+        .join("supervisor.sidecar.toml");
+    assert!(
+        TokioCommand::new(bin)
+            .args(["validate", "--config", sidecar_cfg.to_str().unwrap()])
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+
+    let dir = TempDir::new().unwrap();
+    let mut cfg = base_config(&dir, vec![], vec![]);
+    cfg.heartbeats = vec![
+        ("feed", "process-feeder"),
+        ("relay", "process-relay"),
+        ("project", "process-projector"),
+        ("reconcile", "process-reconciler"),
+    ]
+    .into_iter()
+    .map(|(route, svc_name)| HeartbeatConfig {
+        name: route.to_string(),
+        service_name: Some(svc_name.to_string()),
+        critical: true,
+        expiry_secs: 1,
+        startup_grace_secs: Some(5),
+    })
+    .collect();
+
+    let sock_path = cfg.supervisor.socket_path.clone();
+    let (tx, rx) = watch::channel(false);
+    let sup = start_supervisor(cfg, rx).await.unwrap();
+    let client = reqwest::Client::new();
+    let base_url = format!("http://{}", sup.addr);
+
+    // Initially not ready while external daemons have not heartbeated
+    assert_eq!(
+        client
+            .get(format!("{base_url}/readyz"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    let sender = UnixDatagram::unbound().unwrap();
+    for (idx, route) in ["feed", "relay", "project", "reconcile"].iter().enumerate() {
+        let payload = serde_json::json!({
+            "event": "ready",
+            "daemon": route,
+            "pid": 1000 + idx,
+        });
+        sender.send_to(payload.to_string().as_bytes(), &sock_path).unwrap();
+    }
+
+    wait_until(Duration::from_secs(3), || async {
+        client
+            .get(format!("{base_url}/readyz"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == StatusCode::OK)
+    })
+    .await;
+
+    // Keep 3 daemons alive while letting 'reconcile' expire past expiry_secs=1
+    let deadline = Instant::now() + Duration::from_millis(1400);
+    while Instant::now() < deadline {
+        for (idx, route) in ["feed", "relay", "project"].iter().enumerate() {
+            let payload = serde_json::json!({
+                "event": "heartbeat",
+                "daemon": route,
+                "pid": 1000 + idx,
+            });
+            sender.send_to(payload.to_string().as_bytes(), &sock_path).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    wait_until(Duration::from_secs(3), || async {
+        client
+            .get(format!("{base_url}/readyz"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == StatusCode::SERVICE_UNAVAILABLE)
+    })
+    .await;
+
+    let health: Value = client
+        .get(format!("{base_url}/healthz"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        health["services"]["process-reconciler"]["health"].as_str(),
+        Some("down")
+    );
+    assert_eq!(
+        health["services"]["process-reconciler"]["last_error_code"].as_str(),
+        Some("heartbeat_expired")
+    );
+
+    // Resume 'reconcile' and verify readiness recovers to 200
+    for (idx, route) in ["feed", "relay", "project", "reconcile"].iter().enumerate() {
+        let payload = serde_json::json!({
+            "event": "heartbeat",
+            "daemon": route,
+            "pid": 1000 + idx,
+        });
+        sender.send_to(payload.to_string().as_bytes(), &sock_path).unwrap();
+    }
+
+    wait_until(Duration::from_secs(3), || async {
+        client
+            .get(format!("{base_url}/readyz"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == StatusCode::OK)
+    })
+    .await;
+
+    let _ = tx.send(true);
+    let _ = sup.handle.await;
 }

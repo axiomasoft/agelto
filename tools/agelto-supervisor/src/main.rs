@@ -61,8 +61,9 @@ async fn main() -> ExitCode {
         Commands::Validate { config } => match Config::from_file(&config) {
             Ok(cfg) => {
                 println!(
-                    "valid: {} services, {} checks, listen={}",
+                    "valid: {} services, {} heartbeats, {} checks, listen={}",
                     cfg.services.len(),
+                    cfg.heartbeats.len(),
                     cfg.checks.len(),
                     cfg.supervisor.listen_addr
                 );

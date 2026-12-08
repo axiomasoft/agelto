@@ -11,6 +11,8 @@ use RuntimeException;
 /** Coverage is derived from PostgreSQL bounds, independent of partman naming. */
 final readonly class PartitionCoverage
 {
+    private const string TABLE_IDENTIFIER_PATTERN = '/^(?:[a-z][a-z0-9_]*\.)?[a-z][a-z0-9_]*$/D';
+
     /** @param list<Carbon> $dates */
     public function ensureMonths(string $table, array $dates): void
     {
@@ -31,12 +33,15 @@ final readonly class PartitionCoverage
 
     public function ensure(string $table, Carbon $from, Carbon $to): void
     {
-        if (preg_match('/^[a-z][a-z0-9_]*$/D', $table) !== 1) {
+        if (preg_match(self::TABLE_IDENTIFIER_PATTERN, $table) !== 1) {
             throw new RuntimeException('Invalid partition parent identifier.');
         }
-        DB::transaction(function () use ($table, $from, $to): void {
+
+        $lockSqlTarget = $this->formatTableSql($table);
+
+        DB::transaction(function () use ($table, $lockSqlTarget, $from, $to): void {
             DB::statement("SET LOCAL lock_timeout = '3s'");
-            DB::statement("LOCK TABLE {$table} IN SHARE UPDATE EXCLUSIVE MODE");
+            DB::statement("LOCK TABLE {$lockSqlTarget} IN SHARE UPDATE EXCLUSIVE MODE");
             $rows = DB::select('SELECT pg_get_expr(c.relpartbound, c.oid) AS bounds FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = to_regclass(?)', [$table]);
             $intervals = [];
             foreach ($rows as $row) {
@@ -69,7 +74,7 @@ final readonly class PartitionCoverage
 
     public function hasCoverageFor(string $table, Carbon $date): bool
     {
-        if (preg_match('/^[a-z][a-z0-9_]*$/D', $table) !== 1) {
+        if (preg_match(self::TABLE_IDENTIFIER_PATTERN, $table) !== 1) {
             throw new RuntimeException('Invalid partition parent identifier.');
         }
 
@@ -93,6 +98,8 @@ final readonly class PartitionCoverage
 
     private function createGap(string $table, Carbon $from, Carbon $to): void
     {
+        $parentSql = $this->formatTableSql($table);
+
         // Split on month boundaries for retention. A partial month uses a deterministic suffix.
         while ($from->lt($to)) {
             $end = $from->copy()->startOfMonth()->addMonth();
@@ -101,10 +108,21 @@ final readonly class PartitionCoverage
             }
             $suffix = $from->isStartOfDay() && $from->day === 1 && $end->day === 1
                 ? $from->format('Y_m') : 'r_'.substr(hash('sha256', $from->toIso8601String().$end->toIso8601String()), 0, 12);
-            $partition = $table.'_'.$suffix;
+            $partitionSql = $this->formatTableSql($table.'_'.$suffix);
             // Deliberately no IF NOT EXISTS: an unrelated same-name table is a configuration error.
-            DB::statement("CREATE TABLE {$partition} PARTITION OF {$table} FOR VALUES FROM ('{$from->toIso8601String()}') TO ('{$end->toIso8601String()}')");
+            DB::statement("CREATE TABLE {$partitionSql} PARTITION OF {$parentSql} FOR VALUES FROM ('{$from->toIso8601String()}') TO ('{$end->toIso8601String()}')");
             $from = $end;
         }
+    }
+
+    private function formatTableSql(string $identifier): string
+    {
+        if (! str_contains($identifier, '.')) {
+            return $identifier;
+        }
+
+        [$schema, $name] = explode('.', $identifier, 2);
+
+        return '"'.str_replace('"', '""', $schema).'"."'.str_replace('"', '""', $name).'"';
     }
 }

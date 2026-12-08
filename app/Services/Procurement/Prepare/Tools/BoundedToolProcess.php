@@ -18,6 +18,8 @@ use Symfony\Component\Process\Process;
 /** No shell, alarms or heartbeat fork. The independent wrapper enforces the hard wall bound. */
 final readonly class BoundedToolProcess
 {
+    public const int DEFAULT_MEMORY_BYTES = 2_147_483_648;
+
     private const int MAX_STDERR_BYTES = 1_048_576;
 
     private const array ALLOWED_ENV = [
@@ -43,7 +45,7 @@ final readonly class BoundedToolProcess
         ?ExecutionContext $execution,
         float $deadline,
         int $tmpBytes = 1073741824,
-        int $memoryBytes = 4294967296,
+        int $memoryBytes = self::DEFAULT_MEMORY_BYTES,
         int $cpuSeconds = 200,
         bool $includeStderr = false,
         ?string $inputPath = null,
@@ -284,6 +286,12 @@ final readonly class BoundedToolProcess
     }
 
     /** @return array<string, string|false> */
+    public function sanitizeEnvironment(string $directory, string $proofToken = ''): array
+    {
+        return $this->supervisorEnv($directory, $proofToken);
+    }
+
+    /** @return array<string, string|false> */
     private function supervisorEnv(string $directory, string $proofToken): array
     {
         $env = [];
@@ -294,14 +302,20 @@ final readonly class BoundedToolProcess
         }
         foreach (self::ALLOWED_ENV as $key) {
             $value = getenv($key);
-            if (is_string($value) && $value !== '') {
+            if (! is_string($value) || $value === '') {
+                $candidate = $_ENV[$key] ?? $_SERVER[$key] ?? null;
+                $value = is_string($candidate) ? $candidate : '';
+            }
+            if ($value !== '') {
                 $env[$key] = $value;
             }
         }
         $env['TMPDIR'] = $directory;
         $env['HOME'] = $directory;
         $env['OMP_THREAD_LIMIT'] = '1';
-        $env['_AGELTO_SUPERVISOR_TOKEN'] = $proofToken;
+        if ($proofToken !== '') {
+            $env['_AGELTO_SUPERVISOR_TOKEN'] = $proofToken;
+        }
         if (function_exists('app') && app()->bound('env') && app()->environment('testing')) {
             $testLog = config('documents.prepare.test_tool_log');
             if (is_string($testLog) && $testLog !== '') {

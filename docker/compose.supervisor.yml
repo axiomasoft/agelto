@@ -1,12 +1,14 @@
-# Opt-in overlay for running agelto-supervisor as an external watchdog/controller sidecar.
-# Usage: docker compose -f docker-compose.prod.yml -f docker/compose.supervisor.yml up -d agelto-supervisor
+# Opt-in overlay for running agelto-supervisor as an external monitoring sidecar.
+# Usage: docker compose -f docker-compose.prod.yml -f docker/compose.supervisor.yml up -d
 
 services:
   agelto-supervisor:
+    image: ${IMAGE_TAG:+${IMAGE_REGISTRY:+${IMAGE_REGISTRY}/}agelto/supervisor:}${IMAGE_TAG:-image-tag-required.invalid/agelto/supervisor:unconfigured}
     build:
-      context: ..
+      context: .
       dockerfile: docker/supervisor/Dockerfile
     restart: unless-stopped
+    user: "33:33"
     read_only: true
     init: true
     security_opt:
@@ -14,12 +16,19 @@ services:
     cap_drop:
       - ALL
     tmpfs:
-      - /tmp/agelto-supervisor:rw,noexec,nosuid,size=16m
+      - /tmp/agelto-supervisor:rw,noexec,nosuid,nodev,size=16m,uid=33,gid=33,mode=0700
     mem_limit: 128m
     cpus: 0.5
     pids_limit: 64
+    environment:
+      AGELTO_SUPERVISOR_SOCK: /var/run/agelto-supervisor/supervisor.sock
+      RUST_LOG: ${SUPERVISOR_LOG_LEVEL:-info}
     volumes:
-      - ../tools/agelto-supervisor/supervisor.example.toml:/etc/agelto/supervisor.toml:ro
+      - ./docker/supervisor/supervisor.sidecar.toml:/etc/agelto/supervisor.toml:ro
+      - supervisor_sock:/var/run/agelto-supervisor
+      - app_storage:/var/www/html/storage:ro
+    depends_on:
+      app: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "/usr/local/bin/agelto-supervisor", "probe", "--url", "http://127.0.0.1:9191", "--ready"]
       interval: 15s
@@ -28,3 +37,34 @@ services:
       start_period: 15s
     networks:
       - agelto_network
+
+  process-relay:
+    environment:
+      AGELTO_SUPERVISOR_SOCK: /var/run/agelto-supervisor/supervisor.sock
+      AGELTO_SUPERVISOR_ROLE: relay
+    volumes:
+      - supervisor_sock:/var/run/agelto-supervisor
+
+  process-reconciler:
+    environment:
+      AGELTO_SUPERVISOR_SOCK: /var/run/agelto-supervisor/supervisor.sock
+      AGELTO_SUPERVISOR_ROLE: reconcile
+    volumes:
+      - supervisor_sock:/var/run/agelto-supervisor
+
+  process-feeder:
+    environment:
+      AGELTO_SUPERVISOR_SOCK: /var/run/agelto-supervisor/supervisor.sock
+      AGELTO_SUPERVISOR_ROLE: feed
+    volumes:
+      - supervisor_sock:/var/run/agelto-supervisor
+
+  process-projector:
+    environment:
+      AGELTO_SUPERVISOR_SOCK: /var/run/agelto-supervisor/supervisor.sock
+      AGELTO_SUPERVISOR_ROLE: project
+    volumes:
+      - supervisor_sock:/var/run/agelto-supervisor
+
+volumes:
+  supervisor_sock:

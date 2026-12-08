@@ -39,6 +39,51 @@ test "$first" = "$(sha256sum "$repo/local/secrets"/{app_key,proxyma_wire_digest_
 test "$(stat -c %a "$repo/local/secrets/app_key")" = 600
 test "$(stat -c %a "$repo/local/secrets/proxyma_wire_digest_key")" = 600
 test "$(wc -c < "$repo/local/secrets/proxyma_wire_digest_key")" -gt 32
+test "$(stat -c %a "$repo/local/secrets/prepare")" = 750
+for prepare_secret in app_key db_password redis_password minio_app_password; do
+    test "$(stat -c %a "$repo/local/secrets/prepare/$prepare_secret")" = 640
+    cmp -s "$repo/local/secrets/$prepare_secret" "$repo/local/secrets/prepare/$prepare_secret"
+    if command -v getfacl >/dev/null 2>&1; then
+        getfacl -n -p "$repo/local/secrets/prepare/$prepare_secret" | grep -Eq '^user:33:r'
+    fi
+done
+for forbidden_prepare_secret in proxyma_wire_digest_key minio_root_password admin_initial_password redis_acl; do
+    test ! -e "$repo/local/secrets/prepare/$forbidden_prepare_secret"
+done
+
+# Pre-P6.4 upgrade path (--stage-prepare) stages & verifies UID 33 access from existing local/secrets
+rm -rf "$repo/local/secrets/prepare"
+bash "$repo/docker/scripts/secrets-init.sh" --root "$repo" --stage-prepare >/dev/null
+for prepare_secret in app_key db_password redis_password minio_app_password; do
+    test "$(stat -c %a "$repo/local/secrets/prepare/$prepare_secret")" = 640
+    cmp -s "$repo/local/secrets/$prepare_secret" "$repo/local/secrets/prepare/$prepare_secret"
+done
+
+# Fail closed when neither UID 0/GID 33 ownership nor setfacl can grant UID 33 read access
+mkdir -p "$tmp/noacl-bin"
+cat > "$tmp/noacl-bin/id" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "-u" ]]; then
+    echo 1000
+elif [[ "${1:-}" == "-G" ]]; then
+    echo 1000
+else
+    /usr/bin/id "$@"
+fi
+EOF
+cat > "$tmp/noacl-bin/setfacl" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+cat > "$tmp/noacl-bin/getfacl" <<'EOF'
+#!/usr/bin/env bash
+/usr/bin/getfacl "$@" | grep -v '^user:33:'
+EOF
+chmod +x "$tmp/noacl-bin/id" "$tmp/noacl-bin/setfacl" "$tmp/noacl-bin/getfacl"
+rm -rf "$repo/local/secrets/prepare"
+expect_failure env PATH="$tmp/noacl-bin:$PATH" bash "$repo/docker/scripts/secrets-init.sh" --root "$repo" --stage-prepare
+rm -rf "$repo/local/secrets/prepare"
+bash "$repo/docker/scripts/secrets-init.sh" --root "$repo" --stage-prepare >/dev/null
 grep -Fq 'cp "$source_acl" "$runtime_acl"' "$root/docker/redis/entrypoint.sh"
 grep -Fq 'chown redis:redis "$runtime_dir" "$runtime_acl"' "$root/docker/redis/entrypoint.sh"
 grep -Fq 'exec /usr/local/bin/docker-entrypoint.sh redis-server --aclfile "$runtime_acl" "$@"' "$root/docker/redis/entrypoint.sh"
@@ -54,6 +99,8 @@ grep -Fq 'export "${secret_var}_FILE=$runtime_file"' "$root/docker/php/entrypoin
 grep -Fq 'export AGELTO_SECRETS_LOADED=1' "$root/docker/php/entrypoint.d/10-secrets.sh"
 expect_failure env -i PATH="$PATH" APP_ENV=production APP_DEBUG=true sh "$root/docker/php/entrypoint.d/10-secrets.sh"
 expect_failure env -i PATH="$PATH" APP_ENV=production APP_DEBUG=false sh "$root/docker/php/entrypoint.d/10-secrets.sh"
+expect_failure env -i PATH="$PATH" APP_ENV=production APP_DEBUG=false HORIZON_ROLE=prepare GEMINI_API_KEY=leaked sh "$root/docker/php/entrypoint.d/10-secrets.sh"
+expect_failure env -i PATH="$PATH" APP_ENV=production APP_DEBUG=false HORIZON_ROLE=prepare PROXYMA_WIRE_DIGEST_KEY_FILE="$repo/local/secrets/proxyma_wire_digest_key" sh "$root/docker/php/entrypoint.d/10-secrets.sh"
 env -i PATH="$PATH" AGELTO_SECRETS_LOADED=1 sh "$root/docker/php/entrypoint.d/10-secrets.sh"
 grep -Fq 'public static function resolve(string $name, mixed $default = null): mixed' "$root/app/Support/SecretValue.php"
 grep -Fq '[SecretValue::class, '\''resolve'\'']' "$root/config/app.php"

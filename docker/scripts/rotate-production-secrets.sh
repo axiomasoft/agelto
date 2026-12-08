@@ -4,7 +4,7 @@ set -euo pipefail
 
 # Compose secret files: app_key, db_password, redis_password, minio_app_password, minio_root_password.
 readonly CREDENTIALS=(APP DB REDIS MINIO MINIO_ROOT)
-readonly APP_CONSUMERS=(app horizon scheduler process-relay process-reconciler process-feeder process-projector doctor)
+readonly APP_CONSUMERS=(app horizon horizon-prepare scheduler process-relay process-reconciler process-feeder process-projector doctor)
 
 consumers_for() {
     case "$1" in

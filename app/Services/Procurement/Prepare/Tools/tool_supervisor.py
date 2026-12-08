@@ -399,6 +399,7 @@ def main():
         'TESSDATA_PREFIX', 'FONTCONFIG_PATH', 'SOURCE_DATE_EPOCH', 'TZ',
     )
     child_env = {k: os.environ[k] for k in allowed_env if k in os.environ}
+    os.environ.clear()
     child_env['TMPDIR'] = os.getcwd()
     child_env['HOME'] = os.getcwd()
     child_env['OMP_THREAD_LIMIT'] = '1'

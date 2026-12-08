@@ -37,12 +37,12 @@ APP_DEBUG=false
 EOF
 env -u IMAGE_TAG -u IMAGE_REGISTRY docker compose --project-directory "$root_dir" --project-name agelto_p1_image_contract \
     --env-file "$temp_dir/.env" --profile '*' -f "$compose_file" config > "$temp_dir/compose.yml"
-grep -F 'image: agelto/app:contract-tag' "$temp_dir/compose.yml" | wc -l | grep -qx '6'
+grep -F 'image: agelto/app:contract-tag' "$temp_dir/compose.yml" | wc -l | grep -qx '7'
 grep -F 'image: agelto/worker-prepare:contract-tag' "$temp_dir/compose.yml" | wc -l | grep -qx '1'
 grep -F 'image: agelto/postgres:contract-tag' "$temp_dir/compose.yml" | wc -l | grep -qx '1'
 grep -F 'image: agelto/doctor:contract-tag' "$temp_dir/compose.yml" | wc -l | grep -qx '1'
 ! grep -Eq '^[[:space:]]+build:' "$compose_file"
-grep -F 'no-new-privileges:true' "$temp_dir/compose.yml" | wc -l | grep -qx '13'
+grep -F 'no-new-privileges:true' "$temp_dir/compose.yml" | wc -l | grep -qx '14'
 
 env -u COMPOSE_PROJECT_NAME -u IMAGE_TAG IMAGE_REGISTRY=registry.example.test \
     docker compose --project-directory "$root_dir" --env-file /dev/null --profile '*' -f "$compose_file" config > "$temp_dir/unconfigured.yml"
@@ -64,6 +64,7 @@ image_user=$(docker image inspect --format '{{.Config.User}}' "$image")
 docker run --rm --entrypoint sh "$image" -c 'test -x /etc/entrypoint.d/10-secrets.sh && grep -F "exec /usr/local/bin/docker-php-serversideup-entrypoint" /etc/entrypoint.d/10-secrets.sh >/dev/null'
 docker run --rm --entrypoint php "$image" -v | grep -q '^PHP '
 if [[ "$stage" == application ]]; then
+    docker run --rm --entrypoint sh "$image" -ec 'command -v qpdf >/dev/null'
     docker run --rm --entrypoint sh "$image" -ec 'if command -v libreoffice || command -v tesseract; then exit 1; fi'
     install -m 0600 /dev/null "$temp_dir/database.sqlite"
     docker run --rm --entrypoint php -e DB_CONNECTION=sqlite -e DB_DATABASE=/tmp/database.sqlite -v "$temp_dir/database.sqlite:/tmp/database.sqlite" "$image" artisan --version | grep -q '^Laravel Framework '

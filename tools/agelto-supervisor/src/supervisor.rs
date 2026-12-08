@@ -8,7 +8,7 @@ use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 
 use crate::alerts::AlertManager;
-use crate::config::{ReadyMode, ServiceConfig};
+use crate::config::{HeartbeatConfig, ReadyMode, ServiceConfig};
 use crate::dgram::DaemonEvent;
 use crate::process::{
     ManagedChild, read_proc_rss_bytes, reap_orphan_zombies, spawn_isolated, terminate_process_group,
@@ -140,6 +140,15 @@ fn spawn_service_process(svc: &ServiceConfig, socket_path: &Path) -> anyhow::Res
     spawn_isolated(&svc.command, svc.working_dir.as_deref(), &env, false)
 }
 
+fn health_from_event(evt: &DaemonEvent) -> (ServiceHealth, Option<String>) {
+    let health = if evt.error_code.is_some() {
+        ServiceHealth::Degraded
+    } else {
+        ServiceHealth::Healthy
+    };
+    (health, evt.error_code.clone())
+}
+
 async fn apply_event_for_pid(
     svc_name: &str,
     inst: &mut ActiveInstance,
@@ -157,26 +166,21 @@ async fn apply_event_for_pid(
     let mut new_err: Option<Option<String>> = None;
 
     match evt.event.as_str() {
-        "ready" => {
+        "ready" | "tick_done" => {
             inst.tick_started_at = None;
-            new_health = Some(if evt.error_code.is_some() {
-                ServiceHealth::Degraded
-            } else {
-                ServiceHealth::Healthy
-            });
-            new_err = Some(evt.error_code.clone());
+            let (health, err) = health_from_event(evt);
+            new_health = Some(health);
+            new_err = Some(err);
         }
         "tick_start" => {
             inst.tick_started_at = Some(now);
         }
-        "tick_done" => {
-            inst.tick_started_at = None;
-            new_health = Some(if evt.error_code.is_some() {
-                ServiceHealth::Degraded
-            } else {
-                ServiceHealth::Healthy
-            });
-            new_err = Some(evt.error_code.clone());
+        "heartbeat" => {
+            // Update liveness (last_progress / last_progress_epoch_ms) without clearing
+            // tick_started_at so an in-flight stalled tick still hits stall_timeout_secs.
+            let (health, err) = health_from_event(evt);
+            new_health = Some(health);
+            new_err = Some(err);
         }
         "stopping" => {}
         _ => {}
@@ -673,6 +677,159 @@ async fn run_service_loop(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+pub fn spawn_external_heartbeat_monitors(
+    heartbeats: Vec<HeartbeatConfig>,
+    rss_poll_ms: u64,
+    state: SharedState,
+    alerts: AlertManager,
+    shutdown: watch::Receiver<bool>,
+    mut rxs: std::collections::HashMap<String, mpsc::UnboundedReceiver<DaemonEvent>>,
+) -> Vec<JoinHandle<()>> {
+    heartbeats
+        .into_iter()
+        .map(|hb| {
+            let rx = rxs
+                .remove(&hb.name)
+                .expect("heartbeat event receiver must exist");
+            let state = state.clone();
+            let alerts = alerts.clone();
+            let shutdown = shutdown.clone();
+            tokio::spawn(async move {
+                run_external_heartbeat_loop(hb, rss_poll_ms, state, alerts, rx, shutdown).await;
+            })
+        })
+        .collect()
+}
+
+async fn run_external_heartbeat_loop(
+    hb: HeartbeatConfig,
+    rss_poll_ms: u64,
+    state: SharedState,
+    alerts: AlertManager,
+    mut rx: mpsc::UnboundedReceiver<DaemonEvent>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let display_name = hb.display_name().to_string();
+    let alert_key = format!("heartbeat:{display_name}");
+    let expiry = Duration::from_secs(hb.expiry_secs);
+    let grace = Duration::from_secs(hb.startup_grace_secs.unwrap_or(hb.expiry_secs));
+    let poll_interval = Duration::from_millis(rss_poll_ms.clamp(50, 1000));
+    let started_at = Instant::now();
+    let mut last_seen: Option<Instant> = None;
+    let mut fault_active = false;
+    let mut poll_ticker = tokio::time::interval(poll_interval);
+    poll_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            _ = shutdown.changed() => {
+                if *shutdown.borrow() {
+                    return;
+                }
+            }
+            maybe_evt = rx.recv() => {
+                let Some(evt) = maybe_evt else {
+                    return;
+                };
+                let now = Instant::now();
+                let epoch_ms = now_epoch_ms();
+                if evt.event == "stopping" {
+                    {
+                        let mut guard = state.write().await;
+                        if let Some(entry) = guard.services.get_mut(&display_name) {
+                            entry.health = ServiceHealth::Down;
+                            entry.active_pid = None;
+                            entry.last_event = Some(evt.event);
+                            entry.last_error_code = Some("stopping".to_string());
+                            entry.last_progress_epoch_ms = Some(epoch_ms);
+                        }
+                    }
+                    if !fault_active {
+                        fault_active = true;
+                        alerts.notify_fault(&alert_key, "external daemon reported stopping").await;
+                    }
+                    continue;
+                }
+
+                last_seen = Some(now);
+                let recovered = if matches!(evt.event.as_str(), "ready" | "tick_done" | "heartbeat") {
+                    let next_health = if evt.error_code.is_some() {
+                        ServiceHealth::Degraded
+                    } else {
+                        ServiceHealth::Healthy
+                    };
+                    let mut guard = state.write().await;
+                    if let Some(entry) = guard.services.get_mut(&display_name) {
+                        entry.health = next_health;
+                        entry.active_pid = Some(evt.pid);
+                        entry.last_event = Some(evt.event);
+                        entry.last_error_code = evt.error_code;
+                        entry.last_progress_epoch_ms = Some(epoch_ms);
+                    }
+                    true
+                } else {
+                    let mut guard = state.write().await;
+                    if let Some(entry) = guard.services.get_mut(&display_name) {
+                        entry.active_pid = Some(evt.pid);
+                        entry.last_event = Some(evt.event);
+                        entry.last_progress_epoch_ms = Some(epoch_ms);
+                    }
+                    false
+                };
+
+                if recovered && fault_active {
+                    fault_active = false;
+                    alerts.notify_resolved(&alert_key, "external daemon heartbeat resumed").await;
+                }
+            }
+            _ = poll_ticker.tick() => {
+                match last_seen {
+                    Some(ts) if ts.elapsed() > expiry => {
+                        let mut should_alert = false;
+                        {
+                            let mut guard = state.write().await;
+                            if let Some(entry) = guard.services.get_mut(&display_name)
+                                && entry.health != ServiceHealth::Down
+                            {
+                                entry.health = ServiceHealth::Down;
+                                entry.last_error_code = Some("heartbeat_expired".to_string());
+                                entry.stalls_total += 1;
+                                should_alert = true;
+                            }
+                        }
+                        if should_alert || !fault_active {
+                            fault_active = true;
+                            alerts
+                                .notify_fault(&alert_key, &format!("heartbeat expired after {}s", hb.expiry_secs))
+                                .await;
+                        }
+                    }
+                    None if started_at.elapsed() > grace => {
+                        let mut should_alert = false;
+                        {
+                            let mut guard = state.write().await;
+                            if let Some(entry) = guard.services.get_mut(&display_name)
+                                && entry.health != ServiceHealth::Down
+                            {
+                                entry.health = ServiceHealth::Down;
+                                entry.last_error_code = Some("heartbeat_missing".to_string());
+                                should_alert = true;
+                            }
+                        }
+                        if should_alert && !fault_active {
+                            fault_active = true;
+                            alerts
+                                .notify_fault(&alert_key, &format!("no heartbeat within {}s", grace.as_secs()))
+                                .await;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
