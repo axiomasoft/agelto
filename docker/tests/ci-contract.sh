@@ -51,7 +51,7 @@ grep -Eq "runner\.os.*runner\.arch.*hashFiles\('composer\.lock', 'pnpm-lock\.yam
 grep -Fq 'make core-test-up' "$core_setup"
 grep -Fq 'php artisan filament:assets --no-interaction' "$core_setup"
 grep -Fq 'php artisan livewire:publish --assets --no-interaction' "$core_setup"
-grep -Fq 'DB_DATABASE: '\'':memory:'\''' "$core_setup"
+! grep -Fq 'DB_CONNECTION: sqlite' "$core_setup"
 grep -Fq 'vendor_manifest.py --rows' "$vendor_setup"
 # Every pinned vendor repository gets its own credential-free checkout.
 vendor_keys=$(python3 -B docker/scripts/vendor_manifest.py --rows | cut -f1)

@@ -158,10 +158,8 @@ COPY --from=dependencies /var/www/html/vendor /var/www/html/vendor
 COPY --from=frontend /build/public/build /var/www/html/public/build
 COPY --from=frontend /build/var/private-documentation /var/private-documentation
 RUN rm -f .env \
-    && install -m 0600 /dev/null database/database.sqlite \
-    && DB_CONNECTION=sqlite DB_DATABASE=/var/www/html/database/database.sqlite php artisan filament:assets --no-interaction \
-    && DB_CONNECTION=sqlite DB_DATABASE=/var/www/html/database/database.sqlite php artisan livewire:publish --assets --no-interaction \
-    && rm -f database/database.sqlite \
+    && php artisan filament:assets --no-interaction \
+    && php artisan livewire:publish --assets --no-interaction \
     && mkdir -p storage/app/private/pipeline-tmp storage/app/private/documents/uploads storage/framework/{cache,sessions,views} storage/logs bootstrap/cache \
     && install -d -m 0775 -o www-data -g www-data /var/www/html/storage /var/www/html/storage/app/private/pipeline-tmp /var/www/html/storage/app/private/documents/uploads /var/www/html/bootstrap/cache \
     && install -d -m 0755 /usr/share/agelto \
