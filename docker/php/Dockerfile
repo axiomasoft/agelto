@@ -15,6 +15,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PHP_POST_MAX_SIZE=260M \
     PHP_MAX_EXECUTION_TIME=300
 
+# The base image ships its Debian and nginx.org apt sources over plain HTTP. Fetch packages over
+# HTTPS so transport is encrypted and works behind proxies that reject plain HTTP; signatures are
+# still verified by apt as before.
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+    && sed -i 's|http://nginx.org|https://nginx.org|g' /etc/apt/sources.list.d/nginx.list
+
 # `apt-get upgrade` takes Debian security fixes released after the pinned base digest, so
 # the Trivy gate only reports vulnerabilities that have no fixed package yet.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
