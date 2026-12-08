@@ -19,12 +19,11 @@ status: living
 Второй `--filter` молча игнорируется Symfony Console — прогонять фильтры по одному
 (`make artisan ARGS="test --filter=X"`, затем отдельно `--filter=Y`).
 
-## `dispatch(...)->afterCommit()` срабатывает немедленно в тесте
+## Работа не доставляется в тесте
 
-Под `RefreshDatabase` в определённых условиях `afterCommit()`-диспатч исполняется сразу, не после
-реальной транзакции — известный workaround плана EST-AI (см. `plans/archive/2026.07.07-EST-AI/handoff.md`
-Workarounds), учитывать при тестировании job-цепочек пайплайна (`PipelineDispatcher`,
-`PipelineJob::afterRelease()`).
+Стадии Process Core не ставятся в очередь вызовом `dispatch()` из транзакции: доставку выполняет демон `process:daemon relay`
+по таблице-outbox ([доставка](process-core.md#доставка)). В тесте, который проверяет прохождение работы, relay,
+reconciler и feeder запускают явно — приёмы описаны в [стенде Process Core](runbooks/process-test-rig.md).
 
 ## `Storage::disk('s3')` не работает в тесте
 

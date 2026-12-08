@@ -4,73 +4,57 @@ type: howto
 status: living
 ---
 
-# Деплой
+# Выкладка
 
-## Immutable release contract
+Приложение выкладывают неизменяемой парой образов `agelto/app` + `agelto/doctor` с одним SHA. На сервере образы не
+собираются, исходники в контейнеры не монтируются, `vendor` и frontend входят в образ. Порядок для оператора без CI —
+[ручное развёртывание](../../operators/production/manual-deployment.md); здесь — механика и проверки.
 
-Текущий operator path без CI — [ручной deploy](../../operators/production/manual-deployment.md).
-Там host build явно разрешён владельцем, но runtime всё равно использует закрытую immutable
-пару app/doctor без source bind mounts. Описанные ниже pull helpers — только registry path.
+## Как выкатывается релиз
 
-Для registry-деплоя задайте `COMPOSE_PROJECT_NAME`, путь к существующему `ENV_FILE`
-и неизменяемый `IMAGE_TAG`. При использовании registry укажите в production env
-`IMAGE_REGISTRY` с квалифицированным именем хоста или адресом `хост:порт`.
-`release-deploy.sh` подтягивает образы и пересоздаёт `app`, `horizon` и `scheduler`
-через `up -d --no-build --wait`. Схема БД и оркестрация очереди имеют отдельные
-операторские процедуры.
-
-Релизный тег выпускается заранее как пара `agelto/app` + `agelto/doctor` с одним SHA. Носитель
-сборки проверяет замкнутость приватных vendors, оба финальных контракта файловой системы и
-изолированный цикл push → чистый pull в локальном registry; production получает только этот
-неизменяемый тег.
-
-Документация — часть этого неизменяемого артефакта приложения. Перед продвижением релиза,
-меняющего `docs/` или границу приватной документации, выполните `make documentation:acceptance`
-на закоммиченном кандидате. Носитель создаёт изолированные одноразовые учётные данные E2E и
-записывает точный SHA кандидата и digest образа приложения; развёртывание только исходников
-опубликовать её не может.
-
-## Разновидности
+Для выкладки через реестр задайте `COMPOSE_PROJECT_NAME`, путь к существующему `ENV_FILE`, неизменяемый `IMAGE_TAG` и
+`IMAGE_REGISTRY` (имя хоста или `хост:порт`). `docker/scripts/release-deploy.sh` подтягивает образы и пересоздаёт сервисы
+`app`, `horizon`, `horizon-prepare`, `scheduler` и демоны Process Core (`process-relay`, `process-reconciler`,
+`process-feeder`, `process-projector`), а при включённом дополнении — `agelto-supervisor`, командой `up -d --no-build
+--wait --remove-orphans`, затем выполняет `php artisan app:readiness --format=agent` в контейнере `app`. Схема БД и
+перезапуск очередей — отдельные процедуры оператора.
 
 | Команда | Когда |
 |:--|:--|
-| `make prod:deploy:code` | Pull + recreate готового tag для code invalidation |
-| `make prod:deploy:php-deps` | Тот же immutable carrier для PHP dependency invalidation; Composer не запускается на host |
-| `make prod:deploy:frontend` | Тот же immutable carrier для frontend artifact invalidation |
-| `make prod:deploy:runtime` | Тот же immutable carrier для runtime invalidation |
-| `make prod:image:promote` | Pull готового immutable tag без recreate и без build |
-| `make prod:deploy:image` | Promote готового tag, затем runtime recreate без build |
+| `make prod:deploy:code` | изменился код |
+| `make prod:deploy:php-deps` | изменились PHP-зависимости (Composer на сервере не запускается) |
+| `make prod:deploy:frontend` | изменились frontend-артефакты |
+| `make prod:deploy:runtime` | изменилась среда исполнения |
+| `make prod:image:promote` | подтянуть готовый тег без пересоздания и сборки |
+| `make prod:deploy:image` | подтянуть готовый тег и пересоздать сервисы |
 
-## Инвариант очередей
+Все они требуют `IMAGE_TAG` и `COMPOSE_PROJECT_NAME`; класс выбирает намерение и предпроверку, но не способ сборки.
 
-`stop_grace_period` контейнера `horizon` ОБЯЗАН быть ≥ самого длинного supervisor-таймаута
-(`config/horizon.php`) — Docker default 10s убил бы job на 300+с. Прод-канон:
-`HORIZON_STOP_GRACE_PERIOD` (default 4200s, `docker-compose.prod.yml`). Полный разбор инварианта
-`job timeout < supervisor timeout < retry_after` и Redis durability (D34) —
-[`../runbooks/horizon-backlog.md`](../runbooks/horizon-backlog.md).
+Документация — часть образа приложения. Перед продвижением релиза, затрагивающего `docs/` или границу приватной
+документации, выполните `make documentation:acceptance` на закоммиченном кандидате: оно записывает SHA кандидата и
+digest образа ([приватная документация](../private-documentation.md)). Развёртывание одних исходников документацию не
+публикует.
 
-## Проверка после деплоя
+## Очереди и остановка
 
-После завершения Compose `--wait` проверьте liveness `/up` и статус трёх контейнеров через выбранный Compose project. Наличие `vendor`
-или frontend artifacts на host не является release condition: они входят в immutable image.
+`stop_grace_period` контейнера `horizon` (`HORIZON_STOP_GRACE_PERIOD`, по умолчанию 450 с) должен превышать самый
+длинный таймаут супервизора из `config/horizon.php`: стандартные 10 секунд Docker убили бы задание. Полная цепочка
+`таймаут задания < таймаут супервизора < stop_grace_period < retry_after` — в [Process Core](../process-core.md#стадии-очереди-и-таймауты)
+и [затор Horizon](../runbooks/horizon-backlog.md).
 
-После owner-gated миграции выполните идемпотентный production base seed: `make prod:seed-base`.
-Начального администратора создавайте отдельной командой с читаемым password-file; reset не входит в
-bootstrap или deploy и никогда не принимает пароль через CLI option.
+## Проверки после выкладки
 
-После base data и initial admin выполните `make prod:doctor IMAGE_TAG=<immutable-tag>`. Это one-off
-companion image, а не production service; он возвращает nonzero и при warning, не применяет fixes и
-удаляется Compose после проверки.
-
-До Doctor запустите active readiness carrier (`php artisan app:readiness --format=agent` в app
-container): он actively verifies DB, cache, storage, release state, Filament assets, Horizon and
-scheduler heartbeat. A green `/up` alone never authorizes a deployment.
+1. После `--wait` проверьте `/up` и статус сервисов выбранного Compose-проекта. Зелёный `/up` сам по себе выкладку не
+   подтверждает.
+2. `make prod:readiness` (то же, что `app:readiness`) проверяет БД, кеш, хранилище, состояние релиза, ассеты Filament,
+   Horizon и сердцебиение планировщика.
+3. После миграции, одобренной владельцем (`make prod:migrate OWNER_GATE=approved`), выполните идемпотентное начальное
+   наполнение `make prod:seed-base` и создайте администратора `make prod:admin:create PASSWORD_FILE=<файл>`. Пароль не
+   передаётся опцией CLI, а сброс пароля не входит в выкладку.
+4. `make prod:doctor IMAGE_TAG=<тег>` запускает одноразовый образ `doctor`: он возвращает ненулевой код и при
+   предупреждении, ничего не исправляет и удаляется после проверки.
 
 ## Смежное
 
-- [`../docker/production.md`](../docker/production.md) — устройство prod-стека (prebuilt immutable
-  image, Swarm secrets).
-- [`../commands.md`](../commands.md) — полная шпаргалка команд.
-- [текущий inventory команд](../../operators/production/commands.md#current-command-inventory)
-  — source-derived environment/mutation/authority/evidence contract; external rows исполняются
-  только в operator rehearsal.
+- [Docker в проде](../docker/production.md) — устройство стека.
+- [Команды](../commands.md) и [реестр команд оператора](../../operators/production/commands.md#current-command-inventory).

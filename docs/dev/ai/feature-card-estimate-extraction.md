@@ -4,68 +4,41 @@ type: reference
 status: living
 ---
 
-# Feature card: Estimate Extraction (извлечение смет)
+# Карточка: извлечение смет
+
+Второй ИИ-шаг: паспорт сметы (шапка), позиции и итоги. Подробности — [окна и сшивка](../parsing/windows-and-stitching.md),
+[каналы провайдеров](../parsing/provider-wires.md), [контракт](estimate-extraction.md), [треки](estimate-tracks.md).
 
 ## Что делает
 
-Второй AI-шаг: полное извлечение позиций сметы(-ет) из документа — паспорт (шапка), построчные
-позиции (плоско, с `row_type`), итоги. Оркестрируется `ExtractionOrchestrator`
-(`app/Services/Procurement/Extraction/ExtractionOrchestrator.php`), полная последовательность —
-диаграмма Д4 в `../document-pipeline.md`.
+- Идёт одним из треков (нативный, табличный, ИИ) по результату скрининга; для документов длиннее одного окна
+  страницы режутся на окна с перекрытием и сшиваются детерминированно.
+- Ответ — плоский список строк с типом `row_type` (`section_header`, `subsection_header`, `item`, `subtotal`,
+  `summary_row`), а не вложенное дерево: иерархию бэкенд восстанавливает из типа и полей раздела.
+- Результат сначала хранится как неизменяемые чанки (`prc_analysis_chunks`), затем сшивается, проверяется и
+  публикуется в `prc_estimates*` ([слои хранения](../parsing/storage-layers.md)).
 
-## Модель, промт, схема
+## Проверка и перезапрос
 
-- Маршрут: рабочая лошадка `gemini-2.5-flash`, эскалация по флагу сложности/провалу валидации —
-  `gemini-2.5-pro` (D4). Discovery-подшаг windowed-пути — отдельный маршрут
-  `(estimate, purpose=discovery) → flash-lite-класс` (D37).
-- Промты: `resources/ai/prompts/global/` (кросс-документная база) +
-  `resources/estimates/ai/prompts/{extraction-global,extraction-passport,extraction-rows,
-  extraction-totals,extraction-discovery}/` (D32) — по одному файлу на тип запроса контракта.
-- Схема — плоские DTO с `row_type` (`line_item`/`section_header`/`subtotal`), НЕ вложенное дерево
-  section→subsection→item (D10 — глубокая вложенность хрупка в structured output; иерархия
-  восстанавливается детерминированно на бэкенде из `row_type`+section-полей).
+`EstimateArithmeticVerifier` проверяет арифметику (сумма позиций раздела и итог, допуск 0,01) без второго вызова
+модели. Расхождение не исправляется молча: сметa получает флаги проверки ([как напечатано](../../workflow/parsing/estimate-as-printed.md)),
+а `ReaskPolicy` может запросить повторное чтение окна. Число повторных чтений ограничено ([предложения](../proposals.md)).
 
-## Два пути извлечения (D3, D30, D40, D42)
+## Модель и инструкции
 
-- **Row-range (основной, канон ТЗ 04 §4).** Весь документ загружен в Files API + context cache;
-  `ChunkSource`/`RowRangeChunkSource` запрашивают паспорт/диапазоны строк/итоги построчными
-  адресуемыми диапазонами. Работает, пока документ укладывается в лимиты маршрута (D29).
-- **Windowed (fallback, D30).** Сверх лимита провайдера (`ExtractionPreflight`, preflight ДО
-  upload) — `WindowedChunkSource` (НЕ реализует `ChunkSource`, D42 — другая форма адресации,
-  постраничная, не row-index): (1) discovery-проход дешёвой моделью по окнам страниц → маркеры
-  границ смет → `SegmentAssembler` детерминированно (без LLM) склеивает «смета k = страницы a..b»;
-  (2) per-estimate извлечение rows-окнами с overlap внутри сегмента; (3) totals по хвосту сегмента.
+- Модель и эскалации выбирает `SmartTargetResolver` по политике для назначения и сложности документа.
+- Инструкции — `resources/ai/prompts/global/` и `resources/estimates/ai/prompts/extraction-*/`.
 
-Оба пути делят один и тот же контракт ответа для rows (несовершённый буфер `incomplete_items` +
-stitcher — склейка на границе окна/диапазона, дедуп по составному ключу).
-
-## Checkpoint-requeue и арифметическая валидация
-
-Разбор документа любого размера — цепочка коротких запусков `EstimateExtractionJob`, не один
-handle() (D31, детали идемпотентности — `../document-pipeline.md`). После persist —
-`EstimateValidationStatus` считается арифметикой (сумма позиций раздела == subtotal; grand total ==
-итог, допуск ±0.01) — дешёвый объективный сигнал качества без второго LLM-вызова
-(research/E §5–6); расхождение → `suspicious`, видно оператору
-(`docs/operators/how-to/review-estimate.md`, P10.4).
-
-## Failure modes
+## Сбои
 
 | Симптом | Куда |
 |:--|:--|
-| Документ висит на `Screened`, `EstimateExtractionJob` не двигается несмотря на checkpoint | [`../runbooks/stuck-analysis.md`](../runbooks/stuck-analysis.md) |
-| Терминальный `Unprocessable` (лимит провайдера/нечитаемый формат) | `UnprocessableReason` в `analysis.result`, см. `../document-pipeline.md` §Статусы |
-| Gemini-ошибки/квоты/EOL модели маршрута | [`../runbooks/gemini-errors.md`](../runbooks/gemini-errors.md) |
-| `MAX_TOKENS` finish reason (обрезанный JSON) | Implementation Rules P6.1: уменьшение `row_range_size` вдвое (до `min_row_range_size`), не «дописывание скобок» |
+| Работа не двигается | [зависший анализ](../runbooks/stuck-analysis.md) |
+| `Unprocessable` | [причины](../../operators/how-to/handle-unprocessable-document.md) |
+| Ошибки провайдера, квоты, снятие модели | [runbook ошибок Gemini](../runbooks/gemini-errors.md) |
+| Ответ обрезан по лимиту токенов | при `MAX_TOKENS` диапазон делится пополам (строки обрезанного ответа не принимаются); при исчерпании делений — `extraction_incomplete` |
 
-## Eval-результаты
+## Оценка
 
-`estimate:eval:run --task=extraction [--dataset-version=] [--limit=] [--dry-run]` — прогон по
-golden-датасету (`prc_ai_dataset_examples`), метрики precision/recall/F1 + row coverage
-(`EvalMetrics`). На реальных данных ни разу не прогонялся (открытый вопрос плана — датасет ждёт
-эталонов владельца, `estimate:dataset:import`).
-
-## Смежное
-
-- Диаграмма extraction-сессии — Д4, `../document-pipeline.md`.
-- Полный контракт извлечения — [estimate-extraction.md](estimate-extraction.md).
-- Обучающий контур (review → correction → gold) — [`training-loop.md`](training-loop.md).
+`estimate:eval:run --task=extraction` и [Golden Eval Gate](golden-eval-gate.md); разбор расхождений —
+[обучающий контур](training-loop.md).

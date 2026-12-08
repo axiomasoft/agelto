@@ -3,125 +3,113 @@ audience: dev
 type: reference
 ---
 
-# Извлечение смет
+# Извлечение смет: исполнение и исходы
 
-Текущий pipeline использует Process work ledger, immutable recipes и durable chunks.
-Screening, extraction и publication исполняются через ExecuteWorkJob; единственный владелец
-предметной финализации — WorkFinalizer. Analysis — bigint result/review projection,
-AnalysisRun — read model prc_analysis_runs с UUID. Execution state выводится из work,
-финансовые показатели — из provider ledger. Отдельных AI lease/retry/progress writers нет.
+Справочник по стадиям `screening`, `extraction`, `publication`. Схему целиком см. в разделе
+[разбор документов](../parsing/_index.md); окна и склейка — в [окнах](../parsing/windows-and-stitching.md).
 
-## Вход, recipe и source coverage
+Все три стадии исполняются через `ExecuteWorkJob`, а предметную часть завершает единственный владелец —
+`WorkFinalizer`. Строка прогона `prc_analysis_runs` — модель чтения: состояние исполнения выводится из работы, а
+финансовые показатели — из леджера обращений к провайдеру. Отдельных механизмов аренды, повторов и прогресса у ИИ нет:
+это общий [Process Core](../process-core.md).
 
-AnalysisFeeder выбирает текущие подготовленные immutable representations независимо от
-acquisition, crawler и доступности площадки. Под subject locks он создаёт один run и ready
-screening work. Конкурирующие producers не создают два runs. Preparation intent закрывается
-при создании конкретного analysis intent. Нет прямого queue dispatch.
+## Вход и рецепт
 
-AnalysisRecipeFactory до первого provider запроса фиксирует preparation/analyzer version,
-TaskManifest со schema/prompt snapshots для screening, discovery и rows, provider/account/API/model,
-route/options/thinking policy, currency/locale и coverage/split strategy.
-Промпты находятся в resources/ai/prompts/contracts/. PHP Data и schema attributes — канон результата.
-Resume читает сохранённый manifest. Изменение semantic policy требует нового run.
+`AnalysisFeeder` выбирает текущие подготовленные неизменяемые представления независимо от обхода и доступности площадки.
+Под блокировками субъектов он создаёт один прогон и готовую работу скрининга; два конкурирующих источника не создадут
+два прогона. Прямой постановки в очередь нет.
 
-ScreeningHandler сначала проверяет representation и сохраняет source manifest через общий finalizer.
-Для PDF доказательством покрытия являются исходные страницы и page/line anchors prepare manifest;
-число строк сметы не выводится из принятых extraction chunks.
-Page discovery покрывает исходные страницы и фиксирует принадлежность сметам. Несколько смет на
-странице допустимы. Gaps, исходная неполнота и degradation не исчезают от успешного ответа модели.
+`AnalysisRecipeFactory` до первого обращения к провайдеру фиксирует рецепт: версии подготовки и анализатора,
+`TaskManifest` (схемы и промпты для скрининга, поиска смет и строк), провайдер, аккаунт, API и модель, политику thinking,
+валюту и локаль, стратегию покрытия и разбиения. Промпты лежат в `resources/ai/prompts/contracts/`, каноном результата
+служат PHP Data-классы и их атрибуты. Продолжение читает сохранённый манифест; смена семантической политики требует
+нового прогона.
 
-## Исполнение
+## Цепочка исполнения
 
-1. ScreeningHandler проверяет pinned structured result и sealed policy. Estimate ведёт в
-   discovery/extraction; borderline требует review, known type без implementation сохраняется
-   как retain. Скрытой эскалации модели нет.
-2. DiscoveryStep и WindowPlanner создают page-based declaration и bounded windows с
-   immutable input hash/range/expected coverage до extraction.
-3. ExtractionHandler обрабатывает pending subrange. StructuredCallExecutor декодирует только
-   successful generation receipt. Canonical schema validation предшествует Data hydration;
-   далее проверяются anchors, range, duplicates, decimal arithmetic, totals и completeness.
-4. ChunkCommitter в transaction WorkFinalizer сохраняет output ref/hash, canonical rows/provenance,
-   coverage и удаление pending range. Mapping/recovery directive consumption входит в тот же commit.
-   StagePartial сохраняет envelope и возвращает тот же work в ready.
-5. ChunkStitcher объединяет overlap по source anchor + estimate identity, проверяет conflicts/gaps.
-   EstimatePublisher проверяет exact required coverage; PublicationRepository в общем finalizer
-   записывает normalized estimates/items/resources/sections/flat totals, provenance, result
-   projection и current publication pointer.
+```mermaid
+flowchart LR
+    S[ScreeningHandler] -->|смета| D[DiscoveryStep + WindowPlanner]
+    S -->|пограничный тип| R[ручная проверка]
+    S -->|известный тип без реализации| T[retain]
+    D --> E[ExtractionHandler]
+    E -->|фрагмент в транзакции финализации| C[ChunkCommitter]
+    C -->|ещё есть непокрытое| E
+    C -->|покрыто целиком| P[ChunkStitcher → EstimatePublisher]
+    P --> F[PublicationRepository: текущая публикация]
+```
 
-Деньги и количества — decimal-строки. Float, exponent и JSON number не заменяют decimal-string.
-Unknown остаётся null. Flat totals используют node_id,parent_id; проверяются unique IDs, parents,
-cycles и арифметика. Depth-five nodes сохраняются целиком.
-EstimateAttributes — чистая нормализация без persistence. Model uncertainty хранится в quality.model;
-SQL NULL при отсутствии пометки сохраняет точность фильтра marked items.
+1. `ScreeningHandler` проверяет представление и сохранённый результат скрининга. Скрытой эскалации модели нет.
+2. `DiscoveryStep` и `WindowPlanner` строят объявление по страницам и ограниченные окна с неизменяемым хешем входа,
+   диапазоном и ожидаемым покрытием до начала извлечения. Для PDF доказательством покрытия служат исходные страницы и
+   якоря страниц и строк манифеста подготовки, а не число строк в принятых фрагментах.
+3. `ExtractionHandler` обрабатывает непокрытый поддиапазон. `StructuredCallExecutor` декодирует только успешную
+   квитанцию генерации. Сначала проверяется каноническая схема, затем гидратация, затем якоря, диапазон, дубликаты,
+   арифметика decimal, итоги и полнота.
+4. `ChunkCommitter` в транзакции `WorkFinalizer` сохраняет ссылку и хеш вывода, строки с происхождением, покрытие и
+   снимает обработанный диапазон; потребление директивы восстановления входит в тот же коммит. `StagePartial` сохраняет
+   конверт и возвращает ту же работу в `ready`.
+5. `ChunkStitcher` объединяет перекрытия по якорю источника и идентичности сметы, проверяет конфликты и пропуски.
+   `EstimatePublisher` проверяет точное обязательное покрытие; `PublicationRepository` пишет нормализованные сметы,
+   позиции, ресурсы, разделы, плоские итоги, проекцию результата и указатель текущей публикации.
 
-## Outcomes и split
+Деньги и количества — строки decimal; float, экспонента и JSON number их не заменяют. Неизвестное остаётся `null`.
+Плоские итоги используют `node_id` и `parent_id` и проверяются на уникальность, родителей, циклы и арифметику; узлы
+глубины пять сохраняются целиком. Неуверенность модели хранится в `quality.model`.
 
-| Ответ | Durable действие |
-| --- | --- |
-| Invalid recipe/schema compilation | blocked(invalid_recipe_configuration), до send |
-| Invalid JSON/schema/decimal type | один semantic reask, затем blocked(ai_response_invalid) |
-| Refusal | blocked(model_refusal), без automatic resend |
-| Empty candidates/empty required output | blocked(model_response_incomplete), не EOF |
-| Unsupported finish/content | blocked(unsupported_provider_outcome) |
-| Anchor/range/coverage/totals conflict | один reask, затем blocked(semantic_review_required) |
-| MAX_TOKENS | bounded split, без приёма prefix rows |
-| Same chunk key, другой hash | blocked(chunk_conflict), без overwrite |
-| Valid output | guarded chunk; publication лишь при exact required coverage |
+## Исходы ответа
 
-Semantic ordinal устойчив к redelivery/restart; AI validation не расходует item failure budget.
-Reask — отдельный request/reservation. Недостаток budget даёт deferred(provider_budget);
-неизвестный paid outcome остаётся blocked(provider_result_unknown).
+| Ответ | Что записывается |
+|:--|:--|
+| Некорректный рецепт или схема | `blocked(invalid_recipe_configuration)` до отправки |
+| Некорректный JSON, схема или тип decimal | одно переспрашивание, затем `blocked(ai_response_invalid)` |
+| Отказ модели | `blocked(model_refusal)`, автоматической повторной отправки нет |
+| Пустые кандидаты или пустой обязательный вывод | `blocked(model_response_incomplete)` |
+| Неподдерживаемое завершение или содержимое | `blocked(unsupported_provider_outcome)` |
+| Конфликт якорей, диапазона, покрытия или итогов | одно переспрашивание, затем `blocked(semantic_review_required)` |
+| `MAX_TOKENS` | ограниченное разбиение окна, префикс строк не принимается |
+| Тот же ключ фрагмента, другой хеш | `blocked(chunk_conflict)`, без перезаписи |
+| Корректный вывод | защищённый фрагмент; публикация только при точном покрытии |
 
-Диапазоны полуоткрытые [start,end). Split детерминирован, left-before-right; min span, max depth
-и max splits закреплены recipe. Pending ranges принадлежат checkpoint одного work, без новых leases.
-Kill после split не повторяет parent generation. Exhaustion даёт blocked(extraction_incomplete).
-Pages не режутся на части bytes. Empty pending разрешает completion лишь при exact parent coverage.
+Переспрашивание — отдельный запрос и резерв бюджета; фактически оно ограничено одним повтором, даже если настройка
+`max_reasks_per_document` выше. Нехватка бюджета даёт `deferred(provider_budget)`, неизвестный платный исход —
+`blocked(provider_result_unknown)`. Ошибка проверки ИИ не расходует бюджет отказов элементов.
 
-## Recovery и publication fence
+Разбиение: диапазоны полуоткрытые `[start, end)`, порядок «левая часть перед правой», минимальный размер, глубина и число
+разбиений закреплены рецептом. Непокрытые диапазоны принадлежат контрольной точке одной работы и не требуют новых
+аренд. Исчерпание даёт `blocked(extraction_incomplete)`; страницы не режутся по байтам.
 
-Authorization, joint send claim, immutable raw receipt и accepted chunk — разные durable границы.
-До claim recovery отзывает token и доказывает not_sent. После claim без receipt исход unknown:
-reserve сохраняется, automatic resend нет. После raw-before-chunk общий RecoveryReconciler
-выбирает pinned resume_from_receipt: stored raw обрабатывается без нового send/reserve.
+## Восстановление и ограда публикации
 
-WorkCheckpointEnvelope сохраняет progress и exact recovery linkage. Progress checkpoint не
-стирает directive. Chunk, coverage и directive consumption атомарны.
-Successful cache/file/lookup receipts восстанавливают metadata/assets, не generation JSON.
-Следующий declared purpose получает отдельную identity. Production inline page-text generation
-не создаёт cache/file operations неявно.
+Разрешение бюджета, совместный захват отправки, неизменяемая сырая квитанция и принятый фрагмент — разные долговечные
+границы. До захвата восстановление отзывает токен и доказывает, что отправки не было. После захвата без квитанции исход
+неизвестен: резерв сохраняется, повторной отправки нет. Если сырой ответ получен раньше фрагмента, `RecoveryReconciler`
+выбирает `resume_from_receipt`: сохранённый ответ обрабатывается без нового запроса и резерва.
 
-Finalizer проверяет owner generation/token, document/version heads, analysis generation,
-recipe/input, ancestor mapping и admission membership. Истёкший, но не отозванный owner может
-сохранить готовый результат; send/checkpoint/heartbeat требуют live lease.
-Cancel/takeover/stale recipe/head дают ноль publication. Journal failure откатывает chunks,
-coverage, normalized rows, current pointer и recovery consumption вместе.
-Partial не подменяет current complete publication. Publication сама не устанавливает verified.
+`WorkCheckpointEnvelope` хранит прогресс и точную связь восстановления; контрольная точка прогресса не стирает директиву.
+Квитанции кеша, файла и поиска восстанавливают метаданные и ассеты, но не JSON генерации.
 
-## Provisioning и операторские действия
+Финализация проверяет владельца (поколение и токен), головы документа и версии, поколение анализа, рецепт и вход и
+членство в допуске. Истёкший, но не отозванный владелец может сохранить готовый результат; отправка, контрольная точка
+и сердцебиение требуют живой аренды. Отмена, перехват, устаревший рецепт или голова дают ноль публикаций; сбой журнала
+откатывает фрагменты, покрытие, строки, указатель и потребление восстановления вместе. Частичный результат не
+подменяет текущую полную публикацию, а сама публикация не ставит отметку «проверено».
 
-Runtime использует explicit llm.analysis_profile из config/llm.php. Пустой профиль не угадывает
-account/model/pricing и не создаёт paid work. process:sync-analysis с явными period/cap/reason
-создаёт budget, handler authorities и provider target catalog; route membership настраивается явно.
-См. [LLM providers](../llm-providers.md).
+## Запуск и действия оператора
 
-Ручной повтор создаёт новый durable intent/work/run и recipe snapshot; command UUID дедуплицирует
-команду. История не сбрасывается. Provider ambiguity, active work и stale source не обходятся.
-Review repository принимает лишь operator metadata. Fixture entry point использует общую
-canonical working copy/preparation и независимый analysis producer.
+Автоматический конвейер (`AnalysisFeeder`) и «Перезапустить разбор» (`ManualDocumentAnalysis::requestRoutedRerun`) выбирают
+цель через `AnalysisTargetSelector`: политики маршрутизации и строки `llm_execution_targets`. Профиль `llm.analysis_profile`
+(`config/llm.php`) используется только там, где запуск явно идёт через профиль окружения (ручной запуск с карточки сметы,
+`estimate:parse --live`); он не является запасным маршрутом автоматического разбора. `process:sync-analysis` с явными периодом, лимитом и причиной создаёт
+бюджет, полномочия обработчиков и каталог сетевых целей, а также создаёт недостающие цели исполнения для аккаунтов `direct_api` ([LLM-провайдеры](../llm-providers.md)).
+Повтор вручную создаёт новое намерение, работу и снимок рецепта; UUID команды дедуплицирует команду, история не
+сбрасывается, неоднозначность провайдера, активная работа и устаревший источник не обходятся.
 
-Synchronous paid eval, critic, shadow и direct cache prune без owning gate явно Unsupported.
-Offline dataset/split planning, dry-run, metrics и human patch review сохранены.
-Dry format matrix не выдаёт неизвестную цену за нулевую. Real-model accuracy не заявляется.
+Синхронные платные оценка, критик, теневой прогон и прямая очистка кеша без владеющего разрешения не поддерживаются.
+Офлайн-планирование датасета и разбиений, сухой прогон, метрики и ручная проверка правок доступны.
 
 ## Проверки
 
-T13 проверяет schema/semantic/split/stitch, T15 — настоящий worker SIGKILL,
-T22 — recipe/raw recovery/finalization/publication/planning/read-model/UI,
-T35 — joint send, local HTTP server count и provider/network facts.
-Concurrency использует реальные PostgreSQL connections/barriers.
-Acceptance, два isolated clean installs и полный no-TIA regression выполняет coordinator;
-paid/live eval и deployment в этот cutover не входят.
-
-P3.14 связывает actual HTTP и финансовый ledger с chunk/publication и receipt-only recovery.
-См. [readiness report](../runbooks/structured-ai-readiness.md): deterministic orchestration и
-неизмеренная model quality имеют отдельные выводы; legacy eval labels не заменяют human holdout.
+Схема, семантика, разбиение и склейка, убийство воркера, восстановление платежа, бюджет, совместная отправка и сквозная
+цепочка покрыты тестами `tests/Feature/ProcessCore/Llm/` ([перечень](../runbooks/structured-ai-readiness.md)).
+Конкурентность проверяется на настоящих подключениях PostgreSQL. Платная живая оценка в автоматические проверки не входит.

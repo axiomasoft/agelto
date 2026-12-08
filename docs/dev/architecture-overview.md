@@ -101,7 +101,7 @@ stateDiagram-v2
 
 Терминальные состояния (`succeeded`, `failed_item`, `cancelled`, `superseded`) никто не
 переписывает. Каждый переход — одна транзакция с записью перехода и outbox. Полная таблица
-переходов и владельцев: [Process core → State machine](process-core.md#state-machine).
+переходов и владельцев: [Process Core → Состояния работы](process-core.md#состояния-работы).
 
 ## Классификация отказов источника
 

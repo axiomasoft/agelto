@@ -25,13 +25,32 @@ status: living
 
 | Вопрос | Каноническая глава |
 |---|---|
-| Как устроена система и данные | [Архитектура](architecture.md), [база данных](database.md), [жизненный цикл сущностей](entity-lifecycle-map.md) |
+| Как устроена система и данные | [Архитектура](architecture.md), [база данных](database.md), [сетевой слой](network-layer.md), [жизненный цикл сущностей](entity-lifecycle-map.md) |
 | Как работает сбор и обработка | [Процессы в схемах](processes.md), [краулинг](crawling-pipeline.md), [документы](document-pipeline.md) |
+| Как разбирается документ от файла до сметы | [Парсинг документов](parsing/_index.md) |
+| Что показывает и меняет админка | [Админ-панель](admin-panel.md), [руководство по админке](../operators/panel/_index.md) |
 | Что происходит при сбоях | [Надёжность и обработка отказов](reliability.md), [runbooks](runbooks/_index.md) |
-| Где что настраивается | [Конфигурация](configuration.md) |
-| Как работают нейросети | [LLM-провайдеры](llm-providers.md), [извлечение смет](ai/estimate-extraction.md), [промты](ai/prompts.md) |
+| Где что настраивается | [Конфигурация](configuration.md), [настройки пайплайна в панели](runtime-settings.md) |
+| Как работают нейросети | [LLM-провайдеры](llm-providers.md), [каталог и выбор маршрута](llm-catalog.md), [извлечение смет](ai/estimate-extraction.md), [промты](ai/prompts.md) |
+| Как выбирается способ разбора сметы | [Треки разбора смет](ai/estimate-tracks.md), [словари парсинга](ai/parsing-dictionaries.md) |
+| Как проверить, что правка не ухудшила разбор | [Golden Eval Gate](ai/golden-eval-gate.md) |
+| Как скачиваются документы, когда HTTP не проходит | [Desktop-воркер](desktop-worker.md) |
 | Как запустить и проверить код | [Локальный запуск](getting-started.md), [команды](commands.md), [тестирование](process/testing.md), [CI](ci.md) |
 | Как готовится production-артефакт | [Docker production](docker/production.md), [модель релизов](process/deploy.md), [руководство оператора](../operators/production/deployment.md) |
+
+## Парсинг документов
+
+- [Карта и сквозной путь](parsing/_index.md)
+- [Скрининг и поиск структуры](parsing/screening-and-discovery.md)
+- [Окна и склейка](parsing/windows-and-stitching.md)
+- [Провайдеры и кэши](parsing/provider-wires.md)
+- [Контекст колонок и заголовков](parsing/column-context.md)
+- [Сканы и чтение PDF «глазами»](parsing/scans-and-vision.md)
+- [Несколько смет в одном PDF](parsing/multi-estimate.md)
+- [Форматы и архивы](parsing/formats-and-archives.md)
+- [Барьеры дедупликации](parsing/dedup-barriers.md)
+- [Слои хранения](parsing/storage-layers.md)
+- [Запуск только с ключом API](parsing/api-key-only.md)
 
 ## Основа и интерфейсы
 
@@ -40,6 +59,7 @@ status: living
 - [Обновление окружения](runbooks/environment-upgrade.md)
 - [Предложения и открытые решения](proposals.md)
 - [База данных](database.md)
+- [Сетевой слой и прокси](network-layer.md)
 - [Админ-панель](admin-panel.md)
 - [Карта жизненного цикла](entity-lifecycle-map.md)
 - [Машины состояний](state-machines.md)
@@ -53,15 +73,21 @@ status: living
 - [Краулинг](crawling-pipeline.md)
 - [Документы](document-pipeline.md)
 - [LLM-провайдеры](llm-providers.md)
+- [Каталог LLM и выбор маршрута](llm-catalog.md)
+- [Desktop-воркер и резервное скачивание](desktop-worker.md)
 - [Контракт извлечения смет](ai/estimate-extraction.md)
+- [Треки разбора смет](ai/estimate-tracks.md)
 - [Процессы в схемах](processes.md)
 - [Надёжность и обработка отказов](reliability.md)
 - [Конфигурация](configuration.md)
+- [Настройки пайплайна (панель)](runtime-settings.md)
 - [CI](ci.md)
 
 ## AI и контекст агента
 
 - [Промты](ai/prompts.md)
+- [Словари парсинга](ai/parsing-dictionaries.md)
+- [Golden Eval Gate](ai/golden-eval-gate.md)
 - [Промт-инженерия](ai/prompt-engineering.md)
 - [Экономика AI](ai/economics.md)
 - [Feature card: screening](ai/feature-card-screening.md)
@@ -71,9 +97,6 @@ status: living
 
 ## Среда и ежедневная работа
 
-- [AI-контекст](ai-context/index.md)
-- [Сценарии AI-агента](ai-context/scenarios.md)
-- [Агенты и workflow](ai-context/subagents-and-workflows.md)
 - [Docker: обзор](docker/index.md)
 - [Docker: development](docker/development.md)
 - [Docker: production](docker/production.md)
@@ -93,7 +116,7 @@ status: living
 
 - [0001: мегадомен prc](adr/0001-prc-megadomain.md)
 - [0002: транспортный фасад Prism](adr/0002-prism-transport-facade.md)
-- [0003: диапазон строк + оконный fallback](adr/0003-row-range-plus-windowed-fallback.md)
+- [0003: извлечение смет окнами](adr/0003-row-range-plus-windowed-fallback.md)
 - [0004: JSONB для результатов «не смета»](adr/0004-jsonb-for-non-estimate-results.md)
 - [0005: защищённые промпты](adr/0005-protected-prompts.md)
 
@@ -102,5 +125,5 @@ status: living
 - [0006: bounded contexts как каталоги](adr/0006-bounded-contexts-as-folders.md)
 - [0007: OCDS как слой обмена](adr/0007-ocds-as-exchange-layer.md)
 - [0008: тонкий срез provenance](adr/0008-thin-provenance-slice.md)
-- [0009: переход документа принадлежит job](adr/0009-job-owns-document-transition.md)
+- [0009: переход документа принадлежит финализации стадии](adr/0009-job-owns-document-transition.md)
 - [0010: представление входа](adr/0010-input-representation.md)

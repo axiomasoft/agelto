@@ -1,15 +1,26 @@
 # `agelto-supervisor`
 
-Lightweight Rust PID-1 subreaper, zero-gap Blue-Green process supervisor, and out-of-band watchdog for Agelto.
+Небольшой супервизор на Rust для Agelto: PID 1 с подбором осиротевших процессов, ротация демонов без разрыва обслуживания и
+внешний сторожевой контроль.
 
-## Features
-- **Zero-Gap Blue-Green Rotation (`1 -> 2 -> 1`)**: Rotates long-running PHP daemons on jittered `max_runtime_secs` or external `/proc/<pid>/status` `VmRSS` ceiling (`max_rss_mb`). Launches `Green`, waits for `ready` datagram (or process uptime), and only then terminates `Blue`. Failed `Green` instances are killed and rolled back with cooldown, keeping `Blue` alive.
-- **Process Group Isolation (`setpgid`) + Keepalive Pipe + `PR_SET_CHILD_SUBREAPER`**: Prevents orphan PHP processes if the supervisor or a daemon dies.
-- **Out-of-Band Stall Watchdog (`SOCK_DGRAM`)**: Receives non-blocking JSON datagrams (`ready`, `tick_start`, `tick_done`, `stopping`) from `DaemonLoop` (`AGELTO_SUPERVISOR_SOCK`) and kills hung process groups if `stall_timeout_secs` is exceeded.
-- **Degraded vs Down Distinction**: `Degraded` daemons (e.g. `outbox_quarantined`) keep `/readyz` returning `200`, while exposing `agelto_supervisor_service_degraded{...} 1` on `/metrics` and `/healthz`.
-- **Out-of-Band Watchdog & Alerts**: Runs HTTP, command JSON (`app:readiness`, `process:health-report`, `process:diagnostics`), and `statvfs` disk checks with cooldown-deduplicated webhook / Telegram fault & `[RESOLVED]` alerts.
+## Возможности
 
-## Usage
+- **Ротация без разрыва (`1 → 2 → 1`).** Долгоживущие PHP-демоны перезапускаются по сроку работы (`max_runtime_secs` с разбросом)
+  или по потолку памяти `VmRSS` (`max_rss_mb`, читается из `/proc/<pid>/status`). Новый экземпляр запускается первым, и
+  только после сигнала `ready` (или после заданного времени работы) старый останавливается. Неудачный новый экземпляр
+  убивается, старый остаётся, повтор откладывается на паузу.
+- **Изоляция процессов.** `setpgid`, канал keepalive и `PR_SET_CHILD_SUBREAPER` не оставляют сирот, если упал супервизор или
+  демон.
+- **Контроль зависаний.** Демон присылает JSON-датаграммы (`ready`, `tick_start`, `tick_done`, `stopping`) через
+  `AGELTO_SUPERVISOR_SOCK`; если такт длится дольше `stall_timeout_secs`, группа процессов убивается.
+- **«Деградировал» не значит «упал».** Демон в состоянии `Degraded` (например, `outbox_quarantined`) не снимает `200` с
+  `/readyz`, но отдаёт `agelto_supervisor_service_degraded{...} 1` в `/metrics` и `/healthz`.
+- **Внешние проверки и оповещения.** HTTP-проверки, команды с JSON-ответом (`app:readiness`, `process:health-report`,
+  `process:diagnostics`) и проверка диска через `statvfs`; оповещения уходят в webhook или Telegram без повторов в паузу, с
+  отдельным сообщением `[RESOLVED]` при восстановлении.
+
+## Использование
+
 ```bash
 cargo test --locked
 cargo build --release --locked

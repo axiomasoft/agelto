@@ -4,29 +4,24 @@ type: runbook
 status: living
 ---
 
-# Runbook: анализ завис
+# Анализ завис
 
-Сначала откройте [Process recovery](process-recovery.md) и
-[Process controls](process-controls.md). PostgreSQL work/attempt/outbox определяют, что ждёт и
-что уже завершено; длина Redis очереди и статус Horizon не заменяют эти факты.
+Сначала откройте [восстановление Process Core](process-recovery.md) и [управление стадиями](process-controls.md): состояние
+работы, попытки и outbox в PostgreSQL определяют, что ждёт и что завершено; длина очереди Redis и статус Horizon этого не
+заменяют.
 
-1. Выполните `process:status` и откройте work drilldown. Различайте ready/admitted/running,
-   deferred с absolute retry и blocked с ручной причиной.
-2. Проверьте readiness всех четырёх Process daemons и текущие control scopes. Operator pause,
-   handler hold, storage/provider wait и unknown paid outcome имеют разные действия.
-3. Для явной пассивной диагностики используйте `process:diagnostics`. Эта команда может
-   вызвать существующий notification transport, поэтому запускается оператором осознанно.
-   Scheduled `process:health-report` только читает состояния и причины, без уведомлений.
-4. Recovery expired ownership выполняет reconcile daemon. Manual retry использует
-   audited/versioned Process action и новый intent; прямой UPDATE и старые pipeline retry
-   commands отсутствуют.
+1. `process:status` и детализация работы. Различайте `ready`/`admitted`/`running`, `deferred` с абсолютным сроком повтора и
+   `blocked` с ручной причиной.
+2. Проверьте готовность четырёх демонов и действующие скоупы паузы. Ручная пауза, удержание обработчика, ожидание
+   хранилища или провайдера и неизвестный платный исход требуют разных действий.
+3. Диагностика зависших состояний: `process:diagnostics --json` ничего не отправляет; без `--json` команда шлёт
+   агрегированное уведомление, как и по расписанию. `process:health-report` только читает данные.
+4. Истёкшее владение восстанавливает демон `reconcile`. Ручной повтор — версионированное действие Process и новое
+   намерение ([управление стадиями](process-controls.md)); прямых `UPDATE` и прежних команд повтора нет.
 
-Horizon содержит default/mail supervisor и шесть Process supervisors. Проверяйте цепочку
-slice < job timeout < supervisor timeout < retry_after < lease через StageQueueMap.
-Default shutdown grace — 370 s в обоих Compose; W/C ограничиваются DB reservations,
-а увеличение числа workers не увеличивает разрешённую outstanding capacity.
+Цепочка таймаутов: срез стадии < таймаут задания < таймаут супервизора < `retry_after` < аренда
+([стадии и очереди](../process-core.md#стадии-очереди-и-таймауты)). Увеличение числа воркеров не увеличивает допущенную
+ёмкость: её ограничивают резервы в БД.
 
-При неизвестном provider outcome не посылайте запрос повторно. Reconciler должен проверить
-immutable receipt и original reservation; elapsed time не доказывает отсутствие оплаты.
-При сохранённом receipt обработка может продолжиться без нового send. При отсутствии
-проверенного факта нужен отдельный operator decision/replay, сохраняющий финансовую историю.
+При неизвестном исходе обращения к провайдеру не отправляйте запрос повторно: `reconcile` проверяет неизменяемую квитанцию и
+исходный резерв, а прошедшее время не доказывает отсутствие оплаты ([ошибки провайдера](gemini-errors.md)).

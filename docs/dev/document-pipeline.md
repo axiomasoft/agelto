@@ -4,42 +4,165 @@ type: explanation
 status: living
 ---
 
-# Document & Estimate Pipeline: internals
+# Документы и сметы: внутреннее устройство
 
-Acquisition публикует ссылки на документы; `DocumentFeeder` создаёт download и revalidation work. Общий Process владеет admission, outbox, lease, checkpoint, повторной доставкой, recovery и финализацией. `ExecuteWorkJob` доставляет bounded work зарегистрированному handler; `Document.status` и принятый `Analysis` — проекции, а не authority исполнения.
+Сбор публикует ссылки на документы, `DocumentFeeder` создаёт работу на скачивание и повторную
+проверку. Общий Process Core владеет допуском, outbox, арендой, чекпойнтами, повторной доставкой,
+восстановлением и финализацией. `ExecuteWorkJob` передаёт ограниченную по размеру работу
+зарегистрированному обработчику; `Document.status` и принятый `Analysis` — проекции, а не
+источник истины об исполнении.
 
 ```mermaid
 flowchart LR
-    References[Acquisition references] --> Feeder[DocumentFeeder]
+    References[Ссылки из сбора] --> Feeder[DocumentFeeder]
     Feeder --> Download[RuntimeDownloadHandler]
-    Download --> Blob[Immutable revision and blob]
+    Download --> Blob[Неизменяемая ревизия и блоб]
     Blob --> Prepare[PrepareHandler]
-    Prepare --> Representation[Prepared representation and coverage]
+    Prepare --> Representation[Представление и покрытие страниц]
     Representation --> AnalysisFeeder
     AnalysisFeeder --> Screening[ScreeningHandler]
-    Screening -->|extract| Extraction[ExtractionHandler]
+    Screening -->|смета| Extraction[ExtractionHandler]
     Extraction --> Publication[PublicationHandler]
-    Publication --> Result[Accepted analysis and estimate]
+    Publication --> Result[Принятый анализ и смета]
 ```
 
-`DocumentRuntime` регистрирует download и prepare, `AnalysisRuntime` — screening, extraction и publication. Их codecs и finalizers подключены к `StageRegistry` через `AppServiceProvider`. Регистрация кода сама по себе не устанавливает database authorities: для документов используется `process:sync-documents`; provisioning analysis, recipes и provider account описан в [process-core](process-core.md#p313-canonical-ai-cutover) и [LLM providers](llm-providers.md). Отсутствующий account profile не заменяется угаданной моделью или ценой. Process controls и eligibility ограничивают запуск.
+`DocumentRuntime` регистрирует скачивание и подготовку, `AnalysisRuntime` — скрининг,
+извлечение и публикацию. Их кодеки и финализаторы подключены к `StageRegistry` в
+`AppServiceProvider`. Регистрация кода не создаёт записей в базе: для документов используется
+`process:sync-documents`, а подготовка анализа, рецептов и аккаунтов описана в
+[Process Core](process-core.md) и [каталоге LLM](llm-catalog.md). Отсутствующий профиль аккаунта не
+заменяется угаданной моделью или ценой.
 
-## Download и prepare
+## Скачивание
 
-Download через общий network executor резервирует capacity до HTTP и сохраняет immutable bytes до публикации. `DownloadFinalizer` под guard принимает revision/blob и назначает дальнейшую revalidation. Повтор тех же bytes не создаёт лишнюю revision; A→B→A сохраняет три наблюдения и два blob. После загрузки дальнейшая обработка не зависит от состояния acquisition или source.
+Скачивание через общий сетевой исполнитель резервирует ёмкость до HTTP и сохраняет неизменяемые
+байты до публикации. `DownloadFinalizer` под защитой аренды принимает ревизию и блоб и назначает
+повторную проверку. Те же байты не создают новую ревизию; последовательность A→B→A сохраняет три
+наблюдения и два блоба. После загрузки дальнейшая обработка не зависит от состояния сбора.
 
-`PrepareHandler` сейчас подключает typed PDF path: native text и OCR сохраняются по исходным страницам, с page anchors и coverage manifest. Checkpoint позволяет продолжать pending batches. Failed, unrecognized, not-attempted и truncated required ranges запрещают complete representation и дают `blocked(document_quality)`; порог 10% влияет только на operational quality label. OCR exit code сам по себе не подтверждает полноту или точность. XLS/XLSX, office, images, GSFX и архивные стратегии сохраняют тестовый format/safety corpus, но не подключены к typed prepare: runtime возвращает `blocked(policy_review)`. Подробности storage и tool supervision — [process-core](process-core.md#p33-page-batched-prepare-runtime-cutover-p35).
+Транспорт управляется [настройками](runtime-settings.md#скачивание-и-архивы):
+
+| Режим | Поведение |
+|:--|:--|
+| `http_then_browser_fallback` (по умолчанию) | HTTP через маршрут Proxyma; при проверке Anubis или после заданного числа сбоев задача уходит desktop-воркеру |
+| `http_only` | Только HTTP |
+| `browser_only` | Сразу desktop-воркер |
+
+Резервный путь, API воркера и состояния задач — в [desktop-воркере](desktop-worker.md).
+Допустимый размер файла — 256 МиБ (`documents.download.max_bytes`); принятые файлы проходят
+проверку формата и содержимого: HTML-страницы ошибок и Anubis отвергаются.
+
+## Подготовка по форматам
+
+`PrepareHandler` определяет формат в первую очередь по сигнатуре файла (`DocumentFormatInspector`), а не
+по расширению; расхождение даёт `format_mismatch`, и передаёт файл в `PrepareStageDispatcher`. Диспетчер выбирает первую стратегию,
+которая поддерживает формат:
+
+| Стратегия | Форматы | Что делает | Представление |
+|:--|:--|:--|:--|
+| Архив (`ArchivePrepareStrategy`) | zip, 7z, rar | Проверяет список записей, распаковывает по одной с немедленным удалением; дочерние файлы регистрируются как документы и готовятся сами | нет (контейнер) |
+| Нативная смета (`NativeEstimatePrepareStrategy`) | gsfx, gge, xml, arps | Читает формат без LLM; вложения контейнера подчиняются тем же лимитам, что и архивы | `structured_xml` |
+| Таблица (`SpreadsheetPrepareStrategy`) | xlsx, xls, xlsb, ods | Строит текстовую сетку по листам (с учётом словаря служебных листов); для xlsb и книг, не помещающихся в лимиты, — LibreOffice → PDF → текст с привязкой к страницам | `text_grid`, для запасного пути `text` |
+| PDF (`PdfPrepareStrategy`) | pdf | Текстовый слой и OCR постранично, с привязкой к страницам, чекпойнтами и манифестом покрытия | `text` (постранично) |
+| Word (`WordPrepareStrategy`) | docx, doc, rtf, odt | Конвертация в PDF через LibreOffice и извлечение текста; исходный офисный файл в LLM не уходит | `text` |
+| Изображение (`ImagePrepareStrategy`) | png, jpeg, tiff, bmp, webp | OCR; результат — текст с привязкой к странице | `text` |
+| Неподдерживаемое (`UnsupportedFormatStrategy`) | всё остальное | Терминальный результат «необрабатываемый» | нет |
+
+```mermaid
+flowchart TD
+    Blob[Блоб документа] --> Inspect[DocumentFormatInspector: сигнатура и размер]
+    Inspect -->|формат не определён или причина отказа| Unsupported[unprocessable: причина]
+    Inspect --> Dispatch{PrepareStageDispatcher}
+    Dispatch -->|zip 7z rar| Archive[Архив: записи → дочерние документы]
+    Dispatch -->|gsfx gge xml arps| Native[Нативная смета]
+    Dispatch -->|xlsx xls xlsb ods| Sheet[Текстовая сетка]
+    Dispatch -->|pdf| Pdf[Текст и OCR по страницам]
+    Dispatch -->|docx doc rtf odt| Word[LibreOffice → PDF → текст]
+    Dispatch -->|изображения| Image[OCR]
+    Dispatch -->|прочее| Unsupported
+    Archive --> Children[Каждый файл готовится отдельно]
+    Native --> Rep[(Представление)]
+    Sheet --> Rep
+    Pdf --> Rep
+    Word --> Rep
+    Image --> Rep
+```
+
+Файлы без смысла для разбора (`.sig`, `.p7s`, `.dwg`, `.dxf`, `.exe`, `.dll`, `.lnk`, служебные
+`desktop.ini`, `Thumbs.db`, `.DS_Store`, `__MACOSX/*`) отфильтровываются по настройкам
+`skip_extensions` и `skip_filename_patterns`.
+
+Подготовка сохраняет структурированные стадии, а не только результат: чекпойнт позволяет
+продолжить OCR с того же места, а явные лимиты ограничивают архивы (глубина, число файлов,
+объём, размер записи, коэффициент сжатия, длина пути). Превышение приводит к необрабатываемому
+результату, а не к сбою воркера.
+
+### Необрабатываемые документы
+
+Если документ принципиально нельзя разобрать, стратегия возвращает результат с причиной
+`UnprocessableReason`; документ получает терминальный статус `unprocessable`, повторов нет.
+
+| Причина | Когда |
+|:--|:--|
+| `unsupported_format` | Формат не поддерживается |
+| `format_mismatch` | Содержимое не соответствует расширению |
+| `too_large` | Файл или таблица превышает лимит |
+| `zip_bomb` | Архив нарушает лимиты распаковки |
+| `archive_depth_exceeded` | Превышена вложенность архивов |
+| `archive_unsupported` | Вид архива не поддержан |
+| `password_protected` | Файл или архив защищены паролем |
+| `unreadable_format` | Повреждён или не читается |
+| `conversion_failed` | LibreOffice не смог конвертировать |
+| `ocr_failed` | OCR не дал результата |
+| `provider_limit_size`, `provider_limit_pages` | Документ не помещается в лимит одного запроса к провайдеру |
+| `signature_file` | Файл электронной подписи |
+
+Инструкция оператору — [что делать с необрабатываемым документом](../operators/how-to/handle-unprocessable-document.md).
+
+### Полнота и качество
+
+Непрочитанные, нераспознанные, непопытанные и усечённые обязательные страницы запрещают полное
+представление и дают `blocked(document_quality)`. Порог качества текста
+(`documents.prepare.quality_threshold`, 10%) влияет только на оперативную метку качества. Код
+выхода OCR сам по себе не подтверждает полноту. Настройки `prepare_*` на панели лишь входят в
+ключ повторного использования (см. [справочник настроек](runtime-settings.md#скачивание-и-архивы));
+реальные лимиты берутся из `config/documents.php`. Подробности хранилища и надзора за
+инструментами — [Process Core](process-core.md).
+
+Повторное использование подготовки по содержимому (`PrepareReuseService`) и дедупликация одного
+файла в разных форматах описаны в [треках разбора смет](ai/estimate-tracks.md#повторное-использование-и-дедупликация).
 
 ## Анализ и публикация
 
-`AnalysisFeeder` выбирает immutable prepared backlog. `ScreeningHandler` проверяет structured provider result и передаёт его на backend policy; для извлечения закрепляется source page/anchor manifest. `ExtractionHandler` обрабатывает bounded subrange, сохраняет checkpoint и validated chunks; split/reask подчиняются закреплённой recipe. `PublicationHandler` подготавливает результат для публикации. Реальные стадии подключены к Process; отсутствие пригодной recipe, данных или разрешения может оставить работу blocked или deferred.
+`AnalysisFeeder` берёт готовую неизменяемую подготовку. Способ разбора выбирает
+`ComplexityGuard` ([треки разбора смет](ai/estimate-tracks.md)). `ScreeningHandler` проверяет
+структурированный ответ провайдера и передаёт его политике бэкенда; для извлечения закрепляется
+манифест страниц и якорей. `ExtractionHandler` обрабатывает ограниченный поддиапазон, сохраняет
+чекпойнт и проверенные куски; разделение и переспрос подчиняются закреплённому рецепту.
+`PublicationHandler` готовит результат к публикации. Отсутствие подходящего рецепта, данных или
+разрешения может оставить работу заблокированной или отложенной.
 
-`WorkFinalizer` и stage finalizers принимают результат под актуальными lease, generation, input, recipe и subject guards. Accepted chunk, coverage, progress, transition и outbox фиксируются атомарно. Отмена, смена head или recipe запрещают stale business write. Durable provider receipt и финансовый ledger позволяют восстановить результат без повторного send; неизвестный платный исход сохраняется как unknown, а не считается успешным или безопасным для повтора. Подробнее: [extraction contracts](ai/estimate-extraction.md), [process recovery](runbooks/process-recovery.md).
+`WorkFinalizer` и финализаторы стадий принимают результат только под актуальными аренда,
+поколением, входом, рецептом и субъектом. Принятый кусок, покрытие, прогресс, переход и outbox
+фиксируются атомарно. Отмена, смена головы или рецепта запрещают устаревшую запись. Журнал
+квитанций провайдера и финансовый леджер позволяют восстановить результат без повторной отправки;
+неизвестный платный исход сохраняется как неизвестный, а не считается ни успешным, ни безопасным
+для повтора. Подробнее: [контракты извлечения](ai/estimate-extraction.md),
+[восстановление процессов](runbooks/process-recovery.md).
 
 ## Очереди и диагностика
 
-Источники действующих limits, timeouts и очередей — `config/process.php`, `config/horizon.php` и `StageQueueMap`. Screening и extraction разделяют общий parent analysis lane; publication имеет отдельный lane. Состояние работы, причины blocked/deferred и controls следует смотреть через Process UI и `process:status`; восстановление и ручные действия требуют соблюдения [process controls](runbooks/process-controls.md) и [process recovery](runbooks/process-recovery.md).
+Источники действующих лимитов, таймаутов и очередей — `config/process.php`, `config/horizon.php`
+и `StageQueueMap`. Скрининг и извлечение делят общий родительский пул анализа, публикация имеет
+отдельный. Состояние работы, причины блокировок и отложений и средства управления смотрите на
+странице [«Управление парсингом смет»](../operators/how-to/control-estimate-pipeline.md), в
+Process UI и через `process:status`; восстановление и ручные действия выполняются по
+[process controls](runbooks/process-controls.md) и [process recovery](runbooks/process-recovery.md).
 
-Детерминированные проверки и fake provider подтверждают заданные контракты и recovery, но не измеряют semantic accuracy, live availability или production capacity. Неполный source не становится полным после валидации извлечённых строк. Требования к независимой оценке и пределы выводов приведены в [quality limits](runbooks/process-quality-limits.md).
+Детерминированные проверки и фейковый провайдер подтверждают заданные контракты и восстановление,
+но не измеряют семантическую точность, доступность и ёмкость production. Неполный источник не
+становится полным после валидации извлечённых строк: границы выводов — в
+[ограничениях качества](runbooks/process-quality-limits.md).
 
-Операторский путь — [документ и смета](../workflow/document-and-estimate-pipeline.md); команды изолированной проверки — [process test rig](runbooks/process-test-rig.md).
+Операторский путь — [документы и сметы](../workflow/document-and-estimate-pipeline.md); команды
+изолированной проверки — [process test rig](runbooks/process-test-rig.md).

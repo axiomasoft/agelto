@@ -6,23 +6,23 @@ status: living
 
 # База данных
 
-Status mappings имеют ровно один scope: platform default либо exact registry override. Exact
-registry выигрывает; rollback applicability отказывается до mutation при platform-scoped rows.
-У `Registry` уникальна пара `(platform_id, code)`, поэтому shared code допустим только на разных
-площадках. Практический template и rollback-proof — [`platform-extension.md`](platform-extension.md).
+Соответствие статусов площадки имеет ровно одну область: умолчание площадки либо точное
+переопределение реестра; точное переопределение побеждает. У реестра уникальна пара
+`(platform_id, code)`, поэтому один код допустим только на разных площадках. Пошаговое добавление
+площадки и откат — [расширение платформ](platform-extension.md).
 
 Полная схема — миграции `database/migrations/` (источник истины, не копируется сюда). Этот раздел —
 карта таблиц AI-пайплайна и ключевые инварианты, которые не читаются из одной миграции с ходу.
 
-`prc_eis_details`, `prc_financing`, `prc_items` и `prc_procurement_parties` — current projection
-common-info карточки ЕИС, не immutable history. Только `CommonInfoSnapshot=complete` разрешает
-replace/reconcile: items имеют typed key `(procurement_id, position_number)`, parties —
-`(procurement_id, organization_id, role)` после organization resolution. Empty complete set
-удаляет current rows своего контура; incomplete/failed snapshot не меняет их, включая
-`customer_org_id`. Common-info синхронизирует только customer/placer/authorized_body/
-authorized_institution/specialized_organization/platform_operator; winner/participant/guarantor
-при этом сохраняются. При нескольких заказчиках `customer_org_id=null`, все customer-роли
-остаются в `prc_procurement_parties`.
+`prc_eis_details`, `prc_financing`, `prc_items` и `prc_procurement_parties` — текущая проекция
+блока «Общая информация» карточки ЕИС, а не неизменяемая история. Заменять и сверять строки
+разрешает только полный снимок (`CommonInfoSnapshot=complete`): позиции имеют ключ
+`(procurement_id, position_number)`, участники — `(procurement_id, organization_id, role)` после
+сопоставления организации. Пустой полный набор удаляет текущие строки своего контура; неполный
+или сбойный снимок их не меняет, включая `customer_org_id`. Блок синхронизирует только роли
+customer, placer, authorized_body, authorized_institution, specialized_organization и
+platform_operator; winner, participant и guarantor сохраняются. При нескольких заказчиках
+`customer_org_id=null`, все роли заказчика остаются в `prc_procurement_parties`.
 
 Внешние идентификаторы организаций хранятся в `org_organization_identifiers`.
 `OrganizationData.identifiers` принимает список `OrganizationIdentifierData(platformCode, type, value)`;
@@ -59,91 +59,96 @@ authorized_institution/specialized_organization/platform_operator; winner/partic
 
 ## Фактический состав схемы
 
-Проектные миграции создают итоговую схему в пустой PostgreSQL. Замкнутые наборы строковых
-значений определены собственными типами PostgreSQL ENUM. Ограничения CHECK проверяют диапазоны
-и согласованность полей. Полный каталог таблиц, колонок, ограничений и индексов приведён в
-[инвентаре схемы](process-schema.md).
+Проектные миграции создают итоговую схему в пустой PostgreSQL. Замкнутые наборы значений
+хранятся в колонках `text`; допустимые значения проверяют PHP-enum и ограничения `CHECK` (типы
+PostgreSQL `ENUM` не используются). `CHECK` проверяют также диапазоны и согласованность полей.
+Полный каталог таблиц, колонок, ограничений и индексов приведён в [инвентаре схемы](process-schema.md).
 
-Исходная настройка pg_partman регистрирует `prc_events` и `prc_revisions` и создаёт месячное
-покрытие. Миграция расширений наблюдаемости включает `pg_stat_statements` и `pgstattuple`.
+Месячное партиционирование `pg_partman` настроено для `prc_events` и `prc_revisions`
+(см. [ниже](#партиционирование-и-хранение)). Миграция расширений наблюдаемости включает
+`pg_stat_statements` и `pgstattuple`.
 
-По `D82` удалены три носителя без
-живых доменных писателей/читателей: `prc_daily_stats`, `prc_regions`, `prc_ignore_rules`.
-`prc_ignored_items` сохранена: это действующий denylist конкретных закупок. Возврат любого из
-трёх удалённых носителей требует новой миграции и восстановления прикладной поверхности.
+Удалены три носителя без живых писателей и читателей: `prc_daily_stats`, `prc_regions`,
+`prc_ignore_rules`. `prc_ignored_items` сохранена: это действующий denylist конкретных закупок.
+Возврат любого из удалённых носителей требует новой миграции и прикладной поверхности.
 
-## Таблицы AI-пайплайна (`prc_ai_*`) и транспорта (`llm_*`)
+## Таблицы AI-пайплайна (`prc_ai_*`) и LLM (`llm_*`)
 
-Домен `Llm` (`llm_*`) — провайдер-агностичный LLM-транспорт, выделенный из закупочного `prc_ai_*` в
-собственный домен (D22, P1.5): в нём то, что обслуживает ВЫЗОВ модели (провайдер, маршрут,
-инструкция, учёт вызова); предметные AI-сущности (анализ, коррекция, эталон, датасет) остаются в
-`prc_ai_*`, ссылаясь на `DocumentVersion`/`Estimate`.
-
-| Таблица | Роль |
-|:--|:--|
-| `prc_documents` | Документ закупки; `procurement_id` **nullable** (D22 — manual-импорт эталонов вне закупки, `estimate:dataset:import`); lease-колонки (idempotency guard, P4.1) |
-| `prc_ai_analyses` | Сессия AI-анализа (`$analysis`) — шаг (`AnalysisStep`: screening/extraction/discovery), статус, `progress` (checkpoint-requeue, D31), `is_shadow`; для screening: indexed `document_type` и versioned `result` v2 (`screening` provider facts + backend `decision`) |
-| `llm_calls` | Один физический LLM-вызов (usage, `cachedTokens`, `finishReason`, ссылки на request/response-блобы) — домен `Llm`, `App\Models\Llm\LlmCall` |
-| `llm_providers` / `llm_routes` | Каталог провайдеров и маршрутов `(document_type, purpose) → model` (роутинг — `llm-providers.md` Д6) — домен `Llm`, `App\Models\Llm\{Provider,LlmRoute}` |
-| `llm_prompts` | Рантайм-копия промтов, синхронизируется из обоих корней канона (`resources/ai/prompts/**` + `resources/<домен>/ai/prompts/**`, D32) командой `ai:prompts:sync` — `ai/prompts.md` — домен `Llm`, `App\Models\Llm\Prompt` |
-| `prc_ai_corrections` | Field-level коррекции оператора (JSONPath + reason-enum) — обучающий контур |
-| `prc_ai_dataset_examples` | Immutable gold-снапшоты (SFT/DPO источник) — `ai/training-loop.md` |
-| `prc_ai_eval_runs` / `prc_ai_eval_results` | Прогоны `estimate:eval:run` по golden-датасету и их метрики |
-| `prc_estimates` / `prc_estimate_items` | Распарсенная смета (`$estimate`) и её позиции (не путать: `prc_items` — позиция объекта закупки/лота); `procurement_id` **nullable** (D98 — обучающий контур работает с документами вне закупки, тот же довод, что и у `prc_documents`); ось «оператор проверил боевой разбор» — `verified_at`/`verified_by` (D89, без писателя внутри плана); `regulatory_base` (`text nullable`, P5.5) — редакция сметных нормативов ЦИТАТОЙ как напечатана, не парсится; `unit_base`/`unit_multiplier` на `prc_estimate_items` и `prc_estimate_resources` — детерминированный разбор `unit` («100 м2» → `м2`/`100`), исключение из D33 (не поле контракта LLM, писатель — нормализатор в `EstimatePersister`, P5.5); `prc_estimate_items.quality` (jsonb, nullable, частичный индекс `WHERE quality IS NOT NULL`, план `2026.07.31-SYS-INTEGRITY` P8.4) — носитель НЕОПРЕДЕЛЁННОСТИ позиции, не величина источника: провенанс ключом верхнего уровня `model`/`validator` (§3.2 `research/12-uncertainty-model.md`), `model` — пометка LLM (`unreadable`, из контракта `extract_rows`), `validator` — построчная аномалия `EstimateValidator` (`arithmetic_mismatch`/`numbering_gap`); `NULL` = позиция прочитана полностью, пишется всегда (в т.ч. явным `NULL` на re-run — иначе пометка предыдущего прогона переживает переизвлечённую строку). `prc_estimates.validation_notes` (jsonb, nullable, `list<string>`, та же миграция) — текстовые заметки `ValidationReport` уровня сметы, ранее вычислявшиеся и терявшиеся |
-| `prc_estimate_sections` / `prc_estimate_resources` / `prc_estimate_totals` | Иерархия разделов, ресурсы позиции (труд/машины/материалы/накладные) и дерево итогов сметы (P4.4). Строки `row_type != item` (КС-3, печатные агрегаты позиции, итог раздела) НЕ материализуются — решение владельца (P5.3 §5): `EstimatePersister::persistRows()` их пропускает, величины остаются в `prc_ai_analyses.result`/gold |
-| `prc_estimate_work_types` | Вид работ и его иерархия (`parent_id`, per-estimate область), носитель нормативов НР/СП (D34/D90, P4.4) — нормативы полноценно заполняются только gsfx-веткой; на боевом LLM-пути `work_type_id` резолвится через `findOrCreate(estimate_id, title)` (P5.5), запись несёт только `title`, нормативы `null` |
-
-**Критерий подтверждения величины сметной схемы.** Новая колонка/ключ `prc_estimate*` заводится
-только при пороге `N ≥ 9` файлов корпуса `estimates/files`, несущих величину, ПЛЮС хотя бы один из
-тестов: (а) прямое подтверждение · (б1) величина — операнд арифметической проверки · (б2) поле F1
-метрики извлечения · (б3) назван сценарий сортировки/фильтрации витрины; форма носителя
-(колонка/jsonb-ключ/производный аксессор) решается тестом (в) — «ровно один носитель на величину»,
-«и колонка, и jsonb» для одного факта запрещено. Ранее отклонённая величина переоткрывается только
-новым фактом корпуса, не повторной цитатой методики (пример прогона — `regulatory_base`/
-`unit_base`/`unit_multiplier` выше).
-
-## Прокси-маршрутизация (`prc_proxies`, `prc_proxy_targets`)
+Домен `Llm` (`llm_*`) — провайдер-агностичный слой вызова моделей: каталог, аккаунты, политики
+маршрутизации, инструкции, учёт вызовов. Предметные AI-сущности (анализ, коррекция, эталон,
+датасет) живут в `prc_ai_*` и ссылаются на `DocumentVersion` и `Estimate`.
 
 | Таблица | Роль |
 |:--|:--|
-| `prc_proxies` | Узел: `country` (ISO 3166-1 alpha-2, единственный носитель гео), `scopes` (jsonb-список `App\Enums\Procurement\Proxy\ProxyScope`, GIN-индекс), `is_active` (ручной тумблер оператора), глобальное здоровье breaker'а (`open_until`/`open_count`/`fails_count`/`last_failure_reason`) |
-| `prc_proxy_targets` | Per-target здоровье: одна строка на пару (узел, канонический хост цели) — `success_ratio`/`latency_ms_avg` (EWMA), `consecutive_failures`, собственный `open_until`/`open_count`; unique `(proxy_id, target)` |
+| `prc_documents` | Документ закупки; `procurement_id` допускает NULL (эталоны вне закупки, `estimate:dataset:import`); колонки аренды (защита идемпотентности) |
+| `prc_ai_analyses` | Сессия AI-анализа: шаг (`AnalysisStep`: screening, extraction, discovery), статус, `progress` (возобновление), `is_shadow`; для скрининга — индексированный `document_type` и версионированный `result` (факты провайдера + решение бэкенда) |
+| `llm_provider_requests`, `llm_provider_calls` | Логический запрос и каждый физический вызов провайдера: usage, стоимость, ссылки на квитанции ([LLM-провайдеры](llm-providers.md)) |
+| `llm_budget_*`, `llm_financial_actions` | Бюджетные счета и периоды, резервы под вызов и финансовые действия (пополнения) |
+| `llm_providers`, `llm_models`, `llm_accounts`, `llm_execution_targets`, `llm_routing_policies`, `llm_account_quota_snapshots`, `llm_async_operations` | Единый каталог и маршрутизация — [каталог LLM](llm-catalog.md) |
+| `llm_parsing_dictionaries`, `llm_parsing_dictionary_entries` | Словари парсинга — [словари](ai/parsing-dictionaries.md) |
+| `llm_prompts` | Рабочая копия инструкций, синхронизируется из корней `resources/ai/prompts/**` и `resources/<домен>/ai/prompts/**` командой `ai:prompts:sync` — [промты](ai/prompts.md) |
+| `prc_ai_corrections` | Коррекции оператора на уровне поля (JSONPath и причина) — обучающий контур |
+| `prc_ai_dataset_examples` | Неизменяемые эталонные снимки — [обучающий контур](ai/training-loop.md) |
+| `prc_ai_fixtures` | Реестр эталонных документов |
+| `prc_ai_eval_runs`, `prc_ai_eval_results` | Прогоны `estimate:eval:run` и их метрики — [Golden Eval Gate](ai/golden-eval-gate.md) |
+| `prc_desktop_download_tasks` и таблицы станций | Резервное скачивание — [desktop-воркер](desktop-worker.md) |
+| `prc_estimates`, `prc_estimate_items` | Разобранная смета и её позиции (не путать с `prc_items` — позициями лота закупки); `procurement_id` допускает NULL |
+| `prc_estimate_sections`, `prc_estimate_resources`, `prc_estimate_totals` | Иерархия разделов, ресурсы позиции (труд, машины, материалы, накладные) и дерево итогов. Строки, не являющиеся позициями (КС-3, печатные агрегаты, итог раздела), не материализуются: их величины остаются в `prc_ai_analyses.result` и в эталоне |
+| `prc_estimate_work_types` | Вид работ и его иерархия (`parent_id`, в рамках сметы), носитель нормативов НР/СП; полностью заполняется только веткой gsfx, на пути через модель создаётся по названию без нормативов |
 
-`prc_crawlers.proxy_mode` — typed `profile|default|direct`; `proxy_country` и pivot-привязки
-сохраняются только для `profile`. `default` читает nullable ID из typed `prc_settings`, `direct`
-получает typed direct-лизу. `prc_fetches.proxy_source` фиксирует именно выбранный
-`profile|default|direct` для листинга, карточки и документа. Настроенный source не имеет availability
-fallback: пустой или unhealthy exact set даёт `NoProxyAvailable`. Единственная точка выдачи
-— `App\Services\Procurement\Proxy\ProxyResolver`; global health в `prc_proxies` и per-target health
-в `prc_proxy_targets` обновляются для profile/default одинаково, direct их не меняет.
+Заметные колонки смет:
 
-## Адресация файлов: колонка `disk` (P6, D51)
+- `prc_estimates.verified_at` / `verified_by` — оператор проверил боевой разбор;
+- `prc_estimates.regulatory_base` — редакция сметных нормативов цитатой как напечатана, не
+  разбирается;
+- `prc_estimates.raw_result` (jsonb) и `raw_result_ref` + `raw_result_disk` — сырой ответ модели;
+  во внешнее хранилище выносится только крупная нагрузка, диск указывается явно;
+- `prc_estimates.validation_notes` (jsonb, список строк) — текстовые заметки проверки уровня сметы;
+- `unit_base` / `unit_multiplier` у позиций и ресурсов — детерминированный разбор единицы
+  («100 м2» → `м2` / `100`), считает `UnitNormalizer` при материализации сметы (`CanonicalEstimateDocument`);
+- `prc_estimate_items.quality` (jsonb, NULL = позиция прочитана полностью) — неопределённость
+  позиции, а не величина источника: ключ `model` — пометка модели (`unreadable`), ключ
+  `validator` — построчная аномалия проверки (`arithmetic_mismatch`, `numbering_gap`). Пишется
+  всегда, в том числе явным NULL при повторном прогоне, иначе пометка прошлого прогона пережила бы
+  переизвлечённую строку; на `quality IS NOT NULL` есть частичный индекс.
 
-Для archive lineage `prc_document_versions` также хранит nullable `parent_version_id` и
-`archive_entry_path`; уникальная пара `(parent_version_id, archive_entry_path)` не даёт ретраю или
-двум воркерам создать одного child дважды. Terminal причина неподдерживаемого или несовпавшего
-формата живёт в `prc_documents.unprocessable_reason`, а не только в человекочитаемом `last_error`.
+Новую колонку в `prc_estimate*` заводят только для величины, которая встречается в достаточном
+числе файлов эталонного корпуса `estimates/files` и нужна арифметической проверке, метрике
+извлечения или витрине; каждая величина имеет ровно один носитель — колонку или ключ jsonb, но
+не оба.
 
-В P3.5 `prc_document_versions` и `prc_document_representations` требуют explicit nonempty `disk`
-и полную canonical metadata; version/representation hashes хранятся как bytea(32). Их адреса и
-content metadata immutable, NULL fallback и in-place disk transfer запрещены. Source identity —
-revision, representation identity — `(version, recipe, kind, range)`, blob dedup остаётся отдельным.
-`FileLocationResolver` читает записанный адрес; смена config не переписывает историю.
+## Сетевые маршруты
 
-`prc_ai_fixtures.storage_path` и `prc_estimates.raw_result_ref` пока сохраняют nullable disk с
-отдельной legacy-семантикой. Generic stream-copy/backfill алгоритмы остаются проверяемы на этих
-mutable carriers. Они не предоставляют обход immutable document metadata.
+Прокси и маршруты принадлежат пакету Proxyma (таблицы `pxm_*`), а не схеме Agelto; старые
+`prc_proxies` и `prc_proxy_targets` удалены. Схема Agelto хранит только ссылки на профили:
+`prc_crawlers.route_profile_id` (профиль маршрутов краулера), `prc_proxyma_target_links` (связь
+целей пакета с площадками) и `route_profile_key` у задач [desktop-воркера](desktop-worker.md).
+Устройство слоя — [сетевой слой](network-layer.md).
 
-**Инвариант материализации nullable carriers (D51):** смена диска-по-умолчанию (флип конфиг-ключа) переживается
-только строками, у которых `disk` уже заполнен явно. Перед флипом обязана пройти материализация
-(`storage:disk-backfill <носитель> --materialize-only` — проставляет текущее по конфигу имя во ВСЕ
-строки с `disk IS NULL`, не читая объектов); флип раньше материализации рвёт адресацию всех
-исторических строк, у которых `disk` ещё `null`. Полная процедура смены провайдера — runbook
-[`runbooks/storage-provider-switch.md`](runbooks/storage-provider-switch.md).
+## Адресация файлов: колонка `disk`
 
-Имя, которое попадает в колонку, — логическое и поколенческое (`<роль>_v<N>`, без драйвера/
-провайдера/региона в строке, D53); сегодняшние `s3`/`estimates`/`estimates_s3` этому не
-соответствуют и переименовываются шагом 0 той же процедуры, ДО первой материализации.
+Для происхождения из архива `prc_document_versions` хранит nullable `parent_version_id` и
+`archive_entry_path`; уникальная пара `(parent_version_id, archive_entry_path)` не даёт повтору или
+двум воркерам создать один дочерний файл дважды. Терминальная причина неподдерживаемого или
+несовпавшего формата хранится в `prc_documents.unprocessable_reason`, а не только в текстовом
+`last_error`.
+
+`prc_document_versions` и `prc_document_representations` требуют явный непустой `disk` и полные
+метаданные содержимого; хеши версий и представлений хранятся как `bytea(32)`. Адреса и
+метаданные неизменяемы: подстановка по умолчанию и перенос диска «на месте» запрещены. Идентичность
+источника — ревизия, идентичность представления — `(version, recipe, kind, range)`, дедупликация
+блобов отдельна. `FileLocationResolver` читает записанный адрес; смена конфига историю не
+переписывает.
+
+У `prc_ai_fixtures.disk` и `prc_estimates.raw_result_disk` NULL означает «диск по текущему
+конфигу» (`ai.fixtures.disk`, `acquisition.raw_disk`): их адресация зависит от конфигурации на
+момент чтения, в отличие от неизменяемых версий документов. Смена диска по умолчанию переживается
+только строками с явным диском и копией объектов на новом диске; порядок — в runbook
+[смена S3-провайдера](runbooks/storage-provider-switch.md).
+
+Имя диска в колонке — логическое и поколенческое (`<роль>_v<N>`, без драйвера, провайдера и
+региона). Текущие имена `s3`, `estimates`, `estimates_s3` этому соглашению не соответствуют и
+остаются как исторические.
 
 ## Историчность закупки: сценарии, которые хранит схема
 
@@ -153,94 +158,89 @@ mutable carriers. Они не предоставляют обход immutable do
 фактическом повторном скачивании изменившиеся bytes создают новую `DocumentVersion`, не уничтожая
 анализ старой версии. Это content-addressed capability, но не полная orchestration guarantee:
 повторный index прежнего ЕИС `uid` сохраняет текущий pipeline status, а detail-контур выбирает для
-скачивания только `Discovered`. До live verdict P4.1 неизвестность стабильности `uid` закрывается
-fail-closed: same-uid/different-hash и недостаточное evidence требуют bounded revalidation; только
+скачивания только `Discovered`. Неизвестность стабильности `uid` закрывается по принципу
+«закрыто при сомнении»: same-uid/different-hash и недостаточное evidence требуют bounded revalidation; только
 наблюдённые changed-uid replacements допускают defer для ограниченного pilot. Одна организация
 может иметь несколько ролей в закупке через `prc_procurement_parties`; резолв по ИНН/ОГРН не
 создаёт отдельную организацию на каждую роль.
 
-Эти сценарии защищают не «идеальную» схему из исторического ТЗ, а реальные инварианты миграций и
-тестов. Поиск как отдельная материализованная витрина в старой спецификации не перенесён: в
-текущем дереве нет подтверждённого носителя этой поверхности.
+Поиск как отдельная материализованная витрина в схеме отсутствует: подтверждённого носителя этой
+поверхности нет.
 
 ## Ключевые инварианты
 
-`prc_settings` — dedicated Spatie Settings repository для typed procurement-настроек. В нём хранится
-только nullable ID proxy default; URL и credentials остаются в `prc_proxies`. Кэш настроек выключен
-по умолчанию (`SETTINGS_CACHE_ENABLED=false`) и может включаться в production только после
-подтверждённого cross-process refresh теста.
+`prc_settings` — отдельное хранилище Spatie Settings для шести групп настроек пайплайна: пул и
+параллелизм, маршрутизация LLM, парсинг смет, скачивание и архивы, бюджет и лимиты, алерты и
+диагностика ([справочник](runtime-settings.md)). Настройки кэшируются в Redis
+(`SETTINGS_CACHE_ENABLED`, по умолчанию включён; `SETTINGS_CACHE_STORE=redis`); локальный memo
+выключен, поэтому правка видна всем процессам сразу. URL и учётные данные прокси здесь не хранятся.
 
-- **Один активный анализ на версию документа+шаг** (D24): partial unique-индекс
-  `prc_ai_analyses_active_version_step_unique` — `(document_version_id, step) WHERE superseded_at IS
-  NULL AND is_shadow = false`. Обычный (не partial) `unique(key, version)` — `llm_prompts`, канон
-  v1. `prc_estimates` — unique `(analysis_id, ordinal)` (НЕ unique на голый `analysis_id` — один
-  анализ порождает N смет, D12).
-- **Shadow-анализы** (`is_shadow=true`) — вне активного unique-предиката, не влияют на статусы
-  документа; сравнение с локальной LLM (P9.4, `ShadowDispatch`).
-- **Re-run/супersede**: после успешного persist нового анализа той же версии документа — старые
-  сметы superseded-анализа удаляются в ТОЙ ЖЕ транзакции (`EstimatePersister`), дублей витрины нет;
-  история прогона остаётся в `prc_ai_analyses`/`llm_calls`.
-- **FK/cascade санация** (D12, аудит F): `prc_procurement_parties.procurement_id` — обычный FK (был
-  потерян); иерархия смет и детальных `prc_*` — явный `cascadeOnDelete`, не `RESTRICT` (иначе
-  блокирует переразбор/GC).
+- **Один активный принятый результат на версию документа и шаг:** частичный уникальный индекс
+  `prc_ai_analyses_active_version_step_unique` — `(document_version_id, step) WHERE superseded_at IS NULL AND
+  is_shadow = false`. Новый принятый результат помечает прежний `superseded_at`; история остаётся. Обычный
+  `unique(key, version)` — у `llm_prompts`.
+- **Владелец сметы:** строка `prc_estimates` принадлежит либо анализу (`analysis_id`), либо прогону (`analysis_run_id`),
+  ровно одному из двух (`prc_estimates_analysis_owner_check`); порядковый номер уникален в пределах владельца
+  (`(analysis_id, ordinal)`, `(analysis_run_id, ordinal)`): один прогон порождает несколько смет.
+- **Повторный прогон не удаляет сметы:** `EstimateWriter` только добавляет строки, а какой прогон показывать, решает
+  выбор основного ([кандидатные прогоны](parsing/multi-estimate.md#основная-и-кандидатные-разборы)).
+- **Теневые анализы:** колонка `is_shadow` остаётся и исключена из активного индекса, но ни один писатель не создаёт
+  `is_shadow = true`.
+- **Каскады:** иерархия смет и детальных `prc_*` связана явным `cascadeOnDelete`, а не `RESTRICT`
+  (иначе блокировались бы переразбор и сборка мусора); `prc_procurement_parties.procurement_id` —
+  обычный внешний ключ.
 
-## Партиционирование и retention (D33, D41, P7.7)
+## Партиционирование и хранение
 
-`prc_events`/`prc_revisions`/`llm_calls`/`prc_fetches`/`prc_operation_logs` — пять таблиц,
-партиционированных через
-`pg_partman` (`docker/postgres/`), retention-окно задаётся в `part_config` — DROP старых партиций по
-config-окну. **Хранится вечно** (явное исключение из агрессивного retention): gold-датасет
-(`prc_ai_dataset_examples`), `prc_estimates.raw_result`, метаданные `LlmCall` без блобов,
-**`prc_revisions`** (D41 — доменный аудит изменений закупок, не эфемерный лог; `retention_keep_table`
-или отдельное длинное окно по согласованию владельца). Блобы (`request_ref`/`response_ref`) в MinIO
-— под ILM-правила (transition/expire), не под Postgres-retention.
+Помесячно партиционированы через `pg_partman` (`docker/postgres/`) две таблицы:
+`prc_events` (по `occurred_at`) и `prc_revisions` (по `detected_at`); список — `config/partitioning.php`.
+Удаление старых партиций (`retention`) сейчас выключено: обе таблицы хранят доменную историю.
+**Хранится вечно** и не должно попадать в `retention`: принятые сметы (`prc_estimates`),
+эталоны (`prc_ai_dataset_examples`), события и ревизии закупок (`prc_revisions` — доменный аудит
+изменений закупок, а не журнал). Финансовые факты провайдеров постоянны, их квитанции не
+истекают разом. Сырые ответы и объекты лежат в объектном хранилище и подчиняются его правилам
+жизненного цикла, а не retention PostgreSQL.
 
-Исходная настройка партиций даёт непрерывное покрытие минимум за 12 месяцев до текущего
-месяца и на `partitioning.premake` месяцев вперёд. Доменные события доступны с января 2025
-года, редакции закупок с августа 2025 года. `partitions:maintain` проверяет непрерывность
-месячных партиций после штатного обслуживания.
+Начальная настройка даёт непрерывное покрытие минимум за 12 месяцев до текущего месяца и на
+`partitioning.premake` (3) месяцев вперёд. События доступны с января 2025 года, ревизии — с
+августа 2025 года. `partitions:maintain` (ежедневно) проверяет непрерывность месячных партиций.
 
-`prc_fetches.artifact_ref` хранит exact reference к raw CSV или HTML object, если raw retention
-включён. Это content-addressed reference (request identity hash + content hash), а не mutable
-offset/tab key: запись Fetch появляется только после checked object write. Retention raw storage
-управляется отдельно от партиций PostgreSQL; после истечения retention ссылка остаётся историческим
-наблюдаемым фактом, но object может быть удалён политикой хранения.
+`prc_raw_artifacts` — каталог сырых объектов (CSV и HTML), сохранённых при включённом хранении
+сырья: адресуются по хешу содержимого (`id`), хранят диск и путь, `last_seen_at` и поколение
+пометки на удаление. Хранение сырья управляется отдельно от партиций PostgreSQL: после его
+истечения ссылка остаётся историческим фактом, а сам объект может быть удалён.
 
-## Наблюдаемость и рантайм-параметры кластера (P7.4)
+## Наблюдаемость и параметры кластера
 
-Кластер `postgres` (dev — `docker-compose.yml`, prod — `docker-compose.prod.yml`, идентично):
+Кластер `postgres` (dev — `docker-compose.yml`, prod — `docker-compose.prod.yml`, одинаково):
 
-- `shared_preload_libraries=pg_stat_statements` + `CREATE EXTENSION IF NOT EXISTS pg_stat_statements`
-  (миграция `2026_08_05_100068_enable_db_observability_extensions.php`) — per-query
-  `calls`/`total_exec_time`/`wal_bytes`: `SELECT * FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20`.
-- `pgstattuple` (та же миграция, рестарт не требует) — строгий bloat:
+- `shared_preload_libraries=pg_stat_statements` и `CREATE EXTENSION IF NOT EXISTS pg_stat_statements`
+  (миграция `2026_08_05_100068_enable_db_observability_extensions.php`) — по запросам `calls`,
+  `total_exec_time`, `wal_bytes`: `SELECT * FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 20`.
+- `pgstattuple` (та же миграция, рестарт не нужен) — точная оценка раздутия:
   `SELECT * FROM pgstattuple('prc_procurements')`.
 - `statement_timeout=600000` (10 мин), `idle_in_transaction_session_timeout=300000` (5 мин — верхняя
-  граница самого длинного supervisor-таймаута Horizon, `config/horizon.php`),
-  `log_min_duration_statement=1000` (1 с) — глобальные параметры кластера, F-10
-  (`research/08-db-review.md` §11); ЗАВИСИМЫЕ от долгих операций команды (backfill/массовые
-  миграции) при необходимости повышают `statement_timeout` на уровне сессии
-  (`SET LOCAL statement_timeout = ...`), не трогая кластерный дефолт.
-- `shm_size: '512mb'` на сервисе `postgres` (параллельные планы, `partman.run_maintenance()`,
-  сортировки) — F-11. Сервис `horizon` сохраняет свой `shm_size: '2gb'` (prod) — зарезервирован под
-  будущую браузерную автоматизацию в этом контейнере (`CHROME_BIN`, Фаза 8), не переносится.
+  граница самого долгого таймаута супервизора Horizon, `config/horizon.php`),
+  `log_min_duration_statement=1000` (1 с) — параметры кластера. Долгие операции (заполнение,
+  массовые миграции) при необходимости повышают `statement_timeout` на сессию
+  (`SET LOCAL statement_timeout = …`), не трогая значение кластера.
+- `shm_size: '512mb'` у `postgres` (параллельные планы, `partman.run_maintenance()`, сортировки).
+  У сервиса `horizon` в prod отдельно задан `shm_size: '2gb'`.
 
-**Рестарт кластера (даунтайм, порядок и точка отката).** 1) Снять счётчики строк ключевых таблиц
-(`prc_procurements`/`prc_documents`/`prc_revisions`) и текущие `SHOW shared_preload_libraries`/
+**Перезапуск кластера (простой, порядок и точка отката).** 1) Снять счётчики строк ключевых таблиц
+(`prc_procurements`, `prc_documents`, `prc_revisions`) и значения `SHOW shared_preload_libraries` и
 `df -h /dev/shm` — точка отката. 2) Применить правки `docker-compose*.yml`. 3) Пересоздать
-контейнер `postgres` (`docker compose up -d postgres`; на среде с рабочим `docker compose` этого
-достаточно — расхождение, встреченное при первом прогоне P7.4, ниже). 4) Проверить `healthy`,
-сверить счётчики, `SHOW`/`df -h /dev/shm`. 5) `CREATE EXTENSION` — ТОЛЬКО после рестарта с новым
+контейнер: `docker compose up -d postgres`. 4) Проверить `healthy`, сверить счётчики и `SHOW`/
+`df -h /dev/shm`. 5) `CREATE EXTENSION` выполнять только после перезапуска с новым
 `shared_preload_libraries` (`php artisan migrate`). Откат — вернуть `docker-compose*.yml` к
-предыдущей ревизии и пересоздать контейнер; том `pgsql_data` не трогается ни на одном шаге.
+предыдущей ревизии и пересоздать контейнер; том `pgsql_data` ни на одном шаге не трогается.
 
-Кэш (D73/D75): `config/cache.php` fallback `env('CACHE_STORE', 'redis')` — контекст без переменной
-окружения (artisan с хоста, CI, будущий контейнер без compose-блока) пишет в Redis, не в Postgres.
-Таблица `cache` сохранена (удаление — отдельное решение владельца, `research/08-db-review.md` §11.1);
-эффективное значение — `php artisan config:show cache.default`.
+Кэш: `config/cache.php` по умолчанию берёт `CACHE_STORE` и без переменной использует Redis, а не
+Postgres, поэтому контекст без переменной (artisan с хоста, CI) пишет в Redis. Таблица `cache`
+сохранена; фактическое значение — `php artisan config:show cache.default`.
 
 ## Смежное
 
-- `architecture.md` — домены/префиксы.
+- [Архитектура](architecture.md) — домены и префиксы.
 - ADR [`adr/0001-prc-megadomain.md`](adr/0001-prc-megadomain.md) — почему единый `prc_`-мегадомен.
-- Статусы понятным для оператора языком — `docs/operators/reference/statuses.md` (P10.4).
+- Статусы языком оператора — [статусы в админке](../operators/reference/statuses.md).

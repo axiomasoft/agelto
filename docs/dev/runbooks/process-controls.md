@@ -4,9 +4,9 @@ type: runbook
 status: living
 ---
 
-# Process: проекции, run reducer и обслуживание (P1.15)
+# Process: проекции, run reducer и обслуживание
 
-Контракт — `observability#s03/#s04/#s08`. Проекции — производные: ledger `prc_process_transitions`
+Проекции — производные: ledger `prc_process_transitions`
 остаётся единственным источником фактов, rebuild и retention не запускают work и внешние эффекты.
 
 ## Registry, receipts, totals
@@ -59,7 +59,7 @@ committed после snapshot, получают receipt от обычного co
 (`rebuild_deadline_seconds`, 30), `unsupported_fact`, `inconsistent`. Это bounded maintenance v1,
 не SLA для большого архива.
 
-На PostgreSQL 17 snapshot-транзакция получает `transaction_timeout` на оставшийся общий deadline,
+Начиная с PostgreSQL 17 snapshot-транзакция получает `transaction_timeout` на оставшийся общий deadline,
 помимо `statement_timeout` и проверки после flip. Сервер откатывает её и закрывает соединение даже
 при остановке PHP после последней проверки перед COMMIT. Rebuild пересоздаёт соединение, не повторяя
 сам rebuild. Если transport потерял timeout diagnostic, `timeout` подтверждается только после deadline
@@ -80,11 +80,11 @@ admin audit, provenance, dedup) — политика `RetentionService`; FK rece
 
 ## Проверка
 
-`make core-test-observability` (T18/T20/T46). Сброс только isolated test DB.
+`make core-test-observability`. Сброс только изолированной тестовой БД.
 
-## Операторские команды (P1.17)
+## Операторские команды
 
-Контракт — `observability#s04`, `execution#handler-fault-budget`. UI и CLI вызывают один шлюз
+UI и CLI вызывают один шлюз
 `ProcessOperatorCommands`: RBAC по `ProcessControlPermission`, обязательный `reason`, actor из `User`,
 optimistic version, audit transition с actor/before/after/reason. Прямых записей из Filament/Pulse нет
 (`ProcessOperatorBoundaryTest`).
@@ -110,22 +110,20 @@ holds он не трогает. Повтор `commandId` возвращает `D
 доставке заново проверяет controls, состояние адаптера, маршруты и бюджеты.
 
 CLI: `process:control {pause|resume|cancel-work|cancel-run|retry-fault|retry-failed-item|release-reviewed-listing|ack-incident} {target} --user= --reason= --expected=`
-(код 0 — settled, 1 — отказ без записей, 2 — аргументы или права). UI, раздел «Система»: «Процессы: управление»
-(Pause/Resume), «Процессы: инциденты» (Acknowledge), «Процессы: запуски» (учёт required work, полнота discovery,
-`CancelRun`) и «Процессы: работа» (почему ждёт, следующая попытка, число попыток и отказов по объекту,
-`CancelWork`; `RetryHandlerFaultedWork` показывается только на `blocked(handler_fault_limit)` и только при праве
-`retry_handler_fault`). Действие строки сохраняет версию записи (`control_version` для Pause/Resume,
-`transition_seq` для остальных команд) при открытии подтверждения в
-подписанном токене (привязан к оператору, action и записи; подделка или перенос отклоняются с предупреждением), и
-команда получает именно её: если запись изменилась до подтверждения, шлюз вернёт `version_conflict`, а не применит
-устаревшее намерение. `commandId` retry выводится из подтверждённой версии, поэтому повтор по той же версии
-дедуплицируется, а после перечтения строки даётся новая версия и новый `commandId`. Причина — от 1 до 200 символов
-(как в `WorkMutationRepository`); недопустимая причина возвращается в форму, а не исключением. Колонка «Состояние» в
-«Процессы: запуски» показывает состояние `RunProjector` (в т. ч. «Завершён с проблемами» для failed/cancelled/superseded
-required work и неполного discovery). Legacy sidebar-раздел источников и его badge
-остаются до P3.16–P3.19; `ProcessControlResourcesTest` проверяет полный sidebar на промежуточном baseline.
+(код 0 — settled, 1 — отказ без записей, 2 — аргументы или права). UI, группа «Сбор и обработка»: «Паузы обработки» (пауза и возобновление), «Сбои» («Принять»), «Запуски»
+(«Отменить запуск», учёт обязательной работы, полнота обнаружения) и «Очередь задач» (почему работа ждёт,
+следующая попытка, число попыток; «Отменить», «Повторить задачу», «Повторить после исправления» — последнее
+только при `blocked(handler_fault_limit)` и праве `retry_handler_fault`). Действие строки сохраняет версию записи
+(`control_version` для паузы и возобновления, `transition_seq` для остальных команд) при открытии подтверждения в
+подписанном токене (привязан к оператору, действию и записи; подделка или перенос отклоняются), и команда получает
+именно её: если запись изменилась до подтверждения, шлюз вернёт `version_conflict`, а не применит устаревшее
+намерение. `commandId` повтора выводится из подтверждённой версии, поэтому повтор по той же версии
+дедуплицируется, а после перечтения строки даётся новая версия и новый `commandId`. Причина — от 1 до 200 символов;
+недопустимая причина возвращается в форму, а не исключением. Колонка «Статус запуска» показывает состояние
+`RunProjector` (в том числе «Завершён с проблемами» для сбойной, отменённой или заменённой обязательной работы и
+неполного обнаружения).
 
-## Retention transition history (P1.18)
+## Хранение истории переходов
 
 `process:prune-history [--dry-run]` удаляет один bounded batch через `RetentionService`: терминальные work,
 resolved incidents, runs без нетерминального required work, старше `process.retention.transition_days`
@@ -137,13 +135,13 @@ receipt/fanout не удаляются; rebuild в maintenance откладыв�
 если хотя бы один projector стал `history_complete=false`, команда пишет, что rebuild недоступен
 (`history_unavailable`), — архив не выдаёт урезанную историю за полную; live totals при этом не уменьшаются.
 
-Crash evidence (T20, реальные PostgreSQL connections): SIGKILL процесса после первого `DELETE` ledger event, сбой при
+Проверка на реальных соединениях PostgreSQL: SIGKILL процесса после первого `DELETE` ledger event, сбой при
 пометке `history_complete` и гонка `prune`↔`apply` откатывают batch целиком (источник, receipts и
 `history_complete` не тронуты); повтор завершает batch и затем no-op. Новый receipt, появившийся одновременно с
 удалением, оставляет событие, пока fanout не подтверждён. Eligibility кандидата вычисляется до locks по монотонным
 предикатам (терминальная work, resolved incident, закрытый discovery, не последнее transition); authority rows
 retention не трогает.
 
-Границы пункта: двухфазный GC storage-объектов (raw artifacts, `PruneCrawlerHistory`) принадлежит P3.1 — он не часть
-Process ledger. Запись `process:prune-history` в расписание (`routes/console.php`, hourly по bp-daemons) выполняется при
-cutover P3.16–P3.19: до него команда запускается оператором вручную.
+Двухфазная очистка объектов хранилища (сырые артефакты, `PruneCrawlerHistory`) не часть журнала Process.
+`process:prune-history` вызывается из `process:retention`, который планировщик запускает каждый час; вручную
+команду можно запустить для проверки с `--dry-run`.

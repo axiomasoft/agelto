@@ -10,7 +10,7 @@ status: living
 PostgreSQL, Redis и MinIO в Compose. Bootstrap helper поддерживает Ubuntu 24.04; на уже
 подготовленном Ubuntu другой версии сначала проверяют установленные инструменты, а не запускают
 helper повторно. Последний зафиксированный результат практической настройки Ubuntu 26.04 и
-границы проверки описаны в [ручной инструкции](manual-deployment.md#последний-зафиксированный-результат-и-история).
+границы проверки описаны в [ручной инструкции](manual-deployment.md#последнии-зафиксированныи-результат-и-история).
 Проверяйте реальный результат каждого шага; исторический успех не заменяет текущую проверку.
 
 **Текущий рабочий режим без CI — [ручной pull/build/deploy](manual-deployment.md).** Эта ветка
@@ -356,11 +356,8 @@ docker compose --env-file "$ENV_FILE" --project-name "$COMPOSE_PROJECT_NAME" -f 
 Все команды обязаны завершиться с exit code 0. Ненастроенный target, отсутствующий env/profile,
 неизвестный digest или любой красный runtime check дают `NO-GO` до трафика; время такого preflight
 не входит в 72 часа. Не создавайте локальный production-like stack вместо целевого окружения и не
-переносите P4.1 probe scope в production неявно.
+переносите пробный объём локальных проверок в production неявно.
 
-Зафиксированная попытка P4.3 от 2026-09-11 получила `NO-GO` до трафика из-за отсутствующих
-`COMPOSE_PROJECT_NAME`, `.env.production`, host profile и доступного production target. Её artifact
-остаётся nonterminal и продолжает тот же evidence chain после материализации prerequisites.
 
 ## 5. Повторный релиз уже настроенного окружения
 
@@ -368,7 +365,7 @@ docker compose --env-file "$ENV_FILE" --project-name "$COMPOSE_PROJECT_NAME" -f 
 с вопроса «что изменилось?» и используйте таблицу ниже.
 
 Таблица — только registry-путь. Для текущего режима без CI используйте
-[повторный ручной релиз и rollback](manual-deployment.md#повторный-ручной-релиз-и-rollback).
+[повторный ручной релиз и rollback](manual-deployment.md#повторныи-ручнои-релиз-и-rollback).
 
 | Изменение | Что подготовить вне production host | Команда на host | Что не делать |
 |---|---|---|---|

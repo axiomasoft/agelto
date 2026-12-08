@@ -12,6 +12,9 @@ export default defineConfig({
         'dev/runbooks/_index.md': 'dev/runbooks/index.md',
         'operators/_index.md': 'operators/index.md',
         'operators/production/_index.md': 'operators/production/index.md',
+        'operators/panel/_index.md': 'operators/panel/index.md',
+        'workflow/parsing/_index.md': 'workflow/parsing/index.md',
+        'dev/parsing/_index.md': 'dev/parsing/index.md',
     },
     title: 'Agelto',
     description: 'Рабочая документация Agelto: процессы, эксплуатация и разработка',
@@ -33,6 +36,10 @@ export default defineConfig({
                         { text: 'С чего начать', link: '/managers/' },
                         { text: 'Продукт и ценность', link: '/managers/overview' },
                         { text: 'Как работает система', link: '/managers/how-it-works' },
+                        { text: 'Как разбираются сметы', link: '/managers/estimate-parsing' },
+                        { text: 'От файла до сметы (схемы)', link: '/workflow/parsing/' },
+                        { text: 'Что есть в панели', link: '/managers/panel' },
+                        { text: 'Настройки пайплайна', link: '/managers/pipeline-settings' },
                         { text: 'Надёжность', link: '/managers/reliability' },
                         { text: 'Дорожная карта', link: '/managers/roadmap' },
                     ],
@@ -49,6 +56,14 @@ export default defineConfig({
                         { text: 'Глоссарий', link: '/workflow/glossary' },
                     ],
                 },
+                {
+                    text: 'Разбор документов',
+                    items: [
+                        { text: 'От файла до сметы', link: '/workflow/parsing/' },
+                        { text: 'Вызовы ИИ по типам документов', link: '/workflow/parsing/calls-per-document' },
+                        { text: 'Смета как напечатано', link: '/workflow/parsing/estimate-as-printed' },
+                    ],
+                },
             ],
             '/operators/': [
                 {
@@ -59,6 +74,18 @@ export default defineConfig({
                     ],
                 },
                 {
+                    text: 'Руководство по админке',
+                    items: [
+                        { text: 'Карта меню и роли', link: '/operators/panel/' },
+                        { text: 'Закупки и результаты', link: '/operators/panel/procurement' },
+                        { text: 'Площадки и источники', link: '/operators/panel/platforms' },
+                        { text: 'Сбор и обработка', link: '/operators/panel/collection' },
+                        { text: 'ИИ: подключения, маршрутизация, инструкции, качество', link: '/operators/panel/ai-setup' },
+                        { text: 'Пример: аккаунт → модель → политика', link: '/operators/panel/ai-walkthrough' },
+                        { text: 'Система, прокси, документация', link: '/operators/panel/system' },
+                    ],
+                },
+                {
                     text: 'Сервер и релизы',
                     items: [
                         { text: '1. Новый Ubuntu-сервер: полностью', link: '/operators/production/server-setup' },
@@ -66,6 +93,18 @@ export default defineConfig({
                         { text: 'Справочник production-команд', link: '/operators/production/commands' },
                         { text: 'Восстановление и откат', link: '/operators/production/rollback-restore' },
                         { text: 'Production troubleshooting', link: '/operators/production/troubleshooting' },
+                    ],
+                },
+                {
+                    text: 'Управление конвейером',
+                    collapsed: true,
+                    items: [
+                        { text: 'Управление парсингом смет', link: '/operators/how-to/control-estimate-pipeline' },
+                        { text: 'Настройки пайплайна', link: '/operators/how-to/change-pipeline-settings' },
+                        { text: 'Каталог ИИ', link: '/operators/how-to/manage-llm-catalog' },
+                        { text: 'Словари парсинга', link: '/operators/how-to/manage-parsing-dictionaries' },
+                        { text: 'Проверка на эталонах', link: '/operators/how-to/verify-changes-on-golden-set' },
+                        { text: 'Desktop-воркер', link: '/operators/how-to/connect-desktop-worker' },
                     ],
                 },
                 {
@@ -94,13 +133,36 @@ export default defineConfig({
                     ],
                 },
                 {
+                    text: 'Парсинг документов',
+                    items: [
+                        { text: 'Карта и сквозной путь', link: '/dev/parsing/' },
+                        { text: 'Скрининг и поиск структуры', link: '/dev/parsing/screening-and-discovery' },
+                        { text: 'Окна и склейка', link: '/dev/parsing/windows-and-stitching' },
+                        { text: 'Провайдеры и кэши', link: '/dev/parsing/provider-wires' },
+                        { text: 'Контекст колонок и заголовков', link: '/dev/parsing/column-context' },
+                        { text: 'Сканы и чтение «глазами»', link: '/dev/parsing/scans-and-vision' },
+                        { text: 'Несколько смет в PDF', link: '/dev/parsing/multi-estimate' },
+                        { text: 'Форматы и архивы', link: '/dev/parsing/formats-and-archives' },
+                        { text: 'Барьеры дедупликации', link: '/dev/parsing/dedup-barriers' },
+                        { text: 'Слои хранения', link: '/dev/parsing/storage-layers' },
+                        { text: 'Запуск только с ключом API', link: '/dev/parsing/api-key-only' },
+                    ],
+                },
+                {
                     text: 'Система и AI',
                     items: [
                         { text: 'Краулинг', link: '/dev/crawling-pipeline' },
                         { text: 'Документы', link: '/dev/document-pipeline' },
                         { text: 'Нейросети и маршруты моделей', link: '/dev/llm-providers' },
+                        { text: 'Каталог LLM и маршрут', link: '/dev/llm-catalog' },
+                        { text: 'Desktop-воркер', link: '/dev/desktop-worker' },
+                        { text: 'Сетевой слой и прокси', link: '/dev/network-layer' },
                         { text: 'Извлечение смет', link: '/dev/ai/estimate-extraction' },
+                        { text: 'Треки разбора смет', link: '/dev/ai/estimate-tracks' },
+                        { text: 'Словари парсинга', link: '/dev/ai/parsing-dictionaries' },
+                        { text: 'Golden Eval Gate', link: '/dev/ai/golden-eval-gate' },
                         { text: 'Промты', link: '/dev/ai/prompts' },
+                        { text: 'Настройки пайплайна', link: '/dev/runtime-settings' },
                     ],
                 },
                 {

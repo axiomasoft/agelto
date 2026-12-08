@@ -374,11 +374,11 @@ services:
 `config('prism.providers.gemini.api_key')` после Laravel bootstrap. Не печатайте сам config.
 Потом примените adapter через обычный scoped release switch.
 
-**Gemini требует управляемый proxy pool.** `OutboundProxy` → `PoolOutboundProxy` →
-`ProxyResolver` для scope `llm`; active proxy должен иметь разрешённую страну (не RU/unknown),
-scope и рабочее состояние. Пустой pool даёт `NoProxyAvailable` до HTTP request.
-Ключ сам по себе не доказывает доступ к Google API. Пустой proxy pool не блокирует startup,
-HTTPS или readiness приложения, но LLM jobs до заполнения pool fail closed.
+**Gemini ходит только через маршрут пакета Proxyma.** Вызовы провайдера используют профиль маршрутов `llm`
+(`OUTBOUND_PROVIDER_ROUTE_PROFILE`); профиль должен содержать хотя бы один рабочий маршрут, который вы разрешили для этого
+назначения. Пустой или нездоровый профиль не подменяется прямым подключением: задания ИИ откладываются или блокируются до
+появления маршрута. Ключ сам по себе не доказывает доступ к Google API. Пустой профиль не блокирует запуск, HTTPS и
+готовность приложения.
 Прокси вводят через защищённую админку
 или отдельный согласованный перенос; не берите credentials соседнего проекта и не добавляйте
 direct/env fallback. Проверяйте API через этот же canonical transport с sanitized status,

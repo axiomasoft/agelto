@@ -136,3 +136,6 @@ project_context.txt
 
 # Planning notes are kept outside the repository.
 /plan/
+
+# Local AI-agent context is never tracked
+.ai/

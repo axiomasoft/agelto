@@ -43,7 +43,7 @@ flowchart LR
 
 Состояния хранятся в колонке `text` и валидируются PHP-enum `WorkState`. Терминальные состояния (`succeeded`,
 `failed_item`, `cancelled`, `superseded`) никто не переписывает. Полная таблица переходов с
-владельцами — в [Process Core → State machine](process-core.md#state-machine).
+владельцами — в [Process Core → Состояния работы](process-core.md#состояния-работы).
 
 ```mermaid
 stateDiagram-v2

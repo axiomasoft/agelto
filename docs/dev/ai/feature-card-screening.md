@@ -4,65 +4,40 @@ type: reference
 status: living
 ---
 
-# Feature card: Screening (первичный анализ)
+# Карточка: скрининг
+
+Первый ИИ-шаг документа: определить, что это за документ, сколько в нём смет и какой путь разбора выбрать.
+Подробная схема подшагов — [скрининг и поиск структуры](../parsing/screening-and-discovery.md).
 
 ## Что делает
 
-Первый AI-шаг документа: классифицирует `document_type` (смета / не смета) и оценивает `confidence`
-по ПЕРВЫМ `config('ai.screening.pages')` страницам (default 4), НЕ всему документу. Реализация —
-`App\Services\Procurement\Screening\ScreeningProcessor` (вызов) и `ScreeningOutcomeHandler`
-(интерпретация результата → `Screened`/`Ignored`/эскалация). Резка PDF до N страниц —
-`PdfPageSlicer` (`Screening/PdfPageSlicer.php`, qpdf-обёртка, D28) — выполняется на бэкенде ДО
-загрузки в Files API. Provider возвращает только semantic v2-факты: обязательный `summary`,
-`estimate_cardinality`, нормализованные `tags` и optional `classification_note`. Решение о судьбе
-документа provider не принимает.
+- Классифицирует `document_type` и число смет (`estimate_cardinality`: `single`, `multiple`, `none`, `unknown`) по
+  **детерминированному превью**, а не по всему файлу (`ScreeningPreviewBuilder`, до 32 768 символов). Скрининг
+  всегда текстовый: страницы-картинки модели не отправляются.
+- Модель возвращает только факты: тип, число смет, уверенность, теги, сигналы сложности, краткое содержание.
+  Судьбу документа решает бэкенд: `ScreeningPolicy` выбирает `disposition` (`extract`, `retain`, `review`, `ignore`).
+- Результат сохраняется в `prc_analysis_runs` (`screening_result`, `screening_disposition`, `complexity_tier`,
+  `analysis_track`) и в анализе документа. `unknown` — завершённый честный вердикт; пустое значение означает, что
+  скрининг ещё не завершён.
+- Для нативных XML-представлений вызова нет: результат строится из файла.
 
-## Результат и решение
+## Конфигурация и маршрут
 
-`Analysis.document_type` — индексированный semantic verdict; `Document.kind` остаётся исходной
-меткой площадки. `unknown` — завершённый честный verdict, а `NULL` означает, что screening ещё не
-получил результата. В `Analysis.result` хранится versioned envelope v2: `schema_version`,
-`screening` (provider facts) и `decision` (только backend: `disposition`, `reason`,
-`extraction_dispatched`). Старые flat keys не dual-write'ятся; UI читает typed helper и оставляет
-raw JSON только как audit fallback.
+- Модель выбирает `SmartTargetResolver` по политике маршрутизации для назначения `screening`
+  ([выбор цели](../llm-catalog.md), [руководство по политикам](../../operators/panel/ai-walkthrough.md)).
+- Инструкции: `resources/ai/prompts/{global,screening-global,screening-classify}/`, композиция —
+  [промт-система](prompts.md). Схема ответа строится из Data-контракта.
+- Порог неоднозначной уверенности — `ai.screening.confidence_low` и `ai.screening.confidence_high`
+  (по умолчанию 0,4 и 0,6); действие для этой зоны — `ai.screening.borderline_action`.
 
-`estimate_cardinality=single|multiple` допустим только для `document_type=estimate`; `estimate`
-не может заявлять `none`. У известного не-сметного типа cardinality всегда `none`; `unknown` может
-быть `none` или `unknown`. Кардинальность описывает видимые логические сметы внутри одного
-нормализованного документа, не страницы, листы или записи архива.
-
-## Модель, промт, схема
-
-- Маршрут: `(document_type=any, purpose=screening) → gemini-2.5-flash-lite` (D4, `llm_routes`,
-  сид `AiRoutingSeeder`).
-- Промты: `resources/ai/prompts/{global,screening-global,screening-classify}/` — композиция
-  Global → `screening-global` → `screening-classify`, `priority` ASC (Д3 в `../llm-providers.md`).
-- Схема ответа — `App\Dto\...` Data-класс шага (генерируется в `response_schema`; словарь синонимов
-  `#[Alias]` — отдельно, через `PromptContextGenerator`, «схема-как-код», D2).
-
-## Why-решения
-
-- **D6 — только первые N страниц, не весь документ.** В v1 это был замысел, но код слал весь
-  `fileUri` (gap research/B). При 258 ток./стр. (research/E §3) 4 страницы ≈ 1k ток. input на
-  документ — на порядки дешевле полного скана многостраничной закупочной документации.
-- **D36 — borderline-эскалация confidence, не молчаливый `ignored`.** Зона `confidence_low`..
-  `confidence_high` (`config('ai.screening.confidence_low'|'confidence_high')`, default 0.4–0.6) НЕ
-  уходит сразу в `Ignored`: либо переклассификация моделью классом выше (скрининг дёшев, эскалация
-  не разоряет бюджет), либо backend `decision=review/borderline_confidence` для выборочного
-  операторского ревью (`config('ai.screening.borderline_action')`). Ниже нижней границы — как раньше,
-  `unknown → Ignored`; причина: самооценка confidence у LLM плохо калибрована, реальная смета с
-  0.55 без этого правила терялась без следа (research/L finding 6).
-
-## Failure modes
+## Сбои
 
 | Симптом | Куда |
 |:--|:--|
-| Документ повис на статусе `Prepared`, `ScreeningJob` не завершается | [`../runbooks/stuck-analysis.md`](../runbooks/stuck-analysis.md) |
-| Ошибки/квоты Gemini на вызове скрининга | [`../runbooks/gemini-errors.md`](../runbooks/gemini-errors.md) |
-| Массово `unknown`/`ignored` — подозрение на промт-регрессию | `pipeline:status` (всплеск unknown — сигнал, не покрывает единичный false-negative, см. D36) |
+| Работа заблокирована `ai_response_invalid` или `semantic_review_required` | второй невалидный ответ после одного перезапроса; [неподдерживаемые документы](../../operators/how-to/handle-unprocessable-document.md) |
+| Ошибки и квоты провайдера | [runbook ошибок Gemini](../runbooks/gemini-errors.md) |
+| Работа зависла на стадии | [зависший анализ](../runbooks/stuck-analysis.md) |
+| Массово `unknown` или `ignored` | подозрение на регрессию инструкции: [Golden Eval Gate](golden-eval-gate.md) |
 
-## Eval-результаты
-
-`estimate:eval:run --task=screening` (если заведён датасет под скрининг) — Pending Work плана (открытый
-вопрос: screening-gold ещё не наполнен, см. `../ai/training-loop.md`); прогонов на реальных данных
-пока не было.
+Метрики скрининга считаются отдельно (`estimate:eval:run --task=screening`), если в датасете есть
+`<КОД>.screening.json` ([обучающий контур](training-loop.md)).
