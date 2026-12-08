@@ -182,9 +182,13 @@ final readonly class AcceptanceRuntime implements StageHandler
         if (! is_file($arm) || ! @rename($arm, $arm.'.claimed')) {
             return;
         }
-        file_put_contents($root.'/boundary.json', json_encode(['boundary' => $boundary, 'work' => $work,
+        // Write then rename: readers poll for the file and decode it, and an in-place write can be seen half-written
+        // (JsonException "Syntax error" in a CI fault sample). A rename publishes the complete marker at once.
+        $marker = $root.'/boundary.json.tmp-'.getmypid();
+        file_put_contents($marker, json_encode(['boundary' => $boundary, 'work' => $work,
             'pid' => getmypid(), 'backend_pid' => (int) DB::selectOne('SELECT pg_backend_pid() AS pid')->pid,
             'transaction_level' => DB::transactionLevel()], JSON_THROW_ON_ERROR));
+        rename($marker, $root.'/boundary.json');
         $until = hrtime(true) + Barrier::nanoseconds();
         while (! is_file($root.'/release') && hrtime(true) < $until) {
             usleep(10_000);
