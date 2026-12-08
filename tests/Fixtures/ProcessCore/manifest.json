@@ -4081,16 +4081,7 @@
             "before_polish_sha256": "98095bda2705461ec82206ed677703db90d04422107d2457570a2e8bf7c30574"
         },
         {
-            "path": "tests/Support/Crawler/SourceControlScenario.php",
-            "original_sha256": "ce8181300e6494d30f1a7ced04a8286f01066e3e6157ca19463289aa5898c735",
-            "original_path": "tests/Support/Crawler/SourceControlScenario.php",
-            "change_reason": "P2.6 canonical owner/caller cutover; original provenance and executed scenario identities retained."
-        },
-        {
             "path": "tests/Support/Documents/DocumentFormatContract.php"
-        },
-        {
-            "path": "tests/Support/Doubles/Crawler/BrokenSourceMethod.php"
         },
         {
             "path": "tests/Support/Doubles/Crawler/CardHtmlFixture.php",
@@ -4099,31 +4090,7 @@
             "change_reason": "P4.2 mechanical namespace/import/fixture path move; scenario names and assertions preserved."
         },
         {
-            "path": "tests/Support/Doubles/Crawler/CrawlerWithRegistry.php"
-        },
-        {
-            "path": "tests/Support/Doubles/Crawler/FakeAvailableSourceMethod.php"
-        },
-        {
-            "path": "tests/Support/Doubles/Crawler/FakeCrawlerPlatformForm.php"
-        },
-        {
             "path": "tests/Support/Doubles/Crawler/FakeSourceMethod.php"
-        },
-        {
-            "path": "tests/Support/Doubles/Crawler/FakeUnavailableSourceMethod.php"
-        },
-        {
-            "path": "tests/Support/Doubles/Crawler/FirstPlatformFilter.php"
-        },
-        {
-            "path": "tests/Support/Doubles/Crawler/QueueSourceMethod.php"
-        },
-        {
-            "path": "tests/Support/Doubles/Crawler/ScriptedSourceMethod.php"
-        },
-        {
-            "path": "tests/Support/Doubles/Crawler/SecondPlatformFilter.php"
         },
         {
             "path": "tests/Support/Doubles/ExtractionlessAnalyzer.php",
@@ -4142,9 +4109,6 @@
             "path": "tests/Support/Doubles/RecordsTraceIdJob.php",
             "original_sha256": "5a0ef6d9d8d1992989467cc630215a2df4350107e100b8180ddbbe57e80e05e5",
             "before_polish_sha256": "5a0ef6d9d8d1992989467cc630215a2df4350107e100b8180ddbbe57e80e05e5"
-        },
-        {
-            "path": "tests/Support/Http/crawler-fault-server.php"
         },
         {
             "path": "tests/Support/PaoParatestContractTest.php",
@@ -8741,6 +8705,72 @@
             "retired_in": "P4.1",
             "reason": "GeminiResponseSchemaAdapter removed; unified OpenAiStrictSchemaCompiler and ProviderSchemaCompiler replace Gemini inline adapter.",
             "historical_sha256": "b4ab79d4ec46ffd733f041c3c546f70800a336617a05d89614bf8c5e2185c0de"
+        },
+        {
+            "path": "tests/Support/Crawler/SourceControlScenario.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler reliability-scenario builder; it configured crawler.* keys no code reads and no test or Process fixture uses it.",
+            "historical_sha256": "95be25c77f0b83ca315bb64c0c672ffc2cc820f011a79435dbc65693add4dc15"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/BrokenSourceMethod.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "1a64c8b539bad2cffafcc07b3ef6cac13c8e1b768d4f3d3da0e36b698931d8c3"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/CrawlerWithRegistry.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "a904d68a7b9407d2e921210cc56201deea4b4f4d42837be424b81a7f8de09424"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/FakeAvailableSourceMethod.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "a20cc636b6b33196e24cf81551ae1139ca2d6e33afa02878ad2ef8308d91d641"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/FakeCrawlerPlatformForm.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "3c4662f891ba77401f1f392ac11ce0df05b4cf353cacf0a49112cf3c0ba840b7"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/FakeUnavailableSourceMethod.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "265218ae2bef1fb1dfffb29d655e6709f3159ba3eff252b2eb2ddda3709d7c6c"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/FirstPlatformFilter.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "d17898f0b5eb4e6536830b97310651771386abb704d85e54b490225c2666b87e"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/QueueSourceMethod.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "39d2f297d509e847156c7bc461b31f16d59e50d0bdfb07af1b27f7275a9f3cc9"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/ScriptedSourceMethod.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "a5ca3754bd020118940a242daa7e804a7bf3e0758b588426387afb93be691adc"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/SecondPlatformFilter.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy crawler source-method/platform-form test double with no remaining user after the Process acquisition cutover.",
+            "historical_sha256": "7fc4be61bbf3022558b4f416730b4c09321b68dbecb07ad373b431e3da60e383"
+        },
+        {
+            "path": "tests/Support/Http/crawler-fault-server.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Fault HTTP server of the legacy crawler benchmark (scripts/benchmark-crawler.php), which imported removed models (Fetch, Run, SourceIncident) and could no longer run; no test starts it.",
+            "historical_sha256": "22c642f1413e48070aadde545e42310b1835c1b8ce12b4775ffa161a17439815"
         }
     ],
     "contract_references": [
