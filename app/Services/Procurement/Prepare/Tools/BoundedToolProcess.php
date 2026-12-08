@@ -131,9 +131,12 @@ final readonly class BoundedToolProcess
                     usleep(5000);
                 }
                 $releaseStartupHandoff();
+                // Poll fast while the tool is young (most converters finish well under a second), then back off
+                // to 100 ms; a fixed 100 ms wasted on average 50 ms after every short tool run.
+                $pollUntilNs = Monotonic::nanoseconds() + 1_000_000_000;
                 while ($this->running($process)) {
                     $execution?->tick();
-                    usleep(100000);
+                    usleep(Monotonic::nanoseconds() < $pollUntilNs ? 5000 : 100000);
                 }
             } catch (LeaseLost $exception) {
                 $leaseLost = $exception;
