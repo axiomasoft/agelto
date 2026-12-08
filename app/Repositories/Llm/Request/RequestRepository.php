@@ -24,6 +24,7 @@ use App\Services\Llm\Billing\AccountSpendWindowReader;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderWireRequest;
+use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Settings\SafeLlmSettings;
@@ -151,9 +152,9 @@ final readonly class RequestRepository
         $epoch = $request->int('request_epoch') + ($ordinal > 1 ? 1 : 0);
         DB::insert("INSERT INTO llm_provider_calls(physical_call_id,logical_request_id,ordinal,provider_id,account_id,api_surface,model,request_epoch,
             owner_attempt_id,owner_work_generation,send_authorization_token,usage_status,cost_estimate,receipt_id,receipt_state,receipt_upload_key,receipt_disk,reservation_id,wire_fingerprint)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,'unknown',?,?,'pending',?,'local',?,decode(?,'hex'))", [
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,'unknown',?,?,'pending',?,?,?,decode(?,'hex'))", [
             $physical, $requestId, $ordinal, $provider->int('id'), $plan->context->account, $plan->context->apiVersion, $plan->context->model,
-            $epoch, $attempt, $generation, $token, $plan->pricing->upperBound, $ids->receiptId, 'llm/receipts/'.$physical.'/response', $reservation, $wire?->fingerprint,
+            $epoch, $attempt, $generation, $token, $plan->pricing->upperBound, $ids->receiptId, ReceiptStore::uploadKeyFor($physical), ReceiptStore::resolveDisk(), $reservation, $wire?->fingerprint,
         ]);
         DB::insert("INSERT INTO llm_budget_reservations(id,operation_id,period_id,upper_bound,state,pricing_snapshot,pricing_snapshot_schema_version)
             VALUES (?,?,?,?,'reserved',?::jsonb,?)", [$reservation, $physical, $periodId, $plan->pricing->upperBound, $plan->pricing->json, $plan->pricing->schemaVersion]);

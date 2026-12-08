@@ -99,19 +99,25 @@ final readonly class NativeEstimateParser
             $json = json_encode(self::encodePlain($dto), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
             $positions = $this->countGsfxPositions($dto->chapters);
 
+            $gsfxWarnings = $this->collectGsfxWarnings($dto->chapters);
+            $meta = [
+                'tool' => 'gsfx-reader',
+                'program_version' => $dto->passport->program_version,
+                'sections' => count($dto->chapters),
+                'positions' => $positions,
+                'unmapped' => $dto->unmapped,
+            ];
+            if ($gsfxWarnings !== []) {
+                $meta['warnings'] = $gsfxWarnings;
+            }
+
             return [
                 'tool' => 'gsfx-reader',
                 'json' => $json,
                 'text' => $this->renderGsfxPreview($dto),
                 'sections' => count($dto->chapters),
                 'positions' => $positions,
-                'meta' => [
-                    'tool' => 'gsfx-reader',
-                    'program_version' => $dto->passport->program_version,
-                    'sections' => count($dto->chapters),
-                    'positions' => $positions,
-                    'unmapped' => $dto->unmapped,
-                ],
+                'meta' => $meta,
                 'entries' => [],
                 'budget' => null,
             ];
@@ -229,19 +235,25 @@ final readonly class NativeEstimateParser
             $json = json_encode($dto, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
             $positions = $this->countGsfxPositions($dto->chapters);
 
+            $gsfxWarnings = $this->collectGsfxWarnings($dto->chapters);
+            $meta = [
+                'tool' => 'gsfx-reader',
+                'program_version' => $dto->passport->program_version,
+                'sections' => count($dto->chapters),
+                'positions' => $positions,
+                'unmapped' => $dto->unmapped,
+            ];
+            if ($gsfxWarnings !== []) {
+                $meta['warnings'] = $gsfxWarnings;
+            }
+
             return [
                 'tool' => 'gsfx-reader',
                 'json' => $json,
                 'text' => $this->renderGsfxPreview($dto),
                 'sections' => count($dto->chapters),
                 'positions' => $positions,
-                'meta' => [
-                    'tool' => 'gsfx-reader',
-                    'program_version' => $dto->passport->program_version,
-                    'sections' => count($dto->chapters),
-                    'positions' => $positions,
-                    'unmapped' => $dto->unmapped,
-                ],
+                'meta' => $meta,
                 'entries' => $entries,
                 'budget' => $budget,
             ];
@@ -279,6 +291,27 @@ final readonly class NativeEstimateParser
         }
 
         return $count;
+    }
+
+    /**
+     * @param  list<GsfxChapter>  $chapters
+     * @return list<string>
+     */
+    private function collectGsfxWarnings(array $chapters): array
+    {
+        $warnings = [];
+        foreach ($chapters as $chapter) {
+            foreach ($chapter->positions as $position) {
+                foreach ($position->warnings as $warning) {
+                    $warnings[$warning] = true;
+                }
+            }
+            foreach ($this->collectGsfxWarnings($chapter->chapters) as $childWarning) {
+                $warnings[$childWarning] = true;
+            }
+        }
+
+        return array_keys($warnings);
     }
 
     private function renderGsfxPreview(GsfxDocument $doc): string

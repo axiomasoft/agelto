@@ -130,6 +130,13 @@ final readonly class NativeEstimatePrepareStrategy implements StagePrepareStrate
             return new StageDeferred(DeferralReason::SliceExhausted, new RetryAt($this->clock->dbNow()->value->modify('+1 second')));
         }
 
+        $meta = $parsed['meta'];
+        if ($gsfxContext !== null) {
+            $meta['container_format'] = 'gsfx';
+            $meta['has_attachments'] = $childDocumentIds !== [];
+            $meta['attachment_count'] = count($childDocumentIds);
+        }
+
         return $this->publisher->publishString(
             source: $source,
             reservations: $reservations,
@@ -140,7 +147,7 @@ final readonly class NativeEstimatePrepareStrategy implements StagePrepareStrate
             mime: 'application/json',
             coverageUnit: CoverageUnit::Section,
             coverageTotal: max(1, $parsed['sections']),
-            meta: $parsed['meta'],
+            meta: $meta,
             toolVersion: $parsed['tool'],
             expandedChildDocumentIds: $childDocumentIds,
         );

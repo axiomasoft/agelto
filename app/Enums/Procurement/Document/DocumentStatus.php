@@ -16,6 +16,7 @@ enum DocumentStatus: string
     case Screened = 'screened';
     case Extracted = 'extracted';
     case Ignored = 'ignored';
+    case DeduplicatedSibling = 'deduplicated_sibling';
     case Failed = 'failed';
 
     /**

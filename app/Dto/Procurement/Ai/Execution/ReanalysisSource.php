@@ -12,7 +12,7 @@ final readonly class ReanalysisSource
     public function __construct(
         public int $documentHeadGeneration,
         public int $nextAnalysisGeneration,
-        public WorkId $previousScreeningWorkId,
+        public ?WorkId $previousScreeningWorkId,
         public ?int $platformId,
         public string $cohortKey,
     ) {}

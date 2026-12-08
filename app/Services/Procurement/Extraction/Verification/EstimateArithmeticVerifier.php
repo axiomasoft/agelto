@@ -54,6 +54,8 @@ use Throwable;
  */
 final readonly class EstimateArithmeticVerifier
 {
+    public const string VERSION = '2026.1';
+
     public const string ORDER_209_210_EFFECTIVE_DATE = '2026-10-20';
 
     public const string USN_DEFLATOR_2026 = '1.090';

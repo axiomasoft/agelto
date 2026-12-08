@@ -88,4 +88,71 @@ final readonly class DocumentRepresentationRepository
 
         return $row?->int('id') ?? throw new \LogicException('Representation insert failed.');
     }
+
+    /**
+     * Reuses an already verified immutable blob reference across document versions under document + blob locks.
+     *
+     * @param  array<string, mixed>  $meta
+     */
+    public function storeReusedLocked(
+        DocumentHead $head,
+        BlobReference $blob,
+        ContentHash $recipe,
+        RepresentationKind $kind,
+        string $rangeKey,
+        string $toolVersion,
+        string $mime,
+        string $coverageManifestJson,
+        array $meta = [],
+        ?int $pageCount = null,
+        ?int $tokenEstimate = null,
+    ): int {
+        CallerTransaction::require('Reused representation publication');
+        DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$head->documentId]);
+        if ($head->versionId === null || $this->versions->head($head->documentId) != $head) {
+            throw new DocumentHeadChanged('Representation input is no longer current.');
+        }
+        $this->artifacts->referenceLocked($blob);
+        $existing = LedgerRow::one(
+            "SELECT id, blob_id, tool_version, mime, coverage_manifest::text AS coverage
+             FROM prc_document_representations
+             WHERE document_version_id=? AND preparation_recipe_hash=decode(?,'hex') AND kind=? AND range_key=?",
+            [$head->versionId, $recipe->hex, $kind->value, $rangeKey],
+        );
+        if ($existing !== null) {
+            if ($existing->string('blob_id') !== $blob->id->value
+                || $existing->string('tool_version') !== $toolVersion
+                || $existing->string('mime') !== $mime
+                || json_decode($existing->string('coverage'), true, flags: JSON_THROW_ON_ERROR) != json_decode($coverageManifestJson, true, flags: JSON_THROW_ON_ERROR)) {
+                throw new \LogicException('Immutable representation key has conflicting content.');
+            }
+
+            return $existing->int('id');
+        }
+        $metaJson = json_encode($meta === [] ? new \stdClass : $meta, JSON_THROW_ON_ERROR);
+        $row = LedgerRow::one(
+            "INSERT INTO prc_document_representations(document_version_id,kind,blob_id,preparation_recipe_hash,content_hash,range_key,tool_version,coverage_manifest,
+                coverage_manifest_schema_version,storage_path,disk,size_bytes,page_count,token_estimate,mime,meta,generated_at,created_at,updated_at)
+                VALUES (?,?,?,decode(?,'hex'),decode(?,'hex'),?,?,?::jsonb,1,?,?,?,?,?,?,?::jsonb,clock_timestamp(),clock_timestamp(),clock_timestamp()) RETURNING id",
+            [
+                $head->versionId,
+                $kind->value,
+                $blob->id->value,
+                $recipe->hex,
+                $blob->hash->hex,
+                $rangeKey,
+                $toolVersion,
+                $coverageManifestJson,
+                $blob->objectKey,
+                $blob->disk,
+                $blob->sizeBytes,
+                $pageCount,
+                $tokenEstimate,
+                $mime,
+                $metaJson,
+            ],
+        );
+
+        return $row?->int('id') ?? throw new \LogicException('Reused representation insert failed.');
+    }
 }

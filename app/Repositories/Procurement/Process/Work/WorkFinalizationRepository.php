@@ -494,7 +494,7 @@ final readonly class WorkFinalizationRepository
                     cohortKey: $work->string('cohort_key'),
                     platformId: $work->nullableInt('platform_id'),
                     originRunId: ($origin = $work->nullableString('origin_run_id')) === null ? null : new ProcessUuid($origin),
-                    priority: 100,
+                    priority: $work->int('priority'),
                     eventId: $successor['event'],
                     projectionMessageId: $successor['projection'],
                     identity: $identity,

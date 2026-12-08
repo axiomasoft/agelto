@@ -23,11 +23,13 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     qpdf \
     libicu-dev \
     libpq-dev \
+    zstd \
     && docker-php-ext-install -j"$(nproc)" intl pdo_pgsql pgsql bcmath pcntl \
     && apt-mark manual $(apt-cache depends libicu-dev libpq-dev | awk '/Depends:/{print $2}' | grep -E '^lib(icu|pq)[0-9]') \
     && apt-get purge -y --auto-remove libicu-dev libpq-dev \
     && if ! php -m | grep -qi '^redis$'; then pecl install redis-6.3.0 && docker-php-ext-enable redis; fi \
     && if ! php -m | grep -qi '^gd$'; then install-php-extensions gd; fi \
+    && if ! php -m | grep -qi '^zstd$'; then install-php-extensions zstd; fi \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # S3 client (`mc`) for ILM bucket lifecycle rules (`ai:storage:lifecycle`); the project has no

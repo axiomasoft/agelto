@@ -217,6 +217,7 @@ final class AdminPresentation
             'screened' => 'Тип определён',
             'extracted' => 'Смета извлечена',
             'ignored' => 'Пропущен',
+            'deduplicated_sibling' => 'Дубликат формата',
             'failed' => 'Ошибка',
             'unprocessable' => 'Не поддерживается',
         ],
@@ -301,6 +302,7 @@ final class AdminPresentation
             'screened' => 'info',
             'extracted' => 'success',
             'ignored' => 'gray',
+            'deduplicated_sibling' => 'gray',
             'unprocessable' => 'warning',
             'failed' => 'danger',
         ],
@@ -463,6 +465,7 @@ final class AdminPresentation
         }
 
         $id = (int) $userId;
+        /** @var array<int, string> $names */
         static $names = [];
 
         if (! isset($names[$id])) {
@@ -477,6 +480,7 @@ final class AdminPresentation
 
     private static function platformLabel(string $target): string
     {
+        /** @var array<string, string> $cache */
         static $cache = [];
 
         if (isset($cache[$target])) {

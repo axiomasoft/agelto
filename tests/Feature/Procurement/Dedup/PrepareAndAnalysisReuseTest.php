@@ -1,0 +1,1269 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
+use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
+use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
+use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
+use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
+use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Document\Download\DocumentHead;
+use App\Dto\Procurement\Document\Download\DocumentRange;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
+use App\Dto\Procurement\Document\Prepare\PdfBatchText;
+use App\Dto\Procurement\Document\Prepare\PreparedBatch;
+use App\Dto\Procurement\Document\Prepare\PreparedDocument;
+use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
+use App\Dto\Procurement\Document\Prepare\PreparePage;
+use App\Dto\Procurement\Document\Prepare\PrepareReservations;
+use App\Dto\Procurement\Document\Prepare\PrepareSource;
+use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
+use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
+use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
+use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Dto\Procurement\Process\Execution\StoreWorkData;
+use App\Dto\Procurement\Process\Inputs\PrepareInput;
+use App\Dto\Procurement\Process\Outcomes\StagePartial;
+use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Document\CoverageUnit;
+use App\Enums\Procurement\Document\PageTextStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
+use App\Enums\Procurement\Document\UnprocessableReason;
+use App\Enums\Procurement\Network\ResponseKind;
+use App\Enums\Procurement\Process\Core\RunKind;
+use App\Enums\Procurement\Process\Core\StageCode;
+use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Procurement;
+use App\Models\User;
+use App\Repositories\Llm\ParsingDictionaryRepository;
+use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
+use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
+use App\Repositories\Procurement\Document\PrepareFinalizer;
+use App\Repositories\Procurement\Document\PrepareStorageRepository;
+use App\Repositories\Procurement\Document\StorageCapacityRepository;
+use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
+use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Document\ArtifactGarbageCollector;
+use App\Services\Procurement\Document\BlobStore;
+use App\Services\Procurement\Document\PrepareHandler;
+use App\Services\Procurement\Document\PreparePolicy;
+use App\Services\Procurement\Document\PrepareStageCodec;
+use App\Services\Procurement\Extraction\AnalysisReuseService;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
+use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
+use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
+use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Prepare\PrepareReuseService;
+use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
+use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
+use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
+use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
+use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
+use App\Services\Procurement\Process\Execution\StageRegistry;
+use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Settings\EstimateParsingSettings;
+use Database\Seeders\ParsingDictionarySeeder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Tests\Support\ProcessCore\AiFixtures;
+use Tests\Support\ProcessCore\DocumentStorageFixtures;
+use Tests\Support\ProcessCore\ExecutionFixtures;
+use Tests\Support\ProcessCore\ExtractionRuntimeFixtures;
+use Tests\Support\ProcessCore\FinalizeFixtures;
+use Tests\Support\ProcessCore\FinancialFixtures;
+use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
+
+pest()->group('document-processing', 'analysis-execution');
+
+beforeEach(function (): void {
+    while (DB::transactionLevel() > 0) {
+        DB::rollBack();
+    }
+    ExecutionFixtures::truncateLedger();
+    DocumentStorageFixtures::reset();
+});
+
+test('PrepareReuseService переиспользует завершённое представление по content_hash и обходит OCR/LibreOffice без новых байт в S3', function (): void {
+    $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
+    $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
+    config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
+    config()->set('documents.prepare.temporary_domain', DB::table('prc_storage_domains')->where('id', $tmp->value)->value('domain_key'));
+    config()->set('documents.prepare.disk', 'local');
+
+    $policy = app(PreparePolicy::class);
+    $effectiveRulesHash = PrepareReuseService::computeEffectiveRulesHash();
+    ExecutionFixtures::authority([StageCode::Prepare]);
+    app(StageRegistry::class)->bindFinalization(StageCode::Prepare, new PrepareStageCodec, app(PrepareFinalizer::class));
+
+    $rawPdf = '%PDF-1.7 identical estimate payload';
+    $doc1 = DocumentStorageFixtures::document();
+    $rev1 = DocumentStorageFixtures::observe(
+        new DocumentHead($doc1->id, 1, null),
+        DocumentStorageFixtures::upload($rawPdf, $domain),
+        new SourceDocumentMetadata('estimate_a.pdf', 'application/pdf'),
+    );
+
+    $reprText = "[page:1]\nЛСР 02-01-01 Устройство фундаментов\n";
+    $reprUpload = DocumentStorageFixtures::upload($reprText, $domain);
+    $coverage = new RepresentationCoverage(
+        CoverageUnit::Page,
+        1,
+        [new DocumentRange(0, 1)],
+        [],
+        [new PreparePage(1, PageTextStatus::NativeText)],
+        'complete',
+    );
+    $repr1Id = app(ProcessTransaction::class)->run(function () use ($domain, $rev1, $reprUpload, $policy, $coverage, $effectiveRulesHash): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked(
+            head: $rev1->head,
+            artifact: $reprUpload,
+            recipe: $policy->hash,
+            kind: RepresentationKind::Text,
+            rangeKey: 'complete',
+            toolVersion: $policy->toolsVersion,
+            mime: 'text/plain',
+            coverage: $coverage,
+            meta: ['rules_hash' => $effectiveRulesHash],
+            pageCount: 1,
+            tokenEstimate: 12,
+        );
+    });
+
+    // Second identical file on another procurement & document.
+    $doc2 = DocumentStorageFixtures::document();
+    $rev2 = DocumentStorageFixtures::observe(
+        new DocumentHead($doc2->id, 1, null),
+        DocumentStorageFixtures::upload($rawPdf, $domain),
+        new SourceDocumentMetadata('estimate_copy.pdf', 'application/pdf'),
+    );
+
+    $work = new WorkId(LedgerFixtures::uuid());
+    $input = new PrepareInput($rev2->id, $policy->hash);
+    DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+        id: $work,
+        input: $input,
+        inputRevision: $rev2->head->generation,
+        intentId: null,
+        cohortKey: 'manual',
+        platformId: null,
+        originRunId: null,
+        priority: 100,
+        eventId: LedgerFixtures::uuid(),
+        projectionMessageId: LedgerFixtures::uuid(),
+    )));
+    ExecutionFixtures::ensureWorkScopes(StageCode::Prepare, 'manual');
+
+    // Mock PdfPreparationTools that MUST NOT be invoked because PrepareReuseService short-circuits.
+    $tools = Mockery::mock(PdfPreparationTools::class);
+    $tools->shouldNotReceive('probe');
+    $tools->shouldNotReceive('renderPage');
+    $tools->shouldNotReceive('extractText');
+
+    $handler = app()->makeWith(PrepareHandler::class, ['tools' => $tools]);
+    $lease = FinalizeFixtures::running($work);
+    $context = app(ExecutionContextFactory::class)->open($lease);
+
+    $blobsBefore = DB::table('prc_document_blobs')->count();
+    $outcome = $handler->execute($input, $context);
+
+    expect($outcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcome->result)->toBeInstanceOf(ReusedPreparedDocument::class);
+
+    // PrepareStageCodec roundtrip check
+    $codec = new PrepareStageCodec;
+    $roundtrip = $codec->decodeResult($codec->encodeResult($outcome->result));
+    expect($roundtrip)->toEqual($outcome->result);
+
+    app(WorkFinalizer::class)->finish($lease, $outcome);
+
+    $repr2 = DB::table('prc_document_representations')->where('document_version_id', $rev2->id)->sole();
+    $repr1 = DB::table('prc_document_representations')->where('id', $repr1Id)->sole();
+
+    expect(DB::table('prc_document_blobs')->count())->toBe($blobsBefore)
+        ->and($repr2->blob_id)->toBe($repr1->blob_id)
+        ->and($repr2->storage_path)->toBe($repr1->storage_path)
+        ->and($repr2->coverage_manifest)->toBe($repr1->coverage_manifest)
+        ->and(json_decode($repr2->meta, true, flags: JSON_THROW_ON_ERROR)['reused_from_representation_id'])->toBe($repr1Id)
+        ->and(DB::table('prc_documents')->where('id', $doc2->id)->value('status'))->toBe('prepared')
+        ->and(DB::table('prc_operation_intents')->where('stage', 'screening')->where('subject_id', (string) $rev2->id)->where('state', 'pending')->count())->toBe(1);
+});
+
+test('PrepareReuseService блокирует переиспользование неполных, удаляемых, битых представлений и при несовпадении rules_hash, домена/диска или отсутствии page-proof', function (): void {
+    $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
+    $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
+    config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
+    config()->set('documents.prepare.temporary_domain', DB::table('prc_storage_domains')->where('id', $tmp->value)->value('domain_key'));
+    config()->set('documents.prepare.disk', 'local');
+
+    $policy = app(PreparePolicy::class);
+    $effectiveRulesHash = PrepareReuseService::computeEffectiveRulesHash();
+    $rawBytes = '%PDF-1.7 guard-check';
+
+    $doc1 = DocumentStorageFixtures::document();
+    $rev1 = DocumentStorageFixtures::observe(new DocumentHead($doc1->id, 1, null), DocumentStorageFixtures::upload($rawBytes, $domain));
+    $reprUpload = DocumentStorageFixtures::upload("[page:1]\nok text\n", $domain);
+
+    // 1) Incomplete coverage_manifest (complete=false) must NEVER be reused.
+    $incompleteCoverage = new RepresentationCoverage(
+        CoverageUnit::Page,
+        2,
+        [new DocumentRange(0, 1)],
+        [new DocumentRange(1, 2)],
+        [new PreparePage(1, PageTextStatus::NativeText), new PreparePage(2, PageTextStatus::Failed)],
+        'partial',
+    );
+    $repId = app(ProcessTransaction::class)->run(function () use ($domain, $rev1, $reprUpload, $policy, $incompleteCoverage, $effectiveRulesHash): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked(
+            $rev1->head,
+            $reprUpload,
+            $policy->hash,
+            RepresentationKind::Text,
+            'complete',
+            $policy->toolsVersion,
+            'text/plain',
+            $incompleteCoverage,
+            ['rules_hash' => $effectiveRulesHash],
+        );
+    });
+
+    $doc2 = DocumentStorageFixtures::document();
+    $rev2 = DocumentStorageFixtures::observe(new DocumentHead($doc2->id, 1, null), DocumentStorageFixtures::upload($rawBytes, $domain));
+    $source2 = new PrepareSource($rev2->head, $rev2->blob, 'application/pdf');
+
+    $service = new PrepareReuseService;
+    expect($service->findReusable($source2, $policy->hash))->toBeNull();
+
+    // 2) complete=true + contiguous ranges WITHOUT page proof or WITH failed page proof MUST be rejected!
+    $missingProofJson = json_encode([
+        'unit' => 'page',
+        'source_units' => 1,
+        'covered' => [[0, 1]],
+        'missing' => [],
+        'complete' => true,
+    ], JSON_THROW_ON_ERROR);
+    DB::unprepared('ALTER TABLE prc_document_representations DISABLE TRIGGER prc_representations_immutable');
+    DB::table('prc_document_representations')->where('id', $repId)->update(['coverage_manifest' => $missingProofJson]);
+    DB::unprepared('ALTER TABLE prc_document_representations ENABLE TRIGGER prc_representations_immutable');
+    expect($service->findReusable($source2, $policy->hash, $effectiveRulesHash, $policy))->toBeNull();
+
+    $failedProofJson = json_encode([
+        'unit' => 'page',
+        'source_units' => 1,
+        'covered' => [[0, 1]],
+        'missing' => [],
+        'complete' => true,
+        'pages' => [['page' => 1, 'status' => 'failed', 'evidence' => 'ocr_timeout']],
+    ], JSON_THROW_ON_ERROR);
+    DB::unprepared('ALTER TABLE prc_document_representations DISABLE TRIGGER prc_representations_immutable');
+    DB::table('prc_document_representations')->where('id', $repId)->update(['coverage_manifest' => $failedProofJson]);
+    DB::unprepared('ALTER TABLE prc_document_representations ENABLE TRIGGER prc_representations_immutable');
+    expect($service->findReusable($source2, $policy->hash, $effectiveRulesHash, $policy))->toBeNull();
+
+    // 3) Valid complete coverage with page proof, then check rules_hash missing/mismatch, domain/disk mismatch, corrupt blob, deletion_marked_at, and disabled setting.
+    $completeCoverage = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete');
+    DB::unprepared('ALTER TABLE prc_document_representations DISABLE TRIGGER prc_representations_immutable');
+    DB::table('prc_document_representations')->where('id', $repId)->update(['coverage_manifest' => $completeCoverage->json()]);
+    DB::unprepared('ALTER TABLE prc_document_representations ENABLE TRIGGER prc_representations_immutable');
+
+    expect($service->findReusable($source2, $policy->hash, 'rules-v2', $policy))->toBeNull()
+        ->and($service->findReusable($source2, $policy->hash, $effectiveRulesHash, $policy))->not->toBeNull()
+        ->and($service->findReusable($source2, $policy->hash, null, $policy))->not->toBeNull();
+
+    // Representation lacking rules_hash MUST be rejected even when findReusable is called without explicit hash.
+    DB::unprepared('ALTER TABLE prc_document_representations DISABLE TRIGGER prc_representations_immutable');
+    DB::table('prc_document_representations')->where('id', $repId)->update(['meta' => '{}']);
+    DB::unprepared('ALTER TABLE prc_document_representations ENABLE TRIGGER prc_representations_immutable');
+    expect($service->findReusable($source2, $policy->hash, null, $policy))->toBeNull();
+
+    DB::unprepared('ALTER TABLE prc_document_representations DISABLE TRIGGER prc_representations_immutable');
+    DB::table('prc_document_representations')->where('id', $repId)->update(['meta' => json_encode(['rules_hash' => $effectiveRulesHash], JSON_THROW_ON_ERROR)]);
+    DB::unprepared('ALTER TABLE prc_document_representations ENABLE TRIGGER prc_representations_immutable');
+
+    // Incompatible durable domain or disk MUST be rejected.
+    config()->set('documents.prepare.disk', 's3');
+    expect($service->findReusable($source2, $policy->hash, $effectiveRulesHash, app(PreparePolicy::class)))->toBeNull();
+    config()->set('documents.prepare.disk', 'local');
+
+    $otherDomain = DocumentStorageFixtures::domain(1073741824, 'other-durable');
+    config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $otherDomain->value)->value('domain_key'));
+    expect($service->findReusable($source2, $policy->hash, $effectiveRulesHash, app(PreparePolicy::class)))->toBeNull();
+    config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
+
+    // Disabled setting
+    $disabledSettings = new EstimateParsingSettings;
+    $disabledSettings->enable_content_hash_reuse = false;
+    expect((new PrepareReuseService($disabledSettings))->findReusable($source2, $policy->hash, $effectiveRulesHash, $policy))->toBeNull();
+
+    // Corrupt blob bytes -> sha256 mismatch
+    Storage::disk($reprUpload->reservation->disk)->put($reprUpload->reservation->objectKey(), 'CORRUPTED BYTES');
+    expect($service->findReusable($source2, $policy->hash, $effectiveRulesHash, $policy))->toBeNull();
+
+    // Restore valid blob, mark deletion_marked_at -> blocked
+    Storage::disk($reprUpload->reservation->disk)->put($reprUpload->reservation->objectKey(), "[page:1]\nok text\n");
+    DB::table('prc_document_blobs')->where('id', $reprUpload->reservation->id->value)->update(['deletion_marked_at' => now()]);
+    expect($service->findReusable($source2, $policy->hash, $effectiveRulesHash, $policy))->toBeNull();
+
+    // 4) Blob lacking independent `[page:N]` anchors (`ok text\n`) MUST be rejected by AnalysisRepresentation::source() check!
+    $unanchoredRaw = '%PDF-1.7 unanchored-guard';
+    $docUnanchored = DocumentStorageFixtures::document();
+    $revUnanchored = DocumentStorageFixtures::observe(new DocumentHead($docUnanchored->id, 1, null), DocumentStorageFixtures::upload($unanchoredRaw, $domain));
+    $unanchoredUpload = DocumentStorageFixtures::upload("ok text\n", $domain);
+    app(ProcessTransaction::class)->run(function () use ($domain, $revUnanchored, $unanchoredUpload, $policy, $completeCoverage, $effectiveRulesHash): void {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+        app(DocumentRepresentationRepository::class)->storeLocked(
+            $revUnanchored->head,
+            $unanchoredUpload,
+            $policy->hash,
+            RepresentationKind::Text,
+            'complete',
+            $policy->toolsVersion,
+            'text/plain',
+            $completeCoverage,
+            ['rules_hash' => $effectiveRulesHash],
+        );
+    });
+    $docUnanchoredTarget = DocumentStorageFixtures::document();
+    $revUnanchoredTarget = DocumentStorageFixtures::observe(new DocumentHead($docUnanchoredTarget->id, 1, null), DocumentStorageFixtures::upload($unanchoredRaw, $domain));
+    expect($service->findReusable(
+        new PrepareSource($revUnanchoredTarget->head, $revUnanchoredTarget->blob, 'application/pdf'),
+        $policy->hash,
+        $effectiveRulesHash,
+        $policy,
+    ))->toBeNull();
+});
+
+test('PrepareHandler отклоняет reuse при несовпадении rules_hash и не теряет вложения при подготовке GSFX-контейнера', function (): void {
+    app(ParsingDictionarySeeder::class)->run();
+    app(ParsingDictionaryRepository::class)->invalidateAll();
+
+    $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
+    $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
+    config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
+    config()->set('documents.prepare.temporary_domain', DB::table('prc_storage_domains')->where('id', $tmp->value)->value('domain_key'));
+    config()->set('documents.prepare.disk', 'local');
+
+    $policy = app(PreparePolicy::class);
+    ExecutionFixtures::authority([StageCode::Prepare]);
+    app(StageRegistry::class)->bindFinalization(StageCode::Prepare, new PrepareStageCodec, app(PrepareFinalizer::class));
+
+    // Part A: rules_hash mismatch through PrepareHandler forces fresh preparation and persists new rules_hash.
+    $rawPdf = '%PDF-1.7 rules-mismatch-handler';
+    $doc1 = DocumentStorageFixtures::document();
+    $rev1 = DocumentStorageFixtures::observe(
+        new DocumentHead($doc1->id, 1, null),
+        DocumentStorageFixtures::upload($rawPdf, $domain),
+        new SourceDocumentMetadata('rules_a.pdf', 'application/pdf'),
+    );
+    $reprUpload = DocumentStorageFixtures::upload("[page:1]\nOld rules text\n", $domain);
+    $completeCov = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete');
+    app(ProcessTransaction::class)->run(function () use ($domain, $rev1, $reprUpload, $policy, $completeCov): void {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+        app(DocumentRepresentationRepository::class)->storeLocked(
+            $rev1->head,
+            $reprUpload,
+            $policy->hash,
+            RepresentationKind::Text,
+            'complete',
+            $policy->toolsVersion,
+            'text/plain',
+            $completeCov,
+            ['rules_hash' => 'stale-old-rules-hash'],
+        );
+    });
+
+    $doc2 = DocumentStorageFixtures::document();
+    $rev2 = DocumentStorageFixtures::observe(
+        new DocumentHead($doc2->id, 1, null),
+        DocumentStorageFixtures::upload($rawPdf, $domain),
+        new SourceDocumentMetadata('rules_b.pdf', 'application/pdf'),
+    );
+    $work2 = new WorkId(LedgerFixtures::uuid());
+    $input2 = new PrepareInput($rev2->id, $policy->hash);
+    DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+        id: $work2,
+        input: $input2,
+        inputRevision: $rev2->head->generation,
+        intentId: null,
+        cohortKey: 'manual',
+        platformId: null,
+        originRunId: null,
+        priority: 100,
+        eventId: LedgerFixtures::uuid(),
+        projectionMessageId: LedgerFixtures::uuid(),
+    )));
+    ExecutionFixtures::ensureWorkScopes(StageCode::Prepare, 'manual');
+
+    $freshReprBytes = "[page:1]\nFresh extracted text\n";
+    $tools = Mockery::mock(PdfPreparationTools::class);
+    $tools->shouldReceive('pageCount')->twice()->andReturn(1);
+    $tools->shouldReceive('batch')->once()->andReturn(
+        new PdfBatchText(
+            anchoredText: $freshReprBytes,
+            pages: [new PreparePage(1, PageTextStatus::NativeText)],
+            seconds: 0.05,
+        ),
+    );
+
+    $handler = app()->makeWith(PrepareHandler::class, ['tools' => $tools]);
+    $lease2a = FinalizeFixtures::running($work2);
+    $outcome2a = $handler->execute($input2, app(ExecutionContextFactory::class)->open($lease2a));
+    expect($outcome2a)->toBeInstanceOf(StagePartial::class);
+    app(WorkFinalizer::class)->finish($lease2a, $outcome2a);
+
+    $lease2b = FinalizeFixtures::running($work2);
+    $outcome2 = $handler->execute($input2, app(ExecutionContextFactory::class)->open($lease2b));
+    expect($outcome2)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcome2->result)->toBeInstanceOf(PreparedDocument::class);
+    app(WorkFinalizer::class)->finish($lease2b, $outcome2);
+
+    $storedRepr2 = DB::table('prc_document_representations')
+        ->where('document_version_id', $rev2->id)
+        ->where('range_key', 'complete')
+        ->sole();
+    $storedMeta2 = json_decode($storedRepr2->meta, true, flags: JSON_THROW_ON_ERROR);
+    expect($storedMeta2['rules_hash'] ?? null)->toBe(PrepareReuseService::computeEffectiveRulesHash());
+
+    // Changing excel_service_sheets dictionary changes effective rules_hash and causes miss on doc3!
+    $dictId = DB::table('llm_parsing_dictionaries')->where('code', 'excel_service_sheets')->value('id');
+    DB::table('llm_parsing_dictionary_entries')->insert([
+        'dictionary_id' => $dictId,
+        'canonical_key' => 'custom_skip_sheet',
+        'aliases' => json_encode(['Служебный_Лист_P55'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        'match_mode' => 'exact_ci',
+        'sort_order' => 999,
+        'is_active' => true,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $newRulesHash = PrepareReuseService::computeEffectiveRulesHash();
+    expect($newRulesHash)->not->toBe($storedMeta2['rules_hash']);
+
+    $doc3 = DocumentStorageFixtures::document();
+    $rev3 = DocumentStorageFixtures::observe(
+        new DocumentHead($doc3->id, 1, null),
+        DocumentStorageFixtures::upload($rawPdf, $domain),
+        new SourceDocumentMetadata('rules_c.pdf', 'application/pdf'),
+    );
+    expect((new PrepareReuseService)->findReusable(
+        new PrepareSource($rev3->head, $rev3->blob, 'application/pdf'),
+        $policy->hash,
+        $newRulesHash,
+        $policy,
+    ))->toBeNull();
+
+    // Part B: GSFX container with embedded attachments MUST NOT drop child documents on PrepareHandler reuse!
+    $gsfxTmpPath = tempnam(sys_get_temp_dir(), 'gsfx_attach_');
+    assert(is_string($gsfxTmpPath));
+    $zip = new ZipArchive;
+    $opened = $zip->open($gsfxTmpPath, ZipArchive::OVERWRITE | ZipArchive::CREATE);
+    expect($opened)->toBeTrue();
+    $gsfxXml = '<?xml version="1.0" encoding="utf-8"?><Document ProgramVersion="10.0"><Properties><ObjectName Value="Тестовая смета"/><LocNum Value="02-01-01"/></Properties><Chapters><Chapter Caption="Раздел 1"><Position SysID="1" Num="1" Code="ФЕР01" Name="Работа" Units="м3" Quantity="10"><PriceCurr Base="100"/></Position></Chapter></Chapters></Document>';
+    $zip->addFromString('Data.xml', $gsfxXml);
+    $zip->addFromString('Attachments/spec.txt', "Embedded attachment spec\n");
+    $zip->close();
+    $gsfxBytes = (string) file_get_contents($gsfxTmpPath);
+    @unlink($gsfxTmpPath);
+
+    $gsfxDoc1 = DocumentStorageFixtures::document();
+    $gsfxRev1 = DocumentStorageFixtures::observe(
+        new DocumentHead($gsfxDoc1->id, 1, null),
+        DocumentStorageFixtures::upload($gsfxBytes, $domain),
+        new SourceDocumentMetadata('container_1.gsfx', 'application/zip', detectedExtension: 'gsfx'),
+    );
+    $gsfxRepr1 = DocumentStorageFixtures::upload('{"passport":{"loc_num":"02-01-01"}}', $domain);
+    $sectionCov = new RepresentationCoverage(CoverageUnit::Section, 1, [new DocumentRange(0, 1)], [], [], 'complete');
+    app(ProcessTransaction::class)->run(function () use ($domain, $gsfxRev1, $gsfxRepr1, $policy, $sectionCov, $newRulesHash): void {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+        app(DocumentRepresentationRepository::class)->storeLocked(
+            $gsfxRev1->head,
+            $gsfxRepr1,
+            $policy->hash,
+            RepresentationKind::StructuredXml,
+            'complete',
+            'gsfx-reader',
+            'application/json',
+            $sectionCov,
+            [
+                'tool' => 'gsfx-reader',
+                'container_format' => 'gsfx',
+                'has_attachments' => true,
+                'attachment_count' => 1,
+                'rules_hash' => $newRulesHash,
+            ],
+        );
+    });
+
+    $gsfxDoc2 = DocumentStorageFixtures::document();
+    $gsfxRev2 = DocumentStorageFixtures::observe(
+        new DocumentHead($gsfxDoc2->id, 1, null),
+        DocumentStorageFixtures::upload($gsfxBytes, $domain),
+        new SourceDocumentMetadata('container_2.gsfx', 'application/zip', detectedExtension: 'gsfx'),
+    );
+    $gsfxSource2 = new PrepareSource($gsfxRev2->head, $gsfxRev2->blob, 'application/zip');
+    expect((new PrepareReuseService)->findReusable($gsfxSource2, $policy->hash, $newRulesHash, $policy))->toBeNull();
+
+    // And PrepareHandler executes NativeEstimatePrepareStrategy on container_2.gsfx, extracting child attachment!
+    $workGsfx2 = new WorkId(LedgerFixtures::uuid());
+    $inputGsfx2 = new PrepareInput($gsfxRev2->id, $policy->hash);
+    DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+        id: $workGsfx2,
+        input: $inputGsfx2,
+        inputRevision: $gsfxRev2->head->generation,
+        intentId: null,
+        cohortKey: 'manual',
+        platformId: null,
+        originRunId: null,
+        priority: 100,
+        eventId: LedgerFixtures::uuid(),
+        projectionMessageId: LedgerFixtures::uuid(),
+    )));
+    $leaseGsfx2 = FinalizeFixtures::running($workGsfx2);
+    $outcomeGsfx2 = app(PrepareHandler::class)->execute($inputGsfx2, app(ExecutionContextFactory::class)->open($leaseGsfx2));
+    expect($outcomeGsfx2)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcomeGsfx2->result)->toBeInstanceOf(PreparedDocument::class)
+        ->and($outcomeGsfx2->result->expandedChildDocumentIds)->toHaveCount(1);
+    app(WorkFinalizer::class)->finish($leaseGsfx2, $outcomeGsfx2);
+
+    $childDocs = DB::table('prc_documents')->where('parent_document_id', $gsfxDoc2->id)->get();
+    expect($childDocs)->toHaveCount(1);
+});
+
+test('AnalysisReuseService переиспользует ignore/retain и опубликованный valid extract с reused_from_run_id и EstimateWriter за $0', function (): void {
+    $period = FinancialFixtures::reset();
+    AiFixtures::storageDomains();
+    ScreeningRuntimeFixtures::bind();
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
+
+    $base = AiFixtures::recipe();
+    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1));
+    $connections = app(AnalysisProviderConnections::class);
+    $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    $connections->register(new AnalysisProviderConnection($recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
+    app()->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
+
+    $domain = DocumentStorageFixtures::domain();
+
+    // --- Case 1: ignore disposition reuse ---
+    $rawDocA = 'identical contract draft bytes';
+    $docA1 = DocumentStorageFixtures::document();
+    $revA1 = DocumentStorageFixtures::observe(new DocumentHead($docA1->id, 1, null), DocumentStorageFixtures::upload($rawDocA, $domain));
+    $reprTextA = "[page:1]\nПроект контракта №123\n";
+    $uploadA = DocumentStorageFixtures::upload($reprTextA, $domain);
+    $covA = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete');
+    $repA1Id = app(ProcessTransaction::class)->run(function () use ($domain, $revA1, $uploadA, $recipe, $covA): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($revA1->head, $uploadA, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
+    });
+
+    $runA1Id = LedgerFixtures::uuid();
+    $screeningJson = CanonicalJson::encode([
+        'document_type' => 'contract_draft',
+        'confidence' => 0.98,
+        'summary' => 'Проект муниципального контракта',
+        'estimate_cardinality' => 'none',
+        'tags' => ['контракт'],
+        'complexity_tier' => 'low',
+        'complexity_signals' => [
+            'has_two_level_pricing' => false,
+            'has_multi_row_headers' => false,
+            'has_multiple_estimates' => false,
+            'ocr_degraded' => false,
+            'requires_raw_pdf_vision' => false,
+            'estimated_positions_bucket' => 'lt_50',
+        ],
+        'estimate_subtype' => null,
+        'classification_note' => null,
+    ]);
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash,
+            generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status,
+            run_role, input_mode, screening_result, screening_result_schema_version, screening_disposition)
+         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
+        [$runA1Id->value, $revA1->id, $repA1Id, $uploadA->hash->hex, $recipe->json, $recipe->hash->hex, $revA1->head->generation, $screeningJson],
+    );
+    DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ? WHERE id = ?', [$runA1Id->value, $revA1->id]);
+
+    // Second identical contract in another procurement
+    $procB = Procurement::factory()->create();
+    $docA2 = Document::factory()->create(['procurement_id' => $procB->id, 'platform_id' => $procB->platform_id]);
+    $revA2 = DocumentStorageFixtures::observe(new DocumentHead($docA2->id, 1, null), DocumentStorageFixtures::upload($rawDocA, $domain));
+    $repA2Id = app(ProcessTransaction::class)->run(function () use ($domain, $revA2, $uploadA, $recipe, $covA): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($revA2->head, $uploadA, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
+    });
+
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and(DB::table('prc_process_work')->where('stage', 'screening')->count())->toBe(0)
+        ->and(DB::table('llm_provider_requests')->count())->toBe(0);
+
+    $reusedRunA2 = DB::table('prc_analysis_runs')->where('document_version_id', $revA2->id)->sole();
+    expect($reusedRunA2->reused_from_run_id)->toBe($runA1Id->value)
+        ->and($reusedRunA2->screening_disposition)->toBe('ignore')
+        ->and(DB::table('prc_ai_analyses')->where('analysis_run_id', $reusedRunA2->id)->where('step', 'screening')->count())->toBe(1);
+
+    // --- Case 2: extract + published valid estimate reuse across procurements ---
+    $procC = Procurement::factory()->create();
+    $procD = Procurement::factory()->create();
+    $docE1 = Document::factory()->create(['procurement_id' => $procC->id, 'platform_id' => $procC->platform_id, 'title' => 'ЛСР_1.pdf', 'extension' => 'pdf']);
+    $revE1 = DocumentStorageFixtures::observe(new DocumentHead($docE1->id, 1, null), DocumentStorageFixtures::upload('identical estimate pdf', $domain));
+    $reprE = "[page:1]\nЛСР 02-01-01\n";
+    $uploadE = DocumentStorageFixtures::upload($reprE, $domain);
+    $repE1Id = app(ProcessTransaction::class)->run(function () use ($domain, $revE1, $uploadE, $recipe, $covA): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($revE1->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
+    });
+
+    $runE1Id = LedgerFixtures::uuid();
+    $pubDigest = ContentHash::of('estimate-digest-1');
+    $estScreeningJson = CanonicalJson::encode([
+        'document_type' => 'estimate',
+        'confidence' => 0.99,
+        'summary' => 'Локальный сметный расчёт № 02-01-01',
+        'estimate_cardinality' => 'single',
+        'tags' => ['лср'],
+        'complexity_tier' => 'medium',
+        'complexity_signals' => [
+            'has_two_level_pricing' => false,
+            'has_multi_row_headers' => false,
+            'has_multiple_estimates' => false,
+            'ocr_degraded' => false,
+            'requires_raw_pdf_vision' => false,
+            'estimated_positions_bucket' => 'lt_50',
+        ],
+        'estimate_subtype' => 'lsr_rim',
+        'classification_note' => null,
+    ]);
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash,
+            generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status, publication_digest,
+            run_role, input_mode, complexity_tier, analysis_track, screening_result, screening_result_schema_version, screening_disposition)
+         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'published', decode(?, 'hex'), 'default', 'windowed_structured', 'medium', 'track_3_api', ?::jsonb, 1, 'extract')",
+        [$runE1Id->value, $revE1->id, $repE1Id, $uploadE->hash->hex, $recipe->json, $recipe->hash->hex, $revE1->head->generation, $pubDigest->hex, $estScreeningJson],
+    );
+    DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ?, published_analysis_run_id = ? WHERE id = ?', [$runE1Id->value, $runE1Id->value, $revE1->id]);
+
+    $estId = DB::table('prc_estimates')->insertGetId([
+        'uuid' => (string) Str::uuid(),
+        'analysis_run_id' => $runE1Id->value,
+        'document_version_id' => $revE1->id,
+        'procurement_id' => $procC->id,
+        'platform_id' => $procC->platform_id,
+        'ordinal' => 1,
+        'estimate_number' => '02-01-01',
+        'currency' => 'RUB',
+        'total_amount' => '125000.50',
+        'rows_extracted' => 1,
+        'validation_status' => 'valid',
+        'analysis_provenance' => CanonicalJson::encode(['track' => 'track_3_api']),
+        'analysis_provenance_schema_version' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $secId = DB::table('prc_estimate_sections')->insertGetId([
+        'estimate_id' => $estId,
+        'parent_id' => null,
+        'position' => 1,
+        'title' => 'Раздел 1. Земляные работы',
+        'analysis_provenance' => '{}',
+        'analysis_provenance_schema_version' => 1,
+    ]);
+    $itemId = DB::table('prc_estimate_items')->insertGetId([
+        'estimate_id' => $estId,
+        'section_id' => $secId,
+        'row_index' => 1,
+        'code' => 'ФЕР01-01-001-01',
+        'name' => 'Разработка грунта',
+        'unit' => 'м3',
+        'quantity' => '100',
+        'unit_price_curr' => '1250.005',
+        'total_price_curr' => '125000.50',
+        'analysis_provenance' => '{}',
+        'analysis_provenance_schema_version' => 1,
+    ]);
+    DB::table('prc_estimate_resources')->insert([
+        'item_id' => $itemId,
+        'resource_type' => 'labor',
+        'code' => '1-100-1',
+        'name' => 'Затраты труда рабочих',
+        'unit' => 'чел.-ч',
+        'quantity' => '50',
+        'price_curr' => '450.00',
+        'is_deductible' => false,
+        'analysis_provenance' => '{}',
+        'analysis_provenance_schema_version' => 1,
+    ]);
+    DB::table('prc_estimate_totals')->insert([
+        'estimate_id' => $estId,
+        'position' => 1,
+        'label' => 'Всего по смете',
+        'kind' => 'grand_total',
+        'amount' => '125000.50',
+        'source_node_id' => 'total_1',
+        'source_parent_node_id' => null,
+        'analysis_provenance' => '{}',
+        'analysis_provenance_schema_version' => 1,
+    ]);
+
+    // Document E2 in Procurement D with the exact same representation hash
+    $docE2 = Document::factory()->create(['procurement_id' => $procD->id, 'platform_id' => $procD->platform_id, 'title' => 'ЛСР_копия.pdf', 'extension' => 'pdf']);
+    $revE2 = DocumentStorageFixtures::observe(new DocumentHead($docE2->id, 1, null), DocumentStorageFixtures::upload('identical estimate pdf', $domain));
+    app(ProcessTransaction::class)->run(function () use ($domain, $revE2, $uploadE, $recipe, $covA): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($revE2->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
+    });
+
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
+        ->and(DB::table('prc_process_work')->where('stage', 'screening')->count())->toBe(0)
+        ->and(DB::table('llm_provider_requests')->count())->toBe(0);
+
+    $reusedRunE2 = DB::table('prc_analysis_runs')->where('document_version_id', $revE2->id)->sole();
+    expect($reusedRunE2->reused_from_run_id)->toBe($runE1Id->value)
+        ->and($reusedRunE2->publication_status)->toBe('published')
+        ->and(DB::table('prc_document_versions')->where('id', $revE2->id)->value('published_analysis_run_id'))->toBe($reusedRunE2->id);
+
+    $clonedEstimate = DB::table('prc_estimates')->where('analysis_run_id', $reusedRunE2->id)->sole();
+    $clonedProvenance = json_decode($clonedEstimate->analysis_provenance, true, flags: JSON_THROW_ON_ERROR);
+    expect($clonedEstimate->procurement_id)->toBe($procD->id)
+        ->and($clonedEstimate->document_version_id)->toBe($revE2->id)
+        ->and($clonedEstimate->estimate_number)->toBe('02-01-01')
+        ->and($clonedEstimate->total_amount)->toBe('125000.50')
+        ->and($clonedProvenance['provenance_kind'])->toBe(AnalysisReuseService::PROVENANCE_KIND)
+        ->and($clonedProvenance['reused_from_run_id'])->toBe($runE1Id->value)
+        ->and(DB::table('prc_estimate_sections')->where('estimate_id', $clonedEstimate->id)->count())->toBe(1)
+        ->and(DB::table('prc_estimate_items')->where('estimate_id', $clonedEstimate->id)->count())->toBe(1)
+        ->and(DB::table('prc_estimate_resources')->join('prc_estimate_items', 'prc_estimate_items.id', '=', 'prc_estimate_resources.item_id')->where('prc_estimate_items.estimate_id', $clonedEstimate->id)->count())->toBe(1)
+        ->and(DB::table('prc_estimate_totals')->where('estimate_id', $clonedEstimate->id)->count())->toBe(1);
+
+    // --- Case 3: forceFresh = true bypasses AnalysisReuseService and plans fresh Screening ---
+    $docE3 = Document::factory()->create(['procurement_id' => $procD->id, 'platform_id' => $procD->platform_id, 'title' => 'ЛСР_свежий.pdf', 'extension' => 'pdf']);
+    $revE3 = DocumentStorageFixtures::observe(new DocumentHead($docE3->id, 1, null), DocumentStorageFixtures::upload('identical estimate pdf', $domain));
+    app(ProcessTransaction::class)->run(function () use ($domain, $revE3, $uploadE, $recipe, $covA): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($revE3->head, $uploadE, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $covA);
+    });
+
+    $manualRunId = ProcessUuid::random();
+    $actor = User::factory()->create();
+    app(ProcessTransaction::class)->run(function () use ($manualRunId, $actor): void {
+        app(RunStoreRepository::class)->storeRun(
+            id: $manualRunId,
+            kind: RunKind::Manual,
+            triggerKey: 'manual:'.$manualRunId->value,
+            profileId: null,
+            configuration: new VersionedPayload('{}', 1),
+            requestedBy: $actor->id,
+            eventId: ProcessUuid::random(),
+            projectionMessageId: ProcessUuid::random(),
+        );
+    });
+
+    app(AnalysisFeeder::class)->launchPrepared($revE3->id, $recipe->llm, $actor->id, $manualRunId, forceFresh: true);
+    $freshRun = DB::table('prc_analysis_runs')->where('document_version_id', $revE3->id)->sole();
+    expect($freshRun->reused_from_run_id)->toBeNull()
+        ->and(DB::table('prc_process_work')->where('stage', 'screening')->where('document_version_id', $revE3->id)->count())->toBe(1);
+
+    Http::assertNothingSent();
+});
+
+test('AnalysisReuseService проверяет verifier_version, закрывает ручной request при hit и разрешает rerun переиспользованного анализа', function (): void {
+    $period = FinancialFixtures::reset();
+    AiFixtures::storageDomains();
+    ScreeningRuntimeFixtures::bind();
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
+
+    $base = AiFixtures::recipe();
+    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1));
+    $connections = app(AnalysisProviderConnections::class);
+    $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    $connections->register(new AnalysisProviderConnection($recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
+    app()->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
+
+    $domain = DocumentStorageFixtures::domain();
+    $cov = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete');
+
+    // 1) Legacy/older donor run WITHOUT verifier_version in recipe_json MUST miss!
+    $docLegacy = DocumentStorageFixtures::document();
+    $revLegacy = DocumentStorageFixtures::observe(new DocumentHead($docLegacy->id, 1, null), DocumentStorageFixtures::upload('verifier-miss-bytes', $domain));
+    $reprUploadMiss = DocumentStorageFixtures::upload("[page:1]\nЛСР без verifier_version\n", $domain);
+    $repLegacyId = app(ProcessTransaction::class)->run(function () use ($domain, $revLegacy, $reprUploadMiss, $recipe, $cov): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($revLegacy->head, $reprUploadMiss, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $cov);
+    });
+    $legacyRecipe = new AnalysisRecipe(
+        $recipe->preparationHash,
+        $recipe->analyzerVersion,
+        $recipe->tasks,
+        $recipe->llm,
+        $recipe->coverage,
+        $recipe->currency,
+        $recipe->locale,
+        $recipe->screening,
+        new ExtractionArithmeticPolicy('0.00', '0.01', verifierVersion: null),
+    );
+    $legacyRunId = LedgerFixtures::uuid();
+    $ignoreJson = CanonicalJson::encode([
+        'document_type' => 'contract_draft',
+        'confidence' => 0.95,
+        'summary' => 'Legacy contract without verifier_version',
+        'estimate_cardinality' => 'none',
+        'tags' => [],
+        'complexity_tier' => 'low',
+        'complexity_signals' => [
+            'has_two_level_pricing' => false,
+            'has_multi_row_headers' => false,
+            'has_multiple_estimates' => false,
+            'ocr_degraded' => false,
+            'requires_raw_pdf_vision' => false,
+            'estimated_positions_bucket' => 'lt_50',
+        ],
+        'estimate_subtype' => null,
+        'classification_note' => null,
+    ]);
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash,
+            generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status,
+            run_role, input_mode, screening_result, screening_result_schema_version, screening_disposition)
+         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
+        [$legacyRunId->value, $revLegacy->id, $repLegacyId, $reprUploadMiss->hash->hex, $legacyRecipe->json, $legacyRecipe->hash->hex, $revLegacy->head->generation, $ignoreJson],
+    );
+    DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ? WHERE id = ?', [$legacyRunId->value, $revLegacy->id]);
+
+    $docTargetMiss = DocumentStorageFixtures::document();
+    $revTargetMiss = DocumentStorageFixtures::observe(new DocumentHead($docTargetMiss->id, 1, null), DocumentStorageFixtures::upload('verifier-miss-bytes', $domain));
+    app(ProcessTransaction::class)->run(function () use ($domain, $revTargetMiss, $reprUploadMiss, $recipe, $cov): void {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+        app(DocumentRepresentationRepository::class)->storeLocked($revTargetMiss->head, $reprUploadMiss, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $cov);
+    });
+    expect(app(AnalysisFeeder::class)->reconcile())->toBe(1);
+    $missRun = DB::table('prc_analysis_runs')->where('document_version_id', $revTargetMiss->id)->sole();
+    expect($missRun->reused_from_run_id)->toBeNull()
+        ->and(DB::table('prc_process_work')->where('stage', 'screening')->where('document_version_id', $revTargetMiss->id)->count())->toBe(1);
+
+    // 2) ManualDocumentAnalysis hitting reuse MUST close its process request (`complete`, never stuck `collecting`),
+    //    and the resulting reused run MUST be valid for explicit operator rerun!
+    $docDonor = DocumentStorageFixtures::document();
+    $revDonor = DocumentStorageFixtures::observe(new DocumentHead($docDonor->id, 1, null), DocumentStorageFixtures::upload('manual-reuse-bytes', $domain));
+    $reprUploadHit = DocumentStorageFixtures::upload("[page:1]\nДоговор для manual reuse\n", $domain);
+    $repDonorId = app(ProcessTransaction::class)->run(function () use ($domain, $revDonor, $reprUploadHit, $recipe, $cov): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($revDonor->head, $reprUploadHit, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $cov);
+    });
+    $donorRunId = LedgerFixtures::uuid();
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id, document_version_id, representation_id, representation_hash, recipe_json, recipe_schema_version, recipe_hash,
+            generation, expected_document_head_generation, expected_analysis_generation, requested_reason, publication_status,
+            run_role, input_mode, screening_result, screening_result_schema_version, screening_disposition)
+         VALUES (?, ?, ?, decode(?, 'hex'), ?::jsonb, 2, decode(?, 'hex'), 1, ?, 2, 'seed', 'unpublished', 'default', 'windowed_structured', ?::jsonb, 1, 'ignore')",
+        [$donorRunId->value, $revDonor->id, $repDonorId, $reprUploadHit->hash->hex, $recipe->json, $recipe->hash->hex, $revDonor->head->generation, $ignoreJson],
+    );
+    DB::update('UPDATE prc_document_versions SET analysis_generation = 2, current_analysis_run_id = ? WHERE id = ?', [$donorRunId->value, $revDonor->id]);
+
+    $docManual = DocumentStorageFixtures::document();
+    $revManual = DocumentStorageFixtures::observe(new DocumentHead($docManual->id, 1, null), DocumentStorageFixtures::upload('manual-reuse-bytes', $domain));
+    app(ProcessTransaction::class)->run(function () use ($domain, $revManual, $reprUploadHit, $recipe, $cov): void {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+        app(DocumentRepresentationRepository::class)->storeLocked($revManual->head, $reprUploadHit, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $cov);
+    });
+    DB::table('prc_documents')->where('id', $docManual->id)->update(['status' => 'prepared']);
+
+    $actor = User::factory()->create();
+    $commandId = ProcessUuid::random();
+    $processRunId = ProcessUuid::derived('analysis-command:'.$commandId->value);
+    $manualService = app(ManualDocumentAnalysis::class);
+    $manualService->request($docManual->id, $commandId, $recipe->llm, $actor->id);
+    expect(DB::table('prc_process_runs')->where('id', $processRunId->value)->value('discovery_outcome'))->toBe('collecting');
+
+    expect($manualService->reconcile())->toBe(1);
+
+    $manualProcessRun = DB::table('prc_process_runs')->where('id', $processRunId->value)->sole();
+    $reusedManualRun = DB::table('prc_analysis_runs')->where('document_version_id', $revManual->id)->sole();
+    expect($manualProcessRun->discovery_outcome)->toBe('complete')
+        ->and($manualProcessRun->discovery_closed_at)->not->toBeNull()
+        ->and($manualProcessRun->transition_seq)->toBe(2)
+        ->and($reusedManualRun->reused_from_run_id)->toBe($donorRunId->value);
+
+    // Explicit rerun of the reused analysis run MUST succeed (even without original screening work row)!
+    $rerunWorkId = app(RerunAnalysisAction::class)->runFromRun(new ProcessUuid($reusedManualRun->id), $recipe->llm, actorId: $actor->id);
+    $rerunRun = DB::table('prc_analysis_runs')
+        ->where('document_version_id', $revManual->id)
+        ->where('supersedes_run_id', $reusedManualRun->id)
+        ->sole();
+    expect($rerunRun->reused_from_run_id)->toBeNull()
+        ->and($rerunRun->expected_analysis_generation)->toBe(3)
+        ->and(DB::table('prc_process_work')->where('id', $rerunWorkId->value->value)->where('stage', 'screening')->exists())->toBeTrue();
+});
+
+test('P5.5 round-2: PrepareFinalizer сохраняет null rules_hash, nested GSFX проверяет archive_depth, и reused run служит базой для LaunchCandidateAnalysisAction', function (): void {
+    $period = FinancialFixtures::reset();
+    AiFixtures::storageDomains();
+    $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
+    $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
+    config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
+    config()->set('documents.prepare.temporary_domain', DB::table('prc_storage_domains')->where('id', $tmp->value)->value('domain_key'));
+    config()->set('documents.prepare.disk', 'local');
+
+    $policy = app(PreparePolicy::class);
+    ExecutionFixtures::authority([StageCode::Prepare]);
+    app(StageRegistry::class)->bindFinalization(StageCode::Prepare, new PrepareStageCodec, app(PrepareFinalizer::class));
+
+    // 1) PrepareFinalizer preserves missing rules_hash as null (ineligible for reuse), NEVER stamping current rules.
+    $legacyRaw = '%PDF-1.7 legacy-no-rules';
+    $legacyDoc = DocumentStorageFixtures::document();
+    $legacyRev = DocumentStorageFixtures::observe(new DocumentHead($legacyDoc->id, 1, null), DocumentStorageFixtures::upload($legacyRaw, $domain));
+    $legacyWork = new WorkId(LedgerFixtures::uuid());
+    $legacyInput = new PrepareInput($legacyRev->id, $policy->hash);
+    DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+        id: $legacyWork,
+        input: $legacyInput,
+        inputRevision: $legacyRev->head->generation,
+        intentId: null,
+        cohortKey: 'manual',
+        platformId: null,
+        originRunId: null,
+        priority: 100,
+        eventId: LedgerFixtures::uuid(),
+        projectionMessageId: LedgerFixtures::uuid(),
+    )));
+    ExecutionFixtures::ensureWorkScopes(StageCode::Prepare, 'manual');
+    $legacyLease = FinalizeFixtures::running($legacyWork);
+    $reservations = app(PrepareStorageRepository::class)->reserve($legacyLease);
+    assert($reservations instanceof PrepareReservations);
+    $legacyText = "[page:1]\nLegacy prepared without rules_hash\n";
+    $stream = fopen('php://memory', 'w+b');
+    assert(is_resource($stream));
+    fwrite($stream, $legacyText);
+    rewind($stream);
+    $legacyArtifact = app(BlobStore::class)->put($reservations->output, $stream, $reservations->spool);
+    fclose($stream);
+    $legacyManifest = new PrepareOcrCheckpoint(
+        sourceHash: $legacyRev->blob->hash,
+        recipeHash: $policy->hash,
+        originalPages: 1,
+        pageLimit: 1,
+        pending: [],
+        batches: [new PreparedBatch($legacyArtifact, [new PreparePage(1, PageTextStatus::NativeText)])],
+        failed: [],
+        nextBatchSize: 1,
+    );
+    $legacyResult = new PreparedDocument(
+        head: $legacyRev->head,
+        manifest: $legacyManifest,
+        text: $legacyArtifact,
+        kind: RepresentationKind::Text,
+        mime: 'text/plain',
+        meta: ['tool' => 'pdftotext'],
+        coverageUnit: CoverageUnit::Page,
+        pageCount: 1,
+    );
+    app(WorkFinalizer::class)->finish($legacyLease, new StageSucceeded($legacyResult));
+    app(ArtifactGarbageCollector::class)->cleanup($reservations->spool);
+    app(ArtifactGarbageCollector::class)->cleanup($reservations->workspace);
+
+    $legacyRep = DB::table('prc_document_representations')->where('document_version_id', $legacyRev->id)->sole();
+    $legacyMeta = json_decode($legacyRep->meta, true, flags: JSON_THROW_ON_ERROR);
+    expect(array_key_exists('rules_hash', $legacyMeta))->toBeTrue()
+        ->and($legacyMeta['rules_hash'])->toBeNull();
+
+    $legacyTargetDoc = DocumentStorageFixtures::document();
+    $legacyTargetRev = DocumentStorageFixtures::observe(new DocumentHead($legacyTargetDoc->id, 1, null), DocumentStorageFixtures::upload($legacyRaw, $domain));
+    expect((new PrepareReuseService)->findReusable(
+        new PrepareSource($legacyTargetRev->head, $legacyTargetRev->blob, 'application/pdf'),
+        $policy->hash,
+        PrepareReuseService::computeEffectiveRulesHash(),
+        $policy,
+    ))->toBeNull();
+
+    // 2) Nested GSFX exceeding archive depth MUST bypass reuse and fail with ArchiveDepthExceeded!
+    $gsfxTmp = tempnam(sys_get_temp_dir(), 'gsfx_depth_');
+    assert(is_string($gsfxTmp));
+    $zip = new ZipArchive;
+    $zip->open($gsfxTmp, ZipArchive::OVERWRITE | ZipArchive::CREATE);
+    $zip->addFromString('Data.xml', '<?xml version="1.0" encoding="utf-8"?><Document ProgramVersion="10.0"><Properties><ObjectName Value="Смета"/><LocNum Value="01-01"/></Properties><Chapters><Chapter Caption="Раздел 1"><Position SysID="1" Num="1" Code="ФЕР01" Name="Работа" Units="м3" Quantity="1"><PriceCurr Base="10"/></Position></Chapter></Chapters></Document>');
+    $zip->close();
+    $gsfxBytes = (string) file_get_contents($gsfxTmp);
+    @unlink($gsfxTmp);
+
+    $topGsfxDoc = DocumentStorageFixtures::document();
+    $topGsfxRev = DocumentStorageFixtures::observe(
+        new DocumentHead($topGsfxDoc->id, 1, null),
+        DocumentStorageFixtures::upload($gsfxBytes, $domain),
+        new SourceDocumentMetadata('top.gsfx', 'application/zip', detectedExtension: 'gsfx'),
+    );
+    $gsfxRepr = DocumentStorageFixtures::upload('{"passport":{"loc_num":"01-01"}}', $domain);
+    $sectionCov = new RepresentationCoverage(CoverageUnit::Section, 1, [new DocumentRange(0, 1)], [], [], 'complete');
+    app(ProcessTransaction::class)->run(function () use ($domain, $topGsfxRev, $gsfxRepr, $policy, $sectionCov): void {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+        app(DocumentRepresentationRepository::class)->storeLocked(
+            $topGsfxRev->head,
+            $gsfxRepr,
+            $policy->hash,
+            RepresentationKind::StructuredXml,
+            'complete',
+            'gsfx-reader',
+            'application/json',
+            $sectionCov,
+            [
+                'tool' => 'gsfx-reader',
+                'container_format' => 'gsfx',
+                'has_attachments' => false,
+                'attachment_count' => 0,
+                'rules_hash' => PrepareReuseService::computeEffectiveRulesHash(),
+            ],
+        );
+    });
+
+    config()->set('ai.prepare.archive.max_depth', 2);
+    $parentArchDoc = DocumentStorageFixtures::document();
+    $parentArchRev = DocumentStorageFixtures::observe(new DocumentHead($parentArchDoc->id, 1, null), DocumentStorageFixtures::upload('outer-zip', $domain));
+    $nestedGsfxDoc = Document::factory()->create([
+        'platform_id' => $parentArchDoc->platform_id,
+        'parent_document_id' => $parentArchDoc->id,
+        'archive_depth' => 2,
+        'title' => 'nested.gsfx',
+        'extension' => 'gsfx',
+    ]);
+    $nestedGsfxRev = DocumentStorageFixtures::observe(
+        new DocumentHead($nestedGsfxDoc->id, 1, null),
+        DocumentStorageFixtures::upload($gsfxBytes, $domain),
+        new SourceDocumentMetadata('nested.gsfx', 'application/zip', detectedExtension: 'gsfx', parentVersionId: $parentArchRev->id, normalizedEntryPath: 'nested.gsfx', childOrdinal: 1),
+    );
+    expect((new PrepareReuseService)->findReusable(
+        new PrepareSource($nestedGsfxRev->head, $nestedGsfxRev->blob, 'application/zip'),
+        $policy->hash,
+        PrepareReuseService::computeEffectiveRulesHash(),
+        $policy,
+    ))->toBeNull();
+
+    $nestedWork = new WorkId(LedgerFixtures::uuid());
+    $nestedInput = new PrepareInput($nestedGsfxRev->id, $policy->hash);
+    DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+        id: $nestedWork,
+        input: $nestedInput,
+        inputRevision: $nestedGsfxRev->head->generation,
+        intentId: null,
+        cohortKey: 'manual',
+        platformId: null,
+        originRunId: null,
+        priority: 100,
+        eventId: LedgerFixtures::uuid(),
+        projectionMessageId: LedgerFixtures::uuid(),
+    )));
+    $nestedLease = FinalizeFixtures::running($nestedWork);
+    $nestedOutcome = app(PrepareHandler::class)->execute($nestedInput, app(ExecutionContextFactory::class)->open($nestedLease));
+    expect($nestedOutcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($nestedOutcome->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
+        ->and($nestedOutcome->result->reason)->toBe(UnprocessableReason::ArchiveDepthExceeded);
+    app(WorkFinalizer::class)->finish($nestedLease, $nestedOutcome);
+
+    // 3) Published reused analysis with donor window plan serves as windowed basis in LaunchCandidateAnalysisAction!
+    ScreeningRuntimeFixtures::bind();
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Screening, ScreeningRuntimeFixtures::VERSION);
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
+    app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
+
+    $base = AiFixtures::recipe();
+    $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(8, 1));
+    $connections = app(AnalysisProviderConnections::class);
+    $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    $connections->register(new AnalysisProviderConnection($recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
+    app()->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
+
+    $donorDoc = DocumentStorageFixtures::document();
+    $donorRev = DocumentStorageFixtures::observe(new DocumentHead($donorDoc->id, 1, null), DocumentStorageFixtures::upload('windowed-donor-src', $domain));
+    $donorText = "[page:1]\nЛСР 03-01-01\n";
+    $donorRepr = DocumentStorageFixtures::upload($donorText, $domain);
+    $donorCov = new RepresentationCoverage(CoverageUnit::Page, 1, [new DocumentRange(0, 1)], [], [new PreparePage(1, PageTextStatus::NativeText)], 'complete');
+    $donorRepId = app(ProcessTransaction::class)->run(function () use ($domain, $donorRev, $donorRepr, $recipe, $donorCov): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($donorRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov);
+    });
+    $sourceManifest = (new AnalysisRepresentation)->source($donorText, $donorRepr->hash, $donorCov->json());
+    $donorRunId = LedgerFixtures::uuid();
+    $donorSnapshot = new AnalysisRunSnapshot(
+        id: $donorRunId,
+        documentVersionId: $donorRev->id,
+        representationId: $donorRepId,
+        representationHash: $donorRepr->hash,
+        recipe: $recipe,
+        generation: 1,
+        expectedDocumentHeadGeneration: $donorRev->head->generation,
+        expectedAnalysisGeneration: 2,
+        requestedReason: 'seed',
+        source: $sourceManifest,
+    );
+    app(ProcessTransaction::class)->run(function () use ($donorSnapshot, $sourceManifest): void {
+        $analyses = app(AnalysisRepository::class);
+        $plans = app(AnalysisPlanRepository::class);
+        $analyses->storeRunLocked($donorSnapshot);
+        $range = new PageRange(0, 1);
+        $win = new AnalysisWindowSnapshot(ProcessUuid::derived('donor-win:'.$donorSnapshot->id->value), $donorSnapshot, 'est:1:pages:0:1', $range, 1, $sourceManifest->anchorsFor($range));
+        $analyses->storeWindowLocked($win);
+        $plans->sealLocked($donorSnapshot, [new AnalysisWindowPlan($donorSnapshot, 1, $range, [$win])]);
+    });
+    $pubDigest = ContentHash::of('donor-digest');
+    $estScreeningJson = CanonicalJson::encode([
+        'document_type' => 'estimate', 'confidence' => 0.99, 'summary' => 'ЛСР', 'estimate_cardinality' => 'single',
+        'tags' => ['лср'], 'complexity_tier' => 'medium',
+        'complexity_signals' => ['has_two_level_pricing' => false, 'has_multi_row_headers' => false, 'has_multiple_estimates' => false, 'ocr_degraded' => false, 'requires_raw_pdf_vision' => false, 'estimated_positions_bucket' => 'lt_50'],
+        'estimate_subtype' => 'lsr_rim', 'classification_note' => null,
+    ]);
+    DB::update("UPDATE prc_analysis_runs SET publication_status='published', publication_digest=decode(?,'hex'), complexity_tier='medium', analysis_track='track_3_api', screening_result=?::jsonb, screening_result_schema_version=1, screening_disposition='extract' WHERE id=?", [$pubDigest->hex, $estScreeningJson, $donorRunId->value]);
+    DB::update('UPDATE prc_document_versions SET published_analysis_run_id=? WHERE id=?', [$donorRunId->value, $donorRev->id]);
+    DB::table('prc_estimates')->insert([
+        'uuid' => (string) Str::uuid(), 'analysis_run_id' => $donorRunId->value, 'document_version_id' => $donorRev->id,
+        'ordinal' => 1, 'estimate_number' => '03-01-01', 'currency' => 'RUB', 'total_amount' => '1000.00', 'rows_extracted' => 1, 'validation_status' => 'valid',
+        'analysis_provenance' => '{}', 'analysis_provenance_schema_version' => 1, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    // Reuse onto target doc -> published reused run
+    $targetDoc = DocumentStorageFixtures::document();
+    $targetRev = DocumentStorageFixtures::observe(new DocumentHead($targetDoc->id, 1, null), DocumentStorageFixtures::upload('windowed-donor-src', $domain));
+    app(ProcessTransaction::class)->run(function () use ($domain, $targetRev, $donorRepr, $recipe, $donorCov): void {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+        app(DocumentRepresentationRepository::class)->storeLocked($targetRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov);
+    });
+    expect(app(AnalysisFeeder::class)->reconcile())->toBeGreaterThanOrEqual(1);
+    $reusedRunId = (string) DB::table('prc_document_versions')->where('id', $targetRev->id)->value('published_analysis_run_id');
+    expect($reusedRunId)->not->toBe('')
+        ->and(DB::table('prc_analysis_runs')->where('id', $reusedRunId)->value('reused_from_run_id'))->toBe($donorRunId->value);
+
+    $actor = User::factory()->create();
+    $targetProfile = (string) array_key_first($connections->profileOptions());
+    $candidateId = app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
+        commandId: ProcessUuid::random()->value,
+        documentVersionId: $targetRev->id,
+        basisRunId: $reusedRunId,
+        inputMode: AnalysisInputMode::WindowedStructured,
+        targetRef: $targetProfile,
+        reasoningEffort: null,
+        actorId: $actor->id,
+    ));
+    expect(DB::table('prc_analysis_windows')->where('run_id', $candidateId)->count())->toBe(1);
+
+    // Also test legacy reused run WITHOUT local windows: AnalysisPlanRepository::plans() resolves through reused_from_run_id!
+    $legacyReusedDoc = DocumentStorageFixtures::document();
+    $legacyReusedRev = DocumentStorageFixtures::observe(new DocumentHead($legacyReusedDoc->id, 1, null), DocumentStorageFixtures::upload('legacy-reused-no-windows', $domain));
+    $legacyReusedRepId = app(ProcessTransaction::class)->run(function () use ($domain, $legacyReusedRev, $donorRepr, $recipe, $donorCov): int {
+        app(StorageCapacityRepository::class)->lockDomains([$domain]);
+
+        return app(DocumentRepresentationRepository::class)->storeLocked($legacyReusedRev->head, $donorRepr, $recipe->preparationHash, RepresentationKind::Text, 'complete', 'fixture/1', 'text/plain', $donorCov);
+    });
+    $legacyReusedRunId = ProcessUuid::random();
+    DB::insert(
+        "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,generation,expected_document_head_generation,expected_analysis_generation,requested_reason,publication_status,publication_digest,declared_coverage,declared_coverage_schema_version,run_role,input_mode,reused_from_run_id,screening_result,screening_result_schema_version,screening_disposition)
+         VALUES (?,?,?,decode(?,'hex'),?::jsonb,2,decode(?,'hex'),1,?,2,'legacy_reused','published',decode(?,'hex'),?::jsonb,2,'default','windowed_structured',?,?::jsonb,1,'extract')",
+        [$legacyReusedRunId->value, $legacyReusedRev->id, $legacyReusedRepId, $donorRepr->hash->hex, $recipe->json, $recipe->hash->hex, $legacyReusedRev->head->generation, $pubDigest->hex, CanonicalJson::encode(['source' => $sourceManifest->fields(), 'estimates' => null]), $donorRunId->value, $estScreeningJson],
+    );
+    DB::update('UPDATE prc_document_versions SET analysis_generation=2,current_analysis_run_id=?,published_analysis_run_id=? WHERE id=?', [$legacyReusedRunId->value, $legacyReusedRunId->value, $legacyReusedRev->id]);
+
+    $candidateId2 = app(LaunchCandidateAnalysisAction::class)->launch(new CandidateLaunchCommand(
+        commandId: ProcessUuid::random()->value,
+        documentVersionId: $legacyReusedRev->id,
+        basisRunId: $legacyReusedRunId->value,
+        inputMode: AnalysisInputMode::WindowedStructured,
+        targetRef: $targetProfile,
+        reasoningEffort: null,
+        actorId: $actor->id,
+    ));
+    expect(DB::table('prc_analysis_windows')->where('run_id', $candidateId2)->count())->toBe(1);
+
+    // 4) PrepareHandler captures spreadsheet filter snapshot ONCE and passes same snapshot to TextGridRenderer & hashing!
+    $spreadsheet = new Spreadsheet;
+    $sheet1 = $spreadsheet->getActiveSheet();
+    $sheet1->setTitle('Смета');
+    $sheet1->setCellValue('A1', 'Работа');
+    $sheet1->setCellValue('B1', 100);
+    $sheet2 = $spreadsheet->createSheet();
+    $sheet2->setTitle('Скрытый_Тест');
+    $sheet2->setCellValue('A1', 'Служебные данные');
+    $xlsxPath = tempnam(sys_get_temp_dir(), 'snapshot_test_').'.xlsx';
+    (new Xlsx($spreadsheet))->save($xlsxPath);
+    $spreadsheet->disconnectWorksheets();
+    $xlsxBytes = (string) file_get_contents($xlsxPath);
+    @unlink($xlsxPath);
+
+    $sheetDoc = DocumentStorageFixtures::document();
+    $sheetRev = DocumentStorageFixtures::observe(
+        new DocumentHead($sheetDoc->id, 1, null),
+        DocumentStorageFixtures::upload($xlsxBytes, $domain),
+        new SourceDocumentMetadata('snapshot.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', detectedExtension: 'xlsx'),
+    );
+    $sheetWork = new WorkId(LedgerFixtures::uuid());
+    $sheetInput = new PrepareInput($sheetRev->id, $policy->hash);
+    DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+        id: $sheetWork,
+        input: $sheetInput,
+        inputRevision: $sheetRev->head->generation,
+        intentId: null,
+        cohortKey: 'manual',
+        platformId: null,
+        originRunId: null,
+        priority: 100,
+        eventId: LedgerFixtures::uuid(),
+        projectionMessageId: LedgerFixtures::uuid(),
+    )));
+    ExecutionFixtures::authority([StageCode::Prepare]);
+    $sheetLease = FinalizeFixtures::running($sheetWork);
+    $sheetOutcome = app(PrepareHandler::class)->execute($sheetInput, app(ExecutionContextFactory::class)->open($sheetLease));
+    expect($sheetOutcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($sheetOutcome->result)->toBeInstanceOf(PreparedDocument::class)
+        ->and($sheetOutcome->result->meta['rules_hash'] ?? null)->toBe(PrepareReuseService::computeEffectiveRulesHash());
+
+    // Verify TextGridRenderer honors an explicitly captured SpreadsheetSheetFilter snapshot even after DB rules mutate.
+    $capturedFilter = new SpreadsheetSheetFilter(
+        exactCi: ['Скрытый_Тест'],
+        regexPatterns: [],
+        smetaRuSheets: [],
+    );
+    $snapshotHash = PrepareReuseService::computeEffectiveRulesHash($capturedFilter);
+    expect($snapshotHash)->not->toBe(PrepareReuseService::computeEffectiveRulesHash());
+
+    $xlsxTmpSnapshot = tempnam(sys_get_temp_dir(), 'snapshot_render_').'.xlsx';
+    file_put_contents($xlsxTmpSnapshot, $xlsxBytes);
+    try {
+        $renderedWithSnapshot = app(TextGridRenderer::class)->render($xlsxTmpSnapshot, 'xlsx', sheetFilter: $capturedFilter);
+        expect($renderedWithSnapshot)->toBeArray()
+            ->and($renderedWithSnapshot['text'])->not->toContain('Скрытый_Тест')
+            ->and($renderedWithSnapshot['workbook_manifest']['filtered_service_sheets'])->toContain('Скрытый_Тест');
+    } finally {
+        @unlink($xlsxTmpSnapshot);
+    }
+});

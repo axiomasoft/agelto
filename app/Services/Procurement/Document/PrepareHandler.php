@@ -8,6 +8,7 @@ use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\PrepareSource;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
+use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -30,8 +31,11 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\PrepareSourceRepository;
 use App\Repositories\Procurement\Document\PrepareStorageRepository;
+use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
+use App\Services\Procurement\Prepare\PrepareReuseService;
 use App\Services\Procurement\Prepare\PrepareStageDispatcher;
+use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
@@ -53,6 +57,7 @@ final readonly class PrepareHandler implements StageHandler
         private ProcessClock $clock,
         private PrepareWorkspace $workspace,
         private PrepareStageDispatcher $dispatcher,
+        private ?PrepareReuseService $reuse = null,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -93,6 +98,21 @@ final readonly class PrepareHandler implements StageHandler
         $metadataEvidence = $this->dispatcher->inspectMetadata($version);
         if ($metadataEvidence !== null && ($metadataEvidence->reason !== null || $metadataEvidence->format === null)) {
             return UnsupportedFormatStrategy::outcomeForEvidence($source->head, $metadataEvidence);
+        }
+
+        $sheetFilter = new SpreadsheetSheetFilter;
+        $rulesHash = PrepareReuseService::computeEffectiveRulesHash($sheetFilter);
+
+        if ($progress->sourceHash === null) {
+            $reused = ($this->reuse ?? new PrepareReuseService)->findReusable(
+                source: $source,
+                preparationRecipeHash: $input->preparationRecipeHash,
+                expectedRulesHash: $rulesHash,
+                policy: $this->policy,
+            );
+            if ($reused !== null && ! $this->shouldSkipGsfxContainerReuse($version, $reused->meta)) {
+                return new StageSucceeded($reused);
+            }
         }
 
         // Admit the operation and reserve the workspace FIRST before staging/downloading from S3.
@@ -141,10 +161,26 @@ final readonly class PrepareHandler implements StageHandler
                 recipeHash: $input->preparationRecipeHash,
                 pdfTools: $this->tools,
                 clock: $this->clock,
+                sheetFilter: $sheetFilter,
             );
 
             if ($outcome instanceof StageSucceeded && $outcome->result instanceof PreparedDocument) {
                 $keepOutput = true;
+                $prepared = $outcome->result;
+                $outcome = new StageSucceeded(new PreparedDocument(
+                    head: $prepared->head,
+                    manifest: $prepared->manifest,
+                    text: $prepared->text,
+                    kind: $prepared->kind,
+                    mime: $prepared->mime,
+                    meta: [...$prepared->meta, 'rules_hash' => $rulesHash],
+                    coverageUnit: $prepared->coverageUnit,
+                    expandedChildDocumentIds: $prepared->expandedChildDocumentIds,
+                    coverageTotal: $prepared->coverageTotal,
+                    pageCount: $prepared->pageCount,
+                    tokenEstimate: $prepared->tokenEstimate,
+                    toolVersion: $prepared->toolVersion,
+                ));
             } elseif ($outcome instanceof StagePartial && $outcome->checkpoint instanceof PrepareOcrCheckpoint) {
                 foreach ($outcome->checkpoint->batches as $batch) {
                     if ($batch->artifact->reservation->id == $r->output->id) {
@@ -250,6 +286,38 @@ final readonly class PrepareHandler implements StageHandler
         } finally {
             fclose($in);
             fclose($out);
+        }
+    }
+
+    /** @param array<string, mixed> $meta */
+    private function shouldSkipGsfxContainerReuse(DocumentVersion $version, array $meta): bool
+    {
+        if (($meta['has_attachments'] ?? false) === true) {
+            return true;
+        }
+
+        $ext = strtolower((string) ($version->extension ?: pathinfo($version->filename, PATHINFO_EXTENSION)));
+        $isGsfx = $ext === 'gsfx' || ($meta['container_format'] ?? null) === 'gsfx';
+        if (! $isGsfx) {
+            return false;
+        }
+
+        if (($meta['has_attachments'] ?? null) !== false) {
+            return true;
+        }
+
+        $document = $version->document;
+        if (! $document instanceof Document || $version->parent_version_id !== null || (int) $document->archive_depth > 0) {
+            return true;
+        }
+
+        try {
+            $budget = ArchiveBudget::resolve();
+            [$lineageDepth] = ArchiveWorkspaceHelper::lineageUsage($version);
+
+            return max((int) $document->archive_depth, $lineageDepth) >= $budget->maxDepth;
+        } catch (\Throwable) {
+            return true;
         }
     }
 }

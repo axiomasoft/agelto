@@ -103,6 +103,7 @@ use Illuminate\Support\Str;
     'source_row_end',
     'source_page_start',
     'source_page_end',
+    'duplicate_of_estimate_id',
 ])]
 #[Table(name: 'prc_estimates')]
 final class Estimate extends Model
@@ -186,6 +187,27 @@ final class Estimate extends Model
         return Attribute::make(get: fn (): bool => $this->documentVersion !== null
             && $this->documentVersion->published_analysis_run_id === $this->analysis_run_id
             && ($this->analysis_run_id !== null || $this->analysis_id !== null));
+    }
+
+    /**
+     * @param  Builder<Estimate>  $query
+     * @return Builder<Estimate>
+     */
+    public function scopeNonDuplicate(Builder $query): Builder
+    {
+        return $query->whereNull('duplicate_of_estimate_id');
+    }
+
+    /** @return BelongsTo<Estimate, $this> */
+    public function duplicateOf(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'duplicate_of_estimate_id');
+    }
+
+    /** @return HasMany<Estimate, $this> */
+    public function duplicates(): HasMany
+    {
+        return $this->hasMany(self::class, 'duplicate_of_estimate_id');
     }
 
     /** @return BelongsTo<AnalysisRun, $this> */

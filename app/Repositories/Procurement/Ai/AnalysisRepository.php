@@ -18,9 +18,11 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisRunRole;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Document\DocumentPriorityScorer;
 use App\Services\Procurement\Extraction\Pipeline\AnalysisRangeCodec;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +30,10 @@ use Illuminate\Support\Facades\DB;
 /** Typed canonical rows, deliberately independent of the legacy AnalysisRun model binding. */
 final class AnalysisRepository
 {
-    public function __construct(private readonly DocumentAnalysisRequestRepository $requests) {}
+    public function __construct(
+        private readonly DocumentAnalysisRequestRepository $requests,
+        private readonly ?DocumentPriorityScorer $priorityScorer = null,
+    ) {}
 
     /** @return list<PreparedAnalysisCandidate> Latest complete text for each unplanned current version. */
     public function preparedBacklog(): array
@@ -44,24 +49,77 @@ final class AnalysisRepository
     /** @return list<PreparedAnalysisCandidate> */
     private function preparedCandidates(?int $versionId = null): array
     {
+        $scorer = $this->priorityScorer ?? app(DocumentPriorityScorer::class);
+        [$highTokens, $lowTokens] = $scorer->priorityTokens();
+        $highTokensJson = json_encode($highTokens, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $lowTokensJson = json_encode($lowTokens, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+        $dedupFilter = $versionId === null
+            ? "AND d.status <> 'deduplicated_sibling' AND d.deduplicated_by_document_id IS NULL"
+            : '';
         $versionFilter = $versionId === null
             ? "AND NOT EXISTS (SELECT 1 FROM prc_process_runs p WHERE p.discovery_outcome='collecting'
                 AND p.cancel_requested_at IS NULL AND p.trigger_key LIKE (? || d.id::text || ':%'))"
             : 'AND v.id=?';
         $rows = LedgerRow::all(
-            "SELECT d.id AS document_id,d.head_generation,d.platform_id,d.procurement_id,v.id AS version_id,v.analysis_generation,
-                r.id AS representation_id,encode(r.content_hash,'hex') AS hash,encode(r.preparation_recipe_hash,'hex') AS preparation_hash,
-                b.disk AS file_disk, b.object_key AS file_key
-             FROM prc_documents d JOIN prc_document_versions v ON v.id=d.current_version_id
-             JOIN prc_document_blobs b ON b.id=v.blob_id
-             JOIN prc_document_representations r ON r.document_version_id=v.id
-             WHERE d.removed_at IS NULL AND v.current_analysis_run_id IS NULL AND r.range_key='complete' AND r.kind IN ('text','text_grid','structured_xml')
-               AND r.coverage_manifest_schema_version=1
-               AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete')='boolean' THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
-               AND r.id=(SELECT s.id FROM prc_document_representations s WHERE s.document_version_id=v.id AND s.range_key='complete' AND s.kind IN ('text','text_grid','structured_xml') AND s.coverage_manifest_schema_version=1 AND CASE WHEN jsonb_typeof(s.coverage_manifest->'complete')='boolean' THEN (s.coverage_manifest->>'complete')::boolean ELSE false END ORDER BY CASE s.kind WHEN 'text' THEN 0 WHEN 'text_grid' THEN 1 WHEN 'structured_xml' THEN 2 ELSE 3 END, s.id DESC LIMIT 1)
-               {$versionFilter}
-             ORDER BY v.id LIMIT 50",
-            [$versionId ?? DocumentAnalysisRequestRepository::TRIGGER_PREFIX],
+            "WITH candidates AS (
+                SELECT d.id AS document_id, d.head_generation, d.platform_id, d.procurement_id,
+                    d.title AS document_title, d.extension AS document_extension,
+                    v.id AS version_id, v.analysis_generation,
+                    r.id AS representation_id, r.kind AS representation_kind,
+                    encode(r.content_hash,'hex') AS hash,
+                    encode(r.preparation_recipe_hash,'hex') AS preparation_hash,
+                    b.disk AS file_disk, b.object_key AS file_key,
+                    COALESCE(
+                        NULLIF(LOWER(LTRIM(TRIM(COALESCE(d.extension, '')), '.')), ''),
+                        CASE WHEN position('.' IN TRIM(d.title)) > 0
+                             THEN LOWER(REGEXP_REPLACE(TRIM(d.title), '^.*\.', ''))
+                             ELSE '' END
+                    ) AS resolved_ext,
+                    lower(trim(d.title)) AS normalized_title,
+                    CASE WHEN (r.meta->>'ocr_page_ratio') ~ '^-?[0-9]+(\.[0-9]+)?$'
+                         THEN (r.meta->>'ocr_page_ratio')::double precision > 0.5
+                         ELSE false END AS is_scanned_pdf
+                FROM prc_documents d
+                JOIN prc_document_versions v ON v.id=d.current_version_id
+                JOIN prc_document_blobs b ON b.id=v.blob_id
+                JOIN prc_document_representations r ON r.document_version_id=v.id
+                WHERE d.removed_at IS NULL AND v.current_analysis_run_id IS NULL AND r.range_key='complete' AND r.kind IN ('structured_xml','text_grid','text')
+                  AND r.coverage_manifest_schema_version=1
+                  AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete')='boolean' THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
+                  AND r.id=(SELECT s.id FROM prc_document_representations s WHERE s.document_version_id=v.id AND s.range_key='complete' AND s.kind IN ('structured_xml','text_grid','text') AND s.coverage_manifest_schema_version=1 AND CASE WHEN jsonb_typeof(s.coverage_manifest->'complete')='boolean' THEN (s.coverage_manifest->>'complete')::boolean ELSE false END ORDER BY CASE s.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, s.id DESC LIMIT 1)
+                  {$dedupFilter}
+                  {$versionFilter}
+             )
+             SELECT c.*,
+                    CASE
+                        WHEN c.representation_kind = 'structured_xml' OR c.resolved_ext IN ('gge','xml','gsfx','arps') THEN 10
+                        WHEN c.resolved_ext IN ('docx','doc','rtf') THEN 80
+                        WHEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(?::jsonb) AS tok(val) WHERE tok.val <> '' AND strpos(c.normalized_title, tok.val) > 0) THEN
+                            CASE
+                                WHEN c.representation_kind = 'text_grid' OR c.resolved_ext IN ('xlsx','xls','ods') THEN 20
+                                WHEN c.resolved_ext = 'pdf' AND c.is_scanned_pdf THEN 28
+                                ELSE 24
+                            END
+                        WHEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(?::jsonb) AS tok(val) WHERE tok.val <> '' AND strpos(c.normalized_title, tok.val) > 0) THEN 80
+                        WHEN strpos(c.normalized_title, 'техническое задание') > 0
+                          OR strpos(c.normalized_title, 'техзадание') > 0
+                          OR strpos(c.normalized_title, 'тех. задание') > 0
+                          OR strpos(c.normalized_title, 'тех задание') > 0
+                          OR c.normalized_title ~ '(^|[[:space:]._\(\[-])(тз|tz)($|[[:space:]._\)\]-])' THEN
+                            CASE
+                                WHEN c.representation_kind = 'text_grid' OR c.resolved_ext IN ('xlsx','xls','ods') THEN 33
+                                WHEN c.resolved_ext = 'pdf' AND c.is_scanned_pdf THEN 37
+                                ELSE 35
+                            END
+                        WHEN c.representation_kind = 'text_grid' OR c.resolved_ext IN ('xlsx','xls','ods') THEN 50
+                        WHEN c.resolved_ext = 'pdf' AND c.is_scanned_pdf THEN 58
+                        ELSE 54
+                    END AS priority_score
+             FROM candidates c
+             ORDER BY priority_score ASC, c.version_id ASC
+             LIMIT 50",
+            [$versionId ?? DocumentAnalysisRequestRepository::TRIGGER_PREFIX, $highTokensJson, $lowTokensJson],
         );
 
         return array_map(static fn (LedgerRow $row): PreparedAnalysisCandidate => new PreparedAnalysisCandidate(
@@ -76,6 +134,9 @@ final class AnalysisRepository
             procurementId: $row->nullableInt('procurement_id'),
             fileDisk: $row->string('file_disk'),
             fileKey: $row->string('file_key'),
+            representationKind: $row->string('representation_kind'),
+            documentTitle: $row->string('document_title'),
+            documentExtension: $row->nullableString('document_extension'),
         ), $rows);
     }
 
@@ -84,7 +145,7 @@ final class AnalysisRepository
     {
         CallerTransaction::require('Prepared analysis planning');
         $document = LedgerRow::one(
-            'SELECT current_version_id,head_generation FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE',
+            'SELECT current_version_id,head_generation,status,deduplicated_by_document_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE',
             [$documentId],
         );
         $version = LedgerRow::one(
@@ -92,7 +153,9 @@ final class AnalysisRepository
             [$run->documentVersionId],
         );
         if ($version === null || $document === null
-            || (! $manual && $this->requests->hasPending($documentId))
+            || (! $manual && ($this->requests->hasPending($documentId)
+                || $document->string('status') === DocumentStatus::DeduplicatedSibling->value
+                || $document->nullableInt('deduplicated_by_document_id') !== null))
             || $version->int('document_id') !== $documentId
             || $version->nullableString('current_analysis_run_id') !== null
             || $version->int('analysis_generation') + 1 !== $run->expectedAnalysisGeneration
@@ -101,6 +164,96 @@ final class AnalysisRepository
             return false;
         }
         $this->storeRunLocked($run);
+
+        return true;
+    }
+
+    /**
+     * Atomically creates a reused `prc_analysis_runs` row referencing `$reusedFromRunId` under Document -> Version locks.
+     */
+    public function startReusedRunLocked(
+        int $documentId,
+        AnalysisRunSnapshot $run,
+        ProcessUuid $reusedFromRunId,
+        ?string $complexityTier,
+        ?string $analysisTrack,
+        string $screeningResultJson,
+        int $screeningResultSchemaVersion,
+        string $screeningDisposition,
+        bool $manual = false,
+    ): bool {
+        CallerTransaction::require('Reused analysis planning');
+        $document = LedgerRow::one(
+            'SELECT current_version_id,head_generation,status,deduplicated_by_document_id FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE',
+            [$documentId],
+        );
+        $version = LedgerRow::one(
+            'SELECT document_id,analysis_generation,current_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE',
+            [$run->documentVersionId],
+        );
+        if ($version === null || $document === null
+            || (! $manual && ($this->requests->hasPending($documentId)
+                || $document->string('status') === DocumentStatus::DeduplicatedSibling->value
+                || $document->nullableInt('deduplicated_by_document_id') !== null))
+            || $version->int('document_id') !== $documentId
+            || $version->nullableString('current_analysis_run_id') !== null
+            || $version->int('analysis_generation') + 1 !== $run->expectedAnalysisGeneration
+            || $document->nullableInt('current_version_id') !== $run->documentVersionId
+            || $document->int('head_generation') !== $run->expectedDocumentHeadGeneration) {
+            return false;
+        }
+        if ($run->runRole !== AnalysisRunRole::Default) {
+            throw new \InvalidArgumentException('Default analysis run required.');
+        }
+
+        $inserted = DB::affectingStatement(
+            "INSERT INTO prc_analysis_runs(id,document_version_id,representation_id,representation_hash,recipe_json,recipe_schema_version,recipe_hash,
+                generation,expected_document_head_generation,expected_analysis_generation,requested_reason,supersedes_run_id,publication_status,
+                declared_coverage,declared_coverage_schema_version,run_role,input_mode,basis_run_id,
+                reused_from_run_id,complexity_tier,analysis_track,screening_result,screening_result_schema_version,screening_disposition)
+             SELECT ?,v.id,r.id,decode(?,'hex'),?::jsonb,?::smallint,decode(?,'hex'),?,?,?,?,?,'unpublished',
+                    ?::jsonb,?::smallint,?,?,?,?,?,?,?::jsonb,?::smallint,?
+             FROM prc_document_versions v JOIN prc_documents d ON d.id=v.document_id
+             JOIN prc_document_representations r ON r.document_version_id=v.id
+             WHERE v.id=? AND r.id=? AND r.content_hash=decode(?,'hex') AND r.preparation_recipe_hash=decode(?,'hex')
+               AND d.current_version_id=v.id AND d.head_generation=? AND v.analysis_generation=?",
+            [
+                $run->id->value,
+                $run->representationHash->hex,
+                $run->recipe->json,
+                AnalysisRecipe::CODEC_VERSION,
+                $run->recipe->hash->hex,
+                $run->generation,
+                $run->expectedDocumentHeadGeneration,
+                $run->expectedAnalysisGeneration,
+                $run->requestedReason,
+                $run->supersedesRunId?->value,
+                $run->source === null ? null : CanonicalJson::encode(['source' => $run->source->fields(), 'estimates' => null]),
+                $run->source === null ? null : 2,
+                $run->runRole->value,
+                $run->inputMode->value,
+                $run->basisRunId?->value,
+                $reusedFromRunId->value,
+                $complexityTier,
+                $analysisTrack,
+                $screeningResultJson,
+                $screeningResultSchemaVersion,
+                $screeningDisposition,
+                $run->documentVersionId,
+                $run->representationId,
+                $run->representationHash->hex,
+                $run->recipe->preparationHash->hex,
+                $run->expectedDocumentHeadGeneration,
+                $run->expectedAnalysisGeneration - 1,
+            ],
+        );
+        if ($inserted !== 1) {
+            throw new \InvalidArgumentException('Reused analysis representation/input/head drift.');
+        }
+
+        DB::update('UPDATE prc_document_versions SET analysis_generation=?,current_analysis_run_id=? WHERE id=?', [
+            $run->expectedAnalysisGeneration, $run->id->value, $run->documentVersionId,
+        ]);
 
         return true;
     }
@@ -123,7 +276,7 @@ final class AnalysisRepository
             'SELECT document_id,analysis_generation,current_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE',
             [$previousRun->documentVersionId],
         ) ?? throw new \InvalidArgumentException('Missing source version.');
-        LedgerRow::one('SELECT id FROM prc_analysis_runs WHERE id=? FOR UPDATE', [$previousRun->id->value]);
+        $previousRunRow = LedgerRow::one('SELECT id, reused_from_run_id FROM prc_analysis_runs WHERE id=? FOR UPDATE', [$previousRun->id->value]);
         if ($version->int('document_id') !== $documentId) {
             throw new \InvalidArgumentException('Reanalysis source ancestry changed.');
         }
@@ -139,7 +292,9 @@ final class AnalysisRepository
 
             return null;
         }
-        if ($version->nullableString('current_analysis_run_id') !== $previousRun->id->value
+        if ($previousRunRow === null
+            || $version->nullableString('current_analysis_run_id') !== $previousRun->id->value
+            || $version->int('analysis_generation') !== $previousRun->expectedAnalysisGeneration
             || $document->nullableInt('current_version_id') !== $previousRun->documentVersionId
             || $document->int('head_generation') !== $previousRun->expectedDocumentHeadGeneration
             || $this->hasUnresolvedProviderHistory($previousRun->id)) {
@@ -149,8 +304,12 @@ final class AnalysisRepository
             "SELECT w.id FROM prc_process_work w WHERE w.stage='screening' AND w.document_version_id=?
                 AND w.input_revision=?",
             [$previousRun->documentVersionId, $previousRun->expectedAnalysisGeneration],
-        ) ?? throw new \InvalidArgumentException('Missing original screening work.');
-        $screeningWorkId = new WorkId(new ProcessUuid($screening->string('id')));
+        );
+        $isReusedRun = $previousRunRow->nullableString('reused_from_run_id') !== null;
+        if ($screening === null && ! $isReusedRun) {
+            throw new \InvalidArgumentException('Missing original screening work.');
+        }
+        $screeningWorkId = $screening === null ? null : new WorkId(new ProcessUuid($screening->string('id')));
         if ($this->hasUnfinishedAnalysisWork(runId: $previousRun->id, screeningWorkId: $screeningWorkId)) {
             throw new \InvalidArgumentException('Finish or explicitly cancel the current analysis work first.');
         }
@@ -178,8 +337,16 @@ final class AnalysisRepository
         ) !== null;
     }
 
-    private function hasUnfinishedAnalysisWork(ProcessUuid $runId, WorkId $screeningWorkId): bool
+    private function hasUnfinishedAnalysisWork(ProcessUuid $runId, ?WorkId $screeningWorkId): bool
     {
+        if ($screeningWorkId === null) {
+            return LedgerRow::one(
+                "SELECT w.id FROM prc_process_work w WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
+                 AND (w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?)) LIMIT 1",
+                [$runId->value, $runId->value],
+            ) !== null;
+        }
+
         return LedgerRow::one(
             "SELECT w.id FROM prc_process_work w WHERE w.state NOT IN ('succeeded','failed_item','cancelled','superseded')
              AND (w.id=? OR w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?)) LIMIT 1",
@@ -254,6 +421,13 @@ final class AnalysisRepository
         if ($inserted !== 1) {
             throw new \InvalidArgumentException('Analysis representation/input/head drift.');
         }
+    }
+
+    public function reusedFromRunId(ProcessUuid $id): ?ProcessUuid
+    {
+        $raw = LedgerRow::one('SELECT reused_from_run_id FROM prc_analysis_runs WHERE id=?', [$id->value])?->nullableString('reused_from_run_id');
+
+        return $raw === null ? null : new ProcessUuid($raw);
     }
 
     public function getRun(ProcessUuid $id): AnalysisRunSnapshot

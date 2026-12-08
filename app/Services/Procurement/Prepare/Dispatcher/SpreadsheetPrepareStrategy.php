@@ -24,6 +24,7 @@ use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
+use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
 use App\Services\Procurement\Prepare\StagePrepareStrategy;
 use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\PdfTextExtractor;
@@ -57,6 +58,18 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         ExecutionContext $execution,
         float $deadline,
     ): StageOutcome {
+        return $this->executeSpreadsheet($source, $evidence, $reservations, $workspaceDir, $execution, $deadline);
+    }
+
+    public function executeSpreadsheet(
+        PrepareSource $source,
+        DocumentFormatEvidence $evidence,
+        PrepareReservations $reservations,
+        string $workspaceDir,
+        ExecutionContext $execution,
+        float $deadline,
+        ?SpreadsheetSheetFilter $sheetFilter = null,
+    ): StageOutcome {
         $extension = $evidence->extension;
         $localSource = $workspaceDir.'/source.'.$extension;
         $remainingSeconds = max(1.0, $deadline - ($this->clock->monotonicNs() / 1e9));
@@ -73,7 +86,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         }
 
         if (in_array($extension, ['xls', 'xlsx', 'ods'], true) && $this->withinToolLimits($localSource, $extension)) {
-            $rendered = $this->textGridRenderer->render($localSource, $extension, $wallDeadline, execution: $execution);
+            $rendered = $this->textGridRenderer->render($localSource, $extension, $wallDeadline, execution: $execution, sheetFilter: $sheetFilter);
             if ($rendered !== false) {
                 if ($rendered['text'] === '') {
                     return new StageSucceeded(new UnprocessableDocumentResult(

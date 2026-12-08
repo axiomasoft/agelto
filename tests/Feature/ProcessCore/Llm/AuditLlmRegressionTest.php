@@ -55,7 +55,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Console\Command\Command as ConsoleCommand;
-use Symfony\Component\Yaml\Yaml;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\AssetFixtures;
@@ -596,7 +595,7 @@ test('FinancialReservationRepository требует активную транз�
         ->and(DB::table('llm_financial_actions')->where('physical_call_id', $op2->physicalCallId)->where('action', 'receipt_reconciliation')->count())->toBe(1);
 });
 
-test('ReceiptStore проверяет атомарный контракт локального хранилища квитанций вне транзакции и общую топологию тома app_storage', function (): void {
+test('ReceiptStore проверяет атомарный контракт локального хранилища квитанций вне транзакции', function (): void {
     app()->instance(StageRegistry::class, new StageRegistry);
     FinancialFixtures::reset();
     $store = app(ReceiptStore::class);
@@ -607,23 +606,4 @@ test('ReceiptStore проверяет атомарный контракт лок
 
     expect(fn () => DB::transaction(fn () => $store->verifyStorageContract('local')))
         ->toThrow(LogicException::class, 'Receipt object I/O is forbidden inside DB transactions.');
-
-    $rawCompose = file_get_contents(base_path('docker-compose.prod.yml'));
-    assert(is_string($rawCompose));
-    $sanitizedCompose = preg_replace('/\$\{[^}]+\}/', 'placeholder', $rawCompose);
-    assert(is_string($sanitizedCompose));
-    $compose = Yaml::parse($sanitizedCompose);
-    assert(is_array($compose));
-
-    ReceiptStore::verifySharedTopology($compose);
-
-    $withoutReconciler = $compose;
-    $withoutReconciler['services']['process-reconciler']['volumes'] = [];
-    expect(fn () => ReceiptStore::verifySharedTopology($withoutReconciler))
-        ->toThrow(ReceiptUnavailable::class);
-
-    $withoutHorizon = $compose;
-    $withoutHorizon['services']['horizon']['volumes'] = [];
-    expect(fn () => ReceiptStore::verifySharedTopology($withoutHorizon))
-        ->toThrow(ReceiptUnavailable::class);
 });

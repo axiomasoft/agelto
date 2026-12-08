@@ -15,6 +15,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
@@ -25,7 +26,8 @@ use Illuminate\Support\Facades\DB;
 final readonly class PublicationRepository implements StagePublicationPreparation, StageResultRepository
 {
     public function __construct(private EstimatePublisher $publisher, private AnalysisRepository $analyses,
-        private EstimateWriter $writer, private AnalysisPromotionRepository $promotions) {}
+        private EstimateWriter $writer, private AnalysisPromotionRepository $promotions,
+        private ?ProcurementSiblingDeduplicator $deduplicator = null) {}
 
     public function preparePublication(ValidatedStageResult $result): void
     {
@@ -55,6 +57,10 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
             ?? throw new PublicationBlocked(BlockedReason::ChunkConflict);
         if ($this->materializeLocked($input, $result, $run) && $run->string('run_role') === 'default') {
             $this->activatePrimaryLocked($input, $result, $run);
+            $procurementId = $run->nullableInt('procurement_id');
+            if ($procurementId !== null) {
+                ($this->deduplicator ?? new ProcurementSiblingDeduplicator)->deduplicateEstimatesForProcurementLocked($procurementId);
+            }
         }
 
         return [];

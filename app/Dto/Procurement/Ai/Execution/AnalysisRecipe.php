@@ -69,6 +69,7 @@ final readonly class AnalysisRecipe
             $arithmetic === null ? null : new ExtractionArithmeticPolicy(
                 roundingTolerance: $arithmetic->string('rounding_tolerance'),
                 coefficientTolerance: $arithmetic->string('coefficient_tolerance'),
+                verifierVersion: property_exists($arithmetic->object, 'verifier_version') ? $arithmetic->string('verifier_version') : null,
             ));
         if ($recipe->json !== CanonicalJson::encode($reader->object)) {
             throw new \InvalidArgumentException('Recipe snapshot drift or unrecognized fields.');

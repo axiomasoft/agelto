@@ -44,6 +44,7 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
         return new ExtractionArithmeticPolicy(
             roundingTolerance: config()->string('ai.extraction.rounding_tolerance'),
             coefficientTolerance: config()->string('ai.extraction.coefficient_tolerance'),
+            verifierVersion: EstimateArithmeticVerifier::VERSION,
         );
     }
 

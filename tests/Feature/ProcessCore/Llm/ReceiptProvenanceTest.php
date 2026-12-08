@@ -30,7 +30,8 @@ test('большой оплаченный ответ восстанавлива�
 
     $receipt = app(RequestLedger::class)->capture(app(RequestRepository::class)->get($operation->physicalCallId), 200, $body);
     $call = app(RequestRepository::class)->get($operation->physicalCallId);
-    expect(Storage::disk($call->receiptDisk)->size($call->receiptUploadKey))->toBeGreaterThan(ReceiptStore::MAX_BYTES)
+    expect(Storage::disk($call->receiptDisk)->size($call->receiptUploadKey))->toBeGreaterThan(0)
+        ->and(Storage::disk($call->receiptDisk)->size($call->receiptUploadKey))->toBeLessThan(strlen($body))
         ->and(app(ReceiptStore::class)->inspect($call)?->body)->toBe($body)
         ->and(app(ReceiptStore::class)->inspect($call)?->hash)->toBe($receipt->hash)
         ->and($call->requestState)->toBe('completed')

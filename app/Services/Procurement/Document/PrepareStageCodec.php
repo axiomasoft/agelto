@@ -11,6 +11,7 @@ use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Dto\Procurement\Document\Prepare\PrepareRange;
+use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
 use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
 use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
@@ -92,6 +93,30 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
             ]);
         }
 
+        if ($result instanceof ReusedPreparedDocument) {
+            return $this->encode([
+                'variant' => 'reused',
+                'head' => [$result->head->documentId, $result->head->generation, $result->head->versionId],
+                'source_content_hash' => $result->sourceContentHash->hex,
+                'preparation_recipe_hash' => $result->preparationRecipeHash->hex,
+                'source_representation_id' => $result->sourceRepresentationId,
+                'kind' => $result->kind->value,
+                'blob_id' => $result->blobId->value,
+                'storage_domain_id' => $result->storageDomainId->value,
+                'representation_hash' => $result->representationHash->hex,
+                'range_key' => $result->rangeKey,
+                'tool_version' => $result->toolVersion,
+                'coverage_manifest' => $result->coverageManifestJson,
+                'storage_path' => $result->storagePath,
+                'disk' => $result->disk,
+                'size_bytes' => $result->sizeBytes,
+                'page_count' => $result->pageCount,
+                'token_estimate' => $result->tokenEstimate,
+                'mime' => $result->mime,
+                'meta' => $result->meta === [] ? new \stdClass : $result->meta,
+            ]);
+        }
+
         throw new \InvalidArgumentException('Prepared result required.');
     }
 
@@ -123,6 +148,36 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
                     head: $this->readHead($r),
                     reason: UnprocessableReason::from($r->string('reason')),
                     detail: $r->string('detail'),
+                );
+            }
+            if ($variant === 'reused') {
+                $r->keys([
+                    'variant', 'head', 'source_content_hash', 'preparation_recipe_hash',
+                    'source_representation_id', 'kind', 'blob_id', 'storage_domain_id',
+                    'representation_hash', 'range_key', 'tool_version', 'coverage_manifest',
+                    'storage_path', 'disk', 'size_bytes', 'page_count', 'token_estimate',
+                    'mime', 'meta',
+                ]);
+
+                return new ReusedPreparedDocument(
+                    head: $this->readHead($r),
+                    sourceContentHash: new ContentHash($r->string('source_content_hash')),
+                    preparationRecipeHash: new ContentHash($r->string('preparation_recipe_hash')),
+                    sourceRepresentationId: $r->integer('source_representation_id'),
+                    kind: RepresentationKind::from($r->string('kind')),
+                    blobId: new ProcessUuid($r->string('blob_id')),
+                    storageDomainId: new ProcessUuid($r->string('storage_domain_id')),
+                    representationHash: new ContentHash($r->string('representation_hash')),
+                    rangeKey: $r->string('range_key'),
+                    toolVersion: $r->string('tool_version'),
+                    coverageManifestJson: $r->string('coverage_manifest'),
+                    storagePath: $r->string('storage_path'),
+                    disk: $r->string('disk'),
+                    sizeBytes: $r->integer('size_bytes'),
+                    pageCount: $r->isNull('page_count') ? null : $r->integer('page_count'),
+                    tokenEstimate: $r->isNull('token_estimate') ? null : $r->integer('token_estimate'),
+                    mime: $r->string('mime'),
+                    meta: $this->decodePlainObject($r->object('meta')->object),
                 );
             }
 

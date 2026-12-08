@@ -113,11 +113,13 @@ final readonly class RerunAnalysisAction
     ): WorkId {
         $intentId = ProcessUuid::derived('analysis-command-intent:'.$commandId->value);
         $workId = new WorkId(ProcessUuid::derived('analysis-command-work:'.$commandId->value));
-        $identity = new WorkIdentity(
-            input: $input,
-            manualRetryIntentId: $intentId,
-            retryOfWorkId: $source->previousScreeningWorkId,
-        );
+        $identity = $source->previousScreeningWorkId !== null
+            ? new WorkIdentity(
+                input: $input,
+                manualRetryIntentId: $intentId,
+                retryOfWorkId: $source->previousScreeningWorkId,
+            )
+            : new WorkIdentity(input: $input);
         $subject = new SubjectKey(kind: SubjectKind::DocumentVersion, id: $run->documentVersionId);
         $this->works->storeIntent(
             id: $intentId,

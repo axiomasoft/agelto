@@ -15,12 +15,16 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\ProcurementStoreRepository;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
+use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use Illuminate\Support\Facades\DB;
 
 /** Immutable observed revisions, independent of platform/acquisition controls after verified bytes. */
 final readonly class DocumentVersionRepository
 {
-    public function __construct(private ArtifactRepository $artifacts) {}
+    public function __construct(
+        private ArtifactRepository $artifacts,
+        private ?ProcurementSiblingDeduplicator $deduplicator = null,
+    ) {}
 
     public function head(int $documentId): DocumentHead
     {
@@ -69,11 +73,22 @@ final readonly class DocumentVersionRepository
                 $versionExtension, $metadata->mime, $blob->objectKey, $blob->disk,
                 $metadata->etag, $metadata->lastModified?->format(DATE_ATOM), $metadata->parentVersionId, $metadata->normalizedEntryPath, $metadata->normalizedEntryPath, $metadata->childOrdinal]) ?? throw new \LogicException('Revision insert failed.');
         $versionId = $row->int('id');
-        $changed = DB::update('UPDATE prc_documents SET current_version_id=?,head_generation=head_generation+1,status=\'downloaded\',extension=COALESCE(?,extension),updated_at=clock_timestamp()
+        $changed = DB::update('UPDATE prc_documents SET current_version_id=?,head_generation=head_generation+1,status=\'downloaded\',extension=COALESCE(?,extension),deduplicated_by_document_id=NULL,deduplication_reason=NULL,updated_at=clock_timestamp()
             WHERE id=? AND head_generation=? AND current_version_id IS NOT DISTINCT FROM ?::bigint', [$versionId, $realExtension, $head->documentId, $head->generation, $head->versionId]);
         if ($changed !== 1) {
             throw new DocumentHeadChanged('Document current-head CAS failed.');
         }
+
+        // Invalidate version-bound sibling suppressions that pointed to the previous head of this document.
+        DB::update(
+            "UPDATE prc_documents
+             SET status = CASE WHEN current_version_id IS NOT NULL THEN 'prepared' ELSE 'discovered' END,
+                 deduplicated_by_document_id = NULL,
+                 deduplication_reason = NULL,
+                 updated_at = clock_timestamp()
+             WHERE deduplicated_by_document_id = ? AND status = 'deduplicated_sibling'",
+            [$head->documentId],
+        );
 
         $document = LedgerRow::one('SELECT procurement_id FROM prc_documents WHERE id=?', [$head->documentId]);
         $procurementId = $document?->nullableInt('procurement_id');
@@ -82,6 +97,28 @@ final readonly class DocumentVersionRepository
                 procurementId: $procurementId,
                 eventType: $head->versionId === null ? ProcurementEventType::DocumentAdded : ProcurementEventType::DocumentReplaced,
                 occurredAt: now(), entityRef: ['document_id' => $head->documentId, 'document_version_id' => $versionId]);
+        }
+
+        if ($head->versionId !== null) {
+            $procurementIds = [];
+            if ($procurementId !== null && $procurementId > 0) {
+                $procurementIds[$procurementId] = true;
+            }
+            foreach (LedgerRow::all(
+                'SELECT procurement_id FROM prc_procurement_documents WHERE document_id=? AND removed_at IS NULL ORDER BY procurement_id',
+                [$head->documentId],
+            ) as $link) {
+                $linkedProcId = $link->int('procurement_id');
+                if ($linkedProcId > 0) {
+                    $procurementIds[$linkedProcId] = true;
+                }
+            }
+            $sortedProcIds = array_keys($procurementIds);
+            sort($sortedProcIds, SORT_NUMERIC);
+            $deduplicator = $this->deduplicator ?? app(ProcurementSiblingDeduplicator::class);
+            foreach ($sortedProcIds as $procId) {
+                $deduplicator->deduplicateEstimatesForProcurementLocked($procId);
+            }
         }
 
         return new DocumentRevision($versionId, $revision, new DocumentHead($head->documentId, $head->generation + 1, $versionId), $blob);

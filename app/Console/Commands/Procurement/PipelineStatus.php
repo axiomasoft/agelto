@@ -66,6 +66,7 @@ final class PipelineStatus extends Command
             DocumentStatus::Screened->value => 'Screened',
             DocumentStatus::Extracted->value => 'Extracted',
             DocumentStatus::Ignored->value => 'Ignored',
+            DocumentStatus::DeduplicatedSibling->value => 'DeduplicatedSibling',
             DocumentStatus::Failed->value => 'Failed',
             DocumentStatus::Unprocessable->value => 'Unprocessable',
         ];

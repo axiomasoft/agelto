@@ -17,8 +17,15 @@ final readonly class ExtractionArithmeticPolicy
     /** @var numeric-string */
     public string $currencyUnitScale;
 
-    public function __construct(string $roundingTolerance, string $coefficientTolerance, string $currencyUnitScale = '1')
-    {
+    /** @var non-empty-string|null */
+    public ?string $verifierVersion;
+
+    public function __construct(
+        string $roundingTolerance,
+        string $coefficientTolerance,
+        string $currencyUnitScale = '1',
+        ?string $verifierVersion = null,
+    ) {
         $this->roundingTolerance = self::tolerance($roundingTolerance);
         $this->coefficientTolerance = self::tolerance($coefficientTolerance);
         if (strlen($currencyUnitScale) > 80 || preg_match('/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/D', $currencyUnitScale) !== 1) {
@@ -29,12 +36,24 @@ final readonly class ExtractionArithmeticPolicy
             throw new \InvalidArgumentException('Currency unit scale must be a positive decimal string.');
         }
         $this->currencyUnitScale = $scale;
+        if ($verifierVersion !== null && ($verifierVersion === '' || strlen($verifierVersion) > 64)) {
+            throw new \InvalidArgumentException('Verifier version must be a bounded non-empty string.');
+        }
+        $this->verifierVersion = $verifierVersion;
     }
 
-    /** @return array{rounding_tolerance: numeric-string, coefficient_tolerance: numeric-string} */
+    /** @return array{rounding_tolerance: numeric-string, coefficient_tolerance: numeric-string, verifier_version?: non-empty-string} */
     public function fields(): array
     {
-        return ['rounding_tolerance' => $this->roundingTolerance, 'coefficient_tolerance' => $this->coefficientTolerance];
+        $fields = [
+            'rounding_tolerance' => $this->roundingTolerance,
+            'coefficient_tolerance' => $this->coefficientTolerance,
+        ];
+        if ($this->verifierVersion !== null) {
+            $fields['verifier_version'] = $this->verifierVersion;
+        }
+
+        return $fields;
     }
 
     /** @return numeric-string */

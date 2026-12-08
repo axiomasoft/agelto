@@ -7,8 +7,10 @@ namespace App\Repositories\Procurement\Ai;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
+use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -122,12 +124,79 @@ final readonly class AnalysisPlanRepository
         }
     }
 
+    /**
+     * @param  non-empty-list<AnalysisWindowPlan>  $sourcePlans
+     * @return non-empty-list<AnalysisWindowPlan>
+     */
+    public function copyPlansLocked(array $sourcePlans, AnalysisRunSnapshot $targetRun): array
+    {
+        CallerTransaction::require('Analysis window plan copy');
+        $plans = [];
+        foreach ($sourcePlans as $original) {
+            $windows = [];
+            foreach ($original->windows as $source) {
+                $window = new AnalysisWindowSnapshot(
+                    ProcessUuid::derived('analysis-window:'.$targetRun->id->value.':'.$source->windowKey),
+                    $targetRun,
+                    $source->windowKey,
+                    $source->range,
+                    $source->estimateOrdinal,
+                    $source->sourceAnchors,
+                );
+                $this->analyses->storeWindowLocked($window);
+                $windows[] = $window;
+            }
+            $plans[] = new AnalysisWindowPlan($targetRun, $original->estimateOrdinal, $original->required, $windows);
+        }
+        $this->sealLocked($targetRun, $plans);
+
+        return $plans;
+    }
+
     /** @return non-empty-list<AnalysisWindowPlan> */
     public function plans(AnalysisRunSnapshot $run): array
     {
-        $row = LedgerRow::one('SELECT declared_coverage,declared_coverage_schema_version FROM prc_analysis_runs WHERE id=?', [$run->id->value]);
-        if ($row === null || $row->nullableString('declared_coverage') === null || ! in_array($row->int('declared_coverage_schema_version'), [1, 2], true)) {
+        return $this->resolvePlans($run, []);
+    }
+
+    /**
+     * @param  array<string, true>  $visited
+     * @return non-empty-list<AnalysisWindowPlan>
+     */
+    private function resolvePlans(AnalysisRunSnapshot $run, array $visited): array
+    {
+        $row = LedgerRow::one('SELECT declared_coverage,declared_coverage_schema_version,reused_from_run_id FROM prc_analysis_runs WHERE id=?', [$run->id->value]);
+        if ($row === null) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+        }
+
+        $reusedFrom = $row->nullableString('reused_from_run_id');
+        $declared = $row->nullableString('declared_coverage');
+        $schemaVersion = $row->nullableInt('declared_coverage_schema_version');
+        $hasLocalPlan = $declared !== null && in_array($schemaVersion, [1, 2], true);
+        $missingLocalEstimates = $hasLocalPlan && $schemaVersion === 2 && PayloadReader::json($declared)->isNull('estimates');
+        if ($missingLocalEstimates) {
+            $hasLocalPlan = false;
+        }
+        if ($hasLocalPlan) {
+            $windowCount = LedgerRow::one('SELECT count(*) AS count FROM prc_analysis_windows WHERE run_id=?', [$run->id->value])?->int('count') ?? 0;
+            if ($windowCount === 0 && $reusedFrom !== null) {
+                $hasLocalPlan = false;
+            }
+        }
+
+        if (! $hasLocalPlan) {
+            $nextId = $reusedFrom ?? ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue ? $run->basisRunId?->value : null);
+            if ($nextId !== null && ! isset($visited[$run->id->value])) {
+                $visited[$run->id->value] = true;
+                if (! isset($visited[$nextId])) {
+                    return $this->resolvePlans($this->analyses->getRun(new ProcessUuid($nextId)), $visited);
+                }
+            }
+
+            if (! $missingLocalEstimates) {
+                throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+            }
         }
         $data = PayloadReader::json($row->string('declared_coverage'));
         $pageSource = $row->int('declared_coverage_schema_version') === 2;

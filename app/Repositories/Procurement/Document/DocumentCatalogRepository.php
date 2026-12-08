@@ -21,13 +21,18 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Repositories\Procurement\ProcurementStoreRepository;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
+use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /** Sole acquisition reference writer. Runs after the declared identity/subject locks in fenced finalization. */
 final readonly class DocumentCatalogRepository
 {
-    public function __construct(private WorkStoreRepository $works, private ProcurementStoreRepository $procurements) {}
+    public function __construct(
+        private WorkStoreRepository $works,
+        private ProcurementStoreRepository $procurements,
+        private ?ProcurementSiblingDeduplicator $deduplicator = null,
+    ) {}
 
     public function upsertReference(Procurement $procurement, DocumentReference $reference, ContentHash $accessPolicyHash): ReferenceUpsertResult
     {
@@ -100,10 +105,19 @@ final readonly class DocumentCatalogRepository
             if (! $row instanceof \stdClass || ! is_int($row->document_id)) {
                 throw new \LogicException('Invalid document relationship identity.');
             }
+            DB::update(
+                "UPDATE prc_documents
+                 SET status = CASE WHEN current_version_id IS NOT NULL THEN 'prepared' ELSE 'discovered' END,
+                     deduplicated_by_document_id = NULL,
+                     deduplication_reason = NULL,
+                     updated_at = clock_timestamp()
+                 WHERE procurement_id = ? AND deduplicated_by_document_id = ? AND status = 'deduplicated_sibling'",
+                [$procurementId, $row->document_id],
+            );
             $this->procurements->storeEvent(procurementId: $procurementId,
                 eventType: ProcurementEventType::DocumentRemoved, occurredAt: now(), entityRef: ['document_id' => $row->document_id]);
         }
-        DB::insert(<<<'SQL'
+        $restored = DB::select(<<<'SQL'
             WITH RECURSIVE active_tree AS (
                 SELECT d.id, d.current_version_id
                 FROM prc_documents d
@@ -123,7 +137,12 @@ final readonly class DocumentCatalogRepository
             ON CONFLICT (procurement_id, document_id)
             DO UPDATE SET observed_at = clock_timestamp(), removed_at = NULL
             WHERE prc_procurement_documents.removed_at IS NOT NULL
+            RETURNING document_id
             SQL, [$activeJson, $procurementId]);
+        if ($removed !== [] || $restored !== []) {
+            ($this->deduplicator ?? app(ProcurementSiblingDeduplicator::class))
+                ->deduplicateEstimatesForProcurementLocked($procurementId);
+        }
         // Removing one procurement link cannot delete shared immutable bytes or cancel document work.
     }
 }

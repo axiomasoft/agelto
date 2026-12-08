@@ -9,8 +9,6 @@ use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
-use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
-use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -80,9 +78,14 @@ final readonly class LaunchCandidateAnalysisAction
             }
             $basis = $this->analyses->getRun($basisId);
             $planningBasis = $basis;
+            $visited = [$planningBasis->id->value => true];
             while (! $attached && $planningBasis->inputMode === AnalysisInputMode::AttachedDocumentDialogue) {
-                $planningBasis = $this->analyses->getRun($planningBasis->basisRunId
-                    ?? throw new \InvalidArgumentException('Требуется исходный разбор с оконным планом.'));
+                $nextId = $planningBasis->basisRunId ?? $this->analyses->reusedFromRunId($planningBasis->id);
+                if ($nextId === null || isset($visited[$nextId->value])) {
+                    throw new \InvalidArgumentException('Требуется исходный разбор с оконным планом.');
+                }
+                $visited[$nextId->value] = true;
+                $planningBasis = $this->analyses->getRun($nextId);
             }
             $original = $planningBasis->recipe;
             $context = $this->context($command, $attached, $contract);
@@ -98,7 +101,7 @@ final readonly class LaunchCandidateAnalysisAction
                 throw new \InvalidArgumentException('Для запуска кандидатного анализа требуется непустой план окон.');
             }
             $this->analyses->startCandidateLocked($document->int('id'), $run);
-            $plans = $attached ? [] : $this->copyPlans($basisPlans, $run);
+            $plans = $attached ? [] : $this->plans->copyPlansLocked($basisPlans, $run);
             $this->runs->storeRun($id, RunKind::Manual, 'candidate:'.$command->commandId, null,
                 new VersionedPayload(CanonicalJson::encode(['pipeline' => 'analysis', 'profile' => $command->targetRef]), 1),
                 $command->actorId, ProcessUuid::derived('candidate-created:'.$id->value), ProcessUuid::derived('candidate-projection:'.$id->value));
@@ -182,27 +185,5 @@ final readonly class LaunchCandidateAnalysisAction
         }
 
         return null;
-    }
-
-    /**
-     * @param  list<AnalysisWindowPlan>  $basisPlans
-     * @return list<AnalysisWindowPlan>
-     */
-    private function copyPlans(array $basisPlans, AnalysisRunSnapshot $run): array
-    {
-        $plans = [];
-        foreach ($basisPlans as $original) {
-            $windows = [];
-            foreach ($original->windows as $source) {
-                $window = new AnalysisWindowSnapshot(ProcessUuid::derived('analysis-window:'.$run->id->value.':'.$source->windowKey),
-                    $run, $source->windowKey, $source->range, $source->estimateOrdinal, $source->sourceAnchors);
-                $this->analyses->storeWindowLocked($window);
-                $windows[] = $window;
-            }
-            $plans[] = new AnalysisWindowPlan($run, $original->estimateOrdinal, $original->required, $windows);
-        }
-        $this->plans->sealLocked($run, $plans);
-
-        return $plans;
     }
 }

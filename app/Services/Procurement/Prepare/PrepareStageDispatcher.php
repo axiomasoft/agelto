@@ -20,6 +20,7 @@ use App\Services\Procurement\Prepare\Dispatcher\PdfPrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\SpreadsheetPrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\UnsupportedFormatStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\WordPrepareStrategy;
+use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 
@@ -89,6 +90,7 @@ final readonly class PrepareStageDispatcher
         ContentHash $recipeHash,
         PdfPreparationTools $pdfTools,
         ProcessClock $clock,
+        ?SpreadsheetSheetFilter $sheetFilter = null,
     ): StageOutcome {
         if ($evidence->reason !== null || $evidence->format === null) {
             return $this->unsupportedStrategy->execute($source, $evidence, $reservations, $workspaceDir, $execution, $deadline);
@@ -119,6 +121,18 @@ final readonly class PrepareStageDispatcher
                 setupDeadline: $setupDeadline,
                 tools: $pdfTools,
                 clock: $clock,
+            );
+        }
+
+        if ($strategy instanceof SpreadsheetPrepareStrategy) {
+            return $strategy->executeSpreadsheet(
+                source: $source,
+                evidence: $evidence,
+                reservations: $reservations,
+                workspaceDir: $workspaceDir,
+                execution: $execution,
+                deadline: $deadline,
+                sheetFilter: $sheetFilter,
             );
         }
 

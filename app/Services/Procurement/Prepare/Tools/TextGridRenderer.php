@@ -99,8 +99,13 @@ final readonly class TextGridRenderer
      *     workbook_manifest: array<string, mixed>
      * }|false
      */
-    public function render(string $localPath, string $extension, ?float $deadlineAt = null, ?ExecutionContext $execution = null): array|false
-    {
+    public function render(
+        string $localPath,
+        string $extension,
+        ?float $deadlineAt = null,
+        ?ExecutionContext $execution = null,
+        ?SpreadsheetSheetFilter $sheetFilter = null,
+    ): array|false {
         if (! in_array($extension, ['xls', 'xlsx', 'ods'], true) || str_contains($localPath, '://')) {
             return false;
         }
@@ -127,7 +132,7 @@ final readonly class TextGridRenderer
             return false;
         }
 
-        $filterRules = ($this->sheetFilter ?? new SpreadsheetSheetFilter)->exportRules();
+        $filterRules = ($sheetFilter ?? $this->sheetFilter ?? new SpreadsheetSheetFilter)->exportRules();
         $artifactMaxBytes = max(1, $this->resolveArtifactMaxBytes());
         $maxJsonBytes = $artifactMaxBytes + self::JSON_ENVELOPE_HEADROOM_BYTES;
 

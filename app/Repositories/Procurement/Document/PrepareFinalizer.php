@@ -9,7 +9,9 @@ use App\Dto\Procurement\Document\Prepare\ExpandedArchiveResult;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
+use App\Dto\Procurement\Document\Prepare\ReusedPreparedDocument;
 use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
+use App\Dto\Procurement\Document\Storage\BlobReference;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
@@ -50,6 +52,10 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             return new DownloadCapacityLocks([]);
         }
 
+        if ($result instanceof ReusedPreparedDocument) {
+            return new DownloadCapacityLocks([$result->storageDomainId]);
+        }
+
         throw new \InvalidArgumentException('Prepared result required.');
     }
 
@@ -75,6 +81,10 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             return $this->storeUnprocessable($input, $result);
         }
 
+        if ($result instanceof ReusedPreparedDocument) {
+            return $this->storeReused($input, $result);
+        }
+
         if (! $result instanceof PreparedDocument || $input->documentVersionId !== $result->head->versionId
             || $input->preparationRecipeHash != $result->manifest->recipeHash || ! $result->manifest->coverage()->complete()) {
             throw new \InvalidArgumentException('Incomplete or unbound preparation.');
@@ -89,6 +99,10 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
             throw new \LogicException('Preparation artifact owner mismatch.');
         }
         $toolVersion = $result->toolVersion ?? $this->policy->toolsVersion;
+        $meta = $result->meta;
+        if (! is_string($meta['rules_hash'] ?? null) || $meta['rules_hash'] === '') {
+            $meta['rules_hash'] = null;
+        }
 
         if ($result->coverageTotal === null && $result->kind === RepresentationKind::Text && $result->coverageUnit === CoverageUnit::Page) {
             foreach ($result->manifest->batches as $batch) {
@@ -126,7 +140,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
                     $result->manifest->pages(),
                     $result->manifest->qualityLabel($this->policy->qualityThreshold),
                 ),
-                meta: $result->meta,
+                meta: $meta,
                 pageCount: $result->pageCount,
                 tokenEstimate: $result->tokenEstimate,
             );
@@ -146,7 +160,7 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
                     [new DocumentRange(0, $units)],
                     [],
                 ),
-                meta: $result->meta,
+                meta: $meta,
                 pageCount: $result->pageCount,
                 tokenEstimate: $result->tokenEstimate,
             );
@@ -173,6 +187,61 @@ final readonly class PrepareFinalizer implements StagePublicationRepository
         DB::update("UPDATE prc_documents SET status='prepared', updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
 
         return []; // Independent analysis planning seals the recipe and creates ready screening work.
+    }
+
+    /** @return list<WorkInput> */
+    private function storeReused(PrepareInput $input, ReusedPreparedDocument $result): array
+    {
+        if ($input->documentVersionId !== $result->head->versionId || $input->preparationRecipeHash != $result->preparationRecipeHash) {
+            throw new \InvalidArgumentException('Incomplete or unbound reused preparation.');
+        }
+        $source = LedgerRow::one("SELECT encode(content_hash,'hex') AS content_hash FROM prc_document_versions WHERE id=? AND document_id=?", [$input->documentVersionId, $result->head->documentId]);
+        if ($source === null || $source->string('content_hash') !== $result->sourceContentHash->hex) {
+            throw new \InvalidArgumentException('Reused preparation source mismatch.');
+        }
+
+        $blob = new BlobReference(
+            id: $result->blobId,
+            domainId: $result->storageDomainId,
+            hash: $result->representationHash,
+            disk: $result->disk,
+            objectKey: $result->storagePath,
+            sizeBytes: $result->sizeBytes,
+        );
+
+        $this->representations->storeReusedLocked(
+            head: $result->head,
+            blob: $blob,
+            recipe: $input->preparationRecipeHash,
+            kind: $result->kind,
+            rangeKey: $result->rangeKey,
+            toolVersion: $result->toolVersion,
+            mime: $result->mime,
+            coverageManifestJson: $result->coverageManifestJson,
+            meta: $result->meta,
+            pageCount: $result->pageCount,
+            tokenEstimate: $result->tokenEstimate,
+        );
+
+        $key = ContentHash::of('screening-pending:'.$input->documentVersionId.':'.$input->preparationRecipeHash->hex.':'.$result->representationHash->hex);
+        $id = ProcessUuid::derived('screening-intent:'.$key->hex);
+        if (LedgerRow::one('SELECT id FROM prc_operation_intents WHERE id=?', [$id->value]) === null) {
+            app(WorkStoreRepository::class)->storeIntent(
+                $id,
+                $key,
+                StageCode::Screening,
+                new SubjectKey(SubjectKind::DocumentVersion, $input->documentVersionId),
+                $input->preparationRecipeHash,
+                $result->representationHash,
+                1,
+                $result->head->generation,
+                IntentState::Pending,
+            );
+        }
+
+        DB::update("UPDATE prc_documents SET status='prepared', updated_at=clock_timestamp() WHERE id=?", [$result->head->documentId]);
+
+        return [];
     }
 
     public function afterSuccessors(WorkInput $input, WorkId $workId, ProcessUuid $eventId, ProcessUuid $projectionId): void {}

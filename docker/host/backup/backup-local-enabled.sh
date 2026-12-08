@@ -39,10 +39,27 @@ flock -n 9 || { echo 'Agelto release/backup lock is held' >&2; exit 1; }
 available_kib=$(df -Pk /srv/agelto | awk 'NR == 2 {print $4}')
 database_bytes=$(docker exec "$source_container" psql -U agelto -d agelto -Atc "SELECT pg_database_size('agelto');" </dev/null)
 object_kib=$(docker exec agelto_prod-minio-1 du -sk /data </dev/null | awk '{print $1}')
-receipt_kib=0
-if docker exec agelto_prod-app-1 test -d /var/www/html/storage/app/private/llm/receipts </dev/null 2>/dev/null; then
-    receipt_kib=$(docker exec agelto_prod-app-1 du -sk /var/www/html/storage/app/private/llm/receipts </dev/null | awk '{print $1}')
+v2_receipt_prefix='llm-receipts/v2'
+if [[ -f /srv/agelto/repository/.env.production && ! -L /srv/agelto/repository/.env.production ]]; then
+    configured_prefix=$(sed -n 's/^LLM_RECEIPTS_PREFIX=//p' /srv/agelto/repository/.env.production | tail -n 1 | tr -d "\"' \r")
+    configured_prefix=${configured_prefix#/}
+    configured_prefix=${configured_prefix%/}
+    if [[ -n $configured_prefix && $configured_prefix != *..* ]]; then
+        v2_receipt_prefix=$configured_prefix
+    fi
 fi
+receipt_kib=0
+receipt_dirs=(/var/www/html/storage/app/private/llm/receipts)
+if [[ $v2_receipt_prefix != llm/receipts ]]; then
+    receipt_dirs+=("/var/www/html/storage/app/private/$v2_receipt_prefix")
+fi
+for receipt_dir in "${receipt_dirs[@]}"; do
+    if docker exec agelto_prod-app-1 test -d "$receipt_dir" </dev/null 2>/dev/null; then
+        dir_kib=$(docker exec agelto_prod-app-1 du -sk "$receipt_dir" </dev/null | awk '{print $1}')
+        [[ $dir_kib =~ ^[0-9]+$ ]] || fail 'invalid receipt directory size'
+        receipt_kib=$((receipt_kib + dir_kib))
+    fi
+done
 [[ $available_kib =~ ^[0-9]+$ && $database_bytes =~ ^[0-9]+$ && $object_kib =~ ^[0-9]+$ && $receipt_kib =~ ^[0-9]+$ ]]
 required_kib=$((10 * 1024 * 1024 + 3 * database_bytes / 1024 + 2 * object_kib + 2 * receipt_kib))
 (( available_kib > required_kib )) || { echo 'Agelto backup disk floor failed' >&2; exit 1; }

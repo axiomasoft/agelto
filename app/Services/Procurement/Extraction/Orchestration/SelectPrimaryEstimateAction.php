@@ -12,11 +12,17 @@ use App\Exceptions\Procurement\Ai\PrimarySelectionConflict;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 
 final readonly class SelectPrimaryEstimateAction
 {
-    public function __construct(private AnalysisRepository $analyses, private AnalysisPromotionRepository $promotions, private ProcessTransaction $transactions) {}
+    public function __construct(
+        private AnalysisRepository $analyses,
+        private AnalysisPromotionRepository $promotions,
+        private ProcessTransaction $transactions,
+        private ?ProcurementSiblingDeduplicator $deduplicator = null,
+    ) {}
 
     public function selectPrimary(SelectPrimaryCommand $command): SelectPrimaryResult
     {
@@ -28,7 +34,7 @@ final readonly class SelectPrimaryEstimateAction
 
         return $this->transactions->run(function () use ($command, $commandId, $target): SelectPrimaryResult {
             $versionId = $command->documentVersionId;
-            $document = LedgerRow::one('SELECT d.current_version_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=? FOR UPDATE OF d', [$versionId]);
+            $document = LedgerRow::one('SELECT d.id, d.procurement_id, d.current_version_id FROM prc_documents d JOIN prc_document_versions v ON v.document_id=d.id WHERE v.id=? FOR UPDATE OF d', [$versionId]);
             $version = LedgerRow::one('SELECT published_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE', [$versionId]);
             $previous = $this->promotions->findByCommandId($commandId);
             if ($previous !== null) {
@@ -52,8 +58,32 @@ final readonly class SelectPrimaryEstimateAction
                 throw new PrimarySelectionConflict($revision);
             }
 
-            return $this->promotions->activateLocked($this->analyses->getRun($target), new ContentHash($run->string('digest')), $commandId,
+            $result = $this->promotions->activateLocked($this->analyses->getRun($target), new ContentHash($run->string('digest')), $commandId,
                 $version->nullableString('published_analysis_run_id'), $revision + 1, $command->actorId, $command->reason);
+
+            $documentId = $document->int('id');
+            $procurementIds = [];
+            $primaryProcId = $document->nullableInt('procurement_id');
+            if ($primaryProcId !== null && $primaryProcId > 0) {
+                $procurementIds[$primaryProcId] = true;
+            }
+            foreach (LedgerRow::all(
+                'SELECT procurement_id FROM prc_procurement_documents WHERE document_id=? AND removed_at IS NULL ORDER BY procurement_id',
+                [$documentId],
+            ) as $link) {
+                $linkedProcId = $link->int('procurement_id');
+                if ($linkedProcId > 0) {
+                    $procurementIds[$linkedProcId] = true;
+                }
+            }
+            $sortedProcIds = array_keys($procurementIds);
+            sort($sortedProcIds, SORT_NUMERIC);
+            $deduplicator = $this->deduplicator ?? app(ProcurementSiblingDeduplicator::class);
+            foreach ($sortedProcIds as $procId) {
+                $deduplicator->deduplicateEstimatesForProcurementLocked($procId);
+            }
+
+            return $result;
         });
     }
 }

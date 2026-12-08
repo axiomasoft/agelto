@@ -28,6 +28,10 @@ final class AnalysisRepresentation
 
     private const int LOGICAL_PAGE_LINES = 500;
 
+    public function __construct(
+        private readonly ?PreparePolicy $policy = null,
+    ) {}
+
     public function text(AnalysisRunSnapshot $run, ?ExecutionContext $context = null): string
     {
         $maxBytes = $this->maxArtifactBytes();
@@ -392,7 +396,7 @@ final class AnalysisRepresentation
     private function maxArtifactBytes(): int
     {
         try {
-            return PreparedArtifactPublisher::resolveArtifactMaxBytes(app(PreparePolicy::class));
+            return PreparedArtifactPublisher::resolveArtifactMaxBytes($this->policy ?? app(PreparePolicy::class));
         } catch (\Throwable) {
         }
 

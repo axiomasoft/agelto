@@ -21,5 +21,8 @@ final readonly class PreparedAnalysisCandidate
         public ?int $procurementId,
         public string $fileDisk,
         public string $fileKey,
+        public string $representationKind = 'text',
+        public string $documentTitle = '',
+        public ?string $documentExtension = null,
     ) {}
 }
