@@ -1,6 +1,7 @@
 {
     "preset": "laravel",
     "exclude": [
-        "local"
+        "local",
+        "docker/tests/process-core/runtime-inputs"
     ]
 }
