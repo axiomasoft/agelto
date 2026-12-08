@@ -9,8 +9,9 @@ status: living
 ## Prebuilt image, не build-on-deploy
 
 `docker-compose.prod.yml` требует оба значения: `COMPOSE_PROJECT_NAME` и неизменяемый `IMAGE_TAG`.
-Веб, scheduler и четыре демона используют `agelto/app:${IMAGE_TAG}` на основе `app-base`.
-Horizon использует `agelto/worker-prepare:${IMAGE_TAG}` с утилитами подготовки документов.
+Веб, `horizon` (ядро), scheduler и четыре демона используют `agelto/app:${IMAGE_TAG}` на основе `app-base`.
+`horizon-prepare` использует `agelto/worker-prepare:${IMAGE_TAG}` с утилитами подготовки документов и без секретов ИИ;
+PostgreSQL — `agelto/postgres:${IMAGE_TAG}`, одноразовая проверка — `agelto/doctor:${IMAGE_TAG}`.
 `IMAGE_REGISTRY` задаёт необязательный префикс реестра в обеих командах promotion и deploy.
 Production использует promoted неизменяемый `IMAGE_TAG` без bind mount исходников, `vendor` и frontend и никогда не собирает образы на хосте: он загружает образы и ждёт их готовности с `up -d --wait --no-build`.
 Два Compose-проекта изолированы. Исходники и `vendor` входят в образ приложения.
@@ -50,8 +51,8 @@ S3-совместимого хранилища Silo) живут только в 
 `IMAGE_TAG` (не `latest`) и `COMPOSE_PROJECT_NAME`: `code`, `php-deps`, `frontend` и `runtime`
 делают `pull` + `up -d --no-build`, а `image-promotion` только получает готовый tag. Ни один из
 них не запускает build, не монтирует source/vendor/frontend artifacts и не удаляет volumes.
-Ключевой prod-специфичный момент: `stop_grace_period` контейнера `horizon` —
-`${HORIZON_STOP_GRACE_PERIOD:-600s}` (Docker default 10s убил бы 300+с job); инвариант
+Ключевой prod-специфичный момент: `stop_grace_period` контейнеров `horizon` и `horizon-prepare` —
+`${HORIZON_STOP_GRACE_PERIOD:-450s}` (Docker default 10s убил бы многоминутную задачу); инвариант
 `job timeout < supervisor timeout < queue.retry_after` — `../runbooks/horizon-backlog.md`.
 
 После миграций, базовых данных и создания первого администратора выполните явный gate
@@ -61,17 +62,23 @@ S3-совместимого хранилища Silo) живут только в 
 
 ## Устойчивость Redis
 
-`command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy",
-"noeviction"]` — без этого дефолтный `redis:7-alpine` живёт только на периодических RDB-снапшотах,
-crash/OOM теряет очередь Horizon (до часа работы пайплайна). `noeviction` — очередь задач, ключи
-нельзя вытеснять под memory-pressure как обычный кэш.
+Три отдельных экземпляра Redis с разной политикой:
+
+| Сервис | Назначение | Политика |
+|:--|:--|:--|
+| `redis` | Очереди Horizon, блокировки | AOF (`appendfsync everysec`), 1 ГБ, `noeviction`: ключи очереди нельзя вытеснять |
+| `redis-cache` | Кэш | Без диска, 512 МБ, `allkeys-lru` |
+| `redis-session` | Сессии | AOF, 256 МБ, `volatile-lru` |
+
+Без AOF сбой или OOM потеряли бы очередь Horizon; `redis` поэтому всегда с журналом. Доступ — по ACL-файлу из секрета `redis_acl`.
 
 ## Бэкапы
 
-`make db:backup ENV=prod` — `pg_dump` + ОБЯЗАТЕЛЬНАЯ проверка restore на одноразовую scratch-БД
-(`docker/postgres/backup-and-verify.sh`); дамп на bind-mount `./storage/backups` (виден на хосте,
-переживает пересоздание контейнера). Off-host копирование/ротация/cron-расписание — инфраструктурное решение
-владельца и в этом разделе не описаны.
+Резервные копии создаёт таймер хоста, установленный `docker/scripts/host-provision.sh apply --confirm` (скрипт
+`backup-production.sh`): проверка восстановления PostgreSQL, шифрование через age и отправка в Restic. `make backup:check`
+проверяет только контракт, `restore-production.sh` восстанавливает в отдельную БД. Настройка, права и порядок
+восстановления — в [бэкапах](../../operators/production/backups.md) и
+[откате и восстановлении](../../operators/production/rollback-restore.md).
 
 ## Смежное
 

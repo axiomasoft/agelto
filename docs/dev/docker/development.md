@@ -25,7 +25,7 @@ Compose и здоровья, повторяет проверку живости 
 
 ## Права на файлы (`www-data` внутри контейнера)
 
-`serversideup/php:8.4-fpm-nginx` НЕ ремаппит `www-data` под хостовой uid (в отличие от некоторых
+`serversideup/php:8.6-fpm-nginx` НЕ ремаппит `www-data` под хостовой uid (в отличие от некоторых
 других образов — проверено: в `entrypoint.d` нет PUID-логики, только
 `PHP_FPM_CHILD_PROCESS_USER`/`_GROUP`, которые задают FPM-пул, не системного пользователя). После
 `composer install`/`require` с ХОСТА владелец файлов в `storage`/`vendor` может смениться —
@@ -38,8 +38,8 @@ override. `COMPOSE_PROJECT_NAME` по умолчанию равен `agelto_dev`
 
 ## Фронтенд
 
-Vite запускается отдельным сервисом `vite` на Node 24. Он использует `pnpm@9.15.0` и
-`pnpm-lock.yaml` с `--frozen-lockfile`, а `node_modules`/pnpm store — project-scoped named volumes.
+Vite запускается отдельным сервисом `vite` на Node 26. Он использует версию pnpm из поля `packageManager` в
+`package.json` и `pnpm-lock.yaml` с `--frozen-lockfile`, а `node_modules`/pnpm store — project-scoped named volumes.
 Сервис слушает `${VITE_PORT:-5173}`; HMR доступен браузеру только через `localhost` и `APP_URL`.
 Для isolated smoke задавайте уникальные `COMPOSE_PROJECT_NAME` и `VITE_PORT`; cleanup удаляет
 только resources этого проекта.
