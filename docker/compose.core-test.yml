@@ -76,7 +76,6 @@ x-runtime: &runtime
     - ../tests:/var/www/html/tests:ro
     - ../vendor:/var/www/html/vendor:ro
     - ../public:/var/www/html/public:ro
-    - ../.ai:/var/www/html/.ai:ro
     - ../.github:/var/www/html/.github:ro
     - ../artisan:/var/www/html/artisan:ro
     - ../composer.json:/var/www/html/composer.json:ro

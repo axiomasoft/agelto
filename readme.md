@@ -116,7 +116,6 @@ make prod:readiness ENV_FILE=.env.production IMAGE_TAG=<tag> COMPOSE_PROJECT_NAM
   - `docs/dev/configuration.md` — где что настраивается
   - `docs/dev/ci.md` — устройство CI и стоимость прогона
 - **Архитектура и контракты:**
-  - `.ai/guidelines/cheatsheet.md` — шпаргалка по стадиям, блокировкам, очередям, таблицам и CLI
   - `docs/dev/architecture.md` — доменная архитектура и границы слоёв
   - `docs/dev/process-core.md` — устройство Process Core и жизненный цикл работ
   - `docs/dev/database.md` — схема БД и секционирование (`pg_partman`)

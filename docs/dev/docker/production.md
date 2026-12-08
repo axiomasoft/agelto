@@ -12,7 +12,7 @@ status: living
 Веб, scheduler и четыре демона используют `agelto/app:${IMAGE_TAG}` на основе `app-base`.
 Horizon использует `agelto/worker-prepare:${IMAGE_TAG}` с утилитами подготовки документов.
 `IMAGE_REGISTRY` задаёт необязательный префикс реестра в обеих командах promotion и deploy.
-Production host загружает образы и ждёт их готовности с `up -d --wait --no-build`.
+Production использует promoted неизменяемый `IMAGE_TAG` без bind mount исходников, `vendor` и frontend и никогда не собирает образы на хосте: он загружает образы и ждёт их готовности с `up -d --wait --no-build`.
 Два Compose-проекта изолированы. Исходники и `vendor` входят в образ приложения.
 
 ## Private Composer packages

@@ -183,4 +183,4 @@ release-readiness; она не создаёт отдельный публичн�
 - [`database.md`](database.md) — схема, FK, unique-инварианты.
 - [`crawling-pipeline.md`](crawling-pipeline.md) / [`document-pipeline.md`](document-pipeline.md) /
   [`llm-providers.md`](llm-providers.md) — internals по стадиям.
-- Канон имён/глаголов методов — `.ai/guidelines/glossary.md`, `docs/workflow/glossary.md`.
+- Канон терминов — [глоссарий](../workflow/glossary.md).
