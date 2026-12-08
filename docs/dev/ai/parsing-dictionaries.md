@@ -7,7 +7,7 @@ status: living
 # Словари парсинга
 
 Названия колонок, служебные листы, шаблоны строк, метки итогов и слова-признаки хранятся в
-базе, а не в коде. Оператор правит их в админ-панели («Настройка ИИ» → «Словари парсинга»), и
+базе, а не в коде. Оператор правит их в админ-панели («ИИ · Инструкции» → «Словари парсинга»), и
 изменение действует сразу, без релиза.
 
 ## Что хранится
@@ -18,9 +18,9 @@ status: living
 | Код словаря | Вид (`kind`) | Для чего | Кто читает |
 |:--|:--|:--|:--|
 | `estimate_column_headers` | `prompt_aliases` | Заголовки колонок сметных таблиц (БИМ/РИМ, КС-2, КС-3, ВОР) | Промты `column_mapper`, `rows`, `attached_full`; `HybridExcelTrack` |
-| `estimate_passport_fields` | `prompt_aliases` | Реквизиты паспорта сметы, актов и ВОР | Промты `passport`, `column_mapper`, `attached_full` |
+| `estimate_passport_fields` | `prompt_aliases` | Реквизиты паспорта сметы, актов и ВОР | Промты `column_mapper`, `attached_full` |
 | `estimate_resource_types` | `prompt_aliases` | Категории ресурсов позиций | Промты `rows`, `attached_full` |
-| `estimate_total_labels` | `validator_labels` | Метки итогов, налогов и справочных строк | Промты `totals`; `EstimateArithmeticVerifier` |
+| `estimate_total_labels` | `validator_labels` | Метки итогов, налогов и справочных строк | Промт `attached_full`; `EstimateArithmeticVerifier` |
 | `excel_service_sheets` | `sheet_filter` | Служебные и скрытые листы Excel-выгрузок | Подготовка Excel |
 | `spreadsheet_row_patterns` | `row_patterns` | Классификация строк, детектор БИМ/РИМ | `DeterministicSpreadsheetEstimateParser` |
 | `document_priority_tokens` | `priority_tokens` | Слова-признаки для очерёдности документов | `DocumentPriorityScorer` |

@@ -7,7 +7,7 @@
 | Корень | Что в нём |
 |:--|:--|
 | `resources/ai/prompts/<шаг>/` | кросс-документные шаги (`document_type: any`): `global`, `screening-global`, `screening-classify`, `prompt-critic` |
-| `resources/<домен>/ai/prompts/<шаг>/` | шаги типа-владельца; сейчас единственный домен — смета: `resources/estimates/ai/prompts/` (`extraction-global`, `-discovery`, `-passport`, `-rows`, `-totals`, `-column-mapper`, `-attached-full`, `-repair`) |
+| `resources/<домен>/ai/prompts/<шаг>/` | шаги типа-владельца; сейчас единственный домен — смета: `resources/estimates/ai/prompts/` (`extraction-global`, `-discovery`, `-rows`, `-column-mapper`, `-attached-full`, `-repair`) |
 
 `PromptCanonReader` обходит оба корня. Владелец файла определяется полем `document_type` в front-matter, а не именем папки:
 несоответствие (сметный файл в корне ядра или наоборот) прерывает чтение. Новый тип документа добавляет свой каталог

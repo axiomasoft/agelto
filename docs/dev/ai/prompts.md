@@ -29,16 +29,15 @@ flowchart LR
 | Корень | Что в нём |
 |:--|:--|
 | `resources/ai/prompts/<шаг>/` | шаги для любого типа документа: `global`, `screening-global`, `screening-classify`, `prompt-critic` |
-| `resources/estimates/ai/prompts/<шаг>/` | шаги сметы: `extraction-global`, `-discovery`, `-rows`, `-column-mapper`, `-attached-full`, `-repair`, `-passport`, `-totals` |
+| `resources/estimates/ai/prompts/<шаг>/` | шаги сметы: `extraction-global`, `-discovery`, `-rows`, `-column-mapper`, `-attached-full`, `-repair` |
 
 Файл — front-matter (`key`, `step`, `version`, `priority`, `is_active`) и markdown-текст. Правила
 написания — в `resources/ai/prompts/README.md`. `php artisan ai:prompts:sync` (с `--check` — только сверка
 дрейфа) загружает дерево в `llm_prompts` по `(key, version)`; для полного развёртывания достаточно
 `php artisan db:seed`.
 
-Шаги задают `PromptStep`: ядерный `CorePromptStep` и типовой `EstimatePromptStep`. Шаги `passport`
-и `totals` описаны, но не входят в рецепт текущего разбора
-([контекст колонок](../parsing/column-context.md)).
+Шаги задают `PromptStep`: ядерный `CorePromptStep` и типовой `EstimatePromptStep` (`extraction:global`,
+`extraction:discovery`, `extraction:rows`, `extraction:column_mapper`, `extraction:attached_full`, `extraction:repair`).
 
 Канонические записи защищены (`is_protected`): в панели они только читаются, операторы создают
 дополняющие записи поверх канона ([каталог инструкций](../../operators/panel/ai-setup.md#инструкции)).

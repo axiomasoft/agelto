@@ -68,7 +68,6 @@ stateDiagram-v2
   строка создаётся проекцией **принятого результата** и всегда с `succeeded`; остальные значения не пишутся. Новый
   принятый результат замещает прежний (`superseded_at`), а ручная проверка — отдельная ось `ReviewStatus`
   (`unreviewed`, `approved`, `rejected`).
-- `AnalysisRunStatus` (`pending`, `running`, `succeeded`, `failed`) ссылок в рабочем коде не имеет.
 
 ## ProcurementStatus: внешнее сопоставление
 
