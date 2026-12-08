@@ -202,6 +202,9 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_08_100002_create_llm_parsing_dictionaries_tables.php` | create | Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables. |
 | `2026_12_08_100007_create_prc_archive_entry_reservations_table.php` | create | Create prc_archive_entry_reservations table for atomic recursive archive entry/byte reservation across concurrent siblings. |
 | `2026_12_08_100008_drop_removed_steps_from_parsing_dictionaries.php` | alter | Убрать удалённые шаги extraction:passport и extraction:totals из applies_to_steps сохранённых словарей llm_parsing_dictionaries (схема не меняется). |
+| `2026_12_08_100009_drop_is_shadow_from_prc_ai_analyses.php` | alter | Удалить prc_ai_analyses.is_shadow и пересоздать зависящие от неё CHECK и частичные индексы. |
+| `2026_12_08_100010_create_prc_pipeline_run_state_tables.php` | create | Создать таблицы состояния прогонов анализа, версий документов, рабочих элементов и вызовов провайдера с FK, индексами и сроком хранения вместо строк prc_settings. |
+| `2026_12_08_100011_create_prc_parsing_drift_signals_table.php` | create | Создать prc_parsing_drift_signals для дедуплицированных сигналов дрейфа разбора для панели оператора. |
 
 ### Legacy tables
 
@@ -2466,6 +2469,28 @@ Indexes:
 - `llm_prompts_document_type_key_version_unique`: `CREATE UNIQUE INDEX llm_prompts_document_type_key_version_unique ON public.llm_prompts USING btree (document_type, key, version)`
 - `llm_prompts_pkey`: `CREATE UNIQUE INDEX llm_prompts_pkey ON public.llm_prompts USING btree (id)`
 
+#### llm_provider_call_states
+
+Retention: technical.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| physical_call_id | uuid / uuid | NO | uuid NOT NULL |
+| document_version_id | bigint / int8 | YES | bigint |
+| gemini_interaction | jsonb / jsonb | YES | jsonb |
+| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+
+Constraints:
+- `llm_provider_call_states_physical_call_id_foreign`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE`
+- `llm_provider_call_states_pkey`: `PRIMARY KEY (physical_call_id)`
+
+Indexes:
+- `llm_provider_call_states_doc_ver_idx`: `CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)`
+- `llm_provider_call_states_expires_at_idx`: `CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
+- `llm_provider_call_states_pkey`: `CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)`
+
 #### llm_provider_calls
 
 Retention: financial.
@@ -2868,7 +2893,6 @@ Retention: business.
 | operator_comment | text / text | YES | text |
 | parent_analysis_id | bigint / int8 | YES | bigint |
 | superseded_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
-| is_shadow | boolean / bool | NO | boolean DEFAULT false NOT NULL |
 | created_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | updated_at | timestamp without time zone / timestamp | YES | timestamp(0) without time zone |
 | document_type | text / text | YES | text |
@@ -2881,17 +2905,17 @@ Constraints:
 - `prc_ai_analyses_parent_analysis_id_foreign`: `FOREIGN KEY (parent_analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE SET NULL`
 - `prc_ai_analyses_pkey`: `PRIMARY KEY (id)`
 - `prc_ai_analyses_reviewed_by_foreign`: `FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL`
-- `prc_ai_analyses_screening_result_schema_check`: `CHECK (((step <> 'screening'::text) OR (status <> 'succeeded'::text) OR (superseded_at IS NOT NULL) OR (is_shadow = true) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))`
+- `prc_ai_analyses_screening_result_schema_check`: `CHECK (((step <> 'screening'::text) OR (status <> 'succeeded'::text) OR (superseded_at IS NOT NULL) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))`
 - `prc_ai_analyses_uuid_unique`: `UNIQUE (uuid)`
 
 Indexes:
-- `prc_ai_analyses_active_screening_cardinality_index`: `CREATE INDEX prc_ai_analyses_active_screening_cardinality_index ON public.prc_ai_analyses USING btree ((((result -> 'screening'::text) ->> 'estimate_cardinality'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_disposition_index`: `CREATE INDEX prc_ai_analyses_active_screening_disposition_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'disposition'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_reason_index`: `CREATE INDEX prc_ai_analyses_active_screening_reason_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'reason'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_summary_search_index`: `CREATE INDEX prc_ai_analyses_active_screening_summary_search_index ON public.prc_ai_analyses USING gin (to_tsvector('russian'::regconfig, COALESCE((result #>> '{screening,summary}'::text[]), ''::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_tags_gin_index`: `CREATE INDEX prc_ai_analyses_active_screening_tags_gin_index ON public.prc_ai_analyses USING gin (((result #> '{screening,tags}'::text[]))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_screening_type_index`: `CREATE INDEX prc_ai_analyses_active_screening_type_index ON public.prc_ai_analyses USING btree (document_type) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND (is_shadow = false) AND ((result ->> 'schema_version'::text) = '2'::text))`
-- `prc_ai_analyses_active_version_step_unique`: `CREATE UNIQUE INDEX prc_ai_analyses_active_version_step_unique ON public.prc_ai_analyses USING btree (document_version_id, step) WHERE ((superseded_at IS NULL) AND (is_shadow = false))`
+- `prc_ai_analyses_active_screening_cardinality_index`: `CREATE INDEX prc_ai_analyses_active_screening_cardinality_index ON public.prc_ai_analyses USING btree ((((result -> 'screening'::text) ->> 'estimate_cardinality'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_disposition_index`: `CREATE INDEX prc_ai_analyses_active_screening_disposition_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'disposition'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_reason_index`: `CREATE INDEX prc_ai_analyses_active_screening_reason_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'reason'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_summary_search_index`: `CREATE INDEX prc_ai_analyses_active_screening_summary_search_index ON public.prc_ai_analyses USING gin (to_tsvector('russian'::regconfig, COALESCE((result #>> '{screening,summary}'::text[]), ''::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_tags_gin_index`: `CREATE INDEX prc_ai_analyses_active_screening_tags_gin_index ON public.prc_ai_analyses USING gin (((result #> '{screening,tags}'::text[]))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_screening_type_index`: `CREATE INDEX prc_ai_analyses_active_screening_type_index ON public.prc_ai_analyses USING btree (document_type) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))`
+- `prc_ai_analyses_active_version_step_unique`: `CREATE UNIQUE INDEX prc_ai_analyses_active_version_step_unique ON public.prc_ai_analyses USING btree (document_version_id, step) WHERE (superseded_at IS NULL)`
 - `prc_ai_analyses_analysis_run_id_index`: `CREATE INDEX prc_ai_analyses_analysis_run_id_index ON public.prc_ai_analyses USING btree (analysis_run_id)`
 - `prc_ai_analyses_document_version_id_index`: `CREATE INDEX prc_ai_analyses_document_version_id_index ON public.prc_ai_analyses USING btree (document_version_id)`
 - `prc_ai_analyses_parent_analysis_id_index`: `CREATE INDEX prc_ai_analyses_parent_analysis_id_index ON public.prc_ai_analyses USING btree (parent_analysis_id)`
@@ -3266,6 +3290,33 @@ Indexes:
 - `prc_analysis_promotions_pkey`: `CREATE UNIQUE INDEX prc_analysis_promotions_pkey ON public.prc_analysis_promotions USING btree (id)`
 - `prc_analysis_promotions_revision_unique`: `CREATE UNIQUE INDEX prc_analysis_promotions_revision_unique ON public.prc_analysis_promotions USING btree (document_version_id, selection_revision)`
 - `prc_analysis_promotions_version_rev_idx`: `CREATE INDEX prc_analysis_promotions_version_rev_idx ON public.prc_analysis_promotions USING btree (document_version_id, selection_revision DESC)`
+
+#### prc_analysis_run_states
+
+Retention: technical.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| analysis_run_id | uuid / uuid | NO | uuid NOT NULL |
+| namespace | text / text | NO | text NOT NULL |
+| state_key | text / text | NO | text DEFAULT ''::text NOT NULL |
+| locked | boolean / bool | NO | boolean DEFAULT false NOT NULL |
+| payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+
+Constraints:
+- `prc_analysis_run_states_analysis_run_id_foreign`: `FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id) ON DELETE CASCADE`
+- `prc_analysis_run_states_pkey`: `PRIMARY KEY (id)`
+- `prc_analysis_run_states_unique`: `UNIQUE (analysis_run_id, namespace, state_key)`
+
+Indexes:
+- `prc_analysis_run_states_expires_at_idx`: `CREATE INDEX prc_analysis_run_states_expires_at_idx ON public.prc_analysis_run_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
+- `prc_analysis_run_states_pkey`: `CREATE UNIQUE INDEX prc_analysis_run_states_pkey ON public.prc_analysis_run_states USING btree (id)`
+- `prc_analysis_run_states_run_ns_idx`: `CREATE INDEX prc_analysis_run_states_run_ns_idx ON public.prc_analysis_run_states USING btree (analysis_run_id, namespace)`
+- `prc_analysis_run_states_unique`: `CREATE UNIQUE INDEX prc_analysis_run_states_unique ON public.prc_analysis_run_states USING btree (analysis_run_id, namespace, state_key)`
 
 #### prc_analysis_runs
 
@@ -3873,6 +3924,30 @@ Indexes:
 - `prc_document_representations_document_version_id_index`: `CREATE INDEX prc_document_representations_document_version_id_index ON public.prc_document_representations USING btree (document_version_id)`
 - `prc_document_representations_pkey`: `CREATE UNIQUE INDEX prc_document_representations_pkey ON public.prc_document_representations USING btree (id)`
 - `prc_document_representations_recipe_range_unique`: `CREATE UNIQUE INDEX prc_document_representations_recipe_range_unique ON public.prc_document_representations USING btree (document_version_id, preparation_recipe_hash, kind, range_key)`
+
+#### prc_document_version_runtime_states
+
+Retention: technical.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| document_version_id | bigint / int8 | NO | bigint NOT NULL |
+| namespace | text / text | NO | text NOT NULL |
+| payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+
+Constraints:
+- `prc_doc_ver_runtime_states_unique`: `UNIQUE (document_version_id, namespace)`
+- `prc_document_version_runtime_states_document_version_id_foreign`: `FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE`
+- `prc_document_version_runtime_states_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `prc_doc_ver_runtime_states_expires_at_idx`: `CREATE INDEX prc_doc_ver_runtime_states_expires_at_idx ON public.prc_document_version_runtime_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
+- `prc_doc_ver_runtime_states_unique`: `CREATE UNIQUE INDEX prc_doc_ver_runtime_states_unique ON public.prc_document_version_runtime_states USING btree (document_version_id, namespace)`
+- `prc_document_version_runtime_states_pkey`: `CREATE UNIQUE INDEX prc_document_version_runtime_states_pkey ON public.prc_document_version_runtime_states USING btree (id)`
 
 #### prc_document_versions
 
@@ -4641,6 +4716,37 @@ Indexes:
 - `prc_outbound_operations_operation_key_key`: `CREATE UNIQUE INDEX prc_outbound_operations_operation_key_key ON public.prc_outbound_operations USING btree (operation_key)`
 - `prc_outbound_operations_pkey`: `CREATE UNIQUE INDEX prc_outbound_operations_pkey ON public.prc_outbound_operations USING btree (id)`
 - `prc_outbound_operations_reap`: `CREATE INDEX prc_outbound_operations_reap ON public.prc_outbound_operations USING btree (lease_until) WHERE (state = 'open'::text)`
+
+#### prc_parsing_drift_signals
+
+Retention: technical.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| dedup_key | character / bpchar | NO | character(64) NOT NULL |
+| bucket_date | date / date | NO | date NOT NULL |
+| signal_code | text / text | NO | text NOT NULL |
+| stage | text / text | NO | text NOT NULL |
+| field_or_selector | text / text | NO | text NOT NULL |
+| severity | text / text | NO | text NOT NULL |
+| expected | text / text | YES | text |
+| actual | text / text | YES | text |
+| occurrences | bigint / int8 | NO | bigint DEFAULT '1'::bigint NOT NULL |
+| first_seen_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| last_seen_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| expires_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone NOT NULL |
+
+Constraints:
+- `prc_parsing_drift_signals_dedup_key_unique`: `UNIQUE (dedup_key)`
+- `prc_parsing_drift_signals_pkey`: `PRIMARY KEY (id)`
+
+Indexes:
+- `prc_parsing_drift_signals_dedup_key_unique`: `CREATE UNIQUE INDEX prc_parsing_drift_signals_dedup_key_unique ON public.prc_parsing_drift_signals USING btree (dedup_key)`
+- `prc_parsing_drift_signals_expires_at_idx`: `CREATE INDEX prc_parsing_drift_signals_expires_at_idx ON public.prc_parsing_drift_signals USING btree (expires_at)`
+- `prc_parsing_drift_signals_last_seen_idx`: `CREATE INDEX prc_parsing_drift_signals_last_seen_idx ON public.prc_parsing_drift_signals USING btree (last_seen_at)`
+- `prc_parsing_drift_signals_pkey`: `CREATE UNIQUE INDEX prc_parsing_drift_signals_pkey ON public.prc_parsing_drift_signals USING btree (id)`
+- `prc_parsing_drift_signals_severity_seen_idx`: `CREATE INDEX prc_parsing_drift_signals_severity_seen_idx ON public.prc_parsing_drift_signals USING btree (severity, last_seen_at)`
 
 #### prc_parsing_rule_events
 
@@ -5722,6 +5828,32 @@ Indexes:
 - `prc_storage_reservations_disk_object_key_key`: `CREATE UNIQUE INDEX prc_storage_reservations_disk_object_key_key ON public.prc_storage_reservations USING btree (disk, object_key)`
 - `prc_storage_reservations_pkey`: `CREATE UNIQUE INDEX prc_storage_reservations_pkey ON public.prc_storage_reservations USING btree (id)`
 - `prc_storage_reservations_upload_intent_id_key`: `CREATE UNIQUE INDEX prc_storage_reservations_upload_intent_id_key ON public.prc_storage_reservations USING btree (upload_intent_id)`
+
+#### prc_work_runtime_states
+
+Retention: technical.
+
+| Column | PostgreSQL type | Nullable | Exact column definition |
+| --- | --- | --- | --- |
+| id | bigint / int8 | NO | bigint NOT NULL |
+| work_id | uuid / uuid | NO | uuid NOT NULL |
+| namespace | text / text | NO | text NOT NULL |
+| state_key | text / text | NO | text DEFAULT ''::text NOT NULL |
+| payload | jsonb / jsonb | NO | jsonb NOT NULL |
+| expires_at | timestamp with time zone / timestamptz | YES | timestamp(0) with time zone |
+| created_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+| updated_at | timestamp with time zone / timestamptz | NO | timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL |
+
+Constraints:
+- `prc_work_runtime_states_pkey`: `PRIMARY KEY (id)`
+- `prc_work_runtime_states_unique`: `UNIQUE (work_id, namespace, state_key)`
+- `prc_work_runtime_states_work_id_foreign`: `FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE CASCADE`
+
+Indexes:
+- `prc_work_runtime_states_expires_at_idx`: `CREATE INDEX prc_work_runtime_states_expires_at_idx ON public.prc_work_runtime_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
+- `prc_work_runtime_states_pkey`: `CREATE UNIQUE INDEX prc_work_runtime_states_pkey ON public.prc_work_runtime_states USING btree (id)`
+- `prc_work_runtime_states_unique`: `CREATE UNIQUE INDEX prc_work_runtime_states_unique ON public.prc_work_runtime_states USING btree (work_id, namespace, state_key)`
+- `prc_work_runtime_states_work_ns_idx`: `CREATE INDEX prc_work_runtime_states_work_ns_idx ON public.prc_work_runtime_states USING btree (work_id, namespace)`
 
 #### pulse_aggregates
 
