@@ -231,7 +231,7 @@
         },
         {
             "path": "app/Services/Llm/Execution/ReceiptStore.php",
-            "sha256": "05d27a7b695cf1f34c48ed999585ceff3f83e1d529ce58d6670c577994991a21",
+            "sha256": "3ce3f8f301aa033b00c0d9f277da2263b8997165e2aec2322af912f69f472b15",
             "original_sha256": "020462db50f638ce73bea02f84e54ed5a9ef6967dc21ec9ea6846aefca9b2daf"
         },
         {
