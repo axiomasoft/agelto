@@ -52,6 +52,7 @@ GSFX_FIXTURE = "tests/Fixtures/ProcessCore/synthetic-estimate.gsfx"
 # suite only when SHARD is set.
 SHARDED_SUITES = {"shard": {"total": 4}, "faults": {"total": 2, "required": False}}
 FAULTS_GROUP = "faults"
+WORKER_INI_SCAN_DIR = "PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/var/www/html/docker/tests/process-core/php.d"
 # One release-quality sample or coverage shard per CI job; docker/scripts/release-quality-groups.py
 # binds them to the candidate.
 RELEASE_SAMPLE_GROUPS = ({"profile", "coverage"} | {f"coverage-{i}" for i in range(1, 5)}
@@ -935,12 +936,16 @@ def suite(folder, name):
     trees = []
     cases = []
     for label, selection, workers in pest_passes(name, parallel, selected):
+        pass_options = options
         junit = f"storage/app/testing/process-core/{folder.name}-{name}{label}.xml"
         command = [*base, "./vendor/bin/pest", "--compact", "--log-junit=" + junit]
         if workers is not None:
             # Pest workers are separate PHP processes: the -d of the runner does not reach them and the
-            # CLI default of 256 MiB exhausts a worker that executes many heavy tests.
-            command += ["--parallel", f"--processes={workers}", "--passthru-php=-d memory_limit=1G"]
+            # CLI default of 256 MiB exhausts a worker that executes many heavy tests. The limit travels as
+            # an ini directory: Pest forwards unknown options such as --passthru-php to its own --shard
+            # listing run, which rejects them.
+            command += ["--parallel", f"--processes={workers}"]
+            pass_options = [*options, "-e", WORKER_INI_SCAN_DIR]
         command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
         if name == "shard":
             # Fault tests kill real worker processes, so they never share a rig with parallel
@@ -949,7 +954,7 @@ def suite(folder, name):
         if shard is not None:
             command += ["--ci", "--shard=" + shard]
         command += selection
-        results.append(bounded_pest(folder, name, command, folder / (name + label + ".log"), options))
+        results.append(bounded_pest(folder, name, command, folder / (name + label + ".log"), pass_options))
         junit_file = folder / f"junit{label}.xml"
         copied = compose("cp", f"app:/var/www/html/{junit}", str(junit_file), check=False)
         require(copied.returncode == 0 and junit_file.is_file() and junit_file.stat().st_size > 0,

@@ -149,9 +149,11 @@ class RigGuardsTest(unittest.TestCase):
 
     def test_шард_исключает_падения_и_работает_параллельно(self):
         pest, _ = self.run_suite_commands("shard", {"SHARD": "2/4", "CORE_TEST_PARALLEL": "4"})
-        for argument in ("--shard=2/4", "--exclude-group=faults", "--parallel", "--processes=4", "--testsuite=Unit,Feature",
-                         "--passthru-php=-d memory_limit=1G"):
+        for argument in ("--shard=2/4", "--exclude-group=faults", "--parallel", "--processes=4", "--testsuite=Unit,Feature"):
             self.assertIn(argument, pest)
+        # The worker memory limit travels as an ini directory: the --shard listing run rejects --passthru-php.
+        self.assertIn(rig.WORKER_INI_SCAN_DIR, pest)
+        self.assertFalse([argument for argument in pest if argument.startswith("--passthru-php")])
 
     def test_integration_шарда_идёт_отдельным_последовательным_проходом(self):
         # Integration tests wipe the serial database and spawn OS processes, so workers must not share them.
@@ -159,6 +161,7 @@ class RigGuardsTest(unittest.TestCase):
         for argument in ("--shard=3/4", "--exclude-group=faults", "--testsuite=Integration"):
             self.assertIn(argument, integration)
         self.assertNotIn("--parallel", integration)
+        self.assertNotIn(rig.WORKER_INI_SCAN_DIR, integration)
         self.assertEqual(self.run_suite_command("shard", {"SHARD": "3/4", "CORE_TEST_PARALLEL": ""}).count("--parallel"), 0)
 
     def test_набор_падений_выполняет_все_свои_файлы_и_делится_только_по_запросу(self):
