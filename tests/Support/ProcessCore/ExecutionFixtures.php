@@ -68,6 +68,15 @@ final class ExecutionFixtures
         }
         $sync = app(ProcessAuthoritySync::class);
         $sync->ensureBaseline();
+        // Persisted pipeline concurrency settings are authoritative for managed lanes and would
+        // replace the requested limits during the sync above, so pin the full limit set on the lane rows.
+        foreach (array_keys($lanes) as $key) {
+            $limits = config('process.lanes')[$key];
+            DB::update(
+                'UPDATE prc_process_lanes SET max_outstanding = ?, max_running = ?, low_watermark = ?, refill_max = ? WHERE lane_key = ?',
+                [$limits['max_outstanding'], $limits['max_running'], $limits['low_watermark'], $limits['refill_max'], $key],
+            );
+        }
         foreach ($stages as $stage) {
             self::registerHandler($stage);
             $sync->registerHandler($stage, self::handlerVersion($stage));
