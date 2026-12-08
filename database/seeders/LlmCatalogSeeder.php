@@ -7,6 +7,7 @@ namespace Database\Seeders;
 use App\Models\Llm\LlmModel;
 use App\Models\Llm\LlmRoutingPolicy;
 use App\Models\Llm\Provider;
+use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -560,5 +561,8 @@ final class LlmCatalogSeeder extends Seeder
                 );
             }
         });
+
+        // Accounts added before a reseed get routes to newly seeded models.
+        app(ExecutionTargetRepository::class)->provisionDirectApi();
     }
 }
