@@ -539,7 +539,7 @@ test('PipelineSettingsPage рендерит все 6 вкладок, синхр�
             'llm_routing.max_failover_hops' => 4,
             'estimate_parsing.allowed_vat_rates' => ['0.22', '0.10', '0.00'],
             'estimate_parsing.usn_input_vat_rate' => '0.22',
-            'estimate_parsing.max_reasks_per_document' => 3,
+            'estimate_parsing.max_reasks_per_document' => 0,
             'document_acquisition.download_max_mb' => 512,
             'document_acquisition.skip_extensions' => ['sig', 'exe', 'bat'],
             'budget_limits.unknown_exposure_cap_usd' => '7.50',
@@ -563,7 +563,7 @@ test('PipelineSettingsPage рендерит все 6 вкладок, синхр�
     expect(app(LlmRoutingSettings::class)->triage_model_key)->toBe('gpt-6.1-terra')
         ->and(app(LlmRoutingSettings::class)->max_failover_hops)->toBe(4)
         ->and(app(EstimateParsingSettings::class)->allowed_vat_rates)->toBe([0.22, 0.1, 0.0])
-        ->and(app(EstimateParsingSettings::class)->max_reasks_per_document)->toBe(3)
+        ->and(app(EstimateParsingSettings::class)->max_reasks_per_document)->toBe(0)
         ->and(app(DocumentAcquisitionSettings::class)->download_max_mb)->toBe(512)
         ->and(app(DocumentAcquisitionSettings::class)->skip_extensions)->toBe(['sig', 'exe', 'bat'])
         ->and(app(BudgetAndLimitsSettings::class)->unknown_exposure_cap_usd)->toBe('7.50')

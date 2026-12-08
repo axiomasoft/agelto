@@ -24,7 +24,7 @@ final class ListExecutionTargets extends ListRecords
 
     public function getSubheading(): string
     {
-        return 'Модели из AgentHub, которые можно разрешить для новых запусков.';
+        return 'Модели из AgentHub, которые можно разрешить для новых запусков. Для аккаунтов с прямым API-ключом (direct_api) агенты создаются сами при сохранении аккаунта или модели и командой process:sync-analysis.';
     }
 
     protected function getHeaderActions(): array

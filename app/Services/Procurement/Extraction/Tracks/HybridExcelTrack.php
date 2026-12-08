@@ -143,17 +143,6 @@ final readonly class HybridExcelTrack
         return $row?->string('kind') === RepresentationKind::TextGrid->value;
     }
 
-    public function isHybridTrackRun(AnalysisRunSnapshot $run): bool
-    {
-        $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
-        $track = $row?->nullableString('analysis_track');
-
-        return in_array($track, [
-            ComplexityGuard::TRACK_2A_HYBRID_EXCEL,
-            ComplexityGuard::TRACK_2A_SMETA_RU_STRUCTURED,
-        ], true);
-    }
-
     /**
      * Checks whether a screened run is eligible to execute Track 2a Hybrid Excel Mapper
      * during the screening stage (requires text_grid representation, ComplexityGuard Track 2a,
@@ -496,25 +485,6 @@ final readonly class HybridExcelTrack
     ): HybridExcelExtractionOutcome {
         $parser = $this->resolveParser();
         $parsed = $parser->parseTextGrid($textGrid, $mapperOutput, $deadlineAt);
-
-        return $this->evaluateAndBuildCanonical($parsed, $mapperOutput, $meta, $filename);
-    }
-
-    /**
-     * Deterministic full-sheet extraction directly from an `.xlsx`, `.ods`, or `.xls` file.
-     *
-     * @param  array<string, mixed>  $meta
-     */
-    public function extractFromFile(
-        string $filePath,
-        string $extension,
-        ColumnMapperOutput $mapperOutput,
-        array $meta = [],
-        ?string $filename = null,
-        ?float $deadlineAt = null,
-    ): HybridExcelExtractionOutcome {
-        $parser = $this->resolveParser();
-        $parsed = $parser->parse($filePath, $extension, $mapperOutput, $deadlineAt);
 
         return $this->evaluateAndBuildCanonical($parsed, $mapperOutput, $meta, $filename);
     }

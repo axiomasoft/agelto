@@ -55,7 +55,6 @@ use App\Services\Procurement\Screening\ScreeningPolicy;
 use App\Services\Procurement\Screening\ScreeningStageCodec;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /** Only WorkFinalizer/checkpoint invokes these writes, under document + version authority. */
 final readonly class ScreeningFinalizer implements StageResultRepository
@@ -365,7 +364,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         AnalysisRunSnapshot $run,
         ScreeningOutputV2|ScreeningResult $screening,
     ): void {
-        if ($this->mapping->columnMapperContext($run->id) !== null || ! Schema::hasTable('llm_routing_policies')) {
+        if ($this->mapping->columnMapperContext($run->id) !== null) {
             return;
         }
 
@@ -410,12 +409,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
     private function resolveAndStoreExtractionContext(ProcessUuid $runId, TargetSelectionRequest $request): ?ResolvedExecutionTarget
     {
         $container = Container::getInstance();
-        if (! Schema::hasTable('llm_routing_policies')) {
-            return null;
-        }
         $hasCatalog = DB::table('llm_routing_policies')->exists()
-            || (Schema::hasTable('llm_models') && DB::table('llm_models')->exists())
-            || (Schema::hasTable('llm_accounts') && DB::table('llm_accounts')->exists());
+            || DB::table('llm_models')->exists()
+            || DB::table('llm_accounts')->exists();
         if (! $hasCatalog) {
             return null;
         }
@@ -437,7 +433,6 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $pinned = SmartTargetResolver::toPinnedContext($resolved);
         if ($resolved->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
             && ! isset($pinned->options['attached_schema'])
-            && Schema::hasTable('llm_prompts')
             && DB::table('llm_prompts')->where('key', 'extraction:attached_full')->where('is_active', true)->exists()) {
             $contract = AttachedEstimateContract::snapshot();
             $pinned = new PinnedLlmContext(

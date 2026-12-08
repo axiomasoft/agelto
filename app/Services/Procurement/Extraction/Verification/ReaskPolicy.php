@@ -31,7 +31,7 @@ final readonly class ReaskPolicy
 
     public const string DEFAULT_ESCALATION_EFFORT = 'medium';
 
-    public const int DEFAULT_MAX_REASKS = 1;
+    public const int DEFAULT_MAX_REASKS = EstimateParsingSettings::MAX_REASKS_PER_DOCUMENT_CEILING;
 
     /** @var numeric-string */
     public const string DEFAULT_BUDGET_CAP_RATIO = '0.35';

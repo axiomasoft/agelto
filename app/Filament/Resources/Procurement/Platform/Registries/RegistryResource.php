@@ -9,6 +9,7 @@ use App\Filament\Resources\Procurement\Platform\Registries\Pages\EditRegistry;
 use App\Filament\Resources\Procurement\Platform\Registries\Pages\ListRegistries;
 use App\Filament\Resources\Procurement\Platform\Registries\Schemas\RegistryForm;
 use App\Filament\Resources\Procurement\Platform\Registries\Tables\RegistriesTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Platform\Registry;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -27,15 +28,15 @@ class RegistryResource extends Resource
 
     protected static ?string $model = Registry::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Площадки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Platforms;
 
     protected static ?int $navigationSort = 20;
 
-    protected static ?string $navigationLabel = 'Реестры закупок';
+    protected static ?string $navigationLabel = 'Реестры площадок';
 
-    protected static ?string $modelLabel = 'реестр закупок';
+    protected static ?string $modelLabel = 'реестр площадки';
 
-    protected static ?string $pluralModelLabel = 'реестры закупок';
+    protected static ?string $pluralModelLabel = 'реестры площадок';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 

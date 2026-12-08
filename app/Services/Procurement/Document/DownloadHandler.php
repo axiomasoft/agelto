@@ -56,7 +56,6 @@ use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Files\MimeDetector;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Flysystem\FilesystemException;
@@ -579,13 +578,6 @@ final readonly class DownloadHandler implements StageHandler
 
     private function awaitPendingDesktopTask(DownloadProgress $progress, ExecutionContext $execution): ?StageOutcome
     {
-        if (! Schema::hasTable('prc_desktop_download_tasks')) {
-            return new StageDeferred(
-                DeferralReason::WaitingRemoteJob,
-                new RetryAt($this->clock->dbNow()->value->modify('+60 seconds')),
-            );
-        }
-
         $status = DB::table('prc_desktop_download_tasks')
             ->where('id', $progress->desktopTaskId)
             ->value('status');
@@ -628,10 +620,6 @@ final readonly class DownloadHandler implements StageHandler
         ExecutionContext $execution,
         array $settings,
     ): ?StageOutcome {
-        if (! Schema::hasTable('prc_desktop_download_tasks')) {
-            return null;
-        }
-
         $workId = $execution->lease()->workId->value->value;
         $task = LedgerRow::one(
             "SELECT id, status, route_profile_key, uploaded_blob_id, uploaded_filename, uploaded_mime,
@@ -1122,8 +1110,7 @@ final readonly class DownloadHandler implements StageHandler
     ): string {
         $workId = $execution->lease()->workId->value->value;
 
-        if (Schema::hasTable('prc_desktop_download_tasks')
-            && DB::table('prc_process_work')->where('id', $workId)->exists()) {
+        if (DB::table('prc_process_work')->where('id', $workId)->exists()) {
             $task = app(DesktopDownloadTaskRepository::class)->enqueueForWork(
                 workId: $execution->lease()->workId->value,
                 documentId: $input->documentId,
@@ -1599,9 +1586,6 @@ final readonly class DownloadHandler implements StageHandler
         if ($plan->platform !== null) {
             return $plan->platform;
         }
-        if (! Schema::hasTable('prc_documents') || ! Schema::hasTable('prc_platforms')) {
-            return null;
-        }
         $code = LedgerRow::one(
             'SELECT pl.code FROM prc_documents d JOIN prc_platforms pl ON pl.id = d.platform_id WHERE d.id = ?',
             [$input->documentId],
@@ -1614,16 +1598,14 @@ final readonly class DownloadHandler implements StageHandler
     private function acquisitionSettings(): array
     {
         try {
-            if (Schema::hasTable('prc_settings')) {
-                $settings = app(DocumentAcquisitionSettings::class);
+            $settings = app(DocumentAcquisitionSettings::class);
 
-                return [
-                    'transportMode' => $settings->eis_download_transport_mode,
-                    'maxHttpFailures' => $settings->eis_http_failures_before_browser_fallback,
-                    'anubisImmediate' => $settings->eis_anubis_immediate_browser_fallback,
-                    'routeProfileKey' => $settings->eis_download_route_profile,
-                ];
-            }
+            return [
+                'transportMode' => $settings->eis_download_transport_mode,
+                'maxHttpFailures' => $settings->eis_http_failures_before_browser_fallback,
+                'anubisImmediate' => $settings->eis_anubis_immediate_browser_fallback,
+                'routeProfileKey' => $settings->eis_download_route_profile,
+            ];
         } catch (MissingSettings|QueryException) {
             // Fall back to safe defaults in isolated unit contexts without seeded settings.
         }

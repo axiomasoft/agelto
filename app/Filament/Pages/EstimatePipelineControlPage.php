@@ -8,6 +8,7 @@ use App\Actions\Procurement\Estimate\RecordLlmAccountTopUpAction;
 use App\Actions\Procurement\Estimate\RetryPipelineFailuresAction;
 use App\Actions\Procurement\Estimate\TogglePipelineAutomationAction;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Guards\Admin\Permissions\ProviderPermission;
@@ -43,9 +44,9 @@ final class EstimatePipelineControlPage extends Page
 
     protected static ?string $slug = 'estimate-pipeline-control';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Processing;
 
-    protected static ?int $navigationSort = 15;
+    protected static ?int $navigationSort = 5;
 
     protected static string|\BackedEnum|null $navigationIcon = Heroicon::OutlinedCpuChip;
 

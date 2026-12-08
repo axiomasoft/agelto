@@ -35,6 +35,20 @@ test('routes/console.php регистрирует все 6 плановых за
     }
 });
 
+test('routes/console.php не регистрирует одну и ту же команду дважды', function (): void {
+    $schedule = app(Schedule::class);
+    $before = count($schedule->events());
+
+    require base_path('routes/console.php');
+
+    $commands = collect(array_slice($schedule->events(), $before))
+        ->map(static fn (Event $event): string => (string) ($event->command ?? $event->description))
+        ->filter(static fn (string $command): bool => $command !== '')
+        ->values();
+
+    expect($commands->duplicates()->all())->toBe([]);
+});
+
 test('llm:billing:sync корректно завершается без OPENAI_ADMIN_KEY и валидирует --days', function (): void {
     config(['llm.credentials.openai_admin' => '']);
 

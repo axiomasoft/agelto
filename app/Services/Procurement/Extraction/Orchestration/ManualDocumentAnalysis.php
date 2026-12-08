@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
+use App\Exceptions\Llm\OperationDenied;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
@@ -14,6 +15,7 @@ use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -33,11 +35,26 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         private RerunAnalysisAction $reruns,
         private RunStoreRepository $runs,
         private ProcessTransaction $transactions,
+        private AnalysisTargetSelector $selector,
     ) {}
 
     public function request(int $documentId, ProcessUuid $commandId, PinnedLlmContext $context, int $actorId, bool $forceFresh = false): void
     {
         $this->transactions->run(fn () => $this->requests->enqueueLocked($documentId, $commandId, $context, $actorId, $forceFresh));
+    }
+
+    /**
+     * Re-runs an analysis on the target the routing policies choose now, the same way the
+     * automatic pipeline admits a document, instead of a fixed environment profile.
+     *
+     * @throws OperationDenied when every route is exhausted
+     */
+    public function requestRoutedRerun(Analysis $analysis, int $actorId): void
+    {
+        $candidate = $this->analyses->rerunCandidate($analysis->document_version_id)
+            ?? throw new InvalidArgumentException('Для повторного анализа нужно подготовленное представление документа.');
+
+        $this->requestRerun($analysis, $this->selector->selectForDocument($candidate), $actorId);
     }
 
     public function requestRerun(Analysis $analysis, PinnedLlmContext $context, int $actorId): void

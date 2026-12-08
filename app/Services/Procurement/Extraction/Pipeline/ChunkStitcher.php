@@ -22,7 +22,6 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
-use Illuminate\Support\Facades\Schema;
 
 /** Deterministic merge: read-only overlap context and split boundary reconciliation by (source_position_number, source_anchor). */
 final class ChunkStitcher
@@ -235,28 +234,26 @@ final class ChunkStitcher
         $passport = $passportOverride ?? [];
 
         try {
-            if (Schema::hasTable('prc_analysis_runs')) {
-                $row = LedgerRow::one(
-                    'SELECT screening_result::text AS screening_result, analysis_track FROM prc_analysis_runs WHERE id = ?',
-                    [$plan->run->id->value],
-                );
-                if ($row !== null) {
-                    $rawScreening = $row->nullableString('screening_result');
-                    if (is_string($rawScreening) && $rawScreening !== '') {
-                        $decoded = json_decode($rawScreening, true);
-                        if (is_array($decoded)) {
-                            $subtype = $decoded['estimate_subtype'] ?? null;
-                            if (is_string($subtype) && $subtype !== '' && ! is_string($passport['estimate_subtype'] ?? null)) {
-                                $passport['estimate_subtype'] = $subtype;
-                            }
-                            if (is_string($decoded['document_type'] ?? null) && ! is_string($passport['document_type'] ?? null)) {
-                                $passport['document_type'] = $decoded['document_type'];
-                            }
+            $row = LedgerRow::one(
+                'SELECT screening_result::text AS screening_result, analysis_track FROM prc_analysis_runs WHERE id = ?',
+                [$plan->run->id->value],
+            );
+            if ($row !== null) {
+                $rawScreening = $row->nullableString('screening_result');
+                if (is_string($rawScreening) && $rawScreening !== '') {
+                    $decoded = json_decode($rawScreening, true);
+                    if (is_array($decoded)) {
+                        $subtype = $decoded['estimate_subtype'] ?? null;
+                        if (is_string($subtype) && $subtype !== '' && ! is_string($passport['estimate_subtype'] ?? null)) {
+                            $passport['estimate_subtype'] = $subtype;
+                        }
+                        if (is_string($decoded['document_type'] ?? null) && ! is_string($passport['document_type'] ?? null)) {
+                            $passport['document_type'] = $decoded['document_type'];
                         }
                     }
-                    if (! is_string($passport['analysis_track'] ?? null) && ($track = $row->nullableString('analysis_track')) !== null) {
-                        $passport['analysis_track'] = $track;
-                    }
+                }
+                if (! is_string($passport['analysis_track'] ?? null) && ($track = $row->nullableString('analysis_track')) !== null) {
+                    $passport['analysis_track'] = $track;
                 }
             }
         } catch (\Throwable) {

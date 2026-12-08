@@ -13,7 +13,6 @@ use App\Enums\Llm\ReceiptOutcome;
 use App\Models\Llm\LlmModel;
 use App\Services\Llm\Execution\ReceiptPolicy;
 use Illuminate\Container\Container;
-use Illuminate\Support\Facades\Schema;
 
 final readonly class AgentHubReceiptPolicy implements ReceiptPolicy
 {
@@ -155,7 +154,7 @@ final readonly class AgentHubReceiptPolicy implements ReceiptPolicy
 
         try {
             $container = Container::getInstance();
-            if (! $container->bound('db') || ! Schema::hasTable('llm_models')) {
+            if (! $container->bound('db')) {
                 return null;
             }
 

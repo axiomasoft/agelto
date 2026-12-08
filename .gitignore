@@ -115,6 +115,7 @@ Old/bootstrap/ssr
 app/Console/Commands/Playground.php
 project_context.txt
 .playwright-mcp
+/scripts/playwright-mcp.sh
 
 # Owner-filled production host profile: it can name secret files and infrastructure values,
 # but must never be committed. The checked-in example is the schema documentation.

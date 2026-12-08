@@ -6,6 +6,8 @@ namespace App\Filament\Resources\Procurement\Ai\LlmModels\Pages;
 
 use App\Filament\Resources\Procurement\Ai\LlmModels\LlmModelResource;
 use App\Filament\Resources\Procurement\Ai\LlmModels\Schemas\LlmModelForm;
+use App\Models\Llm\LlmModel;
+use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Validation\ValidationException;
 
@@ -23,5 +25,12 @@ class CreateLlmModel extends CreateRecord
         }
 
         return $sanitized;
+    }
+
+    protected function afterCreate(): void
+    {
+        /** @var LlmModel $record */
+        $record = $this->getRecord();
+        app(ExecutionTargetRepository::class)->provisionDirectApi(modelId: $record->id);
     }
 }

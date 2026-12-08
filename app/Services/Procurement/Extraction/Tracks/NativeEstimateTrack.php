@@ -33,7 +33,6 @@ use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
-use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Settings\EstimateParsingSettings;
 use App\Support\Numbers\DecimalNormalizer;
 use Illuminate\Database\QueryException;
@@ -64,7 +63,6 @@ final readonly class NativeEstimateTrack
     public function __construct(
         private AnalysisRepresentation $representation,
         private AttachedEstimateContract $contract = new AttachedEstimateContract,
-        private EstimateWriter $writer = new EstimateWriter,
         private ?EstimateParsingSettings $settings = null,
     ) {}
 
@@ -221,25 +219,6 @@ final readonly class NativeEstimateTrack
                 procurement: $procurementId,
                 platform: $platformId,
             );
-        }
-
-        return $documents;
-    }
-
-    /**
-     * Direct persistence path inside caller transaction ($0 LLM cost).
-     *
-     * @return non-empty-list<CanonicalEstimateDocument>
-     */
-    public function executeAndPersistLocked(
-        AnalysisRunSnapshot $run,
-        ?int $procurementId,
-        ?int $platformId,
-        ?ExecutionContext $context = null,
-    ): array {
-        $documents = $this->buildCanonicalDocuments($run, $procurementId, $platformId, $context);
-        foreach ($documents as $document) {
-            $this->writer->writeEstimate($document);
         }
 
         return $documents;

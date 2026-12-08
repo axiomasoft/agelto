@@ -8,6 +8,7 @@ use App\Filament\Resources\Procurement\Ai\DatasetExamples\Pages\ListDatasetExamp
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\Pages\ViewDatasetExample;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\Schemas\DatasetExampleInfolist;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\Tables\DatasetExamplesTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Ai\DatasetExample;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -26,9 +27,9 @@ class DatasetExampleResource extends Resource
 
     protected static ?string $model = DatasetExample::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiQuality;
 
-    protected static ?int $navigationSort = 58;
+    protected static ?int $navigationSort = 20;
 
     protected static ?string $navigationLabel = 'Эталонные ответы';
 

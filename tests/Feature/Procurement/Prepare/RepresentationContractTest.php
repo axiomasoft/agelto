@@ -9,7 +9,6 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\RepresentationStoreRepository;
 use App\Services\Procurement\Document\StoredDocumentWriter;
 use App\Services\Procurement\Prepare\DocumentFormatRegistry;
-use App\Services\Procurement\Prepare\RepresentationResolver;
 use App\Services\Procurement\Prepare\Strategies\ScanStrategy;
 use App\Services\Storage\FileLocationResolver;
 use Illuminate\Database\QueryException;
@@ -78,57 +77,6 @@ test('разные kind одной версии живут рядом, allFor в
     DocumentRepresentation::factory()->create(['document_version_id' => $version->id, 'kind' => RepresentationKind::TextGrid]);
 
     expect(app(RepresentationStoreRepository::class)->allFor($version))->toHaveCount(2);
-});
-
-test('резолвер без представлений отдаёт оригинал версии', function () {
-    $version = DocumentVersion::factory()->create([
-        'extension' => 'xlsx',
-        'mime' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'storage_path' => 'documents/bb/original.xlsx',
-    ]);
-
-    expect(app(RepresentationResolver::class)->forLlm($version))->toBe([
-        'storagePath' => 'documents/bb/original.xlsx',
-        'disk' => (string) config('documents.disk'),
-        'extension' => 'xlsx',
-        'mime' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    ]);
-});
-
-test('резолвер с представлением pdf отдаёт его вместо оригинала', function () {
-    $version = DocumentVersion::factory()->create([
-        'extension' => 'xlsx',
-        'mime' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'storage_path' => 'documents/bb/original.xlsx',
-    ]);
-
-    DocumentRepresentation::factory()->create([
-        'document_version_id' => $version->id,
-        'kind' => RepresentationKind::Pdf,
-        'storage_path' => 'documents/bb/original.prepared.pdf',
-        'disk' => app(FileLocationResolver::class)->currentDocumentsDisk(),
-        'mime' => 'application/pdf',
-    ]);
-
-    expect(app(RepresentationResolver::class)->forLlm($version))->toBe([
-        'storagePath' => 'documents/bb/original.prepared.pdf',
-        'disk' => (string) config('documents.disk'),
-        'extension' => 'pdf',
-        'mime' => 'application/pdf',
-    ]);
-});
-
-test('резолвер отдаёт диск представления, если тот записан явно (производные эталонов)', function () {
-    $version = DocumentVersion::factory()->create();
-
-    DocumentRepresentation::factory()->create([
-        'document_version_id' => $version->id,
-        'kind' => RepresentationKind::Pdf,
-        'storage_path' => 'EST-XLSX-AKT-001/derived/whole.pdf',
-        'disk' => 'estimates',
-    ]);
-
-    expect(app(RepresentationResolver::class)->forLlm($version)['disk'])->toBe('estimates');
 });
 
 test('registry закрывает known extensions и не даёт catch-all для неизвестного формата', function () {

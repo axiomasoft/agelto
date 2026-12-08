@@ -12,6 +12,7 @@ use App\Filament\Resources\Procurement\Estimates\RelationManagers\CandidateRunsR
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\ItemsRelationManager;
 use App\Filament\Resources\Procurement\Estimates\Schemas\EstimateInfolist;
 use App\Filament\Resources\Procurement\Estimates\Tables\EstimatesTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Estimate\Estimate;
 use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
@@ -37,7 +38,7 @@ class EstimateResource extends Resource implements HasOwnerVisibilityQuery
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTableCells;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Закупки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Procurements;
 
     protected static ?int $navigationSort = 20;
 

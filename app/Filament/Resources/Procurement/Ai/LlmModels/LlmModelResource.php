@@ -9,6 +9,7 @@ use App\Filament\Resources\Procurement\Ai\LlmModels\Pages\EditLlmModel;
 use App\Filament\Resources\Procurement\Ai\LlmModels\Pages\ListLlmModels;
 use App\Filament\Resources\Procurement\Ai\LlmModels\Schemas\LlmModelForm;
 use App\Filament\Resources\Procurement\Ai\LlmModels\Tables\LlmModelsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\LlmModel;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -29,11 +30,11 @@ class LlmModelResource extends Resource
 
     protected static ?string $model = LlmModel::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiConnections;
 
-    protected static ?int $navigationSort = 15;
+    protected static ?int $navigationSort = 20;
 
-    protected static ?string $navigationLabel = 'Каталог моделей ИИ';
+    protected static ?string $navigationLabel = 'Модели';
 
     protected static ?string $modelLabel = 'модель ИИ';
 

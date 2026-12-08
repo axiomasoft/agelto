@@ -13,7 +13,6 @@ use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Models\Procurement\Ai\Analysis;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
-use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -168,9 +167,9 @@ class ViewAnalysis extends ViewRecord
                 $actor = Auth::id();
                 abort_unless(is_int($actor), 403);
                 try {
-                    app(ManualDocumentAnalysis::class)->requestRerun($record, app(AnalysisProviderConnections::class)->preferred()->context, $actor);
+                    app(ManualDocumentAnalysis::class)->requestRoutedRerun($record, $actor);
                 } catch (OperationDenied|\InvalidArgumentException) {
-                    Notification::make()->title('Повторный разбор недоступен: проверьте текущую работу и профиль анализа.')->warning()->send();
+                    Notification::make()->title('Повторный разбор недоступен: проверьте текущую работу и маршруты ИИ.')->warning()->send();
 
                     return;
                 }

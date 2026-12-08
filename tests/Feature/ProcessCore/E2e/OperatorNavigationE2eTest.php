@@ -126,7 +126,10 @@ test('навигация и все страницы админки рендер�
         'Закупки',
         'Площадки',
         'Сбор и обработка',
-        'Настройка ИИ',
+        'ИИ · Подключения',
+        'ИИ · Маршрутизация',
+        'ИИ · Инструкции',
+        'ИИ · Качество',
         'Прокси',
         'Прокси · Диагностика',
         'Система',
@@ -143,19 +146,19 @@ test('навигация и все страницы админки рендер�
         PlatformResource::class => 'Площадки',
         RegistryResource::class => 'Площадки',
         StatusMappingResource::class => 'Площадки',
-        PlatformCheckResource::class => 'Площадки',
+        PlatformCheckResource::class => 'Сбор и обработка',
         ParsingRuleSetResource::class => 'Площадки',
         CrawlerResource::class => 'Сбор и обработка',
-        FixtureResource::class => 'Настройка ИИ',
-        DatasetExampleResource::class => 'Настройка ИИ',
-        ExecutionTargetResource::class => 'Настройка ИИ',
-        ProviderResource::class => 'Настройка ИИ',
-        LlmModelResource::class => 'Настройка ИИ',
-        LlmAccountResource::class => 'Настройка ИИ',
-        LlmRoutingPolicyResource::class => 'Настройка ИИ',
-        PromptResource::class => 'Настройка ИИ',
-        ParsingDictionaryResource::class => 'Настройка ИИ',
-        PromptSuggestionResource::class => 'Настройка ИИ',
+        FixtureResource::class => 'ИИ · Качество',
+        DatasetExampleResource::class => 'ИИ · Качество',
+        ExecutionTargetResource::class => 'ИИ · Подключения',
+        ProviderResource::class => 'ИИ · Подключения',
+        LlmModelResource::class => 'ИИ · Подключения',
+        LlmAccountResource::class => 'ИИ · Подключения',
+        LlmRoutingPolicyResource::class => 'ИИ · Маршрутизация',
+        PromptResource::class => 'ИИ · Инструкции',
+        ParsingDictionaryResource::class => 'ИИ · Инструкции',
+        PromptSuggestionResource::class => 'ИИ · Инструкции',
         OperationLogResource::class => 'Сбор и обработка',
         ControlScopeResource::class => 'Сбор и обработка',
         IncidentResource::class => 'Сбор и обработка',
@@ -164,7 +167,7 @@ test('навигация и все страницы админки рендер�
     ];
 
     foreach ($expectedResources as $resourceClass => $expectedGroup) {
-        expect($resourceClass::getNavigationGroup())->toBe($expectedGroup);
+        expect($resourceClass::getNavigationGroup()?->getLabel())->toBe($expectedGroup);
     }
     $proxymaPages = [Endpoints::class, Routes::class, RouteProfiles::class, BindingsPage::class,
         PolicyInspector::class, BudgetsPage::class, HealthPage::class, AttemptsPage::class, AuditPage::class];

@@ -56,14 +56,6 @@ enum ProcurementStatus: string implements HasColor, HasLabel
         };
     }
 
-    public function isFailed(): bool
-    {
-        return match ($this) {
-            self::Cancelled, self::Unsuccessful => true,
-            default => false,
-        };
-    }
-
     public function isPositiveTerminal(): bool
     {
         return match ($this) {

@@ -87,134 +87,128 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 
 ### Schema support and handler activation
 
-| Item | SchemaSupportedStages | Active real handlers | Fixture-only (testing) |
-| --- | --- | --- | --- |
-| P1.1 |  |  |  |
-| P1.6 | listing, detail, status_refresh, download |  | listing, detail, status_refresh, download |
-| P2.18 | listing, detail, status_refresh, download | listing, detail, status_refresh | download |
-| P3.1 | listing, detail, status_refresh, download, prepare, screening | listing, detail, status_refresh | download, prepare, screening |
-| P3.5 | listing, detail, status_refresh, download, prepare, screening | listing, detail, status_refresh, download, prepare | screening |
-| P3.8 | listing, detail, status_refresh, download, prepare, screening, extraction, publication | listing, detail, status_refresh, download, prepare | screening, extraction, publication |
-| P3.13 | listing, detail, status_refresh, download, prepare, screening, extraction, publication | listing, detail, status_refresh, download, prepare, screening, extraction, publication |  |
+| SchemaSupportedStages | Active real handlers | Fixture-only (testing) |
+| --- | --- | --- |
+| listing, detail, status_refresh, download, prepare, screening, extraction, publication | listing, detail, status_refresh, download, prepare, screening, extraction, publication |  |
 
 ### Concrete subjects and ancestors
 
-| Stage | Owner FK / type | FK installed | Full subject set | Fence |
-| --- | --- | --- | --- | --- |
-| listing | crawl_block_id → prc_crawl_blocks.id / uuid | P1.6 | prc_crawl_blocks | head_generation/input_revision; cursor checkpoint не увеличивает head |
-| detail | procurement_id → prc_procurements.id / bigint | P1.6 | prc_procurements | head_generation/incoming revision/detail cycle |
-| status_refresh | procurement_id → prc_procurements.id / bigint | P1.6 | prc_procurements | head_generation/status_cycle_seq/next_status_due_at |
-| download | document_id → prc_documents.id / bigint | P1.6 | prc_documents | head_generation/current_version_id/access_descriptor_version; revalidate остаётся download intent |
-| prepare | document_version_id → prc_document_versions.id / bigint | P3.1 | prc_documents, prc_document_versions | document head, immutable version, pinned preparation recipe |
-| screening | document_version_id → prc_document_versions.id / bigint | P3.1 | prc_documents, prc_document_versions | document head, immutable version/representation, recipe |
-| extraction | analysis_window_id → prc_analysis_windows.id / uuid | P3.8 | prc_documents, prc_document_versions, prc_analysis_runs, prc_analysis_windows | document/version/run/window links, heads, recipe, analysis generation; attached document dialogue owns work by analysis_run_id and locks document, version and run |
-| publication | analysis_run_id → prc_analysis_runs.id / uuid | P3.8 | prc_documents, prc_document_versions, prc_analysis_runs | document head + version analysis_generation/current_analysis_run_id |
-
-### Migration ownership and disposition
-
-| Migration | Disposition | Owner | Rule |
+| Stage | Owner FK / type | Full subject set | Fence |
 | --- | --- | --- | --- |
-| `0001_01_01_000000_create_users_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `0001_01_01_000001_create_cache_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `0001_01_01_000002_create_jobs_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100000_create_prc_platforms_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100001_create_prc_registries_table.php` | adapt | P2.14 | Canonical platform-scoped primary identity and single EIS extension writer baseline cutover. |
-| `2026_07_04_100002_create_prc_status_mappings_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100005_create_ref_okpd2_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100006_create_ref_ktru_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100007_create_ref_okved2_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100008_create_ref_kbk_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100009_create_org_organizations_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100010_create_prc_procurement_parties_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100011_create_prc_procurements_table.php` | adapt_baseline | P2.18 | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
-| `2026_07_04_100012_create_prc_revisions_table.php` | adapt_baseline | P2.18 | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
-| `2026_07_04_100013_create_prc_events_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100014_create_prc_lots_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100015_create_prc_items_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100016_create_prc_financing_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100017_create_prc_eis_details_table.php` | adapt | P2.14 | Canonical platform-scoped primary identity and single EIS extension writer baseline cutover. |
-| `2026_07_04_100018_create_prc_documents_table.php` | adapt_baseline | P2.18 | Atomic acquisition cutover; versioned source document reference descriptor. |
-| `2026_07_04_100019_create_prc_document_versions_table.php` | rewrite-baseline | P3.5 | Complete canonical tuple/disk requirements, version bytea hash, immutable metadata and no legacy NULL tuple or partial uniqueness. |
-| `2026_07_04_100020_create_prc_protocols_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100021_create_prc_bids_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100022_create_prc_awards_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100023_create_prc_clarifications_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100024_create_prc_cancellations_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100025_create_prc_ai_analyses_table.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
-| `2026_07_04_100027_create_llm_providers_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100029_create_llm_prompts_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100030_create_prc_ai_dataset_examples_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100031_create_prc_ai_eval_runs_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100032_create_prc_ai_eval_results_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100033_create_prc_estimates_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100034_create_prc_estimate_sections_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100035_create_prc_estimate_items_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100036_create_prc_estimate_resources_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100037_create_prc_estimate_totals_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100038_create_prc_crawlers_table.php` | adapt_baseline | P2.18 | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
-| `2026_07_04_100044_create_prc_ignored_items_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_04_100047_setup_pg_partman.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
-| `2026_07_09_000001_create_pulse_tables.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_09_100052_create_prc_ai_corrections_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_27_100053_create_prc_ai_fixtures_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_27_100055_create_prc_document_representations_table.php` | rewrite-baseline | P3.5 | Complete canonical tuple/disk requirements, version bytea hash, immutable metadata and no legacy NULL tuple or partial uniqueness. |
-| `2026_07_27_100057_create_prc_estimate_work_types_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_07_28_100058_create_prc_ai_prompt_suggestions_table.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
-| `2026_08_05_100068_enable_db_observability_extensions.php` | keep_infrastructure | baseline | Сохранить infrastructure; full DB reset удаляет partman metadata вне public. |
-| `2026_08_07_100078_create_prc_okpd2_nodes_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_08_08_100085_create_prc_platform_checks_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_08_09_099999_create_prc_settings_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_10_08_100104_catalog_raw_artifacts.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_10_23_100000_create_org_organization_identifiers_table.php` | keep | baseline | Существующий CREATE, без изменений в P1.1. |
-| `2026_10_25_100000_create_prc_process_ledger_tables.php` | adapt_baseline | P3.8 | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
-| `2026_10_25_100000_create_prc_process_network_tables.php` | adapt_baseline | P2.18 | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
-| `2026_10_25_100001_create_prc_request_observation_tables.php` | create | P1.6 | P1.6 durable request attempt/observation carriers execution#s04; network FKs добавляет P2.1. |
-| `2026_10_28_100000_create_prc_process_projection_tables.php` | create | P1.15 | P1.15 projection states, totals and receipts; exact isolated PostgreSQL catalog and schema captured. |
-| `2026_10_28_100002_create_prc_acquisition_snapshot_tables.php` | create | P2.16 | Durable immutable detail observations and recurring status cycles; runtime binding remains P2.18. |
-| `2026_10_31_100000_create_prc_acquisition_schedules_table.php` | create | P2.18 | Durable profile/kind schedule; allocation and next_due advancement share one transaction. |
-| `2026_11_01_100000_create_prc_document_storage_tables.php` | rewrite-baseline | P3.5 | Complete canonical tuple/disk requirements, version bytea hash, immutable metadata and no legacy NULL tuple or partial uniqueness. |
-| `2026_11_02_100000_create_prc_analysis_tables.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
-| `2026_11_02_100001_create_llm_request_ledger.php` | rewrite | P3.13 | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
-| `2026_11_02_100002_create_llm_assets.php` | create | P3.12 | Canonical files/cache identity and fenced physical creation ownership; no paid runtime activation. |
-| `2026_11_11_100000_create_prc_proxyma_adapter_links.php` | create | Proxyma:P9.2 | P10.3 Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. PLAN2:P2.4 adds rollback for the owned schema objects. |
-| `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | PARSING:W1 | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
-| `2026_11_30_100000_create_llm_execution_targets_and_async.php` | create and alter | AgentHub bridge | Cache catalog targets, track asynchronous calls and commit immutable attached document results. |
-| `2026_12_06_100000_create_prc_desktop_workstations_tables.php` | create | Desktop workstation sync | Create desktop workstation registrations, 1:1 Proxyma profile bindings and idempotent capture inbox. |
-| `2026_12_08_100000_add_webhook_event_ids_to_llm_async_operations.php` | alter | P2.3 | Add durable webhook_event_ids jsonb deduplication column to llm_async_operations seeded from last_webhook_event_id. |
-| `2026_12_08_100001_create_prc_desktop_download_tasks_table.php` | create | P0.3 | Create prc_desktop_download_tasks table for dual-plane MV3 desktop downloads. |
-| `2026_12_08_100002_create_llm_parsing_dictionaries_tables.php` | create | P0.3 | Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables. |
-| `2026_12_08_100007_create_prc_archive_entry_reservations_table.php` | create | P3.5 | Create prc_archive_entry_reservations table for atomic recursive archive entry/byte reservation across concurrent siblings. |
+| listing | crawl_block_id → prc_crawl_blocks.id / uuid | prc_crawl_blocks | head_generation/input_revision; cursor checkpoint не увеличивает head |
+| detail | procurement_id → prc_procurements.id / bigint | prc_procurements | head_generation/incoming revision/detail cycle |
+| status_refresh | procurement_id → prc_procurements.id / bigint | prc_procurements | head_generation/status_cycle_seq/next_status_due_at |
+| download | document_id → prc_documents.id / bigint | prc_documents | head_generation/current_version_id/access_descriptor_version; revalidate остаётся download intent |
+| prepare | document_version_id → prc_document_versions.id / bigint | prc_documents, prc_document_versions | document head, immutable version, pinned preparation recipe |
+| screening | document_version_id → prc_document_versions.id / bigint | prc_documents, prc_document_versions | document head, immutable version/representation, recipe |
+| extraction | analysis_window_id → prc_analysis_windows.id / uuid | prc_documents, prc_document_versions, prc_analysis_runs, prc_analysis_windows | document/version/run/window links, heads, recipe, analysis generation; attached document dialogue owns work by analysis_run_id and locks document, version and run |
+| publication | analysis_run_id → prc_analysis_runs.id / uuid | prc_documents, prc_document_versions, prc_analysis_runs | document head + version analysis_generation/current_analysis_run_id |
 
-### Legacy lifecycle
+### Migration disposition
 
-| Table | Writer cutover | Last reader/table removal | Replacement |
-| --- | --- | --- | --- |
-| prc_crawler_runs | P2.18 | P2.18 | prc_process_runs + prc_crawl_runs/prc_crawl_blocks |
-| prc_crawler_proxy | P2.6 | P2.6 | pxm_route_profiles + pxm_route_profile_members |
-| prc_proxy_targets | P2.6 | P2.6 | pxm_route_target_health |
-| prc_proxy_checks | P2.6 | P2.6 | pxm_attempts + prc_observations |
-| prc_source_circuits | P2.6 | P2.18 | prc_control_scopes + network health; historical read-only UI до P2.18 |
-| prc_source_incidents | P1.14 | P3.17 | prc_process_incidents; legacy sidebar/read API сохранить до P3.17 |
-| prc_fetches | P2.6 | P3.17 | pxm_attempts + prc_observations |
-| prc_operation_logs | P1.14 | P3.17 | prc_process_transitions + incidents |
-| prc_ai_analysis_runs | P3.13 | P3.13 | prc_analysis_runs; existing AnalysisRun FQCN mapping прежний до atomic swap |
-| llm_calls | P3.13 | P3.13 | llm_provider_calls; existing LlmCall FQCN mapping прежний до atomic swap |
+| Migration | Disposition | Rule |
+| --- | --- | --- |
+| `0001_01_01_000000_create_users_table.php` | keep | Существующий CREATE, без изменений. |
+| `0001_01_01_000001_create_cache_table.php` | keep | Существующий CREATE, без изменений. |
+| `0001_01_01_000002_create_jobs_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100000_create_prc_platforms_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100001_create_prc_registries_table.php` | adapt | Canonical platform-scoped primary identity and single EIS extension writer baseline cutover. |
+| `2026_07_04_100002_create_prc_status_mappings_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100005_create_ref_okpd2_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100006_create_ref_ktru_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100007_create_ref_okved2_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100008_create_ref_kbk_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100009_create_org_organizations_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100010_create_prc_procurement_parties_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100011_create_prc_procurements_table.php` | adapt_baseline | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
+| `2026_07_04_100012_create_prc_revisions_table.php` | adapt_baseline | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
+| `2026_07_04_100013_create_prc_events_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100014_create_prc_lots_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100015_create_prc_items_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100016_create_prc_financing_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100017_create_prc_eis_details_table.php` | adapt | Canonical platform-scoped primary identity and single EIS extension writer baseline cutover. |
+| `2026_07_04_100018_create_prc_documents_table.php` | adapt_baseline | Atomic acquisition cutover; versioned source document reference descriptor. |
+| `2026_07_04_100019_create_prc_document_versions_table.php` | rewrite-baseline | Complete canonical tuple/disk requirements, version bytea hash, immutable metadata and no legacy NULL tuple or partial uniqueness. |
+| `2026_07_04_100020_create_prc_protocols_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100021_create_prc_bids_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100022_create_prc_awards_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100023_create_prc_clarifications_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100024_create_prc_cancellations_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100025_create_prc_ai_analyses_table.php` | rewrite | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
+| `2026_07_04_100027_create_llm_providers_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100029_create_llm_prompts_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100030_create_prc_ai_dataset_examples_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100031_create_prc_ai_eval_runs_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100032_create_prc_ai_eval_results_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100033_create_prc_estimates_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100034_create_prc_estimate_sections_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100035_create_prc_estimate_items_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100036_create_prc_estimate_resources_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100037_create_prc_estimate_totals_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100038_create_prc_crawlers_table.php` | adapt_baseline | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
+| `2026_07_04_100044_create_prc_ignored_items_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_04_100047_setup_pg_partman.php` | rewrite | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
+| `2026_07_09_000001_create_pulse_tables.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_09_100052_create_prc_ai_corrections_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_27_100053_create_prc_ai_fixtures_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_27_100055_create_prc_document_representations_table.php` | rewrite-baseline | Complete canonical tuple/disk requirements, version bytea hash, immutable metadata and no legacy NULL tuple or partial uniqueness. |
+| `2026_07_27_100057_create_prc_estimate_work_types_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_07_28_100058_create_prc_ai_prompt_suggestions_table.php` | rewrite | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
+| `2026_08_05_100068_enable_db_observability_extensions.php` | keep_infrastructure | Сохранить infrastructure; full DB reset удаляет partman metadata вне public. |
+| `2026_08_07_100078_create_prc_okpd2_nodes_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_08_08_100085_create_prc_platform_checks_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_08_09_099999_create_prc_settings_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_10_08_100104_catalog_raw_artifacts.php` | keep | Существующий CREATE, без изменений. |
+| `2026_10_23_100000_create_org_organization_identifiers_table.php` | keep | Существующий CREATE, без изменений. |
+| `2026_10_25_100000_create_prc_process_ledger_tables.php` | adapt_baseline | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
+| `2026_10_25_100000_create_prc_process_network_tables.php` | adapt_baseline | Atomic acquisition producer, profile, provenance and adapter owner cutover. |
+| `2026_10_25_100001_create_prc_request_observation_tables.php` | create | durable request attempt/observation carriers; network FKs добавляет. |
+| `2026_10_28_100000_create_prc_process_projection_tables.php` | create | projection states, totals and receipts; exact isolated PostgreSQL catalog and schema captured. |
+| `2026_10_28_100002_create_prc_acquisition_snapshot_tables.php` | create | Durable immutable detail observations and recurring status cycles; runtime binding remains. |
+| `2026_10_31_100000_create_prc_acquisition_schedules_table.php` | create | Durable profile/kind schedule; allocation and next_due advancement share one transaction. |
+| `2026_11_01_100000_create_prc_document_storage_tables.php` | rewrite-baseline | Complete canonical tuple/disk requirements, version bytea hash, immutable metadata and no legacy NULL tuple or partial uniqueness. |
+| `2026_11_02_100000_create_prc_analysis_tables.php` | rewrite | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
+| `2026_11_02_100001_create_llm_request_ledger.php` | rewrite | Canonical AI recipe/chunk/publication and provider-ledger consumer cutover. |
+| `2026_11_02_100002_create_llm_assets.php` | create | Canonical files/cache identity and fenced physical creation ownership; no paid runtime activation. |
+| `2026_11_11_100000_create_prc_proxyma_adapter_links.php` | create | Q1-approved getTable carrier imports only; original DDL and pinned baseline migrations retained. adds rollback for the owned schema objects. |
+| `2026_11_28_100000_create_prc_parsing_rule_tables.php` | create | Create declarative parsing rule sets, immutable rule versions and append-only audit events. |
+| `2026_11_30_100000_create_llm_execution_targets_and_async.php` | create and alter | Cache catalog targets, track asynchronous calls and commit immutable attached document results. |
+| `2026_12_06_100000_create_prc_desktop_workstations_tables.php` | create | Create desktop workstation registrations, 1:1 Proxyma profile bindings and idempotent capture inbox. |
+| `2026_12_08_100000_add_webhook_event_ids_to_llm_async_operations.php` | alter | Add durable webhook_event_ids jsonb deduplication column to llm_async_operations seeded from last_webhook_event_id. |
+| `2026_12_08_100001_create_prc_desktop_download_tasks_table.php` | create | Create prc_desktop_download_tasks table for dual-plane MV3 desktop downloads. |
+| `2026_12_08_100002_create_llm_parsing_dictionaries_tables.php` | create | Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables. |
+| `2026_12_08_100007_create_prc_archive_entry_reservations_table.php` | create | Create prc_archive_entry_reservations table for atomic recursive archive entry/byte reservation across concurrent siblings. |
+
+### Legacy tables
+
+| Table | Replacement |
+| --- | --- |
+| prc_crawler_runs | prc_process_runs + prc_crawl_runs/prc_crawl_blocks |
+| prc_crawler_proxy | pxm_route_profiles + pxm_route_profile_members |
+| prc_proxy_targets | pxm_route_target_health |
+| prc_proxy_checks | pxm_attempts + prc_observations |
+| prc_source_circuits | prc_control_scopes + network health; historical read-only UI |
+| prc_source_incidents | prc_process_incidents; legacy sidebar/read API сохранить |
+| prc_fetches | pxm_attempts + prc_observations |
+| prc_operation_logs | prc_process_transitions + incidents |
+| prc_ai_analysis_runs | prc_analysis_runs; existing AnalysisRun FQCN mapping прежний до atomic swap |
+| llm_calls | llm_provider_calls; existing LlmCall FQCN mapping прежний до atomic swap |
 
 ### Future carriers
 
 #### prc_control_scopes
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | scope_kind | text | no | scope_kind text NOT NULL |
 | scope_key | text | no | scope_key text NOT NULL |
-| parent_id | uuid | yes | parent_id uuid NULL REFERENCES prc_control_scopes(id) → prc_control_scopes(id) ON DELETE NO ACTION @P1.6 |
+| parent_id | uuid | yes | parent_id uuid NULL REFERENCES prc_control_scopes(id) → prc_control_scopes(id) ON DELETE NO ACTION |
 | desired_mode | text | no | desired_mode text NOT NULL DEFAULT 'enabled' |
 | control_version | bigint | no | control_version bigint NOT NULL DEFAULT 1 CHECK (control_version >= 1) |
-| changed_by | bigint | yes | changed_by bigint NULL REFERENCES users(id) → users(id) ON DELETE NO ACTION @P1.6 |
+| changed_by | bigint | yes | changed_by bigint NULL REFERENCES users(id) → users(id) ON DELETE NO ACTION |
 | change_reason | text | yes | change_reason text NULL |
 | changed_at | timestamptz | yes | changed_at timestamptz NULL |
 
@@ -232,13 +226,13 @@ Indexes:
 
 #### prc_process_lanes
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | lane_key | text | no | lane_key text NOT NULL |
-| parent_lane_id | uuid | yes | parent_lane_id uuid NULL REFERENCES prc_process_lanes(id) → prc_process_lanes(id) ON DELETE NO ACTION @P1.6 |
+| parent_lane_id | uuid | yes | parent_lane_id uuid NULL REFERENCES prc_process_lanes(id) → prc_process_lanes(id) ON DELETE NO ACTION |
 | max_outstanding | integer | no | max_outstanding integer NOT NULL CHECK (max_outstanding > 0) |
 | max_running | integer | no | max_running integer NOT NULL CHECK (max_running > 0 AND max_running <= max_outstanding) |
 | low_watermark | integer | no | low_watermark integer NOT NULL CHECK (low_watermark >= 0 AND low_watermark < max_outstanding) |
@@ -255,18 +249,18 @@ Indexes:
 
 #### prc_process_runs
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | kind | text | no | kind text NOT NULL |
 | trigger_key | text | yes | trigger_key text NULL |
-| profile_id | bigint | yes | profile_id bigint NULL REFERENCES prc_crawlers(id) → prc_crawlers(id) ON DELETE NO ACTION @P1.6 |
+| profile_id | bigint | yes | profile_id bigint NULL REFERENCES prc_crawlers(id) → prc_crawlers(id) ON DELETE NO ACTION |
 | configuration_snapshot | jsonb | no | configuration_snapshot jsonb NOT NULL |
 | configuration_schema_version | smallint | no | configuration_schema_version smallint NOT NULL |
 | configuration_hash | bytea | no | configuration_hash bytea NOT NULL CHECK (octet_length(configuration_hash)=32) |
-| requested_by | bigint | yes | requested_by bigint NULL REFERENCES users(id) → users(id) ON DELETE NO ACTION @P1.6 |
+| requested_by | bigint | yes | requested_by bigint NULL REFERENCES users(id) → users(id) ON DELETE NO ACTION |
 | requested_at | timestamptz | no | requested_at timestamptz NOT NULL |
 | started_at | timestamptz | yes | started_at timestamptz NULL |
 | finished_at | timestamptz | yes | finished_at timestamptz NULL |
@@ -288,7 +282,7 @@ Indexes:
 
 #### prc_process_incidents
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: incidents. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: incidents.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -304,7 +298,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | transition_seq | bigint | no | transition_seq bigint NOT NULL DEFAULT 0 CHECK (transition_seq >= 0) |
 | evidence | jsonb | no | evidence jsonb NOT NULL |
 | evidence_schema_version | smallint | no | evidence_schema_version smallint NOT NULL |
-| acknowledged_by | bigint | yes | acknowledged_by bigint NULL REFERENCES users(id) → users(id) ON DELETE NO ACTION @P1.6 |
+| acknowledged_by | bigint | yes | acknowledged_by bigint NULL REFERENCES users(id) → users(id) ON DELETE NO ACTION |
 | resolved_at | timestamptz | yes | resolved_at timestamptz NULL |
 
 Constraints:
@@ -316,7 +310,7 @@ Indexes:
 
 #### prc_process_handler_holds
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -326,7 +320,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | state | text | no | state text NOT NULL DEFAULT 'healthy' |
 | version | bigint | no | version bigint NOT NULL DEFAULT 1 CHECK (version >= 1) |
 | fault_signature | bytea | yes | fault_signature bytea NULL CHECK (fault_signature IS NULL OR octet_length(fault_signature)=32) |
-| incident_id | uuid | yes | incident_id uuid NULL REFERENCES prc_process_incidents(id) → prc_process_incidents(id) ON DELETE NO ACTION @P1.6 |
+| incident_id | uuid | yes | incident_id uuid NULL REFERENCES prc_process_incidents(id) → prc_process_incidents(id) ON DELETE NO ACTION |
 | held_at | timestamptz | yes | held_at timestamptz NULL |
 
 Constraints:
@@ -337,12 +331,12 @@ Indexes:
 
 #### prc_crawl_runs
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| process_run_id | uuid | no | process_run_id uuid NOT NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION @P1.6 |
+| process_run_id | uuid | no | process_run_id uuid NOT NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION |
 | listing_kind | text | no | listing_kind text NOT NULL |
 | filter_payload | jsonb | no | filter_payload jsonb NOT NULL |
 | filter_schema_version | smallint | no | filter_schema_version smallint NOT NULL CHECK (filter_schema_version > 0) |
@@ -357,13 +351,13 @@ Indexes:
 
 #### prc_crawl_blocks
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| crawl_run_id | uuid | no | crawl_run_id uuid NOT NULL REFERENCES prc_crawl_runs(id) → prc_crawl_runs(id) ON DELETE NO ACTION @P1.6 |
-| parent_block_id | uuid | yes | parent_block_id uuid NULL REFERENCES prc_crawl_blocks(id) → prc_crawl_blocks(id) ON DELETE NO ACTION @P1.6 |
+| crawl_run_id | uuid | no | crawl_run_id uuid NOT NULL REFERENCES prc_crawl_runs(id) → prc_crawl_runs(id) ON DELETE NO ACTION |
+| parent_block_id | uuid | yes | parent_block_id uuid NULL REFERENCES prc_crawl_blocks(id) → prc_crawl_blocks(id) ON DELETE NO ACTION |
 | block_key | text | no | block_key text NOT NULL |
 | partition_payload | jsonb | no | partition_payload jsonb NOT NULL |
 | partition_schema_version | smallint | no | partition_schema_version smallint NOT NULL CHECK (partition_schema_version > 0) |
@@ -386,7 +380,7 @@ Indexes:
 
 #### prc_operation_intents
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -413,7 +407,7 @@ Indexes:
 
 #### prc_process_work
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -422,7 +416,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | work_key | bytea | no | work_key bytea NOT NULL CHECK (octet_length(work_key)=32) |
 | work_identity | jsonb | no | work_identity jsonb NOT NULL |
 | work_identity_schema_version | smallint | no | work_identity_schema_version smallint NOT NULL |
-| intent_id | uuid | yes | intent_id uuid NULL REFERENCES prc_operation_intents(id) → prc_operation_intents(id) ON DELETE NO ACTION @P1.6 |
+| intent_id | uuid | yes | intent_id uuid NULL REFERENCES prc_operation_intents(id) → prc_operation_intents(id) ON DELETE NO ACTION |
 | input_revision | bigint | no | input_revision bigint NOT NULL CHECK (input_revision >= 1) |
 | input_hash | bytea | no | input_hash bytea NOT NULL CHECK (octet_length(input_hash)=32) |
 | input_payload | jsonb | no | input_payload jsonb NOT NULL |
@@ -432,15 +426,15 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | due_at | timestamptz | yes | due_at timestamptz NULL |
 | provider_recovery_due_at | timestamptz | yes | provider_recovery_due_at timestamptz NULL |
 | priority | smallint | no | priority smallint NOT NULL DEFAULT 100 |
-| platform_id | bigint | yes | platform_id bigint NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION @P1.6 |
+| platform_id | bigint | yes | platform_id bigint NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION |
 | cohort_key | text | no | cohort_key text NOT NULL |
-| origin_run_id | uuid | yes | origin_run_id uuid NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION @P1.6 |
-| crawl_block_id | uuid | yes | crawl_block_id uuid NULL REFERENCES prc_crawl_blocks(id) → prc_crawl_blocks(id) ON DELETE NO ACTION @P1.6 |
-| procurement_id | bigint | yes | procurement_id bigint NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION @P1.6 |
-| document_id | bigint | yes | document_id bigint NULL REFERENCES prc_documents(id) → prc_documents(id) ON DELETE NO ACTION @P1.6 |
-| document_version_id | bigint | yes | document_version_id bigint NULL → prc_document_versions(id) ON DELETE NO ACTION @P3.1 |
-| analysis_window_id | uuid | yes | analysis_window_id uuid NULL → prc_analysis_windows(id) ON DELETE NO ACTION @P3.8 |
-| analysis_run_id | uuid | yes | analysis_run_id uuid NULL → prc_analysis_runs(id) ON DELETE NO ACTION @P3.8 |
+| origin_run_id | uuid | yes | origin_run_id uuid NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION |
+| crawl_block_id | uuid | yes | crawl_block_id uuid NULL REFERENCES prc_crawl_blocks(id) → prc_crawl_blocks(id) ON DELETE NO ACTION |
+| procurement_id | bigint | yes | procurement_id bigint NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION |
+| document_id | bigint | yes | document_id bigint NULL REFERENCES prc_documents(id) → prc_documents(id) ON DELETE NO ACTION |
+| document_version_id | bigint | yes | document_version_id bigint NULL → prc_document_versions(id) ON DELETE NO ACTION |
+| analysis_window_id | uuid | yes | analysis_window_id uuid NULL → prc_analysis_windows(id) ON DELETE NO ACTION |
+| analysis_run_id | uuid | yes | analysis_run_id uuid NULL → prc_analysis_runs(id) ON DELETE NO ACTION |
 | generation | bigint | no | generation bigint NOT NULL DEFAULT 0 CHECK (generation >= 0) |
 | owner_token | uuid | yes | owner_token uuid NULL |
 | lease_until | timestamptz | yes | lease_until timestamptz NULL |
@@ -492,12 +486,12 @@ Indexes:
 
 #### prc_process_attempts
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P1.6 |
+| work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION |
 | generation | bigint | no | generation bigint NOT NULL CHECK (generation >= 1) |
 | owner_token_fingerprint | bytea | no | owner_token_fingerprint bytea NOT NULL CHECK (octet_length(owner_token_fingerprint)=32) |
 | handler_version | text | no | handler_version text NOT NULL |
@@ -510,7 +504,7 @@ Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Proces
 | terminal_kind | text | yes | terminal_kind text NULL |
 | worker_host | text | no | worker_host text NOT NULL |
 | worker_pid | integer | no | worker_pid integer NOT NULL |
-| adapter_health_id | uuid | yes | adapter_health_id uuid NULL REFERENCES prc_adapter_health(id) → prc_adapter_health(id) ON DELETE NO ACTION @P2.18 |
+| adapter_health_id | uuid | yes | adapter_health_id uuid NULL REFERENCES prc_adapter_health(id) → prc_adapter_health(id) ON DELETE NO ACTION |
 | adapter_health_epoch | bigint | yes | adapter_health_epoch bigint NULL CHECK(adapter_health_epoch IS NULL OR adapter_health_epoch >= 1) |
 
 Constraints:
@@ -526,15 +520,15 @@ Indexes:
 
 #### prc_admission_groups
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P1.6 |
+| work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION |
 | dispatch_generation | bigint | no | dispatch_generation bigint NOT NULL CHECK (dispatch_generation >= 1) |
 | required_lane_set_hash | bytea | no | required_lane_set_hash bytea NOT NULL CHECK (octet_length(required_lane_set_hash)=32) |
-| attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P1.6 |
+| attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION |
 | state | text | no | state text NOT NULL |
 | version | bigint | no | version bigint NOT NULL DEFAULT 1 CHECK (version >= 1) |
 | admitted_at | timestamptz | no | admitted_at timestamptz NOT NULL |
@@ -548,13 +542,13 @@ Indexes:
 
 #### prc_process_reservations
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
-| admission_group_id | uuid | no | admission_group_id uuid NOT NULL REFERENCES prc_admission_groups(id) ON DELETE CASCADE → prc_admission_groups(id) ON DELETE CASCADE @P1.6 |
-| lane_id | uuid | no | lane_id uuid NOT NULL REFERENCES prc_process_lanes(id) → prc_process_lanes(id) ON DELETE NO ACTION @P1.6 |
-| work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P1.6 |
+| admission_group_id | uuid | no | admission_group_id uuid NOT NULL REFERENCES prc_admission_groups(id) ON DELETE CASCADE → prc_admission_groups(id) ON DELETE CASCADE |
+| lane_id | uuid | no | lane_id uuid NOT NULL REFERENCES prc_process_lanes(id) → prc_process_lanes(id) ON DELETE NO ACTION |
+| work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION |
 | stage | text | no | stage text NOT NULL |
 | state | text | no | state text NOT NULL |
 
@@ -566,12 +560,12 @@ Indexes:
 
 #### prc_process_run_work
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
-| run_id | uuid | no | run_id uuid NOT NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION @P1.6 |
-| work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P1.6 |
+| run_id | uuid | no | run_id uuid NOT NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION |
+| work_id | uuid | no | work_id uuid NOT NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION |
 | relation | text | no | relation text NOT NULL |
 | accounting_role | text | no | accounting_role text NOT NULL |
 
@@ -583,16 +577,16 @@ Indexes:
 
 #### prc_process_transitions
 
-Create: P1.6; activation boundary: P1.7; owner: `Repositories/Procurement/Process`; retention: journal. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: journal.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | event_id | uuid | no | event_id uuid PRIMARY KEY |
 | entity_kind | text | no | entity_kind text NOT NULL |
-| work_id | uuid | yes | work_id uuid NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P1.6 |
-| run_id | uuid | yes | run_id uuid NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION @P1.6 |
-| control_id | uuid | yes | control_id uuid NULL REFERENCES prc_control_scopes(id) → prc_control_scopes(id) ON DELETE NO ACTION @P1.6 |
-| incident_id | uuid | yes | incident_id uuid NULL REFERENCES prc_process_incidents(id) → prc_process_incidents(id) ON DELETE NO ACTION @P1.6 |
+| work_id | uuid | yes | work_id uuid NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION |
+| run_id | uuid | yes | run_id uuid NULL REFERENCES prc_process_runs(id) → prc_process_runs(id) ON DELETE NO ACTION |
+| control_id | uuid | yes | control_id uuid NULL REFERENCES prc_control_scopes(id) → prc_control_scopes(id) ON DELETE NO ACTION |
+| incident_id | uuid | yes | incident_id uuid NULL REFERENCES prc_process_incidents(id) → prc_process_incidents(id) ON DELETE NO ACTION |
 | entity_seq | bigint | no | entity_seq bigint NOT NULL CHECK (entity_seq >= 1) |
 | previous_state | text | yes | previous_state text NULL |
 | new_state | text | no | new_state text NOT NULL |
@@ -624,7 +618,7 @@ Indexes:
 
 #### prc_process_outbox
 
-Create: P1.6; activation boundary: P1.10; owner: `Repositories/Procurement/Process`; retention: authority. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -650,7 +644,7 @@ Indexes:
 
 #### prc_process_daemon_heartbeats
 
-Create: P1.6; activation boundary: P1.10; owner: `Repositories/Procurement/Process`; retention: technical. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Process`; retention: technical.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -668,18 +662,18 @@ Indexes:
 
 #### prc_outbound_operations
 
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
+Owner: `Repositories/Procurement/Network`; retention: requests.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
 | operation_key | uuid | no | operation_key uuid NOT NULL UNIQUE |
 | kind | text | no | kind text NOT NULL |
-| platform_id | bigint | yes | platform_id bigint NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION @P2.1 |
+| platform_id | bigint | yes | platform_id bigint NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION |
 | provider_key | text | yes | provider_key text NULL CHECK(provider_key ~ '^[a-z][a-z0-9_.:-]{0,95}$') |
-| adapter_health_id | uuid | yes | adapter_health_id uuid NULL REFERENCES prc_adapter_health(id) → prc_adapter_health(id) ON DELETE NO ACTION @P2.6 |
+| adapter_health_id | uuid | yes | adapter_health_id uuid NULL REFERENCES prc_adapter_health(id) → prc_adapter_health(id) ON DELETE NO ACTION |
 | adapter_health_epoch | bigint | yes | adapter_health_epoch bigint NULL CHECK(adapter_health_epoch >= 1) |
-| parent_attempt_id | uuid | yes | parent_attempt_id uuid NULL REFERENCES prc_process_attempts(id) CHECK(parent_attempt_id IS NULL OR kind='probe') → prc_process_attempts(id) ON DELETE NO ACTION @P2.18 |
+| parent_attempt_id | uuid | yes | parent_attempt_id uuid NULL REFERENCES prc_process_attempts(id) CHECK(parent_attempt_id IS NULL OR kind='probe') → prc_process_attempts(id) ON DELETE NO ACTION |
 | caller_code | text | no | caller_code text NOT NULL |
 | state | text | no | state text NOT NULL |
 | owner_token | uuid | no | owner_token uuid NOT NULL |
@@ -714,12 +708,12 @@ Indexes:
 
 #### prc_outbound_operation_controls
 
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
+Owner: `Repositories/Procurement/Network`; retention: requests.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
-| operation_id | uuid | no | operation_id uuid NOT NULL REFERENCES prc_outbound_operations(id) → prc_outbound_operations(id) ON DELETE NO ACTION @P2.1 |
-| control_scope_id | uuid | no | control_scope_id uuid NOT NULL REFERENCES prc_control_scopes(id) → prc_control_scopes(id) ON DELETE NO ACTION @P2.1 |
+| operation_id | uuid | no | operation_id uuid NOT NULL REFERENCES prc_outbound_operations(id) → prc_outbound_operations(id) ON DELETE NO ACTION |
+| control_scope_id | uuid | no | control_scope_id uuid NOT NULL REFERENCES prc_control_scopes(id) → prc_control_scopes(id) ON DELETE NO ACTION |
 | control_version | bigint | no | control_version bigint NOT NULL |
 
 Constraints:
@@ -729,13 +723,13 @@ Indexes:
 
 #### prc_observations
 
-Create: P1.6; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: execution#s04.
+Owner: `Repositories/Procurement/Network`; retention: requests.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | observation_id | uuid | no | observation_id uuid PRIMARY KEY |
 | request_id | uuid | yes | request_id uuid NULL |
-| attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P1.6 |
+| attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION |
 | kind | text | no | kind text NOT NULL |
 | reason_code | text | no | reason_code text NOT NULL |
 | input_hash | bytea | no | input_hash bytea NOT NULL CHECK(octet_length(input_hash)=32) |
@@ -758,11 +752,11 @@ Indexes:
 
 #### prc_observation_applications
 
-Create: P1.6; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: requests. Contract: execution#s04.
+Owner: `Repositories/Procurement/Network`; retention: requests.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
-| observation_id | uuid | no | observation_id uuid NOT NULL REFERENCES prc_observations(observation_id) → prc_observations(observation_id) ON DELETE NO ACTION @P1.6 |
+| observation_id | uuid | no | observation_id uuid NOT NULL REFERENCES prc_observations(observation_id) → prc_observations(observation_id) ON DELETE NO ACTION |
 | projection_key | text | no | projection_key text NOT NULL |
 | reducer_version | bigint | no | reducer_version bigint NOT NULL CHECK(reducer_version>=1) |
 | applied_at | timestamptz | no | applied_at timestamptz NOT NULL |
@@ -774,7 +768,7 @@ Indexes:
 
 #### prc_process_projection_states
 
-Create: P1.15; activation boundary: P1.15; owner: `Repositories/Procurement/Process`; retention: projection. Contract: observability#s08.
+Owner: `Repositories/Procurement/Process`; retention: projection.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -797,11 +791,11 @@ Indexes:
 
 #### prc_process_metric_totals
 
-Create: P1.15; activation boundary: P1.15; owner: `Repositories/Procurement/Process`; retention: projection. Contract: observability#s08.
+Owner: `Repositories/Procurement/Process`; retention: projection.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
-| projector_key | text | no | projector_key text NOT NULL REFERENCES prc_process_projection_states(projector_key) → prc_process_projection_states(projector_key) ON DELETE NO ACTION @P1.15 |
+| projector_key | text | no | projector_key text NOT NULL REFERENCES prc_process_projection_states(projector_key) → prc_process_projection_states(projector_key) ON DELETE NO ACTION |
 | generation | bigint | no | generation bigint NOT NULL CHECK(generation>0) |
 | metric_key | text | no | metric_key text NOT NULL |
 | dimension_key | text | no | dimension_key text NOT NULL |
@@ -815,12 +809,12 @@ Indexes:
 
 #### prc_process_projection_receipts
 
-Create: P1.15; activation boundary: P1.15; owner: `Repositories/Procurement/Process`; retention: projection. Contract: observability#s08.
+Owner: `Repositories/Procurement/Process`; retention: projection.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
-| projector_key | text | no | projector_key text NOT NULL REFERENCES prc_process_projection_states(projector_key) → prc_process_projection_states(projector_key) ON DELETE NO ACTION @P1.15 |
-| event_id | uuid | no | event_id uuid NOT NULL REFERENCES prc_process_transitions(event_id) ON DELETE RESTRICT ON DELETE RESTRICT → prc_process_transitions(event_id) ON DELETE RESTRICT @P1.15 |
+| projector_key | text | no | projector_key text NOT NULL REFERENCES prc_process_projection_states(projector_key) → prc_process_projection_states(projector_key) ON DELETE NO ACTION |
+| event_id | uuid | no | event_id uuid NOT NULL REFERENCES prc_process_transitions(event_id) ON DELETE RESTRICT ON DELETE RESTRICT → prc_process_transitions(event_id) ON DELETE RESTRICT |
 | applied_at | timestamptz | no | applied_at timestamptz NOT NULL |
 
 Constraints:
@@ -831,12 +825,12 @@ Indexes:
 
 #### prc_source_targets
 
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
+Owner: `Repositories/Procurement/Network`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| platform_id | bigint | yes | platform_id bigint NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION @P2.1 |
+| platform_id | bigint | yes | platform_id bigint NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION |
 | provider_key | text | yes | provider_key text NULL CHECK(provider_key ~ '^[a-z][a-z0-9_.:-]{0,95}$') |
 | target_key | text | no | target_key text NOT NULL |
 | canonical_origin | text | no | canonical_origin text NOT NULL |
@@ -862,12 +856,12 @@ Indexes:
 
 #### prc_adapter_health
 
-Create: P2.1; activation boundary: P2.6; owner: `Repositories/Procurement/Network`; retention: authority. Contract: platform-transport#s06; implementation-blueprint#bp-ddl-network.
+Owner: `Repositories/Procurement/Network`; retention: authority.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| platform_id | bigint | no | platform_id bigint NOT NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION @P2.1 |
+| platform_id | bigint | no | platform_id bigint NOT NULL REFERENCES prc_platforms(id) → prc_platforms(id) ON DELETE NO ACTION |
 | capability | text | no | capability text NOT NULL |
 | adapter_version | text | no | adapter_version text NOT NULL |
 | contract_version | text | no | contract_version text NOT NULL |
@@ -890,12 +884,12 @@ Indexes:
 
 #### prc_detail_snapshots
 
-Create: P2.16; activation boundary: P2.18; owner: `Repositories/Procurement/Crawler`; retention: business. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Crawler`; retention: business.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| procurement_id | bigint | no | procurement_id bigint NOT NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION @P2.14 |
+| procurement_id | bigint | no | procurement_id bigint NOT NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION |
 | input_revision | bigint | no | input_revision bigint NOT NULL CHECK(input_revision>=1) |
 | part_key | text | no | part_key text NOT NULL |
 | completeness | text | no | completeness text NOT NULL |
@@ -915,13 +909,13 @@ Indexes:
 
 #### prc_status_refreshes
 
-Create: P2.16; activation boundary: P2.18; owner: `Repositories/Procurement/Crawler`; retention: business. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Crawler`; retention: business.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| procurement_id | bigint | no | procurement_id bigint NOT NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION @P2.14 |
-| intent_id | uuid | no | intent_id uuid NOT NULL REFERENCES prc_operation_intents(id) → prc_operation_intents(id) ON DELETE NO ACTION @P2.14 |
+| procurement_id | bigint | no | procurement_id bigint NOT NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION |
+| intent_id | uuid | no | intent_id uuid NOT NULL REFERENCES prc_operation_intents(id) → prc_operation_intents(id) ON DELETE NO ACTION |
 | cycle_seq | bigint | no | cycle_seq bigint NOT NULL CHECK(cycle_seq>=1) |
 | next_due_at | timestamptz | no | next_due_at timestamptz NOT NULL |
 | source_version | text | yes | source_version text NULL |
@@ -936,12 +930,12 @@ Indexes:
 
 #### prc_procurement_documents
 
-Create: P2.18; activation boundary: P2.18; owner: `Repositories/Procurement/Document`; retention: business. Contract: implementation-blueprint#bp-ddl-core.
+Owner: `Repositories/Procurement/Document`; retention: business.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
-| procurement_id | bigint | no | procurement_id bigint NOT NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION @P2.14 |
-| document_id | bigint | no | document_id bigint NOT NULL REFERENCES prc_documents(id) → prc_documents(id) ON DELETE NO ACTION @P2.14 |
+| procurement_id | bigint | no | procurement_id bigint NOT NULL REFERENCES prc_procurements(id) → prc_procurements(id) ON DELETE NO ACTION |
+| document_id | bigint | no | document_id bigint NOT NULL REFERENCES prc_documents(id) → prc_documents(id) ON DELETE NO ACTION |
 | observed_at | timestamptz | no | observed_at timestamptz NOT NULL |
 | removed_at | timestamptz | yes | removed_at timestamptz NULL |
 
@@ -952,7 +946,7 @@ Indexes:
 
 #### prc_storage_domains
 
-Create: P3.1; activation boundary: P3.5; owner: `Repositories/Procurement/Document`; retention: artifacts. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Repositories/Procurement/Document`; retention: artifacts.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -969,15 +963,15 @@ Indexes:
 
 #### prc_storage_reservations
 
-Create: P3.1; activation boundary: P3.5; owner: `Repositories/Procurement/Document`; retention: artifacts. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Repositories/Procurement/Document`; retention: artifacts.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| domain_id | uuid | no | domain_id uuid NOT NULL REFERENCES prc_storage_domains(id) → prc_storage_domains(id) ON DELETE NO ACTION @P3.1 |
-| work_id | uuid | yes | work_id uuid NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION @P3.1 |
-| attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P3.1 |
-| operation_id | uuid | yes | operation_id uuid NULL REFERENCES prc_outbound_operations(id) → prc_outbound_operations(id) ON DELETE NO ACTION @P3.1 |
+| domain_id | uuid | no | domain_id uuid NOT NULL REFERENCES prc_storage_domains(id) → prc_storage_domains(id) ON DELETE NO ACTION |
+| work_id | uuid | yes | work_id uuid NULL REFERENCES prc_process_work(id) → prc_process_work(id) ON DELETE NO ACTION |
+| attempt_id | uuid | yes | attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION |
+| operation_id | uuid | yes | operation_id uuid NULL REFERENCES prc_outbound_operations(id) → prc_outbound_operations(id) ON DELETE NO ACTION |
 | upload_intent_id | uuid | no | upload_intent_id uuid NOT NULL |
 | owner_token | uuid | no | owner_token uuid NOT NULL |
 | generation | bigint | no | generation bigint NOT NULL CHECK(generation>=1) |
@@ -985,7 +979,7 @@ Create: P3.1; activation boundary: P3.5; owner: `Repositories/Procurement/Docume
 | phase | text | no | phase text NOT NULL |
 | status | text | no | status text NOT NULL |
 | cleanup_verified_at | timestamptz | yes | cleanup_verified_at timestamptz NULL |
-| repair_attempt_id | uuid | yes | repair_attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION @P3.1 |
+| repair_attempt_id | uuid | yes | repair_attempt_id uuid NULL REFERENCES prc_process_attempts(id) → prc_process_attempts(id) ON DELETE NO ACTION |
 | repair_claimed_at | timestamptz | yes | repair_claimed_at timestamptz NULL |
 | disk | text | no | disk text NOT NULL |
 | object_key | text | no | object_key text NOT NULL |
@@ -1001,12 +995,12 @@ Indexes:
 
 #### prc_document_blobs
 
-Create: P3.1; activation boundary: P3.5; owner: `Repositories/Procurement/Document`; retention: artifacts. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Repositories/Procurement/Document`; retention: artifacts.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| storage_domain_id | uuid | no | storage_domain_id uuid NOT NULL REFERENCES prc_storage_domains(id) → prc_storage_domains(id) ON DELETE NO ACTION @P3.1 |
+| storage_domain_id | uuid | no | storage_domain_id uuid NOT NULL REFERENCES prc_storage_domains(id) → prc_storage_domains(id) ON DELETE NO ACTION |
 | content_hash | bytea | no | content_hash bytea NOT NULL CHECK(octet_length(content_hash)=32) |
 | disk | text | no | disk text NOT NULL |
 | object_key | text | no | object_key text NOT NULL |
@@ -1023,13 +1017,13 @@ Indexes:
 
 #### prc_analysis_runs
 
-Create: P3.8; activation boundary: P3.13; owner: `Repositories/Procurement/Ai`; retention: business. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Repositories/Procurement/Ai`; retention: business.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| document_version_id | bigint | no | document_version_id bigint NOT NULL REFERENCES prc_document_versions(id) → prc_document_versions(id) ON DELETE NO ACTION @P3.8 |
-| representation_id | bigint | no | representation_id bigint NOT NULL REFERENCES prc_document_representations(id) → prc_document_representations(id) ON DELETE NO ACTION @P3.8 |
+| document_version_id | bigint | no | document_version_id bigint NOT NULL REFERENCES prc_document_versions(id) → prc_document_versions(id) ON DELETE NO ACTION |
+| representation_id | bigint | no | representation_id bigint NOT NULL REFERENCES prc_document_representations(id) → prc_document_representations(id) ON DELETE NO ACTION |
 | representation_hash | bytea | no | representation_hash bytea NOT NULL CHECK(octet_length(representation_hash)=32) |
 | recipe_json | jsonb | no | recipe_json jsonb NOT NULL |
 | recipe_schema_version | smallint | no | recipe_schema_version smallint NOT NULL |
@@ -1038,12 +1032,12 @@ Create: P3.8; activation boundary: P3.13; owner: `Repositories/Procurement/Ai`; 
 | expected_document_head_generation | bigint | no | expected_document_head_generation bigint NOT NULL CHECK(expected_document_head_generation>=1) |
 | expected_analysis_generation | bigint | no | expected_analysis_generation bigint NOT NULL CHECK(expected_analysis_generation>=1) |
 | requested_reason | text | no | requested_reason text NOT NULL |
-| supersedes_run_id | uuid | yes | supersedes_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION @P3.8 |
+| supersedes_run_id | uuid | yes | supersedes_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION |
 | publication_status | text | no | publication_status text NOT NULL |
 | run_role | text | no | run_role text NOT NULL DEFAULT 'default' |
 | input_mode | text | no | input_mode text NOT NULL DEFAULT 'windowed_structured' |
-| basis_run_id | uuid | yes | basis_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION @Candidate runs |
-| reused_from_run_id | uuid | yes | reused_from_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION @P3.8 |
+| basis_run_id | uuid | yes | basis_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION |
+| reused_from_run_id | uuid | yes | reused_from_run_id uuid NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION |
 | complexity_tier | text | yes | complexity_tier text NULL |
 | analysis_track | text | yes | analysis_track text NULL |
 | screening_result | jsonb | yes | screening_result jsonb NULL |
@@ -1085,12 +1079,12 @@ Indexes:
 
 #### prc_analysis_windows
 
-Create: P3.8; activation boundary: P3.13; owner: `Repositories/Procurement/Ai`; retention: business. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Repositories/Procurement/Ai`; retention: business.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| run_id | uuid | no | run_id uuid NOT NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION @P3.8 |
+| run_id | uuid | no | run_id uuid NOT NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION |
 | window_key | text | no | window_key text NOT NULL |
 | input_hash | bytea | no | input_hash bytea NOT NULL CHECK(octet_length(input_hash)=32) |
 | input_range | jsonb | no | input_range jsonb NOT NULL |
@@ -1109,13 +1103,13 @@ Indexes:
 
 #### prc_analysis_chunks
 
-Create: P3.8; activation boundary: P3.13; owner: `Repositories/Procurement/Ai`; retention: business. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Repositories/Procurement/Ai`; retention: business.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| run_id | uuid | no | run_id uuid NOT NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION @P3.8 |
-| window_id | uuid | no | window_id uuid NOT NULL REFERENCES prc_analysis_windows(id) → prc_analysis_windows(id) ON DELETE NO ACTION @P3.8 |
+| run_id | uuid | no | run_id uuid NOT NULL REFERENCES prc_analysis_runs(id) → prc_analysis_runs(id) ON DELETE NO ACTION |
+| window_id | uuid | no | window_id uuid NOT NULL REFERENCES prc_analysis_windows(id) → prc_analysis_windows(id) ON DELETE NO ACTION |
 | window_key | text | no | window_key text NOT NULL |
 | recipe_hash | bytea | no | recipe_hash bytea NOT NULL CHECK(octet_length(recipe_hash)=32) |
 | subrange_key | bytea | no | subrange_key bytea NOT NULL CHECK(octet_length(subrange_key)=32) |
@@ -1139,7 +1133,7 @@ Indexes:
 
 #### llm_provider_requests
 
-Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/RequestLedger`; retention: financial. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -1150,7 +1144,7 @@ Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/Request
 | purpose | text | no | purpose text NOT NULL |
 | semantic_reask_ordinal | bigint | no | semantic_reask_ordinal bigint NOT NULL |
 | replay_intent_id | uuid | no | replay_intent_id uuid NOT NULL |
-| replay_of | uuid | yes | replay_of uuid → llm_provider_requests(logical_request_id) ON DELETE NO ACTION @P3.9 |
+| replay_of | uuid | yes | replay_of uuid → llm_provider_requests(logical_request_id) ON DELETE NO ACTION |
 | command_id | uuid | yes | command_id uuid |
 | replay_actor | text | yes | replay_actor text |
 | replay_reason | text | yes | replay_reason text |
@@ -1188,7 +1182,7 @@ Indexes:
 
 #### llm_budget_periods
 
-Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/RequestLedger`; retention: financial. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -1217,13 +1211,13 @@ Indexes:
 
 #### llm_budget_reservations
 
-Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/RequestLedger`; retention: financial. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid NOT NULL |
-| operation_id | uuid | no | operation_id uuid NOT NULL → llm_provider_calls(physical_call_id) ON DELETE NO ACTION @P3.9 |
-| period_id | uuid | no | period_id uuid NOT NULL → llm_budget_periods(id) ON DELETE NO ACTION @P3.9 |
+| operation_id | uuid | no | operation_id uuid NOT NULL → llm_provider_calls(physical_call_id) ON DELETE NO ACTION |
+| period_id | uuid | no | period_id uuid NOT NULL → llm_budget_periods(id) ON DELETE NO ACTION |
 | upper_bound | numeric(24,8) | no | upper_bound numeric(24,8) NOT NULL |
 | state | text | no | state text NOT NULL |
 | settled_amount | numeric(24,8) | yes | settled_amount numeric(24,8) |
@@ -1249,14 +1243,14 @@ Indexes:
 
 #### llm_provider_calls
 
-Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/RequestLedger`; retention: financial. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | physical_call_id | uuid | no | physical_call_id uuid NOT NULL |
-| logical_request_id | uuid | no | logical_request_id uuid NOT NULL → llm_provider_requests(logical_request_id) ON DELETE NO ACTION @P3.9 |
+| logical_request_id | uuid | no | logical_request_id uuid NOT NULL → llm_provider_requests(logical_request_id) ON DELETE NO ACTION |
 | ordinal | bigint | no | ordinal bigint NOT NULL |
-| provider_id | bigint | no | provider_id bigint NOT NULL → llm_providers(id) ON DELETE NO ACTION @P3.9 |
+| provider_id | bigint | no | provider_id bigint NOT NULL → llm_providers(id) ON DELETE NO ACTION |
 | account_id | text | no | account_id text NOT NULL |
 | api_surface | text | no | api_surface text NOT NULL |
 | model | text | no | model text NOT NULL |
@@ -1283,7 +1277,7 @@ Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/Request
 | receipt_key | text | yes | receipt_key text |
 | receipt_hash | bytea | yes | receipt_hash bytea |
 | receipt_schema_version | smallint | yes | receipt_schema_version smallint |
-| reservation_id | uuid | no | reservation_id uuid NOT NULL → llm_budget_reservations(id) ON DELETE NO ACTION @P3.9 |
+| reservation_id | uuid | no | reservation_id uuid NOT NULL → llm_budget_reservations(id) ON DELETE NO ACTION |
 | outcome | text | yes | outcome text |
 | charge_evidence | text | yes | charge_evidence text |
 
@@ -1327,16 +1321,16 @@ Indexes:
 
 #### prc_analysis_llm_requests
 
-Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/RequestLedger`; retention: financial. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid NOT NULL |
-| analysis_run_id | uuid | no | analysis_run_id uuid NOT NULL → prc_analysis_runs(id) ON DELETE NO ACTION @P3.9 |
-| work_id | uuid | no | work_id uuid NOT NULL → prc_process_work(id) ON DELETE NO ACTION @P3.9 |
-| attempt_id | uuid | no | attempt_id uuid NOT NULL → prc_process_attempts(id) ON DELETE NO ACTION @P3.9 |
-| logical_request_id | uuid | no | logical_request_id uuid NOT NULL → llm_provider_requests(logical_request_id) ON DELETE NO ACTION @P3.9 |
-| physical_call_id | uuid | no | physical_call_id uuid NOT NULL → llm_provider_calls(physical_call_id) ON DELETE NO ACTION @P3.9 |
+| analysis_run_id | uuid | no | analysis_run_id uuid NOT NULL → prc_analysis_runs(id) ON DELETE NO ACTION |
+| work_id | uuid | no | work_id uuid NOT NULL → prc_process_work(id) ON DELETE NO ACTION |
+| attempt_id | uuid | no | attempt_id uuid NOT NULL → prc_process_attempts(id) ON DELETE NO ACTION |
+| logical_request_id | uuid | no | logical_request_id uuid NOT NULL → llm_provider_requests(logical_request_id) ON DELETE NO ACTION |
+| physical_call_id | uuid | no | physical_call_id uuid NOT NULL → llm_provider_calls(physical_call_id) ON DELETE NO ACTION |
 | expected_input_hash | bytea | no | expected_input_hash bytea NOT NULL |
 | recipe_hash | bytea | no | recipe_hash bytea NOT NULL |
 | recovery_active | boolean | no | recovery_active boolean DEFAULT true NOT NULL |
@@ -1363,12 +1357,12 @@ Indexes:
 
 #### llm_file_assets
 
-Create: P3.12; activation boundary: P3.13; owner: `Services/Llm/Cache`; retention: financial. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Services/Llm/Cache`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| provider_id | bigint | no | provider_id bigint NOT NULL REFERENCES llm_providers(id) → llm_providers(id) ON DELETE NO ACTION @P3.12 |
+| provider_id | bigint | no | provider_id bigint NOT NULL REFERENCES llm_providers(id) → llm_providers(id) ON DELETE NO ACTION |
 | account_id | text | no | account_id text NOT NULL |
 | api_surface | text | no | api_surface text NOT NULL |
 | content_hash | bytea | no | content_hash bytea NOT NULL CHECK(octet_length(content_hash)=32) |
@@ -1378,7 +1372,7 @@ Create: P3.12; activation boundary: P3.13; owner: `Services/Llm/Cache`; retentio
 | file_size_bytes | bigint | yes | file_size_bytes bigint NULL |
 | state | text | no | state text NOT NULL |
 | expires_at | timestamptz | yes | expires_at timestamptz NULL |
-| creation_token | uuid | yes | creation_token uuid NULL REFERENCES llm_provider_calls(physical_call_id) → llm_provider_calls(physical_call_id) ON DELETE NO ACTION @P3.12 |
+| creation_token | uuid | yes | creation_token uuid NULL REFERENCES llm_provider_calls(physical_call_id) → llm_provider_calls(physical_call_id) ON DELETE NO ACTION |
 | creation_lease_until | timestamptz | yes | creation_lease_until timestamptz NULL |
 
 Constraints:
@@ -1388,12 +1382,12 @@ Indexes:
 
 #### llm_context_caches
 
-Create: P3.12; activation boundary: P3.13; owner: `Services/Llm/Cache`; retention: financial. Contract: documents-ai#s01,s04,s05,s06,s08,s09,s10.
+Owner: `Services/Llm/Cache`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
 | id | uuid | no | id uuid PRIMARY KEY |
-| provider_id | bigint | no | provider_id bigint NOT NULL REFERENCES llm_providers(id) → llm_providers(id) ON DELETE NO ACTION @P3.12 |
+| provider_id | bigint | no | provider_id bigint NOT NULL REFERENCES llm_providers(id) → llm_providers(id) ON DELETE NO ACTION |
 | account_id | text | no | account_id text NOT NULL |
 | api_surface | text | no | api_surface text NOT NULL |
 | model | text | no | model text NOT NULL |
@@ -1404,7 +1398,7 @@ Create: P3.12; activation boundary: P3.13; owner: `Services/Llm/Cache`; retentio
 | provider_name | text | yes | provider_name text NULL |
 | expires_at | timestamptz | yes | expires_at timestamptz NULL |
 | creation_state | text | no | creation_state text NOT NULL |
-| creation_token | uuid | yes | creation_token uuid NULL REFERENCES llm_provider_calls(physical_call_id) → llm_provider_calls(physical_call_id) ON DELETE NO ACTION @P3.12 |
+| creation_token | uuid | yes | creation_token uuid NULL REFERENCES llm_provider_calls(physical_call_id) → llm_provider_calls(physical_call_id) ON DELETE NO ACTION |
 | creation_lease_until | timestamptz | yes | creation_lease_until timestamptz NULL |
 | cost | numeric(24,8) | no | cost numeric(24,8) NOT NULL CHECK(cost>=0) |
 
@@ -1415,7 +1409,7 @@ Indexes:
 
 #### llm_budget_accounts
 
-Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/RequestLedger`; retention: financial. Contract: documents-ai#s08,s09.
+Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -1441,7 +1435,7 @@ Indexes:
 
 #### llm_financial_actions
 
-Create: P3.9; activation boundary: P3.13; owner: `Services/Llm/Execution/RequestLedger`; retention: financial. Contract: documents-ai#s08,s09.
+Owner: `Services/Llm/Execution/RequestLedger`; retention: financial.
 
 | Column | Type | Nullable | Declaration / FK installed |
 | --- | --- | --- | --- |
@@ -1469,7 +1463,7 @@ Indexes:
 
 ### Changes to retained baseline tables
 
-#### prc_procurements @P1.6
+#### prc_procurements
 
 Initial subject head и durable cycle allocation под реальной procurement row.
 
@@ -1484,7 +1478,7 @@ Remove at this cutover: none.
 
 Constraints:
 
-#### prc_documents @P1.6
+#### prc_documents
 
 Initial download/revalidation owner.
 
@@ -1498,9 +1492,9 @@ Remove at this cutover: none.
 
 Constraints:
 
-#### prc_procurements @P2.14
+#### prc_procurements
 
-P2.14 atomic identity reader/writer/extension cutover; old registry_id+registry_number unique заменён. Opaque value не нормализуется, JSON attrs не authority lookup.
+atomic identity reader/writer/extension cutover; old registry_id+registry_number unique заменён. Opaque value не нормализуется, JSON attrs не authority lookup.
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
@@ -1516,7 +1510,7 @@ Constraints:
 - `CHECK(source_identity_type ~ '^[a-z][a-z0-9_.:-]{0,95}$')`
 - `CHECK(char_length(source_identity_value) BETWEEN 1 AND 200)`
 
-#### prc_registries @P2.14
+#### prc_registries
 
 Composite registry/platform FK target.
 
@@ -1528,7 +1522,7 @@ Remove at this cutover: none.
 Constraints:
 - `UNIQUE(id,platform_id)`
 
-#### prc_eis_details @P2.14
+#### prc_eis_details
 
 Только EisExtensionPersister пишет extension в caller finalize tx.
 
@@ -1544,9 +1538,9 @@ Constraints:
 - `INDEX(ikz)`
 - `INDEX(registry_guid)`
 
-#### prc_documents @P2.18
+#### prc_documents
 
-Canonical references use platform/source key; CHECK requires the full descriptor/version/observation tuple. Nullable only for surviving manual/legacy document rows until P3.5. Observed title/external_id use existing columns. Access rotation increments descriptor version, not content head.
+Canonical references use platform/source key; CHECK requires the full descriptor/version/observation tuple. Nullable only for surviving manual/legacy document rows until. Observed title/external_id use existing columns. Access rotation increments descriptor version, not content head.
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
@@ -1562,9 +1556,9 @@ Remove at this cutover: none.
 Constraints:
 - `CHECK ((((source_document_key IS NULL) AND (source_key_version IS NULL) AND (access_descriptor IS NULL) AND (access_schema_version IS NULL) AND (access_descriptor_version IS NULL) AND (reference_observed_at IS NULL)) OR ((source_document_key IS NOT NULL) AND ((octet_length(source_document_key) >= 1) AND (octet_length(source_document_key) <= 1024)) AND (source_key_version IS NOT NULL) AND (source_key_version >= 1) AND (access_descriptor IS NOT NULL) AND (jsonb_typeof(access_descriptor) = 'object'::text) AND (access_schema_version IS NOT NULL) AND (access_schema_version = 1) AND (access_descriptor_version IS NOT NULL) AND (access_descriptor_version >= 1) AND (reference_observed_at IS NOT NULL))))`
 
-#### prc_crawlers @P2.6
+#### prc_crawlers
 
-Atomic network binding cutover; acquisition execution remains on existing owners until P2.18.
+Atomic network binding cutover; acquisition execution remains on existing owners until.
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
@@ -1574,7 +1568,7 @@ Remove at this cutover: proxy_mode, proxy_country.
 
 Constraints:
 
-#### prc_crawlers @P2.18
+#### prc_crawlers
 
 Profile/version/listing kind select typed capabilities through registered PlatformDefinition; prepared immutable configuration pins filter, route policy and adapter versions. No parallel mutable capability JSON.
 
@@ -1587,7 +1581,7 @@ Remove at this cutover: mode, source_method, fallback_method, execution_lane, st
 
 Constraints:
 
-#### prc_procurements @P2.18
+#### prc_procurements
 
 Status/fetched fields — projection; authoritative scheduler только Process work/intents.
 
@@ -1598,7 +1592,7 @@ Remove at this cutover: detail_attempts, detail_last_error, detail_next_retry_at
 
 Constraints:
 
-#### prc_documents @P3.1
+#### prc_documents
 
 Pointer changes under document head fence.
 
@@ -1610,9 +1604,9 @@ Remove at this cutover: none.
 
 Constraints:
 
-#### prc_document_versions @P3.1
+#### prc_document_versions
 
-A→B→A = три revisions и два blobs. Existing bigint PK/document/parent FK сохраняются; lineage и source validators не execution authority. Coordinator-authorized additive staging: legacy rows retain NULL canonical tuple and version content_hash hex text until P3.5. Canonical tuple CHECK + immutable/reference guards are strict now. P3.5 MUST remove legacy predicates, require canonical tuple/explicit disk on ALL rows, convert versions.content_hash to bytea and remove legacy unique indexes with writer cutover.
+A→B→A = три revisions и два blobs. Existing bigint PK/document/parent FK сохраняются; lineage и source validators не execution authority. Coordinator-authorized additive staging: legacy rows retain NULL canonical tuple and version content_hash hex text until. Canonical tuple CHECK + immutable/reference guards are strict now. MUST remove legacy predicates, require canonical tuple/explicit disk on ALL rows, convert versions.content_hash to bytea and remove legacy unique indexes with writer cutover.
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
@@ -1632,9 +1626,9 @@ Constraints:
 - `UNIQUE(parent_version_id,normalized_entry_path)`
 - `DROP UNIQUE(document_id,content_hash)`
 
-#### prc_document_representations @P3.1
+#### prc_document_representations
 
-Existing bigint PK; explicit immutable disk/key/hash/range and complete source page coverage. Coordinator-authorized additive staging: legacy rows retain NULL canonical tuple and version content_hash hex text until P3.5. Canonical tuple CHECK + immutable/reference guards are strict now. P3.5 MUST remove legacy predicates, require canonical tuple/explicit disk on ALL rows, convert versions.content_hash to bytea and remove legacy unique indexes with writer cutover.
+Existing bigint PK; explicit immutable disk/key/hash/range and complete source page coverage. Coordinator-authorized additive staging: legacy rows retain NULL canonical tuple and version content_hash hex text until. Canonical tuple CHECK + immutable/reference guards are strict now. MUST remove legacy predicates, require canonical tuple/explicit disk on ALL rows, convert versions.content_hash to bytea and remove legacy unique indexes with writer cutover.
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
@@ -1652,7 +1646,7 @@ Remove at this cutover: none.
 Constraints:
 - `UNIQUE(document_version_id,preparation_recipe_hash,kind,range_key)`
 
-#### prc_documents @P3.5
+#### prc_documents
 
 Canonical procurement links уже в prc_procurement_documents; old execution fields удаляются с document pipeline cutover. Display status — projection.
 
@@ -1663,7 +1657,7 @@ Remove at this cutover: procurement_id, external_id, attempts, last_error, last_
 
 Constraints:
 
-#### prc_document_versions @P3.8
+#### prc_document_versions
 
 Создание нового run увеличивает analysis_generation под version row lock, immutable bytes не меняются.
 
@@ -1676,9 +1670,9 @@ Remove at this cutover: none.
 
 Constraints:
 
-#### prc_ai_analyses @P3.13
+#### prc_ai_analyses
 
-Result/review/correction row и bigint PK остаются; result/review_status/reviewed_by/reviewed_at/operator_comment/parent_analysis_id/provenance сохраняются. Execution/recipe/cache authority в work/analysis/LLM. Точный surviving FK map owning P3.8–P3.14 проверяет до swap; legacy model не rebind до P3.13.
+Result/review/correction row и bigint PK остаются; result/review_status/reviewed_by/reviewed_at/operator_comment/parent_analysis_id/provenance сохраняются. Execution/recipe/cache authority в work/analysis/LLM. Точный surviving FK map owning– проверяет до swap; legacy model не rebind.
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
@@ -1688,9 +1682,9 @@ Remove at this cutover: locked_by, locked_until, attempts, last_error, last_erro
 
 Constraints:
 
-#### prc_raw_artifacts @P3.1
+#### prc_raw_artifacts
 
-Двухфазная retention, pending/pinned/ref gate; object I/O вне tx. Отложено к owning document/storage cutover P3.1: закрытый P1.14 не менял raw artifacts, P1.15 ограничен projection retention.
+Двухфазная retention, pending/pinned/ref gate; object I/O вне tx. Отложено к owning document/storage cutover: закрытый не менял raw artifacts, ограничен projection retention.
 
 | Column | Type | Nullable | Target declaration |
 | --- | --- | --- | --- |
@@ -1705,7 +1699,7 @@ Constraints:
 
 #### azg_panel_state
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1723,7 +1717,7 @@ Indexes:
 
 #### azg_permission_grants
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1763,7 +1757,7 @@ Indexes:
 
 #### azg_permissions
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1791,7 +1785,7 @@ Indexes:
 
 #### azg_role_grants
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1831,7 +1825,7 @@ Indexes:
 
 #### azg_storage_state
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1847,7 +1841,7 @@ Indexes:
 
 #### azg_subject_revisions
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1864,7 +1858,7 @@ Indexes:
 
 #### cache
 
-Owner: Framework/vendor; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1881,7 +1875,7 @@ Indexes:
 
 #### cache_locks
 
-Owner: Framework/vendor; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1898,7 +1892,7 @@ Indexes:
 
 #### failed_jobs
 
-Owner: Framework/vendor; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1920,7 +1914,7 @@ Indexes:
 
 #### job_batches
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1943,7 +1937,7 @@ Indexes:
 
 #### jobs
 
-Owner: Framework/vendor; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1964,7 +1958,7 @@ Indexes:
 
 #### llm_account_quota_snapshots
 
-Owner: Llm; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -1997,7 +1991,7 @@ Indexes:
 
 #### llm_accounts
 
-Owner: Llm; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2060,7 +2054,7 @@ Indexes:
 
 #### llm_async_operations
 
-Owner: Llm async operations; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2100,7 +2094,7 @@ Indexes:
 
 #### llm_budget_accounts
 
-Owner: P3.9; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2126,7 +2120,7 @@ Indexes:
 
 #### llm_budget_periods
 
-Owner: P3.9; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2155,7 +2149,7 @@ Indexes:
 
 #### llm_budget_reservations
 
-Owner: P3.9; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2187,7 +2181,7 @@ Indexes:
 
 #### llm_context_caches
 
-Owner: Services/Llm/Cache; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2226,7 +2220,7 @@ Indexes:
 
 #### llm_execution_targets
 
-Owner: AgentHub catalog projection; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2267,7 +2261,7 @@ Indexes:
 
 #### llm_file_assets
 
-Owner: Services/Llm/Cache; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2301,7 +2295,7 @@ Indexes:
 
 #### llm_financial_actions
 
-Owner: P3.9; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2329,7 +2323,7 @@ Indexes:
 
 #### llm_models
 
-Owner: Llm; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2371,7 +2365,7 @@ Indexes:
 
 #### llm_parsing_dictionaries
 
-Owner: Llm; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2397,7 +2391,7 @@ Indexes:
 
 #### llm_parsing_dictionary_entries
 
-Owner: Llm; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2424,7 +2418,7 @@ Indexes:
 
 #### llm_prompts
 
-Owner: Llm; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2450,7 +2444,7 @@ Indexes:
 
 #### llm_provider_calls
 
-Owner: P3.9; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2528,7 +2522,7 @@ Indexes:
 
 #### llm_provider_requests
 
-Owner: P3.9; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2577,7 +2571,7 @@ Indexes:
 
 #### llm_providers
 
-Owner: Llm; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2604,7 +2598,7 @@ Indexes:
 
 #### llm_routing_policies
 
-Owner: Llm; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2650,7 +2644,7 @@ Indexes:
 
 #### migrations
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2666,7 +2660,7 @@ Indexes:
 
 #### org_organization_identifiers
 
-Owner: Organization; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2689,7 +2683,7 @@ Indexes:
 
 #### org_organizations
 
-Owner: Organization; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2722,7 +2716,7 @@ Indexes:
 
 #### password_reset_tokens
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2738,7 +2732,7 @@ Indexes:
 
 #### prc_acquisition_schedules
 
-Owner: AcquisitionScheduler; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2762,7 +2756,7 @@ Indexes:
 
 #### prc_adapter_health
 
-Owner: Repositories/Procurement/Network; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2797,7 +2791,7 @@ Indexes:
 
 #### prc_admission_groups
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2826,7 +2820,7 @@ Indexes:
 
 #### prc_ai_analyses
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2885,7 +2879,7 @@ Indexes:
 
 #### prc_ai_corrections
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2920,7 +2914,7 @@ Indexes:
 
 #### prc_ai_dataset_examples
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2955,7 +2949,7 @@ Indexes:
 
 #### prc_ai_eval_results
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -2980,7 +2974,7 @@ Indexes:
 
 #### prc_ai_eval_runs
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3006,7 +3000,7 @@ Indexes:
 
 #### prc_ai_fixtures
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3053,7 +3047,7 @@ Indexes:
 
 #### prc_ai_prompt_suggestions
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3105,7 +3099,7 @@ Indexes:
 
 #### prc_analysis_chunks
 
-Owner: P3.8 canonical analysis / Repositories/Procurement/Ai; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3146,7 +3140,7 @@ Indexes:
 
 #### prc_analysis_document_results
 
-Owner: Procurement extraction; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3179,7 +3173,7 @@ Indexes:
 
 #### prc_analysis_llm_requests
 
-Owner: P3.9; retention: financial.
+Retention: financial.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3215,7 +3209,7 @@ Indexes:
 
 #### prc_analysis_promotions
 
-Owner: Procurement; retention: journal.
+Retention: journal.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3251,7 +3245,7 @@ Indexes:
 
 #### prc_analysis_runs
 
-Owner: P3.8 canonical analysis / Repositories/Procurement/Ai; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3317,7 +3311,7 @@ Indexes:
 
 #### prc_analysis_windows
 
-Owner: P3.8 canonical analysis / Repositories/Procurement/Ai; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3349,7 +3343,7 @@ Indexes:
 
 #### prc_archive_entry_reservations
 
-Owner: Procurement/Document; retention: artifacts.
+Retention: artifacts.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3374,7 +3368,7 @@ Indexes:
 
 #### prc_awards
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3408,7 +3402,7 @@ Indexes:
 
 #### prc_bids
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3444,7 +3438,7 @@ Indexes:
 
 #### prc_cancellations
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3469,7 +3463,7 @@ Indexes:
 
 #### prc_clarifications
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3495,7 +3489,7 @@ Indexes:
 
 #### prc_control_scopes
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3523,7 +3517,7 @@ Indexes:
 
 #### prc_crawl_blocks
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3561,7 +3555,7 @@ Indexes:
 
 #### prc_crawl_runs
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3588,7 +3582,7 @@ Indexes:
 
 #### prc_crawlers
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3614,7 +3608,7 @@ Indexes:
 
 #### prc_desktop_captures
 
-Owner: Desktop workstation sync; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3643,7 +3637,7 @@ Indexes:
 
 #### prc_desktop_download_tasks
 
-Owner: Desktop download tasks; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3695,7 +3689,7 @@ Indexes:
 
 #### prc_desktop_profile_bindings
 
-Owner: Desktop workstation sync; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3729,7 +3723,7 @@ Indexes:
 
 #### prc_desktop_workstations
 
-Owner: Desktop workstation sync; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3754,7 +3748,7 @@ Indexes:
 
 #### prc_detail_snapshots
 
-Owner: Repositories/Procurement/Crawler; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3784,7 +3778,7 @@ Indexes:
 
 #### prc_document_blobs
 
-Owner: Repositories/Procurement/Document; retention: artifacts.
+Retention: artifacts.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3816,7 +3810,7 @@ Indexes:
 
 #### prc_document_representations
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3858,7 +3852,7 @@ Indexes:
 
 #### prc_document_versions
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3913,7 +3907,7 @@ Indexes:
 
 #### prc_documents
 
-Owner: Repositories/Procurement (subject authority; Process head fields from P1.6); retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3982,7 +3976,7 @@ Indexes:
 
 #### prc_eis_details
 
-Owner: Platforms/Eis (extension writer P2.14); retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4032,7 +4026,7 @@ Indexes:
 
 #### prc_estimate_items
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4080,7 +4074,7 @@ Indexes:
 
 #### prc_estimate_resources
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4117,7 +4111,7 @@ Indexes:
 
 #### prc_estimate_sections
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4145,7 +4139,7 @@ Indexes:
 
 #### prc_estimate_totals
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4181,7 +4175,7 @@ Indexes:
 
 #### prc_estimate_work_types
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4211,7 +4205,7 @@ Indexes:
 
 #### prc_estimates
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4289,7 +4283,7 @@ Indexes:
 
 #### prc_events
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4317,7 +4311,7 @@ Indexes:
 
 #### prc_financing
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4349,7 +4343,7 @@ Indexes:
 
 #### prc_ignored_items
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4374,7 +4368,7 @@ Indexes:
 
 #### prc_items
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4412,7 +4406,7 @@ Indexes:
 
 #### prc_lots
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4443,7 +4437,7 @@ Indexes:
 
 #### prc_observation_applications
 
-Owner: Repositories/Procurement/Network; retention: requests.
+Retention: requests.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4462,7 +4456,7 @@ Indexes:
 
 #### prc_observations
 
-Owner: Repositories/Procurement/Network; retention: requests.
+Retention: requests.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4496,7 +4490,7 @@ Indexes:
 
 #### prc_okpd2_nodes
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4524,7 +4518,7 @@ Indexes:
 
 #### prc_operation_intents
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4560,7 +4554,7 @@ Indexes:
 
 #### prc_outbound_operation_controls
 
-Owner: Repositories/Procurement/Network; retention: requests.
+Retention: requests.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4578,7 +4572,7 @@ Indexes:
 
 #### prc_outbound_operations
 
-Owner: Repositories/Procurement/Network; retention: requests.
+Retention: requests.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4626,7 +4620,7 @@ Indexes:
 
 #### prc_parsing_rule_events
 
-Owner: Procurement; retention: journal.
+Retention: journal.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4653,7 +4647,7 @@ Indexes:
 
 #### prc_parsing_rule_sets
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4686,7 +4680,7 @@ Indexes:
 
 #### prc_parsing_rule_versions
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4735,7 +4729,7 @@ Indexes:
 
 #### prc_platform_checks
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4764,7 +4758,7 @@ Indexes:
 
 #### prc_platforms
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4791,7 +4785,7 @@ Indexes:
 
 #### prc_process_attempts
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4835,7 +4829,7 @@ Indexes:
 
 #### prc_process_daemon_heartbeats
 
-Owner: Repositories/Procurement/Process; retention: technical.
+Retention: technical.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4855,7 +4849,7 @@ Indexes:
 
 #### prc_process_handler_holds
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4882,7 +4876,7 @@ Indexes:
 
 #### prc_process_incidents
 
-Owner: Repositories/Procurement/Process; retention: incidents.
+Retention: incidents.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4916,7 +4910,7 @@ Indexes:
 
 #### prc_process_lanes
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4948,7 +4942,7 @@ Indexes:
 
 #### prc_process_metric_totals
 
-Owner: Repositories/Procurement/Process; retention: projection.
+Retention: projection.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4970,7 +4964,7 @@ Indexes:
 
 #### prc_process_outbox
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5000,7 +4994,7 @@ Indexes:
 
 #### prc_process_projection_receipts
 
-Owner: Repositories/Procurement/Process; retention: projection.
+Retention: projection.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5019,7 +5013,7 @@ Indexes:
 
 #### prc_process_projection_states
 
-Owner: Repositories/Procurement/Process; retention: projection.
+Retention: projection.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5046,7 +5040,7 @@ Indexes:
 
 #### prc_process_reservations
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5068,7 +5062,7 @@ Indexes:
 
 #### prc_process_run_work
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5088,7 +5082,7 @@ Indexes:
 
 #### prc_process_runs
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5129,7 +5123,7 @@ Indexes:
 
 #### prc_process_transitions
 
-Owner: Repositories/Procurement/Process; retention: journal.
+Retention: journal.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5176,7 +5170,7 @@ Indexes:
 
 #### prc_process_work
 
-Owner: Repositories/Procurement/Process; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5278,7 +5272,7 @@ Indexes:
 
 #### prc_procurement_documents
 
-Owner: DocumentCatalogRepository; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5297,7 +5291,7 @@ Indexes:
 
 #### prc_procurement_parties
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5324,7 +5318,7 @@ Indexes:
 
 #### prc_procurements
 
-Owner: Repositories/Procurement (subject authority; Process head fields from P1.6); retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5401,7 +5395,7 @@ Indexes:
 
 #### prc_protocols
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5431,7 +5425,7 @@ Indexes:
 
 #### prc_proxyma_target_links
 
-Owner: Services/Procurement/Proxyma; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5452,7 +5446,7 @@ Indexes:
 
 #### prc_raw_artifacts
 
-Owner: Procurement; retention: artifacts.
+Retention: artifacts.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5472,7 +5466,7 @@ Indexes:
 
 #### prc_registries
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5500,7 +5494,7 @@ Indexes:
 
 #### prc_revisions
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5529,7 +5523,7 @@ Indexes:
 
 #### prc_settings
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5551,7 +5545,7 @@ Indexes:
 
 #### prc_source_targets
 
-Owner: Repositories/Procurement/Network; retention: authority.
+Retention: authority.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5582,7 +5576,7 @@ Indexes:
 
 #### prc_status_mappings
 
-Owner: Procurement; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5607,7 +5601,7 @@ Indexes:
 
 #### prc_status_refreshes
 
-Owner: Repositories/Procurement/Crawler; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5635,7 +5629,7 @@ Indexes:
 
 #### prc_storage_domains
 
-Owner: Repositories/Procurement/Document; retention: artifacts.
+Retention: artifacts.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5660,7 +5654,7 @@ Indexes:
 
 #### prc_storage_reservations
 
-Owner: Repositories/Procurement/Document; retention: artifacts.
+Retention: artifacts.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5707,7 +5701,7 @@ Indexes:
 
 #### pulse_aggregates
 
-Owner: Framework/vendor; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5734,7 +5728,7 @@ Indexes:
 
 #### pulse_entries
 
-Owner: Framework/vendor; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5757,7 +5751,7 @@ Indexes:
 
 #### pulse_values
 
-Owner: Framework/vendor; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5780,7 +5774,7 @@ Indexes:
 
 #### pxm_attempts
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5832,7 +5826,7 @@ Indexes:
 
 #### pxm_audit_events
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5877,7 +5871,7 @@ Indexes:
 
 #### pxm_binding_revisions
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5906,7 +5900,7 @@ Indexes:
 
 #### pxm_bindings
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5945,7 +5939,7 @@ Indexes:
 
 #### pxm_budgets
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5995,7 +5989,7 @@ Indexes:
 
 #### pxm_catalog_command_receipts
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6021,7 +6015,7 @@ Indexes:
 
 #### pxm_demand_scopes
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6048,7 +6042,7 @@ Indexes:
 
 #### pxm_demands
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6098,7 +6092,7 @@ Indexes:
 
 #### pxm_encrypted_secrets
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6123,7 +6117,7 @@ Indexes:
 
 #### pxm_endpoints
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6157,7 +6151,7 @@ Indexes:
 
 #### pxm_observation_applications
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6187,7 +6181,7 @@ Indexes:
 
 #### pxm_observations
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6219,7 +6213,7 @@ Indexes:
 
 #### pxm_operations
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6278,7 +6272,7 @@ Indexes:
 
 #### pxm_permits
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6339,7 +6333,7 @@ Indexes:
 
 #### pxm_policy_heads
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6367,7 +6361,7 @@ Indexes:
 
 #### pxm_policy_revisions
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6397,7 +6391,7 @@ Indexes:
 
 #### pxm_probe_claims
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6424,7 +6418,7 @@ Indexes:
 
 #### pxm_profile_health
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6467,7 +6461,7 @@ Indexes:
 
 #### pxm_quota_reservations
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6498,7 +6492,7 @@ Indexes:
 
 #### pxm_quota_windows
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6538,7 +6532,7 @@ Indexes:
 
 #### pxm_reconcile_cursors
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6560,7 +6554,7 @@ Indexes:
 
 #### pxm_reservations
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6595,7 +6589,7 @@ Indexes:
 
 #### pxm_route_health
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6642,7 +6636,7 @@ Indexes:
 
 #### pxm_route_profile_members
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6677,7 +6671,7 @@ Indexes:
 
 #### pxm_route_profiles
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6706,7 +6700,7 @@ Indexes:
 
 #### pxm_route_target_health
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6752,7 +6746,7 @@ Indexes:
 
 #### pxm_routes
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6792,7 +6786,7 @@ Indexes:
 
 #### pxm_shared_route_grants
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6823,7 +6817,7 @@ Indexes:
 
 #### pxm_target_health
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6868,7 +6862,7 @@ Indexes:
 
 #### pxm_targets
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6899,7 +6893,7 @@ Indexes:
 
 #### pxm_temporary_artifacts
 
-Owner: Proxyma; retention: proxyma.
+Retention: proxyma.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6921,7 +6915,7 @@ Indexes:
 
 #### ref_kbk
 
-Owner: Reference; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6947,7 +6941,7 @@ Indexes:
 
 #### ref_ktru
 
-Owner: Reference; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -6974,7 +6968,7 @@ Indexes:
 
 #### ref_okpd2
 
-Owner: Reference; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -7000,7 +6994,7 @@ Indexes:
 
 #### ref_okved2
 
-Owner: Reference; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -7026,7 +7020,7 @@ Indexes:
 
 #### sessions
 
-Owner: Framework/vendor; retention: runtime.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -7047,7 +7041,7 @@ Indexes:
 
 #### users
 
-Owner: Framework/vendor; retention: business.
+Retention: business.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |

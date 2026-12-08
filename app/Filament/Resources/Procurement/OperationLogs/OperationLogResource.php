@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\OperationLogs;
 
 use App\Filament\Resources\Procurement\OperationLogs\Pages\ListOperationLogs;
 use App\Filament\Resources\Procurement\OperationLogs\Tables\OperationLogsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Process\Transition;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -22,7 +23,7 @@ final class OperationLogResource extends Resource
 
     protected static ?string $model = Transition::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Processing;
 
     protected static ?int $navigationSort = 60;
 

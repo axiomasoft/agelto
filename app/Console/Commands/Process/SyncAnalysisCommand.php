@@ -14,6 +14,7 @@ use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\Provider;
+use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Llm\LlmProviderFactory;
@@ -31,7 +32,8 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class SyncAnalysisCommand extends Command
 {
     public function handle(AnalysisConfiguration $config, ProcessAuthoritySync $authority,
-        FinancialReservationRepository $finance, SourceCatalogSync $catalog, LlmProviderFactory $providerFactory): int
+        FinancialReservationRepository $finance, SourceCatalogSync $catalog, LlmProviderFactory $providerFactory,
+        ExecutionTargetRepository $executionTargets): int
     {
         $hubId = $this->option('agenthub');
         try {
@@ -121,7 +123,8 @@ final class SyncAnalysisCommand extends Command
             $authority->registerHandler($stage, AnalysisRuntime::VERSION);
         }
         $catalog->syncProvider($providerDefinitions);
-        $this->info('Analysis authorities synchronized; budget period '.$period.'. Route membership remains explicitly provisioned.');
+        $provisioned = $executionTargets->provisionDirectApi();
+        $this->info('Analysis authorities synchronized; budget period '.$period.'; direct API targets created: '.$provisioned.'.');
 
         return self::SUCCESS;
     }

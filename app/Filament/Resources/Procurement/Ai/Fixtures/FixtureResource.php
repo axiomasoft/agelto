@@ -13,6 +13,7 @@ use App\Filament\Resources\Procurement\Ai\Fixtures\RelationManagers\RunsRelation
 use App\Filament\Resources\Procurement\Ai\Fixtures\Schemas\FixtureForm;
 use App\Filament\Resources\Procurement\Ai\Fixtures\Schemas\FixtureInfolist;
 use App\Filament\Resources\Procurement\Ai\Fixtures\Tables\FixturesTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Ai\Fixture;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -42,9 +43,9 @@ class FixtureResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiQuality;
 
-    protected static ?int $navigationSort = 55;
+    protected static ?int $navigationSort = 10;
 
     protected static ?string $navigationLabel = 'Эталонные документы';
 

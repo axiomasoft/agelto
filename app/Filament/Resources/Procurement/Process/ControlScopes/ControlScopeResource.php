@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Process\ControlScopes;
 
 use App\Filament\Resources\Procurement\Process\ControlScopes\Pages\ListControlScopes;
 use App\Filament\Resources\Procurement\Process\ControlScopes\Tables\ControlScopesTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Process\ControlScope;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -27,7 +28,7 @@ final class ControlScopeResource extends Resource
 
     protected static ?string $model = ControlScope::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Processing;
 
     protected static ?int $navigationSort = 50;
 

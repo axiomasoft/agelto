@@ -227,12 +227,6 @@ final readonly class AgentHubJobClient
         return $exchange('GET', $this->jobPath($id).'/result');
     }
 
-    /** @param \Closure(string, string, ?string=, ?string=): Response $exchange */
-    public function cancelJob(\Closure $exchange, string $id): Response
-    {
-        return $exchange('POST', $this->jobPath($id).'/cancel');
-    }
-
     private function jobPath(string $id): string
     {
         return '/v1/jobs/'.self::uuid($id);

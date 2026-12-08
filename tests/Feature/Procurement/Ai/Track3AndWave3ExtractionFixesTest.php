@@ -623,7 +623,7 @@ test('Wave-3 Fix 2, 4, 5, 6: WindowPlanner dense pages, CanonicalSchemaValidator
             new StructuredTask(
                 FlatTotalNode::class,
                 new PromptSnapshot('sys', 1),
-                TaskPurpose::Totals,
+                TaskPurpose::Rows,
                 new class implements SemanticValidator
                 {
                     public function errors(Data $data): array

@@ -20,7 +20,6 @@ use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use stdClass;
 
 /**
@@ -41,17 +40,6 @@ final class VerificationContextBuilder
         $sectionTol = null;
 
         try {
-            if (! Schema::hasTable('prc_document_versions')
-                || ! Schema::hasTable('prc_documents')
-                || ! Schema::hasTable('prc_procurements')
-                || ! Schema::hasTable('prc_estimates')) {
-                return new VerificationContext(
-                    overrideLineToleranceRub: $lineTol,
-                    overrideCoefficientToleranceRub: $coeffTol,
-                    overrideSectionToleranceRub: $sectionTol,
-                );
-            }
-
             $scope = LedgerRow::one(
                 'SELECT d.id AS document_id, d.procurement_id, p.initial_price::text AS initial_price
                  FROM prc_document_versions v
@@ -208,35 +196,33 @@ final class VerificationContextBuilder
 
         /** @var array<int, list<VerifiableResource>> $resourcesByItem */
         $resourcesByItem = [];
-        if (Schema::hasTable('prc_estimate_resources')) {
-            /** @var list<stdClass> $resourceRows */
-            $resourceRows = DB::select(
-                'SELECT r.estimate_item_id, r.resource_type, r.code, r.name, r.unit,
-                        r.quantity::text AS quantity,
-                        r.price_base::text AS price_base,
-                        r.price_curr::text AS price_curr,
-                        r.index_code,
-                        r.index_value::text AS index_value
-                 FROM prc_estimate_resources r
-                 JOIN prc_estimate_items i ON i.id = r.estimate_item_id
-                 WHERE i.estimate_id = ?
-                 ORDER BY r.id ASC',
-                [$estimateId],
+        /** @var list<stdClass> $resourceRows */
+        $resourceRows = DB::select(
+            'SELECT r.estimate_item_id, r.resource_type, r.code, r.name, r.unit,
+                    r.quantity::text AS quantity,
+                    r.price_base::text AS price_base,
+                    r.price_curr::text AS price_curr,
+                    r.index_code,
+                    r.index_value::text AS index_value
+             FROM prc_estimate_resources r
+             JOIN prc_estimate_items i ON i.id = r.estimate_item_id
+             WHERE i.estimate_id = ?
+             ORDER BY r.id ASC',
+            [$estimateId],
+        );
+        foreach ($resourceRows as $res) {
+            $itemId = $this->intVal($res->estimate_item_id ?? null);
+            $resourcesByItem[$itemId][] = new VerifiableResource(
+                resourceType: ResourceType::tryFrom($this->nullableStr($res->resource_type ?? null) ?? '') ?? ResourceType::Other,
+                name: $this->nullableStr($res->name ?? null) ?? '',
+                code: $this->nullableStr($res->code ?? null),
+                unit: $this->nullableStr($res->unit ?? null),
+                quantity: $this->nullableStr($res->quantity ?? null),
+                priceBase: $this->nullableStr($res->price_base ?? null),
+                priceCurr: $this->nullableStr($res->price_curr ?? null),
+                indexCode: $this->nullableStr($res->index_code ?? null),
+                indexValue: $this->nullableStr($res->index_value ?? null),
             );
-            foreach ($resourceRows as $res) {
-                $itemId = $this->intVal($res->estimate_item_id ?? null);
-                $resourcesByItem[$itemId][] = new VerifiableResource(
-                    resourceType: ResourceType::tryFrom($this->nullableStr($res->resource_type ?? null) ?? '') ?? ResourceType::Other,
-                    name: $this->nullableStr($res->name ?? null) ?? '',
-                    code: $this->nullableStr($res->code ?? null),
-                    unit: $this->nullableStr($res->unit ?? null),
-                    quantity: $this->nullableStr($res->quantity ?? null),
-                    priceBase: $this->nullableStr($res->price_base ?? null),
-                    priceCurr: $this->nullableStr($res->price_curr ?? null),
-                    indexCode: $this->nullableStr($res->index_code ?? null),
-                    indexValue: $this->nullableStr($res->index_value ?? null),
-                );
-            }
         }
 
         $verifiableRows = [];

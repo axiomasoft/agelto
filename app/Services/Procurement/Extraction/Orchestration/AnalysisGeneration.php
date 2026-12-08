@@ -86,7 +86,6 @@ use App\Support\Database\TransactionGuard;
 use App\Support\Files\PipelineTemporaryFile;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
 /** One explicit operation per subrange/reask; recovery never enters the authorization branch. */
@@ -1384,7 +1383,7 @@ final readonly class AnalysisGeneration
         $hasPinnedTtls = is_string($pinnedTtlsRaw);
 
         $container = Container::getInstance();
-        $model = ($container->bound('db') && Schema::hasTable('llm_models'))
+        $model = $container->bound('db')
             ? LlmModel::query()->where('model_key', $context->model)->first()
             : null;
         if ($model === null && ! $hasPinnedBreakpoints && ! $hasPinnedTtls) {
@@ -1624,7 +1623,7 @@ final readonly class AnalysisGeneration
         TaskPurpose $purpose,
     ): PinnedLlmContext {
         $resolver = $this->resolveSmartResolver();
-        if ($resolver === null || ! Schema::hasTable('llm_routing_policies')) {
+        if ($resolver === null) {
             throw new OperationDenied('provider_configuration_hold');
         }
 
@@ -1676,7 +1675,7 @@ final readonly class AnalysisGeneration
     private function findCatalogAccount(PinnedLlmContext $context): ?LlmAccount
     {
         $container = Container::getInstance();
-        if (! $container->bound('db') || ! Schema::hasTable('llm_accounts')) {
+        if (! $container->bound('db')) {
             return null;
         }
 
@@ -1760,10 +1759,6 @@ final readonly class AnalysisGeneration
     private function ensureColumnMapperContextPinned(AnalysisRunSnapshot $run): void
     {
         if ($this->mapping->columnMapperContext($run->id) !== null) {
-            return;
-        }
-
-        if (! Schema::hasTable('llm_routing_policies')) {
             return;
         }
 

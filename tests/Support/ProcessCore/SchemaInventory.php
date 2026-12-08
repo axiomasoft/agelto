@@ -412,7 +412,20 @@ final class SchemaInventory
 
     private static function cell(string $text): string
     {
-        return str_replace('|', '\\|', preg_replace('/\s+/', ' ', $text));
+        return str_replace('|', '\\|', preg_replace('/\s+/', ' ', self::withoutPlanReferences($text)));
+    }
+
+    /**
+     * The inventory keys its ordering checks by planning items; the rendered reference
+     * describes the schema only, so planning item and specification anchors are dropped.
+     */
+    private static function withoutPlanReferences(string $text): string
+    {
+        $text = preg_replace('/^(?:PLAN\d+:)?P\d+(?:\.\d+)+\s*/u', '', $text);
+        $text = preg_replace('/(?:\s+(?:в|до|из|после|at|in|from|by))?\s*\(?(?:PLAN\d+:)?\bP\d+(?:\.\d+)+\b\)?/u', '', $text);
+        $text = preg_replace('/\s*\(?\b[a-z][a-z-]*#(?:s\d+(?:[–-]s?\d+)?|bp-[a-z-]+)(?:\/#[a-z0-9-]+)*\)?/u', '', $text);
+
+        return trim(preg_replace('/\s+([.,;:])/u', '$1', $text));
     }
 
     /** A deterministic full document, not a headings-only or file-existence check. */
@@ -424,27 +437,26 @@ final class SchemaInventory
         foreach ($inventory['retention'] as $key => $text) {
             $lines[] = '| '.$key.' | '.self::cell($text).' |';
         }
-        $lines = [...$lines, '', '### Schema support and handler activation', '', '| Item | SchemaSupportedStages | Active real handlers | Fixture-only (testing) |', '| --- | --- | --- | --- |'];
-        foreach ($inventory['staging'] as $row) {
-            $lines[] = '| '.$row['at'].' | '.implode(', ', $row['supported']).' | '.implode(', ', $row['active']).' | '.implode(', ', $row['fixture_only']).' |';
-        }
-        $lines = [...$lines, '', '### Concrete subjects and ancestors', '', '| Stage | Owner FK / type | FK installed | Full subject set | Fence |', '| --- | --- | --- | --- | --- |'];
+        $current = $inventory['staging'][array_key_last($inventory['staging'])];
+        $lines = [...$lines, '', '### Schema support and handler activation', '', '| SchemaSupportedStages | Active real handlers | Fixture-only (testing) |', '| --- | --- | --- |',
+            '| '.implode(', ', $current['supported']).' | '.implode(', ', $current['active']).' | '.implode(', ', $current['fixture_only']).' |'];
+        $lines = [...$lines, '', '### Concrete subjects and ancestors', '', '| Stage | Owner FK / type | Full subject set | Fence |', '| --- | --- | --- | --- |'];
         foreach ($inventory['subjects'] as $stage => $s) {
-            $lines[] = '| '.$stage.' | '.$s['column'].' → '.$s['table'].'.id / '.$s['type'].' | '.$s['fk_at'].' | '.implode(', ', $s['ancestors']).' | '.self::cell($s['fence']).' |';
+            $lines[] = '| '.$stage.' | '.$s['column'].' → '.$s['table'].'.id / '.$s['type'].' | '.implode(', ', $s['ancestors']).' | '.self::cell($s['fence']).' |';
         }
-        $lines = [...$lines, '', '### Migration ownership and disposition', '', '| Migration | Disposition | Owner | Rule |', '| --- | --- | --- | --- |'];
+        $lines = [...$lines, '', '### Migration disposition', '', '| Migration | Disposition | Rule |', '| --- | --- | --- |'];
         foreach ($inventory['migrations'] as $m) {
-            $lines[] = '| `'.basename($m['path']).'` | '.$m['action'].' | '.$m['owner_item'].' | '.self::cell($m['reason']).' |';
+            $lines[] = '| `'.basename($m['path']).'` | '.$m['action'].' | '.self::cell($m['reason']).' |';
         }
-        $lines = [...$lines, '', '### Legacy lifecycle', '', '| Table | Writer cutover | Last reader/table removal | Replacement |', '| --- | --- | --- | --- |'];
+        $lines = [...$lines, '', '### Legacy tables', '', '| Table | Replacement |', '| --- | --- |'];
         foreach ($inventory['legacy'] as $name => $t) {
-            $lines[] = '| '.$name.' | '.$t['writer_cutover'].' | '.$t['drop_at'].' | '.self::cell($t['replacement']).' |';
+            $lines[] = '| '.$name.' | '.self::cell($t['replacement']).' |';
         }
         $lines = [...$lines, '', '### Future carriers', ''];
         foreach ($inventory['carriers'] as $name => $t) {
-            $lines = [...$lines, '#### '.$name, '', 'Create: '.$t['create_at'].'; activation boundary: '.$t['activate_at'].'; owner: `'.$t['owner'].'`; retention: '.$t['retention'].'. Contract: '.$t['contract'].'.', '', '| Column | Type | Nullable | Declaration / FK installed |', '| --- | --- | --- | --- |'];
+            $lines = [...$lines, '#### '.$name, '', 'Owner: `'.$t['owner'].'`; retention: '.self::cell($t['retention']).'.', '', '| Column | Type | Nullable | Declaration / FK installed |', '| --- | --- | --- | --- |'];
             foreach ($t['columns'] as $name => $c) {
-                $ref = isset($c['references']) ? ' → '.$c['references']['table'].'('.implode(',', $c['references']['columns']).') ON DELETE '.$c['references']['on_delete'].' @'.$c['references']['at'] : '';
+                $ref = isset($c['references']) ? ' → '.$c['references']['table'].'('.implode(',', $c['references']['columns']).') ON DELETE '.$c['references']['on_delete'] : '';
                 $lines[] = '| '.$name.' | '.$c['type'].' | '.($c['nullable'] ? 'yes' : 'no').' | '.self::cell($c['definition'].$ref).' |';
             }
             $lines = [...$lines, '', 'Constraints:'];
@@ -459,7 +471,7 @@ final class SchemaInventory
         }
         $lines = [...$lines, '### Changes to retained baseline tables', ''];
         foreach ($inventory['changes'] as $t) {
-            $lines = [...$lines, '#### '.$t['table'].' @'.$t['at'], '', self::cell($t['note']), '', '| Column | Type | Nullable | Target declaration |', '| --- | --- | --- | --- |'];
+            $lines = [...$lines, '#### '.$t['table'], '', self::cell($t['note']), '', '| Column | Type | Nullable | Target declaration |', '| --- | --- | --- | --- |'];
             foreach ($t['columns'] as $name => $c) {
                 $lines[] = '| '.$name.' | '.$c['type'].' | '.($c['nullable'] ? 'yes' : 'no').' | '.self::cell($c['definition']).' |';
             }
@@ -471,7 +483,7 @@ final class SchemaInventory
         }
         $lines = [...$lines, '### Installed baseline (before Process ledger)', ''];
         foreach ($inventory['baseline']['tables'] as $name => $t) {
-            $lines = [...$lines, '#### '.$name, '', 'Owner: '.$t['owner'].'; retention: '.$t['retention'].'.', '', '| Column | PostgreSQL type | Nullable | Exact column definition |', '| --- | --- | --- | --- |'];
+            $lines = [...$lines, '#### '.$name, '', 'Retention: '.self::cell($t['retention']).'.', '', '| Column | PostgreSQL type | Nullable | Exact column definition |', '| --- | --- | --- | --- |'];
             foreach ($t['columns'] as $c) {
                 preg_match('/^\s*"?'.preg_quote($c['column_name'], '/').'"?\s+(.+)$/m', $t['definition'], $m);
                 $lines[] = '| '.$c['column_name'].' | '.$c['data_type'].' / '.$c['udt_name'].' | '.$c['is_nullable'].' | '.self::cell(rtrim($m[1] ?? '', ',')).' |';

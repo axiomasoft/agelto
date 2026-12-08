@@ -9,7 +9,6 @@ use App\Dto\Llm\Requests\FinancialAmount;
 use App\Models\Llm\LlmAccount;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Queries spend and exposure windows from the durable LLM financial ledger using exact BCMath (zero floats).
@@ -192,70 +191,30 @@ final readonly class AccountSpendWindowReader
     }
 
     /**
-     * @return numeric-string
-     */
-    public function totalUnknownExposureMicros(): string
-    {
-        $row = DB::selectOne(<<<'SQL'
-            SELECT COALESCE(SUM(r.upper_bound), 0)::numeric(24,8) AS amount
-            FROM llm_budget_reservations r
-            JOIN llm_provider_calls c ON c.reservation_id = r.id
-            JOIN llm_provider_requests q ON q.logical_request_id = c.logical_request_id
-            WHERE r.state = 'reserved'
-              AND q.state IN ('unknown', 'abandoned_unknown')
-        SQL);
-
-        $usd = is_object($row) && isset($row->amount) && is_string($row->amount)
-            ? FinancialAmount::normalize($row->amount)
-            : '0.00000000';
-
-        return (string) CostMath::usdStringToMicros($usd);
-    }
-
-    /**
      * Authoritative settled + in-flight reserved spend for a document version across analysis runs.
      *
      * @return numeric-string
      */
     public function documentSpentMicros(int $documentVersionId): string
     {
-        $hasRuns = Schema::hasTable('prc_analysis_runs') && Schema::hasTable('prc_analysis_llm_requests');
-        $hasSettings = Schema::hasTable('prc_settings');
-
-        if (! $hasRuns && ! $hasSettings) {
-            return '0';
-        }
-
-        $clauses = [];
-        $bindings = [];
-
-        if ($hasRuns) {
-            $clauses[] = <<<'SQL'
-                EXISTS (
-                    SELECT 1
-                    FROM prc_analysis_llm_requests alr
-                    JOIN prc_analysis_runs ar ON ar.id = alr.analysis_run_id
-                    WHERE alr.physical_call_id = c.physical_call_id
-                      AND ar.document_version_id = ?
-                )
-            SQL;
-            $bindings[] = $documentVersionId;
-        }
-
-        if ($hasSettings) {
-            $clauses[] = <<<'SQL'
-                EXISTS (
-                    SELECT 1
-                    FROM prc_settings s
-                    WHERE s."group" = 'llm_call_document_scope'
-                      AND s.name = c.physical_call_id::text
-                      AND (s.payload->>'document_version_id')::bigint = ?
-                )
-            SQL;
-            $bindings[] = $documentVersionId;
-        }
-
-        $whereScope = implode(' OR ', $clauses);
+        // A call belongs to the document through its analysis run link or, before the link
+        // exists, through the scope row RequestRepository writes when the call is created.
+        $whereScope = <<<'SQL'
+            EXISTS (
+                SELECT 1
+                FROM prc_analysis_llm_requests alr
+                JOIN prc_analysis_runs ar ON ar.id = alr.analysis_run_id
+                WHERE alr.physical_call_id = c.physical_call_id
+                  AND ar.document_version_id = ?
+            ) OR EXISTS (
+                SELECT 1
+                FROM prc_settings s
+                WHERE s."group" = 'llm_call_document_scope'
+                  AND s.name = c.physical_call_id::text
+                  AND (s.payload->>'document_version_id')::bigint = ?
+            )
+        SQL;
+        $bindings = [$documentVersionId, $documentVersionId];
         $row = DB::selectOne(<<<SQL
             SELECT COALESCE(SUM(
                 COALESCE(c.cost_actual, CASE WHEN r.state = 'reserved' THEN r.upper_bound ELSE COALESCE(r.settled_amount, 0) END)

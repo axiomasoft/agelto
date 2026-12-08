@@ -116,9 +116,7 @@ test('сидер сохраняет операторскую (не-protected) з
         'extraction:column_mapper' => 1,
         'extraction:global' => 3,
         'extraction:discovery' => 3,
-        'extraction:passport' => 4,
         'extraction:rows' => 4,
-        'extraction:totals' => 3,
         'extraction:attached_full' => 1,
         'extraction:repair' => 1,
     ];

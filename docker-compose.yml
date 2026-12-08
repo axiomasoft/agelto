@@ -511,9 +511,9 @@ services:
       - agelto_network
       - document-sandbox
 
-  # Задел под Фазу 8 (research/tz-v2/playwright-service.md): будущий Node+Playwright
-  # рендер-сервис для площадок с клиентским рендерингом. Для ЕИС HTTP-first достаточен
-  # (см. 02-crawling.md) — сервис НЕ на критическом пути, здесь только пустой контейнер.
+  # Placeholder for a future Node + Playwright render service for platforms with
+  # client-side rendering. EIS works over plain HTTP, so this is an idle container
+  # off the critical path.
   browser:
     image: node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
     restart: "no"

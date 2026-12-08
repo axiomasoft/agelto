@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Procurement\Ai\LlmModels\Pages;
 use App\Filament\Resources\Procurement\Ai\LlmModels\LlmModelResource;
 use App\Filament\Resources\Procurement\Ai\LlmModels\Schemas\LlmModelForm;
 use App\Models\Llm\LlmModel;
+use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use Filament\Actions\DeleteAction;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Validation\ValidationException;
@@ -41,5 +42,12 @@ class EditLlmModel extends EditRecord
         }
 
         return $sanitized;
+    }
+
+    protected function afterSave(): void
+    {
+        /** @var LlmModel $record */
+        $record = $this->getRecord();
+        app(ExecutionTargetRepository::class)->provisionDirectApi(modelId: $record->id);
     }
 }
