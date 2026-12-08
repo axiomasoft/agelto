@@ -37,7 +37,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Horizon\Contracts\SupervisorRepository;
 use League\Flysystem\UnableToReadFile;
-use PDOException;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
