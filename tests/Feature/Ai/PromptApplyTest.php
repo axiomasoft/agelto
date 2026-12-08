@@ -16,13 +16,13 @@ use App\Models\User;
  */
 function promptApplyTargetPath(): string
 {
-    return base_path('resources/estimates/ai/prompts/extraction-totals/0-extraction-totals.md');
+    return base_path('resources/estimates/ai/prompts/extraction-discovery/0-extraction-discovery.md');
 }
 
 /**
  * Ключ `global` живёт в корне ЯДРА (не доменном) — сценарий доказывает, что `PromptPatchApplier`
  * находит файл по `key` в ОБОИХ корнях объединённого пространства, а не только в доменном,
- * где живёт `extraction-totals` выше (Validation 6 ).
+ * где живёт `extraction-discovery` выше (Validation 6 ).
  */
 function promptApplyCoreTargetPath(): string
 {
@@ -33,8 +33,8 @@ test('apply на pending отказывается и не трогает фай�
     $original = file_get_contents(promptApplyTargetPath());
 
     $suggestion = PromptSuggestion::factory()->create([
-        'prompt_key' => 'extraction:totals',
-        'prompt_step' => 'extraction:totals',
+        'prompt_key' => 'extraction:discovery',
+        'prompt_step' => 'extraction:discovery',
         'base_version' => 2,
         'proposed_content' => 'Текст, который не должен попасть в файл.',
     ]);
@@ -50,8 +50,8 @@ test('apply на approved (prompt_patch) поднимает версию, сох
 
     try {
         $suggestion = PromptSuggestion::factory()->approved()->create([
-            'prompt_key' => 'extraction:totals',
-            'prompt_step' => 'extraction:totals',
+            'prompt_key' => 'extraction:discovery',
+            'prompt_step' => 'extraction:discovery',
             'base_version' => 3,
             'proposed_content' => 'Обновлённый (тестовый) текст правил итогов сметы.',
         ]);
@@ -59,8 +59,8 @@ test('apply на approved (prompt_patch) поднимает версию, сох
         $this->artisan('ai:prompts:apply', ['id' => $suggestion->id])->assertExitCode(0);
 
         $rewritten = file_get_contents(promptApplyTargetPath());
-        expect($rewritten)->toContain('key: extraction:totals')
-            ->toContain('step: extraction:totals')
+        expect($rewritten)->toContain('key: extraction:discovery')
+            ->toContain('step: extraction:discovery')
             ->toContain('version: 4')
             ->toContain('priority: 0')
             ->toContain('is_active: true')
@@ -137,8 +137,8 @@ test('apply --dry-run на approved показывает план и не мен
     $original = file_get_contents(promptApplyTargetPath());
 
     $suggestion = PromptSuggestion::factory()->approved()->create([
-        'prompt_key' => 'extraction:totals',
-        'prompt_step' => 'extraction:totals',
+        'prompt_key' => 'extraction:discovery',
+        'prompt_step' => 'extraction:discovery',
         'base_version' => 2,
         'proposed_content' => 'Текст, который НЕ должен попасть в файл при dry-run.',
     ]);

@@ -16,7 +16,7 @@ final readonly class LlmRoutingPolicyRepository
     public static function purposeCandidatesFor(string $purpose): array
     {
         $purposeCandidates = [$purpose];
-        if (in_array($purpose, ['passport', 'rows', 'totals', 'attached_full'], true)) {
+        if (in_array($purpose, ['rows', 'attached_full'], true)) {
             $purposeCandidates[] = 'extraction';
         }
 

@@ -94,7 +94,7 @@ test('шаг без словарей не добавляет пустого ра
 });
 
 test('compose() без правил и без схем возвращает пустую системную часть с детерминированным rules_hash', function (): void {
-    $composed = promptComposer()->compose(EstimatePromptStep::ExtractionTotals);
+    $composed = promptComposer()->compose(EstimatePromptStep::ExtractionRows);
 
     expect($composed->systemPart)->toBe('')
         ->and($composed->rulesHash)->toBe(hash('sha256', ''))

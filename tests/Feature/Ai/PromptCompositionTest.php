@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\DiscoveryResponse;
-use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
-use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
 use App\Enums\Llm\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Repositories\Llm\ParsingDictionaryRepository;
@@ -31,9 +29,7 @@ test('композиция каждого шага непуста, а шаги, 
         CorePromptStep::ScreeningClassify,
         EstimatePromptStep::ExtractionColumnMapper,
         EstimatePromptStep::ExtractionDiscovery,
-        EstimatePromptStep::ExtractionPassport,
         EstimatePromptStep::ExtractionRows,
-        EstimatePromptStep::ExtractionTotals,
         EstimatePromptStep::ExtractionAttachedFull,
         EstimatePromptStep::ExtractionRepair,
     ];
@@ -86,9 +82,7 @@ test('системная часть ни одного шага не несёт �
     $steps = [
         [CorePromptStep::ScreeningClassify, ScreeningResult::class],
         [EstimatePromptStep::ExtractionDiscovery, DiscoveryResponse::class],
-        [EstimatePromptStep::ExtractionPassport, PassportResponse::class],
         [EstimatePromptStep::ExtractionRows, RowsChunkResponse::class],
-        [EstimatePromptStep::ExtractionTotals, TotalsResponse::class],
     ];
 
     foreach ($steps as [$step, $root]) {
@@ -129,9 +123,7 @@ test('композиция каждого пошагового шага несё
 
     $multiEstimateRules = [
         [CorePromptStep::ScreeningClassify, 'Несколько смет подряд в одном файле'],
-        [EstimatePromptStep::ExtractionPassport, 'паспорт ровно ОДНОЙ сметы'],
         [EstimatePromptStep::ExtractionRows, 'сохраняй **точный переданный `row_index`**'],
-        [EstimatePromptStep::ExtractionTotals, 'подвал ЗАПРОШЕННОЙ сметы'],
         [EstimatePromptStep::ExtractionDiscovery, 'два маркера'],
     ];
 
@@ -223,13 +215,6 @@ test('все 11 промптов 2026 года содержат обязател
         ->toContain('unit_price_curr')
         ->toContain('mds_81_35_11col');
 
-    $passport = $composer->compose(EstimatePromptStep::ExtractionPassport)->systemPart;
-    expect($passport)->toContain('resource_index')
-        ->toContain('tax_regime')
-        ->toContain('vat_rate')
-        ->toContain('frsn_date')
-        ->toContain('estimate_guid');
-
     $rows = $composer->compose(EstimatePromptStep::ExtractionRows)->systemPart;
     expect($rows)->not->toContain('incomplete_items')
         ->not->toContain('split_by_page_end')
@@ -237,14 +222,6 @@ test('все 11 промптов 2026 года содержат обязател
         ->toContain('summary_row')
         ->toContain('vor_formula')
         ->toContain('equipment');
-
-    $totals = $composer->compose(EstimatePromptStep::ExtractionTotals)->systemPart;
-    expect($totals)->not->toContain('По умолчанию в РФ ставка НДС — 20%')
-        ->toContain('22%')
-        ->toContain('425-ФЗ')
-        ->toContain('input_vat_compensation')
-        ->toContain('subtotal_with_compensation')
-        ->toContain('returnable_informational');
 
     $attached = $composer->compose(EstimatePromptStep::ExtractionAttachedFull)->systemPart;
     expect($attached)->toContain('agelto_attached_estimate_result.v2.schema.json')

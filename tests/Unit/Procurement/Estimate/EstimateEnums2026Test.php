@@ -123,9 +123,7 @@ test('обновлённые и новые PHP Enums 2026 содержат вс�
     expect(array_column(TaskPurpose::cases(), 'value'))->toBe([
         'screening',
         'discovery',
-        'passport',
         'rows',
-        'totals',
         'repair',
         'column_mapper',
         'attached_full',
@@ -188,9 +186,7 @@ test('EstimatePromptStep содержит 3 новых шага 2026 и корр
     expect(array_column(EstimatePromptStep::cases(), 'value'))->toBe([
         'extraction:global',
         'extraction:discovery',
-        'extraction:passport',
         'extraction:rows',
-        'extraction:totals',
         'extraction:column_mapper',
         'extraction:attached_full',
         'extraction:repair',
