@@ -37,9 +37,19 @@ test('SIGKILL настоящего extraction runner различает authoriz
         app(WorkFeeder::class)->tick('analysis');
         $delivery = new DeliveryEnvelope($work, ExecutionFixtures::delivery($work), LedgerFixtures::uuid(), 1);
         $connection = app(AnalysisProviderConnections::class)->for($fixture->window->run->recipe->llm);
-        $payload = base64_encode(serialize([$connection, $delivery, Storage::disk('local')->path(''), $boundary, $root]));
+        $connectionArgs = [
+            $connection->context,
+            $connection->origin,
+            $connection->pricing,
+            $connection->periodId,
+            $connection->profile,
+            $connection->credential(),
+            $connection->urlPolicy,
+        ];
+        $payload = base64_encode(serialize([$connectionArgs, $delivery, Storage::disk('local')->path(''), $boundary, $root]));
         $code = str_replace('__PAYLOAD__', var_export($payload, true), <<<'PHP'
-            [$connection,$delivery,$localRoot,$boundary,$root] = unserialize(base64_decode(__PAYLOAD__));
+            [$connectionArgs,$delivery,$localRoot,$boundary,$root] = unserialize(base64_decode(__PAYLOAD__));
+            $connection = new \App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection(...$connectionArgs);
             \Tests\Support\ProcessCore\AcceptanceRuntime::shortPolicy();
             \Tests\Support\ProcessCore\ExtractionRuntimeFixtures::bind();
             \Tests\Support\ProcessCore\ProxymaProviderFixtures::configure();

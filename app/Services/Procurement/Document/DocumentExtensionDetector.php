@@ -364,10 +364,10 @@ final class DocumentExtensionDetector
                     continue;
                 }
                 $normalized = ltrim(strtolower(str_replace('\\', '/', $name)), '/');
-                if ($normalized === 'xl/workbook.xml' || str_starts_with($normalized, 'xl/worksheets/')) {
+                if ($normalized === 'xl/workbook.xml' || (str_starts_with($normalized, 'xl/worksheets/') && str_ends_with($normalized, '.xml'))) {
                     return 'xlsx';
                 }
-                if ($normalized === 'xl/workbook.bin') {
+                if ($normalized === 'xl/workbook.bin' || (str_starts_with($normalized, 'xl/worksheets/') && str_ends_with($normalized, '.bin'))) {
                     return 'xlsb';
                 }
                 if ($normalized === 'word/document.xml') {

@@ -45,10 +45,13 @@ $isolate = static function () use ($testingRoot): void {
         throw new RuntimeException('ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: неизвестный режим очереди process-core.');
     }
 
+    $envDbHost = getenv('DB_HOST');
+    $resolvedDbHost = is_string($envDbHost) && $envDbHost !== '' ? $envDbHost : 'postgres';
+
     $pairs = [
         'APP_ENV' => 'testing',
         'DB_CONNECTION' => 'pgsql',
-        'DB_HOST' => $rig ? 'core-postgres' : 'postgres',
+        'DB_HOST' => $rig ? 'core-postgres' : $resolvedDbHost,
         'DB_PORT' => '5432',
         // Bootstrap всегда начинает с canonical DB; worker token Laravel добавляет после boot.
         'DB_DATABASE' => 'agelto_test',

@@ -252,7 +252,7 @@ test('консольные команды диагностики и управл
     $this->artisan('app:readiness', ['--only' => 'nonexistent_code'])->assertExitCode(2);
     $this->artisan('process:diagnose', ['platform' => 'eis', '--kind' => 'invalid_kind'])->assertExitCode(2);
     $this->artisan('process:platform-readiness', ['platform' => 'unknown_platform_xyz'])->assertExitCode(2);
-    $this->artisan('proxyma:cutover', ['action' => 'inventory', 'id' => '1'])->assertExitCode(2);
+    $this->artisan('proxyma:reconcile', ['--limit' => 0])->assertExitCode(1);
     $this->artisan('process:sync-analysis', [
         '--agenthub' => 'missing-hub',
         '--period-start' => '2026-01-01',

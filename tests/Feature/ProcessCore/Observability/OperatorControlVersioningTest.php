@@ -273,15 +273,15 @@ test('таблица запусков показывает состояние и
     expect($authoritative)->toBe($state)
         ->and(operatorControlFixtureRunCell($id))->toBe([$label, $color]);
 })->with([
-    'запрошен' => [null, 'collecting', false, ProcessRunState::Requested, 'Запрошен', 'gray'],
-    'выполняется' => ['ready', 'complete', false, ProcessRunState::Running, 'Выполняется', 'gray'],
-    'ждёт' => ['blocked', 'complete', false, ProcessRunState::Waiting, 'Ждёт', 'warning'],
+    'запрошен' => [null, 'collecting', false, ProcessRunState::Requested, 'Ожидает запуска', 'gray'],
+    'выполняется' => ['ready', 'complete', false, ProcessRunState::Running, 'Выполняется', 'info'],
+    'ждёт' => ['blocked', 'complete', false, ProcessRunState::Waiting, 'Ожидает продолжения', 'warning'],
     'завершён' => ['succeeded', 'complete', false, ProcessRunState::Completed, 'Завершён', 'success'],
-    'отменён' => ['ready', 'complete', true, ProcessRunState::Cancelled, 'Отменён оператором', 'gray'],
-    'failed required work' => ['failed_item', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с проблемами', 'warning'],
-    'cancelled required work' => ['cancelled', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с проблемами', 'warning'],
-    'superseded required work без successor' => ['superseded', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с проблемами', 'warning'],
-    'неполный discovery' => ['succeeded', 'incomplete', false, ProcessRunState::CompletedWithIssues, 'Завершён с проблемами', 'warning'],
+    'отменён' => ['ready', 'complete', true, ProcessRunState::Cancelled, 'Отменён', 'gray'],
+    'failed required work' => ['failed_item', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с замечаниями', 'warning'],
+    'cancelled required work' => ['cancelled', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с замечаниями', 'warning'],
+    'superseded required work без successor' => ['superseded', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с замечаниями', 'warning'],
+    'неполный discovery' => ['succeeded', 'incomplete', false, ProcessRunState::CompletedWithIssues, 'Завершён с замечаниями', 'warning'],
 ]);
 
 // --- F3: причина не длиннее 200 символов ---

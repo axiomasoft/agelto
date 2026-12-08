@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Enums\Llm\DocumentTypeScope;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
 use App\Models\Procurement\Ai\PromptSuggestion;
+use InvalidArgumentException;
 
 /**
  * Единственная точка персистентности `prc_ai_prompt_suggestions` — `PromptCritic` решает,
@@ -19,6 +22,18 @@ final readonly class PromptSuggestionStoreRepository
      */
     public function create(array $attributes): PromptSuggestion
     {
+        $documentType = $attributes['document_type'] ?? null;
+        if ($documentType instanceof AiDocumentType || $documentType instanceof DocumentTypeScope) {
+            $documentType = $documentType->value;
+        }
+
+        if (! is_string($documentType)
+            || (AiDocumentType::tryFrom($documentType) === null && DocumentTypeScope::tryFrom($documentType) === null)) {
+            throw new InvalidArgumentException('Invalid prompt suggestion document_type.');
+        }
+
+        $attributes['document_type'] = $documentType;
+
         return PromptSuggestion::query()->create($attributes);
     }
 

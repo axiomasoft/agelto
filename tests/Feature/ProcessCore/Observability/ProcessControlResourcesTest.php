@@ -121,10 +121,11 @@ test('final sidebar renders Process UI without legacy incident readers', functio
     $html = actingAs($admin)->get(ProcessRunResource::getUrl())->assertOk()->getContent();
 
     expect($html)->not->toContain('source-incidents')
-        ->and($html)->toContain('Процессы: запуски')
-        ->and($html)->toContain('Процессы: работа')
-        ->and($html)->toContain('Процессы: управление')
-        ->and($html)->toContain('Процессы: инциденты');
+        ->and($html)->toContain('Сбор и обработка')
+        ->and($html)->toContain('Запуски')
+        ->and($html)->toContain('Очередь задач')
+        ->and($html)->toContain('Паузы обработки')
+        ->and($html)->toContain('Сбои');
     actingAs(processUiUser(OperatorRole::class))->get(WorkItemResource::getUrl())->assertOk();
     actingAs(processUiUser(AnalystRole::class))->get(WorkItemResource::getUrl())->assertForbidden();
     // The acquisition cutover preserves the analyst's historical read-only run access.

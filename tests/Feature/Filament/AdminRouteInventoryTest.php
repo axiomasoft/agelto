@@ -71,6 +71,7 @@ function declaredAdminRouteExtensions(): array
         ['procurement/ai/llm-models/{record}/edit', 'filament.admin.resources.procurement.ai.llm-models.edit', 'App\Filament\Resources\Procurement\Ai\LlmModels\Pages\EditLlmModel'],
         ['procurement/ai/llm-routing-policies', 'filament.admin.resources.procurement.ai.llm-routing-policies.index', 'App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\ListLlmRoutingPolicies'],
         ['procurement/ai/llm-routing-policies/create', 'filament.admin.resources.procurement.ai.llm-routing-policies.create', 'App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\CreateLlmRoutingPolicy'],
+        ['procurement/ai/llm-routing-policies/{record}', 'filament.admin.resources.procurement.ai.llm-routing-policies.view', 'App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\ViewLlmRoutingPolicy'],
         ['procurement/ai/llm-routing-policies/{record}/edit', 'filament.admin.resources.procurement.ai.llm-routing-policies.edit', 'App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\EditLlmRoutingPolicy'],
         ['procurement/ai/parsing-dictionaries', 'filament.admin.resources.procurement.ai.parsing-dictionaries.index', 'App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ListParsingDictionaries'],
         ['procurement/ai/parsing-dictionaries/create', 'filament.admin.resources.procurement.ai.parsing-dictionaries.create', 'App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\CreateParsingDictionary'],
@@ -132,7 +133,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(80)
+        ->toHaveCount(81)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

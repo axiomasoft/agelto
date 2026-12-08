@@ -88,7 +88,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         if (in_array($extension, ['xls', 'xlsx', 'ods'], true) && $this->withinToolLimits($localSource, $extension)) {
             $rendered = $this->textGridRenderer->render($localSource, $extension, $wallDeadline, execution: $execution, sheetFilter: $sheetFilter);
             if ($rendered !== false) {
-                if ($rendered['text'] === '') {
+                if ($rendered['sheets'] === 0 || $rendered['rows'] === 0 || trim($rendered['text']) === '') {
                     return new StageSucceeded(new UnprocessableDocumentResult(
                         head: $source->head,
                         reason: UnprocessableReason::UnreadableFormat,
@@ -119,6 +119,22 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
             }
         }
 
+        $fallbackSource = $this->prepareLibreOfficeFallbackSource(
+            localSource: $localSource,
+            extension: $extension,
+            workspaceDir: $workspaceDir,
+            filter: $sheetFilter ?? new SpreadsheetSheetFilter,
+            wallDeadline: $wallDeadline,
+            execution: $execution,
+        );
+        if ($fallbackSource === null) {
+            return new StageSucceeded(new UnprocessableDocumentResult(
+                head: $source->head,
+                reason: UnprocessableReason::UnreadableFormat,
+                detail: 'После фильтрации скрытых и служебных листов книга не содержит данных сметы.',
+            ));
+        }
+
         // Fallback for .xlsb or workbooks exceeding PhpSpreadsheet grid limits: LibreOffice -> PDF -> anchored text.
         $pdfOutDir = $workspaceDir.'/lo_out';
         if (! is_dir($pdfOutDir) && ! mkdir($pdfOutDir, 0700, true) && ! is_dir($pdfOutDir)) {
@@ -126,7 +142,7 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         }
 
         try {
-            $pdfPath = $this->libreOffice->toPdf($localSource, $pdfOutDir, $wallDeadline, execution: $execution);
+            $pdfPath = $this->libreOffice->toPdf($fallbackSource, $pdfOutDir, $wallDeadline, execution: $execution);
             if (! is_file($pdfPath) || @file_get_contents($pdfPath, false, null, 0, 4) !== '%PDF') {
                 return new StageSucceeded(new UnprocessableDocumentResult($source->head, UnprocessableReason::ConversionFailed, 'LibreOffice создал некорректный PDF для таблицы.'));
             }
@@ -171,5 +187,89 @@ final readonly class SpreadsheetPrepareStrategy implements StagePrepareStrategy
         $size = @filesize($localSource);
 
         return is_int($size) && $size <= $maxMb * 1024 * 1024;
+    }
+
+    private function prepareLibreOfficeFallbackSource(
+        string $localSource,
+        string $extension,
+        string $workspaceDir,
+        SpreadsheetSheetFilter $filter,
+        float $wallDeadline,
+        ExecutionContext $execution,
+    ): ?string {
+        $maxDecodedBytes = TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024;
+
+        $sheetHeaders = match ($extension) {
+            'xlsx' => $this->xlsxResourceGuard->listXlsxSheetHeaders($localSource, $maxDecodedBytes, checkXmlEntities: false),
+            'ods' => $this->xlsxResourceGuard->listOdsSheetHeaders($localSource, $maxDecodedBytes, checkXmlEntities: false),
+            'xlsb' => $this->xlsxResourceGuard->listXlsbSheetHeaders($localSource, $maxDecodedBytes, checkXmlEntities: false),
+            'xls' => $this->textGridRenderer->listXlsSheetHeaders($localSource, $wallDeadline, $execution),
+            default => null,
+        };
+
+        if ($sheetHeaders === null || $sheetHeaders === []) {
+            return null;
+        }
+
+        $visibleNonServiceIndices = [];
+        $visibleServiceIndices = [];
+        $smetaRuIndices = [];
+        $smetaRuHiddenIndices = [];
+
+        foreach ($sheetHeaders as $index => $header) {
+            $title = $header['name'];
+            $isVisible = $header['state'] === 'visible';
+            $isService = $filter->isServiceSheet($title);
+            $isSmetaRu = $filter->isSmetaRuStructured($title);
+
+            if ($isVisible && ! $isService) {
+                $visibleNonServiceIndices[] = $index;
+            } elseif ($isVisible) {
+                $visibleServiceIndices[] = $index;
+            }
+
+            if ($isSmetaRu) {
+                $smetaRuIndices[] = $index;
+                if (! $isVisible) {
+                    $smetaRuHiddenIndices[] = $index;
+                }
+            }
+        }
+
+        if ($visibleNonServiceIndices !== []) {
+            $eligibleIndices = $visibleNonServiceIndices;
+            $hasVisibleIneligible = $visibleServiceIndices !== [];
+            $needsUnhide = false;
+        } elseif ($smetaRuIndices !== []) {
+            $eligibleIndices = $smetaRuIndices;
+            $eligibleLookup = array_flip($eligibleIndices);
+            $hasVisibleIneligible = false;
+            foreach ($visibleServiceIndices as $idx) {
+                if (! isset($eligibleLookup[$idx])) {
+                    $hasVisibleIneligible = true;
+                    break;
+                }
+            }
+            $needsUnhide = $smetaRuHiddenIndices !== [];
+        } else {
+            return null;
+        }
+
+        if (! $hasVisibleIneligible && ! $needsUnhide) {
+            return $localSource;
+        }
+
+        if ($extension !== 'xlsx') {
+            return null;
+        }
+
+        $filteredSource = $workspaceDir.'/source-eligible.xlsx';
+
+        return $this->xlsxResourceGuard->filterXlsxSheetsForFallback(
+            sourcePath: $localSource,
+            targetPath: $filteredSource,
+            eligibleIndices: $eligibleIndices,
+            maxDecodedBytes: $maxDecodedBytes,
+        ) ? $filteredSource : null;
     }
 }

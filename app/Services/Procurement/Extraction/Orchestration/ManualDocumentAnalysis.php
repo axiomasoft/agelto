@@ -123,8 +123,6 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
             }
             if ($versionId === null || ! $hasFile) {
                 if ($this->documents->ensureAnalysisDownloadLocked($documentId, $id, $head->int('head_generation'))) {
-                    $this->documents->activateLocked($documentId);
-
                     return false;
                 }
                 $this->fail($id, 'document_download_unavailable');

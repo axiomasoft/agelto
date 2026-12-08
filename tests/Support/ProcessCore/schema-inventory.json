@@ -41,7 +41,6 @@
         "schema_inputs": {
             "app/Models/Llm/ExecutionTarget.php": "fd72e6eb7413856dc68a0c383d60ae804d28fa5f83adc3ef3eb0b410233de916",
             "app/Models/Llm/LlmCall.php": "190313be1db88f8b4068c054397108b5a305c86cc484fd92e0a5f2a758efca24",
-            "app/Models/Llm/LlmRoute.php": "9a2f07ff61423246b0ba6eb33e8fcab869bf637075a71bfdef2b545dfd590cab",
             "app/Models/Llm/Prompt.php": "5c1a25d53e50b386ade4a7ecb458ee640b15eb1a632ac9133556195725e23cee",
             "app/Models/Llm/Provider.php": "57ec97fce8ec5fffb015d176410686da4c5b84a2ef5adc88ddf58b10520d5501",
             "app/Models/Organization/Organization.php": "27c05b5c6f43973988554053f57d813c37ace31b92f6317c0c6506ead2be2836",

@@ -38,7 +38,7 @@ test('загрузка приложения регистрирует мигра�
 
     $commands = Artisan::all();
     expect($commands)->toHaveKeys([
-        'proxyma:cutover', 'proxyma:reconcile', 'proxyma:prune', 'proxyma:transport-doctor',
+        'proxyma:reconcile', 'proxyma:prune', 'proxyma:transport-doctor',
         'proxyma:doctor', 'proxyma:diagnose', 'proxyma:metrics', 'proxyma:health-reset', 'proxyma:probe',
     ]);
 

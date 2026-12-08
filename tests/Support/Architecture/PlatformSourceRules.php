@@ -140,6 +140,7 @@ final class PlatformSourceRules
             'app/Filament/Platforms/Eis/EisUiExtension.php' => [
                 'App\\Models\\Procurement\\Platform\\Registry',
                 'App\\Contracts\\Procurement\\Platform\\PlatformUiExtension',
+                'App\\Contracts\\Procurement\\Platform\\ResolvesExternalCardUrl',
                 'App\\Models\\Procurement\\Procurement',
             ],
             'tests/Support/Platforms/Contract/ContractRegistry.php' => [
