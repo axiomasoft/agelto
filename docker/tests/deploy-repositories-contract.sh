@@ -103,10 +103,13 @@ vendor_repository=$(python3 -c 'import json; print(json.load(open("docker/privat
 grep -q '^keygen:proxyma ' "$REPOSITORY_LOG"
 grep -F 'axiomasoft/proxyma.git' "$REPOSITORY_LOG" >/dev/null
 grep -F 'github-proxyma' "$simulation/home/deploy/.ssh/config" >/dev/null
+grep -q '^keygen:packman ' "$REPOSITORY_LOG"
+grep -F 'axiomasoft/packman.git' "$REPOSITORY_LOG" >/dev/null
+grep -F 'github-packman' "$simulation/home/deploy/.ssh/config" >/dev/null
 grep -F "$vendor_repository" "$REPOSITORY_LOG" >/dev/null || fail 'fixture did not reuse the vendor manifest'
 first_key_hash=$(sha256sum "$simulation/home/deploy/.ssh/agelto_deploy_ed25519" | cut -d' ' -f1)
 "$script" fixture --profile "$profile" --fixture-root "$simulation" --adapter "$adapter" >/dev/null
-[[ $(grep -c '^keygen:' "$REPOSITORY_LOG") -eq 3 ]] || fail 'rerun overwrote existing key material'
+[[ $(grep -c '^keygen:' "$REPOSITORY_LOG") -eq 4 ]] || fail 'rerun overwrote existing key material'
 [[ $(sha256sum "$simulation/home/deploy/.ssh/agelto_deploy_ed25519" | cut -d' ' -f1) == "$first_key_hash" ]]
 
 for operation in validate-alias verify-enrollment verify-origin verify-detached verify-clean verify-read-only; do

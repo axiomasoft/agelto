@@ -1351,7 +1351,7 @@ class VendorDeliveryTest(unittest.TestCase):
             self.assertEqual((runtime / "proxyma/packages/core/api-manifest.json").read_bytes(),
                              (package / "api-manifest.json").read_bytes())
 
-    def test_deploy_contract_uses_fake_git_and_ssh_for_three_separate_readonly_aliases(self):
+    def test_deploy_contract_uses_fake_git_and_ssh_for_separate_readonly_aliases(self):
         result = subprocess.run(["bash", str(rig.ROOT / "docker/tests/deploy-repositories-contract.sh")],
                                 cwd=rig.ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
