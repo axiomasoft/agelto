@@ -136,7 +136,7 @@ final class AnalysisRepresentation
             foreach ($logicalPages as $page => $content) {
                 $anchors['page:'.$page] = $page;
                 foreach (explode("\n", $content) as $line => $value) {
-                    if (trim($value) !== '') {
+                    if (trim($value, " \t\n\r\0\x0B\x0C") !== '') {
                         $anchors['page:'.$page.':line:'.$line] = $page;
                     }
                 }
@@ -166,7 +166,7 @@ final class AnalysisRepresentation
                 throw new \InvalidArgumentException('Original page is not independently complete.');
             }
             $anchors['page:'.$page] = $page;
-            if (trim($content) === '') {
+            if (trim($content, " \t\n\r\0\x0B\x0C") === '') {
                 if ($proof[$page] !== 'proved_blank') {
                     throw new \InvalidArgumentException('Empty prepared page has no independent blank proof.');
                 }
@@ -176,9 +176,9 @@ final class AnalysisRepresentation
             if (count($lines) >= 100000) {
                 throw new \InvalidArgumentException('Source page exceeds anchor bound.');
             }
-            $pageAnchors = 1;
+            $pageAnchors = 0;
             foreach ($lines as $line => $value) {
-                if (trim($value) !== '') {
+                if (trim($value, " \t\n\r\0\x0B\x0C") !== '') {
                     $anchors['page:'.$page.':line:'.$line] = $page;
                     $pageAnchors++;
                 }

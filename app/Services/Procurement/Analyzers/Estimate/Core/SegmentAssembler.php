@@ -28,13 +28,23 @@ final readonly class SegmentAssembler
      */
     public function assemble(array $markersInWindowArrivalOrder, int $totalPages): array
     {
-        [$effective, $titles] = $this->collapseMarkers($markersInWindowArrivalOrder);
+        [$effective, $titles, $singlePageStarts] = $this->collapseMarkers($markersInWindowArrivalOrder);
 
         $segments = [];
         $current = null;
 
         for ($page = 1; $page <= $totalPages; $page++) {
             $marker = $effective[$page] ?? null;
+
+            if (isset($singlePageStarts[$page])) {
+                if ($current !== null) {
+                    $segments[] = $this->close($current, $page - 1, forceSuspicious: true);
+                    $current = null;
+                }
+                $segments[] = $this->close(['page_start' => $page, 'title' => $titles[$page] ?? null, 'suspicious' => false], $page, forceSuspicious: false);
+
+                continue;
+            }
 
             if ($marker === DiscoveryMarker::EstimateStart) {
                 if ($current !== null) {
@@ -85,17 +95,22 @@ final readonly class SegmentAssembler
 
     /**
      * @param  list<DiscoveryMarkerLine>  $markers
-     * @return array{0: array<int, DiscoveryMarker>, 1: array<int, ?string>}
+     * @return array{0: array<int, DiscoveryMarker>, 1: array<int, ?string>, 2: array<int, true>}
      */
     private function collapseMarkers(array $markers): array
     {
         $effective = [];
         $titles = [];
+        $singlePageStarts = [];
 
         foreach ($markers as $marker) {
             $page = $marker->page;
 
             if ($marker->marker === DiscoveryMarker::EstimateEnd) {
+                if (($effective[$page] ?? null) === DiscoveryMarker::EstimateStart) {
+                    // Preserve 1-page estimates where EstimateStart and EstimateEnd share the same page.
+                    $singlePageStarts[$page] = true;
+                }
                 $effective[$page] = DiscoveryMarker::EstimateEnd;
 
                 continue;
@@ -107,10 +122,14 @@ final readonly class SegmentAssembler
                 if ($marker->marker === DiscoveryMarker::EstimateStart) {
                     $titles[$page] = $marker->title;
                 }
+            } elseif ($marker->marker === DiscoveryMarker::EstimateStart && $effective[$page] === DiscoveryMarker::EstimateEnd) {
+                // Handle arrival order where EstimateEnd appeared before EstimateStart on the same page.
+                $singlePageStarts[$page] = true;
+                $titles[$page] ??= $marker->title;
             }
         }
 
-        return [$effective, $titles];
+        return [$effective, $titles, $singlePageStarts];
     }
 
     /**

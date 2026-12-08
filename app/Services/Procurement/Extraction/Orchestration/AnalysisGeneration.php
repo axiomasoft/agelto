@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Llm\Cache\FileAssetKey;
+use App\Dto\Llm\Cache\ProviderCapabilities;
+use App\Dto\Llm\Cache\ProviderFileAsset;
+use App\Dto\Llm\Requests\InlineFileAttachment;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\ProviderCall;
@@ -13,22 +17,28 @@ use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Llm\Routing\AllTargetsExhausted;
 use App\Dto\Llm\Routing\ResolvedExecutionTarget;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
+use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
+use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
+use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Llm\ComplexityTier;
@@ -40,16 +50,24 @@ use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Models\Llm\LlmAccount;
+use App\Models\Llm\LlmModel;
+use App\Repositories\Llm\Cache\AssetRepository;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Llm\Cache\ProviderAssetManager;
 use App\Services\Llm\Execution\ProviderGenerationInput;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderTransportOutcome;
+use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Llm\Execution\SendClaimResult;
 use App\Services\Llm\Execution\StructuredCallExecutor;
+use App\Services\Llm\Providers\GeminiAssetClient;
+use App\Services\Llm\Providers\GeminiGenerateContentClient;
+use App\Services\Llm\Providers\GeminiInteractionsClient;
 use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
@@ -61,10 +79,14 @@ use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
 use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
+use App\Services\Procurement\Screening\PdfPageSlicer;
 use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
+use App\Support\Database\TransactionGuard;
+use App\Support\Files\PipelineTemporaryFile;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 /** One explicit operation per subrange/reask; recovery never enters the authorization branch. */
 final readonly class AnalysisGeneration
@@ -82,9 +104,11 @@ final readonly class AnalysisGeneration
         private AgentHubAsyncGeneration $agentHub,
         private ?SmartTargetResolver $smartResolver = null,
         private ?ScreeningPreviewBuilder $previewBuilder = null,
+        private ?PdfPageSlicer $pdfSlicer = null,
+        private ?AssetRepository $assets = null,
     ) {}
 
-    /** @param StructuredTask<ExtractionOutput|PageExtractionOutput> $task */
+    /** @param StructuredTask<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> $task */
     public function receipt(
         AnalysisWindowSnapshot $window,
         RowRange|PageRange $range,
@@ -121,15 +145,24 @@ final readonly class AnalysisGeneration
     }
 
     /** @param StructuredTask<PageDiscoveryOutput> $task */
-    public function discoveryReceipt(AnalysisRunSnapshot $run, PageRange $range, int $ordinal, StructuredTask $task, ExecutionContext $context): VerifiedReceipt
-    {
+    public function discoveryReceipt(
+        AnalysisRunSnapshot $run,
+        PageRange $range,
+        int $ordinal,
+        StructuredTask $task,
+        ExecutionContext $context,
+        bool $requiresRawPdfVision = false,
+    ): VerifiedReceipt {
         return $this->operation(
             run: $run,
             inputHash: $run->discoveryInputHash($range),
             ordinal: $ordinal,
             task: $task,
             context: $context,
-            fields: ['range' => $range->fields()],
+            fields: [
+                'range' => $range->fields(),
+            ],
+            requiresRawPdfVisionFlag: $requiresRawPdfVision,
         );
     }
 
@@ -149,6 +182,45 @@ final readonly class AnalysisGeneration
     }
 
     /**
+     * @return ?array{account: string, catalog_account_id?: ?string, model: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, scope: string, used_tokens?: ?int}
+     */
+    public function continuationForReceipt(
+        AnalysisRunSnapshot $run,
+        VerifiedReceipt $receipt,
+        WorkId $workId,
+        TaskPurpose $purpose,
+    ): ?array {
+        if ($purpose === TaskPurpose::Screening) {
+            return null;
+        }
+        $context = $receipt->call->context;
+        if ($context->provider !== 'gemini' || ($context->options['api_surface'] ?? null) !== 'interactions') {
+            return null;
+        }
+
+        $physicalCallId = $receipt->call->authorization->physicalCallId;
+        $record = $this->mapping->callInteraction($physicalCallId);
+        if ($record === null) {
+            $this->restoreInteractionFromReceipt($run, $context, $workId, $purpose, $receipt);
+            $record = $this->mapping->callInteraction($physicalCallId);
+        }
+        if ($record === null) {
+            return null;
+        }
+
+        return [
+            'account' => $record['account'],
+            'catalog_account_id' => $record['catalog_account_id'],
+            'model' => $record['model'],
+            'predecessor_id' => $record['predecessor_id'],
+            'interaction_id' => $record['interaction_id'],
+            'document_bearing' => $record['document_bearing'],
+            'scope' => $record['scope'],
+            'used_tokens' => $record['used_tokens'],
+        ];
+    }
+
+    /**
      * @template T of \Spatie\LaravelData\Data
      *
      * @param  StructuredTask<T>  $task
@@ -161,6 +233,7 @@ final readonly class AnalysisGeneration
         StructuredTask $task,
         ExecutionContext $context,
         array $fields,
+        bool $requiresRawPdfVisionFlag = false,
     ): VerifiedReceipt {
         $lease = $context->lease();
         $llmContext = $this->mapping->effectiveContext($run, $lease->workId, $task->purpose);
@@ -168,12 +241,138 @@ final readonly class AnalysisGeneration
             $llmContext = $this->resolveFallbackContext($run, $lease, $task->purpose);
         }
         $agentHub = $llmContext->provider === 'agenthub';
+        $isGeminiInteractions = $llmContext->provider === 'gemini'
+            && ($llmContext->options['api_surface'] ?? null) === 'interactions';
+        $interactionScope = $task->purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
         $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash)
             : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease, purpose: $task->purpose);
         if ($receipt !== null) {
+            if ($isGeminiInteractions && $task->purpose !== TaskPurpose::Screening) {
+                $this->restoreInteractionFromReceipt($run, $llmContext, $lease->workId, $task->purpose, $receipt);
+            }
+
             return $receipt;
         }
         $connection = $this->connections->for($llmContext);
+        $routingInputs = $task->purpose === TaskPurpose::Screening
+            ? null
+            : $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
+        $requiresRawPdfVision = $task->purpose !== TaskPurpose::Screening
+            && ($requiresRawPdfVisionFlag
+                || (($routingInputs['requires_raw_pdf_vision'] ?? false) === true));
+
+        $previousInteractionId = null;
+        $predecessorUsedTokens = null;
+        if ($isGeminiInteractions && $task->purpose !== TaskPurpose::Screening) {
+            $predecessor = $this->resolveScopedPredecessorInteraction(
+                run: $run,
+                llmContext: $llmContext,
+                lease: $lease,
+                purpose: $task->purpose,
+            );
+            $previousInteractionId = $predecessor['interaction_id'];
+            $predecessorUsedTokens = $predecessor['used_tokens'];
+        }
+
+        $targetRange = $this->resolveTargetRange($run, $task->purpose, $fields);
+
+        $geminiFiles = [];
+        $geminiCapabilities = null;
+        $actualAttachmentPages = null;
+        if ($llmContext->provider === 'gemini' && $task->purpose !== TaskPurpose::Screening) {
+            if ($isGeminiInteractions || $requiresRawPdfVision) {
+                $geminiCapabilities = $this->geminiCapabilities(
+                    $llmContext,
+                    $isGeminiInteractions ? 'interactions' : 'generateContent',
+                );
+                $sliceStart = null;
+                $sliceEnd = null;
+                if (! $isGeminiInteractions) {
+                    if ($targetRange instanceof RowRange) {
+                        throw new OperationDenied('gemini_page_capable_route_required');
+                    }
+                    if ($targetRange instanceof PageRange) {
+                        $zeroStart = $task->purpose === TaskPurpose::Rows && $targetRange->start > 0
+                            ? $targetRange->start - 1
+                            : $targetRange->start;
+                        $sliceStart = max(1, $zeroStart + 1);
+                        $sliceEnd = max($sliceStart, $targetRange->end);
+                        $slicePages = $sliceEnd - $sliceStart + 1;
+                        if ($slicePages > 120) {
+                            throw new OperationDenied('gemini_page_capable_route_required');
+                        }
+                        if ($run->source !== null && $sliceStart === 1 && $sliceEnd === $run->source->pageCount) {
+                            $sliceStart = null;
+                            $sliceEnd = null;
+                        }
+                        $actualAttachmentPages = $slicePages;
+                    } else {
+                        $wholePages = $run->source !== null ? $run->source->pageCount : max(1, $routingInputs['page_count'] ?? 1);
+                        if ($wholePages > 120) {
+                            throw new OperationDenied('gemini_page_capable_route_required');
+                        }
+                        $actualAttachmentPages = $wholePages;
+                    }
+                } elseif ($requiresRawPdfVision && $targetRange instanceof RowRange) {
+                    throw new OperationDenied('gemini_page_capable_route_required');
+                }
+
+                $uploaded = $this->prepareGeminiAssets(
+                    run: $run,
+                    llmContext: $llmContext,
+                    context: $context,
+                    connection: $connection,
+                    requirePdfMagic: $requiresRawPdfVision,
+                    sliceStart: $sliceStart,
+                    sliceEnd: $sliceEnd,
+                );
+                if ($uploaded !== null) {
+                    $geminiFiles = [$uploaded];
+                    if ($isGeminiInteractions && $uploaded->key->mime === 'application/pdf') {
+                        if ($targetRange instanceof PageRange) {
+                            $contextStart = $task->purpose === TaskPurpose::Rows && $targetRange->start > 0
+                                ? $targetRange->start - 1
+                                : $targetRange->start;
+                            $actualAttachmentPages = max(1, $targetRange->end - $contextStart);
+                        } else {
+                            $actualAttachmentPages = $run->source !== null ? $run->source->pageCount : max(1, $routingInputs['page_count'] ?? 1);
+                        }
+                    }
+                } elseif ($requiresRawPdfVision) {
+                    throw new OperationDenied('raw_pdf_vision_source_unavailable');
+                }
+            }
+        }
+
+        $inlineFiles = [];
+        $openAiCapabilities = null;
+        if ($llmContext->provider === 'openai') {
+            $openAiCapabilities = $this->openAiCapabilities($llmContext);
+            if ($task->purpose !== TaskPurpose::Screening
+                && $requiresRawPdfVision
+                && $targetRange instanceof PageRange) {
+                $contextPage = $task->purpose === TaskPurpose::Rows && $targetRange->start > 0
+                    ? $targetRange->start - 1
+                    : null;
+                $zeroStart = $contextPage !== null ? min($targetRange->start, $contextPage) : $targetRange->start;
+                $actualAttachmentPages = max(1, $targetRange->end - $zeroStart);
+                $deadlineAt = microtime(true) + max(1.0, $context->remainingSlice()->milliseconds / 1000.0);
+                $inlineAttachment = $this->sliceOpenAiWindowPdf(
+                    documentVersionId: $run->documentVersionId,
+                    range: $targetRange,
+                    contextPage: $contextPage,
+                    deadlineAt: $deadlineAt,
+                    execution: $context,
+                );
+                if ($inlineAttachment === null) {
+                    throw new OperationDenied('raw_pdf_vision_source_unavailable');
+                }
+                $inlineFiles[] = $inlineAttachment;
+            } elseif ($task->purpose !== TaskPurpose::Screening && $requiresRawPdfVision) {
+                throw new OperationDenied('raw_pdf_vision_source_unavailable');
+            }
+        }
+
         if ($task->purpose === TaskPurpose::Screening) {
             $text = ($this->previewBuilder ?? new ScreeningPreviewBuilder($this->representation))->buildForRun($run, $context);
         } elseif ($task->purpose === TaskPurpose::ColumnMapper) {
@@ -181,19 +380,15 @@ final readonly class AnalysisGeneration
         } else {
             $text = $this->representation->text(run: $run, context: $context);
             if ($run->source !== null) {
-                $range = match ($task->purpose) {
-                    TaskPurpose::Discovery => $fields['range'],
-                    TaskPurpose::Rows => $fields['context_range'] ?? $fields['range'] ?? null,
-                    default => null,
-                };
-                if ($range !== null && (! is_array($range) || ! is_int($range['start'] ?? null) || ! is_int($range['end'] ?? null))) {
-                    throw new OperationDenied('analysis_range_codec_drift');
-                }
-                $text = $this->representation->anchored(
+                $coverage = $this->representation->coverage(run: $run);
+                $anchoredTarget = $this->representation->anchored(
                     text: $text,
-                    range: $range === null ? null : new PageRange(start: $range['start'], end: $range['end']),
-                    coverage: $this->representation->coverage(run: $run),
+                    range: $targetRange instanceof PageRange ? $targetRange : null,
+                    coverage: $coverage,
                 );
+                $text = $task->purpose === TaskPurpose::Rows && $targetRange instanceof PageRange && $targetRange->start > 0
+                    ? $this->prependReadOnlyContextPage($text, $targetRange->start - 1, $coverage, $anchoredTarget)
+                    : $anchoredTarget;
             }
         }
         $token = substr(hash('sha256', $run->recipe->hash->hex.':'.$run->representationHash->hex), 0, 12);
@@ -210,9 +405,25 @@ final readonly class AnalysisGeneration
             system: $task->prompt,
             user: $user,
             schema: (new ProviderSchemaCompiler)->compile($task->schema),
+            files: $geminiFiles,
+            capabilities: $geminiCapabilities ?? $openAiCapabilities,
             purpose: $task->purpose,
+            inlineFiles: $inlineFiles,
         );
-        $pricing = $this->tightenCatalogPricing($connection->pricing, $task->prompt->content, $user, $generation, $llmContext->provider);
+        $pricing = $this->tightenCatalogPricing(
+            pricing: $connection->pricing,
+            system: $task->prompt->content,
+            user: $user,
+            generation: $generation,
+            provider: $llmContext->provider,
+            targetRange: $targetRange,
+            previousInteractionId: $previousInteractionId,
+            routingEstimatedTokens: $routingInputs['estimated_input_tokens'] ?? 0,
+            actualAttachmentPages: $actualAttachmentPages,
+            predecessorUsedTokens: $predecessorUsedTokens,
+            purpose: $task->purpose,
+            fallbackPageCount: $run->source !== null ? $run->source->pageCount : ($routingInputs['page_count'] ?? 1),
+        );
         $plan = new ProviderOperationPlan(
             identity: $identity,
             context: $llmContext,
@@ -221,7 +432,15 @@ final readonly class AnalysisGeneration
             generation: $generation,
             documentVersionId: $run->documentVersionId,
         );
-        $wire = $this->executor->compileGeneration(plan: $plan, origin: $connection->origin);
+        $wire = $this->compileGenerationWire(
+            isGeminiInteractions: $isGeminiInteractions,
+            purpose: $task->purpose,
+            plan: $plan,
+            origin: $connection->origin,
+            geminiFiles: $geminiFiles,
+            targetRange: $targetRange,
+            previousInteractionId: $previousInteractionId,
+        );
         if ($agentHub) {
             $this->agentHub->submit($run, $context, $wire);
         }
@@ -272,7 +491,479 @@ final readonly class AnalysisGeneration
 
         $this->confirmSmartResolverLaunch($llmContext);
 
+        if ($isGeminiInteractions && $task->purpose !== TaskPurpose::Screening) {
+            try {
+                $decoded = $this->executor->decodeGeneration($receipt);
+                if ($decoded->interactionId !== null) {
+                    $this->mapping->storeCallInteraction(
+                        physicalCallId: $receipt->call->authorization->physicalCallId,
+                        runId: $run->id,
+                        interactionId: $decoded->interactionId,
+                        account: $llmContext->account,
+                        catalogAccountId: $llmContext->catalogAccountId,
+                        model: $llmContext->model,
+                        predecessorId: $previousInteractionId,
+                        scope: $interactionScope,
+                        documentBearing: true,
+                        usedTokens: $this->receiptUsedTokens($receipt),
+                    );
+                }
+            } catch (\Throwable) {
+                // Interaction ID capture is best-effort for multi-turn chaining; never fail a valid receipt.
+            }
+        }
+
         return $receipt;
+    }
+
+    /**
+     * Uploads or reuses a Gemini Files API asset (`ACTIVE` state, 48h TTL) using GA `/upload/v1/files`
+     * and free Implicit Caching (-95%) ONLY — NEVER creates or refreshes `cachedContents`.
+     */
+    public function prepareGeminiAssets(
+        AnalysisRunSnapshot $run,
+        PinnedLlmContext $llmContext,
+        ExecutionContext $context,
+        ?AnalysisProviderConnection $connection = null,
+        bool $requirePdfMagic = false,
+        ?int $sliceStart = null,
+        ?int $sliceEnd = null,
+    ): ?ProviderFileAsset {
+        if ($llmContext->provider !== 'gemini') {
+            return null;
+        }
+        if (GeminiGenerateContentClient::isGemini4($llmContext->model) && $llmContext->apiVersion !== 'v1') {
+            throw new OperationDenied('gemini4_requires_ga_v1');
+        }
+
+        $blob = LedgerRow::one(
+            "SELECT v.filename, b.disk, b.object_key, b.size_bytes, encode(b.content_hash, 'hex') AS blob_hash
+             FROM prc_document_versions v
+             JOIN prc_document_blobs b ON b.id = v.blob_id
+             WHERE v.id = ? AND b.deletion_marked_at IS NULL",
+            [$run->documentVersionId],
+        );
+        if ($blob === null) {
+            return null;
+        }
+
+        $mime = $this->assetMimeForFilename($blob->string('filename'));
+        if ($mime === null) {
+            return null;
+        }
+        if ($sliceStart !== null && $mime !== 'application/pdf') {
+            return null;
+        }
+
+        $sizeBytes = $blob->int('size_bytes');
+        if ($sizeBytes < 1 || ($sliceStart === null && $sizeBytes > ProviderCapabilities::MAX_ALLOWED_FILE_BYTES)) {
+            throw new OperationDenied('immutable_file_or_capability_mismatch');
+        }
+
+        $connection ??= $this->connections->for($llmContext);
+        $uploadCapabilities = $this->geminiCapabilities($llmContext, 'generateContent');
+        $assetRepo = $this->resolveAssetRepository();
+
+        $sliceBytes = null;
+        $contentHash = $blob->string('blob_hash');
+        if ($sliceStart !== null && $sliceEnd !== null) {
+            TransactionGuard::forbidActive('Gemini PDF slice object read');
+            $deadlineAt = microtime(true) + max(1.0, $context->remainingSlice()->milliseconds / 1000.0);
+            $sliceBytes = $this->slicePdfBytesForWindow(
+                disk: $blob->string('disk'),
+                objectKey: $blob->string('object_key'),
+                expectedHash: $blob->string('blob_hash'),
+                sliceStart: $sliceStart,
+                sliceEnd: $sliceEnd,
+                maxBytes: ProviderCapabilities::MAX_ALLOWED_FILE_BYTES,
+                deadlineAt: $deadlineAt,
+                execution: $context,
+            );
+            if ($sliceBytes === null) {
+                return null;
+            }
+            $contentHash = hash('sha256', $sliceBytes);
+        }
+
+        $fileKey = new FileAssetKey($llmContext, $contentHash, $mime);
+
+        $existing = $assetRepo->findFile($fileKey);
+        if ($existing !== null && $existing->usable()) {
+            return $existing;
+        }
+
+        $lease = $context->lease();
+        $target = $this->targets->targetForCall(
+            platformId: null,
+            providerKey: $llmContext->provider,
+            capability: 'provider',
+            origin: $connection->origin,
+        ) ?? throw new OperationDenied('provider_target_missing');
+        $period = $connection->periodId !== ''
+            ? $connection->periodId
+            : $this->finance->currentPeriod(account: $llmContext->account, currency: $connection->pricing->currency);
+
+        $gate = app()->make(
+            abstract: AnalysisProviderSendGate::class,
+            parameters: [
+                'context' => $context,
+                'runId' => $run->id,
+                'target' => new ProcessUuid($target->string('id')),
+                'profile' => $connection->profile,
+                'urlPolicy' => $connection->urlPolicy,
+                'apiKey' => $connection->credential(),
+            ],
+        );
+        $client = new GeminiAssetClient($connection->origin);
+
+        if ($existing !== null && $existing->state === 'PROCESSING') {
+            $pollOrdinal = $this->mapping->filePollOrdinal($run->id, $lease->workId, $fileKey->hash);
+            if ($pollOrdinal >= 10) {
+                throw new OperationDenied('file_asset_unavailable');
+            }
+            $resource = 'files/'.basename($existing->uri);
+            $replayIntent = $this->mapping->filePollReplayIntentId($run->id, $lease->workId, $fileKey->hash, $pollOrdinal);
+            $lookupPlan = $this->assetOperationPlan($run, $llmContext, $lease, $connection, OperationPurpose::Lookup, $fileKey->hash, $replayIntent);
+            $lookupWire = $client->lookup($lookupPlan, $uploadCapabilities, $fileKey, $resource);
+            $refreshed = $this->executeAssetWire(
+                lease: $lease,
+                run: $run,
+                plan: $lookupPlan,
+                periodId: $period,
+                wire: $lookupWire,
+                gate: $gate,
+                pollFileKeyHash: $fileKey->hash,
+                completedPollOrdinal: $pollOrdinal,
+            );
+            if ($refreshed->usable()) {
+                return $refreshed;
+            }
+
+            throw new OperationDenied('provider_file_processing', retryAfterSeconds: 3);
+        }
+
+        if ($sliceBytes === null) {
+            TransactionGuard::forbidActive('Gemini Files API object read');
+            $disk = $blob->string('disk');
+            $objectKey = $blob->string('object_key');
+            $sliceBytes = $this->streamVerifiedBlobBytes(
+                disk: $disk,
+                objectKey: $objectKey,
+                expectedHash: $blob->string('blob_hash'),
+                requirePdfMagic: $requirePdfMagic && $mime === 'application/pdf',
+                execution: $context,
+            );
+            if ($sliceBytes === null) {
+                return null;
+            }
+        }
+
+        $uploadPlan = $this->assetOperationPlan($run, $llmContext, $lease, $connection, OperationPurpose::FileUpload, $fileKey->hash);
+        $uploadWire = $client->upload($uploadPlan, $uploadCapabilities, $fileKey, $sliceBytes);
+        $stored = $this->executeAssetWire(
+            lease: $lease,
+            run: $run,
+            plan: $uploadPlan,
+            periodId: $period,
+            wire: $uploadWire,
+            gate: $gate,
+            pollFileKeyHash: $fileKey->hash,
+            completedPollOrdinal: null,
+        );
+        if ($stored->usable()) {
+            return $stored;
+        }
+        if ($stored->state === 'PROCESSING') {
+            throw new OperationDenied('provider_file_processing', retryAfterSeconds: 3);
+        }
+
+        throw new OperationDenied('file_asset_unavailable');
+    }
+
+    private function executeAssetWire(
+        ExecutionLease $lease,
+        AnalysisRunSnapshot $run,
+        ProviderOperationPlan $plan,
+        string $periodId,
+        ProviderWireRequest $wire,
+        AnalysisProviderSendGate $gate,
+        string $pollFileKeyHash,
+        ?int $completedPollOrdinal,
+    ): ProviderFileAsset {
+        $operation = $this->coordinator->authorize(
+            lease: $lease,
+            runId: $run->id,
+            plan: $plan,
+            periodId: $periodId,
+            wire: $wire,
+        );
+        $executionResult = $this->executor->execute(operation: $operation, wire: $wire, gate: $gate, deferAssetRestore: true);
+        $call = $this->requests->get($operation->physicalCallId);
+        $receipt = $this->receipts->inspect($call);
+        if ($receipt === null || $receipt->assessment->outcome !== ReceiptOutcome::Success) {
+            if ($executionResult instanceof SendClaimResult) {
+                throw new AnalysisSendDenied($executionResult);
+            }
+
+            throw new OperationDenied('provider_send_not_sent', retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
+        }
+
+        $asset = $this->coordinator->settleFileAssetOperation(
+            lease: $lease,
+            call: $call,
+            receipt: $receipt,
+            assetManager: app(ProviderAssetManager::class),
+            runId: $run->id,
+            pollFileKeyHash: $pollFileKeyHash,
+            completedPollOrdinal: $completedPollOrdinal,
+        );
+        if (! $asset instanceof ProviderFileAsset) {
+            throw new OperationDenied('file_asset_unavailable');
+        }
+
+        return $asset;
+    }
+
+    private function assetOperationPlan(
+        AnalysisRunSnapshot $run,
+        PinnedLlmContext $llmContext,
+        ExecutionLease $lease,
+        AnalysisProviderConnection $connection,
+        OperationPurpose $purpose,
+        string $inputHash,
+        ?string $replayIntentOverride = null,
+    ): ProviderOperationPlan {
+        $pinnedMaxOutput = is_int($llmContext->options['max_output_tokens'] ?? null)
+            ? max(4096, $llmContext->options['max_output_tokens'])
+            : 4096;
+        $pricing = new PricingSnapshot(
+            currency: $connection->pricing->currency,
+            version: $connection->pricing->version,
+            purpose: $purpose,
+            inputMaxTokens: 0,
+            outputMaxTokens: max($pinnedMaxOutput, $connection->pricing->outputMaxTokens),
+            thinkingMaxTokens: 0,
+            thinkingIncludedInOutput: true,
+            inputPerMillion: 0,
+            outputPerMillion: 0,
+            thinkingPerMillion: 0,
+            fixedCharge: 0,
+            cacheCreateCharge: 0,
+            storageTokenHoursMax: 0,
+            storagePerTokenHour: 0,
+            boundEvidence: 'gemini4:files_api_free_storage',
+            validUntil: $connection->pricing->validUntil,
+        );
+
+        return new ProviderOperationPlan(
+            identity: new RequestIdentity(
+                recipeHash: $run->recipe->hash->hex,
+                inputHash: $inputHash,
+                purpose: $purpose,
+                semanticReaskOrdinal: 0,
+                replayIntentId: $replayIntentOverride ?? $this->mapping->effectiveReplayIntentId($run->id, $lease->workId),
+            ),
+            context: $llmContext,
+            pricing: $pricing,
+            consumerCorrelationId: $lease->workId->value->value,
+            documentVersionId: $run->documentVersionId,
+        );
+    }
+
+    private function geminiCapabilities(PinnedLlmContext $context, string $apiSurface): ProviderCapabilities
+    {
+        return new ProviderCapabilities(
+            context: $context,
+            apiSurface: $apiSurface,
+            version: 'catalog/2',
+            validUntil: gmdate('c', time() + 86400),
+            files: true,
+            explicitCache: false,
+            implicitCache: true,
+            minimumCacheTokens: 4096,
+            maximumFileBytes: ProviderCapabilities::MAX_ALLOWED_FILE_BYTES,
+            maximumTtlSeconds: 172800,
+            evidence: 'gemini4:files_api_implicit_only',
+        );
+    }
+
+    private function assetMimeForFilename(string $filename): ?string
+    {
+        return match (strtolower(pathinfo($filename, PATHINFO_EXTENSION))) {
+            'pdf' => 'application/pdf',
+            'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'xls' => 'application/vnd.ms-excel',
+            default => null,
+        };
+    }
+
+    private function resolveAssetRepository(): AssetRepository
+    {
+        return $this->assets ?? new AssetRepository($this->requests);
+    }
+
+    private function sliceOpenAiWindowPdf(
+        int $documentVersionId,
+        PageRange $range,
+        ?int $contextPage = null,
+        ?float $deadlineAt = null,
+        ?ExecutionContext $execution = null,
+    ): ?InlineFileAttachment {
+        $blob = LedgerRow::one(
+            "SELECT v.filename, b.disk, b.object_key, encode(b.content_hash, 'hex') AS blob_hash
+             FROM prc_document_versions v
+             JOIN prc_document_blobs b ON b.id = v.blob_id
+             WHERE v.id = ? AND b.deletion_marked_at IS NULL",
+            [$documentVersionId],
+        );
+        if ($blob === null || strtolower(pathinfo($blob->string('filename'), PATHINFO_EXTENSION)) !== 'pdf') {
+            return null;
+        }
+        $disk = $blob->string('disk');
+        $key = $blob->string('object_key');
+        if (! Storage::disk($disk)->exists($key)) {
+            return null;
+        }
+
+        TransactionGuard::forbidActive('OpenAI PDF slice object read');
+        $tmpInput = PipelineTemporaryFile::create('oai_pdf_src_', 'pdf');
+        $slicedPath = null;
+        try {
+            if (! $this->streamBlobToTempFile(
+                disk: $disk,
+                objectKey: $key,
+                targetPath: $tmpInput,
+                expectedHash: $blob->string('blob_hash'),
+                requirePdfMagic: true,
+                execution: $execution,
+            )) {
+                return null;
+            }
+            $slicer = $this->pdfSlicer ?? new PdfPageSlicer;
+            $zeroStart = ($contextPage !== null && $contextPage >= 0) ? min($range->start, $contextPage) : $range->start;
+            $sliceStart = max(1, $zeroStart + 1);
+            $sliceEnd = max($sliceStart, $range->end);
+            $slicedPath = $slicer->sliceRange($tmpInput, $sliceStart, $sliceEnd, $deadlineAt, $execution);
+            $sliceBytes = $this->readBoundedFileBytes($slicedPath, InlineFileAttachment::MAX_DECODED_BYTES, $execution);
+            if ($sliceBytes === null) {
+                return null;
+            }
+
+            return InlineFileAttachment::fromBytes(
+                filename: "window_{$sliceStart}_{$sliceEnd}.pdf",
+                bytes: $sliceBytes,
+                mimeType: 'application/pdf',
+                detail: 'high',
+            );
+        } finally {
+            if (is_string($slicedPath) && $slicedPath !== $tmpInput) {
+                @unlink($slicedPath);
+            }
+            @unlink($tmpInput);
+        }
+    }
+
+    private function slicePdfBytesForWindow(
+        string $disk,
+        string $objectKey,
+        string $expectedHash,
+        int $sliceStart,
+        int $sliceEnd,
+        int $maxBytes,
+        ?float $deadlineAt,
+        ?ExecutionContext $execution,
+    ): ?string {
+        if (! Storage::disk($disk)->exists($objectKey)) {
+            return null;
+        }
+        $tmpInput = PipelineTemporaryFile::create('gem_pdf_src_', 'pdf');
+        $slicedPath = null;
+        try {
+            if (! $this->streamBlobToTempFile(
+                disk: $disk,
+                objectKey: $objectKey,
+                targetPath: $tmpInput,
+                expectedHash: $expectedHash,
+                requirePdfMagic: true,
+                execution: $execution,
+            )) {
+                throw new OperationDenied('immutable_file_or_capability_mismatch');
+            }
+            $slicer = $this->pdfSlicer ?? new PdfPageSlicer;
+            $slicedPath = $slicer->sliceRange($tmpInput, $sliceStart, $sliceEnd, $deadlineAt, $execution);
+
+            return $this->readBoundedFileBytes($slicedPath, $maxBytes, $execution);
+        } finally {
+            if (is_string($slicedPath) && $slicedPath !== $tmpInput) {
+                @unlink($slicedPath);
+            }
+            @unlink($tmpInput);
+        }
+    }
+
+    private function readBoundedFileBytes(string $path, int $maxBytes, ?ExecutionContext $execution = null): ?string
+    {
+        clearstatcache(true, $path);
+        $fileSize = @filesize($path);
+        if (! is_int($fileSize) || $fileSize < 1) {
+            return null;
+        }
+        if ($fileSize > $maxBytes) {
+            throw new OperationDenied('immutable_file_or_capability_mismatch');
+        }
+        $fp = @fopen($path, 'rb');
+        if (! is_resource($fp)) {
+            return null;
+        }
+        $buffer = '';
+        $totalBytes = 0;
+        try {
+            while (! feof($fp)) {
+                $execution?->tick();
+                $chunk = fread($fp, 65_536);
+                if ($chunk === false) {
+                    return null;
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $totalBytes += strlen($chunk);
+                if ($totalBytes > $maxBytes) {
+                    throw new OperationDenied('immutable_file_or_capability_mismatch');
+                }
+                $buffer .= $chunk;
+            }
+        } finally {
+            fclose($fp);
+        }
+
+        return $totalBytes > 0 ? $buffer : null;
+    }
+
+    private function prependReadOnlyContextPage(string $fullText, int $contextPage, string $coverage, string $targetAnchored): string
+    {
+        if ($contextPage < 0) {
+            return $targetAnchored;
+        }
+
+        try {
+            $contextAnchored = $this->representation->anchored(
+                text: $fullText,
+                range: new PageRange($contextPage, $contextPage + 1),
+                coverage: $coverage,
+            );
+        } catch (\Throwable) {
+            return $targetAnchored;
+        }
+
+        if ($contextAnchored === '') {
+            return $targetAnchored;
+        }
+
+        return "[READ-ONLY CONTEXT PAGE {$contextPage} — ONLY for closing split boundary rows and inheriting section_header/work_type_name; DO NOT extract target rows from this page]\n"
+            .$contextAnchored
+            ."[TARGET WINDOW PAGES]\n"
+            .$targetAnchored;
     }
 
     private function tightenCatalogPricing(
@@ -281,20 +972,63 @@ final readonly class AnalysisGeneration
         string $user,
         ProviderGenerationInput $generation,
         string $provider,
+        RowRange|PageRange|null $targetRange = null,
+        ?string $previousInteractionId = null,
+        int $routingEstimatedTokens = 0,
+        ?int $actualAttachmentPages = null,
+        ?int $predecessorUsedTokens = null,
+        ?TaskPurpose $purpose = null,
+        int $fallbackPageCount = 1,
     ): PricingSnapshot {
-        if (! str_starts_with($pricing->boundEvidence, 'catalog:')) {
-            return $pricing;
-        }
-
         $compiledSchema = $provider === 'openai'
             ? (new OpenAiStrictSchemaCompiler)->strictify($generation->schema->definition)
             : $generation->schema->definition;
         $schemaBytes = strlen(CanonicalJson::encode($compiledSchema));
         $framingBytes = 512;
 
-        // Conservative UTF-8 byte-based token bound covers system, user, compiled schema, and framing.
-        $tightInputMax = min($pricing->inputMaxTokens, max(4096, strlen($system) + strlen($user) + $schemaBytes + $framingBytes));
-        if ($tightInputMax >= $pricing->inputMaxTokens) {
+        if ($actualAttachmentPages !== null && $actualAttachmentPages > 0) {
+            $pageCount = $actualAttachmentPages;
+        } elseif ($targetRange instanceof PageRange) {
+            $contextLead = $purpose === TaskPurpose::Rows && $targetRange->start > 0 ? 1 : 0;
+            $pageCount = max(1, ($targetRange->end - $targetRange->start) + $contextLead);
+        } else {
+            $pageCount = max(1, $fallbackPageCount);
+        }
+
+        $multimodalTokens = 0;
+        foreach ($generation->inlineFiles as $inline) {
+            $multimodalTokens += max($pageCount * 3_000, intdiv($inline->decodedBytes, 64));
+        }
+        foreach ($generation->files as $file) {
+            if ($file->key->mime === 'application/pdf') {
+                $multimodalTokens += $pageCount * 1_500;
+            } else {
+                $byteEstimate = $file->fileSizeBytes !== null ? intdiv($file->fileSizeBytes, 4) : 0;
+                $multimodalTokens += max(2_048, $byteEstimate, $routingEstimatedTokens);
+            }
+        }
+        $inheritedTokens = ($previousInteractionId !== null && $previousInteractionId !== '')
+            ? ($predecessorUsedTokens !== null && $predecessorUsedTokens > 0
+                ? $predecessorUsedTokens
+                : max(4_096, $routingEstimatedTokens))
+            : 0;
+
+        if (! str_starts_with($pricing->boundEvidence, 'catalog:') && $multimodalTokens === 0 && $inheritedTokens === 0) {
+            return $pricing;
+        }
+
+        // Conservative UTF-8 byte-based token bound covers system, user, compiled schema, framing, and multimodal inputs.
+        $textBound = max(4096, strlen($system) + strlen($user) + $schemaBytes + $framingBytes);
+        $multimodalBound = $textBound + $multimodalTokens + $inheritedTokens;
+        if (str_starts_with($pricing->boundEvidence, 'catalog:')) {
+            $tightInputMax = ($multimodalTokens > 0 || $inheritedTokens > 0)
+                ? max($pricing->inputMaxTokens, $multimodalBound)
+                : min($pricing->inputMaxTokens, $textBound);
+        } else {
+            $tightInputMax = max($pricing->inputMaxTokens, $multimodalBound);
+        }
+
+        if ($tightInputMax === $pricing->inputMaxTokens) {
             return $pricing;
         }
 
@@ -327,6 +1061,351 @@ final readonly class AnalysisGeneration
             regionalMultiplier: $pricing->regionalMultiplier,
             plannedCacheTtl: $pricing->plannedCacheTtl,
         );
+    }
+
+    /**
+     * @param  list<ProviderFileAsset>  $geminiFiles
+     */
+    private function compileGenerationWire(
+        bool $isGeminiInteractions,
+        TaskPurpose $purpose,
+        ProviderOperationPlan $plan,
+        string $origin,
+        array $geminiFiles,
+        RowRange|PageRange|null $targetRange,
+        ?string $previousInteractionId,
+    ): ProviderWireRequest {
+        if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
+            $client = new GeminiInteractionsClient($origin);
+            $uploaded = $geminiFiles[0] ?? null;
+            if ($uploaded instanceof ProviderFileAsset && $uploaded->key->mime === 'application/pdf' && $targetRange instanceof PageRange) {
+                $contextStart = $purpose === TaskPurpose::Rows && $targetRange->start > 0
+                    ? $targetRange->start - 1
+                    : $targetRange->start;
+                $startPage = max(1, $contextStart + 1);
+                $endPage = max($startPage, $targetRange->end);
+
+                return $client->compilePageSlice(
+                    plan: $plan,
+                    file: $uploaded,
+                    startPage: $startPage,
+                    endPage: $endPage,
+                    contentLayers: ['page_image', 'page_text'],
+                    resolution: 'high',
+                    mimeType: 'application/pdf',
+                    previousInteractionId: $previousInteractionId,
+                );
+            }
+            if ($previousInteractionId !== null) {
+                return $client->compileContinuation($plan, $previousInteractionId, $origin);
+            }
+        }
+
+        return $this->executor->compileGeneration(plan: $plan, origin: $origin);
+    }
+
+    /**
+     * @param  array<string, mixed>  $fields
+     */
+    private function resolveTargetRange(AnalysisRunSnapshot $run, TaskPurpose $purpose, array $fields): RowRange|PageRange|null
+    {
+        if ($run->source === null) {
+            $range = $fields['range'] ?? null;
+            if (! is_array($range)) {
+                return null;
+            }
+            if (! is_int($range['start'] ?? null) || ! is_int($range['end'] ?? null)) {
+                throw new OperationDenied('analysis_range_codec_drift');
+            }
+
+            return ($range['unit'] ?? null) === 'page'
+                ? new PageRange(start: $range['start'], end: $range['end'])
+                : new RowRange(start: $range['start'], end: $range['end']);
+        }
+        $range = match ($purpose) {
+            TaskPurpose::Discovery => $fields['range'] ?? null,
+            TaskPurpose::Rows => $fields['range'] ?? $fields['context_range'] ?? null,
+            default => null,
+        };
+        if ($range === null) {
+            return null;
+        }
+        if (! is_array($range) || ! is_int($range['start'] ?? null) || ! is_int($range['end'] ?? null)) {
+            throw new OperationDenied('analysis_range_codec_drift');
+        }
+
+        return ($range['unit'] ?? null) === 'page'
+            ? new PageRange(start: $range['start'], end: $range['end'])
+            : new RowRange(start: $range['start'], end: $range['end']);
+    }
+
+    /**
+     * @return array{interaction_id: ?string, used_tokens: ?int}
+     */
+    private function resolveScopedPredecessorInteraction(
+        AnalysisRunSnapshot $run,
+        PinnedLlmContext $llmContext,
+        ExecutionLease $lease,
+        TaskPurpose $purpose,
+    ): array {
+        $stageProgress = $lease->checkpoint?->stageProgress;
+        $checkpointContinuation = match (true) {
+            $stageProgress instanceof ScreeningProgress => $stageProgress->geminiContinuation,
+            $stageProgress instanceof ExtractionProgress => $stageProgress->geminiContinuation,
+            default => null,
+        };
+        $expectedScope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
+        if (is_array($checkpointContinuation)
+            && $checkpointContinuation['document_bearing'] === true
+            && $checkpointContinuation['account'] === $llmContext->account
+            && ($checkpointContinuation['catalog_account_id'] ?? null) === $llmContext->catalogAccountId
+            && $checkpointContinuation['model'] === $llmContext->model
+            && $checkpointContinuation['scope'] === $expectedScope
+            && $checkpointContinuation['interaction_id'] !== '') {
+            return [
+                'interaction_id' => $checkpointContinuation['interaction_id'],
+                'used_tokens' => is_int($checkpointContinuation['used_tokens'] ?? null)
+                    ? $checkpointContinuation['used_tokens']
+                    : null,
+            ];
+        }
+
+        $record = $this->mapping->interactionRecord(
+            runId: $run->id,
+            account: $llmContext->account,
+            model: $llmContext->model,
+            scope: $expectedScope,
+            catalogAccountId: $llmContext->catalogAccountId,
+        );
+        if ($record === null && $purpose !== TaskPurpose::Discovery) {
+            $record = $this->mapping->interactionRecord(
+                runId: $run->id,
+                account: $llmContext->account,
+                model: $llmContext->model,
+                scope: 'discovery',
+                catalogAccountId: $llmContext->catalogAccountId,
+            );
+        }
+
+        return [
+            'interaction_id' => $record['interaction_id'] ?? null,
+            'used_tokens' => $record['used_tokens'] ?? null,
+        ];
+    }
+
+    private function restoreInteractionFromReceipt(
+        AnalysisRunSnapshot $run,
+        PinnedLlmContext $llmContext,
+        WorkId $workId,
+        TaskPurpose $purpose,
+        VerifiedReceipt $receipt,
+    ): void {
+        try {
+            $physicalCallId = $receipt->call->authorization->physicalCallId;
+            if ($this->mapping->callInteraction($physicalCallId) !== null) {
+                return;
+            }
+            $decoded = $this->executor->decodeGeneration($receipt);
+            if ($decoded->interactionId === null) {
+                return;
+            }
+            $scope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$workId->value->value;
+            $predecessorId = $this->extractPredecessorFromCallWire($physicalCallId);
+            if ($predecessorId === null) {
+                $acceptedPredecessor = $this->mapping->interactionRecord(
+                    runId: $run->id,
+                    account: $llmContext->account,
+                    model: $llmContext->model,
+                    scope: $scope,
+                    catalogAccountId: $llmContext->catalogAccountId,
+                );
+                if ($acceptedPredecessor === null && $purpose !== TaskPurpose::Discovery) {
+                    $acceptedPredecessor = $this->mapping->interactionRecord(
+                        runId: $run->id,
+                        account: $llmContext->account,
+                        model: $llmContext->model,
+                        scope: 'discovery',
+                        catalogAccountId: $llmContext->catalogAccountId,
+                    );
+                }
+                $predecessorId = $acceptedPredecessor['interaction_id'] ?? null;
+                if ($predecessorId === $decoded->interactionId) {
+                    $predecessorId = null;
+                }
+            }
+            $this->mapping->storeCallInteraction(
+                physicalCallId: $physicalCallId,
+                runId: $run->id,
+                interactionId: $decoded->interactionId,
+                account: $llmContext->account,
+                catalogAccountId: $llmContext->catalogAccountId,
+                model: $llmContext->model,
+                predecessorId: $predecessorId,
+                scope: $scope,
+                documentBearing: true,
+                usedTokens: $this->receiptUsedTokens($receipt),
+            );
+        } catch (\Throwable) {
+            // Interaction ID restore from receipt is best-effort.
+        }
+    }
+
+    private function extractPredecessorFromCallWire(string $physicalCallId): ?string
+    {
+        $row = LedgerRow::one(
+            'SELECT q.sealed_wire_json::text AS wire_json
+             FROM llm_provider_calls c
+             JOIN llm_provider_requests q ON q.logical_request_id = c.logical_request_id
+             WHERE c.physical_call_id = ?',
+            [$physicalCallId],
+        );
+        $rawWire = $row?->nullableString('wire_json');
+        if ($rawWire === null || $rawWire === '') {
+            return null;
+        }
+        $wire = json_decode($rawWire, true);
+        if (! is_array($wire)) {
+            return null;
+        }
+        $body = $wire['body'] ?? null;
+        if (is_string($body)) {
+            $decodedBody = json_decode($body, true);
+            $prev = is_array($decodedBody) ? ($decodedBody['previous_interaction_id'] ?? null) : null;
+
+            return is_string($prev) && $prev !== '' ? $prev : null;
+        }
+
+        return null;
+    }
+
+    private function receiptUsedTokens(VerifiedReceipt $receipt): ?int
+    {
+        $usage = $receipt->assessment->usage;
+        if ($usage === null || $usage->unknown) {
+            return null;
+        }
+        $total = $usage->uncachedInput + $usage->cachedInput + $usage->output + $usage->thinking;
+
+        return $total > 0 ? $total : null;
+    }
+
+    private function openAiCapabilities(PinnedLlmContext $context): ?ProviderCapabilities
+    {
+        $pinnedBreakpoints = $context->options['prompt_cache_breakpoints'] ?? null;
+        $pinnedTtlsRaw = $context->options['prompt_cache_ttls'] ?? null;
+        $hasPinnedBreakpoints = is_bool($pinnedBreakpoints);
+        $hasPinnedTtls = is_string($pinnedTtlsRaw);
+
+        $container = Container::getInstance();
+        $model = ($container->bound('db') && Schema::hasTable('llm_models'))
+            ? LlmModel::query()->where('model_key', $context->model)->first()
+            : null;
+        if ($model === null && ! $hasPinnedBreakpoints && ! $hasPinnedTtls) {
+            return null;
+        }
+        $caps = $model !== null ? $model->capabilities : [];
+        $ttls = $hasPinnedTtls
+            ? array_values(array_filter(explode(',', $pinnedTtlsRaw), static fn (string $v): bool => $v !== ''))
+            : array_values(array_filter(
+                is_array($caps['prompt_cache_ttls'] ?? null) ? $caps['prompt_cache_ttls'] : [],
+                static fn (mixed $v): bool => is_string($v) && $v !== '',
+            ));
+        $breakpoints = $hasPinnedBreakpoints
+            ? $pinnedBreakpoints
+            : (($caps['prompt_cache_breakpoints'] ?? false) === true);
+        $rawMinCacheTokens = $caps['prompt_cache_min_tokens'] ?? null;
+        $minCacheTokens = is_int($rawMinCacheTokens) || is_numeric($rawMinCacheTokens)
+            ? max(1, (int) $rawMinCacheTokens)
+            : 4096;
+
+        return new ProviderCapabilities(
+            context: $context,
+            apiSurface: 'responses',
+            version: 'catalog/2',
+            validUntil: gmdate('c', time() + 86400),
+            files: (bool) ($caps['files_api'] ?? false),
+            explicitCache: (bool) ($caps['explicit_context_cache'] ?? false),
+            implicitCache: (bool) ($caps['implicit_context_cache'] ?? false),
+            minimumCacheTokens: $minCacheTokens,
+            maximumFileBytes: ProviderCapabilities::MAX_ALLOWED_FILE_BYTES,
+            maximumTtlSeconds: 172800,
+            evidence: $model !== null ? 'catalog:'.$model->model_key : 'pinned:'.$context->model,
+            promptCacheTtls: $ttls,
+            promptCacheBreakpoints: $breakpoints,
+        );
+    }
+
+    private function streamVerifiedBlobBytes(
+        string $disk,
+        string $objectKey,
+        string $expectedHash,
+        bool $requirePdfMagic,
+        ExecutionContext $execution,
+    ): ?string {
+        if (! Storage::disk($disk)->exists($objectKey)) {
+            return null;
+        }
+        $tmp = PipelineTemporaryFile::create('gemini_blob_', $requirePdfMagic ? 'pdf' : 'bin');
+        try {
+            if (! $this->streamBlobToTempFile($disk, $objectKey, $tmp, $expectedHash, $requirePdfMagic, $execution)) {
+                throw new OperationDenied('immutable_file_or_capability_mismatch');
+            }
+
+            return $this->readBoundedFileBytes($tmp, ProviderCapabilities::MAX_ALLOWED_FILE_BYTES, $execution);
+        } finally {
+            @unlink($tmp);
+        }
+    }
+
+    private function streamBlobToTempFile(
+        string $disk,
+        string $objectKey,
+        string $targetPath,
+        string $expectedHash,
+        bool $requirePdfMagic,
+        ?ExecutionContext $execution,
+    ): bool {
+        $stream = Storage::disk($disk)->readStream($objectKey);
+        if (! is_resource($stream)) {
+            return false;
+        }
+        $out = fopen($targetPath, 'wb');
+        if (! is_resource($out)) {
+            fclose($stream);
+
+            return false;
+        }
+        $hashCtx = hash_init('sha256');
+        $firstChunk = true;
+        $totalBytes = 0;
+        try {
+            while (! feof($stream)) {
+                $execution?->tick();
+                $chunk = fread($stream, 65_536);
+                if ($chunk === false) {
+                    return false;
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                if ($firstChunk) {
+                    $firstChunk = false;
+                    if ($requirePdfMagic && ! str_starts_with($chunk, '%PDF-')) {
+                        return false;
+                    }
+                }
+                $totalBytes += strlen($chunk);
+                hash_update($hashCtx, $chunk);
+                if (fwrite($out, $chunk) === false) {
+                    return false;
+                }
+            }
+        } finally {
+            fclose($stream);
+            fclose($out);
+        }
+
+        return ! $firstChunk && $totalBytes > 0 && hash_equals($expectedHash, hash_final($hashCtx));
     }
 
     /**

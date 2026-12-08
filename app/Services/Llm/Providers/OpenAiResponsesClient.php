@@ -32,6 +32,8 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
         'top_p',
         'expected_prefix_reuses',
         'prompt_cache_ttl',
+        'prompt_cache_breakpoints',
+        'prompt_cache_ttls',
         'prompt_cache_key',
         'service_tier',
         'background',
@@ -238,6 +240,36 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             throw new \InvalidArgumentException('Invalid include_encrypted_reasoning option.');
         }
 
+        $supportsBreakpoints = null;
+        $supportedTtls = null;
+        if ($input->capabilities !== null) {
+            $supportsBreakpoints = $input->capabilities->promptCacheBreakpoints;
+            $supportedTtls = $input->capabilities->promptCacheTtls;
+        } else {
+            $rawSupportsBreakpoints = $context->options['prompt_cache_breakpoints'] ?? null;
+            if ($rawSupportsBreakpoints !== null) {
+                if (! is_bool($rawSupportsBreakpoints)) {
+                    throw new \InvalidArgumentException('Invalid prompt_cache_breakpoints option.');
+                }
+                $supportsBreakpoints = $rawSupportsBreakpoints;
+            }
+            $rawSupportedTtls = $context->options['prompt_cache_ttls'] ?? null;
+            if ($rawSupportedTtls !== null) {
+                if (! is_string($rawSupportedTtls)) {
+                    throw new \InvalidArgumentException('Invalid prompt_cache_ttls option.');
+                }
+                $supportedTtls = array_values(array_filter(
+                    explode(',', $rawSupportedTtls),
+                    static fn (string $v): bool => $v !== '',
+                ));
+                foreach ($supportedTtls as $ttlEntry) {
+                    if (! in_array($ttlEntry, ['30m', '12h'], true)) {
+                        throw new \InvalidArgumentException('Invalid prompt_cache_ttls option.');
+                    }
+                }
+            }
+        }
+
         $developerPart = [
             'type' => 'input_text',
             'text' => $input->system->content,
@@ -245,6 +277,12 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
         if ($expectedPrefixReuses >= 2) {
             if ($plannedCacheTtl === 'none') {
                 throw new \InvalidArgumentException('OpenAI Responses requires a prompt_cache_breakpoint when expected_prefix_reuses >= 2.');
+            }
+            if ($supportsBreakpoints !== true) {
+                throw new \InvalidArgumentException('Model capabilities do not support prompt_cache_breakpoint.');
+            }
+            if ($supportedTtls === null || $supportedTtls === [] || ! in_array($plannedCacheTtl, $supportedTtls, true)) {
+                throw new \InvalidArgumentException("Prompt cache TTL '{$plannedCacheTtl}' is not supported by model capabilities.");
             }
             $developerPart['prompt_cache_breakpoint'] = ['ttl' => $plannedCacheTtl];
             $promptCacheOptions = ['mode' => 'explicit', 'ttl' => $plannedCacheTtl];
@@ -377,7 +415,7 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
         if ($status === 'incomplete') {
             $details = is_array($value['incomplete_details'] ?? null) ? $value['incomplete_details'] : [];
             $reason = match ($details['reason'] ?? null) {
-                'max_output_tokens' => 'MAX_TOKENS',
+                'max_output_tokens', 'max_tokens' => 'MAX_TOKENS',
                 'content_filter' => 'SAFETY',
                 default => 'UNSUPPORTED',
             };

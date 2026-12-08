@@ -12,7 +12,7 @@ use App\Dto\Llm\Requests\TaskSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
-use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
@@ -57,7 +57,7 @@ final readonly class AnalysisRecipeFactory
         $screening = (new ScreeningContract)->task($this->prompt($prompts, CorePromptStep::ScreeningClassify, ScreeningOutputV2::class));
         $discovery = new StructuredTask(PageDiscoveryOutput::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:discovery'), PageDiscoveryOutput::class), TaskPurpose::Discovery,
             new DiscoverySemanticValidator(new PageRange(0, 1)));
-        $rows = new StructuredTask(PageExtractionOutput::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:rows'), PageExtractionOutput::class), TaskPurpose::Rows,
+        $rows = new StructuredTask(PageExtractionOutputV2::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:rows'), PageExtractionOutputV2::class), TaskPurpose::Rows,
             new ExtractionSemanticValidator(new PageRange(0, 1), 1, ['page:0' => 0]));
         $columnMapper = new StructuredTask(ColumnMapperOutput::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:column_mapper'), ColumnMapperOutput::class), TaskPurpose::ColumnMapper,
             new ColumnMapperSemanticValidator);

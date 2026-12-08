@@ -24,7 +24,12 @@ final readonly class AnalysisWindowSnapshot
         public int $estimateOrdinal,
         public array $sourceAnchors,
     ) {
-        if ($windowKey === '' || strlen($windowKey) > 256 || $estimateOrdinal < 1 || $sourceAnchors === [] || count($sourceAnchors) > 4096) {
+        $lineAnchorCount = count(array_filter(
+            $sourceAnchors,
+            static fn (int $page, string $anchor): bool => preg_match('/^page:[0-9]+$/D', $anchor) !== 1,
+            ARRAY_FILTER_USE_BOTH,
+        ));
+        if ($windowKey === '' || strlen($windowKey) > 256 || $estimateOrdinal < 1 || $sourceAnchors === [] || $lineAnchorCount > 4096 || count($sourceAnchors) > 8192) {
             throw new \InvalidArgumentException('Invalid analysis window identity/coverage.');
         }
         new EstimateOrdinal($estimateOrdinal);

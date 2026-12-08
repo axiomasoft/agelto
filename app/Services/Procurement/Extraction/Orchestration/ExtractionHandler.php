@@ -148,8 +148,12 @@ final readonly class ExtractionHandler implements StageHandler
             StructuredDisposition::Unsupported => BlockedReason::UnsupportedProviderOutcome,
         };
 
+        $continuation = $result->disposition === StructuredDisposition::Accepted
+            ? $this->generation->continuationForReceipt($window->run, $receipt, $execution->lease()->workId, $task->purpose)
+            : $progress->geminiContinuation;
+
         return new StagePartial(new ExtractionProgress(new ExtractionCheckpoint($pending, $accepted, $splits), $depths, $reasks, $blocked,
-            $chunk, new ProcessUuid($receipt->call->authorization->physicalCallId), $receipt, $range), new MissingParts(['remaining_window_work']));
+            $chunk, new ProcessUuid($receipt->call->authorization->physicalCallId), $receipt, $range, geminiContinuation: $continuation), new MissingParts(['remaining_window_work']));
     }
 
     private function splitSubrangeOnContextOverflow(

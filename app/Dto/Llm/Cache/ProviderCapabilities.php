@@ -12,6 +12,9 @@ final readonly class ProviderCapabilities
 {
     public const int MAX_ALLOWED_FILE_BYTES = 52_428_800;
 
+    /**
+     * @param  list<string>  $promptCacheTtls
+     */
     public function __construct(
         public PinnedLlmContext $context,
         public string $apiSurface,
@@ -24,6 +27,8 @@ final readonly class ProviderCapabilities
         public int $maximumFileBytes,
         public int $maximumTtlSeconds,
         public string $evidence,
+        public array $promptCacheTtls = [],
+        public bool $promptCacheBreakpoints = false,
     ) {
         if ($version === '' || $evidence === '' || strtotime($validUntil) === false
             || $minimumCacheTokens < 1 || $maximumFileBytes < 1 || $maximumFileBytes > self::MAX_ALLOWED_FILE_BYTES

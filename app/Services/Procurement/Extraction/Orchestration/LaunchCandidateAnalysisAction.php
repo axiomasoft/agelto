@@ -12,7 +12,6 @@ use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
-use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -41,7 +40,8 @@ final readonly class LaunchCandidateAnalysisAction
 {
     public function __construct(private AnalysisProviderConnections $profiles, private AnalysisRepository $analyses,
         private AnalysisPlanRepository $plans, private AnalysisRunReadRepository $reader, private WorkStoreRepository $works,
-        private RunStoreRepository $runs, private ProcessTransaction $transactions, private ExecutionTargetRepository $targets) {}
+        private RunStoreRepository $runs, private ProcessTransaction $transactions, private ExecutionTargetRepository $targets,
+        private ?AttachedDocumentWorkPlanner $attachedPlanner = null) {}
 
     public function launch(CandidateLaunchCommand $command): string
     {
@@ -93,8 +93,12 @@ final readonly class LaunchCandidateAnalysisAction
                 representationHash: $basis->representationHash, recipe: $recipe, generation: 1, expectedDocumentHeadGeneration: $document->int('head_generation'),
                 expectedAnalysisGeneration: $version->int('analysis_generation'), requestedReason: $reason, source: $basis->source,
                 runRole: AnalysisRunRole::Candidate, inputMode: $command->inputMode, basisRunId: $basis->id);
+            $basisPlans = $attached ? [] : $this->plans->plans($planningBasis);
+            if (! $attached && $basisPlans === []) {
+                throw new \InvalidArgumentException('Для запуска кандидатного анализа требуется непустой план окон.');
+            }
             $this->analyses->startCandidateLocked($document->int('id'), $run);
-            $plans = $attached ? [] : $this->copyPlans($planningBasis, $run);
+            $plans = $attached ? [] : $this->copyPlans($basisPlans, $run);
             $this->runs->storeRun($id, RunKind::Manual, 'candidate:'.$command->commandId, null,
                 new VersionedPayload(CanonicalJson::encode(['pipeline' => 'analysis', 'profile' => $command->targetRef]), 1),
                 $command->actorId, ProcessUuid::derived('candidate-created:'.$id->value), ProcessUuid::derived('candidate-projection:'.$id->value));
@@ -104,7 +108,15 @@ final readonly class LaunchCandidateAnalysisAction
                 : (LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId);
             $cohort = $document->nullableInt('procurement_id') === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode;
             if ($attached) {
-                $this->storeWork($run, new DocumentExtractionInput($id, $recipe->hash), $id, $cohort, $platformId);
+                $planner = $this->attachedPlanner ?? new AttachedDocumentWorkPlanner;
+                $attachedSegmentRanges = $this->attachedSegmentRanges($planner, $basis);
+                $attachedInputs = $planner->planForRun($run, segmentRanges: $attachedSegmentRanges);
+                foreach ($attachedInputs as $attachedInput) {
+                    $owner = $attachedInput->sliceIndex === null
+                        ? $id
+                        : ProcessUuid::derived($id->value.':slice:'.$attachedInput->sliceIndex);
+                    $this->storeWork($run, $attachedInput, $owner, $cohort, $platformId);
+                }
             }
             foreach ($plans as $plan) {
                 foreach ($plan->windows as $window) {
@@ -139,16 +151,47 @@ final readonly class LaunchCandidateAnalysisAction
     private function storeWork(AnalysisRunSnapshot $run, WorkInput $input, ProcessUuid $owner, string $cohort, ?int $platformId): void
     {
         $work = new WorkId(ProcessUuid::derived('candidate-work:'.$owner->value));
-        $this->works->storeWork(new StoreWorkData($work, $input, $run->expectedDocumentHeadGeneration, null, $cohort, $platformId, $run->id, 100,
+        $this->works->storeWork(new StoreWorkData($work, $input, $run->expectedAnalysisGeneration, null, $cohort, $platformId, $run->id, 100,
             ProcessUuid::derived('candidate-work-event:'.$owner->value), ProcessUuid::derived('candidate-work-project:'.$owner->value)));
         $this->works->linkRun($run->id, $work, RunWorkRelation::Created, AccountingRole::Required);
     }
 
-    /** @return list<AnalysisWindowPlan> */
-    private function copyPlans(AnalysisRunSnapshot $basis, AnalysisRunSnapshot $run): array
+    /**
+     * @return ?list<array{page_start: int, page_end: int, estimate_ordinal: int}>
+     */
+    private function attachedSegmentRanges(AttachedDocumentWorkPlanner $planner, AnalysisRunSnapshot $basis): ?array
+    {
+        $cursor = $basis;
+        while ($cursor->inputMode === AnalysisInputMode::AttachedDocumentDialogue && $cursor->basisRunId !== null) {
+            $cursor = $this->analyses->getRun($cursor->basisRunId);
+        }
+
+        $sourcePageCount = $cursor->source !== null ? $cursor->source->pageCount : null;
+        $repRow = $sourcePageCount === null
+            ? LedgerRow::one('SELECT page_count FROM prc_document_representations WHERE id = ?', [$basis->representationId])
+            : null;
+        $pageCount = $sourcePageCount ?? ($repRow !== null ? $repRow->nullableInt('page_count') : null) ?? 0;
+        if ($pageCount < 1) {
+            return null;
+        }
+
+        if ($cursor->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
+            $plans = $this->plans->plans($cursor);
+
+            return $planner->segmentRangesFromPlans($plans, $pageCount);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<AnalysisWindowPlan>  $basisPlans
+     * @return list<AnalysisWindowPlan>
+     */
+    private function copyPlans(array $basisPlans, AnalysisRunSnapshot $run): array
     {
         $plans = [];
-        foreach ($this->plans->plans($basis) as $original) {
+        foreach ($basisPlans as $original) {
             $windows = [];
             foreach ($original->windows as $source) {
                 $window = new AnalysisWindowSnapshot(ProcessUuid::derived('analysis-window:'.$run->id->value.':'.$source->windowKey),

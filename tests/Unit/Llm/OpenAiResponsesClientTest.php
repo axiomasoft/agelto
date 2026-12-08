@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Dto\Llm\Cache\FileAssetKey;
+use App\Dto\Llm\Cache\ProviderCapabilities;
 use App\Dto\Llm\Cache\ProviderFileAsset;
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Dto\Llm\Requests\InlineFileAttachment;
@@ -91,6 +92,22 @@ function makeResponsesPlan(
         replayIntentId: '00000000-0000-4000-8000-000000000001',
     );
 
+    $capabilities = new ProviderCapabilities(
+        context: $context,
+        apiSurface: 'responses',
+        version: 'catalog/2',
+        validUntil: '2027-12-31T23:59:59Z',
+        files: true,
+        explicitCache: false,
+        implicitCache: false,
+        minimumCacheTokens: 1024,
+        maximumFileBytes: ProviderCapabilities::MAX_ALLOWED_FILE_BYTES,
+        maximumTtlSeconds: 43200,
+        evidence: 'catalog:'.$model,
+        promptCacheTtls: ['30m', '12h'],
+        promptCacheBreakpoints: true,
+    );
+
     return new ProviderOperationPlan(
         identity: $identity,
         context: $context,
@@ -101,6 +118,7 @@ function makeResponsesPlan(
             user: 'Analyze the estimate page.',
             schema: $schema,
             files: $files,
+            capabilities: $capabilities,
             purpose: TaskPurpose::Screening,
             inlineFiles: $inlineFiles,
         ),
@@ -597,4 +615,63 @@ test('OpenAiResponsesClient компилирует POST /v1/responses/input_toke
     expect($decoded->finishReason)->toBe('STOP')
         ->and($decoded->modelJson)->toBe('{"legacy":true}')
         ->and($decoded->unexpectedContent)->toBeFalse();
+});
+
+test('OpenAiResponsesClient требует положительной поддержки promptCacheBreakpoints и TTL в promptCacheTtls для N >= 2', function (): void {
+    $client = new OpenAiResponsesClient;
+    $makeWithCaps = static function (array $options, bool $breakpoints, array $ttls) use ($client): array {
+        $plan = makeResponsesPlan(
+            model: 'gpt-6.1-terra',
+            options: $options,
+            thinking: ['effort' => 'low'],
+        );
+        $withCaps = new ProviderOperationPlan(
+            identity: $plan->identity,
+            context: $plan->context,
+            pricing: $plan->pricing,
+            consumerCorrelationId: $plan->consumerCorrelationId,
+            generation: new ProviderGenerationInput(
+                system: $plan->generation->system,
+                user: $plan->generation->user,
+                schema: $plan->generation->schema,
+                capabilities: new ProviderCapabilities(
+                    context: $plan->context,
+                    apiSurface: 'responses',
+                    version: 'v1',
+                    validUntil: gmdate('c', time() + 86400),
+                    files: true,
+                    explicitCache: true,
+                    implicitCache: true,
+                    minimumCacheTokens: 1024,
+                    maximumFileBytes: 52_428_800,
+                    maximumTtlSeconds: 86400,
+                    evidence: 'test',
+                    promptCacheTtls: $ttls,
+                    promptCacheBreakpoints: $breakpoints,
+                ),
+                purpose: $plan->generation->purpose,
+            ),
+            documentVersionId: $plan->documentVersionId,
+        );
+        $wire = $client->compileGeneration($withCaps, 'https://api.openai.com');
+
+        return json_decode($wire->body, true, flags: JSON_THROW_ON_ERROR);
+    };
+
+    // 1. N = 1 (explicit) NEVER emits prompt_cache_breakpoint even with full capability support
+    $n1Body = $makeWithCaps(['max_output_tokens' => 4096, 'expected_prefix_reuses' => 1, 'prompt_cache_ttl' => '30m'], true, ['30m', '12h']);
+    expect(array_key_exists('prompt_cache_breakpoint', $n1Body))->toBeFalse()
+        ->and(array_key_exists('prompt_cache_breakpoint', $n1Body['input'][0]['content'][0]))->toBeFalse();
+
+    // 2. N >= 2 with promptCacheBreakpoints = false MUST reject fail-closed
+    expect(fn () => $makeWithCaps(['max_output_tokens' => 4096, 'expected_prefix_reuses' => 4, 'prompt_cache_ttl' => '30m'], false, ['30m', '12h']))
+        ->toThrow(InvalidArgumentException::class, 'prompt_cache_breakpoint');
+
+    // 3. N >= 2 with TTL missing from promptCacheTtls MUST reject fail-closed
+    expect(fn () => $makeWithCaps(['max_output_tokens' => 4096, 'expected_prefix_reuses' => 4, 'prompt_cache_ttl' => '12h'], true, ['30m']))
+        ->toThrow(InvalidArgumentException::class, 'not supported');
+
+    // 4. N >= 2 with BOTH promptCacheBreakpoints = true AND matching TTL in promptCacheTtls emits breakpoint on developer part
+    $supportedBody = $makeWithCaps(['max_output_tokens' => 4096, 'expected_prefix_reuses' => 4, 'prompt_cache_ttl' => '12h'], true, ['30m', '12h']);
+    expect($supportedBody['input'][0]['content'][0]['prompt_cache_breakpoint'] ?? null)->toBe(['ttl' => '12h']);
 });

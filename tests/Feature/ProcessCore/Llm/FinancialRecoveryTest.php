@@ -21,7 +21,6 @@ use App\Services\Llm\Execution\ReceiptPolicy;
 use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Llm\Execution\RequestLedger;
 use App\Services\Llm\Validation\StructuredTaskValidator;
-use App\Services\Procurement\Extraction\Pipeline\ExtractionContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
@@ -31,6 +30,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Ramsey\Uuid\Uuid;
+use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
@@ -108,7 +108,7 @@ test('late put-before-ref после committed blocked восстанавлив�
     if ($purpose === OperationPurpose::Generate) {
         $receipt = app(ReceiptStore::class)->inspect(app(RequestRepository::class)->get($operation->physicalCallId));
         $raw = json_decode($receipt->body, true, flags: JSON_THROW_ON_ERROR)['raw'];
-        $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+        $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
         expect(app(StructuredTaskValidator::class)->validate($task, $raw, 'STOP')->disposition)
             ->toBe(StructuredDisposition::Accepted);
     }

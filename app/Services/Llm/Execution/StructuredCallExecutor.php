@@ -55,7 +55,7 @@ final readonly class StructuredCallExecutor
             : ProviderCodecs::default();
     }
 
-    public function execute(AuthorizedProviderOperation $operation, ProviderWireRequest $wire, ?ProviderSendGate $gate): ProviderTransportOutcome|SendClaimResult
+    public function execute(AuthorizedProviderOperation $operation, ProviderWireRequest $wire, ?ProviderSendGate $gate, bool $deferAssetRestore = false): ProviderTransportOutcome|SendClaimResult
     {
         if ($gate === null) {
             return new SendClaimResult(null, ProviderSendDenial::Unsupported);
@@ -80,7 +80,7 @@ final readonly class StructuredCallExecutor
             if ($outcome->status !== null && ($body = $outcome->body()) !== null) {
                 try {
                     $receipt = $this->ledger->capture($this->requests->get($operation->physicalCallId), $outcome->status, $body, $outcome->headers);
-                    if ($wire->assetKey !== null && $receipt->assessment->outcome === ReceiptOutcome::Success) {
+                    if (! $deferAssetRestore && $wire->assetKey !== null && $receipt->assessment->outcome === ReceiptOutcome::Success) {
                         $this->assets->restore($wire->assetKey, $receipt);
                     }
                 } catch (\Throwable $captureFailure) {

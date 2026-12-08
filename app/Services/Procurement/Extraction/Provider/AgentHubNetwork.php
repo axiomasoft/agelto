@@ -47,6 +47,8 @@ use Illuminate\Http\Client\Response;
 
 final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhookTransport
 {
+    public const int JOB_MAX_BYTES = 37_748_736; // 36 MiB HTTP envelope for up-to-16 MiB decoded result + raw_output wrapper
+
     public function __construct(
         private CallerOutbound $outbound,
         private OutboundOperationRepository $operations,
@@ -160,7 +162,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
 
     public static function profile(AgentHubConnection $connection): RequestProfile
     {
-        return self::makeProfile(self::profileCodeFor($connection, 'agenthub.job'), $connection->timeout, 8_388_608);
+        return self::makeProfile(self::profileCodeFor($connection, 'agenthub.job'), $connection->timeout, self::JOB_MAX_BYTES);
     }
 
     public static function catalogProfile(AgentHubConnection $connection): RequestProfile
@@ -187,7 +189,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
             if (! isset($grouped[$origin])) {
                 $grouped[$origin] = [
                     'origin' => $connection->origin,
-                    'job' => self::makeProfile('agenthub.job', $connection->timeout, 8_388_608),
+                    'job' => self::makeProfile('agenthub.job', $connection->timeout, self::JOB_MAX_BYTES),
                     'catalog' => self::makeProfile('agenthub.catalog', min($connection->timeout, 20), 1_048_576),
                     'extra' => [],
                 ];
@@ -223,7 +225,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
                 $targets[$origin->value()] = self::targetDefinition(
                     $providerKey,
                     $url,
-                    self::makeProfile('agenthub.job', 60, 8_388_608),
+                    self::makeProfile('agenthub.job', 60, self::JOB_MAX_BYTES),
                     self::makeProfile('agenthub.catalog', 20, 1_048_576),
                 );
             }

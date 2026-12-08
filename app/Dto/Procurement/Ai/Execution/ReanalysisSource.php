@@ -13,7 +13,7 @@ final readonly class ReanalysisSource
         public int $documentHeadGeneration,
         public int $nextAnalysisGeneration,
         public WorkId $previousScreeningWorkId,
-        public int $platformId,
+        public ?int $platformId,
         public string $cohortKey,
     ) {}
 }

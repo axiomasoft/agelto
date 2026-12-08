@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Llm\Cache\ContextCacheAsset;
+use App\Dto\Llm\Cache\ProviderFileAsset;
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Dto\Llm\Requests\ProviderCall;
 use App\Dto\Llm\Requests\ProviderOperationIds;
@@ -34,6 +36,7 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Llm\Cache\ProviderAssetManager;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Execution\RequestLedger;
@@ -123,7 +126,8 @@ final readonly class AnalysisCallCoordinator
             $run = $this->analyses->getRun($runId);
             try {
                 if ($snapshot->input instanceof DocumentExtractionInput) {
-                    if ($snapshot->input->analysisRunId != $runId || $run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue
+                    $effectiveMode = $this->mapping->effectiveInputMode($run, $lease->workId);
+                    if ($snapshot->input->analysisRunId != $runId || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
                         || $plan->identity->inputHash !== $lease->inputHash->hex || $plan->identity->semanticReaskOrdinal !== 0) {
                         throw new \InvalidArgumentException('Document extraction binding drift.');
                     }
@@ -192,6 +196,7 @@ final readonly class AnalysisCallCoordinator
             }
             if ($plan->identity->replayIntentId !== $runId->value
                 && $plan->identity->replayIntentId !== $this->mapping->effectiveReplayIntentId($runId, $lease->workId)
+                && ! $this->mapping->isAuthorizedFilePollReplayIntent($runId, $lease->workId, $plan->identity)
                 && ! $this->requests->approvedReplay($plan->identity)) {
                 throw new OperationDenied('replay_intent_not_authorized');
             }
@@ -260,6 +265,42 @@ final readonly class AnalysisCallCoordinator
             $this->mapping->consumeLocked($lease->workId, $physicalCallId);
             $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physicalCallId));
         });
+    }
+
+    public function settleFileAssetOperation(
+        ExecutionLease $lease,
+        ProviderCall $call,
+        VerifiedReceipt $receipt,
+        ProviderAssetManager $assetManager,
+        ?ProcessUuid $runId = null,
+        ?string $pollFileKeyHash = null,
+        ?int $completedPollOrdinal = null,
+    ): ProviderFileAsset|ContextCacheAsset {
+        $asset = $assetManager->prepareRecovery($receipt);
+        $this->withAgentHubSettlementAuthority($lease, $call, function (LockedPrefix $prefix) use (
+            $lease,
+            $call,
+            $receipt,
+            $assetManager,
+            $asset,
+            $runId,
+            $pollFileKeyHash,
+            $completedPollOrdinal,
+        ): void {
+            $assetManager->restoreLocked($asset, $receipt);
+            if ($runId !== null && $pollFileKeyHash !== null && $asset instanceof ProviderFileAsset) {
+                if ($asset->usable()) {
+                    $this->mapping->clearFilePollOrdinal($runId, $lease->workId, $pollFileKeyHash);
+                } elseif ($asset->state === 'PROCESSING' && $completedPollOrdinal !== null) {
+                    $this->mapping->advanceFilePollOrdinal($runId, $lease->workId, $pollFileKeyHash, $completedPollOrdinal);
+                }
+            }
+            $physical = $call->authorization->physicalCallId;
+            $this->mapping->consumeLocked($lease->workId, $physical);
+            $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physical));
+        });
+
+        return $asset;
     }
 
     /** @param \Closure(LockedPrefix): void $settle */

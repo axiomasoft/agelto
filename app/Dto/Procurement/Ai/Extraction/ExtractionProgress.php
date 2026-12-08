@@ -20,6 +20,7 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
     /**
      * @param  array<string,int>  $depths
      * @param  array<string,int>  $reasks
+     * @param  ?array{account: string, catalog_account_id?: ?string, model: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, scope: string, used_tokens?: ?int}  $geminiContinuation
      */
     public function __construct(
         public ?ExtractionCheckpoint $checkpoint = null,
@@ -31,6 +32,7 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
         public ?VerifiedReceipt $receipt = null,
         public RowRange|PageRange|null $consumedRange = null,
         public ?RecoveredProviderAsset $recoveredAsset = null,
+        public ?array $geminiContinuation = null,
     ) {
         foreach ([$depths, $reasks] as $index => $map) {
             if (count($map) > 511) {
@@ -63,6 +65,6 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
 
     public function withRecoveredAsset(RecoveredProviderAsset $recovery): self
     {
-        return new self($this->checkpoint, $this->depths, $this->reasks, $this->blocked, physicalCallId: new ProcessUuid($recovery->receipt->call->authorization->physicalCallId), receipt: $recovery->receipt, recoveredAsset: $recovery);
+        return new self($this->checkpoint, $this->depths, $this->reasks, $this->blocked, physicalCallId: new ProcessUuid($recovery->receipt->call->authorization->physicalCallId), receipt: $recovery->receipt, recoveredAsset: $recovery, geminiContinuation: $this->geminiContinuation);
     }
 }

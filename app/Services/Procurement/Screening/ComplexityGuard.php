@@ -163,6 +163,7 @@ final readonly class ComplexityGuard
         ComplexityGuardResult $guard,
         PrepareRoutingMetrics $metrics,
         int $documentVersionId,
+        int $expectedPrefixReuses = 1,
     ): TargetSelectionRequest {
         $purpose = in_array($guard->analysisTrack, [self::TRACK_2A_HYBRID_EXCEL, self::TRACK_2A_SMETA_RU_STRUCTURED], true)
             ? TaskPurpose::ColumnMapper
@@ -175,6 +176,7 @@ final readonly class ComplexityGuard
             requiresRawPdfVision: $guard->requiresRawPdfVision,
             estimatedInputTokens: $metrics->estimatedInputTokens,
             pageCount: max(1, $metrics->pageCount),
+            expectedPrefixReuses: max(1, $expectedPrefixReuses),
             isScanned: $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
             documentVersionId: $documentVersionId,
         );

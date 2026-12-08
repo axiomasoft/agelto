@@ -43,7 +43,6 @@ use App\Services\Llm\Execution\SendClaimResult;
 use App\Services\Llm\Execution\StructuredCallExecutor;
 use App\Services\Llm\Providers\GeminiAssetClient;
 use App\Services\Llm\Validation\StructuredTaskValidator;
-use App\Services\Procurement\Extraction\Pipeline\ExtractionContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
@@ -186,7 +185,7 @@ test('BillingReconciler считает микродоллары через bcmat
 
 test('ExtractionSemanticValidator округляет произведение quantity * unit_price по коммерческому правилу HALF_UP до 2 знаков, а EstimatePublisher блокирует публикацию без планов извлечения', function (): void {
     AiFixtures::ensurePromptsSeeded();
-    $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+    $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $validator = app(StructuredTaskValidator::class);
     $basePayload = json_decode(AiFixtures::raw(), true, flags: JSON_THROW_ON_ERROR);
 

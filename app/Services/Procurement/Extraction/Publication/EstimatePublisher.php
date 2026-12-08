@@ -68,10 +68,11 @@ final readonly class EstimatePublisher
         }
         $result = [];
         foreach ($this->plans->plans($run) as $plan) {
-            $chunks = [];
+            $chunkLists = [];
             foreach ($plan->windows as $window) {
-                $chunks = [...$chunks, ...$this->chunks->forWindow($window)];
+                $chunkLists[] = $this->chunks->forWindow($window);
             }
+            $chunks = $chunkLists === [] ? [] : array_merge(...$chunkLists);
             $result[] = $this->stitcher->stitch($plan, $chunks);
         }
 
@@ -123,7 +124,7 @@ final readonly class EstimatePublisher
 
             return;
         }
-        if ($run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
+        if ($this->documents->effectiveInputMode($run) !== AnalysisInputMode::AttachedDocumentDialogue) {
             foreach ($this->estimates($input) as $estimate) {
                 yield CanonicalEstimateDocument::fromStitched($estimate, $procurement, $platform);
             }
@@ -135,9 +136,10 @@ final readonly class EstimatePublisher
         $payload = CanonicalJson::decodeAssocObject($document->string('canonical_payload'));
         $source = ['source_blob_sha256' => $document->string('source_hash'),
             'remote_job_id' => $document->string('remote_job_id'), 'output_hash' => $document->string('output_hash')];
+        $sliceProvenance = $this->sliceProvenanceFromSummary($document->nullableString('validation_summary'));
 
         foreach ($payload['estimates'] as $estimate) {
-            yield CanonicalEstimateDocument::fromAttached($run, $estimate, $source, $procurement, $platform);
+            yield CanonicalEstimateDocument::fromAttached($run, $estimate, $source, $procurement, $platform, $sliceProvenance);
         }
     }
 
@@ -174,12 +176,19 @@ final readonly class EstimatePublisher
 
             return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, $digest);
         }
-        if ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue) {
+        if ($this->documents->effectiveInputMode($run) === AnalysisInputMode::AttachedDocumentDialogue) {
             $document = $this->documents->get($run);
-            $digest = new ContentHash(CanonicalJson::hash([
-                'source_blob_sha256' => $document->string('source_hash'), 'remote_job_id' => $document->string('remote_job_id'),
-                'output_hash' => $document->string('output_hash'), 'estimates' => json_decode($document->string('canonical_payload'), flags: JSON_THROW_ON_ERROR),
-            ]));
+            $sliceProvenance = $this->sliceProvenanceFromSummary($document->nullableString('validation_summary'));
+            $digestInput = [
+                'source_blob_sha256' => $document->string('source_hash'),
+                'remote_job_id' => $document->string('remote_job_id'),
+                'output_hash' => $document->string('output_hash'),
+                'estimates' => json_decode($document->string('canonical_payload'), flags: JSON_THROW_ON_ERROR),
+            ];
+            if (($sliceProvenance['slice_receipts'] ?? []) !== []) {
+                $digestInput['slice_receipts'] = $sliceProvenance['slice_receipts'];
+            }
+            $digest = new ContentHash(CanonicalJson::hash($digestInput));
 
             return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, $digest);
         }
@@ -187,6 +196,7 @@ final readonly class EstimatePublisher
         $fields = [];
         foreach ($estimates as $estimate) {
             $fields[] = ['ordinal' => $estimate->plan->estimateOrdinal, 'required' => $estimate->plan->required->fields(),
+                'estimate_number' => $estimate->estimateNumber, 'passport' => $estimate->passport,
                 'rows' => array_map(static fn ($row): array => $row->toArray(), $estimate->rows),
                 'totals' => array_map(static fn ($node): array => $node->toArray(), $estimate->totals),
                 'row_chunks' => array_map(static fn ($ids): array => array_map(static fn ($id): string => $id->value, $ids), $estimate->rowChunks),
@@ -355,5 +365,42 @@ final readonly class EstimatePublisher
             && is_string($stored['canonical_json'] ?? null)
             && is_string($stored['output_hash'] ?? null)
             && hash('sha256', $stored['canonical_json']) === $stored['output_hash'];
+    }
+
+    /**
+     * @return array{
+     *     slice_receipts?: list<array<string, mixed>>,
+     *     row_provenance?: array<string, array<string, int>>,
+     *     total_provenance?: array<string, array<string, int>>
+     * }
+     */
+    private function sliceProvenanceFromSummary(?string $rawSummary): array
+    {
+        if (! is_string($rawSummary) || $rawSummary === '') {
+            return [];
+        }
+        try {
+            $summary = CanonicalJson::decodeAssocObject($rawSummary);
+        } catch (\Throwable) {
+            return [];
+        }
+        $provenance = [];
+        if (is_array($summary['slice_receipts'] ?? null)) {
+            /** @var list<array<string, mixed>> $receipts */
+            $receipts = array_values(array_filter($summary['slice_receipts'], 'is_array'));
+            $provenance['slice_receipts'] = $receipts;
+        }
+        if (is_array($summary['row_provenance'] ?? null)) {
+            /** @var array<string, array<string, int>> $rowProv */
+            $rowProv = $summary['row_provenance'];
+            $provenance['row_provenance'] = $rowProv;
+        }
+        if (is_array($summary['total_provenance'] ?? null)) {
+            /** @var array<string, array<string, int>> $totalProv */
+            $totalProv = $summary['total_provenance'];
+            $provenance['total_provenance'] = $totalProv;
+        }
+
+        return $provenance;
     }
 }

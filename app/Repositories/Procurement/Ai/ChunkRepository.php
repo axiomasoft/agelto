@@ -7,7 +7,9 @@ namespace App\Repositories\Procurement\Ai;
 use App\Dto\Llm\Requests\StructuredResult;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
+use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
 use App\Dto\Procurement\Ai\Planning\PageRange;
@@ -77,9 +79,20 @@ final class ChunkRepository
             $range = $provenance->object('range');
             $ref = PayloadReader::json($row->string('output_ref'));
             try {
+                $decodedRows = json_decode($row->string('canonical_rows'), true, flags: JSON_THROW_ON_ERROR);
+                if (! is_array($decodedRows)) {
+                    throw new PublicationBlocked(BlockedReason::ChunkConflict);
+                }
+                $isV2 = array_key_exists('estimate_number', $decodedRows) || array_key_exists('passport', $decodedRows);
+                $outputClass = match (true) {
+                    $window->range instanceof PageRange && $isV2 => PageExtractionOutputV2::class,
+                    $window->range instanceof PageRange => PageExtractionOutput::class,
+                    $isV2 => ExtractionOutputV2::class,
+                    default => ExtractionOutput::class,
+                };
                 $chunk = new ValidatedChunk(new ProcessUuid($row->string('id')), $window, AnalysisRangeCodec::restore($range),
                     $row->int('output_ordinal'), new ArtifactRef($ref->string('disk'), $ref->string('key'), new ContentHash($ref->string('sha256'))),
-                    new StructuredResult(StructuredDisposition::Accepted, ($window->range instanceof PageRange ? PageExtractionOutput::class : ExtractionOutput::class)::from(json_decode($row->string('canonical_rows'), true, flags: JSON_THROW_ON_ERROR))));
+                    new StructuredResult(StructuredDisposition::Accepted, $outputClass::from($decodedRows)));
             } catch (\InvalidArgumentException) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
             }

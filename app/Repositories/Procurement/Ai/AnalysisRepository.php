@@ -154,15 +154,17 @@ final class AnalysisRepository
         if ($this->hasUnfinishedAnalysisWork(runId: $previousRun->id, screeningWorkId: $screeningWorkId)) {
             throw new \InvalidArgumentException('Finish or explicitly cancel the current analysis work first.');
         }
-        $platformId = $document->int('platform_id');
-        $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId;
+        $platformId = $document->nullableInt('platform_id');
+        $platformCode = $platformId === null
+            ? null
+            : (LedgerRow::one('SELECT code FROM prc_platforms WHERE id=?', [$platformId])?->string('code') ?? (string) $platformId);
 
         return new ReanalysisSource(
             documentHeadGeneration: $document->int('head_generation'),
             nextAnalysisGeneration: $version->int('analysis_generation') + 1,
             previousScreeningWorkId: $screeningWorkId,
             platformId: $platformId,
-            cohortKey: $document->nullableInt('procurement_id') === null ? 'manual' : 'platform:'.$platformCode,
+            cohortKey: $document->nullableInt('procurement_id') === null || $platformCode === null ? 'manual' : 'platform:'.$platformCode,
         );
     }
 

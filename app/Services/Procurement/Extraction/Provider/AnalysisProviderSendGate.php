@@ -15,6 +15,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ProviderSendDenial;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
@@ -346,9 +347,17 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
 
         return match ($context->provider) {
             'openai' => 'responses',
-            'gemini' => (str_ends_with($path, '/interactions') || ($context->options['api_surface'] ?? null) === 'interactions')
-                ? 'interactions'
-                : 'generateContent',
+            'gemini' => (in_array($wire->operation->identity->purpose, [
+                OperationPurpose::FileUpload,
+                OperationPurpose::CacheCreate,
+                OperationPurpose::CacheRefresh,
+                OperationPurpose::Lookup,
+                OperationPurpose::Delete,
+            ], true) || str_contains($path, '/files'))
+                ? 'generateContent'
+                : ((str_ends_with($path, '/interactions') || ($context->options['api_surface'] ?? null) === 'interactions')
+                    ? 'interactions'
+                    : 'generateContent'),
             default => 'generateContent',
         };
     }

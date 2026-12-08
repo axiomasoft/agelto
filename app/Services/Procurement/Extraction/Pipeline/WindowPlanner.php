@@ -27,11 +27,15 @@ final class WindowPlanner
             }
             $end = min($required->end, $start + $policy->windowSpan);
             if ($required instanceof PageRange) {
-                while ($end > $start + 1 && count(array_filter($sourceAnchors, static fn (int $page): bool => $page >= $start && $page < $end)) > 4096) {
+                $countLineAnchors = static fn (int $sliceStart, int $sliceEnd): int => count(array_filter(
+                    $sourceAnchors,
+                    static fn (int $page, string $anchor): bool => $page >= $sliceStart && $page < $sliceEnd && preg_match('/^page:[0-9]+$/D', $anchor) !== 1,
+                    ARRAY_FILTER_USE_BOTH,
+                ));
+                while ($end > $start + 1 && $countLineAnchors($start, $end) > 4096) {
                     $end--;
                 }
-                if (($end < $required->end && $end - $start <= $policy->overlap)
-                    || count(array_filter($sourceAnchors, static fn (int $page): bool => $page >= $start && $page < $end)) > 4096) {
+                if ($countLineAnchors($start, $end) > 4096) {
                     throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
                 }
             }
@@ -42,7 +46,9 @@ final class WindowPlanner
             if ($end === $required->end) {
                 break;
             }
-            $start = $end - $policy->overlap;
+            $start = $required instanceof PageRange
+                ? $end
+                : $end - $policy->overlap;
         }
 
         return new AnalysisWindowPlan($run, $estimateOrdinal, $required, $windows);

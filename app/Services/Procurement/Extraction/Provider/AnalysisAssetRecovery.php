@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Llm\Cache\ProviderFileAsset;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\RecoveredProviderAsset;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
@@ -74,6 +75,15 @@ final readonly class AnalysisAssetRecovery
             throw new OperationDenied('asset_recovery_linkage_drift');
         }
         $this->assets->restoreLocked($recovery->asset, $recovery->receipt);
+        if ($recovery->asset instanceof ProviderFileAsset) {
+            $fileKeyHash = $recovery->asset->key->hash;
+            if ($recovery->asset->usable()) {
+                $this->mapping->clearFilePollOrdinal($run->id, $mapping->workId, $fileKeyHash);
+            } elseif ($recovery->asset->state === 'PROCESSING' && $call->purpose === OperationPurpose::Lookup) {
+                $pollOrdinal = $this->mapping->filePollOrdinal($run->id, $mapping->workId, $fileKeyHash);
+                $this->mapping->advanceFilePollOrdinal($run->id, $mapping->workId, $fileKeyHash, $pollOrdinal);
+            }
+        }
         $this->mapping->consumeLocked(work: $mapping->workId, physical: $call->authorization->physicalCallId);
     }
 }

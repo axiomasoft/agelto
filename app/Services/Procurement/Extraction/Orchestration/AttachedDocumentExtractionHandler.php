@@ -43,7 +43,9 @@ use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
+use App\Services\Procurement\Screening\PdfPageSlicer;
 use App\Support\Database\TransactionGuard;
+use App\Support\Files\PipelineTemporaryFile;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
 
@@ -62,6 +64,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         private AnalysisSendPolicy $sendPolicy,
         private TransitionRepository $transitions,
         private ?AnalysisRequestRepository $requests = null,
+        private ?PdfPageSlicer $pdfSlicer = null,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -73,8 +76,10 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         try {
             $run = $this->analyses->getRun($input->analysisRunId);
             $lease = $execution->lease();
-            $llmContext = $this->requests?->effectiveContext($run, $lease->workId) ?? $run->recipe->llm;
-            if ($run->recipe->hash != $input->recipeHash || $run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue
+            $requests = $this->requests ?? app(AnalysisRequestRepository::class);
+            $llmContext = $requests->effectiveContext($run, $lease->workId);
+            $effectiveMode = $requests->effectiveInputMode($run, $lease->workId);
+            if ($run->recipe->hash != $input->recipeHash || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
                 || $llmContext->provider !== 'agenthub') {
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
@@ -85,12 +90,19 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             if (! is_string($schemaJson) || ! is_string($system) || ! is_string($user)) {
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
+            if ($input->sliceIndex !== null) {
+                $user .= $this->sliceOffsetPromptNote($input);
+            }
             $schema = new CanonicalSchema(CanonicalJson::decodeObject($schemaJson));
             $blob = $this->source($run->documentVersionId);
             $sourceHash = new ContentHash($blob->string('blob_hash'));
             $saved = $lease->checkpoint?->stageProgress;
             if ($saved instanceof AttachedDocumentUpload) {
-                if ($saved->sourceHash != $sourceHash) {
+                if ($saved->sourceHash != $sourceHash
+                    || ($input->sliceIndex !== null && ($saved->sliceIndex !== $input->sliceIndex
+                        || $saved->sliceStartPage !== $input->sliceStartPage
+                        || $saved->sliceEndPage !== $input->sliceEndPage
+                        || $saved->estimateOrdinal !== $input->estimateOrdinal))) {
                     throw new \InvalidArgumentException('Attached document checkpoint source drift.');
                 }
                 $progress = $saved;
@@ -100,11 +112,34 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 $hub = $this->async->connection($run, $lease->workId);
                 $this->async->requireBudget($hub);
                 $extension = preg_replace('/[^a-zA-Z0-9]+/', '', pathinfo($blob->string('filename'), PATHINFO_EXTENSION));
-                $filename = $extension === '' ? 'document' : 'document.'.$extension;
+                $filename = $input->sliceIndex === null
+                    ? ($extension === '' ? 'document' : 'document.'.$extension)
+                    : ('document_slice_'.$input->sliceIndex.($extension === '' ? '.pdf' : '.'.$extension));
                 $fileId = $progress instanceof AttachedDocumentUpload ? $progress->fileId->value : $this->async->uploadedFile($execution);
+                $uploadBytes = $progress instanceof AttachedDocumentUpload && $progress->sliceBytes !== null
+                    ? $progress->sliceBytes : $blob->int('size_bytes');
+                $uploadHashHex = $progress instanceof AttachedDocumentUpload && $progress->uploadedHash !== null
+                    ? $progress->uploadedHash->hex : $blob->string('blob_hash');
                 if ($fileId === null) {
-                    $fileId = $this->upload($blob, $hub, $execution, $run, $filename);
-                    $progress = new AttachedDocumentUpload(new ProcessUuid($fileId), $sourceHash);
+                    if ($input->sliceIndex === null) {
+                        $fileId = $this->upload($blob, $hub, $execution, $run, $filename);
+                        $progress = new AttachedDocumentUpload(new ProcessUuid($fileId), $sourceHash);
+                    } else {
+                        [$fileId, $uploadBytes, $uploadHashHex] = $this->uploadSlice($input, $blob, $hub, $execution, $run, $filename);
+                        $progress = new AttachedDocumentUpload(
+                            fileId: new ProcessUuid($fileId),
+                            sourceHash: $sourceHash,
+                            sliceIndex: $input->sliceIndex,
+                            targetStartPage: $input->targetStartPage,
+                            targetEndPage: $input->targetEndPage,
+                            sliceStartPage: $input->sliceStartPage,
+                            sliceEndPage: $input->sliceEndPage,
+                            contextLeadPages: $input->contextLeadPages,
+                            sliceBytes: $uploadBytes,
+                            uploadedHash: new ContentHash($uploadHashHex),
+                            estimateOrdinal: $input->estimateOrdinal,
+                        );
+                    }
                     $execution->checkpoint($progress);
                 }
                 $connection = $this->connections->for($llmContext);
@@ -116,7 +151,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     documentVersionId: $run->documentVersionId,
                 );
                 $wire = $this->codec->compile($plan, $connection->origin, $system, $user, $schema->object(), $fileId);
-                $this->async->submit($run, $execution, $wire, $fileId, [[$filename, $blob->int('size_bytes'), $blob->string('blob_hash')]]);
+                $this->async->submit($run, $execution, $wire, $fileId, [[$filename, $uploadBytes, $uploadHashHex]]);
             }
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             return $this->sendPolicy->fromFailure($failure, $progress);
@@ -130,7 +165,12 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         }
         try {
             $result = $this->codec->decodeGeneration($receipt)->modelJson;
-            $canonical = $this->contract->validate($result, $schema, $run->recipe->arithmetic);
+            $canonical = $this->contract->validate(
+                raw: $result,
+                schema: $schema,
+                arithmetic: $run->recipe->arithmetic,
+                validateWholeEstimateTotals: $input->sliceIndex === null,
+            );
             $remote = $this->codec->remoteReceipt($receipt);
             $jobId = $remote['job_id'] ?? null;
             if (! is_string($jobId)) {
@@ -211,6 +251,153 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         } finally {
             fclose($stream);
         }
+    }
+
+    /** @return array{string, int, string} */
+    private function uploadSlice(
+        DocumentExtractionInput $input,
+        LedgerRow $blob,
+        AgentHubConnection $hub,
+        ExecutionContext $execution,
+        AnalysisRunSnapshot $run,
+        string $filename,
+    ): array {
+        TransactionGuard::forbidActive('Attached document slice I/O');
+        $tmpSource = PipelineTemporaryFile::create('attached_src_', 'pdf');
+        $createdSlicePaths = [];
+        try {
+            $this->streamSourcePdfToTempFile($blob, $tmpSource, $execution);
+            $sliceStart = $input->sliceStartPage ?? 1;
+            $sliceEnd = $input->sliceEndPage ?? $sliceStart;
+            $slicer = $this->pdfSlicer ?? new PdfPageSlicer;
+            $deadlineAt = microtime(true) + max(1.0, $execution->remainingSlice()->milliseconds / 1000.0);
+            $slices = $slicer->splitLargePdf(
+                inputPath: $tmpSource,
+                maxPagesPerChunk: 120,
+                overlapPages: 1,
+                segmentRanges: [['page_start' => $sliceStart, 'page_end' => $sliceEnd]],
+                deadlineAt: $deadlineAt,
+                execution: $execution,
+            );
+            foreach ($slices as $entry) {
+                if ($entry['path'] !== $tmpSource) {
+                    $createdSlicePaths[] = $entry['path'];
+                }
+            }
+            $slicePath = $slices[0]['path'] ?? $tmpSource;
+            clearstatcache(true, $slicePath);
+            $sliceBytes = filesize($slicePath);
+            $sliceHashHex = hash_file('sha256', $slicePath);
+            if (! is_int($sliceBytes) || $sliceBytes < 1 || ! is_string($sliceHashHex) || $sliceBytes > $hub->maxUploadBytes) {
+                throw new OperationDenied('agenthub_upload_input_rejected');
+            }
+            $stream = fopen($slicePath, 'rb');
+            if (! is_resource($stream)) {
+                throw $this->temporaryUploadFailure($execution);
+            }
+            try {
+                $fileId = $this->client->uploadFileStream(
+                    $this->network->forExecution($hub, $execution, $run),
+                    $filename,
+                    $stream,
+                    $sliceBytes,
+                    $sliceHashHex,
+                );
+            } catch (OutboundUnavailable $unavailable) {
+                if ($unavailable->outcome->lastRequestId === null) {
+                    throw $unavailable;
+                }
+
+                throw $this->temporaryUploadFailure($execution);
+            } catch (OperationDenied $denied) {
+                if ($denied->getMessage() === 'agenthub_upload_integrity_mismatch') {
+                    throw new DependencyUnavailable(Dependency::Storage, previous: $denied);
+                }
+                if ($denied->getMessage() !== 'provider_unavailable') {
+                    throw $denied;
+                }
+
+                throw $this->temporaryUploadFailure($execution);
+            } finally {
+                fclose($stream);
+            }
+
+            return [$fileId, $sliceBytes, $sliceHashHex];
+        } finally {
+            foreach ($createdSlicePaths as $slicePath) {
+                @unlink($slicePath);
+            }
+            @unlink($tmpSource);
+        }
+    }
+
+    private function streamSourcePdfToTempFile(LedgerRow $blob, string $targetPath, ExecutionContext $execution): void
+    {
+        try {
+            $readStream = Storage::disk($blob->string('disk'))->readStream($blob->string('object_key'));
+        } catch (FilesystemException $failure) {
+            throw new DependencyUnavailable(Dependency::Storage, previous: $failure);
+        }
+        if (! is_resource($readStream)) {
+            throw $this->temporaryUploadFailure($execution);
+        }
+        $writeStream = fopen($targetPath, 'wb');
+        if (! is_resource($writeStream)) {
+            fclose($readStream);
+            throw new DependencyUnavailable(Dependency::Storage);
+        }
+
+        $hashCtx = hash_init('sha256');
+        $firstChunk = true;
+        $totalBytes = 0;
+        try {
+            while (! feof($readStream)) {
+                $execution->tick();
+                $chunk = fread($readStream, 65_536);
+                if ($chunk === false) {
+                    throw new DependencyUnavailable(Dependency::Storage);
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                if ($firstChunk) {
+                    $firstChunk = false;
+                    if (! str_starts_with($chunk, '%PDF-')) {
+                        throw new OperationDenied('agenthub_upload_input_rejected');
+                    }
+                }
+                $totalBytes += strlen($chunk);
+                hash_update($hashCtx, $chunk);
+                if (fwrite($writeStream, $chunk) === false) {
+                    throw new DependencyUnavailable(Dependency::Storage);
+                }
+            }
+        } finally {
+            fclose($readStream);
+            fclose($writeStream);
+        }
+
+        if ($firstChunk || $totalBytes < 1 || ! hash_equals($blob->string('blob_hash'), hash_final($hashCtx))) {
+            throw new DependencyUnavailable(Dependency::Storage);
+        }
+    }
+
+    private function sliceOffsetPromptNote(DocumentExtractionInput $input): string
+    {
+        $sliceStart = $input->sliceStartPage ?? 1;
+        $sliceEnd = $input->sliceEndPage ?? $sliceStart;
+        $targetStart = $input->targetStartPage ?? $sliceStart;
+        $targetEnd = $input->targetEndPage ?? $sliceEnd;
+        $lead = $input->contextLeadPages ?? 0;
+        $estimateNote = $input->estimateOrdinal !== null ? ", смета #{$input->estimateOrdinal}" : '';
+        $note = "\n\n[PDF SLICE {$input->sliceIndex}{$estimateNote}: файл содержит оригинальные страницы {$sliceStart}..{$sliceEnd}; "
+            ."извлекай строки только с целевых страниц {$targetStart}..{$targetEnd} и указывай оригинальные 1-based номера страниц в source_location]";
+        if ($lead > 0 && $targetStart > $sliceStart) {
+            $leadEnd = $targetStart - 1;
+            $note .= " [Первые {$lead} стр. ({$sliceStart}..{$leadEnd}) — только read-only контекст шапки/переноса позиций, не дублируй их строки]";
+        }
+
+        return $note;
     }
 
     private function temporaryUploadFailure(ExecutionContext $execution): OperationDenied

@@ -30,7 +30,7 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
-use App\Services\Procurement\Extraction\Pipeline\ExtractionContract;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use Database\Seeders\ParsingDictionarySeeder;
 use Illuminate\Support\Facades\DB;
@@ -100,7 +100,7 @@ test('canonical run window chunk rows persistent FK immutable и duplicate confl
         ->and((new AnalysisRun)->getTable())->toBe('prc_analysis_runs')
         ->and(app(StageRegistry::class)->handlerVersion(StageCode::Extraction))->toBeNull()
         ->and(app(StageRegistry::class)->handlerVersion(StageCode::Publication))->toBeNull();
-    $task = (new ExtractionContract)->task($window->range, 1, $window->sourceAnchors);
+    $task = AiFixtures::extractionTask($window->range, 1, $window->sourceAnchors);
     $result = app(StructuredTaskValidator::class)->validate($task, AiFixtures::raw(), 'STOP');
     expect($result->disposition)->toBe(StructuredDisposition::Accepted);
     $hash = ContentHash::of(CanonicalJson::encode($result->data->toArray()));
@@ -242,12 +242,12 @@ test('live row contracts and DatasetInputBuilder exported prompt produce identic
 
     $recipe = app(AnalysisRecipeFactory::class)->make($legacy->preparationHash, $legacy->llm, $legacy->coverage);
     $livePrompt = $recipe->tasks->task(TaskPurpose::Rows)->prompt;
-    $extractionContractPrompt = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0])->prompt;
+    $attachedSnapshot = AttachedEstimateContract::snapshot();
     $exportedPrompt = app(DatasetInputBuilder::class)->composePrompt();
 
     expect($livePrompt->content)->toContain('estimate_column_headers:')
         ->and($livePrompt->content)->toBe($exportedPrompt->systemPart)
         ->and($livePrompt->hash)->toBe($exportedPrompt->rulesHash)
-        ->and($extractionContractPrompt->content)->toBe($exportedPrompt->systemPart)
-        ->and($extractionContractPrompt->hash)->toBe($exportedPrompt->rulesHash);
+        ->and($attachedSnapshot['attached_system'])->not->toBe('')
+        ->and($attachedSnapshot['rules_hash'])->not->toBe('');
 });

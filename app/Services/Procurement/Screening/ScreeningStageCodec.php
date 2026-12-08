@@ -60,6 +60,9 @@ final class ScreeningStageCodec implements StagePayloadCodec
         if ($checkpoint->hybridOutputHash !== null) {
             $payload['hybrid_output_hash'] = $checkpoint->hybridOutputHash;
         }
+        if ($checkpoint->geminiContinuation !== null) {
+            $payload['gemini_continuation'] = $checkpoint->geminiContinuation;
+        }
 
         return new VersionedPayload(CanonicalJson::encode($payload), 2);
     }
@@ -74,6 +77,7 @@ final class ScreeningStageCodec implements StagePayloadCodec
             'hybrid_excel_escalated',
             'hybrid_escalation_reason',
             'hybrid_output_hash',
+            'gemini_continuation',
         ];
         $presentOptional = array_values(array_filter(
             $optionalV2Keys,
@@ -94,6 +98,9 @@ final class ScreeningStageCodec implements StagePayloadCodec
         $hybridOutputHash = property_exists($r->object, 'hybrid_output_hash') && ! $r->isNull('hybrid_output_hash')
             ? $r->string('hybrid_output_hash')
             : null;
+        $continuation = property_exists($r->object, 'gemini_continuation')
+            ? $this->decodeGeminiContinuation($r->object->gemini_continuation)
+            : null;
 
         return new ScreeningProgress(
             reaskOrdinal: $r->integer('reask_ordinal'),
@@ -106,7 +113,43 @@ final class ScreeningStageCodec implements StagePayloadCodec
             hybridExcelEscalated: $hybridEscalated,
             hybridEscalationReason: $hybridReason,
             hybridOutputHash: $hybridOutputHash,
+            geminiContinuation: $continuation,
         );
+    }
+
+    /** @return array{account: string, catalog_account_id?: ?string, model: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, scope: string, used_tokens?: ?int} */
+    private function decodeGeminiContinuation(mixed $raw): array
+    {
+        if (! $raw instanceof \stdClass
+            || ! is_string($raw->account ?? null) || ! is_string($raw->model ?? null)
+            || (property_exists($raw, 'predecessor_id') && $raw->predecessor_id !== null && ! is_string($raw->predecessor_id))
+            || (property_exists($raw, 'catalog_account_id') && $raw->catalog_account_id !== null && ! is_string($raw->catalog_account_id))
+            || (property_exists($raw, 'used_tokens') && $raw->used_tokens !== null && ! is_int($raw->used_tokens))
+            || ! is_string($raw->interaction_id ?? null) || $raw->interaction_id === ''
+            || ! is_bool($raw->document_bearing ?? null) || ! is_string($raw->scope ?? null)) {
+            throw new \InvalidArgumentException('Invalid screening gemini_continuation checkpoint.');
+        }
+
+        $predecessorId = property_exists($raw, 'predecessor_id') && is_string($raw->predecessor_id)
+            ? $raw->predecessor_id
+            : null;
+
+        $decoded = [
+            'account' => $raw->account,
+            'model' => $raw->model,
+            'predecessor_id' => $predecessorId,
+            'interaction_id' => $raw->interaction_id,
+            'document_bearing' => $raw->document_bearing,
+            'scope' => $raw->scope,
+        ];
+        if (property_exists($raw, 'catalog_account_id')) {
+            $decoded['catalog_account_id'] = is_string($raw->catalog_account_id) ? $raw->catalog_account_id : null;
+        }
+        if (property_exists($raw, 'used_tokens')) {
+            $decoded['used_tokens'] = is_int($raw->used_tokens) ? $raw->used_tokens : null;
+        }
+
+        return $decoded;
     }
 
     public function encodeResult(ValidatedStageResult $result): VersionedPayload

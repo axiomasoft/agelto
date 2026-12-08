@@ -20,7 +20,7 @@ final readonly class DiscoveryCheckpoint
      * @param  array<string,int>  $reasks
      */
     public function __construct(public array $pending, public array $assignments = [], public array $depths = [],
-        public array $reasks = [], public int $splitCount = 0)
+        public array $reasks = [], public int $splitCount = 0, public bool $requiresRawPdfVision = false)
     {
         if (count($pending) > 256 || count($assignments) > 4096 || count($depths) > 511 || count($reasks) > 511
             || $splitCount < 0 || $splitCount > 255) {
@@ -43,14 +43,21 @@ final readonly class DiscoveryCheckpoint
     /** @return array<string,mixed> */
     public function fields(): array
     {
-        return ['version' => 1, 'pending' => array_map(static fn (PageRange $r): array => $r->fields(), $this->pending),
+        $fields = ['version' => 1, 'pending' => array_map(static fn (PageRange $r): array => $r->fields(), $this->pending),
             'assignments' => (object) $this->assignments, 'depths' => (object) $this->depths, 'reasks' => (object) $this->reasks, 'split_count' => $this->splitCount];
+        if ($this->requiresRawPdfVision) {
+            $fields['requires_raw_pdf_vision'] = true;
+        }
+
+        return $fields;
     }
 
     public static function restore(string $json): self
     {
         $r = PayloadReader::json($json);
-        $r->keys(['version', 'pending', 'assignments', 'depths', 'reasks', 'split_count']);
+        $allowed = ['version', 'pending', 'assignments', 'depths', 'reasks', 'split_count',
+            ...(property_exists($r->object, 'requires_raw_pdf_vision') ? ['requires_raw_pdf_vision'] : [])];
+        $r->keys($allowed);
         if ($r->integer('version') !== 1) {
             throw new \InvalidArgumentException('Unknown discovery codec.');
         }
@@ -68,7 +75,9 @@ final readonly class DiscoveryCheckpoint
             }
             $assignments[(int) $key] = $value;
         }
-        $result = new self($pending, $assignments, self::ordinals($r->object('depths')), self::ordinals($r->object('reasks')), $r->integer('split_count'));
+        $requiresRawPdfVision = property_exists($r->object, 'requires_raw_pdf_vision')
+            && $r->object->requires_raw_pdf_vision === true;
+        $result = new self($pending, $assignments, self::ordinals($r->object('depths')), self::ordinals($r->object('reasks')), $r->integer('split_count'), $requiresRawPdfVision);
         if (CanonicalJson::encode($result->fields()) !== CanonicalJson::encode($r->object)) {
             throw new \InvalidArgumentException('Discovery checkpoint codec drift.');
         }

@@ -6,7 +6,10 @@ namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
+use App\Dto\Procurement\Document\Download\DocumentRange;
+use App\Dto\Procurement\Document\Prepare\PreparePage;
 use App\Dto\Procurement\Document\Prepare\PrepareRange;
+use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
 use App\Dto\Procurement\Process\Execution\CheckpointResult;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -17,6 +20,8 @@ use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Document\CoverageUnit;
+use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
@@ -108,7 +113,7 @@ final readonly class LocalEstimateSourcePreparer
     }
 
     /**
-     * @return array{anchored: string, hash: ContentHash, manifest: PageSourceManifest}
+     * @return array{raw: string, anchored: string, hash: ContentHash, manifest: PageSourceManifest, coverage: RepresentationCoverage}
      */
     public function prepareDocument(string $path, string $format): array
     {
@@ -121,28 +126,32 @@ final readonly class LocalEstimateSourcePreparer
 
         $hash = ContentHash::of($rawText);
         $pages = $this->representation->pages($rawText);
-        $pageProofs = [];
+        $preparePages = [];
         foreach ($pages as $index => $content) {
-            $pageProofs[] = [
-                'page' => $index + 1,
-                'status' => trim($content) === '' ? 'proved_blank' : 'native_text',
-            ];
+            $preparePages[] = new PreparePage(
+                page: $index + 1,
+                status: trim($content) === '' ? PageTextStatus::ProvedBlank : PageTextStatus::NativeText,
+            );
         }
-        $coverageJson = json_encode([
-            'unit' => 'page',
-            'source_units' => count($pages),
-            'covered' => [[0, count($pages)]],
-            'missing' => [],
-            'pages' => $pageProofs,
-        ], JSON_THROW_ON_ERROR);
+        $coverage = new RepresentationCoverage(
+            unit: CoverageUnit::Page,
+            sourceUnits: count($pages),
+            covered: [new DocumentRange(0, count($pages))],
+            missing: [],
+            pages: $preparePages,
+            qualityLabel: 'complete',
+        );
+        $coverageJson = $coverage->json();
 
         $manifest = $this->representation->source($rawText, $hash, $coverageJson);
         $anchored = $this->representation->anchored($rawText, new PageRange(0, $manifest->pageCount), coverage: $coverageJson);
 
         return [
+            'raw' => $rawText,
             'anchored' => $anchored,
             'hash' => $hash,
             'manifest' => $manifest,
+            'coverage' => $coverage,
         ];
     }
 

@@ -610,11 +610,22 @@ final readonly class SmartTargetResolver
         $apiVersion = is_string($rawApiVersion) && $rawApiVersion !== '' ? $rawApiVersion : 'v1';
 
         if ($driver === 'openai') {
+            $mergedCapabilities = [
+                ...$resolved->model->capabilities,
+                ...$resolved->target->capabilities_override,
+            ];
+            $supportsBreakpoints = ($mergedCapabilities['prompt_cache_breakpoints'] ?? false) === true;
+            $supportedTtls = array_values(array_filter(
+                is_array($mergedCapabilities['prompt_cache_ttls'] ?? null) ? $mergedCapabilities['prompt_cache_ttls'] : [],
+                static fn (mixed $v): bool => is_string($v) && $v !== '',
+            ));
             $options = [
                 'max_output_tokens' => $maxOutputTokens,
                 'expected_prefix_reuses' => $resolved->plannedCacheTtl !== 'none'
                     ? max(2, $resolved->expectedPrefixReuses)
                     : 1,
+                'prompt_cache_breakpoints' => $supportsBreakpoints,
+                'prompt_cache_ttls' => implode(',', $supportedTtls),
             ];
 
             if ($resolved->plannedCacheTtl !== 'none') {
@@ -1147,7 +1158,8 @@ final readonly class SmartTargetResolver
 
         $plannedCacheTtl = 'none';
         $promptCachingEnabled = (bool) ($routingSettings['enable_openai_prompt_caching'] ?? true);
-        if ($request->expectedPrefixReuses >= 2 && $model->vendor === 'openai' && $promptCachingEnabled) {
+        $supportsBreakpoints = ($capabilities['prompt_cache_breakpoints'] ?? false) === true;
+        if ($request->expectedPrefixReuses >= 2 && $model->vendor === 'openai' && $promptCachingEnabled && $supportsBreakpoints) {
             $candidateTtl = is_string($routingSettings['openai_prompt_cache_ttl'] ?? null)
                 ? $routingSettings['openai_prompt_cache_ttl']
                 : '30m';

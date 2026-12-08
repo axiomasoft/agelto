@@ -20,12 +20,15 @@ final readonly class AnalysisWindowPlan
         $anchors = [];
         $previous = null;
         foreach ($windows as $window) {
+            $overlapMatches = $previous === null
+                || ($previous->range->end - $window->range->start === $run->recipe->coverage->overlap)
+                || ($window->range instanceof PageRange && $window->range->start === $previous->range->end);
             if ($window->run != $run || $required::class !== $window->range::class || $window->estimateOrdinal !== $estimateOrdinal || isset($keys[$window->windowKey])
                 || $window->range->start < $required->start || $window->range->end > $required->end
                 || $window->range->start > $cursor || $window->range->end <= $cursor
                 || $window->range->end - $window->range->start > $run->recipe->coverage->windowSpan
                 || ($previous === null && $window->range->start !== $required->start)
-                || ($previous !== null && $previous->range->end - $window->range->start !== $run->recipe->coverage->overlap)) {
+                || ! $overlapMatches) {
                 throw new \InvalidArgumentException('Window plan has a gap, overlap drift, or foreign identity.');
             }
             foreach ($window->sourceAnchors as $anchor => $page) {

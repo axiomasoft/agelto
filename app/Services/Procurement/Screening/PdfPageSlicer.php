@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Screening;
 
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Exceptions\Procurement\Ai\PipelineDeadlineExceeded;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolFailed;
@@ -31,9 +32,9 @@ final readonly class PdfPageSlicer
      * на нечитаемом/зашифрованном PDF — классификация unreadable_format/password_protected
      * — ответственность вызывающего кода (`ScreeningProcessor`), не этого класса.
      */
-    public function slice(string $inputPath, int $pages, ?float $deadlineAt = null): string
+    public function slice(string $inputPath, int $pages, ?float $deadlineAt = null, ?ExecutionContext $execution = null): string
     {
-        $totalPages = $this->pageCount(path: $inputPath, deadlineAt: $deadlineAt);
+        $totalPages = $this->pageCount(path: $inputPath, deadlineAt: $deadlineAt, execution: $execution);
 
         if ($totalPages <= $pages) {
             return $inputPath;
@@ -44,13 +45,13 @@ final readonly class PdfPageSlicer
         try {
             $tools = $this->tools();
             $source = $tools->inputPath($inputPath);
-            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt);
-            $tools->inWorkspace(prefix: 'pdf_slice_', operation: function (string $directory) use ($tools, $source, $pages, $outputPath, $deadline): void {
+            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt, execution: $execution);
+            $tools->inWorkspace(prefix: 'pdf_slice_', operation: function (string $directory) use ($tools, $source, $pages, $outputPath, $deadline, $execution): void {
                 $stagedOutput = $directory.'/slice.pdf';
                 $tools->run(
                     command: ['qpdf', '--', $source, '--pages', '.', "1-{$pages}", '--', $stagedOutput],
                     directory: $directory,
-                    execution: null,
+                    execution: $execution,
                     deadline: $deadline,
                     inputPath: $source,
                     reportStderr: true,
@@ -78,18 +79,19 @@ final readonly class PdfPageSlicer
      * Число страниц документа (`qpdf --show-npages`) — preflight скрининга (нужно N страниц ли
      * резать) и общий preflight транспортных лимитов.
      */
-    public function pageCount(string $path, ?float $deadlineAt = null): int
+    public function pageCount(string $path, ?float $deadlineAt = null, ?ExecutionContext $execution = null): int
     {
         try {
+            $execution?->tick();
             $tools = $this->tools();
             $source = $tools->inputPath($path);
-            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt);
+            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt, execution: $execution);
             $output = $tools->inWorkspace(
                 prefix: 'pdf_npages_',
                 operation: fn (string $directory): string => $tools->run(
                     command: ['qpdf', '--show-npages', '--', $source],
                     directory: $directory,
-                    execution: null,
+                    execution: $execution,
                     deadline: $deadline,
                     inputPath: $source,
                     reportStderr: true,
@@ -112,20 +114,21 @@ final readonly class PdfPageSlicer
      * нумеруются заново с 1 — глобальную нумерацию исходного документа несёт вызывающий код
      * через offset-инструкцию в промте, не этот метод.
      */
-    public function sliceRange(string $inputPath, int $pageStart, int $pageEnd, ?float $deadlineAt = null): string
+    public function sliceRange(string $inputPath, int $pageStart, int $pageEnd, ?float $deadlineAt = null, ?ExecutionContext $execution = null): string
     {
         $outputPath = PipelineTemporaryFile::create(prefix: 'extraction_window_', extension: 'pdf');
 
         try {
+            $execution?->tick();
             $tools = $this->tools();
             $source = $tools->inputPath($inputPath);
-            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt);
-            $tools->inWorkspace(prefix: 'pdf_range_', operation: function (string $directory) use ($tools, $source, $pageStart, $pageEnd, $outputPath, $deadline): void {
+            $deadline = Monotonic::seconds() + $this->timeout(deadlineAt: $deadlineAt, execution: $execution);
+            $tools->inWorkspace(prefix: 'pdf_range_', operation: function (string $directory) use ($tools, $source, $pageStart, $pageEnd, $outputPath, $deadline, $execution): void {
                 $stagedOutput = $directory.'/slice.pdf';
                 $tools->run(
                     command: ['qpdf', '--', $source, '--pages', '.', "{$pageStart}-{$pageEnd}", '--', $stagedOutput],
                     directory: $directory,
-                    execution: null,
+                    execution: $execution,
                     deadline: $deadline,
                     inputPath: $source,
                     reportStderr: true,
@@ -149,12 +152,124 @@ final readonly class PdfPageSlicer
         }
     }
 
+    /**
+     * Детерминированное планирование разбиения большого PDF (>120 стр.) на ограниченные
+     * пересекающиеся/стыкованные чанки (1-based inclusive). Каждая целевая страница покрывается
+     * ровно один раз (`target_start..target_end`), а `slice_start..slice_end` включает до
+     * `$overlapPages` ведущих read-only страниц контекста при общем размере среза `<= $maxPagesPerChunk`.
+     *
+     * @param  list<array{page_start: int, page_end: int, estimate_ordinal?: int}>|null  $segmentRanges
+     * @return list<array{chunk_index: int, target_start: int, target_end: int, slice_start: int, slice_end: int, context_lead_pages: int, estimate_ordinal?: int}>
+     */
+    public function planPageChunks(
+        int $totalPages,
+        int $maxPagesPerChunk = 120,
+        int $overlapPages = 1,
+        ?array $segmentRanges = null,
+    ): array {
+        if ($totalPages < 1) {
+            throw new \InvalidArgumentException('Total PDF pages must be >= 1.');
+        }
+        if ($maxPagesPerChunk < 2 || $overlapPages < 0 || $overlapPages >= $maxPagesPerChunk) {
+            throw new \InvalidArgumentException('Invalid large-PDF chunk bounds.');
+        }
+
+        $segments = $segmentRanges ?? [['page_start' => 1, 'page_end' => $totalPages]];
+        if ($segments === []) {
+            throw new \InvalidArgumentException('Segment ranges cannot be empty.');
+        }
+
+        $chunks = [];
+        $chunkIndex = 0;
+        foreach ($segments as $segment) {
+            $segStart = $segment['page_start'];
+            $segEnd = $segment['page_end'];
+            $estimateOrdinal = $segment['estimate_ordinal'] ?? null;
+            if ($segStart < 1 || $segEnd < $segStart || $segEnd > $totalPages) {
+                throw new \InvalidArgumentException("Invalid PDF segment range [{$segStart}, {$segEnd}] for {$totalPages} pages.");
+            }
+
+            for ($targetStart = $segStart; $targetStart <= $segEnd;) {
+                $contextLead = $targetStart > $segStart ? min($overlapPages, $targetStart - $segStart) : 0;
+                $maxTargetSpan = $maxPagesPerChunk - $contextLead;
+                $targetEnd = min($segEnd, $targetStart + $maxTargetSpan - 1);
+                $sliceStart = $targetStart - $contextLead;
+
+                $chunk = [
+                    'chunk_index' => $chunkIndex++,
+                    'target_start' => $targetStart,
+                    'target_end' => $targetEnd,
+                    'slice_start' => $sliceStart,
+                    'slice_end' => $targetEnd,
+                    'context_lead_pages' => $contextLead,
+                ];
+                if (is_int($estimateOrdinal) && $estimateOrdinal >= 1) {
+                    $chunk['estimate_ordinal'] = $estimateOrdinal;
+                }
+                $chunks[] = $chunk;
+
+                $targetStart = $targetEnd + 1;
+            }
+        }
+
+        return $chunks;
+    }
+
+    /**
+     * Физическая нарезка PDF >120 стр. (или многосметного тома по сегментам) через ограниченный `qpdf`.
+     * Если документ укладывается в `$maxPagesPerChunk` и `$segmentRanges === null`, возвращает единственный
+     * дескриптор, указывающий на `$inputPath` без создания копии (вызывающий код удаляет только `path !== $inputPath`).
+     *
+     * @param  list<array{page_start: int, page_end: int}>|null  $segmentRanges
+     * @return list<array{chunk_index: int, path: string, target_start: int, target_end: int, slice_start: int, slice_end: int, context_lead_pages: int}>
+     */
+    public function splitLargePdf(
+        string $inputPath,
+        int $maxPagesPerChunk = 120,
+        int $overlapPages = 1,
+        ?array $segmentRanges = null,
+        ?float $deadlineAt = null,
+        ?ExecutionContext $execution = null,
+    ): array {
+        $totalPages = $this->pageCount(path: $inputPath, deadlineAt: $deadlineAt, execution: $execution);
+        $planned = $this->planPageChunks($totalPages, $maxPagesPerChunk, $overlapPages, $segmentRanges);
+
+        if (count($planned) === 1 && $planned[0]['slice_start'] === 1 && $planned[0]['slice_end'] === $totalPages) {
+            return [[
+                ...$planned[0],
+                'path' => $inputPath,
+            ]];
+        }
+
+        $createdPaths = [];
+        $result = [];
+
+        try {
+            foreach ($planned as $chunk) {
+                $path = $this->sliceRange($inputPath, $chunk['slice_start'], $chunk['slice_end'], $deadlineAt, $execution);
+                $createdPaths[] = $path;
+                $result[] = [
+                    ...$chunk,
+                    'path' => $path,
+                ];
+            }
+
+            return $result;
+        } catch (\Throwable $e) {
+            foreach ($createdPaths as $path) {
+                @unlink($path);
+            }
+
+            throw $e;
+        }
+    }
+
     private function tools(): BoundedToolProcess
     {
         return $this->tools ?? new BoundedToolProcess;
     }
 
-    private function timeout(?float $deadlineAt): int
+    private function timeout(?float $deadlineAt, ?ExecutionContext $execution = null): int
     {
         $configured = config('documents.format_tools.pdf_slice_seconds', 60);
 
@@ -162,11 +277,17 @@ final readonly class PdfPageSlicer
             throw new RuntimeException('Screening PDF timeout must be a positive integer.');
         }
 
-        if ($deadlineAt === null) {
+        $effectiveDeadline = $deadlineAt;
+        if ($execution !== null) {
+            $executionDeadline = microtime(true) + max(0.0, $execution->remainingSlice()->milliseconds / 1000.0);
+            $effectiveDeadline = $effectiveDeadline === null ? $executionDeadline : min($effectiveDeadline, $executionDeadline);
+        }
+
+        if ($effectiveDeadline === null) {
             return $configured;
         }
 
-        $remaining = (int) floor($deadlineAt - microtime(true));
+        $remaining = (int) floor($effectiveDeadline - microtime(true));
 
         if ($remaining < 1) {
             throw new PipelineDeadlineExceeded('Screening PDF deadline is exhausted.');

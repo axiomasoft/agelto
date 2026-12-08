@@ -6,6 +6,7 @@ namespace App\Repositories\Procurement\Ai;
 
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRequestLink;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
@@ -15,7 +16,9 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\ComplexityTier;
+use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -38,11 +41,19 @@ final class AnalysisRequestRepository
 
     private const string COLUMN_MAPPER_CONTEXT_GROUP = 'llm_run_column_mapper_context';
 
+    private const string INTERACTION_ID_GROUP = 'llm_run_gemini_interaction';
+
+    private const string CALL_INTERACTION_GROUP = 'llm_call_gemini_interaction';
+
+    private const string FILE_POLL_GROUP = 'llm_gemini_file_poll';
+
     private const string FAILOVER_STATE_GROUP = 'llm_work_failover';
 
     private const string HYBRID_EXCEL_RESULT_GROUP = 'hybrid_excel_result';
 
     private const string HYBRID_EXCEL_ESCALATION_GROUP = 'hybrid_excel_escalation';
+
+    private const int MAX_FILE_POLLS = 10;
 
     public function __construct(private readonly ProcessPayloadCodec $codec) {}
 
@@ -290,6 +301,371 @@ final class AnalysisRequestRepository
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    public function storeCallInteraction(
+        string $physicalCallId,
+        ProcessUuid $runId,
+        string $interactionId,
+        string $account,
+        ?string $catalogAccountId,
+        string $model,
+        ?string $predecessorId,
+        string $scope,
+        bool $documentBearing = true,
+        ?int $usedTokens = null,
+    ): void {
+        if ($physicalCallId === '' || $interactionId === '' || ! $documentBearing || $scope === 'screening' || ! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::CALL_INTERACTION_GROUP, 'name' => $physicalCallId],
+            [
+                'locked' => false,
+                'payload' => json_encode([
+                    'run_id' => $runId->value,
+                    'physical_call_id' => $physicalCallId,
+                    'account' => $account,
+                    'catalog_account_id' => $catalogAccountId,
+                    'model' => $model,
+                    'scope' => $scope,
+                    'predecessor_id' => $predecessorId,
+                    'interaction_id' => $interactionId,
+                    'document_bearing' => true,
+                    'used_tokens' => $usedTokens,
+                    'updated_at' => $now->toIso8601String(),
+                ], JSON_THROW_ON_ERROR),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        );
+    }
+
+    /**
+     * @return ?array{
+     *     run_id: string,
+     *     physical_call_id: string,
+     *     account: string,
+     *     catalog_account_id: ?string,
+     *     model: string,
+     *     scope: string,
+     *     predecessor_id: ?string,
+     *     interaction_id: string,
+     *     document_bearing: bool,
+     *     used_tokens: ?int
+     * }
+     */
+    public function callInteraction(string $physicalCallId): ?array
+    {
+        if ($physicalCallId === '' || ! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::CALL_INTERACTION_GROUP)
+            ->where('name', $physicalCallId)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)
+            || ! is_string($decoded['run_id'] ?? null)
+            || ! is_string($decoded['account'] ?? null)
+            || ! is_string($decoded['model'] ?? null)
+            || ! is_string($decoded['scope'] ?? null)
+            || ! is_string($decoded['interaction_id'] ?? null)
+            || $decoded['interaction_id'] === ''
+            || ($decoded['document_bearing'] ?? true) !== true) {
+            return null;
+        }
+
+        return [
+            'run_id' => $decoded['run_id'],
+            'physical_call_id' => $physicalCallId,
+            'account' => $decoded['account'],
+            'catalog_account_id' => is_string($decoded['catalog_account_id'] ?? null) ? $decoded['catalog_account_id'] : null,
+            'model' => $decoded['model'],
+            'scope' => $decoded['scope'],
+            'predecessor_id' => is_string($decoded['predecessor_id'] ?? null) ? $decoded['predecessor_id'] : null,
+            'interaction_id' => $decoded['interaction_id'],
+            'document_bearing' => true,
+            'used_tokens' => is_int($decoded['used_tokens'] ?? null) ? $decoded['used_tokens'] : null,
+        ];
+    }
+
+    public function storeInteractionId(
+        ProcessUuid $runId,
+        string $interactionId,
+        ?string $account = null,
+        ?string $model = null,
+        ?WorkId $workId = null,
+        ?string $predecessorId = null,
+        bool $documentBearing = true,
+        ?string $scopeOverride = null,
+        ?string $catalogAccountId = null,
+        ?int $usedTokens = null,
+    ): void {
+        if ($interactionId === '' || ! $documentBearing || $scopeOverride === 'screening' || ! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $scope = $scopeOverride ?? ($workId !== null ? 'work:'.$workId->value->value : ($account !== null || $model !== null ? 'discovery' : null));
+        $name = $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId);
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::INTERACTION_ID_GROUP, 'name' => $name],
+            [
+                'locked' => false,
+                'payload' => json_encode([
+                    'run_id' => $runId->value,
+                    'account' => $account,
+                    'catalog_account_id' => $catalogAccountId,
+                    'model' => $model,
+                    'scope' => $scope,
+                    'predecessor_id' => $predecessorId,
+                    'interaction_id' => $interactionId,
+                    'document_bearing' => true,
+                    'used_tokens' => $usedTokens,
+                    'updated_at' => $now->toIso8601String(),
+                ], JSON_THROW_ON_ERROR),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        );
+    }
+
+    public function storeInteractionCheckpointLocked(
+        ProcessUuid $runId,
+        string $interactionId,
+        string $account,
+        string $model,
+        ?string $predecessorId,
+        string $scope,
+        bool $documentBearing = true,
+        ?string $catalogAccountId = null,
+        ?int $usedTokens = null,
+    ): void {
+        CallerTransaction::require('Gemini continuation checkpoint');
+        $this->storeInteractionId(
+            runId: $runId,
+            interactionId: $interactionId,
+            account: $account,
+            model: $model,
+            predecessorId: $predecessorId,
+            documentBearing: $documentBearing,
+            scopeOverride: $scope,
+            catalogAccountId: $catalogAccountId,
+            usedTokens: $usedTokens,
+        );
+    }
+
+    public function interactionId(
+        ProcessUuid $runId,
+        ?string $account = null,
+        ?string $model = null,
+        ?WorkId $workId = null,
+        ?string $catalogAccountId = null,
+    ): ?string {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        if ($account === null && $model === null && $workId === null && $catalogAccountId === null) {
+            return $this->readScopedInteractionId($runId->value, null, null, null);
+        }
+
+        if ($workId !== null) {
+            $workScoped = $this->readScopedInteractionId(
+                $this->interactionKey($runId, $account, $model, 'work:'.$workId->value->value, $catalogAccountId),
+                $account,
+                $model,
+                $catalogAccountId,
+            );
+            if ($workScoped !== null) {
+                return $workScoped;
+            }
+        }
+
+        return $this->readScopedInteractionId(
+            $this->interactionKey($runId, $account, $model, 'discovery', $catalogAccountId),
+            $account,
+            $model,
+            $catalogAccountId,
+        );
+    }
+
+    /**
+     * @return ?array{run_id: ?string, account: string, catalog_account_id: ?string, model: string, scope: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, used_tokens: ?int}
+     */
+    public function interactionRecord(ProcessUuid $runId, string $account, string $model, string $scope, ?string $catalogAccountId = null): ?array
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::INTERACTION_ID_GROUP)
+            ->where('name', $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId))
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded) || ! is_string($decoded['interaction_id'] ?? null) || $decoded['interaction_id'] === '') {
+            return null;
+        }
+        if (($decoded['document_bearing'] ?? true) !== true) {
+            return null;
+        }
+        if (($decoded['account'] ?? null) !== $account
+            || ($decoded['catalog_account_id'] ?? null) !== $catalogAccountId
+            || ($decoded['model'] ?? null) !== $model) {
+            return null;
+        }
+
+        return [
+            'run_id' => is_string($decoded['run_id'] ?? null) ? $decoded['run_id'] : null,
+            'account' => $account,
+            'catalog_account_id' => is_string($decoded['catalog_account_id'] ?? null) ? $decoded['catalog_account_id'] : null,
+            'model' => $model,
+            'scope' => is_string($decoded['scope'] ?? null) ? $decoded['scope'] : $scope,
+            'predecessor_id' => is_string($decoded['predecessor_id'] ?? null) ? $decoded['predecessor_id'] : null,
+            'interaction_id' => $decoded['interaction_id'],
+            'document_bearing' => true,
+            'used_tokens' => is_int($decoded['used_tokens'] ?? null) ? $decoded['used_tokens'] : null,
+        ];
+    }
+
+    private function readScopedInteractionId(string $name, ?string $expectedAccount, ?string $expectedModel, ?string $expectedCatalogAccountId): ?string
+    {
+        $raw = DB::table('prc_settings')
+            ->where('group', self::INTERACTION_ID_GROUP)
+            ->where('name', $name)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded) || ! is_string($decoded['interaction_id'] ?? null) || $decoded['interaction_id'] === '') {
+            return null;
+        }
+        if (($decoded['document_bearing'] ?? true) === false) {
+            return null;
+        }
+        if ($expectedAccount !== null && ($decoded['account'] ?? null) !== $expectedAccount) {
+            return null;
+        }
+        if (($decoded['catalog_account_id'] ?? null) !== $expectedCatalogAccountId) {
+            return null;
+        }
+        if ($expectedModel !== null && ($decoded['model'] ?? null) !== $expectedModel) {
+            return null;
+        }
+
+        return $decoded['interaction_id'];
+    }
+
+    private function interactionKey(ProcessUuid $runId, ?string $account, ?string $model, ?string $scope, ?string $catalogAccountId = null): string
+    {
+        if ($account === null && $model === null && $scope === null && $catalogAccountId === null) {
+            return $runId->value;
+        }
+        if ($catalogAccountId !== null && $catalogAccountId !== '') {
+            return $runId->value.':'.sha1((string) $account."\0".$catalogAccountId."\0".(string) $model."\0".($scope ?? 'discovery'));
+        }
+
+        return $runId->value.':'.sha1((string) $account."\0".(string) $model."\0".($scope ?? 'discovery'));
+    }
+
+    public function filePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash): int
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return 0;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::FILE_POLL_GROUP)
+            ->where('name', $runId->value.':'.$workId->value->value.':'.$fileKeyHash)
+            ->value('payload');
+        if (! is_string($raw) || $raw === '') {
+            return 0;
+        }
+        $decoded = json_decode($raw, true);
+        $ordinal = is_array($decoded) ? ($decoded['ordinal'] ?? 0) : 0;
+
+        return is_int($ordinal) && $ordinal >= 0 ? $ordinal : 0;
+    }
+
+    public function advanceFilePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash, int $completedOrdinal): void
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::FILE_POLL_GROUP, 'name' => $runId->value.':'.$workId->value->value.':'.$fileKeyHash],
+            [
+                'locked' => false,
+                'payload' => json_encode(['ordinal' => $completedOrdinal + 1, 'updated_at' => $now->toIso8601String()], JSON_THROW_ON_ERROR),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        );
+    }
+
+    public function clearFilePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash): void
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        DB::table('prc_settings')
+            ->where('group', self::FILE_POLL_GROUP)
+            ->where('name', $runId->value.':'.$workId->value->value.':'.$fileKeyHash)
+            ->delete();
+    }
+
+    public function filePollReplayIntentId(ProcessUuid $runId, WorkId $workId, string $fileKeyHash, int $ordinal): string
+    {
+        return ProcessUuid::derived('file-poll:'.$runId->value.':'.$workId->value->value.':'.$fileKeyHash.':'.$ordinal)->value;
+    }
+
+    public function isAuthorizedFilePollReplayIntent(ProcessUuid $runId, WorkId $workId, RequestIdentity $identity): bool
+    {
+        if ($identity->purpose !== OperationPurpose::Lookup) {
+            return false;
+        }
+        $ordinal = $this->filePollOrdinal($runId, $workId, $identity->inputHash);
+        if ($ordinal < 0 || $ordinal >= self::MAX_FILE_POLLS) {
+            return false;
+        }
+
+        return hash_equals(
+            $this->filePollReplayIntentId($runId, $workId, $identity->inputHash, $ordinal),
+            $identity->replayIntentId,
+        );
+    }
+
+    public function effectiveInputMode(AnalysisRunSnapshot $run, ?WorkId $workId = null): AnalysisInputMode
+    {
+        if ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue) {
+            return AnalysisInputMode::AttachedDocumentDialogue;
+        }
+
+        $context = $workId !== null ? $this->effectiveContext($run, $workId) : ($this->extractionContext($run->id) ?? $run->recipe->llm);
+        $mode = $context->options['input_mode'] ?? null;
+
+        return is_string($mode) ? (AnalysisInputMode::tryFrom($mode) ?? $run->inputMode) : $run->inputMode;
     }
 
     public function storeColumnMapperContext(ProcessUuid $runId, PinnedLlmContext $context): void

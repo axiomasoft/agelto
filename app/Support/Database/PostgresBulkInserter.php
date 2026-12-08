@@ -30,7 +30,7 @@ final readonly class PostgresBulkInserter
         $names = array_keys($columns);
         $bindings = $arrays = [];
         foreach ($columns as $name => $type) {
-            $values = array_column($rows, $name);
+            $values = array_map(static fn (array $r): mixed => $r[$name] ?? null, $rows);
             $bindings[] = match ($type) {
                 'int2', 'int4', 'int8' => self::pgIntArray($values),
                 'text' => self::pgTextArray($values),

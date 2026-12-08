@@ -8,13 +8,33 @@ use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
+use App\Dto\Procurement\Ai\Output\DiscoveredPage;
+use App\Dto\Procurement\Ai\Output\FlatTotalNode;
+use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
+use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
+use App\Dto\Procurement\Network\Control\ProviderKey;
+use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
+use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
+use App\Enums\Llm\OperationPurpose;
+use App\Enums\Procurement\Estimate\RowType;
+use App\Enums\Procurement\Network\ResponseKind;
+use App\Models\Llm\Provider;
+use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Services\Llm\Contracts\ProviderWireCodec;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Providers\OpenAiResponsesClient;
+use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\PromptSeeder;
@@ -24,7 +44,9 @@ use Illuminate\Support\Facades\Http;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\Support\ProcessCore\FinancialFixtures;
+use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\ProxymaProviderFixtures;
+use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 use Tests\Support\ProcessCore\StubPdfTools;
 
 beforeEach(function (): void {
@@ -367,5 +389,250 @@ test('estimate:parse --profile=<model_key> переиспользует уже �
             ->and($output)->not->toContain('Duplicate immutable provider connection');
     } finally {
         @unlink($gsfxPath);
+    }
+});
+
+function openAiResponsesFixtureEnvelope(string $modelJson): string
+{
+    return json_encode([
+        'id' => 'resp_'.bin2hex(random_bytes(4)),
+        'status' => 'completed',
+        'output' => [
+            [
+                'type' => 'message',
+                'role' => 'assistant',
+                'content' => [
+                    ['type' => 'output_text', 'text' => $modelJson],
+                ],
+            ],
+        ],
+        'usage' => [
+            'input_tokens' => 120,
+            'output_tokens' => 45,
+            'input_tokens_details' => ['cached_tokens' => 0],
+            'output_tokens_details' => ['reasoning_tokens' => 0],
+        ],
+    ], JSON_THROW_ON_ERROR);
+}
+
+/**
+ * @return array{server: WireFixture, pdfPath: string}
+ */
+function setupLiveCliOpenAiFixture(string $finalPositionTotal): array
+{
+    FinancialFixtures::reset();
+    app(LlmCatalogSeeder::class)->run();
+    app(PromptSeeder::class)->run();
+
+    $server = new WireFixture;
+    $origin = CanonicalOrigin::fromUrl($server->url('/')->reveal())->value();
+
+    Provider::query()->updateOrCreate(
+        ['code' => 'openai'],
+        ['driver' => 'openai', 'transport_kind' => 'direct_api', 'base_url' => $origin, 'is_active' => true],
+    );
+
+    $finance = app(FinancialReservationRepository::class);
+    $finance->configureAccount('acct-cli-live', 'USD', 1, null, 'cli-test', 'live cli test');
+    $periodId = $finance->openPeriod('acct-cli-live', 'USD', '2026-01-01T00:00:00Z', '2027-12-31T23:59:59Z', '50.00000000');
+
+    $profile = new RequestProfile('provider.analysis', 5, 180, 240, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(
+        new ProviderKey('openai'),
+        [new SourceTargetDefinition('provider:openai:cli', 'provider', CanonicalOrigin::fromUrl($origin), [$profile], new OriginBudgetPolicy(600, 1, 2))],
+    ));
+    $targetId = (string) DB::table('prc_source_targets')->where('provider_key', 'openai')->soleValue('id');
+    ProxymaProviderFixtures::installTarget($targetId, $origin, providerCode: 'openai');
+
+    $context = new PinnedLlmContext('openai', 'acct-cli-live', 'v1', 'gpt-6-luna', 'catalog/2', ['max_output_tokens' => 4096], ['effort' => 'low']);
+    $pricing = new PricingSnapshot(
+        currency: 'USD',
+        version: 'catalog/2',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 128_000,
+        outputMaxTokens: 4096,
+        thinkingMaxTokens: 4096,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 1_000_000,
+        outputPerMillion: 5_000_000,
+        thinkingPerMillion: 5_000_000,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'catalog:gpt-6-luna:cli',
+        validUntil: '2027-12-31T23:59:59Z',
+    );
+    app()->forgetInstance(AnalysisProviderConnections::class);
+    app(AnalysisProviderConnections::class)->register(
+        new AnalysisProviderConnection($context, $origin, $pricing, $periodId, $profile, 'sk-cli-fixture', $server->policy()),
+        preferred: true,
+        name: 'cli-openai-fixture',
+    );
+
+    $pdfPath = sys_get_temp_dir().'/parse_estimate_live_e2e_'.bin2hex(random_bytes(6)).'.pdf';
+    file_put_contents($pdfPath, "%PDF-1.4\n%stub\n");
+    app()->instance(PdfPreparationTools::class, new StubPdfTools(count: 12));
+
+    $screeningJson = ScreeningRuntimeFixtures::raw();
+    $discoveryJson = CanonicalJson::encode((new PageDiscoveryOutput(
+        pages: array_map(static fn (int $p): DiscoveredPage => new DiscoveredPage($p, 1), range(0, 11)),
+        ambiguous_pages: [],
+    ))->toArray());
+
+    $window1Json = CanonicalJson::encode((new PageExtractionOutputV2(
+        rows: [
+            new AnchoredEstimateRow(
+                1,
+                'page:0:line:0',
+                0,
+                new EstimateRow(0, RowType::Item, 'Позиция окна 1', unit: 'шт', quantity: '1', unit_price_curr: '100.00', total_price_curr: '100.00', source_position_number: '1'),
+            ),
+        ],
+        totals: [],
+        covered_pages: range(0, 9),
+        estimate_number: 'ЛСР-CLI-01',
+    ))->toArray());
+
+    $window2Json = CanonicalJson::encode((new PageExtractionOutputV2(
+        rows: [
+            new AnchoredEstimateRow(
+                1,
+                'page:10:line:0',
+                10,
+                new EstimateRow(1_000_000, RowType::Item, 'Позиция окна 2', unit: 'шт', quantity: '2', unit_price_curr: '100.00', total_price_curr: '200.00', source_position_number: '2'),
+            ),
+        ],
+        totals: [
+            new FlatTotalNode(1, 'pos_total', null, 'page:11:line:0', 'Итого по позициям', $finalPositionTotal),
+        ],
+        covered_pages: [10, 11],
+        estimate_number: 'ЛСР-CLI-01',
+    ))->toArray());
+
+    foreach ([$screeningJson, $discoveryJson, $window1Json, $window2Json] as $payload) {
+        $server->respond('/v1/responses', openAiResponsesFixtureEnvelope($payload), 200, ['Content-Type' => 'application/json'], method: 'POST', recordBody: true);
+    }
+
+    return ['server' => $server, 'pdfPath' => $pdfPath];
+}
+
+test('estimate:parse --live проходит AnalysisProviderSendGate до settlement и сшивает многооконную смету', function (): void {
+    ['server' => $server, 'pdfPath' => $pdfPath] = setupLiveCliOpenAiFixture('300.00');
+
+    try {
+        $exitCode = Artisan::call('estimate:parse', [
+            'source' => $pdfPath,
+            '--profile' => 'cli-openai-fixture',
+            '--live' => true,
+            '--stage' => 'all',
+            '--cap' => '25.00',
+            '--json' => true,
+        ]);
+        $output = Artisan::output();
+        expect($exitCode)->toBe(0, $output);
+        $decoded = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
+
+        expect($decoded['mode'])->toBe('live')
+            ->and($decoded['provider'])->toBe('openai')
+            ->and($decoded['model'])->toBe('gpt-6-luna')
+            ->and($decoded['estimates'])->toHaveCount(1)
+            ->and($decoded['estimates'][0]['estimate_number'])->toBe('ЛСР-CLI-01')
+            ->and($decoded['estimates'][0]['rows'])->toHaveCount(2)
+            ->and($decoded['estimates'][0]['totals'])->toHaveCount(1)
+            ->and($decoded['estimates'][0]['totals'][0]['value'])->toBe('300.00')
+            ->and($server->receipts())->toHaveCount(4);
+
+        expect(DB::table('prc_analysis_runs')->count())->toBe(1)
+            ->and(DB::table('prc_analysis_windows')->where('state', 'complete')->count())->toBe(2)
+            ->and(DB::table('prc_analysis_chunks')->count())->toBe(2)
+            ->and(DB::table('prc_analysis_llm_requests')->count())->toBe(4)
+            ->and(DB::table('prc_analysis_llm_requests')->where('recovery_active', true)->count())->toBe(0)
+            ->and(DB::table('llm_provider_calls')->where('outcome', 'success')->count())->toBe(4)
+            ->and(DB::table('llm_budget_reservations')->whereNotNull('settled_amount')->count())->toBe(4);
+    } finally {
+        $server->stop();
+        @unlink($pdfPath);
+    }
+});
+
+test('estimate:parse --live отклоняет финальный итог, расходящийся с суммой позиций ранних окон', function (): void {
+    ['server' => $server, 'pdfPath' => $pdfPath] = setupLiveCliOpenAiFixture('999.00');
+
+    try {
+        $exitCode = Artisan::call('estimate:parse', [
+            'source' => $pdfPath,
+            '--profile' => 'cli-openai-fixture',
+            '--live' => true,
+            '--stage' => 'all',
+            '--cap' => '25.00',
+            '--json' => true,
+        ]);
+        $output = Artisan::output();
+
+        expect($exitCode)->toBe(1, $output)
+            ->and($output)->toContain('Целостность сметы #1 не подтверждена')
+            ->and($output)->toContain('semantic_review_required')
+            ->and($server->receipts())->toHaveCount(4);
+    } finally {
+        $server->stop();
+        @unlink($pdfPath);
+    }
+});
+
+test('estimate:parse --live --stage=screening фиксирует авторизацию стадии/лимита и закрывает все CLI work-записи', function (): void {
+    ['server' => $server, 'pdfPath' => $pdfPath] = setupLiveCliOpenAiFixture('300.00');
+
+    try {
+        $exitCode = Artisan::call('estimate:parse', [
+            'source' => $pdfPath,
+            '--profile' => 'cli-openai-fixture',
+            '--live' => true,
+            '--stage' => 'screening',
+            '--cap' => '12.50',
+            '--json' => true,
+        ]);
+        $output = Artisan::output();
+        expect($exitCode)->toBe(0, $output);
+
+        $decoded = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
+        expect($decoded['mode'] ?? null)->toBe('live')
+            ->and($decoded['estimates'] ?? null)->toBe([])
+            ->and($server->receipts())->toHaveCount(1);
+
+        $authSetting = DB::table('prc_settings')->where('group', 'cli_live_authorization')->first();
+        expect($authSetting)->not->toBeNull();
+        $authPayload = json_decode((string) $authSetting->payload, true, flags: JSON_THROW_ON_ERROR);
+        expect($authPayload['stage'] ?? null)->toBe('screening')
+            ->and((string) ($authPayload['cap_usd'] ?? ''))->toBe('12.50000000')
+            ->and((string) DB::table('prc_analysis_runs')->value('requested_reason'))->toContain('stage=screening cap=12.50')
+            ->and(DB::table('prc_process_work')->whereNotIn('state', ['succeeded', 'cancelled', 'failed'])->count())->toBe(0)
+            ->and(DB::table('prc_process_work')->whereNotNull('lease_until')->count())->toBe(0);
+    } finally {
+        $server->stop();
+        @unlink($pdfPath);
+    }
+});
+
+test('estimate:parse --live отклоняет превышение CLI --cap на допуске и очищает work-записи в finally', function (): void {
+    ['server' => $server, 'pdfPath' => $pdfPath] = setupLiveCliOpenAiFixture('300.00');
+
+    try {
+        $exitCode = Artisan::call('estimate:parse', [
+            'source' => $pdfPath,
+            '--profile' => 'cli-openai-fixture',
+            '--live' => true,
+            '--stage' => 'all',
+            '--cap' => '0.0001',
+            '--json' => true,
+        ]);
+        $output = Artisan::output();
+
+        expect($exitCode)->toBe(1, $output)
+            ->and(DB::table('prc_process_work')->whereNotIn('state', ['succeeded', 'cancelled', 'failed'])->count())->toBe(0)
+            ->and(DB::table('prc_process_work')->whereNotNull('lease_until')->count())->toBe(0);
+    } finally {
+        $server->stop();
+        @unlink($pdfPath);
     }
 });

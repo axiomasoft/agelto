@@ -17,7 +17,17 @@ final readonly class StitchedEstimate
      * @param  list<FlatTotalNode>  $totals
      * @param  array<string,non-empty-list<ProcessUuid>>  $rowChunks
      * @param  array<string,non-empty-list<ProcessUuid>>  $totalChunks
+     * @param  list<string>  $reconciledBoundaries
+     * @param  array<string, mixed>|null  $passport
      */
-    public function __construct(public AnalysisWindowPlan $plan, public array $rows, public array $totals,
-        public array $rowChunks, public array $totalChunks) {}
+    public function __construct(
+        public AnalysisWindowPlan $plan,
+        public array $rows,
+        public array $totals,
+        public array $rowChunks,
+        public array $totalChunks,
+        public array $reconciledBoundaries = [],
+        public ?string $estimateNumber = null,
+        public ?array $passport = null,
+    ) {}
 }

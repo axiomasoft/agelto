@@ -22,6 +22,7 @@ final readonly class ScreeningProgress implements ConsumesProviderOperation, Sta
     /**
      * @param  array<string, mixed>|null  $hybridResultPayload
      * @param  array<string, mixed>|null  $hybridEscalationPayload
+     * @param  ?array{account: string, catalog_account_id?: ?string, model: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, scope: string, used_tokens?: ?int}  $geminiContinuation
      */
     public function __construct(
         public int $reaskOrdinal = 0,
@@ -42,6 +43,7 @@ final readonly class ScreeningProgress implements ConsumesProviderOperation, Sta
         public ?string $hybridOutputHash = null,
         public ?array $hybridResultPayload = null,
         public ?array $hybridEscalationPayload = null,
+        public ?array $geminiContinuation = null,
     ) {
         if ($reaskOrdinal < 0 || $reaskOrdinal > 1
             || $columnMapperReaskOrdinal < 0 || $columnMapperReaskOrdinal > 1
@@ -88,6 +90,7 @@ final readonly class ScreeningProgress implements ConsumesProviderOperation, Sta
             hybridOutputHash: $this->hybridOutputHash,
             hybridResultPayload: $this->hybridResultPayload,
             hybridEscalationPayload: $this->hybridEscalationPayload,
+            geminiContinuation: $this->geminiContinuation,
         );
     }
 }

@@ -40,7 +40,6 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
-use App\Services\Procurement\Extraction\Pipeline\ExtractionContract;
 use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
@@ -63,7 +62,7 @@ use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 test('арифметика принимает документированный коэффициент в пределах настроенного допуска', function (): void {
     AiFixtures::ensurePromptsSeeded();
     config(['ai.extraction.coefficient_tolerance' => '0.02']);
-    $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+    $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $payload = json_decode(AiFixtures::raw(), associative: true, flags: JSON_THROW_ON_ERROR);
     $payload['rows'][0]['row'] = [
         ...$payload['rows'][0]['row'], 'quantity' => '2', 'unit_price_curr' => '100', 'total_price_curr' => '230.02',
@@ -83,7 +82,7 @@ test('арифметика принимает документированный
 test('явный итог по позициям сверяется с полным набором цен с учётом допуска округления', function (): void {
     AiFixtures::ensurePromptsSeeded();
     config(['ai.extraction.rounding_tolerance' => '0.01']);
-    $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+    $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $payload = json_decode(AiFixtures::raw(), associative: true, flags: JSON_THROW_ON_ERROR);
     $payload['rows'][0]['row']['unit_price_curr'] = $payload['rows'][0]['row']['total_price_curr'] = '10.00';
     $payload['rows'][1]['row']['total_price_curr'] = '20.00';
@@ -100,7 +99,7 @@ test('явный итог по позициям сверяется с полны
 
 test('превышение размера ответа требует разбиения до декодирования JSON', function (): void {
     AiFixtures::ensurePromptsSeeded();
-    $task = (new ExtractionContract)->task(new RowRange(0, 1), 1, ['p0:r0' => 0]);
+    $task = AiFixtures::extractionTask(new RowRange(0, 1), 1, ['p0:r0' => 0]);
     $validator = app(StructuredTaskValidator::class);
 
     expect($validator->validate($task, str_repeat('x', 1_048_577), 'STOP')->disposition)

@@ -7,24 +7,34 @@ namespace App\Services\Procurement\Extraction\Pipeline;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
+use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\FlatTotalNode;
 use App\Dto\Procurement\Ai\Output\MoneyDecimal;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\QuantityDecimal;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Services\Llm\Validation\SemanticValidator;
 use Spatie\LaravelData\Data;
 
-/** @implements SemanticValidator<ExtractionOutput|PageExtractionOutput> */
+/** @implements SemanticValidator<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> */
 final readonly class ExtractionSemanticValidator implements SemanticValidator
 {
     /**
      * @param  array<string,int>  $sourceAnchors  Immutable representation anchor => original page.
      * @param  list<int>  $blankPages
      */
-    public function __construct(private RowRange|PageRange $expected, private int $estimateOrdinal, private array $sourceAnchors,
-        private array $blankPages = [], private bool $checkPositionTotals = true, private ?ExtractionArithmeticPolicy $arithmetic = null) {}
+    public function __construct(
+        private RowRange|PageRange $expected,
+        private int $estimateOrdinal,
+        private array $sourceAnchors,
+        private array $blankPages = [],
+        private bool $checkPositionTotals = true,
+        private ?ExtractionArithmeticPolicy $arithmetic = null,
+        private bool $allowEmptySubslice = false,
+        private bool $validateTotalParents = true,
+    ) {}
 
     public static function configuredArithmetic(): ExtractionArithmeticPolicy
     {
@@ -39,10 +49,10 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
     {
         $pageRange = $this->expected instanceof PageRange;
         $expectedPages = $pageRange ? range($this->expected->start, $this->expected->end - 1) : [];
-        if ($pageRange && (! $data instanceof PageExtractionOutput || $data->covered_pages !== $expectedPages)) {
+        if ($pageRange && ((! $data instanceof PageExtractionOutput && ! $data instanceof PageExtractionOutputV2) || $data->covered_pages !== $expectedPages)) {
             return ['coverage_gap'];
         }
-        if ($data->rows === [] && (! $pageRange || array_diff($expectedPages, $this->blankPages) !== [])) {
+        if ($data->rows === [] && $data->totals === [] && ! $this->allowEmptySubslice && (! $pageRange || array_diff($expectedPages, $this->blankPages) !== [])) {
             return ['empty_required_output'];
         }
         $errors = [];
@@ -257,7 +267,11 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
                     break;
                 }
                 if (! isset($byId[$cursor->parent_id])) {
-                    return ['missing_total_parent'];
+                    if ($this->validateTotalParents) {
+                        return ['missing_total_parent'];
+                    }
+
+                    break;
                 }
                 $cursor = $byId[$cursor->parent_id];
             }

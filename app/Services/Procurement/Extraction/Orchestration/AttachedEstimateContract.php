@@ -70,6 +70,15 @@ final class AttachedEstimateContract
 {
     public const string COVERAGE_NOTE = 'Полнота покрытия не подтверждена независимым манифестом';
 
+    private static ?CanonicalSchemaValidator $sharedValidator = null;
+
+    public function __construct(private readonly ?CanonicalSchemaValidator $validator = null) {}
+
+    private static function sharedValidator(): CanonicalSchemaValidator
+    {
+        return self::$sharedValidator ??= new CanonicalSchemaValidator;
+    }
+
     /** @var list<string> */
     private const array ISO_4217_CURRENCIES = [
         'AED', 'AFN', 'ALL', 'AMD', 'ANG', 'AOA', 'ARS', 'AUD', 'AWG', 'AZN',
@@ -97,7 +106,7 @@ final class AttachedEstimateContract
         $definition = CanonicalJson::decodeObject(File::get(resource_path('ai/schemas/agelto_attached_estimate_result.v2.schema.json')));
         unset($definition->{'$id'});
         $schema = new CanonicalSchema($definition);
-        (new CanonicalSchemaValidator)->assertSchema($schema);
+        self::sharedValidator()->assertSchema($schema);
 
         return $schema;
     }
@@ -148,14 +157,18 @@ final class AttachedEstimateContract
     }
 
     /** @return AttachedResult */
-    public function validate(string $raw, CanonicalSchema $schema, ?ExtractionArithmeticPolicy $arithmetic = null): array
-    {
-        if (! (new CanonicalSchemaValidator)->validate($raw, $schema)->valid()) {
+    public function validate(
+        string $raw,
+        CanonicalSchema $schema,
+        ?ExtractionArithmeticPolicy $arithmetic = null,
+        bool $validateWholeEstimateTotals = true,
+    ): array {
+        if (! ($this->validator ?? self::sharedValidator())->validate($raw, $schema, CanonicalSchemaValidator::ATTACHED_MAX_BYTES)->valid()) {
             throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
         }
         $decoded = CanonicalJson::decodeAssocObject($raw);
 
-        return $this->validateDecodedPayload($decoded, $arithmetic);
+        return $this->validateDecodedPayload($decoded, $arithmetic, validateWholeEstimateTotals: $validateWholeEstimateTotals);
     }
 
     /**
@@ -173,7 +186,7 @@ final class AttachedEstimateContract
         array $anomalousRowLocations = [],
     ): array {
         $encoded = CanonicalJson::encode($payload);
-        if (! (new CanonicalSchemaValidator)->validateLocal($encoded, $schema)->valid()) {
+        if (! ($this->validator ?? self::sharedValidator())->validateLocal($encoded, $schema)->valid()) {
             throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
         }
 
@@ -189,6 +202,7 @@ final class AttachedEstimateContract
         array $decoded,
         ?ExtractionArithmeticPolicy $arithmetic = null,
         array $anomalousRowLocations = [],
+        bool $validateWholeEstimateTotals = true,
     ): array {
         $this->assertStorableStrings($decoded);
         if (! isset($decoded['estimates']) || ! is_array($decoded['estimates']) || $decoded['estimates'] === []) {
@@ -277,11 +291,27 @@ final class AttachedEstimateContract
                 }
             }
             $this->validateTotals($estimate['totals']);
-            $this->validateArithmetic($estimate, $arithmetic !== null ? $arithmetic->roundingTolerance : '0.00', $anomalousRowLocations);
+            $this->validateArithmetic(
+                $estimate,
+                $arithmetic !== null ? $arithmetic->roundingTolerance : '0.00',
+                $anomalousRowLocations,
+                validateWholeEstimateTotals: $validateWholeEstimateTotals,
+            );
         }
         unset($estimate);
 
         return $data;
+    }
+
+    /** @param AttachedEstimate $estimate */
+    public function validateEstimateTotals(array $estimate, ?ExtractionArithmeticPolicy $arithmetic = null): void
+    {
+        $this->validateTotals($estimate['totals']);
+        $this->validateArithmetic(
+            $estimate,
+            $arithmetic !== null ? $arithmetic->roundingTolerance : '0.00',
+            validateWholeEstimateTotals: true,
+        );
     }
 
     /** @param AttachedPassport $passport */
@@ -333,8 +363,12 @@ final class AttachedEstimateContract
      * @param  numeric-string  $tolerance
      * @param  list<string>  $anomalousRowLocations
      */
-    private function validateArithmetic(array $estimate, string $tolerance, array $anomalousRowLocations = []): void
-    {
+    private function validateArithmetic(
+        array $estimate,
+        string $tolerance,
+        array $anomalousRowLocations = [],
+        bool $validateWholeEstimateTotals = true,
+    ): void {
         $anomalousLookup = $anomalousRowLocations === [] ? [] : array_flip($anomalousRowLocations);
         $sum = '0.00';
         $hasItems = false;
@@ -379,6 +413,10 @@ final class AttachedEstimateContract
             } else {
                 $complete = false;
             }
+        }
+
+        if (! $validateWholeEstimateTotals) {
+            return;
         }
 
         $roots = array_filter($estimate['totals'], static fn (array $node): bool => $node['parent_id'] === null);

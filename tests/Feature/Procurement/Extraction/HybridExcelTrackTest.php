@@ -1294,8 +1294,8 @@ test('Round-2 Major 10c: локальный payload >1 MiB (1000 строк) п�
     expect($remoteCheck->valid())->toBeFalse()
         ->and($remoteCheck->splitRequired)->toBeTrue()
         ->and($remoteCheck->errors)->toBe(['response_size_limit']);
-    expect(static fn () => $contract->validate($encoded, $schema))
-        ->toThrow(InvalidArgumentException::class);
+    expect($contract->validateLocalPayload($out->attachedResult, $schema)['estimates'][0]['rows'])->toHaveCount(1000)
+        ->and($contract->validate($encoded, $schema)['estimates'][0]['rows'])->toHaveCount(1000);
 });
 
 test('Round-2 Major 8d: resource source_location сохраняется отдельно от родительской позиции при публикации в prc_estimate_rows', function (): void {

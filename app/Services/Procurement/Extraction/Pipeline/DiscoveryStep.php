@@ -9,8 +9,11 @@ use App\Dto\Llm\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
+use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
@@ -24,23 +27,31 @@ use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
+use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Execution\StructuredCallExecutor;
 use App\Services\Llm\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
+use App\Services\Procurement\Screening\ComplexityGuard;
 
 /** A bounded part of the screening work, with its own pinned task/identity/reask budget. */
 final readonly class DiscoveryStep
 {
     public function __construct(private AnalysisGeneration $generation, private StructuredTaskValidator $validator,
         private StructuredCallExecutor $executor, private AnalysisAssetRecovery $assets,
-        private AnalysisSendPolicy $sendPolicy) {}
+        private AnalysisSendPolicy $sendPolicy,
+        private ?AnalysisRequestRepository $requests = null,
+        private ?ComplexityGuard $complexityGuard = null) {}
 
     public function execute(AnalysisRunSnapshot $run, ScreeningProgress $progress, ExecutionContext $execution): StageOutcome
     {
         $source = $run->source ?? throw new \InvalidArgumentException('Independent source manifest required.');
-        $checkpoint = $progress->discovery ?? new DiscoveryCheckpoint([new PageRange(0, $source->pageCount)]);
+        $requiresRawPdfVision = $progress->discovery !== null
+            ? $progress->discovery->requiresRawPdfVision
+            : $this->resolveRequiresRawPdfVision($run, $progress);
+        $checkpoint = $progress->discovery ?? new DiscoveryCheckpoint([new PageRange(0, $source->pageCount)], requiresRawPdfVision: $requiresRawPdfVision);
         $checkpoint->assertPartition($source);
         $range = $checkpoint->pending[0] ?? throw new \LogicException('Discovery already complete.');
         $key = $run->discoveryInputHash($range)->hex;
@@ -55,7 +66,7 @@ final readonly class DiscoveryStep
             if (($asset = $this->assets->inspect($run, $execution)) !== null) {
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['discovery']));
             }
-            $receipt = $this->generation->discoveryReceipt($run, $range, $ordinal, $task, $execution);
+            $receipt = $this->generation->discoveryReceipt($run, $range, $ordinal, $task, $execution, $checkpoint->requiresRawPdfVision);
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             if ($failure instanceof OperationDenied && $failure->getMessage() === 'context_length_exceeded') {
                 return $this->splitRangeOnContextOverflow($run, $progress, $checkpoint, $range, $key);
@@ -100,18 +111,50 @@ final readonly class DiscoveryStep
             StructuredDisposition::Unsupported => BlockedReason::UnsupportedProviderOutcome,
         };
 
+        $continuation = $result->disposition === StructuredDisposition::Accepted
+            ? $this->generation->continuationForReceipt($run, $receipt, $execution->lease()->workId, TaskPurpose::Discovery)
+            : $progress->geminiContinuation;
+
         return new StagePartial(new ScreeningProgress(
             reaskOrdinal: $progress->reaskOrdinal,
             result: $progress->result,
             blocked: $blocked,
             physicalCallId: new ProcessUuid($receipt->call->authorization->physicalCallId),
             receipt: $receipt,
-            discovery: new DiscoveryCheckpoint($pending, $assignments, $depths, $reasks, $splits),
+            discovery: new DiscoveryCheckpoint($pending, $assignments, $depths, $reasks, $splits, $checkpoint->requiresRawPdfVision),
             consumedRange: $range,
             columnMapperReaskOrdinal: $progress->columnMapperReaskOrdinal,
             hybridExcelEscalated: $progress->hybridExcelEscalated,
             hybridEscalationReason: $progress->hybridEscalationReason,
+            geminiContinuation: $continuation,
         ), new MissingParts(['discovery']));
+    }
+
+    private function resolveRequiresRawPdfVision(AnalysisRunSnapshot $run, ScreeningProgress $progress): bool
+    {
+        $stored = ($this->requests ?? app(AnalysisRequestRepository::class))->readDocumentRoutingInputs($run->documentVersionId);
+        if (($stored['requires_raw_pdf_vision'] ?? false) === true) {
+            return true;
+        }
+        $screening = $progress->result;
+        if (! $screening instanceof ScreeningOutputV2 && ! $screening instanceof ScreeningResult) {
+            return false;
+        }
+        $row = LedgerRow::one(
+            'SELECT r.kind, r.page_count, r.token_estimate, r.size_bytes, r.meta::text AS meta,
+                    r.coverage_manifest::text AS coverage_manifest, v.filename
+             FROM prc_document_representations r
+             JOIN prc_document_versions v ON v.id = r.document_version_id
+             WHERE r.id = ?',
+            [$run->representationId],
+        );
+        if ($row === null) {
+            return false;
+        }
+
+        return ($this->complexityGuard ?? new ComplexityGuard)
+            ->evaluate($screening, PrepareRoutingMetrics::fromRepresentationRow($row))
+            ->requiresRawPdfVision;
     }
 
     private function splitRangeOnContextOverflow(
@@ -133,10 +176,11 @@ final readonly class DiscoveryStep
             new ScreeningProgress(
                 reaskOrdinal: $progress->reaskOrdinal,
                 result: $progress->result,
-                discovery: new DiscoveryCheckpoint($pending, $checkpoint->assignments, $depths, $checkpoint->reasks, $splits),
+                discovery: new DiscoveryCheckpoint($pending, $checkpoint->assignments, $depths, $checkpoint->reasks, $splits, $checkpoint->requiresRawPdfVision),
                 columnMapperReaskOrdinal: $progress->columnMapperReaskOrdinal,
                 hybridExcelEscalated: $progress->hybridExcelEscalated,
                 hybridEscalationReason: $progress->hybridEscalationReason,
+                geminiContinuation: $progress->geminiContinuation,
             ),
             new MissingParts(['discovery']),
         );

@@ -57,8 +57,11 @@ final readonly class AssetRepository
             ?? throw new OperationDenied('provider_configuration_hold');
         $keys = [];
         foreach (['llm_file_assets' => 'provider_uri', 'llm_context_caches' => 'provider_name'] as $table => $column) {
+            $scopedAccount = $table === 'llm_file_assets'
+                ? ($call->context->catalogAccountId ?? $call->context->account)
+                : $call->context->account;
             $query = DB::table($table)->where('provider_id', $provider->int('id'))
-                ->where('account_id', $call->context->account)->where('api_surface', $call->context->apiVersion);
+                ->where('account_id', $scopedAccount)->where('api_surface', $call->context->apiVersion);
             if (in_array($call->purpose, [OperationPurpose::Lookup, OperationPurpose::Delete], true)) {
                 $query->where($column, $resource);
             } else {
@@ -229,7 +232,12 @@ final readonly class AssetRepository
                     ->join(table: 'llm_provider_requests as r', first: 'r.logical_request_id', operator: '=', second: 'c.logical_request_id')
                     ->whereIn(column: 'r.state', values: ['prepared', 'sending', 'unknown'])
                     ->whereColumn(first: 'c.provider_id', operator: "{$table}.provider_id")
-                    ->whereColumn(first: 'c.account_id', operator: "{$table}.account_id")
+                    ->where(function (Builder $accountMatch) use ($table): void {
+                        $accountMatch->whereColumn(first: 'c.account_id', operator: "{$table}.account_id");
+                        if ($table === 'llm_file_assets') {
+                            $accountMatch->orWhereRaw("((r.context_json)::jsonb->>'catalog_account_id') = {$table}.account_id");
+                        }
+                    })
                     ->whereColumn(first: 'c.api_surface', operator: "{$table}.api_surface")
                     ->where(function (Builder $operations) use ($table): void {
                         $operations->whereIn(column: 'r.purpose', values: [OperationPurpose::Lookup->value, OperationPurpose::Delete->value])
@@ -265,7 +273,10 @@ final readonly class AssetRepository
     {
         $provider = ProviderRow::one('SELECT id FROM llm_providers WHERE code=?', [$key->context->provider])
             ?? throw new OperationDenied('provider_configuration_hold');
-        $identity = ['provider_id' => $provider->int('id'), 'account_id' => $key->context->account, 'api_surface' => $key->context->apiVersion];
+        $accountScope = $key instanceof FileAssetKey
+            ? ($key->context->catalogAccountId ?? $key->context->account)
+            : $key->context->account;
+        $identity = ['provider_id' => $provider->int('id'), 'account_id' => $accountScope, 'api_surface' => $key->context->apiVersion];
         if ($key instanceof FileAssetKey) {
             return [...$identity, 'content_hash' => '\\x'.$key->contentHash, 'mime' => $key->mime];
         }

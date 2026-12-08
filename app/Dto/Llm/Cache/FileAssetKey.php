@@ -16,12 +16,18 @@ final readonly class FileAssetKey
         if (preg_match('/^[a-f0-9]{64}$/D', $contentHash) !== 1 || preg_match('~^[a-z0-9.+-]+/[a-z0-9.+-]+$~D', $mime) !== 1) {
             throw new \InvalidArgumentException('Invalid immutable file identity.');
         }
-        $this->hash = hash('sha256', CanonicalJson::encode([$context->provider, $context->account, $context->apiVersion, $contentHash, $mime]));
+        $identity = $context->catalogAccountId !== null
+            ? [$context->provider, $context->account, $context->catalogAccountId, $context->apiVersion, $contentHash, $mime]
+            : [$context->provider, $context->account, $context->apiVersion, $contentHash, $mime];
+        $this->hash = hash('sha256', CanonicalJson::encode($identity));
     }
 
     public function assertContext(PinnedLlmContext $context): void
     {
-        if ($context->provider !== $this->context->provider || $context->account !== $this->context->account || $context->apiVersion !== $this->context->apiVersion) {
+        if ($context->provider !== $this->context->provider
+            || $context->account !== $this->context->account
+            || $context->catalogAccountId !== $this->context->catalogAccountId
+            || $context->apiVersion !== $this->context->apiVersion) {
             throw new \InvalidArgumentException('File belongs to a different provider/account/API.');
         }
     }

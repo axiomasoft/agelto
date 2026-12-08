@@ -30,6 +30,7 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
         'top_p',
         'top_k',
         'api_surface',
+        'previous_interaction_id',
     ];
 
     private const array ALLOWED_THINKING_LEVELS = ['low', 'medium', 'high', 'xhigh'];
@@ -40,7 +41,7 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
 
     public function __construct(private string $origin = 'https://generativelanguage.googleapis.com') {}
 
-    public function compileGeneration(ProviderOperationPlan $plan, string $origin): ProviderWireRequest
+    public function compileGeneration(ProviderOperationPlan $plan, string $origin, ?string $previousInteractionId = null): ProviderWireRequest
     {
         $resolvedOrigin = rtrim($origin !== '' ? $origin : $this->defaultOrigin($origin), '/');
         [$max, $generationConfig] = $this->validateAndBuildConfig($plan);
@@ -50,8 +51,10 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
             throw new \InvalidArgumentException('Unsupported pinned Gemini Interactions operation/options.');
         }
 
+        $effectivePreviousId = $this->resolvePreviousInteractionId($previousInteractionId, $context->options['previous_interaction_id'] ?? null);
+
         $parts = [];
-        if ($input->files !== []) {
+        if ($input->files !== [] && $effectivePreviousId === null) {
             if ($input->capabilities !== null) {
                 $input->capabilities->assertContext($context, 'interactions');
                 if (! $input->capabilities->files) {
@@ -77,6 +80,7 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
 
         $payload = [
             'model' => $context->model,
+            ...($effectivePreviousId !== null ? ['previous_interaction_id' => $effectivePreviousId] : []),
             'system_instruction' => $input->system->content,
             'input' => $parts,
             'generation_config' => $generationConfig,
@@ -99,6 +103,15 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
     }
 
     /**
+     * Compiles a multi-turn follow-up POST /v1/interactions request chained via previous_interaction_id
+     * across discovery -> sections/windows -> totals/re-ask without re-sending the entire uploaded document.
+     */
+    public function compileContinuation(ProviderOperationPlan $plan, string $previousInteractionId, string $origin = ''): ProviderWireRequest
+    {
+        return $this->compileGeneration($plan, $origin, $previousInteractionId);
+    }
+
+    /**
      * Compiles a sealed POST /v1/interactions request targeting an explicit page slice of an owned ACTIVE uploaded PDF.
      *
      * @param  array<array-key, string>  $contentLayers
@@ -111,6 +124,7 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
         array $contentLayers = ['page_image', 'page_text'],
         string $resolution = 'high',
         string $mimeType = 'application/pdf',
+        ?string $previousInteractionId = null,
     ): ProviderWireRequest {
         [$max, $generationConfig] = $this->validateAndBuildConfig($plan);
         $context = $plan->context;
@@ -166,8 +180,11 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
             throw new \InvalidArgumentException('Invalid Interactions document mimeType.');
         }
 
+        $effectivePreviousId = $this->resolvePreviousInteractionId($previousInteractionId, $context->options['previous_interaction_id'] ?? null);
+
         $payload = [
             'model' => $context->model,
+            ...($effectivePreviousId !== null ? ['previous_interaction_id' => $effectivePreviousId] : []),
             'system_instruction' => $input->system->content,
             'input' => [
                 [
@@ -223,7 +240,9 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
             return false;
         }
 
-        return is_array($decoded) && ! array_key_exists('cachedContent', $decoded);
+        return is_array($decoded)
+            && ! array_key_exists('cachedContent', $decoded)
+            && ! array_key_exists('cached_content', $decoded);
     }
 
     public function decode(string $body): GenerationResponse
@@ -232,6 +251,10 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
         if (! is_array($value)) {
             return new GenerationResponse('', 'UNSUPPORTED', true);
         }
+
+        $interactionId = is_string($value['id'] ?? null) && $value['id'] !== ''
+            ? $value['id']
+            : (is_string($value['interaction_id'] ?? null) && $value['interaction_id'] !== '' ? $value['interaction_id'] : null);
 
         $status = $value['status'] ?? null;
         if ($status === 'incomplete') {
@@ -243,41 +266,41 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
                 default => 'UNSUPPORTED',
             };
 
-            return new GenerationResponse('', $reason, $reason === 'UNSUPPORTED');
+            return new GenerationResponse('', $reason, $reason === 'UNSUPPORTED', $interactionId);
         }
 
         if ($status !== 'completed') {
-            return new GenerationResponse('', 'UNSUPPORTED', true);
+            return new GenerationResponse('', 'UNSUPPORTED', true, $interactionId);
         }
 
         $outputs = $value['outputs'] ?? null;
         if (! is_array($outputs) || ! array_is_list($outputs)) {
-            return new GenerationResponse('', 'UNSUPPORTED', true);
+            return new GenerationResponse('', 'UNSUPPORTED', true, $interactionId);
         }
 
         $text = '';
         foreach ($outputs as $output) {
             if (! is_array($output)) {
-                return new GenerationResponse('', 'UNSUPPORTED', true);
+                return new GenerationResponse('', 'UNSUPPORTED', true, $interactionId);
             }
             $type = $output['type'] ?? null;
             if ($type === 'thought') {
                 continue;
             }
             if ($type === 'refusal') {
-                return new GenerationResponse('', 'REFUSAL');
+                return new GenerationResponse('', 'REFUSAL', false, $interactionId);
             }
             if ($type === 'text') {
                 if (! is_string($output['text'] ?? null)) {
-                    return new GenerationResponse('', 'UNSUPPORTED', true);
+                    return new GenerationResponse('', 'UNSUPPORTED', true, $interactionId);
                 }
                 $text .= $output['text'];
             } else {
-                return new GenerationResponse('', 'UNSUPPORTED', true);
+                return new GenerationResponse('', 'UNSUPPORTED', true, $interactionId);
             }
         }
 
-        return new GenerationResponse($text, 'STOP');
+        return new GenerationResponse($text, 'STOP', false, $interactionId);
     }
 
     /**
@@ -342,5 +365,21 @@ final readonly class GeminiInteractionsClient implements ProviderWireCodec
     private function defaultOrigin(string $origin): string
     {
         return $origin !== '' ? $origin : $this->origin;
+    }
+
+    private function resolvePreviousInteractionId(?string $explicit, bool|int|string|null $option): ?string
+    {
+        if ($explicit !== null && $option !== null && $explicit !== $option) {
+            throw new \InvalidArgumentException('Contradictory previous_interaction_id values.');
+        }
+        $candidate = $explicit ?? $option;
+        if ($candidate === null) {
+            return null;
+        }
+        if (! is_string($candidate) || $candidate === '' || strlen($candidate) > 256 || preg_match('/^[a-zA-Z0-9._:-]+$/D', $candidate) !== 1) {
+            throw new \InvalidArgumentException('Invalid Gemini Interactions previous_interaction_id.');
+        }
+
+        return $candidate;
     }
 }

@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Routing\AllTargetsExhausted;
 use App\Dto\Llm\Routing\ResolvedExecutionTarget;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
@@ -28,6 +31,7 @@ use App\Enums\Llm\ComplexityTier;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
@@ -40,6 +44,8 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentWorkPlanner;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
@@ -59,7 +65,8 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         private AnalysisAssetRecovery $assetRecovery, private AnalysisPlanRepository $plans,
         private AnalysisResultProjectionRepository $projection,
         private ?ComplexityGuard $complexityGuard = null,
-        private ?SmartTargetResolver $smartResolver = null) {}
+        private ?SmartTargetResolver $smartResolver = null,
+        private ?AttachedDocumentWorkPlanner $attachedPlanner = null) {}
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
     {
@@ -121,6 +128,21 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             throw new \LogicException('Screening receipt/input identity mismatch.');
         }
         $this->ledger->acceptReceiptLocked($receipt);
+        if ($progress->geminiContinuation !== null
+            && $progress->geminiContinuation['document_bearing']
+            && $progress->blocked === null) {
+            $this->mapping->storeInteractionCheckpointLocked(
+                runId: $run->id,
+                interactionId: $progress->geminiContinuation['interaction_id'],
+                account: $progress->geminiContinuation['account'],
+                model: $progress->geminiContinuation['model'],
+                predecessorId: $progress->geminiContinuation['predecessor_id'],
+                scope: $progress->geminiContinuation['scope'],
+                documentBearing: true,
+                catalogAccountId: $progress->geminiContinuation['catalog_account_id'] ?? null,
+                usedTokens: $progress->geminiContinuation['used_tokens'] ?? null,
+            );
+        }
         $this->mapping->consumeLocked(work: $link->workId, physical: $physical);
 
         if ($progress->consumedPurpose === TaskPurpose::ColumnMapper) {
@@ -215,6 +237,14 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                 }
                 $successors[] = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
             } else {
+                if ($run->source !== null) {
+                    $this->plans->sealDiscoveryLocked($run, $accepted->discovery ?? throw new PublicationBlocked(BlockedReason::ExtractionIncomplete));
+                }
+                $windows = LedgerRow::all('SELECT window_key FROM prc_analysis_windows WHERE run_id=? ORDER BY window_key COLLATE "C" LIMIT 4097', [$run->id->value]);
+                if ($windows === [] || count($windows) > 4096) {
+                    throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+                }
+                $resolved = null;
                 if ($guard !== null) {
                     /** @var ScreeningOutputV2|ScreeningResult $screening */
                     if ($wasHybridEscalated) {
@@ -226,7 +256,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                             estimatedInputTokens: $metrics->estimatedInputTokens,
                             pageCount: max(1, $metrics->pageCount),
                             isScanned: $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
-                            expectedPrefixReuses: 2,
+                            expectedPrefixReuses: max(2, count($windows)),
                             documentVersionId: $run->documentVersionId,
                         );
                     } else {
@@ -235,21 +265,21 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                             $guard,
                             $metrics,
                             $run->documentVersionId,
+                            expectedPrefixReuses: count($windows),
                         );
                     }
                     $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);
-                    $this->resolveAndStoreExtractionContext($run->id, $targetRequest);
+                    $resolved = $this->resolveAndStoreExtractionContext($run->id, $targetRequest);
                 }
-
-                if ($run->source !== null) {
-                    $this->plans->sealDiscoveryLocked($run, $accepted->discovery ?? throw new PublicationBlocked(BlockedReason::ExtractionIncomplete));
-                }
-                $windows = LedgerRow::all('SELECT window_key FROM prc_analysis_windows WHERE run_id=? ORDER BY window_key COLLATE "C" LIMIT 4097', [$run->id->value]);
-                if ($windows === [] || count($windows) > 4096) {
-                    throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
-                }
-                foreach ($windows as $window) {
-                    $successors[] = new ExtractionWindowInput($run->id, $window->string('window_key'), $run->recipe->hash);
+                $effectiveMode = $this->mapping->effectiveInputMode($run);
+                $isAttached = $resolved?->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
+                    || $effectiveMode === AnalysisInputMode::AttachedDocumentDialogue;
+                if ($isAttached) {
+                    $successors = $this->buildAttachedSuccessors($run, $metrics, $accepted->discovery);
+                } else {
+                    foreach ($windows as $window) {
+                        $successors[] = new ExtractionWindowInput($run->id, $window->string('window_key'), $run->recipe->hash);
+                    }
                 }
             }
         }
@@ -377,22 +407,22 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         }
     }
 
-    private function resolveAndStoreExtractionContext(ProcessUuid $runId, TargetSelectionRequest $request): void
+    private function resolveAndStoreExtractionContext(ProcessUuid $runId, TargetSelectionRequest $request): ?ResolvedExecutionTarget
     {
         $container = Container::getInstance();
         if (! Schema::hasTable('llm_routing_policies')) {
-            return;
+            return null;
         }
         $hasCatalog = DB::table('llm_routing_policies')->exists()
             || (Schema::hasTable('llm_models') && DB::table('llm_models')->exists())
             || (Schema::hasTable('llm_accounts') && DB::table('llm_accounts')->exists());
         if (! $hasCatalog) {
-            return;
+            return null;
         }
 
         $resolver = $this->smartResolver ?? ($container->bound(SmartTargetResolver::class) ? $container->make(SmartTargetResolver::class) : null);
         if ($resolver === null) {
-            return;
+            return null;
         }
 
         $resolved = $resolver->resolve($request);
@@ -404,6 +434,35 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             );
         }
 
-        $this->mapping->storeExtractionContext($runId, SmartTargetResolver::toPinnedContext($resolved));
+        $pinned = SmartTargetResolver::toPinnedContext($resolved);
+        if ($resolved->inputMode === AnalysisInputMode::AttachedDocumentDialogue->value
+            && ! isset($pinned->options['attached_schema'])
+            && Schema::hasTable('llm_prompts')
+            && DB::table('llm_prompts')->where('key', 'extraction:attached_full')->where('is_active', true)->exists()) {
+            $contract = AttachedEstimateContract::snapshot();
+            $pinned = new PinnedLlmContext(
+                provider: $pinned->provider,
+                account: $pinned->account,
+                apiVersion: $pinned->apiVersion,
+                model: $pinned->model,
+                routePolicyVersion: $pinned->routePolicyVersion,
+                options: [...$pinned->options, ...$contract],
+                thinking: $pinned->thinking,
+                catalogAccountId: $pinned->catalogAccountId,
+            );
+        }
+        $this->mapping->storeExtractionContext($runId, $pinned);
+
+        return $resolved;
+    }
+
+    /** @return non-empty-list<DocumentExtractionInput> */
+    private function buildAttachedSuccessors(AnalysisRunSnapshot $run, PrepareRoutingMetrics $metrics, ?DiscoveryCheckpoint $discovery): array
+    {
+        return ($this->attachedPlanner ?? new AttachedDocumentWorkPlanner)->planForRun(
+            run: $run,
+            metrics: $metrics,
+            discovery: $discovery,
+        );
     }
 }

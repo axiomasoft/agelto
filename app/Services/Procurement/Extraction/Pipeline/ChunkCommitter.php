@@ -85,6 +85,22 @@ final readonly class ChunkCommitter implements StageResultRepository
             if ($mapping === null) {
                 throw new \LogicException('Consumed operation belongs to another immutable input.');
             }
+            if ($progress->geminiContinuation !== null
+                && $progress->geminiContinuation['document_bearing']
+                && $progress->blocked === null
+                && $progress->chunk !== null) {
+                $this->requests->storeInteractionCheckpointLocked(
+                    runId: $window->run->id,
+                    interactionId: $progress->geminiContinuation['interaction_id'],
+                    account: $progress->geminiContinuation['account'],
+                    model: $progress->geminiContinuation['model'],
+                    predecessorId: $progress->geminiContinuation['predecessor_id'],
+                    scope: $progress->geminiContinuation['scope'],
+                    documentBearing: true,
+                    catalogAccountId: $progress->geminiContinuation['catalog_account_id'] ?? null,
+                    usedTokens: $progress->geminiContinuation['used_tokens'] ?? null,
+                );
+            }
             $this->requests->consumeLocked(work: $mapping->workId, physical: $progress->physicalCallId->value);
         }
         $this->analyses->storeWindowProgressLocked(window: $window, checkpoint: $progress->checkpoint);
@@ -94,7 +110,9 @@ final readonly class ChunkCommitter implements StageResultRepository
     {
         CallerTransaction::require('Extraction completion');
         if ($input instanceof DocumentExtractionInput && $result instanceof DocumentExtractionCompleted) {
-            return [$this->documents->storeLocked($input, $result)];
+            $publication = $this->documents->storeLocked($input, $result);
+
+            return $publication === null ? [] : [$publication];
         }
         if (! $input instanceof ExtractionWindowInput || ! $result instanceof ExtractionCompleted) {
             throw new \InvalidArgumentException('Extraction result binding mismatch.');

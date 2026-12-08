@@ -5,14 +5,19 @@ declare(strict_types=1);
 namespace App\Dto\Procurement\Ai\Execution;
 
 use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
+use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
+use App\Dto\Procurement\Ai\Output\FlatTotalNode;
+use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Analyzers\Estimate\RowAttributes;
 use App\Dto\Procurement\Analyzers\Estimate\RowModifier;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateTarget;
 use App\Enums\Procurement\Estimate\ModifierKind;
 use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\RowType;
+use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
@@ -46,19 +51,60 @@ final readonly class CanonicalEstimateDocument
                 $chunks[$id->value] = $id->value;
             }
         }
-        $header = ['uuid' => ProcessUuid::derived('published-estimate:'.$run->id->value.':'.$estimate->plan->estimateOrdinal)->value,
+        $reconciledSet = array_flip($estimate->reconciledBoundaries);
+        $passportInput = $estimate->passport ?? [];
+        $calcMethod = is_string($passportInput['calc_method'] ?? null) ? $passportInput['calc_method'] : self::inferCalcMethod($estimate->rows);
+        $taxRegime = is_string($passportInput['tax_regime'] ?? null) ? $passportInput['tax_regime'] : self::inferTaxRegime($estimate->totals);
+        $formVariant = is_string($passportInput['form_variant'] ?? null) ? $passportInput['form_variant'] : null;
+        $estimateNumber = $estimate->estimateNumber ?? (is_string($passportInput['estimate_number'] ?? null) ? $passportInput['estimate_number'] : null);
+        $totalAmount = self::resolveStitchedTotalAmount($estimate->totals);
+
+        $sourcePageStart = $sourcePageEnd = null;
+        if ($estimate->plan->required instanceof PageRange) {
+            $sourcePageStart = $estimate->plan->required->start + 1;
+            $sourcePageEnd = $estimate->plan->required->end;
+        } else {
+            $pages = array_map(static fn (AnchoredEstimateRow $row): int => $row->page_index + 1, $estimate->rows);
+            $sourcePageStart = min($pages);
+            $sourcePageEnd = max($pages);
+        }
+
+        $passportData = array_filter([
+            ...$passportInput,
+            'form_variant' => $formVariant,
+            'calc_method' => $calcMethod,
+            'tax_regime' => $taxRegime,
+        ], static fn (mixed $value): bool => $value !== null);
+        $passportJson = $passportData === [] ? null : CanonicalJson::encode($passportData);
+
+        $header = [
+            'uuid' => ProcessUuid::derived('published-estimate:'.$run->id->value.':'.$estimate->plan->estimateOrdinal)->value,
             'analysis_id' => null, 'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
             'procurement_id' => $procurementId, 'platform_id' => $platformId,
             'ordinal' => $estimate->plan->estimateOrdinal, 'currency' => $estimate->plan->run->recipe->currency,
+            'estimate_number' => $estimateNumber,
+            'total_amount' => $totalAmount,
+            'calc_method' => $calcMethod,
+            'tax_regime' => $taxRegime,
+            'passport' => $passportJson,
+            'source_page_start' => $sourcePageStart,
+            'source_page_end' => $sourcePageEnd,
             'rows_expected' => $estimate->plan->required instanceof RowRange
                 ? $estimate->plan->required->end - $estimate->plan->required->start : null,
             'rows_extracted' => count(array_filter($estimate->rows, static fn ($row): bool => $row->row->row_type === RowType::Item)),
-            'validation_status' => 'valid', ...self::provenance($estimate, array_values($chunks), null)];
+            'validation_status' => 'valid',
+            ...self::provenance($estimate, array_values($chunks), null),
+        ];
         $sectionPosition = $subsectionPosition = null;
         $sectionRows = $subsectionRows = $resources = $itemRows = $workTypeRows = [];
         foreach ($estimate->rows as $anchored) {
             $row = $anchored->row;
-            $provenance = self::provenance($estimate, array_map(static fn ($id): string => $id->value, $estimate->rowChunks[$anchored->source_anchor]), $anchored->source_anchor);
+            $provenance = self::provenance(
+                $estimate,
+                array_map(static fn ($id): string => $id->value, $estimate->rowChunks[$anchored->source_anchor]),
+                $anchored->source_anchor,
+                isset($reconciledSet[$anchored->source_anchor]),
+            );
             if ($row->row_type === RowType::SectionHeader) {
                 $sectionRows[] = ['parent_id' => null, 'position' => $row->row_index,
                     'title' => $row->name, ...$provenance];
@@ -114,8 +160,13 @@ final readonly class CanonicalEstimateDocument
     /**
      * @param  AttachedEstimate  $estimate
      * @param  array{source_blob_sha256:string,remote_job_id:string,output_hash:string}  $source
+     * @param  array{
+     *     slice_receipts?: list<array<string, mixed>>,
+     *     row_provenance?: array<int|string, array<int|string, int>>,
+     *     total_provenance?: array<int|string, array<int|string, int>>
+     * }  $sliceProvenance
      */
-    public static function fromAttached(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
+    public static function fromAttached(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform, array $sliceProvenance = []): self
     {
         return self::mapEstimateArray(
             run: $run,
@@ -124,6 +175,7 @@ final readonly class CanonicalEstimateDocument
             procurement: $procurement,
             platform: $platform,
             deterministicNative: false,
+            sliceProvenance: $sliceProvenance,
         );
     }
 
@@ -162,6 +214,11 @@ final readonly class CanonicalEstimateDocument
     /**
      * @param  AttachedEstimate  $estimate
      * @param  array<string, mixed>  $source
+     * @param  array{
+     *     slice_receipts?: list<array<string, mixed>>,
+     *     row_provenance?: array<int|string, array<int|string, int>>,
+     *     total_provenance?: array<int|string, array<int|string, int>>
+     * }  $sliceProvenance
      */
     private static function mapEstimateArray(
         AnalysisRunSnapshot $run,
@@ -170,6 +227,7 @@ final readonly class CanonicalEstimateDocument
         ?int $procurement,
         ?int $platform,
         bool $deterministicNative,
+        array $sliceProvenance = [],
     ): self {
         /** @var array<string, string> $resourceSourceLocations */
         $resourceSourceLocations = [];
@@ -199,13 +257,41 @@ final readonly class CanonicalEstimateDocument
             }
         }
         unset($source['row_diagnostics']);
-        $provenance = static fn (?string $location): array => [
-            'analysis_provenance' => CanonicalJson::encode([
-                'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
-                'recipe_hash' => $run->recipe->hash->hex, ...$source, 'source_location' => $location,
-            ]),
-            'analysis_provenance_schema_version' => 2,
-        ];
+
+        /** @var array<int, array<string, mixed>> $sliceReceipts */
+        $sliceReceipts = [];
+        foreach ($sliceProvenance['slice_receipts'] ?? [] as $entry) {
+            if (is_int($entry['slice_index'] ?? null)) {
+                $sliceReceipts[$entry['slice_index']] = $entry;
+            }
+        }
+        $estimateOrdinalKey = (string) $estimate['ordinal'];
+        $rowSliceMap = $sliceProvenance['row_provenance'][$estimateOrdinalKey] ?? [];
+        $totalSliceMap = $sliceProvenance['total_provenance'][$estimateOrdinalKey] ?? [];
+
+        $provenance = static function (?string $location, ?int $sliceIndex = null) use ($run, $source, $sliceReceipts): array {
+            $effectiveSource = $source;
+            if ($sliceIndex !== null && isset($sliceReceipts[$sliceIndex])) {
+                $sliceReceipt = $sliceReceipts[$sliceIndex];
+                $effectiveSource = [
+                    ...$source,
+                    'slice_index' => $sliceIndex,
+                    'physical_call_id' => $sliceReceipt['physical_call_id'] ?? null,
+                    'remote_job_id' => $sliceReceipt['remote_job_id'] ?? ($source['remote_job_id'] ?? null),
+                    'output_hash' => $sliceReceipt['output_hash'] ?? ($source['output_hash'] ?? null),
+                ];
+            } elseif ($sliceReceipts !== [] && $location === null) {
+                $effectiveSource['slice_receipts'] = array_values($sliceReceipts);
+            }
+
+            return [
+                'analysis_provenance' => CanonicalJson::encode([
+                    'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
+                    'recipe_hash' => $run->recipe->hash->hex, ...$effectiveSource, 'source_location' => $location,
+                ]),
+                'analysis_provenance_schema_version' => 2,
+            ];
+        };
         $sections = $subsections = $workTypeRows = $items = $resources = $totals = [];
         $section = $subsection = null;
         foreach ($estimate['rows'] as $row) {
@@ -213,7 +299,8 @@ final readonly class CanonicalEstimateDocument
             if (! is_int($index)) {
                 throw new \InvalidArgumentException('Canonical attached row index must be an integer.');
             }
-            $evidence = $provenance($row['source_location']);
+            $rowSliceIndex = $rowSliceMap[$index] ?? $rowSliceMap[(string) $index] ?? null;
+            $evidence = $provenance($row['source_location'], $rowSliceIndex);
             if ($row['row_type'] === 'section_header') {
                 $sections[] = ['parent_id' => null, 'position' => $index, 'title' => $row['name'], ...$evidence];
                 $section = $index;
@@ -297,16 +384,17 @@ final readonly class CanonicalEstimateDocument
                     'price_base' => $resource['price_base'] ?? null, 'price_curr' => $resource['price_curr'] ?? null,
                     'index_code' => $resource['index_code'] ?? null, 'index_value' => $resource['index_value'] ?? null,
                     'is_deductible' => $resource['is_deductible'] ?? false,
-                    'transport_cost' => $resource['transport_cost'] ?? null, 'zsr_cost' => $resource['zsr_cost'] ?? null, ...$provenance($resLocation)];
+                    'transport_cost' => $resource['transport_cost'] ?? null, 'zsr_cost' => $resource['zsr_cost'] ?? null, ...$provenance($resLocation, $rowSliceIndex)];
             }
         }
         foreach ($estimate['totals'] as $position => $node) {
             $rawKind = $node['kind'] ?? null;
             $kind = $rawKind !== null ? (TotalKind::tryFrom($rawKind)
                 ?? throw new \InvalidArgumentException('Unsupported total kind: '.$rawKind))->value : null;
+            $totalSliceIndex = $totalSliceMap[$node['node_id']] ?? null;
             $totals[] = ['position' => $position, 'label' => $node['label'], 'kind' => $kind,
                 'rate' => $node['rate'] ?? null, 'amount' => $node['value'], 'chapter_number' => $node['chapter_number'] ?? null,
-                'source_node_id' => $node['node_id'], 'source_parent_node_id' => $node['parent_id'], ...$provenance($node['source_location'])];
+                'source_node_id' => $node['node_id'], 'source_parent_node_id' => $node['parent_id'], ...$provenance($node['source_location'], $totalSliceIndex)];
         }
         $passport = $estimate['passport'] ?? null;
         $passportJson = null;
@@ -370,7 +458,7 @@ final readonly class CanonicalEstimateDocument
             'rows_extracted' => count($items),
             'validation_status' => $deterministicNative ? 'valid' : 'valid_unverified_coverage',
             'validation_notes' => $deterministicNative ? null : CanonicalJson::encode([AttachedEstimateContract::COVERAGE_NOTE]),
-            ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null),
+            ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null, $sliceReceipts !== [] ? null : null),
         ];
 
         return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals);
@@ -380,10 +468,136 @@ final readonly class CanonicalEstimateDocument
      * @param  list<string>  $chunks
      * @return array{analysis_provenance:string,analysis_provenance_schema_version:int}
      */
-    private static function provenance(StitchedEstimate $estimate, array $chunks, ?string $anchor): array
+    private static function provenance(StitchedEstimate $estimate, array $chunks, ?string $anchor, bool $reconciledBoundary = false): array
     {
-        return ['analysis_provenance' => CanonicalJson::encode(['analysis_run_id' => $estimate->plan->run->id->value,
-            'document_version_id' => $estimate->plan->run->documentVersionId, 'recipe_hash' => $estimate->plan->run->recipe->hash->hex,
-            'representation_hash' => $estimate->plan->run->representationHash->hex, 'chunk_ids' => $chunks, 'source_anchor' => $anchor]), 'analysis_provenance_schema_version' => 1];
+        $payload = [
+            'analysis_run_id' => $estimate->plan->run->id->value,
+            'document_version_id' => $estimate->plan->run->documentVersionId,
+            'recipe_hash' => $estimate->plan->run->recipe->hash->hex,
+            'representation_hash' => $estimate->plan->run->representationHash->hex,
+            'chunk_ids' => $chunks,
+            'source_anchor' => $anchor,
+        ];
+        if ($reconciledBoundary) {
+            $payload['reconciled_boundary'] = true;
+        }
+
+        return ['analysis_provenance' => CanonicalJson::encode($payload), 'analysis_provenance_schema_version' => 1];
+    }
+
+    /** @param list<FlatTotalNode> $totals */
+    private static function resolveStitchedTotalAmount(array $totals): ?string
+    {
+        $candidates = [null, null, null];
+        foreach ($totals as $node) {
+            if ($node->value === null || $node->kind === TotalKind::ReturnableInformational) {
+                continue;
+            }
+            if ($node->chapter_number !== null) {
+                continue;
+            }
+            $label = mb_strtolower(trim($node->label));
+            if (preg_match('/\b(раздел\w*|подраздел\w*|глав\w*|позиц\w*|материал\w*|оборудован\w*|прямые\s+затраты|накладн\w*|сметн\w*\s+прибыл\w*)\b/u', $label) === 1) {
+                continue;
+            }
+
+            $isGrandLabel = in_array($label, [
+                'всего по смете',
+                'всего по акту',
+                'всего с ндс',
+                'итого с ндс',
+                'всего по сводному сметному расчету',
+                'всего по объектной смете',
+            ], true);
+            $isEstimateSubtotalLabel = in_array($label, [
+                'итого по смете',
+                'итого по акту',
+                'итого без ндс',
+                'всего без ндс',
+                'итого по сводному сметному расчету',
+                'итого по объектной смете',
+            ], true);
+
+            if ($node->kind === TotalKind::GrandTotal || ($isGrandLabel && ($node->kind === null || $node->kind === TotalKind::Total))) {
+                $candidates[0] ??= $node->value;
+            } elseif ($node->parent_id === null
+                && $node->kind === TotalKind::SubtotalWithCompensation
+                && ($isGrandLabel || $isEstimateSubtotalLabel || str_contains($label, 'смет') || str_contains($label, 'акт'))) {
+                $candidates[1] ??= $node->value;
+            } elseif ($node->parent_id === null
+                && $isEstimateSubtotalLabel
+                && in_array($node->kind, [null, TotalKind::Total, TotalKind::SubtotalNoVat], true)) {
+                $candidates[2] ??= $node->value;
+            }
+        }
+
+        return $candidates[0] ?? $candidates[1] ?? $candidates[2];
+    }
+
+    /** @param list<AnchoredEstimateRow> $rows */
+    private static function inferCalcMethod(array $rows): ?string
+    {
+        $hasBase = false;
+        $hasIndex = false;
+        $hasResources = false;
+        foreach ($rows as $anchored) {
+            $row = $anchored->row;
+            if ($row->unit_price_base !== null || $row->total_price_base !== null) {
+                $hasBase = true;
+            }
+            if ($row->index_value !== null || $row->index_code !== null) {
+                $hasIndex = true;
+            }
+            if ($row->resources !== []) {
+                $hasResources = true;
+            }
+        }
+
+        if ($hasBase && $hasResources) {
+            return CalcMethod::ResourceIndex->value;
+        }
+        if ($hasBase || $hasIndex) {
+            return CalcMethod::BaseIndex->value;
+        }
+        if ($hasResources) {
+            return CalcMethod::Resource->value;
+        }
+
+        return null;
+    }
+
+    /** @param list<FlatTotalNode> $totals */
+    private static function inferTaxRegime(array $totals): ?string
+    {
+        $hasCompensation = false;
+        $vatRate = null;
+        foreach ($totals as $node) {
+            if ($node->kind === TotalKind::InputVatCompensation) {
+                $hasCompensation = true;
+            }
+            if ($node->kind === TotalKind::Vat && $node->rate !== null && is_numeric($node->rate)) {
+                $vatRate = $node->rate;
+            }
+        }
+
+        if ($vatRate !== null) {
+            if (bccomp($vatRate, '5', 2) === 0) {
+                return TaxRegime::UsnVat5->value;
+            }
+            if (bccomp($vatRate, '7', 2) === 0) {
+                return TaxRegime::UsnVat7->value;
+            }
+            if (bccomp($vatRate, '22', 2) === 0) {
+                return TaxRegime::OsnoVat22->value;
+            }
+            if (bccomp($vatRate, '20', 2) === 0) {
+                return TaxRegime::TransitionalVat20->value;
+            }
+            if (bccomp($vatRate, '10', 2) === 0) {
+                return TaxRegime::ReducedVat10->value;
+            }
+        }
+
+        return $hasCompensation ? TaxRegime::UsnNoVatCompensation->value : null;
     }
 }

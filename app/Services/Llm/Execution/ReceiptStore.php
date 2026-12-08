@@ -20,9 +20,12 @@ final readonly class ReceiptStore
 {
     public const int MAX_BYTES = 16_777_216;
 
+    // AgentHub terminal receipts embed the remote receipt + JSON-escaped result string (up to 16 MiB, 36 MiB transport envelope).
+    private const int MAX_AGENTHUB_TERMINAL_BODY_BYTES = 37_748_736;
+
     // JSON can expand each body byte to a six-byte escape (for example, \u0000).
     // Keep the accepted response bound unchanged while allowing its complete v1 envelope.
-    private const int MAX_ENVELOPE_BYTES = self::MAX_BYTES * 6;
+    private const int MAX_ENVELOPE_BYTES = self::MAX_AGENTHUB_TERMINAL_BODY_BYTES * 6;
 
     public function __construct(private ReceiptPolicies $policies) {}
 
@@ -30,7 +33,7 @@ final readonly class ReceiptStore
     public function put(ProviderCall $call, int $status, string $body, array $headers = []): VerifiedReceipt
     {
         TransactionGuard::forbidActive('Receipt object I/O', null, 'Receipt object I/O is forbidden inside DB transactions.');
-        if (! $call->claimed || $status < 100 || $status > 599 || strlen($body) > self::MAX_BYTES - 4096) {
+        if (! $call->claimed || $status < 100 || $status > 599 || strlen($body) > self::maxBodyBytesFor($call)) {
             throw new OperationDenied('invalid_receipt_capture');
         }
         $normalizedHeaders = self::normalizePersistedHeaders($headers);
@@ -125,7 +128,7 @@ final readonly class ReceiptStore
                 || ($value['send_authorization_token'] ?? null) !== $call->authorization->sendAuthorizationToken
                 || ($value['purpose'] ?? null) !== $call->purpose->value || ! is_int($value['status'] ?? null) || ! is_string($value['body'] ?? null)
                 || $value['status'] < 100 || $value['status'] > 599
-                || strlen($value['body']) > self::MAX_BYTES - 4096 || ! $call->claimed
+                || strlen($value['body']) > self::maxBodyBytesFor($call) || ! $call->claimed
                 || CanonicalJson::encode($value) !== $bytes) {
                 throw new ReceiptUnavailable('Receipt identity/codec mismatch.');
             }
@@ -162,6 +165,13 @@ final readonly class ReceiptStore
         } catch (\JsonException $failure) {
             throw new ReceiptUnavailable('Partial receipt is not evidence.', previous: $failure);
         }
+    }
+
+    private static function maxBodyBytesFor(ProviderCall $call): int
+    {
+        return $call->context->provider === 'agenthub'
+            ? self::MAX_AGENTHUB_TERMINAL_BODY_BYTES
+            : self::MAX_BYTES;
     }
 
     /**

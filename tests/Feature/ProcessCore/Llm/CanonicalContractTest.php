@@ -9,7 +9,6 @@ use App\Enums\Llm\StructuredDisposition as Decision;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
 use App\Services\Llm\Schema\ProviderSchemaCompiler;
 use App\Services\Llm\Validation\StructuredTaskValidator;
-use App\Services\Procurement\Extraction\Pipeline\ExtractionContract;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -18,7 +17,7 @@ pest()->group('structured-extraction-contract');
 
 test('canonical schema проверяется до hydration, decimal precision и flat totals depth5 сохраняются при roundtrip', function (): void {
     AiFixtures::ensurePromptsSeeded();
-    $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+    $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $validator = app(StructuredTaskValidator::class);
     $result = $validator->validate($task, AiFixtures::raw(), 'STOP');
     expect($result->disposition)->toBe(Decision::Accepted)->and($result->data)->toBeInstanceOf(ExtractionOutput::class);
@@ -57,7 +56,7 @@ test('full canonical constraints отвергают model JSON до принят
         default => json_encode($payload, JSON_THROW_ON_ERROR),
     };
     AiFixtures::ensurePromptsSeeded();
-    $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+    $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $result = app(StructuredTaskValidator::class)->validate($task, $raw, 'STOP');
     expect($result->disposition)->toBe(Decision::InvalidSchema)->and($result->data)->toBeNull()
         ->and(DB::table('prc_analysis_chunks')->count())->toBe(0)
@@ -88,7 +87,7 @@ test('anchors ranges units arithmetic coverage и parent forest проверяю
         default => null,
     };
     AiFixtures::ensurePromptsSeeded();
-    $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+    $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $result = app(StructuredTaskValidator::class)->validate($task, json_encode($payload, JSON_THROW_ON_ERROR), 'STOP');
     expect($result->disposition)->toBe(Decision::InvalidSemantics)->and($result->errors)->toContain($error)->and($result->data)->toBeNull();
 })->with([
@@ -99,7 +98,7 @@ test('anchors ranges units arithmetic coverage и parent forest проверяю
 
 test('provider outcomes не принимают prefix rows и не запускают скрытую continuation или reask', function (string $reason, string $raw, bool $unexpected, Decision $expected): void {
     AiFixtures::ensurePromptsSeeded();
-    $task = (new ExtractionContract)->task(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
+    $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $calls = DB::table('llm_provider_calls')->count();
     $result = app(StructuredTaskValidator::class)->validate($task, $raw === 'fixture' ? AiFixtures::raw() : $raw, $reason, unexpectedContent: $unexpected);
     expect($result->disposition)->toBe($expected)->and($result->data)->toBeNull()

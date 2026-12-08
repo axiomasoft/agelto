@@ -6,7 +6,9 @@ namespace App\Dto\Procurement\Ai\Extraction;
 
 use App\Dto\Llm\Requests\StructuredResult;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
+use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\ChunkKey;
 use App\Dto\Procurement\Ai\Planning\PageRange;
@@ -31,7 +33,7 @@ final readonly class ValidatedChunk
 
     public ChunkKey $key;
 
-    /** @param StructuredResult<ExtractionOutput|PageExtractionOutput> $result */
+    /** @param StructuredResult<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> $result */
     public function __construct(
         public ProcessUuid $id,
         public AnalysisWindowSnapshot $window,
@@ -40,7 +42,12 @@ final readonly class ValidatedChunk
         public ArtifactRef $outputRef,
         StructuredResult $result,
     ) {
-        if ($result->disposition !== StructuredDisposition::Accepted || ! ($result->data instanceof ExtractionOutput || $result->data instanceof PageExtractionOutput) || $outputOrdinal < 0) {
+        if ($result->disposition !== StructuredDisposition::Accepted
+            || ! ($result->data instanceof ExtractionOutput
+                || $result->data instanceof ExtractionOutputV2
+                || $result->data instanceof PageExtractionOutput
+                || $result->data instanceof PageExtractionOutputV2)
+            || $outputOrdinal < 0) {
             throw new \InvalidArgumentException('Only validated output can become a chunk.');
         }
         $this->subrangeKey = $window->subrangeKey($range);
