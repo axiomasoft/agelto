@@ -25,6 +25,7 @@ use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\LlmProviderFactory;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
@@ -37,6 +38,7 @@ use App\Services\Procurement\Screening\ScreeningHandler;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -60,6 +62,12 @@ test('production container registers all real analysis handlers without configur
     Http::assertNothingSent();
 });
 
+/** Rerun routes through the policies; these tests cover its journal and history guards, so they pin the registered connection. */
+function pinRegisteredConnection(): void
+{
+    app()->instance(AnalysisTargetSelector::class, new DefaultEnvTargetSelector(app(AnalysisProviderConnections::class)));
+}
+
 function acceptedRetainedScreening(): Analysis
 {
     [$work,$lease,$window,$period] = ScreeningRuntimeFixtures::work();
@@ -81,6 +89,7 @@ function acceptedRetainedScreening(): Analysis
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     app(AnalysisProviderConnections::class)->register(new AnalysisProviderConnection($window->run->recipe->llm,
         'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-only'), preferred: true);
+    pinRegisteredConnection();
 
     return Analysis::query()->sole();
 }
@@ -177,6 +186,7 @@ test('manual reanalysis cannot bypass unresolved provider spending after extract
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     app(AnalysisProviderConnections::class)->register(new AnalysisProviderConnection($window->run->recipe->llm,
         'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-only'), preferred: true);
+    pinRegisteredConnection();
     expect(fn () => app(RerunAnalysisAction::class)->run(Analysis::query()->sole()))
         ->toThrow(InvalidArgumentException::class, 'resolved provider history');
     expect(DB::table('prc_analysis_runs')->count())->toBe(1)
