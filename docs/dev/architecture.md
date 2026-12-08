@@ -115,10 +115,10 @@ Agelto — внутренний инструмент операторов и к�
   [смена S3-провайдера](runbooks/storage-provider-switch.md).
 - `Dto/` / `Enums/` — доменные контракты и enum'ы; размещение внутри доменной папки — по правилу
   подобластей, см. «Правило размещения внутри доменной папки слоя» ниже.
-- `Jobs/Procurement/` — очереди (`PipelineJob` — общий абстракт, `PrepareDocumentJob`,
-  `ScreeningJob`, `EstimateExtractionJob`).
-- `Console/Commands/{Procurement,Ai}/` — artisan-команды пайплайна (`pipeline:*`, `crawler:*`,
-  `ai:*`) — шпаргалка [`commands.md`](commands.md).
+- `Jobs/Procurement/` — задания очередей Process Core: общий `ExecuteWorkJob` исполняет любую стадию через
+  `StageRegistry` ([Process Core](process-core.md)).
+- `Console/Commands/{Process,Platform,Procurement,Llm,Reference}/` — artisan-команды (`process:*`, `platform:*`,
+  `pipeline:status`, `ai:*`, `estimate:*`, `llm:*`) — шпаргалка [`commands.md`](commands.md).
 - `Filament/Resources/Procurement/**` — админ-панель, см. [`admin-panel.md`](admin-panel.md).
 
 ### Правило размещения внутри доменной папки слоя
@@ -161,7 +161,7 @@ worker-контейнере `horizon`; повтор job не должен дуб
 
 - [`0001-prc-megadomain.md`](adr/0001-prc-megadomain.md) — таксономия `prc_`-мегадомена.
 - [`0002-prism-transport-facade.md`](adr/0002-prism-transport-facade.md) — транспорт LLM за собственным контрактом (Prism удалён, контракт — `ProviderWireCodec`).
-- [`0003-row-range-plus-windowed-fallback.md`](adr/0003-row-range-plus-windowed-fallback.md) — row-range + windowed fallback.
+- [`0003-row-range-plus-windowed-fallback.md`](adr/0003-row-range-plus-windowed-fallback.md) — извлечение смет окнами с планом покрытия.
 - [`0004-jsonb-for-non-estimate-results.md`](adr/0004-jsonb-for-non-estimate-results.md) — результат не-смет в jsonb.
 - [`0005-protected-prompts.md`](adr/0005-protected-prompts.md) — `is_protected` промты read-only в админке.
 - [`0006-bounded-contexts-as-folders.md`](adr/0006-bounded-contexts-as-folders.md) — подомены выражаются папками, namespace-ренейм в bounded contexts отклонён.

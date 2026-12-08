@@ -28,7 +28,7 @@ flowchart TD
 
     subgraph Egress["2. Сетевой маршрут (Egress)"]
         HostRoute["Хост: ip route replace VDS_IP/32 via LAN_GW<br/>(в обход туннеля Amnezia VPN amn0)"]
-        ProxyRoute["ProxyResolver -> VDS Proxy (eis.audit / default)<br/>+ SourceTlsTrust (russian-trusted-ca.pem)"]
+        ProxyRoute["Proxyma: профиль маршрутов (eis.audit / default) -> VDS Proxy<br/>+ SourceTlsTrust (russian-trusted-ca.pem)"]
         HostRoute --> ProxyRoute
     end
 

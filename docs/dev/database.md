@@ -105,7 +105,7 @@ PostgreSQL `ENUM` не используются). `CHECK` проверяют т�
   во внешнее хранилище выносится только крупная нагрузка, диск указывается явно;
 - `prc_estimates.validation_notes` (jsonb, список строк) — текстовые заметки проверки уровня сметы;
 - `unit_base` / `unit_multiplier` у позиций и ресурсов — детерминированный разбор единицы
-  («100 м2» → `м2` / `100`), пишет нормализатор в `EstimatePersister`;
+  («100 м2» → `м2` / `100`), считает `UnitNormalizer` при материализации сметы (`CanonicalEstimateDocument`);
 - `prc_estimate_items.quality` (jsonb, NULL = позиция прочитана полностью) — неопределённость
   позиции, а не величина источника: ключ `model` — пометка модели (`unreadable`), ключ
   `validator` — построчная аномалия проверки (`arithmetic_mismatch`, `numbering_gap`). Пишется
@@ -175,16 +175,17 @@ PostgreSQL `ENUM` не используются). `CHECK` проверяют т�
 (`SETTINGS_CACHE_ENABLED`, по умолчанию включён; `SETTINGS_CACHE_STORE=redis`); локальный memo
 выключен, поэтому правка видна всем процессам сразу. URL и учётные данные прокси здесь не хранятся.
 
-- **Один активный анализ на версию документа и шаг:** частичный уникальный индекс
-  `prc_ai_analyses_active_version_step_unique` — `(document_version_id, step) WHERE superseded_at IS
-  NULL AND is_shadow = false`. Обычный `unique(key, version)` — у `llm_prompts`.
-  `prc_estimates` — unique `(analysis_id, ordinal)`, а не на `analysis_id`: один анализ порождает
-  несколько смет.
-- **Теневые анализы** (`is_shadow=true`) вне активного индекса и не влияют на статусы документа;
-  служат для сравнения с локальной моделью (`ShadowDispatch`).
-- **Повторный прогон:** после успешного сохранения нового анализа той же версии документа сметы
-  вытесненного анализа удаляются в той же транзакции (`EstimatePersister`), дублей витрины нет;
-  история прогонов остаётся в `prc_ai_analyses` и таблицах вызовов.
+- **Один активный принятый результат на версию документа и шаг:** частичный уникальный индекс
+  `prc_ai_analyses_active_version_step_unique` — `(document_version_id, step) WHERE superseded_at IS NULL AND
+  is_shadow = false`. Новый принятый результат помечает прежний `superseded_at`; история остаётся. Обычный
+  `unique(key, version)` — у `llm_prompts`.
+- **Владелец сметы:** строка `prc_estimates` принадлежит либо анализу (`analysis_id`), либо прогону (`analysis_run_id`),
+  ровно одному из двух (`prc_estimates_analysis_owner_check`); порядковый номер уникален в пределах владельца
+  (`(analysis_id, ordinal)`, `(analysis_run_id, ordinal)`): один прогон порождает несколько смет.
+- **Повторный прогон не удаляет сметы:** `EstimateWriter` только добавляет строки, а какой прогон показывать, решает
+  выбор основного ([кандидатные прогоны](parsing/multi-estimate.md#основная-и-кандидатные-разборы)).
+- **Теневые анализы:** колонка `is_shadow` остаётся и исключена из активного индекса, но ни один писатель не создаёт
+  `is_shadow = true`.
 - **Каскады:** иерархия смет и детальных `prc_*` связана явным `cascadeOnDelete`, а не `RESTRICT`
   (иначе блокировались бы переразбор и сборка мусора); `prc_procurement_parties.procurement_id` —
   обычный внешний ключ.
