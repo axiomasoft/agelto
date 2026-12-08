@@ -5,6 +5,7 @@ import {
     buildDownloadRefererRule,
     buildRedirectAllowRule,
     buildRedirectBlockRule,
+    buildWorkTabMediaBlockRule,
     evaluateTier2CompletionItem,
     filterProxyBypassList,
     isLoopbackHttpUrl,
@@ -33,6 +34,7 @@ const authAttempts = new Map();
 const DNR_REFERER_RULE_ID = 910001;
 const DNR_REDIRECT_BLOCK_RULE_ID = 910002;
 const DNR_REDIRECT_ALLOW_RULE_ID = 910003;
+const DNR_WORK_TAB_MEDIA_BLOCK_RULE_ID = 910004;
 let activeDownloadJob = null; // { job, mode, challengeRetried, dnrRuleId, tier2DownloadId, tier2Completed, aborted, relativeFilename }
 let activeRedirectTracker = null;
 let tier2HeartbeatTimer = null;
@@ -415,6 +417,27 @@ async function clearDownloadRefererRule(dnrApi = null) {
             removeRuleIds: [DNR_REFERER_RULE_ID, DNR_REDIRECT_BLOCK_RULE_ID, DNR_REDIRECT_ALLOW_RULE_ID],
         });
     } catch {}
+}
+
+export async function syncWorkTabMediaBlockRule(dnrApi = null) {
+    const api = dnrApi || (typeof chrome !== 'undefined' ? chrome.declarativeNetRequest : undefined);
+    if (!api?.updateSessionRules) return false;
+    const ownedTabIds = [];
+    for (const entry of managedTabs.values()) {
+        if (entry?.ownedByExtension && Number.isInteger(entry.tabId) && entry.tabId > 0) {
+            ownedTabIds.push(entry.tabId);
+        }
+    }
+    const rule = buildWorkTabMediaBlockRule(DNR_WORK_TAB_MEDIA_BLOCK_RULE_ID, ownedTabIds);
+    try {
+        await api.updateSessionRules({
+            removeRuleIds: [DNR_WORK_TAB_MEDIA_BLOCK_RULE_ID],
+            addRules: rule ? [rule] : [],
+        });
+        return Boolean(rule);
+    } catch {
+        return false;
+    }
 }
 
 async function ensureOffscreenDocument() {
@@ -843,10 +866,11 @@ if (typeof chrome !== 'undefined' && chrome.downloads?.onChanged) {
 // Card Tab Automation (with DW-5 chrome-error:// & bounded retry backoff)
 // =========================================================================
 
-async function handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn) {
+async function handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn, dnrApi = null) {
     managedTabs.delete(work.id);
     if (entry.ownedByExtension) {
         await tabsApi.remove(tabId).catch(() => {});
+        await syncWorkTabMediaBlockRule(dnrApi);
     }
     const retry = workTabRetries.recordChromeError(work.id, nowFn(), 'eis_error_page');
     if (retry.exhausted) {
@@ -869,6 +893,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
     const tabId = entry.tabId;
     const tabsApi = deps.tabs || (typeof chrome !== 'undefined' ? chrome.tabs : undefined);
     const scriptingApi = deps.scripting || (typeof chrome !== 'undefined' ? chrome.scripting : undefined);
+    const dnrApi = deps.declarativeNetRequest || null;
     const requestFn = deps.request || request;
     const nowFn = deps.now || Date.now;
     try {
@@ -878,7 +903,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
         // DW-5: never hang forever or spin infinitely on `chrome-error://` tabs owned by the extension.
         if (typeof tab.url === 'string' && tab.url.startsWith('chrome-error://')) {
             if (tab.status === 'complete' || nowFn() - entry.openedAt > 15000) {
-                return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn);
+                return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn, dnrApi);
             }
             return false;
         }
@@ -888,6 +913,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
                 managedTabs.delete(work.id);
                 if (entry.ownedByExtension) {
                     await tabsApi.remove(tabId).catch(() => {});
+                    await syncWorkTabMediaBlockRule(dnrApi);
                 }
                 return 'timeout';
             }
@@ -904,7 +930,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
             probResult = prob?.result;
         } catch {
             // Error pages in Chromium often keep the destination `tab.url` while blocking script injection.
-            return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn);
+            return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn, dnrApi);
         }
         if (probResult) {
             const reply = await requestFn({ method: 'problem', work: work.id, url: work.url, reason: probResult });
@@ -916,6 +942,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
             workTabRetries.clear(work.id);
             if (entry.ownedByExtension) {
                 await tabsApi.remove(tabId).catch(() => {});
+                await syncWorkTabMediaBlockRule(dnrApi);
             }
             return true;
         }
@@ -929,7 +956,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
             });
             cardRes = res?.result;
         } catch {
-            return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn);
+            return await handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn, dnrApi);
         }
         if (cardRes?.fields) {
             const reply = await requestFn({ method: 'capture', work: work.id, url: tab.url, card: cardRes });
@@ -941,6 +968,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
             workTabRetries.clear(work.id);
             if (entry.ownedByExtension) {
                 await tabsApi.remove(tabId).catch(() => {});
+                await syncWorkTabMediaBlockRule(dnrApi);
             }
             return true;
         }
@@ -953,6 +981,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
 export async function ensureWorkTab(work, deps = {}) {
     if (!work || !work.id || !work.url) return false;
     const tabsApi = deps.tabs || (typeof chrome !== 'undefined' ? chrome.tabs : undefined);
+    const dnrApi = deps.declarativeNetRequest || (typeof chrome !== 'undefined' ? chrome.declarativeNetRequest : undefined);
     const requestFn = deps.request || request;
     const nowFn = deps.now || Date.now;
     if (operatorClosedWorks.has(work.id)) {
@@ -980,6 +1009,9 @@ export async function ensureWorkTab(work, deps = {}) {
         }
         managedTabs.delete(work.id);
         trackOperatorClosedWork(work.id);
+        if (entry.ownedByExtension) {
+            await syncWorkTabMediaBlockRule(dnrApi);
+        }
         return false;
     }
     if (!workTabRetries.canAttempt(work.id, nowFn())) {
@@ -992,9 +1024,19 @@ export async function ensureWorkTab(work, deps = {}) {
         trackManagedTab(work.id, entry);
         return await tryProcessManagedTab(work, entry, deps);
     }
+    if (typeof tabsApi.update === 'function' && dnrApi?.updateSessionRules) {
+        const created = await tabsApi.create({ url: 'about:blank', active: false }).catch(() => null);
+        if (created?.id) {
+            trackManagedTab(work.id, { tabId: created.id, openedAt: nowFn(), ownedByExtension: true });
+            await syncWorkTabMediaBlockRule(dnrApi);
+            await tabsApi.update(created.id, { url: work.url }).catch(() => null);
+        }
+        return false;
+    }
     const created = await tabsApi.create({ url: work.url, active: false }).catch(() => null);
     if (created?.id) {
         trackManagedTab(work.id, { tabId: created.id, openedAt: nowFn(), ownedByExtension: true });
+        await syncWorkTabMediaBlockRule(dnrApi);
     }
     return false;
 }
@@ -1261,5 +1303,22 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
                 respond({ error: String(err?.message || err) });
             });
         return true;
+    });
+}
+
+if (typeof chrome !== 'undefined' && chrome.tabs?.onRemoved) {
+    chrome.tabs.onRemoved.addListener(tabId => {
+        let removedOwned = false;
+        for (const [workId, entry] of managedTabs.entries()) {
+            if (entry?.tabId === tabId) {
+                managedTabs.delete(workId);
+                if (entry.ownedByExtension) {
+                    removedOwned = true;
+                }
+            }
+        }
+        if (removedOwned) {
+            syncWorkTabMediaBlockRule().catch(() => {});
+        }
     });
 }

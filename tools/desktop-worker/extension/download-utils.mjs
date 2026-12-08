@@ -398,3 +398,24 @@ export class WorkTabRetryTracker {
         this.state.delete(workId);
     }
 }
+
+export const WORK_TAB_BLOCKED_RESOURCE_TYPES = Object.freeze(['image', 'media', 'font']);
+
+export function buildWorkTabMediaBlockRule(ruleId, tabIds) {
+    if (!Number.isInteger(ruleId) || ruleId <= 0 || !Array.isArray(tabIds)) {
+        return null;
+    }
+    const uniqueTabIds = [...new Set(tabIds.filter(id => Number.isInteger(id) && id > 0))];
+    if (uniqueTabIds.length === 0) {
+        return null;
+    }
+    return {
+        id: ruleId,
+        priority: 1,
+        action: { type: 'block' },
+        condition: {
+            tabIds: uniqueTabIds,
+            resourceTypes: [...WORK_TAB_BLOCKED_RESOURCE_TYPES],
+        },
+    };
+}

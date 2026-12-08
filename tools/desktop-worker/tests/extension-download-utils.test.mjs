@@ -6,6 +6,7 @@ import {
     buildDownloadRefererRule,
     buildRedirectAllowRule,
     buildRedirectBlockRule,
+    buildWorkTabMediaBlockRule,
     evaluateTier2CompletionItem,
     filterProxyBypassList,
     inspectInitialBytes,
@@ -764,6 +765,113 @@ test('native-host onDisconnect immediately aborts active Tier-1 and active/pendi
         assert.deepEqual(cancelled, [601]);
         assert.deepEqual(erased, [601]);
     }
+
+    _setTestState({ resetPort: true, downloadJob: null, clearWorkTabs: true });
+});
+
+test('buildWorkTabMediaBlockRule blocks image/media/font strictly for unique positive tabIds', () => {
+    assert.equal(buildWorkTabMediaBlockRule(910004, []), null);
+    assert.equal(buildWorkTabMediaBlockRule(910004, [0, -1, '5']), null);
+    assert.deepEqual(buildWorkTabMediaBlockRule(910004, [12, 12, 15]), {
+        id: 910004,
+        priority: 1,
+        action: { type: 'block' },
+        condition: {
+            tabIds: [12, 15],
+            resourceTypes: ['image', 'media', 'font'],
+        },
+    });
+});
+
+test('ensureWorkTab attaches image/media/font DNR block rule before navigating owned background tabs and removes it on completion', async () => {
+    _setTestState({ resetPort: true, downloadJob: null, clearWorkTabs: true });
+
+    const events = [];
+    const tabs = new Map();
+    let nextTabId = 700;
+    const tabsApi = {
+        async query() {
+            return [...tabs.values()];
+        },
+        async create({ url, active }) {
+            const id = nextTabId++;
+            events.push({ op: 'create', id, url, active });
+            tabs.set(id, { id, url, status: 'loading' });
+            return { id, url };
+        },
+        async update(id, { url }) {
+            events.push({ op: 'update', id, url });
+            tabs.set(id, { id, url, status: 'complete' });
+            return { id, url };
+        },
+        async get(id) {
+            return tabs.get(id) || null;
+        },
+        async remove(id) {
+            events.push({ op: 'remove', id });
+            tabs.delete(id);
+        },
+    };
+    const dnrApi = {
+        async updateSessionRules({ removeRuleIds, addRules }) {
+            events.push({ op: 'dnr', removeRuleIds, addRules });
+        },
+    };
+    const scriptingApi = {
+        async executeScript({ func }) {
+            if (func.name === 'sourceProblem') {
+                return [{ result: null }];
+            }
+            return [{ result: { schema: 'eis.common_info_fields.v1', regNumber: '0123456789012345678', fields: [{ label: 'ИКЗ', value: '1'.repeat(36) }] } }];
+        },
+    };
+
+    const work = {
+        id: 'work-media-block-1',
+        url: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0123456789012345678',
+    };
+    const deps = {
+        tabs: tabsApi,
+        declarativeNetRequest: dnrApi,
+        scripting: scriptingApi,
+        request: async () => ({ ok: true }),
+    };
+
+    // 1. Opening background tab creates about:blank -> sets DNR rule -> navigates via tabs.update
+    assert.equal(await ensureWorkTab(work, deps), false);
+    assert.deepEqual(
+        events.map(e => e.op),
+        ['create', 'dnr', 'update'],
+    );
+    assert.equal(events[0].url, 'about:blank');
+    assert.equal(events[0].active, false);
+    assert.deepEqual(events[1].addRules, [
+        {
+            id: 910004,
+            priority: 1,
+            action: { type: 'block' },
+            condition: {
+                tabIds: [700],
+                resourceTypes: ['image', 'media', 'font'],
+            },
+        },
+    ]);
+    assert.equal(events[2].url, work.url);
+
+    // 2. Completing capture closes tab and removes the DNR rule
+    assert.equal(await ensureWorkTab(work, deps), true);
+    const lastDnr = events.filter(e => e.op === 'dnr').at(-1);
+    assert.deepEqual(lastDnr, { op: 'dnr', removeRuleIds: [910004], addRules: [] });
+
+    // 3. Operator-owned tab matching work.url does NOT attach the DNR block rule
+    const prevDnrCount = events.filter(e => e.op === 'dnr').length;
+    const operatorWork = {
+        id: 'work-operator-tab-1',
+        url: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=9999999999999999999',
+    };
+    tabs.set(800, { id: 800, url: operatorWork.url, status: 'loading' });
+    assert.equal(await ensureWorkTab(operatorWork, deps), false);
+    assert.equal(events.filter(e => e.op === 'dnr').length, prevDnrCount);
 
     _setTestState({ resetPort: true, downloadJob: null, clearWorkTabs: true });
 });
