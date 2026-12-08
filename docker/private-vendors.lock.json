@@ -40,6 +40,41 @@
           "version": "1.0.0"
         }
       ]
+    },
+    {
+      "key": "packman",
+      "repository": {
+        "host": "github.com",
+        "path": "axiomasoft/packman"
+      },
+      "commit": "3b432693f3a16b4f08569849c94fc5ff9cc9291b",
+      "packages": [
+        {
+          "name": "axiomasoft/packman",
+          "path": "packages/core",
+          "version": "0.1.2"
+        },
+        {
+          "name": "axiomasoft/packman-schema",
+          "path": "packages/schema",
+          "version": "0.1.2"
+        },
+        {
+          "name": "axiomasoft/packman-plugins",
+          "path": "packages/plugins",
+          "version": "0.1.2"
+        },
+        {
+          "name": "axiomasoft/packman-panels",
+          "path": "packages/panels",
+          "version": "0.1.2"
+        },
+        {
+          "name": "axiomasoft/packman-filament",
+          "path": "packages/filament",
+          "version": "0.1.2"
+        }
+      ]
     }
   ]
 }

@@ -47,7 +47,6 @@ use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\PageRuntimeFixtures;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 function procurementDocumentViewer(string $role = AnalystRole::class): User
 {

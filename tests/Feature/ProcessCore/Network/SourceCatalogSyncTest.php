@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;

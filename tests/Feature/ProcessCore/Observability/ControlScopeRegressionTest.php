@@ -16,7 +16,6 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 pest()->group('acquisition-operations');
 

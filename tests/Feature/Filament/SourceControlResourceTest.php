@@ -23,7 +23,6 @@ use Livewire\Livewire;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
     $this->crawler = EisCrawlerFactory::new()->create();

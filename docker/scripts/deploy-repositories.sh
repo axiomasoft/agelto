@@ -5,6 +5,9 @@ set -euo pipefail
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly root_dir="${script_dir%/scripts}"
 readonly vendor_manifest="$root_dir/private-vendors.lock.json"
+# Each repository gets its own read-only deploy key; vendors must match private-vendors.lock.json.
+readonly vendor_identities=(azguard proxyma packman)
+readonly identities=(agelto "${vendor_identities[@]}")
 
 mode=''
 profile=''
@@ -109,7 +112,7 @@ write_ssh_trust() {
     trap 'rm -f "$trust_file" "$config_file"' RETURN
     : > "$config_file"
     local identity
-    for identity in agelto azguard proxyma; do
+    for identity in "${identities[@]}"; do
         cat >> "$config_file" <<EOF
 Host github-$identity
     HostName github.com
@@ -198,32 +201,29 @@ verify_read_only() {
 prepare() {
     [[ $EUID -eq 0 ]] || fail 'prepare must run as root so private keys remain owned by deploy'
     write_ssh_trust
-    assert_key_pair "$(key_path agelto)" agelto
-    assert_key_pair "$(key_path azguard)" azguard
-    assert_key_pair "$(key_path proxyma)" proxyma
-    assert_ssh_alias github-agelto "$(key_path agelto)"
-    assert_ssh_alias github-azguard "$(key_path azguard)"
-    assert_ssh_alias github-proxyma "$(key_path proxyma)"
+    local identity
+    for identity in "${identities[@]}"; do
+        assert_key_pair "$(key_path "$identity")" "$identity"
+        assert_ssh_alias "github-$identity" "$(key_path "$identity")"
+    done
     pass 'separate GitHub SSH aliases, pinned host trust and 0700/0600 permissions are ready'
     printf '\nEnroll each public key as a read-only deploy key in its intended GitHub repository, then run sync:\n'
     printf '  Agelto (%s): ' "${PROFILE[AGELTO_REPOSITORY]}"; as_deploy ssh-keygen -lf "$(key_path agelto).pub"
-    printf '  AzGuard (from %s): ' "$vendor_manifest"; as_deploy ssh-keygen -lf "$(key_path azguard).pub"
-    printf '  Proxyma (from %s): ' "$vendor_manifest"; as_deploy ssh-keygen -lf "$(key_path proxyma).pub"
+    for identity in "${vendor_identities[@]}"; do
+        printf '  %s (from %s): ' "$identity" "$vendor_manifest"; as_deploy ssh-keygen -lf "$(key_path "$identity").pub"
+    done
     printf '  sudo %q sync --profile %q --enrollment-confirmed\n' "$0" "$profile"
 }
 
 sync() {
     [[ $EUID -eq 0 ]] || fail 'sync must run as root and delegates Git operations to deploy'
     "$enrollment_confirmed" || fail 'missing --enrollment-confirmed; enroll all public keys as read-only GitHub deploy keys first'
-    assert_key_pair "$(key_path agelto)" agelto
-    assert_key_pair "$(key_path azguard)" azguard
-    assert_key_pair "$(key_path proxyma)" proxyma
-    assert_ssh_alias github-agelto "$(key_path agelto)"
-    assert_ssh_alias github-azguard "$(key_path azguard)"
-    assert_ssh_alias github-proxyma "$(key_path proxyma)"
-    verify_enrollment github-agelto
-    verify_enrollment github-azguard
-    verify_enrollment github-proxyma
+    local identity
+    for identity in "${identities[@]}"; do
+        assert_key_pair "$(key_path "$identity")" "$identity"
+        assert_ssh_alias "github-$identity" "$(key_path "$identity")"
+        verify_enrollment "github-$identity"
+    done
 
     ensure_clean_checkout "${PROFILE[AGELTO_CHECKOUT_DIR]}" "${PROFILE[AGELTO_REPOSITORY]}" "${PROFILE[AGELTO_CANDIDATE_SHA]}" github-agelto
     local candidate_vendor_manifest="${PROFILE[AGELTO_CHECKOUT_DIR]}/docker/private-vendors.lock.json"
@@ -234,10 +234,8 @@ sync() {
     local vendor_values key repository sha
     vendor_values="$(python3 -B "$candidate_vendor_parser" --rows)" || fail 'invalid candidate vendor manifest'
     while IFS=$'\t' read -r key repository sha; do
-        case "$key:$repository" in
-            azguard:axiomasoft/azguard|proxyma:axiomasoft/proxyma) ;;
-            *) fail 'vendor repository/alias is not allowlisted' ;;
-        esac
+        [[ " ${vendor_identities[*]} " == *" $key "* && "$repository" == "axiomasoft/$key" ]] \
+            || fail 'vendor repository/alias is not allowlisted'
         ensure_clean_checkout "${PROFILE[AGELTO_CHECKOUT_DIR]}/local/vendors/$key" "$repository" "$sha" "github-$key"
         verify_read_only "${PROFILE[AGELTO_CHECKOUT_DIR]}/local/vendors/$key" "github-$key" "$repository"
     done <<< "$vendor_values"
@@ -270,7 +268,7 @@ fixture() {
     [[ "$fingerprint" == 'SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU' ]] || fail 'GitHub Ed25519 host key does not match the verified fingerprint'
 
     local alias key
-    for alias in agelto azguard proxyma; do
+    for alias in "${identities[@]}"; do
         key="$fixture_ssh/${alias}_deploy_ed25519"
         if [[ -e "$key" || -e "$key.pub" ]]; then
             [[ -f "$key" && ! -L "$key" && -f "$key.pub" && ! -L "$key.pub" ]] || fail "incomplete fixture key pair: $alias"
@@ -285,7 +283,7 @@ fixture() {
 
     local config="$fixture_ssh/config"
     : > "$config"
-    for alias in agelto azguard proxyma; do
+    for alias in "${identities[@]}"; do
         cat >> "$config" <<EOF
 Host github-$alias
     HostName github.com
@@ -301,7 +299,7 @@ Host github-$alias
 EOF
     done
     chmod 0600 "$config"
-    for alias in agelto azguard proxyma; do
+    for alias in "${identities[@]}"; do
         assert_ssh_alias "github-$alias" "$(key_path "$alias")"
         verify_enrollment "github-$alias"
     done

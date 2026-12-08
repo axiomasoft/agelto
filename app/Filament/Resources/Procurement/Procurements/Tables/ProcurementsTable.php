@@ -128,12 +128,12 @@ class ProcurementsTable
             default => 'Карточка не получена',
         };
 
-        $documentsCount = (int) ($record->getAttribute('documents_count') ?? 0);
+        $documentsCount = $record->documents_count ?? 0;
         if ($documentsCount > 0) {
             $badges[] = "Документы: {$documentsCount}";
         }
 
-        $estimatesCount = (int) ($record->getAttribute('estimates_count') ?? 0);
+        $estimatesCount = $record->estimates_count ?? 0;
         if ($estimatesCount > 0) {
             $badges[] = "Сметы: {$estimatesCount}";
         }

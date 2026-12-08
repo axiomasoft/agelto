@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Process\Policy;
 
+use App\Enums\Procurement\Process\Core\ManagedLane;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Settings\PipelineConcurrencySettings;
@@ -25,16 +26,6 @@ final readonly class ProcessLaneSettingsSynchronizer
         'publication_max_parallel' => 'supervisor-process-publication',
     ];
 
-    /** @var array<string, string> managed lane key => settings property */
-    private const array LANE_PROPERTIES = [
-        'download' => 'download_max_parallel',
-        'prepare' => 'prepare_max_parallel',
-        'analysis' => 'analysis_max_parallel_documents',
-        'analysis.screening' => 'analysis_max_parallel_documents',
-        'analysis.extraction' => 'analysis_max_parallel_documents',
-        'publication' => 'publication_max_parallel',
-    ];
-
     public function __construct(private ProcessTransaction $transaction) {}
 
     public static function acquireTransactionLock(): void
@@ -42,17 +33,15 @@ final readonly class ProcessLaneSettingsSynchronizer
         DB::selectOne("SELECT pg_advisory_xact_lock(hashtextextended('agelto.process_lanes_settings_sync', 0))");
     }
 
-    /** @return array<string, int> */
+    /** @return array<string, int> lane key => max running */
     public static function laneTargets(PipelineConcurrencySettings $settings): array
     {
-        return [
-            'download' => $settings->download_max_parallel,
-            'prepare' => $settings->prepare_max_parallel,
-            'analysis' => $settings->analysis_max_parallel_documents,
-            'analysis.screening' => $settings->analysis_max_parallel_documents,
-            'analysis.extraction' => $settings->analysis_max_parallel_documents,
-            'publication' => $settings->publication_max_parallel,
-        ];
+        $targets = [];
+        foreach (ManagedLane::cases() as $lane) {
+            $targets[$lane->value] = $lane->maxRunning($settings);
+        }
+
+        return $targets;
     }
 
     public function handle(SettingsSaved $event): void
@@ -68,11 +57,10 @@ final readonly class ProcessLaneSettingsSynchronizer
     {
         $this->validateAgainstHorizon($settings);
 
-        $laneTargets = self::laneTargets($settings);
-        $keys = array_keys($laneTargets);
+        $keys = array_map(static fn (ManagedLane $lane): string => $lane->value, ManagedLane::cases());
         $placeholders = LedgerRow::placeholders(count($keys));
 
-        $this->transaction->run(static function () use ($laneTargets, $keys, $placeholders): void {
+        $this->transaction->run(static function () use ($settings, $keys, $placeholders): void {
             self::acquireTransactionLock();
 
             $rows = LedgerRow::all(
@@ -109,12 +97,13 @@ final readonly class ProcessLaneSettingsSynchronizer
 
             $errors = [];
             foreach ($rows as $row) {
-                $laneKey = $row->string('lane_key');
+                $lane = ManagedLane::from($row->string('lane_key'));
+                $laneKey = $lane->value;
                 $laneId = $row->string('id');
-                $targetRunning = $laneTargets[$laneKey];
+                $targetRunning = $lane->maxRunning($settings);
                 $targetOutstanding = $targetRunning * 2;
                 $active = $reservationsByLaneId[$laneId] ?? ['outstanding' => 0, 'running' => 0];
-                $property = self::LANE_PROPERTIES[$laneKey];
+                $property = $lane->settingsProperty();
 
                 if ($targetRunning < $row->int('max_running') && $active['running'] > $targetRunning) {
                     $errors[$property][] = sprintf(
@@ -143,7 +132,7 @@ final readonly class ProcessLaneSettingsSynchronizer
             }
 
             foreach ($rows as $row) {
-                $maxRunning = $laneTargets[$row->string('lane_key')];
+                $maxRunning = ManagedLane::from($row->string('lane_key'))->maxRunning($settings);
                 $maxOutstanding = $maxRunning * 2;
 
                 if (

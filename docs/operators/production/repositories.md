@@ -31,7 +31,7 @@ sudo make -f docker/Makefile repositories:prepare PROFILE=docker/host/production
 ```
 
 Выведенный отпечаток должен быть `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU`.
-Зарегистрируйте три выведенных публичных ключа по отдельности в соответствующих репозиториях
+Зарегистрируйте четыре выведенных публичных ключа по отдельности в соответствующих репозиториях
 GitHub как **deploy keys только на чтение**. Никогда не выбирайте права на запись, не
 подставляйте личный ключ или токен и не включайте agent forwarding.
 
@@ -44,13 +44,13 @@ sudo make -f docker/Makefile repositories:sync PROFILE=docker/host/production-pr
 Helper отказывается работать при неподтверждённой регистрации, неверном ключе хоста GitHub,
 неверном или «украшенном» origin, любых изменённых или неотслеживаемых файлах, неполном SHA и
 checkout на ветку. Он забирает точный кандидат Agelto в detached-состоянии на SHA из профиля и
-оба коммита Azguard и Proxyma из строгого lock v2 в `local/vendors/{azguard,proxyma}`, после чего
-повторно использует проверку vendor. Каждый vendor предоставляет два явных path-пакета Composer,
-копируемых с `symlink:false`. Отдельные алиасы `github-agelto`, `github-azguard`,
-`github-proxyma` используют отдельные ключи только на чтение. Проверка «только чтение» — это
+коммиты Azguard, Proxyma и Packman из строгого lock v2 в `local/vendors/{azguard,proxyma,packman}`,
+после чего повторно использует проверку vendor. Каждый vendor предоставляет явные path-пакеты
+Composer, копируемые с `symlink:false`. Отдельные алиасы `github-agelto`, `github-azguard`,
+`github-proxyma`, `github-packman` используют отдельные ключи только на чтение. Проверка «только чтение» — это
 намеренно неудачный `git push --dry-run`, поэтому репозитории не изменяются.
 
-Сохраните отпечаток публичного ключа, канонические origin и все три полных SHA в обезличенной
+Сохраните отпечаток публичного ключа, канонические origin и все четыре полных SHA в обезличенной
 записи доказательств развёртывания. Никогда не копируйте туда байты приватного ключа, содержимое
 `known_hosts` или профиль.
 

@@ -39,7 +39,6 @@ use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\NetworkFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
-use Tests\Support\ProcessCore\ProxymaFixtures;
 
 pest()->group('source-catalog-lifecycle', 'catalog-retirement');
 

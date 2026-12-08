@@ -133,19 +133,18 @@ final class ProcessDiagnoseCommand extends Command
             return self::FAILURE;
         }
 
-        $tables = PackageSchema::tables();
-        if (! Schema::hasTable($tables['budgets'])) {
+        if (! Schema::hasTable(PackageSchema::table('budgets'))) {
             $this->error('Таблицы Proxyma не инициализированы.');
 
             return self::FAILURE;
         }
 
-        $rows = DB::table($tables['budgets'])->where('tenant_key', 'system')
+        $rows = DB::table(PackageSchema::table('budgets'))->where('tenant_key', 'system')
             ->orderBy('scope_key')->limit(100)->get(['scope_key', 'emission_interval_us', 'burst', 'max_inflight', 'cooldown_until']);
         $this->table(['Scope', 'Interval µs', 'Burst', 'Max inflight', 'Cooldown'],
             $rows->map(static fn ($row): array => array_values((array) $row))->all());
 
-        if (Schema::hasTable($tables['route_profiles']) && Schema::hasTable($tables['route_profile_members']) && Schema::hasTable($tables['routes'])) {
+        if (Schema::hasTable(PackageSchema::table('route_profiles')) && Schema::hasTable(PackageSchema::table('route_profile_members')) && Schema::hasTable(PackageSchema::table('routes'))) {
             $profileKeys = array_values(array_unique(array_filter(array_map(
                 static fn (StageCode $stage): ?string => $definition->stageRouteProfileKey($stage),
                 [StageCode::Listing, StageCode::Detail, StageCode::StatusRefresh],
@@ -153,14 +152,14 @@ final class ProcessDiagnoseCommand extends Command
             if ($profileKeys !== []) {
                 $profileRows = [];
                 foreach ($profileKeys as $key) {
-                    $profileId = DB::table($tables['route_profiles'])
+                    $profileId = DB::table(PackageSchema::table('route_profiles'))
                         ->where('tenant_key', 'system')
                         ->where('profile_key', $key)
                         ->whereNull('retired_at')
                         ->value('id');
                     $activeMembers = is_string($profileId)
-                        ? DB::table($tables['route_profile_members'].' as m')
-                            ->join($tables['routes'].' as r', 'r.id', '=', 'm.route_id')
+                        ? DB::table(PackageSchema::table('route_profile_members').' as m')
+                            ->join(PackageSchema::table('routes').' as r', 'r.id', '=', 'm.route_id')
                             ->where('m.tenant_key', 'system')
                             ->where('m.profile_id', $profileId)
                             ->whereNull('r.retired_at')
@@ -173,8 +172,8 @@ final class ProcessDiagnoseCommand extends Command
             }
         }
 
-        if (Schema::hasTable($tables['route_health'])) {
-            $unhealthy = DB::table($tables['route_health'])
+        if (Schema::hasTable(PackageSchema::table('route_health'))) {
+            $unhealthy = DB::table(PackageSchema::table('route_health'))
                 ->where('tenant_key', 'system')
                 ->whereIn('state', ['open', 'half_open'])
                 ->orderBy('route_id')
@@ -188,7 +187,8 @@ final class ProcessDiagnoseCommand extends Command
             }
         }
 
-        if (Schema::hasTable($tables['attempts'])) {
+        $attemptsTable = PackageSchema::table('attempts');
+        if (Schema::hasTable($attemptsTable)) {
             $load = DB::selectOne("
                 SELECT
                     COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '5 minutes') AS req_5m,
@@ -197,7 +197,7 @@ final class ProcessDiagnoseCommand extends Command
                     COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes') AS req_60m,
                     COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes' AND (result_summary->>'status')::integer = 403) AS http_403_60m,
                     COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes' AND (result_summary->>'status')::integer = 429) AS http_429_60m
-                FROM {$tables['attempts']}
+                FROM {$attemptsTable}
                 WHERE tenant_key = 'system'
                   AND completed_at >= clock_timestamp() - interval '60 minutes'
             ");

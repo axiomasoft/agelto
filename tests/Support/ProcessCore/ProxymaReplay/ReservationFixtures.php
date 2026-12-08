@@ -7,6 +7,7 @@ namespace Proxyma\Tests\Support;
 use Proxyma\Application\Admission\ReservationService;
 use Proxyma\Application\Extensions\DefinitionRegistry;
 use Proxyma\Application\Policy\SettingRegistry;
+use Proxyma\Configuration\ProxymaOptions;
 use Proxyma\Contracts\Admission\BudgetScopeContributor;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\Route;
@@ -57,7 +58,7 @@ trait ReservationFixtures
         $registry->freeze();
         $this->app->instance(DefinitionRegistry::class, $registry);
         $this->app['config']->set('proxyma.extensions.budget_contributors', ['fixture.extra']);
-        $this->app->forgetInstance(\Proxyma\Configuration\ProxymaOptions::class);
+        $this->app->forgetInstance(ProxymaOptions::class);
         $this->reservations = $this->app->make(ReservationService::class);
     }
 

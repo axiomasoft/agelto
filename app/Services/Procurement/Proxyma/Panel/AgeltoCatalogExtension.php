@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Proxyma\Panel;
 
 use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
+use App\Support\Database\SqlRow;
 use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -95,7 +97,7 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
             Section::make('Привязка к профилю браузера')
                 ->description('Опциональная синхронизация этого маршрута с браузерным профилем рабочей станции и динамическими JSON-метаданными.')
                 ->collapsible()
-                ->collapsed(fn ($get): bool => blank($get('browser_profile_name')))
+                ->collapsed(fn (Get $get): bool => blank($get('browser_profile_name')))
                 ->schema([
                     Grid::make(['default' => 1, 'md' => 3])->schema([
                         Select::make('browser_workstation_id')
@@ -144,25 +146,31 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
                 ->get(['id', 'endpoint_id', 'route_key']);
 
             $routeIds = $routes->pluck('id')->filter(static fn (mixed $id): bool => is_string($id))->values()->all();
-            $bindingsByRoute = ($routeIds === [] || ! self::hasDesktopBindingsTables())
-                ? collect()
-                : DB::table('prc_desktop_profile_bindings')
+            $profilesByRoute = [];
+            if ($routeIds !== [] && self::hasDesktopBindingsTables()) {
+                $bindings = DB::table('prc_desktop_profile_bindings')
                     ->whereIn('route_id', $routeIds)
-                    ->get(['route_id', 'profile_name', 'apply_status'])
-                    ->groupBy('route_id');
+                    ->get(['route_id', 'profile_name']);
+                foreach ($bindings as $record) {
+                    $binding = SqlRow::from($record);
+                    $profilesByRoute[$binding->string('route_id')][] = $binding->string('profile_name');
+                }
+            }
+
+            $endpoints = [];
+            foreach ($routes as $record) {
+                $route = SqlRow::from($record);
+                $endpoint = $route->string('endpoint_id');
+                $endpoints[$endpoint] ??= ['route_keys' => [], 'profiles' => []];
+                $endpoints[$endpoint]['route_keys'][] = $route->string('route_key');
+                array_push($endpoints[$endpoint]['profiles'], ...($profilesByRoute[$route->string('id')] ?? []));
+            }
 
             $result = [];
-            foreach ($routes->groupBy('endpoint_id') as $endpointId => $endpointRoutes) {
-                $routeKeys = $endpointRoutes->pluck('route_key')->filter(static fn (mixed $key): bool => is_string($key))->values()->all();
-                $profiles = [];
-                foreach ($endpointRoutes as $route) {
-                    foreach ($bindingsByRoute->get($route->id, collect()) as $binding) {
-                        $profiles[] = (string) $binding->profile_name;
-                    }
-                }
-                $result[(string) $endpointId] = [
-                    'agelto_routes' => $routeKeys !== [] ? implode(', ', $routeKeys) : null,
-                    'agelto_browser_profiles' => $profiles !== [] ? implode(', ', array_unique($profiles)) : null,
+            foreach ($endpoints as $endpointId => $usage) {
+                $result[$endpointId] = [
+                    'agelto_routes' => implode(', ', $usage['route_keys']),
+                    'agelto_browser_profiles' => $usage['profiles'] !== [] ? implode(', ', array_unique($usage['profiles'])) : null,
                 ];
             }
 
@@ -180,11 +188,12 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
                 ->get(['b.route_id', 'b.profile_name', 'b.apply_status', 'w.name as workstation_name']);
 
             $result = [];
-            foreach ($rows as $row) {
-                $result[(string) $row->route_id] = [
-                    'agelto_browser_profile' => (string) $row->profile_name,
-                    'agelto_workstation_name' => (string) $row->workstation_name,
-                    'agelto_sync_status' => (string) $row->apply_status,
+            foreach ($rows as $record) {
+                $row = SqlRow::from($record);
+                $result[$row->string('route_id')] = [
+                    'agelto_browser_profile' => $row->string('profile_name'),
+                    'agelto_workstation_name' => $row->string('workstation_name'),
+                    'agelto_sync_status' => $row->string('apply_status'),
                 ];
             }
 
@@ -258,9 +267,14 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
         $platformCode = is_string($formData['browser_platform_code'] ?? null) && trim($formData['browser_platform_code']) !== ''
             ? trim($formData['browser_platform_code'])
             : DesktopWorkstationSyncService::DEFAULT_PLATFORM_CODE;
-        $metadata = is_array($formData['browser_metadata'] ?? null) && $formData['browser_metadata'] !== []
-            ? $formData['browser_metadata']
-            : null;
+        $metadata = null;
+        if (is_array($formData['browser_metadata'] ?? null) && $formData['browser_metadata'] !== []) {
+            // KeyValue posts field names as keys; PHP turns numeric names into int keys.
+            $metadata = [];
+            foreach ($formData['browser_metadata'] as $key => $value) {
+                $metadata[(string) $key] = $value;
+            }
+        }
 
         $this->workstationSync->bindProfile(
             workstationId: $workstationId,

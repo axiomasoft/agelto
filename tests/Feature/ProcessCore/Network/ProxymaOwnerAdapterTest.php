@@ -23,7 +23,6 @@ use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactionsManager;
 use Illuminate\Support\Facades\DB;
-use Proxyma\Contracts\Admission\OwnerAuthority;
 use Proxyma\Domain\Execution\ExecutionBlocked;
 use Proxyma\Domain\Execution\LockedOwnerState;
 use Proxyma\Domain\Execution\OwnerRef;

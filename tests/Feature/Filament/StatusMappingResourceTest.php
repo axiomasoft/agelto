@@ -18,7 +18,6 @@ use Filament\Forms\Components\TextInput;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 function statusMappingResourceOperator(): User
 {

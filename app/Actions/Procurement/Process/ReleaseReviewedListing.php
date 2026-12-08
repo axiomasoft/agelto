@@ -29,10 +29,11 @@ final readonly class ReleaseReviewedListing
 
     public function execute(WorkId $workId, string $reason, int $expectedTransitionSeq, int $actorId): WorkMutationResult
     {
-        $ids = [];
-        foreach (['event', 'projection', 'feed'] as $name) {
-            $ids[$name] = new ProcessUuid(Str::lower((string) Str::uuid()));
-        }
+        $ids = [
+            'event' => new ProcessUuid(Str::lower((string) Str::uuid())),
+            'projection' => new ProcessUuid(Str::lower((string) Str::uuid())),
+            'feed' => new ProcessUuid(Str::lower((string) Str::uuid())),
+        ];
         for ($reload = 0; $reload < self::MAX_RELOADS; $reload++) {
             $snapshot = $this->authority->readRecoverySnapshot($workId, true);
             if ($snapshot instanceof AuthorityGap) {

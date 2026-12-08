@@ -11,6 +11,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Proxyma\Application\Execution\ProxyResolver;
+use Proxyma\Configuration\ProxymaOptions;
 use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Execution\Uuid;
@@ -21,7 +22,6 @@ use Proxyma\Infrastructure\Security\SecretRedactor;
 use Sentry\Logs\Log as SentryLog;
 use Sentry\Logs\LogLevel;
 use Sentry\Options;
-use Symfony\Component\Process\Process;
 
 test('Sentry очищает сообщение, ключи и значения атрибутов лога', function (): void {
     $log = (new SentryLog(timestamp: 123.5, traceId: str_repeat('a', 32), level: LogLevel::warn(), body: 'token=body-secret'))
@@ -117,7 +117,7 @@ test('резолвер отклоняет ответ DNS с непубличны
 
 test('разрешение непубличного адреса прокси действует только для настроенного хоста и IP', function (): void {
     config(['proxyma.private_proxies' => ['proxy.test' => ['127.0.0.1'], 'other.test' => ['127.0.0.2']]]);
-    app()->forgetInstance(\Proxyma\Configuration\ProxymaOptions::class);
+    app()->forgetInstance(ProxymaOptions::class);
     $dns = new DnsResolver(scope: app(ConnectionScope::class), fixture: static fn (string $host): array => match ($host) {
         'public.test' => ['8.8.8.8'],
         default => ['127.0.0.1'],

@@ -66,8 +66,7 @@ docker run --rm --entrypoint php "$image" -v | grep -q '^PHP '
 if [[ "$stage" == application ]]; then
     docker run --rm --entrypoint sh "$image" -ec 'command -v qpdf >/dev/null'
     docker run --rm --entrypoint sh "$image" -ec 'if command -v libreoffice || command -v tesseract; then exit 1; fi'
-    install -m 0600 /dev/null "$temp_dir/database.sqlite"
-    docker run --rm --entrypoint php -e DB_CONNECTION=sqlite -e DB_DATABASE=/tmp/database.sqlite -v "$temp_dir/database.sqlite:/tmp/database.sqlite" "$image" artisan --version | grep -q '^Laravel Framework '
+    docker run --rm --entrypoint php "$image" artisan --version | grep -q '^Laravel Framework '
     docker run --rm --entrypoint sh "$image" -c 'test -f public/vendor/livewire/manifest.json && test -f public/js/filament/filament/app.js && test -f public/css/filament/filament/app.css'
 fi
 if [[ "$stage" == worker-prepare ]]; then

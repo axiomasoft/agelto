@@ -160,6 +160,7 @@ final readonly class AcquisitionHandler implements StageHandler
                 'reason' => $failure instanceof ParsingRuleSetDisabled ? 'parsing_ruleset_disabled' : 'parsing_ruleset_unavailable',
                 'exception' => $failure::class,
             ]);
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 

@@ -8,17 +8,19 @@ trap 'rm -rf "$temp_dir"' EXIT
 
 bash -n "$root_dir/docker/scripts/vendor-sync.sh"
 python3 -m json.tool "$root_dir/docker/private-vendors.lock.json" >/dev/null
-git -C "$root_dir" check-ignore local/vendors/azguard/private-file >/dev/null
+for key in azguard proxyma packman; do
+    git -C "$root_dir" check-ignore "local/vendors/$key/private-file" >/dev/null
+done
 ! git -C "$root_dir" check-ignore local/vendors/.gitkeep
 
-# The same isolated fixture cases cover v1 migration, both v2 repositories, SHA/origin/
+# The same isolated fixture cases cover v1 migration, every v2 repository, SHA/origin/
 # dirty/path guards, offline copied installs and sanitized snapshots without network.
 python3 -B -m unittest discover -s "$root_dir/docker/tests/process-core" -p test_rig.py -k VendorDeliveryTest -v
 
 grep -F 'local/vendors/azguard/packages/core' "$root_dir/composer.json" >/dev/null
 grep -F 'local/vendors/azguard/packages/filament' "$root_dir/composer.json" >/dev/null
 ! grep -F '../../packages/azguard' "$root_dir/composer.json"
-grep -F 'COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma' "$root_dir/docker/php/Dockerfile" >/dev/null
+grep -F 'COPY --exclude=local/vendors/azguard --exclude=local/vendors/proxyma --exclude=local/vendors/packman' "$root_dir/docker/php/Dockerfile" >/dev/null
 grep -F 'COPY --from=dependencies' "$root_dir/docker/php/Dockerfile" >/dev/null
 ! grep -F 'COPY --chown=www-data:www-data . /var/www/html' "$root_dir/docker/php/Dockerfile"
 grep -F 'vendor:sync' "$root_dir/docker/Makefile" >/dev/null
@@ -32,6 +34,7 @@ docker build --target application -t "$image" -f "$root_dir/docker/php/Dockerfil
 docker run --rm --entrypoint sh "$image" -ec '
     test ! -e /var/www/html/local/vendors/azguard
     test ! -e /var/www/html/local/vendors/proxyma
+    test ! -e /var/www/html/local/vendors/packman
     ! find /var/www/html -name .git -print -quit | grep -q .
     test -d /var/www/html/vendor/axiomasoft/azguard
     test -d /var/www/html/vendor/axiomasoft/azguard-filament
@@ -39,6 +42,10 @@ docker run --rm --entrypoint sh "$image" -ec '
     test -d /var/www/html/vendor/axiomasoft/proxyma-filament
     test ! -L /var/www/html/vendor/axiomasoft/proxyma-core
     test ! -L /var/www/html/vendor/axiomasoft/proxyma-filament
+    for package in packman packman-schema packman-plugins packman-panels packman-filament; do
+        test -d "/var/www/html/vendor/axiomasoft/$package"
+        test ! -L "/var/www/html/vendor/axiomasoft/$package"
+    done
     ! find /var/www/html -name auth.json -o -name .env -o -name credentials -o -name id_ed25519 | grep -q .
 '
 

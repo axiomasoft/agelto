@@ -55,7 +55,7 @@ final readonly class WorkMutationRepository
         private DetailSnapshotRepository $details,
     ) {}
 
-    /** @param array<string, ProcessUuid> $ids */
+    /** @param array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid} $ids */
     public function releaseReviewedWork(AuthoritySnapshot $snapshot, string $reason, int $expectedTransitionSeq,
         int $actorId, array $ids): WorkMutationResult|PrefixFailure
     {

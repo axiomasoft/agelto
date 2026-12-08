@@ -12,15 +12,12 @@ use App\Dto\Procurement\Acquisition\Listing\ListingTask;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Okpd2Node;
-use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Platforms\Eis\Listing\EisProfilePreparer;
 use Carbon\CarbonImmutable;
 use Database\Factories\Platforms\Eis\EisCrawlerFactory;
 use Illuminate\Support\Facades\DB;
-use Proxyma\Domain\Policy\TenantKey;
-use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\Platforms\Eis\EisContractManifest;
 
 final class AcquisitionProfileFixtures

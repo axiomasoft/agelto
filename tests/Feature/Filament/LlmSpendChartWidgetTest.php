@@ -10,7 +10,6 @@ use Filament\Facades\Filament;
 use Tests\Support\ProcessCore\ProviderReportFixtures;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 beforeEach(fn () => ProviderReportFixtures::reset());
 

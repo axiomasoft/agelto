@@ -31,18 +31,56 @@
         },
         {
             "type": "path",
-            "url": "local/vendors/packman/packages/*",
+            "url": "local/vendors/packman/packages/core",
             "options": {
                 "symlink": false,
                 "reference": "config",
                 "versions": {
-                    "axiomasoft/packman": "0.1.2",
-                    "axiomasoft/packman-schema": "0.1.2",
-                    "axiomasoft/packman-plugins": "0.1.2",
-                    "axiomasoft/packman-panels": "0.1.2",
-                    "axiomasoft/packman-filament": "0.1.2",
-                    "axiomasoft/packman-testkit": "0.1.2",
-                    "axiomasoft/packman-devtools": "0.1.2"
+                    "axiomasoft/packman": "0.1.2"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "local/vendors/packman/packages/schema",
+            "options": {
+                "symlink": false,
+                "reference": "config",
+                "versions": {
+                    "axiomasoft/packman-schema": "0.1.2"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "local/vendors/packman/packages/plugins",
+            "options": {
+                "symlink": false,
+                "reference": "config",
+                "versions": {
+                    "axiomasoft/packman-plugins": "0.1.2"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "local/vendors/packman/packages/panels",
+            "options": {
+                "symlink": false,
+                "reference": "config",
+                "versions": {
+                    "axiomasoft/packman-panels": "0.1.2"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "local/vendors/packman/packages/filament",
+            "options": {
+                "symlink": false,
+                "reference": "config",
+                "versions": {
+                    "axiomasoft/packman-filament": "0.1.2"
                 }
             }
         },

@@ -8,7 +8,6 @@ use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
     $this->documentationRoot = sys_get_temp_dir().'/agelto-documentation-response-'.bin2hex(random_bytes(8));

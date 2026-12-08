@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Database\Connection;
 use Proxyma\Application\Admission\ClaimSend;
 use Proxyma\Application\Recovery\CompletionCoordinator;
+use Proxyma\Configuration\ProxymaOptions;
 use Proxyma\Contracts\Execution\LockedCompletionReducer;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
@@ -181,7 +182,7 @@ test('projection fault откатывает receipt, cooldown, health и release
 
 test('SQL projection применяет configured pair threshold и сохраняет новый open от старого success', function (): void {
     $this->app['config']->set('proxyma.health.routeTargetConsecutive', 1);
-    $this->app->forgetInstance(\Proxyma\Configuration\ProxymaOptions::class);
+    $this->app->forgetInstance(ProxymaOptions::class);
     $this->completion = $this->app->make(CompletionCoordinator::class);
     $old = $this->authorized();
     [, $input] = $this->authorized();
@@ -243,7 +244,7 @@ test('late receipt без probe purpose не закрывает чужой half-
 
 test('explicit narrow cooldown остаётся у pinned egress после его изменения', function (): void {
     $this->app['config']->set('proxyma.health_cooldown_scopes', ['route-origin', 'egress-origin']);
-    $this->app->forgetInstance(\Proxyma\Configuration\ProxymaOptions::class);
+    $this->app->forgetInstance(ProxymaOptions::class);
     $this->app->forgetInstance(ClaimSend::class);
     $this->claims = $this->app->make(ClaimSend::class);
     [, $input] = $this->authorized();
@@ -256,7 +257,7 @@ test('explicit narrow cooldown остаётся у pinned egress после ег
 
 test('SQL ratio использует physical observations текущего epoch и открывает pair на десятом sample', function (): void {
     $this->app['config']->set('proxyma.health.routeTargetConsecutive', 100);
-    $this->app->forgetInstance(\Proxyma\Configuration\ProxymaOptions::class);
+    $this->app->forgetInstance(ProxymaOptions::class);
     $this->completion = $this->app->make(CompletionCoordinator::class);
     $prepared = [];
     for ($i = 0; $i < 10; $i++) {
