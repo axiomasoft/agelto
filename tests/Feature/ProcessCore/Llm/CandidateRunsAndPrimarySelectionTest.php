@@ -263,8 +263,9 @@ test('кандидат и его работа используют текуще�
 
     $id = launchEstimateCandidate($basis);
 
-    expect(app(AnalysisRepository::class)->getRun(new ProcessUuid($id))->expectedDocumentHeadGeneration)->toBe($generation)
-        ->and(DB::table('prc_process_work')->where('origin_run_id', $id)->soleValue('input_revision'))->toBe($generation);
+    $run = app(AnalysisRepository::class)->getRun(new ProcessUuid($id));
+    expect($run->expectedDocumentHeadGeneration)->toBe($generation)
+        ->and(DB::table('prc_process_work')->where('origin_run_id', $id)->soleValue('input_revision'))->toBe($run->expectedAnalysisGeneration);
 });
 
 test('оператор запускает кандидата из карточки и выбирает опубликованную смету, аналитику доступен просмотр', function (): void {

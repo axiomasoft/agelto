@@ -15,6 +15,7 @@ use App\Services\Procurement\Parsing\Validation\SafeRegex;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Screening\PdfPageSlicer;
+use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Time\Monotonic;
 use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Database\SQLiteConnection;
@@ -198,8 +199,12 @@ test('PhysicalHttpTransport относит CONNECT 502/503/504 к ProxyConnect, 
     }
 });
 
-test('DownloadHandler переводит Anubis HTML в Defer(TargetCooldown), а не в вечный PolicyReview', function (): void {
+test('без немедленной эскалации в браузер DownloadHandler переводит Anubis HTML в Defer(TargetCooldown), а не в вечный PolicyReview', function (): void {
     ProxymaFixtures::clean();
+    // Immediate browser escalation is the default and is covered in DownloadHandlerTest.
+    $settings = app(DocumentAcquisitionSettings::class);
+    $settings->eis_anubis_immediate_browser_fallback = false;
+    $settings->save();
     $wire = new WireFixture;
     try {
         $wire->respond('/document', '<!doctype html><html><head><title>Making sure you\'re not a bot!</title></head><body><script id="anubis_challenge"></script></body></html>', status: 200, headers: ['Content-Type' => 'text/html; charset=utf-8']);

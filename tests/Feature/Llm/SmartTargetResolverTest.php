@@ -195,7 +195,7 @@ function createCatalogTarget(
         'is_available_remote' => true,
         'locally_enabled' => true,
         ...$targetOverrides,
-    ]);
+    ])->refresh();
 }
 
 test('SmartTargetResolver маршрутизирует >75 digital и >111 scanned страниц в Gemini 4, а однопроходный скан в gpt-6.1-terra', function (): void {

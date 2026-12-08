@@ -125,8 +125,9 @@ test('исчерпание бюджета документа не записыв
         $outbound = new RecordingOutbound([new TransportDeferred(NetworkDeferralReason::RateLimit, $retry)]);
         $handler = app()->makeWith(DownloadHandler::class, ['access' => $f->access, 'outbound' => $outbound]);
         $outcome = $handler->execute($input, $ctx);
+        // A transport rate limit on a download is a WAF signal: the target cools down, honouring Retry-After.
         expect($outcome)->toBeInstanceOf(StageDeferred::class)
-            ->and($outcome->reason)->toBe(DeferralReason::RateLimit)
+            ->and($outcome->reason)->toBe(DeferralReason::TargetCooldown)
             ->and($outcome->retryAt)->toEqual($retry)
             ->and($outbound->plans)->toHaveCount(1);
         app(WorkFinalizer::class)->finish($ctx->lease(), $outcome);

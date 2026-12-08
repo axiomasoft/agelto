@@ -52,7 +52,7 @@ test('encrypted store migration изолирована и обратима вм�
     $this->artisan('migrate:rollback', $options)->assertExitCode(0);
     expect($this->db->select('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()'))->toHaveCount(1);
     $this->artisan('migrate', $options)->assertExitCode(0);
-    expect($this->table('encrypted_secrets')->count())->toBe(0)->and($this->db->table('migrations')->count())->toBe(15);
+    expect($this->table('encrypted_secrets')->count())->toBe(0)->and($this->db->table('migrations')->count())->toBe(count(glob($package.'/database/migrations/*.php')));
 });
 
 test('по умолчанию сохраняет только ciphertext и opaque reference, атомарно продвигает authority и audit', function (): void {
