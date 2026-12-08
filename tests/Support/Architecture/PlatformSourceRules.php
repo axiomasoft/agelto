@@ -157,7 +157,6 @@ final class PlatformSourceRules
                 'App\Models\Procurement\Procurement',
             ],
             'app/Filament/Platforms/Eis/EisCrawlerPlatformForm.php' => [
-                'App\Contracts\Procurement\Crawler\CrawlerPlatformForm',
                 'App\Models\Procurement\Crawler\Crawler',
                 'App\Models\Procurement\Platform\Registry',
                 'App\Models\Procurement\Platform\Okpd2Node',
