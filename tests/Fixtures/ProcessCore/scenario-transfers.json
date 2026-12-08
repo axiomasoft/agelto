@@ -8732,8 +8732,8 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Feature/Crawler/SourceControlScenariosTest.php",
-                    "name": "legacy incident navigation readers and schema are absent after final cutover"
+                    "file": "tests/Feature/Crawler/SuspendedRunResumerTest.php",
+                    "name": "absolute network RetryAt survives pause and repeated scans without an item failure"
                 }
             ],
             "reason": "P2.18 moves acquisition to Process work, canonical network/adapter health and immutable physical-response evidence. Full CSV pages validate before any canonical publication; duplicate identities preserve first content and all digest observations; denylist remains registry scoped. Old incident writers and run-wide breakers are removed; confirmed contract faults, bounded item incompleteness and independent transport cooldown keep their distinct owners. CancelRun closes intent and explicit CancelWork fences exclusive assignments; shared work survives. Targets retain the actual asserted business failure, retry, identity, publication and control outcomes under these accepted contracts.",

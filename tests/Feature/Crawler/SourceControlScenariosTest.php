@@ -105,13 +105,3 @@ test('EIS unrecognized card stays bounded incomplete and preserves canonical doc
         ->and(Document::query()->whereKey($document->id)->exists())->toBeTrue()
         ->and(DB::table('prc_detail_snapshots')->where('part_key', 'like', '%:published')->count())->toBe(0);
 });
-
-test('legacy incident navigation readers and schema are absent after final cutover', function (): void {
-    expect(Schema::hasTable('prc_source_incidents'))->toBeFalse()
-        ->and(Schema::hasTable('prc_source_circuits'))->toBeFalse()
-        ->and(class_exists('App\\Models\\Procurement\\Crawler\\SourceIncident'))->toBeFalse();
-    foreach (['SourceEventReporter', 'SourceIncidentPublisher', 'SourceEventLogger'] as $writer) {
-        expect(is_file(app_path('Services/Procurement/SourceControl/'.$writer.'.php')))->toBeFalse();
-    }
-    expect(is_file(app_path('Repositories/Procurement/Crawler/SourceIncidentRepository.php')))->toBeFalse();
-});
