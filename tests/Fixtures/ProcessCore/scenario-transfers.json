@@ -22782,6 +22782,20 @@
             ],
             "reason": "PostgreSQL enum types were replaced by text columns (c2a0a1d); document_type is now validated by PromptSuggestionStoreRepository before the insert.",
             "contract": "Text columns validated by PHP enums at the write boundary"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Procurement/Ai/EstimateContractsTest.php",
+                "name": "гидрирует ответ discovery-прохода с маркерами границ смет (спека 08 §3.4)"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Unit/Procurement/Ai/EstimateContractsTest.php",
+                    "name": "гидрирует ответ discovery-прохода с номерами смет по страницам и неоднозначными страницами"
+                }
+            ],
+            "reason": "The marker-based DiscoveryResponse contract was replaced by PageDiscoveryOutput (page -> estimate ordinal), the contract DiscoveryStep really uses; the hydration scenario now covers it.",
+            "contract": "Dead-code cleanup: DiscoveryResponse removed"
         }
     ],
     "retirements": [

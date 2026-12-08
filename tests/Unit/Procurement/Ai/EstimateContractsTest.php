@@ -2,12 +2,11 @@
 
 declare(strict_types=1);
 
-use App\Dto\Procurement\Analyzers\Estimate\DiscoveryResponse;
+use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Analyzers\Estimate\EstimatePassport;
 use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
-use App\Enums\Procurement\Estimate\DiscoveryMarker;
 use App\Enums\Procurement\Estimate\EstimateTarget;
 use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Estimate\IncompleteReason;
@@ -209,18 +208,17 @@ test('гидрирует ответ extract_totals (спека 08 §3.3)', funct
         ->and($response->totals->footer[0]->label)->toBe('Всего по смете');
 });
 
-test('гидрирует ответ discovery-прохода с маркерами границ смет (спека 08 §3.4)', function (): void {
-    $response = DiscoveryResponse::from([
-        'markers' => [
-            ['page' => 1, 'marker' => 'estimate_start', 'title' => 'Смета №1 на кровельные работы'],
-            ['page' => 1, 'marker' => 'continuation'],
-            ['page' => 4, 'marker' => 'estimate_end'],
+test('гидрирует ответ discovery-прохода с номерами смет по страницам и неоднозначными страницами', function (): void {
+    $response = PageDiscoveryOutput::from([
+        'pages' => [
+            ['page_index' => 0, 'estimate_ordinal' => 1],
+            ['page_index' => 1, 'estimate_ordinal' => 1],
+            ['page_index' => 2, 'estimate_ordinal' => 2],
         ],
+        'ambiguous_pages' => [2],
     ]);
 
-    expect($response->markers)->toHaveCount(3)
-        ->and($response->markers[0]->marker)->toBe(DiscoveryMarker::EstimateStart)
-        ->and($response->markers[0]->title)->toBe('Смета №1 на кровельные работы')
-        ->and($response->markers[1]->marker)->toBe(DiscoveryMarker::Continuation)
-        ->and($response->markers[2]->marker)->toBe(DiscoveryMarker::EstimateEnd);
+    expect($response->pages)->toHaveCount(3)
+        ->and($response->pages[2]->estimate_ordinal)->toBe(2)
+        ->and($response->ambiguous_pages)->toBe([2]);
 });

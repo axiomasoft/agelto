@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 use App\Attributes\Ai\Description;
+use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Dto\Procurement\Analyzers\Estimate\DiscoveryResponse;
 use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
@@ -205,7 +205,7 @@ test('схемы Response-классов всех шагов извлечени�
     $generator = new JsonSchemaGenerator;
 
     $classes = [
-        'DiscoveryResponse' => DiscoveryResponse::class,
+        'PageDiscoveryOutput' => PageDiscoveryOutput::class,
         'PassportResponse' => PassportResponse::class,
         'RowsChunkResponse' => RowsChunkResponse::class,
         'ScreeningResult' => ScreeningResult::class,

@@ -1,48 +1,46 @@
 {
-    "DiscoveryResponse": {
+    "PageDiscoveryOutput": {
         "$defs": {
-            "App_Dto_Procurement_Analyzers_Estimate_DiscoveryMarkerLine": {
+            "App_Dto_Procurement_Ai_Output_DiscoveredPage": {
                 "type": "object",
                 "properties": {
-                    "page": {
-                        "description": "номер физической страницы документа, к которой относится маркер.",
+                    "page_index": {
+                        "description": "0-based индекс страницы документа.",
                         "type": "integer"
                     },
-                    "marker": {
-                        "description": "estimate_start (первая страница новой сметы в окне) / continuation (продолжение текущей сметы) / estimate_end (последняя страница текущей сметы в окне).",
-                        "type": "string",
-                        "enum": [
-                            "estimate_start",
-                            "continuation",
-                            "estimate_end"
-                        ]
-                    },
-                    "title": {
-                        "description": "заголовок/название сметы, если виден на этой странице (только для estimate_start).",
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                    "estimate_ordinal": {
+                        "description": "1-based порядковый номер сметы на странице.",
+                        "type": "integer"
                     }
                 },
                 "required": [
-                    "page",
-                    "marker"
+                    "page_index",
+                    "estimate_ordinal"
                 ],
                 "additionalProperties": false
             }
         },
         "type": "object",
         "properties": {
-            "markers": {
-                "description": "маркеры границ смет, найденные в текущем окне, в порядке страниц.",
+            "pages": {
+                "description": "страницы документа и их 1-based номера смет.",
                 "type": "array",
                 "items": {
-                    "$ref": "#/$defs/App_Dto_Procurement_Analyzers_Estimate_DiscoveryMarkerLine"
+                    "$ref": "#/$defs/App_Dto_Procurement_Ai_Output_DiscoveredPage"
+                }
+            },
+            "ambiguous_pages": {
+                "description": "0-based индексы страниц с неоднозначной принадлежностью смете.",
+                "type": "array",
+                "items": {
+                    "type": "integer"
                 }
             }
         },
-        "required": [],
+        "required": [
+            "pages",
+            "ambiguous_pages"
+        ],
         "additionalProperties": false
     },
     "PassportResponse": {

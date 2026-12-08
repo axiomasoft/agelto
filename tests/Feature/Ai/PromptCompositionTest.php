@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Dto\Procurement\Analyzers\Estimate\DiscoveryResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Enums\Llm\CorePromptStep;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
@@ -81,7 +81,7 @@ test('системная часть ни одного шага не несёт �
 
     $steps = [
         [CorePromptStep::ScreeningClassify, ScreeningResult::class],
-        [EstimatePromptStep::ExtractionDiscovery, DiscoveryResponse::class],
+        [EstimatePromptStep::ExtractionDiscovery, PageDiscoveryOutput::class],
         [EstimatePromptStep::ExtractionRows, RowsChunkResponse::class],
     ];
 

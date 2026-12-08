@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use App\Dto\Procurement\Analyzers\Estimate\DiscoveryResponse;
 use App\Dto\Procurement\Analyzers\Estimate\PassportResponse;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
 use App\Dto\Procurement\Analyzers\Estimate\TotalsResponse;
@@ -28,7 +28,7 @@ test('каждое свойство каждого Data-контракта, до
 
     $roots = [
         ScreeningResult::class,
-        DiscoveryResponse::class,
+        PageDiscoveryOutput::class,
         PassportResponse::class,
         RowsChunkResponse::class,
         TotalsResponse::class,
