@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
 
+// Each test starts the real sandboxed PHP subprocess (supervisor + autoload, ~0.3 s); mocking it would drop the
+// isolation contract this file checks, so do not try to speed it up further.
 beforeEach(fn () => StoredDocumentFixtures::reset());
 
 /**

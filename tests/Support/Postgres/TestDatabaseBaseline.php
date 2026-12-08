@@ -106,6 +106,8 @@ final class TestDatabaseBaseline
         $dirty = array_values(array_unique([...self::nonEmpty($connection, $baseline->tables), ...array_keys($baseline->seeded)]));
         $connection->transaction(function () use ($connection, $pdo, $baseline, $dirty): void {
             if ($dirty !== []) {
+                // Keep TRUNCATE (~130 ms for ~30 tables): DELETE leaves dead tuples that slow every later EXISTS probe and
+                // the heap-page filter in nonEmpty().
                 $connection->statement('TRUNCATE '.implode(', ', array_map(self::quote(...), $dirty)).' CASCADE');
             }
             foreach ($baseline->seeded as $table => $rows) {

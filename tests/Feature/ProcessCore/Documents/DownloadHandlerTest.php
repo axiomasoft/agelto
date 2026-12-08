@@ -122,6 +122,8 @@ use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
 
+// Slow cases here (Varnish 0-byte retries, egress rotation) run the real CallerOutbound against WireFixture;
+// the 1s/2s/4s backoff is asserted through checkpoints, so the remaining time is real transport work.
 beforeEach(function (): void {
     PermitFixtures::clean();
     ExecutionFixtures::truncateLedger();
