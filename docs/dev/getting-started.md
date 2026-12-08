@@ -10,8 +10,8 @@ status: living
 
 - Docker + Docker Compose v2 (`docker compose`, не легаси `docker-compose`).
 - `make` (обёртка над `docker/Makefile`, см. [`commands.md`](commands.md)).
-- Docker + Make достаточно для текущего dev command surface. Frontend использует pinned
-  `pnpm@9.15.0`; production запускает только заранее собранный immutable `IMAGE_TAG` через
+- Docker + Make достаточно для текущего dev command surface. Frontend использует закреплённый
+  `pnpm` (версия в `packageManager` файла `package.json`); production запускает только заранее собранный immutable `IMAGE_TAG` через
   явный Compose project — build на production host не выполняется.
 
 ## Первый запуск
@@ -67,28 +67,28 @@ make bootstrap MODE=prod-build ENV_FILE=.env.production IMAGE_TAG=<immutable-tag
 ## `.env`: ключевые группы
 
 - Стандартные Laravel/DB/Redis/S3(MinIO) — как в любом Laravel-проекте, см. `.env.example`.
-- LLM-транспорт (см. [контур LLM](llm-providers.md)): `GEMINI_API_KEY`, опционально
-  `GEMINI_URL` (дефолт — `generativelanguage.googleapis.com`). Ключ получается в
-  [Google AI Studio](https://aistudio.google.com/) на аккаунте владельца проекта — свой персональный
-  ключ для локальной разработки, в `.env` НЕ коммитится (файл в `.gitignore`).
-- Исходящий прокси для вызовов из РФ (`config('ai.gemini.proxy')` ← `AI_GEMINI_PROXY`) — заполняется
-  только если аккаунт/сеть требуют прокси до `generativelanguage.googleapis.com`; конкретный прокси
-  для прод-окружения не решён (см. `docs/dev/runbooks/gemini-errors.md`, открытый вопрос плана
-  EST-AI). Для локальной разработки обычно не нужен.
-- `config/ai.php` — все остальные пороги пайплайна (rate-limit, retry, capability-матрица моделей,
-  пороги подготовки/скрининга/извлечения) читаются из `env()` внутри этого файла — искать конкретный
-  ключ там, не в `.env.example` (полный справочник ключей вне scope этого файла).
+- Ключи провайдеров ИИ (см. [контур LLM](llm-providers.md)): `GEMINI_API_KEY`, `OPENAI_API_KEY`, токены AgentHub
+  (`AGENTHUB_*`). `config/llm.php` читает их как значения секретов, которые аккаунты провайдеров в админке
+  ссылаются по имени; сами ключи в репозиторий не попадают. Ключ Gemini получают в
+  [Google AI Studio](https://aistudio.google.com/) — для локальной разработки это личный ключ.
+- Маршрут исходящих вызовов задаётся профилями маршрутов пакета Proxyma, а не переменной окружения
+  ([сетевой слой](network-layer.md)): для провайдеров ИИ — профиль `llm` (`OUTBOUND_PROVIDER_ROUTE_PROFILE`).
+  Для локальной разработки обычно не нужен.
+- Автоматический конвейер читает профиль анализа `LLM_ANALYSIS_PROFILE`; подробности и работу только с ключом API —
+  в [схеме без маршрутов](parsing/api-key-only.md).
+- Прочие пороги и пределы читаются из `config/*.php` и из [настроек панели](runtime-settings.md); справочник
+  ключей окружения — `.env.example` и `config/`.
 
 ## Тесты
 
 ```bash
 make agent:artisan ARGS="test --compact" # non-TTY Laravel test run
-make test:parallel PROCESSES=2           # isolation proof; 2 or 4 only
+make test:parallel PROCESSES=4           # isolation proof; 2..16 processes
 ```
 
-Изоляция от прод/dev БД — гейт `Tests\Support\TestEnvironmentGuard`; подробности и правила именования
-тестов — skill `testing-rules`, `docs/dev/process/testing.md`. Parallel worker проверяет exact
-token DB до первой migration; все app-owned disks остаются под `storage/framework/testing`.
+Изоляция от рабочих и dev-БД — гейт `Tests\Support\TestEnvironmentGuard`; правила и стенд — в
+[тестировании](process/testing.md). Параллельный воркер проверяет токен БД до первой миграции, а все диски приложения
+остаются под `storage/framework/testing`.
 
 ## Дальше
 

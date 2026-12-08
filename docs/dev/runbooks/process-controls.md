@@ -59,7 +59,7 @@ committed после snapshot, получают receipt от обычного co
 (`rebuild_deadline_seconds`, 30), `unsupported_fact`, `inconsistent`. Это bounded maintenance v1,
 не SLA для большого архива.
 
-На PostgreSQL 17 snapshot-транзакция получает `transaction_timeout` на оставшийся общий deadline,
+Начиная с PostgreSQL 17 snapshot-транзакция получает `transaction_timeout` на оставшийся общий deadline,
 помимо `statement_timeout` и проверки после flip. Сервер откатывает её и закрывает соединение даже
 при остановке PHP после последней проверки перед COMMIT. Rebuild пересоздаёт соединение, не повторяя
 сам rebuild. Если transport потерял timeout diagnostic, `timeout` подтверждается только после deadline

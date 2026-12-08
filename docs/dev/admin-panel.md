@@ -95,8 +95,8 @@ Enum, которые Filament получает напрямую, реализу�
 
 ## Контроль маршрутов
 
-`AdminRouteInventoryTest` сверяет `route:list --path=admin --json` с замороженной матрицей
-`tests/Fixtures/ProcessCore/historical/P9-admin-route-role-matrix.md` плюс явно объявленными
+`AdminRouteInventoryTest` сверяет `route:list --path=admin --json` с замороженной матрицей маршрутов и ролей
+(каталог `tests/Fixtures/ProcessCore/historical/`) плюс явно объявленными
 расширениями (`declaredAdminRouteExtensions()` в тесте). Новый, удалённый или переназначенный
 маршрут требует добавить запись в расширения и пересмотреть доступ. Тот же контракт повторяет
 `e2e/admin-navigation-responsive.spec.ts` в Chromium для всех трёх ролей: порядок групп, маршруты
