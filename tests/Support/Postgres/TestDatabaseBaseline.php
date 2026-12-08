@@ -166,6 +166,14 @@ final class TestDatabaseBaseline
         if ($tables === []) {
             return [];
         }
+        // A table holding a committed row always has heap pages, so only tables with a non-empty main fork
+        // need the EXISTS probe; probing all ~200 tables one by one was the slowest part of the check.
+        $tables = array_values(array_intersect($tables, self::column($connection->select(
+            "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND pg_relation_size(oid, 'main') > 0"
+        ))));
+        if ($tables === []) {
+            return [];
+        }
         $probes = array_map(
             static fn (string $table): string => 'SELECT '.$connection->getPdo()->quote($table).' AS relname WHERE EXISTS (SELECT 1 FROM '.self::quote($table).')',
             $tables,
