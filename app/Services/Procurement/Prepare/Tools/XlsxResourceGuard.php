@@ -11,6 +11,7 @@ use App\Support\Config\TypedConfig;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Time\Monotonic;
 use Closure;
+use DOMDocument;
 use RuntimeException;
 use XMLReader;
 use ZipArchive;
@@ -158,6 +159,431 @@ final class XlsxResourceGuard
         }
     }
 
+    /**
+     * Streaming XML cell-count guard for already-isolated in-process readers (e.g. TextGridRenderer subprocess).
+     */
+    public function withinCellBudgetInProcess(
+        string $path,
+        string $extension,
+        int $maxCells,
+        bool $checkXmlEntities = false,
+        int $maxDecodedBytes = 0,
+    ): bool {
+        $realPath = $this->resolveSafeLocalPath($path);
+        if ($realPath === null) {
+            return false;
+        }
+
+        if (! in_array($extension, ['xlsx', 'ods'], true)) {
+            return true;
+        }
+
+        $zip = new ZipArchive;
+        if (@$zip->open($realPath, ZipArchive::CHECKCONS) !== true) {
+            return false;
+        }
+
+        $maxDecoded = $maxDecodedBytes > 0
+            ? $maxDecodedBytes
+            : (function_exists('app') && app()->bound('config')
+                ? TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024
+                : 128 * 1024 * 1024);
+        $maxCells = max(1, $maxCells);
+        $cells = 0;
+
+        try {
+            if ($extension === 'xlsx') {
+                return $this->checkXlsxCellBudget($zip, $cells, $maxCells, $maxDecoded, $checkXmlEntities);
+            }
+
+            return $this->iterateZipEntries($zip, function (array $stat) use (
+                $zip,
+                $maxCells,
+                $maxDecoded,
+                $checkXmlEntities,
+                &$cells,
+            ): bool {
+                $name = (string) $stat['name'];
+
+                if ($name === 'content.xml'
+                    && ! $this->countOdsCells($zip, $name, $cells, $maxCells, $maxDecoded, $checkXmlEntities)) {
+                    return false;
+                }
+
+                return true;
+            });
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * Reads workbook sheet names and visibility states from an `.xlsx` container without loading cells.
+     *
+     * @return list<array{name: string, state: string}>|null
+     */
+    public function listXlsxSheetHeaders(string $path, int $maxDecodedBytes = 0, bool $checkXmlEntities = true): ?array
+    {
+        $realPath = $this->resolveSafeLocalPath($path);
+        if ($realPath === null) {
+            return null;
+        }
+
+        $zip = new ZipArchive;
+        if (@$zip->open($realPath, ZipArchive::CHECKCONS) !== true) {
+            return null;
+        }
+
+        $maxDecoded = $maxDecodedBytes > 0
+            ? $maxDecodedBytes
+            : (function_exists('app') && app()->bound('config')
+                ? TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024
+                : 128 * 1024 * 1024);
+
+        try {
+            $workbook = $this->resolveWorkbookEntry($zip, $maxDecoded, $checkXmlEntities);
+            if (! $workbook['valid'] || $workbook['path'] === null) {
+                return null;
+            }
+            $workbookPath = $workbook['path'];
+
+            $sheets = [];
+            $ok = $this->withSanitizedXmlReader($zip, $workbookPath, $maxDecoded, $checkXmlEntities, static function (XMLReader $reader) use (&$sheets): bool {
+                while ($reader->read()) {
+                    if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                        return false;
+                    }
+
+                    if ($reader->nodeType !== XMLReader::ELEMENT || $reader->localName !== 'sheet') {
+                        continue;
+                    }
+
+                    $name = $reader->getAttribute('name');
+                    if (! is_string($name) || $name === '') {
+                        continue;
+                    }
+
+                    $state = $reader->getAttribute('state');
+                    $sheets[] = [
+                        'name' => $name,
+                        'state' => is_string($state) && $state !== '' ? $state : 'visible',
+                    ];
+                }
+
+                return true;
+            });
+
+            return $ok ? $sheets : null;
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * Reads table names and display flags from an `.ods` container without loading cells.
+     *
+     * @return list<array{name: string, state: string}>|null
+     */
+    public function listOdsSheetHeaders(string $path, int $maxDecodedBytes = 0, bool $checkXmlEntities = true): ?array
+    {
+        $realPath = $this->resolveSafeLocalPath($path);
+        if ($realPath === null) {
+            return null;
+        }
+
+        $zip = new ZipArchive;
+        if (@$zip->open($realPath, ZipArchive::CHECKCONS) !== true) {
+            return null;
+        }
+
+        $maxDecoded = $maxDecodedBytes > 0
+            ? $maxDecodedBytes
+            : (function_exists('app') && app()->bound('config')
+                ? TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024
+                : 128 * 1024 * 1024);
+
+        try {
+            if ($zip->locateName('content.xml') === false) {
+                return null;
+            }
+
+            $hiddenStyles = [];
+            $collectStyles = static function (XMLReader $reader) use (&$hiddenStyles): bool {
+                $currentStyle = null;
+                $styleNs = 'urn:oasis:names:tc:opendocument:xmlns:style:1.0';
+                $tableNs = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
+
+                while ($reader->read()) {
+                    if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                        return false;
+                    }
+
+                    if ($reader->nodeType === XMLReader::END_ELEMENT && $reader->localName === 'style') {
+                        $currentStyle = null;
+
+                        continue;
+                    }
+
+                    if ($reader->nodeType !== XMLReader::ELEMENT) {
+                        continue;
+                    }
+
+                    if ($reader->localName === 'style') {
+                        $family = $reader->getAttribute('style:family') ?? $reader->getAttributeNs('family', $styleNs);
+                        $styleName = $reader->getAttribute('style:name') ?? $reader->getAttributeNs('name', $styleNs);
+                        $currentStyle = ($family === 'table' && is_string($styleName) && $styleName !== '' && ! $reader->isEmptyElement)
+                            ? $styleName
+                            : null;
+
+                        continue;
+                    }
+
+                    if ($currentStyle !== null && $reader->localName === 'table-properties') {
+                        $display = $reader->getAttribute('table:display') ?? $reader->getAttributeNs('display', $tableNs);
+                        if ($display === 'false') {
+                            $hiddenStyles[$currentStyle] = true;
+                        }
+                    }
+                }
+
+                return true;
+            };
+
+            if ($zip->locateName('styles.xml') !== false
+                && ! $this->withSanitizedXmlReader($zip, 'styles.xml', $maxDecoded, $checkXmlEntities, $collectStyles)) {
+                return null;
+            }
+
+            $tables = [];
+            $tableNs = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0';
+            $ok = $this->withSanitizedXmlReader($zip, 'content.xml', $maxDecoded, $checkXmlEntities, static function (XMLReader $reader) use (&$tables, &$hiddenStyles, $tableNs): bool {
+                $currentStyle = null;
+                $styleNs = 'urn:oasis:names:tc:opendocument:xmlns:style:1.0';
+
+                while ($reader->read()) {
+                    if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                        return false;
+                    }
+
+                    if ($reader->nodeType === XMLReader::END_ELEMENT && $reader->localName === 'style') {
+                        $currentStyle = null;
+
+                        continue;
+                    }
+
+                    if ($reader->nodeType !== XMLReader::ELEMENT) {
+                        continue;
+                    }
+
+                    if ($reader->localName === 'style') {
+                        $family = $reader->getAttribute('style:family') ?? $reader->getAttributeNs('family', $styleNs);
+                        $styleName = $reader->getAttribute('style:name') ?? $reader->getAttributeNs('name', $styleNs);
+                        $currentStyle = ($family === 'table' && is_string($styleName) && $styleName !== '' && ! $reader->isEmptyElement)
+                            ? $styleName
+                            : null;
+
+                        continue;
+                    }
+
+                    if ($currentStyle !== null && $reader->localName === 'table-properties') {
+                        $display = $reader->getAttribute('table:display') ?? $reader->getAttributeNs('display', $tableNs);
+                        if ($display === 'false') {
+                            $hiddenStyles[$currentStyle] = true;
+                        }
+
+                        continue;
+                    }
+
+                    if ($reader->localName === 'table') {
+                        $name = $reader->getAttribute('table:name') ?? $reader->getAttributeNs('name', $tableNs);
+                        if (! is_string($name) || $name === '') {
+                            continue;
+                        }
+
+                        $styleName = $reader->getAttribute('table:style-name') ?? $reader->getAttributeNs('style-name', $tableNs);
+                        $isHidden = is_string($styleName) && isset($hiddenStyles[$styleName]);
+                        $tables[] = [
+                            'name' => $name,
+                            'state' => $isHidden ? 'hidden' : 'visible',
+                        ];
+                    }
+                }
+
+                return true;
+            });
+
+            return $ok ? $tables : null;
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * Reads workbook sheet names and visibility states from an `.xlsb` container (`xl/workbook.bin`) without loading cells.
+     *
+     * @return list<array{name: string, state: string}>|null
+     */
+    public function listXlsbSheetHeaders(string $path, int $maxDecodedBytes = 0, bool $checkXmlEntities = true): ?array
+    {
+        $realPath = $this->resolveSafeLocalPath($path);
+        if ($realPath === null) {
+            return null;
+        }
+
+        $zip = new ZipArchive;
+        if (@$zip->open($realPath, ZipArchive::CHECKCONS) !== true) {
+            return null;
+        }
+
+        $maxDecoded = $maxDecodedBytes > 0
+            ? $maxDecodedBytes
+            : (function_exists('app') && app()->bound('config')
+                ? TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024
+                : 128 * 1024 * 1024);
+
+        try {
+            $workbook = $this->resolveWorkbookEntry($zip, $maxDecoded, $checkXmlEntities, defaultPath: 'xl/workbook.bin');
+            if (! $workbook['valid'] || $workbook['path'] === null) {
+                return null;
+            }
+
+            $binary = '';
+            $readOk = $this->scanEntryStream(
+                zip: $zip,
+                name: $workbook['path'],
+                maxBytes: $maxDecoded,
+                checkProhibitedXml: false,
+                onChunk: static function (string $chunk) use (&$binary): bool {
+                    $binary .= $chunk;
+
+                    return true;
+                },
+            );
+
+            if (! $readOk) {
+                return null;
+            }
+
+            return $this->parseXlsbWorkbookSheets($binary);
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * Writes a copy of an `.xlsx` workbook with only the specified 0-based sheet indices visible and all others hidden.
+     *
+     * @param  list<int>  $eligibleIndices
+     */
+    public function filterXlsxSheetsForFallback(
+        string $sourcePath,
+        string $targetPath,
+        array $eligibleIndices,
+        int $maxDecodedBytes = 0,
+    ): bool {
+        if ($eligibleIndices === [] || str_contains($targetPath, '://')) {
+            return false;
+        }
+
+        $realSource = $this->resolveSafeLocalPath($sourcePath);
+        if ($realSource === null) {
+            return false;
+        }
+
+        $zip = new ZipArchive;
+        if (@$zip->open($realSource, ZipArchive::CHECKCONS) !== true) {
+            return false;
+        }
+
+        $maxDecoded = $maxDecodedBytes > 0
+            ? $maxDecodedBytes
+            : (function_exists('app') && app()->bound('config')
+                ? TypedConfig::positiveInt('ai.prepare.xlsx_max_decoded_mb', 128) * 1024 * 1024
+                : 128 * 1024 * 1024);
+
+        $workbookPath = null;
+        $sanitizedPath = null;
+
+        try {
+            $workbook = $this->resolveWorkbookEntry($zip, $maxDecoded, checkXmlEntities: true);
+            if (! $workbook['valid'] || $workbook['path'] === null) {
+                return false;
+            }
+
+            $workbookPath = $workbook['path'];
+            $sanitizedPath = $this->stageSanitizedXmlEntry($zip, $workbookPath, $maxDecoded, checkProhibitedXml: true);
+            if ($sanitizedPath === null) {
+                return false;
+            }
+        } finally {
+            $zip->close();
+        }
+
+        $dom = new DOMDocument;
+        $previousErrors = libxml_use_internal_errors(true);
+
+        try {
+            if (! $dom->load($sanitizedPath, LIBXML_NONET | LIBXML_COMPACT)) {
+                return false;
+            }
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previousErrors);
+            @unlink($sanitizedPath);
+        }
+
+        $eligibleLookup = array_flip($eligibleIndices);
+        $matched = 0;
+
+        foreach ($dom->getElementsByTagNameNS('*', 'sheet') as $sheetNode) {
+            if ($sheetNode->getAttribute('name') === '') {
+                continue;
+            }
+
+            if (isset($eligibleLookup[$matched])) {
+                $sheetNode->removeAttribute('state');
+            } else {
+                $sheetNode->setAttribute('state', 'hidden');
+            }
+
+            $matched++;
+        }
+
+        if ($matched === 0) {
+            return false;
+        }
+
+        foreach ($dom->getElementsByTagNameNS('*', 'workbookView') as $viewNode) {
+            if ($viewNode->hasAttribute('activeTab')) {
+                $viewNode->setAttribute('activeTab', (string) $eligibleIndices[0]);
+            }
+        }
+
+        $updatedXml = $dom->saveXML();
+        if (! is_string($updatedXml) || $updatedXml === '' || ! @copy($realSource, $targetPath)) {
+            return false;
+        }
+
+        $targetZip = new ZipArchive;
+        if (@$targetZip->open($targetPath) !== true) {
+            @unlink($targetPath);
+
+            return false;
+        }
+
+        try {
+            if (! $targetZip->addFromString($workbookPath, $updatedXml)) {
+                @unlink($targetPath);
+
+                return false;
+            }
+        } finally {
+            $targetZip->close();
+        }
+
+        return true;
+    }
+
     public static function runAcceptsSubprocess(
         string $realPath,
         string $checkXmlEntitiesRaw,
@@ -295,11 +721,6 @@ final class XlsxResourceGuard
                 return false;
             }
 
-            if (preg_match('#^xl/worksheets/[^/]+\.xml$#', $name) === 1
-                && ! $this->countWorksheetCells($zip, $name, $cells, $maxCells, $maxDecoded, $checkXmlEntities)) {
-                return false;
-            }
-
             if ($name === 'content.xml'
                 && ! $this->countOdsCells($zip, $name, $cells, $maxCells, $maxDecoded, $checkXmlEntities)) {
                 return false;
@@ -308,7 +729,452 @@ final class XlsxResourceGuard
             return true;
         });
 
-        return $ok && ($decoded === 0 || ($compressed > 0 && $decoded / $compressed <= $maxRatio));
+        if (! $ok || ($decoded > 0 && ($compressed <= 0 || $decoded / $compressed > $maxRatio))) {
+            return false;
+        }
+
+        return $this->checkXlsxCellBudget($zip, $cells, $maxCells, $maxDecoded, $checkXmlEntities);
+    }
+
+    private function checkXlsxCellBudget(ZipArchive $zip, int &$cells, int $maxCells, int $maxDecoded, bool $checkXmlEntities): bool
+    {
+        $resolved = $this->resolveXlsxWorksheetEntries($zip, $maxDecoded, $checkXmlEntities);
+        if (! $resolved['valid']) {
+            return false;
+        }
+
+        if ($resolved['present']) {
+            foreach ($resolved['entries'] as $entryName) {
+                if (! $this->countWorksheetCells($zip, $entryName, $cells, $maxCells, $maxDecoded, $checkXmlEntities)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $this->iterateZipEntries($zip, function (array $stat) use (
+            $zip,
+            $maxCells,
+            $maxDecoded,
+            $checkXmlEntities,
+            &$cells,
+        ): bool {
+            $name = (string) $stat['name'];
+            if (preg_match('#^xl/worksheets/[^/]+\.xml$#', $name) === 1
+                && ! $this->countWorksheetCells($zip, $name, $cells, $maxCells, $maxDecoded, $checkXmlEntities)) {
+                return false;
+            }
+
+            return true;
+        });
+    }
+
+    /**
+     * Resolves loadable worksheet ZIP entry paths from `workbook.xml` + `workbook.xml.rels`.
+     *
+     * @return array{present: bool, valid: bool, entries: list<string>}
+     */
+    private function resolveXlsxWorksheetEntries(ZipArchive $zip, int $maxDecoded, bool $checkXmlEntities): array
+    {
+        $workbook = $this->resolveWorkbookEntry($zip, $maxDecoded, $checkXmlEntities);
+        if (! $workbook['valid']) {
+            return ['present' => true, 'valid' => false, 'entries' => []];
+        }
+
+        if ($workbook['path'] === null) {
+            return ['present' => false, 'valid' => true, 'entries' => []];
+        }
+
+        $workbookPath = $workbook['path'];
+
+        /** @var list<string> $referencedRelIds */
+        $referencedRelIds = [];
+        $workbookOk = $this->withSanitizedXmlReader($zip, $workbookPath, $maxDecoded, $checkXmlEntities, static function (XMLReader $reader) use (&$referencedRelIds): bool {
+            while ($reader->read()) {
+                if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                    return false;
+                }
+
+                if ($reader->nodeType !== XMLReader::ELEMENT || $reader->localName !== 'sheet') {
+                    continue;
+                }
+
+                $rid = $reader->getAttributeNs('id', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships')
+                    ?? $reader->getAttributeNs('id', 'http://purl.oclc.org/ooxml/officeDocument/relationships')
+                    ?? $reader->getAttribute('r:id')
+                    ?? $reader->getAttribute('id');
+                if (! is_string($rid) || $rid === '') {
+                    return false;
+                }
+
+                $referencedRelIds[] = $rid;
+            }
+
+            return true;
+        });
+
+        if (! $workbookOk) {
+            return ['present' => true, 'valid' => false, 'entries' => []];
+        }
+
+        $dir = dirname($workbookPath);
+        $relsPath = ($dir === '.' ? '' : $dir.'/').'_rels/'.basename($workbookPath).'.rels';
+        $actualRelsPath = $this->locateZipEntryCaseInsensitive($zip, $relsPath);
+        if ($actualRelsPath === null) {
+            if ($referencedRelIds !== []) {
+                return ['present' => true, 'valid' => false, 'entries' => []];
+            }
+
+            return ['present' => false, 'valid' => true, 'entries' => []];
+        }
+
+        /** @var array<string, array{target: string, type: string, external: bool}> $relsById */
+        $relsById = [];
+        $relsOk = $this->withSanitizedXmlReader($zip, $actualRelsPath, $maxDecoded, $checkXmlEntities, static function (XMLReader $reader) use (&$relsById): bool {
+            while ($reader->read()) {
+                if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                    return false;
+                }
+
+                if ($reader->nodeType !== XMLReader::ELEMENT || $reader->localName !== 'Relationship') {
+                    continue;
+                }
+
+                $id = $reader->getAttribute('Id');
+                $target = $reader->getAttribute('Target');
+                $type = (string) ($reader->getAttribute('Type') ?? '');
+                if (! is_string($id) || $id === '' || ! is_string($target) || $target === '') {
+                    if (str_ends_with($type, '/worksheet') || str_ends_with($type, '/chartsheet')) {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                $targetMode = strtolower((string) ($reader->getAttribute('TargetMode') ?? ''));
+                $relsById[$id] = [
+                    'target' => $target,
+                    'type' => $type,
+                    'external' => $targetMode === 'external' || ($targetMode !== '' && $targetMode !== 'internal'),
+                ];
+            }
+
+            return true;
+        });
+
+        if (! $relsOk) {
+            return ['present' => true, 'valid' => false, 'entries' => []];
+        }
+
+        $entries = [];
+        $seen = [];
+        $workbookBaseDir = $dir === '.' ? '' : $dir;
+
+        $addRelTarget = function (array $rel, bool $deduplicate = false) use ($zip, $workbookBaseDir, &$entries, &$seen): bool {
+            if ($rel['external'] || ! is_string($rel['target'])) {
+                return false;
+            }
+
+            $resolved = $this->resolveZipRelativeTarget($workbookBaseDir, $rel['target']);
+            if ($resolved === null) {
+                return false;
+            }
+
+            $actual = $this->locateZipEntryCaseInsensitive($zip, $resolved);
+            if ($actual === null) {
+                return false;
+            }
+
+            if ($deduplicate && isset($seen[$actual])) {
+                return true;
+            }
+
+            $seen[$actual] = true;
+            $entries[] = $actual;
+
+            return true;
+        };
+
+        foreach ($referencedRelIds as $rid) {
+            if (! isset($relsById[$rid])) {
+                return ['present' => true, 'valid' => false, 'entries' => []];
+            }
+
+            $rel = $relsById[$rid];
+            if ($rel['type'] !== ''
+                && ! str_ends_with($rel['type'], '/worksheet')
+                && ! str_ends_with($rel['type'], '/chartsheet')) {
+                return ['present' => true, 'valid' => false, 'entries' => []];
+            }
+
+            if (! $addRelTarget($rel)) {
+                return ['present' => true, 'valid' => false, 'entries' => []];
+            }
+        }
+
+        foreach ($relsById as $rel) {
+            if (str_ends_with($rel['type'], '/worksheet') || str_ends_with($rel['type'], '/chartsheet')) {
+                if (! $addRelTarget($rel, deduplicate: true)) {
+                    return ['present' => true, 'valid' => false, 'entries' => []];
+                }
+            }
+        }
+
+        return ['present' => true, 'valid' => true, 'entries' => $entries];
+    }
+
+    /**
+     * Resolves the workbook entry path from `_rels/.rels`, distinguishing invalid relationships from absent metadata.
+     *
+     * @return array{present: bool, valid: bool, path: ?string}
+     */
+    private function resolveWorkbookEntry(
+        ZipArchive $zip,
+        int $maxDecoded,
+        bool $checkXmlEntities,
+        string $defaultPath = 'xl/workbook.xml',
+    ): array {
+        $relsRoot = $this->locateZipEntryCaseInsensitive($zip, '_rels/.rels');
+        if ($relsRoot !== null) {
+            $target = null;
+            $ok = $this->withSanitizedXmlReader($zip, $relsRoot, $maxDecoded, $checkXmlEntities, static function (XMLReader $reader) use (&$target): bool {
+                while ($reader->read()) {
+                    if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                        return false;
+                    }
+
+                    if ($reader->nodeType !== XMLReader::ELEMENT || $reader->localName !== 'Relationship') {
+                        continue;
+                    }
+
+                    $type = (string) ($reader->getAttribute('Type') ?? '');
+                    if (! str_ends_with($type, '/officeDocument')) {
+                        continue;
+                    }
+
+                    $targetMode = strtolower((string) ($reader->getAttribute('TargetMode') ?? ''));
+                    if ($targetMode === 'external' || ($targetMode !== '' && $targetMode !== 'internal')) {
+                        return false;
+                    }
+
+                    $candidate = $reader->getAttribute('Target');
+                    if (! is_string($candidate) || $candidate === '') {
+                        return false;
+                    }
+
+                    $target ??= $candidate;
+                }
+
+                return true;
+            });
+
+            if (! $ok) {
+                return ['present' => true, 'valid' => false, 'path' => null];
+            }
+
+            if ($target !== null) {
+                $resolved = $this->resolveZipRelativeTarget('', $target);
+                if ($resolved === null) {
+                    return ['present' => true, 'valid' => false, 'path' => null];
+                }
+
+                $actual = $this->locateZipEntryCaseInsensitive($zip, $resolved);
+                if ($actual === null) {
+                    return ['present' => true, 'valid' => false, 'path' => null];
+                }
+
+                return ['present' => true, 'valid' => true, 'path' => $actual];
+            }
+        }
+
+        $defaultActual = $this->locateZipEntryCaseInsensitive($zip, $defaultPath);
+
+        return $defaultActual !== null
+            ? ['present' => true, 'valid' => true, 'path' => $defaultActual]
+            : ['present' => false, 'valid' => true, 'path' => null];
+    }
+
+    /**
+     * Parses `BrtBundleSh` (`0x009C`) records from an `.xlsb` BIFF12 `workbook.bin` stream.
+     *
+     * @return list<array{name: string, state: string}>|null
+     */
+    private function parseXlsbWorkbookSheets(string $binary): ?array
+    {
+        $length = strlen($binary);
+        $pos = 0;
+
+        $readRecordId = static function () use ($binary, &$pos, $length): ?int {
+            if ($pos >= $length) {
+                return null;
+            }
+
+            $b0 = ord($binary[$pos++]);
+            if (($b0 & 0x80) === 0) {
+                return $b0;
+            }
+
+            if ($pos >= $length) {
+                return null;
+            }
+
+            $b1 = ord($binary[$pos++]);
+
+            return ($b0 & 0x7F) | (($b1 & 0x7F) << 7);
+        };
+
+        $readRecordSize = static function () use ($binary, &$pos, $length): ?int {
+            $size = 0;
+            $shift = 0;
+
+            for ($i = 0; $i < 4; $i++) {
+                if ($pos >= $length) {
+                    return null;
+                }
+
+                $b = ord($binary[$pos++]);
+                $size |= ($b & 0x7F) << $shift;
+                if (($b & 0x80) === 0) {
+                    return $size;
+                }
+
+                $shift += 7;
+            }
+
+            return null;
+        };
+
+        $firstId = $readRecordId();
+        $firstSize = $readRecordSize();
+        if ($firstId !== 0x0083 || $firstSize === null || $pos + $firstSize > $length) {
+            return null;
+        }
+        $pos += $firstSize;
+
+        $sheets = [];
+        while ($pos < $length) {
+            $id = $readRecordId();
+            $size = $readRecordSize();
+            if ($id === null || $size === null || $pos + $size > $length) {
+                return null;
+            }
+
+            $record = substr($binary, $pos, $size);
+            $pos += $size;
+
+            if ($id !== 0x009C) {
+                continue;
+            }
+
+            if ($size < 16) {
+                return null;
+            }
+
+            $header = unpack('Vstate/Vtab/VrelLen', substr($record, 0, 12));
+            if (! is_array($header) || ! is_int($header['state'] ?? null) || ! is_int($header['relLen'] ?? null)) {
+                return null;
+            }
+
+            $state = match ($header['state']) {
+                0 => 'visible',
+                1 => 'hidden',
+                2 => 'veryHidden',
+                default => null,
+            };
+            if ($state === null) {
+                return null;
+            }
+
+            $offset = 12;
+            $relChars = $header['relLen'];
+            if ($relChars !== 0xFFFFFFFF) {
+                if ($relChars > intdiv($size - $offset, 2)) {
+                    return null;
+                }
+                $offset += $relChars * 2;
+            }
+
+            if ($offset + 4 > $size) {
+                return null;
+            }
+
+            $nameHeader = unpack('Vlen', substr($record, $offset, 4));
+            if (! is_array($nameHeader) || ! is_int($nameHeader['len'] ?? null)) {
+                return null;
+            }
+
+            $nameChars = $nameHeader['len'];
+            $offset += 4;
+            if ($nameChars === 0xFFFFFFFF || $nameChars > intdiv($size - $offset, 2)) {
+                return null;
+            }
+
+            $rawName = substr($record, $offset, $nameChars * 2);
+            $name = $nameChars > 0 ? mb_convert_encoding($rawName, 'UTF-8', 'UTF-16LE') : '';
+            if ($name === '') {
+                continue;
+            }
+
+            $sheets[] = [
+                'name' => $name,
+                'state' => $state,
+            ];
+        }
+
+        return $sheets;
+    }
+
+    private function resolveZipRelativeTarget(string $baseDir, string $target): ?string
+    {
+        $normalizedTarget = str_replace('\\', '/', trim($target));
+        if ($normalizedTarget === '' || str_contains($normalizedTarget, '://') || str_contains($normalizedTarget, "\0")) {
+            return null;
+        }
+
+        $rawPath = str_starts_with($normalizedTarget, '/')
+            ? ltrim($normalizedTarget, '/')
+            : ($baseDir !== '' ? $baseDir.'/'.$normalizedTarget : $normalizedTarget);
+
+        $stack = [];
+        foreach (explode('/', $rawPath) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+
+            if ($segment === '..') {
+                if ($stack === []) {
+                    return null;
+                }
+
+                array_pop($stack);
+
+                continue;
+            }
+
+            $stack[] = $segment;
+        }
+
+        return $stack === [] ? null : implode('/', $stack);
+    }
+
+    private function locateZipEntryCaseInsensitive(ZipArchive $zip, string $path): ?string
+    {
+        $exact = $zip->locateName($path);
+        if ($exact !== false) {
+            $name = $zip->getNameIndex($exact);
+
+            return is_string($name) ? $name : $path;
+        }
+
+        $nocase = $zip->locateName($path, ZipArchive::FL_NOCASE);
+        if ($nocase !== false) {
+            $name = $zip->getNameIndex($nocase);
+
+            return is_string($name) ? $name : $path;
+        }
+
+        return null;
     }
 
     /**

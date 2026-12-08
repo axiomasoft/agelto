@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Proxyma\Panel;
 
 use App\Models\Procurement\Platform\Platform;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 use Override;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
@@ -34,7 +35,7 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
             $like = '%'.substr($search, 0, 128).'%';
             $matchingHosts = $this->hostsMatchingPlatformSearch($search);
 
-            $query->where(static function ($q) use ($like, $matchingHosts): void {
+            $query->where(static function (QueryBuilder $q) use ($like, $matchingHosts): void {
                 $q->where('target_key', 'ilike', $like)
                     ->orWhere('canonical_origin', 'ilike', $like);
                 foreach ($matchingHosts as $host) {
@@ -45,7 +46,10 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
 
         $options = [];
         foreach ($query->get(['id', 'target_key', 'canonical_origin']) as $row) {
-            $options[(string) $row->id] = $this->formatLabel((string) $row->target_key, (string) $row->canonical_origin);
+            $id = is_string($row->id) || is_int($row->id) ? (string) $row->id : '';
+            $targetKey = is_string($row->target_key) ? $row->target_key : '';
+            $origin = is_string($row->canonical_origin) ? $row->canonical_origin : '';
+            $options[$id] = $this->formatLabel($targetKey, $origin);
         }
 
         return $options;
@@ -60,7 +64,14 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
             ->where('id', $targetId)
             ->first(['target_key', 'canonical_origin']);
 
-        return $row === null ? null : $this->formatLabel((string) $row->target_key, (string) $row->canonical_origin);
+        if ($row === null) {
+            return null;
+        }
+
+        $targetKey = is_string($row->target_key) ? $row->target_key : '';
+        $origin = is_string($row->canonical_origin) ? $row->canonical_origin : '';
+
+        return $this->formatLabel($targetKey, $origin);
     }
 
     public function formatLabel(string $targetKey, string $canonicalOrigin): string
@@ -85,6 +96,7 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
     /** @return array<string, string> */
     private function platformMap(): array
     {
+        /** @var array<string, string>|null $map */
         static $map = null;
 
         if ($map !== null) {

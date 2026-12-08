@@ -10,6 +10,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -95,7 +96,7 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
             Section::make('Привязка к профилю браузера')
                 ->description('Опциональная синхронизация этого маршрута с браузерным профилем рабочей станции и динамическими JSON-метаданными.')
                 ->collapsible()
-                ->collapsed(fn ($get): bool => blank($get('browser_profile_name')))
+                ->collapsed(fn (Get $get): bool => blank($get('browser_profile_name')))
                 ->schema([
                     Grid::make(['default' => 1, 'md' => 3])->schema([
                         Select::make('browser_workstation_id')
@@ -156,8 +157,17 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
                 $routeKeys = $endpointRoutes->pluck('route_key')->filter(static fn (mixed $key): bool => is_string($key))->values()->all();
                 $profiles = [];
                 foreach ($endpointRoutes as $route) {
-                    foreach ($bindingsByRoute->get($route->id, collect()) as $binding) {
-                        $profiles[] = (string) $binding->profile_name;
+                    if (! isset($route->id) || (! is_string($route->id) && ! is_int($route->id))) {
+                        continue;
+                    }
+                    $routeBindings = $bindingsByRoute->get($route->id, collect());
+                    if (! is_iterable($routeBindings)) {
+                        continue;
+                    }
+                    foreach ($routeBindings as $binding) {
+                        if (is_object($binding) && isset($binding->profile_name) && is_string($binding->profile_name)) {
+                            $profiles[] = $binding->profile_name;
+                        }
                     }
                 }
                 $result[(string) $endpointId] = [
@@ -181,10 +191,14 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
 
             $result = [];
             foreach ($rows as $row) {
-                $result[(string) $row->route_id] = [
-                    'agelto_browser_profile' => (string) $row->profile_name,
-                    'agelto_workstation_name' => (string) $row->workstation_name,
-                    'agelto_sync_status' => (string) $row->apply_status,
+                $routeId = is_string($row->route_id) || is_int($row->route_id) ? (string) $row->route_id : '';
+                $profileName = is_string($row->profile_name) ? $row->profile_name : '';
+                $workstationName = is_string($row->workstation_name) ? $row->workstation_name : '';
+                $applyStatus = is_string($row->apply_status) ? $row->apply_status : '';
+                $result[$routeId] = [
+                    'agelto_browser_profile' => $profileName,
+                    'agelto_workstation_name' => $workstationName,
+                    'agelto_sync_status' => $applyStatus,
                 ];
             }
 
@@ -258,9 +272,13 @@ final readonly class AgeltoCatalogExtension implements CatalogExtension
         $platformCode = is_string($formData['browser_platform_code'] ?? null) && trim($formData['browser_platform_code']) !== ''
             ? trim($formData['browser_platform_code'])
             : DesktopWorkstationSyncService::DEFAULT_PLATFORM_CODE;
-        $metadata = is_array($formData['browser_metadata'] ?? null) && $formData['browser_metadata'] !== []
-            ? $formData['browser_metadata']
-            : null;
+        $metadata = null;
+        if (is_array($formData['browser_metadata'] ?? null) && $formData['browser_metadata'] !== []) {
+            $metadata = [];
+            foreach ($formData['browser_metadata'] as $metaKey => $metaValue) {
+                $metadata[(string) $metaKey] = $metaValue;
+            }
+        }
 
         $this->workstationSync->bindProfile(
             workstationId: $workstationId,

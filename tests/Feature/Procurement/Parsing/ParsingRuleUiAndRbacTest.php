@@ -21,10 +21,8 @@ use App\Services\Procurement\Parsing\ParsingRuleManager;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
-beforeEach(function (): void {
-});
+beforeEach(function (): void {});
 
 function parsingUiUser(string $role): User
 {
@@ -74,7 +72,7 @@ test('оператор и суперадмин открывают список, 
 
 test('ресурс правил парсинга имеет корректные метаданные навигации в группе Площадки', function (): void {
     expect(ParsingRuleSetResource::getNavigationGroup())->toBe('Площадки')
-        ->and(ParsingRuleSetResource::getNavigationLabel())->toBe('Правила парсинга')
+        ->and(ParsingRuleSetResource::getNavigationLabel())->toBe('Правила чтения')
         ->and(ParsingRuleSetResource::getNavigationSort())->toBe(50);
 });
 

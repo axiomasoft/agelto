@@ -219,6 +219,7 @@ test('unknown-скрининги ниже порога не алертят', fun
         'status' => AnalysisStatus::Succeeded,
         'updated_at' => now()->subHour(),
     ]);
+    Document::query()->update(['status' => DocumentStatus::Extracted->value]);
 
     $this->artisan('process:diagnostics')->assertSuccessful();
 

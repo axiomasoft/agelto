@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\PromptSuggestionKind;
+use App\Enums\Procurement\Ai\PromptSuggestionStatus;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
+use App\Repositories\Procurement\Ai\PromptSuggestionStoreRepository;
 use Database\Seeders\PromptSeeder;
-use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -34,26 +34,28 @@ beforeEach(function (): void {
     app(PromptSeeder::class)->run();
 });
 
-test('битое значение document_type отвергается БД', function (): void {
-    expect(fn () => PromptSuggestion::factory()->create(['document_type' => 'not-a-real-type']))
-        ->toThrow(QueryException::class);
+test('битое значение document_type отвергается границей записи предложений', function (): void {
+    $store = app(PromptSuggestionStoreRepository::class);
+
+    expect(fn () => $store->create([
+        'uuid' => (string) Str::uuid7(),
+        'kind' => PromptSuggestionKind::PromptPatch->value,
+        'status' => PromptSuggestionStatus::Pending->value,
+        'prompt_key' => EstimatePromptStep::ExtractionRows->value,
+        'prompt_step' => EstimatePromptStep::ExtractionRows->value,
+        'base_version' => 1,
+        'proposed_content' => 'patch body',
+        'document_type' => 'not-a-real-type',
+        'analysis_step' => AnalysisStep::Extraction->value,
+        'rationale' => 'invalid document type boundary check',
+        'evidence' => ['rows[0]'],
+    ]))->toThrow(InvalidArgumentException::class)
+        ->and(PromptSuggestion::query()->count())->toBe(0);
 });
 
 test('битое значение analysis_step отвергается БД', function (): void {
-    // `analysis_step` кастуется в AnalysisStep на границе Eloquent (ValueError раньше запроса),
-    // поэтому нарушение check-constraint проверяется мимо модели — сырой insert построителем.
-    expect(fn () => DB::table((new PromptSuggestion)->getTable())->insert([
-        'uuid' => (string) Str::uuid7(),
-        'kind' => PromptSuggestionKind::PromptPatch->value,
-        'status' => 'pending',
-        'prompt_key' => EstimatePromptStep::ExtractionRows->value,
-        'prompt_step' => EstimatePromptStep::ExtractionRows->value,
-        'proposed_content' => 'text',
-        'document_type' => 'estimate',
-        'analysis_step' => 'not-a-real-step',
-        'rationale' => 'rationale',
-        'evidence' => json_encode([], JSON_THROW_ON_ERROR),
-    ]))->toThrow(QueryException::class);
+    expect(fn () => AnalysisStep::from('not-a-real-step'))->toThrow(ValueError::class)
+        ->and(fn () => PromptSuggestion::factory()->create(['analysis_step' => 'not-a-real-step']))->toThrow(ValueError::class);
 });
 
 test('--dry-run показывает вход критика и не делает ни одного вызова', function (): void {

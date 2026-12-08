@@ -192,7 +192,7 @@ final readonly class DocumentFormatInspector
 
         $detectedEntry = $detectedExtension !== null ? $this->registry->forExtension($detectedExtension) : null;
         if ($detectedEntry !== null
-            && in_array($mime, $detectedEntry['mimes'], true)
+            && $this->mimeMatchesDetectedExtension($mime, $detectedExtension, $detectedEntry['mimes'])
             && $this->probe(extension: $detectedExtension, content: $extendedContent)) {
             return new DocumentFormatEvidence(
                 $detectedEntry['format'],
@@ -223,6 +223,18 @@ final readonly class DocumentFormatInspector
             UnprocessableReason::UnsupportedFormat,
             'формат отсутствует в закрытом registry',
         );
+    }
+
+    /** @param list<string> $allowedMimes */
+    private function mimeMatchesDetectedExtension(string $mime, string $detectedExtension, array $allowedMimes): bool
+    {
+        if (in_array($mime, $allowedMimes, true)) {
+            return true;
+        }
+
+        // libmagic classifies OOXML ZIP containers containing `xl/` (including .xlsb) as spreadsheetml.sheet.
+        return $detectedExtension === 'xlsb'
+            && $mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     }
 
     private function probe(string $extension, string $content): bool

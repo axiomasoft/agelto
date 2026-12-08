@@ -128,17 +128,19 @@ class ProcurementsTable
             default => 'Карточка не получена',
         };
 
-        $documentsCount = (int) ($record->getAttribute('documents_count') ?? 0);
+        $rawDocumentsCount = $record->getAttribute('documents_count');
+        $documentsCount = is_numeric($rawDocumentsCount) ? (int) $rawDocumentsCount : 0;
         if ($documentsCount > 0) {
             $badges[] = "Документы: {$documentsCount}";
         }
 
-        $estimatesCount = (int) ($record->getAttribute('estimates_count') ?? 0);
+        $rawEstimatesCount = $record->getAttribute('estimates_count');
+        $estimatesCount = is_numeric($rawEstimatesCount) ? (int) $rawEstimatesCount : 0;
         if ($estimatesCount > 0) {
             $badges[] = "Сметы: {$estimatesCount}";
         }
 
-        if ($record->ignored_at !== null) {
+        if ($record->getAttribute('ignored_at') !== null) {
             $badges[] = 'Исключена';
         }
 

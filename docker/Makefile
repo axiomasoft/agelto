@@ -23,7 +23,7 @@ STORAGE_BOOTSTRAP_MOUNTS := -v "$(ROOT_DIR)/local/secrets/minio_root_password:/r
 .PHONY: help infra\:preflight secrets\:init bootstrap host\:check host\:apply host\:preflight dev\:up dev\:down dev\:ps dev\:logs dev\:shell dev\:artisan dev\:composer dev\:storage-init dev\:health
 .PHONY: agent\:artisan vendor\:sync vendor\:check repositories\:prepare repositories\:sync doctor\:local readiness\:check assets\:check assets\:sync assets\:repair documentation\:check documentation\:acceptance quality prod\:doctor prod\:infra\:up prod\:app\:up prod\:storage\:init prod\:workers\:up prod\:admin\:create prod\:readiness dev\:migrate dev\:seed-base dev\:seed-demo dev\:admin-create dev\:admin-reset dev\:composer-bootstrap prod\:config prod\:ps prod\:deploy\:code prod\:deploy\:php-deps prod\:deploy\:frontend prod\:deploy\:runtime prod\:image\:promote prod\:deploy\:image prod\:migrate prod\:seed-base image\:build test-preflight test-php test\:edit test\:full test\:junit test\:profile test\:coverage test\:release test\:tia-reset test\:tia-refresh test\:tia-baseline-export test\:shard test\:parallel db\:create-test preparation\:check
 .PHONY: profile\:check backup\:check first-deploy\:check release\:check rollback\:check restore\:check rotation\:check commands\:check
-.PHONY: core-manifest-sync
+.PHONY: core-manifest-sync baseline-refresh
 
 help:
 	@echo "Agelto command surface"
@@ -57,6 +57,7 @@ help:
 	@echo "  make test:tia-reset                         Remove only the project TIA graph"
 	@echo "  make quality                                Run the deterministic local release-quality gate"
 	@echo "  make core-manifest-sync                     Refresh immutable contract and gold fixture hashes"
+	@echo "  make baseline-refresh                       Recompute SHA-256 hashes in runtime-inputs and acceptance-v1"
 	@echo ""
 	@echo "Agent and production inspection:"
 	@echo "  make agent:artisan ARGS=\"test --compact\"  Non-TTY app command"
@@ -79,6 +80,9 @@ infra\:preflight:
 
 core-manifest-sync:
 	python3 $(ROOT_DIR)/docker/tests/process-core/fixture_manifest.py $(ROOT_DIR) --sync
+
+baseline-refresh:
+	php $(ROOT_DIR)/tests/Support/ProcessCore/refresh-baseline.php
 
 secrets\:init:
 	bash $(ROOT_DIR)/docker/scripts/secrets-init.sh --root $(ROOT_DIR)
@@ -160,23 +164,23 @@ test-identity:
 	bash $(ROOT_DIR)/docker/scripts/test-database.sh --root $(ROOT_DIR) --env-file $(ENV_FILE) --project-name $(COMPOSE_PROJECT_NAME) --phase identity
 
 test-php: test-identity
-	$(DEV_TEST_APP) php artisan migrate:fresh --drop-types --force --no-interaction
-	$(DEV_TEST_APP) php artisan test --compact --no-tia
+	$(DEV_TEST_APP) php -d memory_limit=1G artisan migrate:fresh --drop-types --force --no-interaction
+	$(DEV_TEST_APP) php -d memory_limit=1G artisan test --compact --no-tia
 
 test\:edit: test-preflight
-	$(DEV_TEST_APP) php artisan test --compact
+	$(DEV_TEST_APP) php -d memory_limit=1G artisan test --compact
 
 test\:full: test-preflight
-	$(DEV_TEST_APP) php artisan test --ci --no-tia --compact
+	$(DEV_TEST_APP) php -d memory_limit=1G artisan test --ci --no-tia --compact
 
 test\:junit: test-preflight
-	$(DEV_TEST_APP) sh -ec 'mkdir -p storage/app/ci && php artisan test --ci --no-tia --compact --log-junit=storage/app/ci/junit.xml'
+	$(DEV_TEST_APP) sh -ec 'mkdir -p storage/app/ci && php -d memory_limit=1G artisan test --ci --no-tia --compact --log-junit=storage/app/ci/junit.xml'
 
 test\:profile: test-preflight
-	$(DEV_TEST_APP) php artisan test --ci --no-tia --compact --profile
+	$(DEV_TEST_APP) php -d memory_limit=1G artisan test --ci --no-tia --compact --profile
 
 test\:coverage: test-preflight
-	$(DEV_TEST_APP) sh -ec 'mkdir -p storage/app/coverage && php artisan test --ci --no-tia --compact --coverage-clover=storage/app/coverage/clover.xml --log-junit=storage/app/coverage/junit.xml'
+	$(DEV_TEST_APP) sh -ec 'mkdir -p storage/app/coverage && php -d memory_limit=1G artisan test --ci --no-tia --compact --coverage-clover=storage/app/coverage/clover.xml --log-junit=storage/app/coverage/junit.xml'
 
 test\:release:
 	RELEASE_QUALITY_EXECUTE=1 COMPOSE_PROJECT_NAME=$(COMPOSE_PROJECT_NAME) bash $(ROOT_DIR)/docker/tests/release-quality-contract.sh
@@ -185,7 +189,7 @@ test\:tia-reset:
 	$(COMPOSE_DEV) exec -T app sh -ec 'find /var/www/.pest -mindepth 1 -maxdepth 1 -type d -name tia -exec rm -rf {} +'
 
 test\:tia-refresh: test-preflight
-	$(DEV_TEST_APP) php artisan test --tia --fresh --ci --compact
+	$(DEV_TEST_APP) php -d memory_limit=1G artisan test --tia --fresh --ci --compact
 
 test\:tia-baseline-export:
 	rm -rf $(ROOT_DIR)/.ci-artifacts/tia-baseline
@@ -193,7 +197,7 @@ test\:tia-baseline-export:
 
 test\:shard: test-preflight
 	@test -n "$(SHARD)" || (echo 'SHARD=1/2 is required' >&2; exit 2)
-	$(DEV_TEST_APP) php artisan test --ci --no-tia --compact --shard=$(SHARD)
+	$(DEV_TEST_APP) php -d memory_limit=1G artisan test --ci --no-tia --compact --shard=$(SHARD)
 
 PROCESSES ?= 8
 
