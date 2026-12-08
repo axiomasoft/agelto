@@ -116,7 +116,7 @@ test('Оператор запускает bulk-парсинг и bulk-переп
     $docB = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'status' => DocumentStatus::Failed,
+        'status' => DocumentStatus::Prepared,
     ]);
     $verB = DocumentVersion::factory()->for($docB)->create();
 
@@ -192,7 +192,7 @@ test('Оператор перепарсивает сметы и подтверж
     $doc = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $ver = DocumentVersion::factory()->for($doc)->create();
     $analysis = Analysis::factory()->create([
@@ -261,7 +261,7 @@ test('BulkReprepare запрещает обход failed_item/blocked для lau
 
     $procurement = Procurement::factory()->create();
 
-    $docFailed = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Failed]);
+    $docFailed = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Prepared]);
     $verFailed = DocumentVersion::factory()->for($docFailed)->create();
     $failedWork = ExecutionFixtures::store(new PrepareInput($verFailed->id, app(PreparePolicy::class)->hash), cohort: 'manual', priority: 100);
     $failureOutcome = new StageFailedItem(ItemFailureReason::ContractRejected, new ArtifactRef('fixture', 'results/fail-1', LedgerFixtures::hash('result:fail-1')));
@@ -323,7 +323,7 @@ test('BulkMarkEstimatesReviewed хранит idempotency command UUID (не от
     actingAs($operator);
 
     $procurement = Procurement::factory()->create();
-    $doc = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Extracted]);
+    $doc = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Prepared]);
     $ver = DocumentVersion::factory()->for($doc)->create();
     $analysis = Analysis::factory()->create([
         'document_version_id' => $ver->id,
@@ -451,7 +451,7 @@ test('BulkMarkEstimatesReviewed захватывает блокировки Docu
     actingAs($operator);
 
     $procurement = Procurement::factory()->create();
-    $doc = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Extracted]);
+    $doc = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Prepared]);
     $ver = DocumentVersion::factory()->for($doc)->create();
     $analysis = Analysis::factory()->create([
         'document_version_id' => $ver->id,

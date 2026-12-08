@@ -185,7 +185,6 @@ final class Estimate extends Model
                         SELECT 1 FROM prc_ai_analyses a
                         WHERE a.id = prc_estimates.analysis_id
                           AND a.superseded_at IS NULL
-                          AND a.is_shadow = false
                     )))'));
     }
 
@@ -203,8 +202,7 @@ final class Estimate extends Model
             return $this->documentVersion->published_analysis_run_id === null
                 && $this->analysis_id !== null
                 && $this->analysis !== null
-                && $this->analysis->superseded_at === null
-                && ! $this->analysis->is_shadow;
+                && $this->analysis->superseded_at === null;
         });
     }
 

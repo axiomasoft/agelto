@@ -50,7 +50,7 @@ test('ViewProcurement считает каноническую сумму BCMath 
         'platform_id' => $procurement->platform_id,
         'title' => 'ЛСР-1.gsfx',
         'extension' => 'gsfx',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     DB::table('prc_analysis_runs')->where('id', $run1->id)->update(['analysis_track' => 'track_1_native']);
     DB::table('prc_document_versions')->where('id', $run1->document_version_id)->update(['published_analysis_run_id' => $run1->id]);
@@ -74,7 +74,7 @@ test('ViewProcurement считает каноническую сумму BCMath 
         'platform_id' => $procurement->platform_id,
         'title' => 'ЛСР-2.xlsx',
         'extension' => 'xlsx',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $ver2 = DocumentVersion::factory()->for($doc2)->create();
     Estimate::factory()->create([
@@ -94,7 +94,7 @@ test('ViewProcurement считает каноническую сумму BCMath 
         'platform_id' => $procurement->platform_id,
         'title' => 'ЛСР-1.pdf',
         'extension' => 'pdf',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $ver3 = DocumentVersion::factory()->for($doc3)->create();
     Estimate::factory()->create([
@@ -114,7 +114,7 @@ test('ViewProcurement считает каноническую сумму BCMath 
         'platform_id' => $procurement->platform_id,
         'title' => 'ВОР.xlsx',
         'extension' => 'xlsx',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $ver4 = DocumentVersion::factory()->for($doc4)->create();
     Estimate::factory()->create([
@@ -133,7 +133,7 @@ test('ViewProcurement считает каноническую сумму BCMath 
         'platform_id' => $procurement->platform_id,
         'title' => 'КС-3.pdf',
         'extension' => 'pdf',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $ver5 = DocumentVersion::factory()->for($doc5)->create();
     Estimate::factory()->create([
@@ -238,7 +238,7 @@ test('ViewProcurement считает итоги раздельно по валю
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
         'title' => '=SUM(A1:A2)',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     DB::table('prc_documents')->where('id', $doc1->id)->update(['current_version_id' => $currentVer->id]);
     DB::table('prc_document_versions')->where('id', $currentVer->id)->update(['published_analysis_run_id' => $publishedRun->id]);
@@ -313,7 +313,7 @@ test('ViewProcurement считает итоги раздельно по валю
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
         'title' => 'USD-Estimate.xlsx',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $verUsd = DocumentVersion::factory()->for($docUsd)->create();
     $sourceRepr = DB::table('prc_document_representations')
@@ -353,7 +353,7 @@ test('ViewProcurement считает итоги раздельно по валю
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
         'title' => 'Unknown-Currency.pdf',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $verUnk = DocumentVersion::factory()->for($docUnk)->create();
     $unkReprId = DB::table('prc_document_representations')->insertGetId([
@@ -413,7 +413,7 @@ test('ViewProcurement считает итоги раздельно по валю
     $docVor = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $verVor = DocumentVersion::factory()->for($docVor)->create();
     $vorReprId = DB::table('prc_document_representations')->insertGetId([
@@ -472,7 +472,7 @@ test('ViewProcurement считает итоги раздельно по валю
     $docProvKs3 = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $verKs3 = DocumentVersion::factory()->for($docProvKs3)->create();
     $ks3ReprId = DB::table('prc_document_representations')->insertGetId([
@@ -620,7 +620,7 @@ test('ViewProcurement исключает superseded/shadow legacy-анализы
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
         'title' => 'Секретный документ сметы.xlsx',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $verLegacy = DocumentVersion::factory()->for($docLegacy)->create();
 
@@ -630,15 +630,6 @@ test('ViewProcurement исключает superseded/shadow legacy-анализы
         'step' => AnalysisStep::Extraction,
         'status' => AnalysisStatus::Succeeded,
         'superseded_at' => now()->subMinute(),
-        'is_shadow' => false,
-    ]);
-    $shadowLegacyAnalysis = Analysis::factory()->create([
-        'document_version_id' => $verLegacy->id,
-        'analysis_run_id' => null,
-        'step' => AnalysisStep::Extraction,
-        'status' => AnalysisStatus::Succeeded,
-        'superseded_at' => null,
-        'is_shadow' => true,
     ]);
     $activeLegacyAnalysis = Analysis::factory()->create([
         'document_version_id' => $verLegacy->id,
@@ -646,7 +637,6 @@ test('ViewProcurement исключает superseded/shadow legacy-анализы
         'step' => AnalysisStep::Extraction,
         'status' => AnalysisStatus::Succeeded,
         'superseded_at' => null,
-        'is_shadow' => false,
     ]);
 
     $supersededEst = Estimate::factory()->create([
@@ -657,17 +647,6 @@ test('ViewProcurement исключает superseded/shadow legacy-анализы
         'analysis_run_id' => null,
         'estimate_number' => 'OLD-LEGACY',
         'total_amount' => '99999.00',
-        'currency' => 'RUB',
-        'validation_status' => EstimateValidationStatus::Valid->value,
-    ]);
-    $shadowEst = Estimate::factory()->create([
-        'procurement_id' => $procurement->id,
-        'platform_id' => $procurement->platform_id,
-        'document_version_id' => $verLegacy->id,
-        'analysis_id' => $shadowLegacyAnalysis->id,
-        'analysis_run_id' => null,
-        'estimate_number' => 'SHADOW-LEGACY',
-        'total_amount' => '88888.00',
         'currency' => 'RUB',
         'validation_status' => EstimateValidationStatus::Valid->value,
     ]);
@@ -695,7 +674,6 @@ test('ViewProcurement исключает superseded/shadow legacy-анализы
     ]);
 
     expect(Estimate::query()->primary()->whereKey($supersededEst->id)->exists())->toBeFalse()
-        ->and(Estimate::query()->primary()->whereKey($shadowEst->id)->exists())->toBeFalse()
         ->and(Estimate::query()->primary()->whereKey($activeEst->id)->exists())->toBeTrue();
 
     // With only the unambiguous single-root fallback estimate, RUB is complete and variance is computed (-500.00 / -50.00%)!
@@ -713,7 +691,7 @@ test('ViewProcurement исключает superseded/shadow legacy-анализы
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
         'title' => 'Неполная смета.xlsx',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $verAmbiguous = DocumentVersion::factory()->for($docAmbiguous)->create();
     $ambiguousEst = Estimate::factory()->create([
@@ -753,7 +731,7 @@ test('ViewProcurement исключает superseded/shadow legacy-анализы
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
         'title' => 'USD без суммы.pdf',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $verUsdNull = DocumentVersion::factory()->for($docUsdNull)->create();
     Estimate::factory()->create([

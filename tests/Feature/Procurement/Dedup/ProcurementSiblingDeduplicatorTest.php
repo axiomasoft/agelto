@@ -468,7 +468,7 @@ test('Барьер 2 сериализует конкурентные публи�
     $revPdf = $seedDoc('ЛСР_10.pdf', 'pdf');
     $revUsd = $seedDoc('Доп_смета_USD.pdf', 'pdf');
 
-    $insertLegacyEstimate = function (int $revId, string $estNum, string $amount, string $currency, bool $superseded = false, bool $shadow = false) use ($procurement): int {
+    $insertLegacyEstimate = function (int $revId, string $estNum, string $amount, string $currency, bool $superseded = false) use ($procurement): int {
         $analysisId = DB::table('prc_ai_analyses')->insertGetId([
             'uuid' => (string) Str::uuid(),
             'document_version_id' => $revId,
@@ -478,7 +478,6 @@ test('Барьер 2 сериализует конкурентные публи�
             'result' => '{}',
             'provider' => 'f',
             'model' => 'm',
-            'is_shadow' => $shadow,
             'superseded_at' => $superseded ? now() : null,
             'created_at' => now(),
             'updated_at' => now(),
@@ -504,7 +503,6 @@ test('Барьер 2 сериализует конкурентные публи�
     $estGsfx = $insertLegacyEstimate($revGsfx, 'ЛСР-10', '100000.00', 'RUB');
     $estPdf = $insertLegacyEstimate($revPdf, 'ЛСР-10', '100000.00', 'RUB');
     $estSuperseded = $insertLegacyEstimate($revPdf, 'ЛСР-10', '999999.00', 'RUB', superseded: true);
-    $estShadow = $insertLegacyEstimate($revPdf, 'ЛСР-10', '888888.00', 'RUB', shadow: true);
     $estUsd = $insertLegacyEstimate($revUsd, 'USD-1', '2500.00', 'USD');
 
     $deduplicator = app(ProcurementSiblingDeduplicator::class);
@@ -513,7 +511,6 @@ test('Барьер 2 сериализует конкурентные публи�
     expect(DB::table('prc_estimates')->where('id', $estGsfx)->value('duplicate_of_estimate_id'))->toBeNull()
         ->and(DB::table('prc_estimates')->where('id', $estPdf)->value('duplicate_of_estimate_id'))->toBe($estGsfx)
         ->and(DB::table('prc_estimates')->where('id', $estSuperseded)->value('duplicate_of_estimate_id'))->toBeNull()
-        ->and(DB::table('prc_estimates')->where('id', $estShadow)->value('duplicate_of_estimate_id'))->toBeNull()
         ->and($deduplicator->procurementCanonicalTotalsByCurrency($procurement->id))->toBe(['RUB' => '100000.00', 'USD' => '2500.00'])
         ->and(fn () => $deduplicator->procurementCanonicalTotal($procurement->id))->toThrow(InvalidArgumentException::class, 'mixed currencies');
 

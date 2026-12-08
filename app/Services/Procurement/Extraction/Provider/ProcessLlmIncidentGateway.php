@@ -70,7 +70,6 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
                 DocumentStatus::Discovered->value,
                 DocumentStatus::Downloaded->value,
                 DocumentStatus::Prepared->value,
-                DocumentStatus::Screened->value,
             ])
             ->where('failed_permanently', false)
             ->count();

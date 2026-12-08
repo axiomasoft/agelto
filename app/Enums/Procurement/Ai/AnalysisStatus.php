@@ -5,13 +5,10 @@ declare(strict_types=1);
 namespace App\Enums\Procurement\Ai;
 
 /**
- * Состояние сессии AI-анализа: pending → running → succeeded/failed/skipped.
+ * Состояние принятой проекции AI-анализа (`prc_ai_analyses`).
+ * Исполнение и сбои отслеживаются в `prc_process_work`.
  */
 enum AnalysisStatus: string
 {
-    case Pending = 'pending';
-    case Running = 'running';
     case Succeeded = 'succeeded';
-    case Failed = 'failed';
-    case Skipped = 'skipped';
 }

@@ -42,7 +42,6 @@ use InvalidArgumentException;
  * @property int $document_version_id
  * @property AnalysisStep $step
  * @property AnalysisStatus $status
- * @property bool $is_shadow
  * @property string|null $document_type
  * @property Collection<array-key, mixed>|null $result
  * @property string|null $provider
@@ -80,7 +79,6 @@ use InvalidArgumentException;
     'operator_comment',
     'parent_analysis_id',
     'superseded_at',
-    'is_shadow',
 ])]
 #[Table(name: 'prc_ai_analyses')]
 final class Analysis extends Model
@@ -114,7 +112,6 @@ final class Analysis extends Model
             'review_status' => ReviewStatus::class,
             'reviewed_at' => 'datetime',
             'superseded_at' => 'datetime',
-            'is_shadow' => 'boolean',
         ];
     }
 
@@ -178,7 +175,7 @@ final class Analysis extends Model
     }
 
     /**
-     * Активные (боевые) анализы: не заменённые перепрогоном и не теневые —
+     * Активные (боевые) анализы: не заменённые перепрогоном —
      * то же множество, что покрывает partial unique `(document_version_id, step)`.
      *
      * @param  Builder<Analysis>  $query
@@ -186,7 +183,7 @@ final class Analysis extends Model
      */
     public function scopeActive(Builder $query): Builder
     {
-        return $query->whereNull('superseded_at')->where('is_shadow', false);
+        return $query->whereNull('superseded_at');
     }
 
     /**

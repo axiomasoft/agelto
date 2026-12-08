@@ -221,11 +221,7 @@ final class AdminPresentation
             'downloaded' => 'Скачан',
             'expanded' => 'Распакован',
             'prepared' => 'Готов к анализу',
-            'screened' => 'Тип определён',
-            'extracted' => 'Смета извлечена',
-            'ignored' => 'Пропущен',
             'deduplicated_sibling' => 'Дубликат формата',
-            'failed' => 'Ошибка',
             'unprocessable' => 'Не поддерживается',
         ],
         ProcurementEventType::class => [
@@ -253,11 +249,7 @@ final class AdminPresentation
             'extraction' => 'Извлечение данных',
         ],
         AnalysisStatus::class => [
-            'pending' => 'Ожидает запуска',
-            'running' => 'В работе',
             'succeeded' => 'Завершён',
-            'failed' => 'Ошибка',
-            'skipped' => 'Пропущен',
         ],
         ReviewStatus::class => [
             'unreviewed' => 'Не проверен',
@@ -322,12 +314,8 @@ final class AdminPresentation
             'downloaded' => 'info',
             'expanded' => 'info',
             'prepared' => 'primary',
-            'screened' => 'info',
-            'extracted' => 'success',
-            'ignored' => 'gray',
             'deduplicated_sibling' => 'gray',
             'unprocessable' => 'warning',
-            'failed' => 'danger',
         ],
         ScreeningDisposition::class => [
             'extract' => 'success',
@@ -353,11 +341,7 @@ final class AdminPresentation
             'arithmetic_discrepancy_flagged' => 'danger',
         ],
         AnalysisStatus::class => [
-            'pending' => 'gray',
-            'running' => 'info',
             'succeeded' => 'success',
-            'failed' => 'danger',
-            'skipped' => 'gray',
         ],
         ReviewStatus::class => [
             'unreviewed' => 'gray',

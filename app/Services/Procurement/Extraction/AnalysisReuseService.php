@@ -295,7 +295,7 @@ final readonly class AnalysisReuseService
             $existingProjection = LedgerRow::one(
                 "SELECT result::text AS result_json, document_type
                  FROM prc_ai_analyses
-                 WHERE analysis_run_id = ? AND step = 'screening' AND superseded_at IS NULL AND NOT is_shadow
+                 WHERE analysis_run_id = ? AND step = 'screening' AND superseded_at IS NULL
                  ORDER BY id DESC LIMIT 1",
                 [$source->string('id')],
             );

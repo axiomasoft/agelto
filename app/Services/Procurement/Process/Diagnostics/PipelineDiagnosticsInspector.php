@@ -77,7 +77,7 @@ final readonly class PipelineDiagnosticsInspector
         $minutes = DiagnosticValues::intConfig('process.diagnostic_thresholds.document_stuck_minutes', 60);
 
         $rows = Document::query()
-            ->whereIn('status', [DocumentStatus::Discovered->value, DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value, DocumentStatus::Screened->value])
+            ->whereIn('status', [DocumentStatus::Discovered->value, DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value])
             ->where('failed_permanently', false)
             ->whereRaw(sql: "updated_at <= clock_timestamp() - (? * interval '1 minute')", bindings: [$minutes])
             ->toBase()
@@ -228,7 +228,7 @@ final readonly class PipelineDiagnosticsInspector
         $threshold = DiagnosticValues::intConfig('process.diagnostic_thresholds.backlog_threshold', 200);
 
         $count = Document::query()
-            ->whereIn('status', [DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value, DocumentStatus::Screened->value])
+            ->whereIn('status', [DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value])
             ->where('failed_permanently', false)
             ->count();
 
@@ -236,7 +236,7 @@ final readonly class PipelineDiagnosticsInspector
             return [];
         }
 
-        return ['backlog' => "Backlog документов (downloaded/prepared/screened): {$count} (порог {$threshold})"];
+        return ['backlog' => "Backlog документов (downloaded/prepared): {$count} (порог {$threshold})"];
     }
 
     /**
@@ -283,7 +283,7 @@ final readonly class PipelineDiagnosticsInspector
         $minutes = DiagnosticValues::intConfig('process.diagnostic_thresholds.no_completions_minutes', 120);
 
         $hasBacklog = Document::query()
-            ->whereIn('status', [DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value, DocumentStatus::Screened->value])
+            ->whereIn('status', [DocumentStatus::Downloaded->value, DocumentStatus::Prepared->value])
             ->where('failed_permanently', false)
             ->exists();
 

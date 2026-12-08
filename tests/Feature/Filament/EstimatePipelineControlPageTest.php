@@ -153,7 +153,7 @@ test('EstimatePipelineControlPage отображает живую телемет
     $doc = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $version = DocumentVersion::factory()->for($doc)->create();
     Estimate::factory()->create([
@@ -238,7 +238,7 @@ test('EstimatePipelineControlPage переключает настройки ав
     $doc = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $version = DocumentVersion::factory()->for($doc)->create();
     Estimate::factory()->create([
@@ -501,7 +501,7 @@ test('RetryPipelineFailuresAction и TelemetryService ограничиваютс
 
     // 3. Prepare failed_item MUST be retried once, then excluded on subsequent retries once successor exists
     $procurement = Procurement::factory()->create();
-    $docPrep = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Failed]);
+    $docPrep = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Prepared]);
     $verPrep = DocumentVersion::factory()->for($docPrep)->create();
     $prepareFail = app(ProcessTransaction::class)->run(fn () => ExecutionFixtures::store(new PrepareInput($verPrep->id, app(PreparePolicy::class)->hash), cohort: 'manual', priority: 100));
     app(WorkFinalizer::class)->finish(FinalizeFixtures::running($prepareFail), $failureOutcome);
@@ -1200,7 +1200,7 @@ test('RetryPipelineFailuresAction фиксирует выборку до вып�
     $insertReusedRun($srcEur);
 
     // Seed a discrepancy estimate with explicit updated_at so we assert rendered timestamp!
-    $discDoc = Document::factory()->create(['procurement_id' => $proc->id, 'platform_id' => $proc->platform_id, 'status' => DocumentStatus::Extracted]);
+    $discDoc = Document::factory()->create(['procurement_id' => $proc->id, 'platform_id' => $proc->platform_id, 'status' => DocumentStatus::Prepared]);
     $discVer = DocumentVersion::factory()->for($discDoc)->create();
     $discEstimate = Estimate::factory()->create([
         'procurement_id' => $proc->id,
@@ -1279,7 +1279,7 @@ test('RetryPipelineFailuresAction фиксирует выборку до вып�
 
     $workIds = [];
     for ($i = 1; $i <= 51; $i++) {
-        $d = Document::factory()->create(['procurement_id' => $proc->id, 'platform_id' => $proc->platform_id, 'status' => DocumentStatus::Failed]);
+        $d = Document::factory()->create(['procurement_id' => $proc->id, 'platform_id' => $proc->platform_id, 'status' => DocumentStatus::Prepared]);
         $v = DocumentVersion::factory()->for($d)->create();
         $w = app(ProcessTransaction::class)->run(fn () => ExecutionFixtures::store(new PrepareInput($v->id, app(PreparePolicy::class)->hash), cohort: 'manual', priority: 100));
         app(WorkFinalizer::class)->finish(FinalizeFixtures::running($w), $failureOutcome);
