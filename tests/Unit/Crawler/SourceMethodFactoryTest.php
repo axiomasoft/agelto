@@ -49,23 +49,15 @@ test('typed definition resolves the exact listing implementation and profile pre
 test('an unsupported capability stays explicit and never falls back to another platform', function (): void {
     $registry = sourceDefinitionRegistry(['eis' => EisDefinition::class, 'json' => JsonProcurementDefinition::class]);
     $json = $registry->get(new PlatformCode('json'));
-    config(['crawler.platforms.json.fallback_method' => 'eis']);
     expect($json->status)->toBeInstanceOf(UnsupportedCapability::class)
         ->and($json->status->reason)->not->toBeEmpty();
     expect(fn () => (new AcquisitionProfiles($registry))->preparer(sourceDefinitionProfile('json')))
         ->toThrow(InvalidArgumentException::class, 'no acquisition profile capability');
 });
 
-test('missing definitions reject resolution even when legacy primary and fallback config are present', function (): void {
+test('an unregistered platform has no definition and resolution fails closed', function (): void {
     $registry = sourceDefinitionRegistry([]);
-    config(['crawler.platforms.test.source_methods' => ['csv' => EisListingSource::class, 'html' => EisListingSource::class]]);
     expect(fn () => $registry->get(new PlatformCode('test')))->toThrow(InvalidPlatformDefinition::class, 'test');
-});
-
-test('missing profile capability cannot resolve an implicit default preparer', function (): void {
-    $registry = sourceDefinitionRegistry(['json' => JsonProcurementDefinition::class]);
-    expect(fn () => (new AcquisitionProfiles($registry))->preparer(sourceDefinitionProfile('json')))
-        ->toThrow(InvalidArgumentException::class, 'no acquisition profile capability');
 });
 
 test('a registry absent from the exact platform definition fails closed before preparation', function (): void {

@@ -257,7 +257,7 @@
             "replacements": [
                 {
                     "file": "tests/Unit/Crawler/SourceMethodFactoryTest.php",
-                    "name": "missing definitions reject resolution even when legacy primary and fallback config are present"
+                    "name": "an unregistered platform has no definition and resolution fails closed"
                 }
             ],
             "reason": "D5/D18 replaces string method/fallback maps with one typed Definition registry. Capability support is explicit and fail-closed; absence never activates a different platform. These cases retain exact platform/registry resolution, malformed-registration rejection and independent adapter policies. Adapter golden fixtures additionally prove both real parsers.",
@@ -271,7 +271,7 @@
             "replacements": [
                 {
                     "file": "tests/Unit/Crawler/SourceMethodFactoryTest.php",
-                    "name": "missing profile capability cannot resolve an implicit default preparer"
+                    "name": "an unsupported capability stays explicit and never falls back to another platform"
                 }
             ],
             "reason": "D5/D18 replaces string method/fallback maps with one typed Definition registry. Capability support is explicit and fail-closed; absence never activates a different platform. These cases retain exact platform/registry resolution, malformed-registration rejection and independent adapter policies. Adapter golden fixtures additionally prove both real parsers.",
