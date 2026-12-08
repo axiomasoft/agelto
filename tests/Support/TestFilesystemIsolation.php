@@ -5,20 +5,13 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use Illuminate\Contracts\Foundation\Application;
-use Illuminate\Support\Facades\ParallelTesting;
 use RuntimeException;
 
 final class TestFilesystemIsolation
 {
     public static function configure(Application $app): void
     {
-        $token = ParallelTesting::token();
-        $runtimeProcess = getenv('PROCESS_CORE_PROCESS');
-        // A spawned runtime process owns its own root, exactly as tests/bootstrap.php selects it, even though it
-        // inherits the parallel TEST_TOKEN that only names the database. Otherwise PHP's temp dir (chosen by
-        // bootstrap) and the configured testing root diverge and the isolation guard rejects the child.
-        $process = is_string($runtimeProcess) && $runtimeProcess !== '' ? self::normalizeToken(token: $runtimeProcess)
-            : (is_string($token) ? self::normalizeToken(token: $token) : 'serial');
+        $process = TestIdentity::fromEnvironment()->filesystemProcess();
         $root = self::prepare(process: $process);
 
         $realRoot = realpath($root);

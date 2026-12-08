@@ -84,13 +84,14 @@ final class TestEnvironmentGuard
     public static function assertProcessCoreIdentity(Application $app): void
     {
         $config = $app->make('config');
+        $identity = TestIdentity::fromEnvironment();
         $expected = [
             'database.connections.pgsql.host' => 'core-postgres',
             'database.connections.pgsql.username' => 'core_test',
             'database.redis.default.host' => 'core-redis',
             'database.redis.cache.host' => 'core-redis',
-            'database.redis.options.prefix' => 'agelto_core_test:',
-            'horizon.prefix' => 'agelto_core_test:horizon:',
+            'database.redis.options.prefix' => $identity->redisPrefix(),
+            'horizon.prefix' => $identity->horizonPrefix(),
         ];
 
         foreach ($expected as $key => $value) {

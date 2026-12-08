@@ -2,18 +2,15 @@
 
 declare(strict_types=1);
 use Tests\Support\TestFilesystemIsolation;
+use Tests\Support\TestIdentity;
 
 require_once __DIR__.'/Support/TestFilesystemIsolation.php';
+require_once __DIR__.'/Support/TestIdentity.php';
 
 // ParaTest sets TEST_TOKEN before this bootstrap. PHP caches its temp directory
 // during framework bootstrap, so its process root must be selected before autoload.
-$parallelToken = $_SERVER['TEST_TOKEN'] ?? $_ENV['TEST_TOKEN'] ?? (getenv('TEST_TOKEN') !== false ? getenv('TEST_TOKEN') : 'serial');
-$runtimeProcess = getenv('PROCESS_CORE_PROCESS');
-$parallelToken = is_string($runtimeProcess) && $runtimeProcess !== '' ? $runtimeProcess : $parallelToken;
-
-if (! is_string($parallelToken) || preg_match('/^[A-Za-z0-9_-]+$/', $parallelToken) !== 1) {
-    throw new RuntimeException('ИЗОЛЯЦИЯ ТЕСТОВ НАРУШЕНА: TEST_TOKEN содержит недопустимые символы.');
-}
+$identity = TestIdentity::fromEnvironment();
+$parallelToken = $identity->filesystemProcess();
 
 $testingRoot = dirname(__DIR__).'/storage/framework/testing/'.$parallelToken;
 TestFilesystemIsolation::assertNoSymlinks(path: $testingRoot);
@@ -37,7 +34,7 @@ foreach (['disks', 'logs', 'tmp', 'auth', 'artifacts', 'views'] as $directory) {
  *
  * @see https://github.com/laravel/framework/blob/master/src/Illuminate/Foundation/Testing/RefreshDatabase.php
  */
-$isolate = static function () use ($testingRoot): void {
+$isolate = static function () use ($testingRoot, $identity): void {
     $rig = getenv('PROCESS_CORE_TEST') === '1';
     $queue = $rig ? (getenv('PROCESS_CORE_QUEUE_MODE') ?: 'sync') : 'sync';
 
@@ -74,8 +71,8 @@ $isolate = static function () use ($testingRoot): void {
             'REDIS_HOST' => 'core-redis',
             'REDIS_PASSWORD' => 'core-test-only',
             'REDIS_URL' => '',
-            'REDIS_PREFIX' => 'agelto_core_test:',
-            'HORIZON_PREFIX' => 'agelto_core_test:horizon:',
+            'REDIS_PREFIX' => $identity->redisPrefix(),
+            'HORIZON_PREFIX' => $identity->horizonPrefix(),
         ];
     }
 

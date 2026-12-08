@@ -13,6 +13,7 @@ use Tests\Support\ProcessCore\MinimalSeeder;
 use Tests\Support\ProcessCore\PromptWorkspace;
 use Tests\Support\TestEnvironmentGuard;
 use Tests\Support\TestFilesystemIsolation;
+use Tests\Support\TestIdentity;
 
 test('install clock фиксирует mutable и immutable время только для isolated install', function (): void {
     $rig = getenv('PROCESS_CORE_TEST');
@@ -150,8 +151,8 @@ test('process-core guard отклоняет dev host и общий Redis prefix 
         'database.redis.cache.host' => 'core-redis',
         'database.redis.default.url' => '',
         'database.redis.cache.url' => '',
-        'database.redis.options.prefix' => 'agelto_core_test:',
-        'horizon.prefix' => 'agelto_core_test:horizon:',
+        'database.redis.options.prefix' => TestIdentity::fromEnvironment()->redisPrefix(),
+        'horizon.prefix' => TestIdentity::fromEnvironment()->horizonPrefix(),
         'queue.default' => getenv('PROCESS_CORE_QUEUE_MODE') ?: 'sync',
     ]);
 
@@ -206,8 +207,8 @@ test('process-core guard отвергает несовпадающий режи�
         'database.redis.cache.host' => 'core-redis',
         'database.redis.default.url' => '',
         'database.redis.cache.url' => '',
-        'database.redis.options.prefix' => 'agelto_core_test:',
-        'horizon.prefix' => 'agelto_core_test:horizon:',
+        'database.redis.options.prefix' => TestIdentity::fromEnvironment()->redisPrefix(),
+        'horizon.prefix' => TestIdentity::fromEnvironment()->horizonPrefix(),
         'queue.default' => (getenv('PROCESS_CORE_QUEUE_MODE') ?: 'sync') === 'redis' ? 'sync' : 'redis',
     ]);
 
