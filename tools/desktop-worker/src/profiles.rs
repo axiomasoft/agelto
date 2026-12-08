@@ -456,6 +456,7 @@ pub fn build_launch_args(
     match local_proxy {
         Ok(Some(port)) => {
             args.push(format!("--proxy-server=http://127.0.0.1:{port}"));
+            args.push("--proxy-bypass-list=127.0.0.1;localhost".to_string());
             args.push("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_string());
         }
         Ok(None) if managed => {
