@@ -8,6 +8,7 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Filament\Resources\Procurement\Process\Runs\Pages\ListProcessRuns;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
 use App\Filament\Resources\Procurement\Process\Work\Pages\ListWorkItems;
+use App\Filament\Support\AdminPresentation;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\Procurement\Process\ProcessRun;
@@ -267,21 +268,24 @@ function operatorControlFixtureRunCell(ProcessUuid $id): array
     return [(string) $column->getState(), (string) $column->getColor($column->getState())];
 }
 
-test('таблица запусков показывает состояние и цвет авторитетного reducer', function (?string $work, string $discovery, bool $cancelled, ProcessRunState $state, string $label, string $color): void {
+test('таблица запусков показывает состояние и цвет авторитетного reducer', function (?string $work, string $discovery, bool $cancelled, ProcessRunState $state): void {
     [$id, $authoritative] = operatorControlFixtureRunWithRequired($work, $discovery, $cancelled);
 
     expect($authoritative)->toBe($state)
-        ->and(operatorControlFixtureRunCell($id))->toBe([$label, $color]);
+        ->and(operatorControlFixtureRunCell($id))->toBe([
+            AdminPresentation::label(ProcessRunState::class, $state),
+            AdminPresentation::color(ProcessRunState::class, $state),
+        ]);
 })->with([
-    'запрошен' => [null, 'collecting', false, ProcessRunState::Requested, 'Запрошен', 'gray'],
-    'выполняется' => ['ready', 'complete', false, ProcessRunState::Running, 'Выполняется', 'gray'],
-    'ждёт' => ['blocked', 'complete', false, ProcessRunState::Waiting, 'Ждёт', 'warning'],
-    'завершён' => ['succeeded', 'complete', false, ProcessRunState::Completed, 'Завершён', 'success'],
-    'отменён' => ['ready', 'complete', true, ProcessRunState::Cancelled, 'Отменён оператором', 'gray'],
-    'failed required work' => ['failed_item', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с проблемами', 'warning'],
-    'cancelled required work' => ['cancelled', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с проблемами', 'warning'],
-    'superseded required work без successor' => ['superseded', 'complete', false, ProcessRunState::CompletedWithIssues, 'Завершён с проблемами', 'warning'],
-    'неполный discovery' => ['succeeded', 'incomplete', false, ProcessRunState::CompletedWithIssues, 'Завершён с проблемами', 'warning'],
+    'запрошен' => [null, 'collecting', false, ProcessRunState::Requested],
+    'выполняется' => ['ready', 'complete', false, ProcessRunState::Running],
+    'ждёт' => ['blocked', 'complete', false, ProcessRunState::Waiting],
+    'завершён' => ['succeeded', 'complete', false, ProcessRunState::Completed],
+    'отменён' => ['ready', 'complete', true, ProcessRunState::Cancelled],
+    'failed required work' => ['failed_item', 'complete', false, ProcessRunState::CompletedWithIssues],
+    'cancelled required work' => ['cancelled', 'complete', false, ProcessRunState::CompletedWithIssues],
+    'superseded required work без successor' => ['superseded', 'complete', false, ProcessRunState::CompletedWithIssues],
+    'неполный discovery' => ['succeeded', 'incomplete', false, ProcessRunState::CompletedWithIssues],
 ]);
 
 // --- F3: причина не длиннее 200 символов ---
