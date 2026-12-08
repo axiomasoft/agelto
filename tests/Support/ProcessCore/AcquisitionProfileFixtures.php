@@ -36,6 +36,8 @@ final class AcquisitionProfileFixtures
         int $firstRow = 1, ?int $lowCents = null, ?int $highCents = null): array
     {
         $kind ??= $profile->listing_kind;
+        // A seeded profile has no explicit route and resolves the default one, which a fresh database lacks.
+        StandaloneBusinessNetwork::ensureDefaultProfile();
         $date = $day === null ? null : new \DateTimeImmutable($day);
         $launch = app(EisProfilePreparer::class)->prepare($profile, $kind, $date, $date);
         $filter = (new EisListingPartitioner)->restoreFilter($launch->filter);
