@@ -151,14 +151,9 @@ final readonly class TextGridRenderer
                 @chmod($filterPath, 0444);
 
                 $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\TextGridRenderer::runSubprocess($argv[2], $argv[3], (int) $argv[4], (int) $argv[5], $argv[6], $argv[7] ?? null, (int) ($argv[8] ?? 0), (int) ($argv[9] ?? 0), (int) ($argv[10] ?? 0)));';
-                $tools->run(
-                    command: [
-                        TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
-                        '-d', 'allow_url_fopen=0',
-                        '-d', "memory_limit={$memoryLimit}",
-                        '-r', $script,
-                        '--',
-                        base_path('vendor/autoload.php'),
+                (new IsolatedPhpRunner($tools))->run(
+                    script: $script,
+                    arguments: [
                         $source,
                         $extension,
                         (string) $maxRows,
@@ -170,11 +165,13 @@ final readonly class TextGridRenderer
                         (string) $artifactMaxBytes,
                     ],
                     directory: $workDir,
-                    execution: $execution,
                     deadline: $deadline,
+                    memoryLimit: $memoryLimit,
+                    execution: $execution,
+                    phpBinary: TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
                     inputPath: $source,
                     maxOutputBytes: $maxJsonBytes,
-                    roDirs: array_values(array_filter([base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')], 'is_dir')),
+                    extraRoDirs: [base_path('bootstrap/proxyma')],
                 );
                 if (is_link($outputPath) || ! is_file($outputPath)) {
                     return false;
@@ -279,23 +276,17 @@ final readonly class TextGridRenderer
             $rawOutput = $tools->inWorkspace(prefix: 'xls_sheets_', operation: function (string $workDir) use ($tools, $source, $memoryLimit, $deadline, $execution): string|false {
                 $outputPath = $workDir.'/sheets.json';
                 $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Tools\TextGridRenderer::runListXlsSheetsSubprocess($argv[2], $argv[3]));';
-                $tools->run(
-                    command: [
-                        TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
-                        '-d', 'allow_url_fopen=0',
-                        '-d', "memory_limit={$memoryLimit}",
-                        '-r', $script,
-                        '--',
-                        base_path('vendor/autoload.php'),
-                        $source,
-                        $outputPath,
-                    ],
+                (new IsolatedPhpRunner($tools))->run(
+                    script: $script,
+                    arguments: [$source, $outputPath],
                     directory: $workDir,
-                    execution: $execution,
                     deadline: $deadline,
+                    memoryLimit: $memoryLimit,
+                    execution: $execution,
+                    phpBinary: TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
                     inputPath: $source,
                     maxOutputBytes: 1_048_576,
-                    roDirs: array_values(array_filter([base_path('app'), base_path('vendor'), base_path('bootstrap/proxyma')], 'is_dir')),
+                    extraRoDirs: [base_path('bootstrap/proxyma')],
                 );
 
                 if (is_link($outputPath) || ! is_file($outputPath)) {

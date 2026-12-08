@@ -19,6 +19,7 @@ use App\Repositories\Procurement\Document\RepresentationStoreRepository;
 use App\Services\Procurement\Prepare\Archive\ArchiveWorkspaceHelper;
 use App\Services\Procurement\Prepare\RepresentationWriter;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Services\Procurement\Prepare\Tools\IsolatedPhpRunner;
 use App\Services\Procurement\Prepare\Tools\LibreOfficeConverter;
 use App\Services\Procurement\Prepare\Tools\PreparedRepresentationHelper;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
@@ -291,23 +292,13 @@ final readonly class SpreadsheetStrategy implements PreparationStrategy
         try {
             $tools->inWorkspace(prefix: 'xlsx_pdf_work_', operation: function (string $workDir) use ($tools, $source, $output, $memoryLimit, $maxRows, $deadline, $script): void {
                 $workOutput = $workDir.'/output.pdf';
-                $tools->run(
-                    command: [
-                        PHP_BINARY,
-                        '-d', 'allow_url_fopen=0',
-                        '-d', "memory_limit={$memoryLimit}",
-                        '-r', $script,
-                        '--',
-                        base_path('vendor/autoload.php'),
-                        $source,
-                        $workOutput,
-                        (string) $maxRows,
-                    ],
+                (new IsolatedPhpRunner($tools))->run(
+                    script: $script,
+                    arguments: [$source, $workOutput, (string) $maxRows],
                     directory: $workDir,
-                    execution: null,
                     deadline: $deadline,
+                    memoryLimit: $memoryLimit,
                     inputPath: $source,
-                    roDirs: [base_path('app'), base_path('vendor')],
                 );
                 $tools->copyOutput(source: $workOutput, target: $output);
             });
