@@ -37,7 +37,7 @@ function alignedDomainLayoutLayers(): array
         ],
         // , Completion Notes: три файла ядра закупки остаются в корне.
         'App\Dto\Procurement' => [
-            'root' => ['ProcurementDetails', 'ProcurementSnapshotData', 'StatusResolution'],
+            'root' => ['ProcurementSnapshotData', 'StatusResolution'],
             // `Network` — outbound plan/result/owner DTO; `Platform` — нейтральные части Definition
             // (RequestProfile, CanonicalOrigin, SourceTargetDefinitions) без кода конкретной площадки.
             // Acquisition — neutral fetch results; Document — immutable references (structure#s01).

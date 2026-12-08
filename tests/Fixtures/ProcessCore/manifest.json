@@ -4079,9 +4079,6 @@
             "change_reason": "P4.2 mechanical namespace/import/fixture path move; scenario names and assertions preserved."
         },
         {
-            "path": "tests/Support/Doubles/Crawler/FakeSourceMethod.php"
-        },
-        {
             "path": "tests/Support/Doubles/ExtractionlessAnalyzer.php",
             "original_sha256": "cc2b32046f5c014e763ed9faf7d2c72128d4c8ce0f1125a97051410e1a78a6d4",
             "before_polish_sha256": "cc2b32046f5c014e763ed9faf7d2c72128d4c8ce0f1125a97051410e1a78a6d4"
@@ -8759,6 +8756,12 @@
             "retired_in": "polish/test-suite relevance audit",
             "reason": "SegmentAssembler/CoverageMap and the SegmentAssembler unit test: no production caller; chunk coverage is checked by ChunkCommitter and EstimatePublisher.",
             "historical_sha256": "8051975f13b3f838a1596d172b362111c456ee9b4571d9dee26d7faa2f2e2363"
+        },
+        {
+            "path": "tests/Support/Doubles/Crawler/FakeSourceMethod.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "Legacy SourceMethod contract cluster (SourceMethod, ListingRowMapper, DetailParser, ...) replaced by ListingSource/DetailSource; no implementer or caller.",
+            "historical_sha256": "34d06ff435e0250420747ed37897460ed2640241399202809b001f0dfab8722e"
         }
     ],
     "contract_references": [
