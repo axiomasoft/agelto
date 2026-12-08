@@ -51,7 +51,7 @@ final readonly class RetryPipelineFailuresAction
     ) {}
 
     /**
-     * @return array{retried_work_items: int, requeued_discrepancy_estimates: int, skipped: int}
+     * @return array{retried_work_items: int, requeued_discrepancy_estimates: int, skipped: int, skip_reasons: array<string, int>}
      */
     public function execute(User $actor, ProcessUuid $commandId, string $reason): array
     {
@@ -167,6 +167,12 @@ final readonly class RetryPipelineFailuresAction
         $retriedWorkItems = 0;
         $requeuedDiscrepancies = 0;
         $skipped = 0;
+        /** @var array<string, int> $skipReasons */
+        $skipReasons = [];
+        $recordSkip = static function (string $reasonCode) use (&$skipped, &$skipReasons): void {
+            $skipped++;
+            $skipReasons[$reasonCode] = ($skipReasons[$reasonCode] ?? 0) + 1;
+        };
 
         foreach ($selection['work_targets'] as $target) {
             $workUuid = $target['id'];
@@ -181,7 +187,7 @@ final readonly class RetryPipelineFailuresAction
             if ($result->status->isSettled()) {
                 $retriedWorkItems++;
             } else {
-                $skipped++;
+                $recordSkip('work_not_retried');
             }
         }
 
@@ -202,7 +208,7 @@ final readonly class RetryPipelineFailuresAction
                     $this->analysisRequests->hasPending($docId)
                     || $this->analysisRuns->findActive($versionId) !== null
                 ) {
-                    $skipped++;
+                    $recordSkip('already_active');
 
                     continue;
                 }
@@ -217,8 +223,10 @@ final readonly class RetryPipelineFailuresAction
                         forceFresh: true,
                     );
                     $requeuedDiscrepancies++;
-                } catch (InvalidArgumentException|OperationDenied) {
-                    $skipped++;
+                } catch (InvalidArgumentException) {
+                    $recordSkip('missing_representation');
+                } catch (OperationDenied) {
+                    $recordSkip('routes_exhausted');
                 }
             }
         }
@@ -240,6 +248,7 @@ final readonly class RetryPipelineFailuresAction
             'retried_work_items' => $retriedWorkItems,
             'requeued_discrepancy_estimates' => $requeuedDiscrepancies,
             'skipped' => $skipped,
+            'skip_reasons' => $skipReasons,
         ];
     }
 
