@@ -88,22 +88,6 @@ test('проверка книги отклоняет управляющие по
     'маркер utf7' => ['+ADw-'],
 ]);
 
-test('проверка книги отклоняет DOCTYPE и ENTITY внутри листа', function (string $declaration): void {
-    $path = securityTestXlsx('<?xml version="1.0" encoding="UTF-8"?>'.$declaration.'<worksheet/>');
-
-    try {
-        $guard = app(XlsxResourceGuard::class);
-
-        expect($guard->accepts(path: $path, extension: 'xlsx'))->toBeFalse();
-        expect(fn () => $guard->assertSafeXmlEntries($path))->toThrow(RuntimeException::class);
-    } finally {
-        unlink($path);
-    }
-})->with([
-    'doctype' => ['<!DOCTYPE worksheet>'],
-    'entity' => ['<!DOCTYPE worksheet [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'],
-]);
-
 test('проверка XMLReader отклоняет тип документа даже без текстового сканера', function (): void {
     $path = securityTestXlsx('<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE worksheet><worksheet/>');
 

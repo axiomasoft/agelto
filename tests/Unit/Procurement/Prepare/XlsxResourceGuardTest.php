@@ -65,6 +65,10 @@ test('xlsx guard отклоняет DOCTYPE и ENTITY объявления в xm
         'xl/worksheets/sheet1.xml',
         '<?xml version="1.0"?><!DOCTYPE worksheet [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><worksheet/>',
     ],
+    'utf8 bare doctype in worksheet' => [
+        'xl/worksheets/sheet1.xml',
+        '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE worksheet><worksheet/>',
+    ],
     'utf8 entity in rels' => [
         '_rels/.rels',
         '<?xml version="1.0"?><!ENTITY lol "lol"><Relationships/>',
