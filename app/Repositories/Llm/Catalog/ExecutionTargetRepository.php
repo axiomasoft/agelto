@@ -10,8 +10,8 @@ use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmModel;
 use App\Models\Llm\Provider;
-use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Support\Database\SqlRow;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -68,7 +68,7 @@ final class ExecutionTargetRepository
      */
     public function provisionDirectApi(?string $accountId = null, ?int $modelId = null): int
     {
-        $pairs = LedgerRow::all(<<<'SQL'
+        $pairs = SqlRow::all(<<<'SQL'
             SELECT a.id AS account_id, m.id AS model_id, m.model_key, m.sort_order, p.code AS provider_code
             FROM llm_accounts a
             JOIN llm_providers p ON p.id = a.provider_id
