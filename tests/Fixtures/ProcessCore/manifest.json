@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "e87d7bf881c1f89e0434cafe13be4def1ec6ac8c4894f0edb0e1e170655a3e16",
+            "sha256": "3d9b6afda216bd0f35a4df07a6fd969f92b9e7d09133d14a150d30c3e1bf6e2c",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1

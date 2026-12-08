@@ -365,7 +365,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -555,7 +555,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -745,7 +745,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -935,7 +935,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -1125,7 +1125,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -1315,7 +1315,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -1505,7 +1505,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -1695,7 +1695,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -1885,7 +1885,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -2075,7 +2075,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -2265,7 +2265,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -2455,7 +2455,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -2645,7 +2645,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -2835,7 +2835,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -6539,7 +6539,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -10187,7 +10187,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -10341,7 +10341,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -12205,7 +12205,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -12395,7 +12395,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -12585,7 +12585,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -12775,7 +12775,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -12965,7 +12965,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -13155,7 +13155,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -13345,7 +13345,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -13535,7 +13535,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -20735,7 +20735,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -20837,7 +20837,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayExecutorPolicyTest.php",
-                    "name": "F2 видит credential hold разрешённого shared proxy под его owner tenant"
+                    "name": "видит credential hold разрешённого shared proxy под его owner tenant"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplaySealedWireTest.php",
@@ -25830,16 +25830,16 @@
         {
             "source": {
                 "file": "tests/Feature/Ai/PromptSuggestTest.php",
-                "name": "битое значение analysis_step отвергается БД"
+                "name": "битое значение document_type отвергается БД"
             },
             "replacements": [
                 {
                     "file": "tests/Feature/Ai/PromptSuggestTest.php",
-                    "name": "битое значение analysis_step отвергается на границе модели"
+                    "name": "битое значение document_type отвергается границей записи предложений"
                 }
             ],
-            "reason": "PostgreSQL enum types were replaced by text columns validated by PHP enums (c2a0a1d); analysis_step is now rejected by the AnalysisStep cast of PromptSuggestion.",
-            "contract": "Text columns validated by PHP enums at the Eloquent boundary"
+            "reason": "PostgreSQL enum types were replaced by text columns (c2a0a1d); document_type is now validated by PromptSuggestionStoreRepository before the insert.",
+            "contract": "Text columns validated by PHP enums at the write boundary"
         }
     ]
 }
