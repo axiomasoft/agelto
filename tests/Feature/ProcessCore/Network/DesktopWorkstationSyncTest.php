@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\User;
 use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Proxyma\Application\Catalog\RotateCredentials;

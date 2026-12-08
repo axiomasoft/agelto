@@ -7,8 +7,6 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Llm\Prompt;
 use App\Models\User;
 
-use function Pest\Laravel\artisan;
-
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
 
 test('оператор редактирует и удаляет операторский (не-protected) промт', function (): void {

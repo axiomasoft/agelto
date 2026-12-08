@@ -31,7 +31,6 @@ use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Platforms\Eis\EisListingSource;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionDiagnostic;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionValidation;
-use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
 use App\Services\Procurement\Platform\PlatformRegistry;

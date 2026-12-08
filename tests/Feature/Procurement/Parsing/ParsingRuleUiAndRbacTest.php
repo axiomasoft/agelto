@@ -21,10 +21,8 @@ use App\Services\Procurement\Parsing\ParsingRuleManager;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
-beforeEach(function (): void {
-});
+beforeEach(function (): void {});
 
 function parsingUiUser(string $role): User
 {

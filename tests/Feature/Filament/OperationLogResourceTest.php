@@ -15,7 +15,6 @@ use Livewire\Livewire;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 test('оператор читает причину ошибки и объект в журнале процессов без права изменения', function (): void {
     $operator = User::factory()->create();

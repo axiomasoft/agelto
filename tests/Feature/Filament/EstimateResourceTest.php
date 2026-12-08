@@ -15,7 +15,6 @@ use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 use function Pest\Laravel\get;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).

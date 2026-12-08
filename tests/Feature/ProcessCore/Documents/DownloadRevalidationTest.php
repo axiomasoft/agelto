@@ -37,7 +37,6 @@ use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\PackageNetworkFacts;
-use Tests\Support\ProcessCore\ProxymaFixtures;
 
 pest()->group('transport-and-work-budget', 'document-processing', 'document-storage-and-references');
 

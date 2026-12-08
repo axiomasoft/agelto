@@ -13,7 +13,6 @@ use Illuminate\Support\Facades\Route;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 function platformCheckOperator(): User
 {

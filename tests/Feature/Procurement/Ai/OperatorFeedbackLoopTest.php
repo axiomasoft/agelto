@@ -7,8 +7,6 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\User;
 
-use function Pest\Laravel\artisan;
-
 test('оператор авторизован на действия карточки анализа (update-право), аналитик — только на чтение', function (): void {
 
     $operator = User::factory()->create();
