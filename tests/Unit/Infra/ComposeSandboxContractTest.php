@@ -136,11 +136,18 @@ test('docker-compose.yml и docker-compose.prod.yml разделяют horizon �
 
 test('BoundedToolProcess strips all secret environment variables before spawning subprocesses', function (): void {
     $tools = new BoundedToolProcess;
-    putenv('GEMINI_API_KEY=secret-gemini');
-    putenv('OPENAI_API_KEY=secret-openai');
-    putenv('TELEGRAM_BOT_TOKEN=secret-tg');
-    putenv('AGENTHUB_CLIENT_TOKEN=secret-hub');
-    putenv('PROXYMA_WIRE_DIGEST_KEY=secret-proxyma');
+    $secrets = [
+        'GEMINI_API_KEY' => 'secret-gemini',
+        'OPENAI_API_KEY' => 'secret-openai',
+        'TELEGRAM_BOT_TOKEN' => 'secret-tg',
+        'AGENTHUB_CLIENT_TOKEN' => 'secret-hub',
+        'PROXYMA_WIRE_DIGEST_KEY' => 'secret-proxyma',
+    ];
+    // The runtime may already export these; later tests and their child processes still need the originals.
+    $original = array_map(static fn (string $name): string|false => getenv($name), array_combine(array_keys($secrets), array_keys($secrets)));
+    foreach ($secrets as $name => $value) {
+        putenv("{$name}={$value}");
+    }
 
     try {
         $sanitized = $tools->sanitizeEnvironment('/tmp/test-sandbox');
@@ -175,11 +182,9 @@ test('BoundedToolProcess strips all secret environment variables before spawning
             ->and($childEnv['HOME'] ?? null)->toBeString()
             ->and($childEnv['TMPDIR'] ?? null)->toBeString();
     } finally {
-        putenv('GEMINI_API_KEY');
-        putenv('OPENAI_API_KEY');
-        putenv('TELEGRAM_BOT_TOKEN');
-        putenv('AGENTHUB_CLIENT_TOKEN');
-        putenv('PROXYMA_WIRE_DIGEST_KEY');
+        foreach ($original as $name => $value) {
+            putenv($value === false ? $name : "{$name}={$value}");
+        }
     }
 });
 
