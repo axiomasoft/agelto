@@ -95,10 +95,6 @@
             "sha256": "b2aa264918930edbf2439607565a5a65c254862e68aafcec6bedb71bfe0703de"
         },
         {
-            "path": "app/Dto/Procurement/Ai/Planning/CoverageMap.php",
-            "sha256": "5755db99fab2135bc51f55918c13da9ac3daebf27fc78a1477c01c8e58ed8799"
-        },
-        {
             "path": "app/Dto/Procurement/Ai/Planning/CoverageStrategy.php",
             "sha256": "08cad21b01d5df0ef144a6fa13d5721f4d41add0f0bd162e53019d9aa3613256"
         },
@@ -489,7 +485,7 @@
         },
         {
             "path": "tests/Feature/ProcessCore/Llm/ExtractionWorkerKillTest.php",
-            "sha256": "e791da5968811c07854ef9502337b960a613883fb0824e493f528234be4232d5",
+            "sha256": "fff460f7c0eb64be8323e6db711e6845716f50c15b9dad14d913e32d6683c5a1",
             "original_path": "tests/Feature/ProcessCore/Llm/T15ExtractionWorkerKillTest.php",
             "original_sha256": "9b19257e0e9f1d4bb1ca9411654a90dad3861c663d35f260cdf9d7f8fc4e88bf",
             "before_polish_sha256": "c00e49adcc3aea8007cc8eb81eb06bb586183ef8637b0cf251c15bf9ecd5d9ba",
@@ -511,7 +507,7 @@
         },
         {
             "path": "tests/Feature/ProcessCore/Llm/AnalysisRecipeTest.php",
-            "sha256": "4e64270f61b71edb0c7c1a0cf3e85f1539e180ab8e2af943aefae8cfc924c0dd",
+            "sha256": "7851ebb559cd0dec4be3644d73e3816576f72fdc273266ec2729bbdc3e69c061",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AnalysisRecipeTest.php",
             "original_sha256": "e11353a2d0268cbfc644ea9a14786d2d38220a3f6c7774aa2d0bee27957d0708",
             "before_polish_sha256": "5e6132042eb2134607c9878b4b1d29e65cea76362f187ba0cfc2467e197d1dbe"
