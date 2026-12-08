@@ -35,6 +35,8 @@ final class WireFixture
         file_put_contents($this->root.'/key.pem', $certPair['key']);
         chmod($this->root.'/key.pem', 0600);
         file_put_contents($this->root.'/cert.pem', $certPair['cert']);
+        // Deliberately one server per fixture: each test programs its own responses and asserts on the
+        // recorded requests, so a shared server would leak state. The certificate is the cached part.
         $this->process = new Process(['python3', base_path('tests/Support/ProcessCore/Http/server.py'), $this->root, (string) $tlsPort, $authenticatedSocks ? 'socks' : 'http']);
         $this->process->setTimeout(null)->start();
         $until = hrtime(true) + 5_000_000_000;
