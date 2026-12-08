@@ -20,6 +20,7 @@ use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
+use Tests\Support\ProcessCore\RedisFixtures;
 
 pest()->group('e2e', 'daemon-reconciliation');
 
@@ -28,7 +29,7 @@ beforeEach(function (): void {
     ExecutionFixtures::truncateLedger();
     DB::statement('TRUNCATE prc_procurements, prc_registries, prc_platforms, users, azg_permissions, azg_role_grants, azg_permission_grants, azg_subject_revisions, azg_panel_state CASCADE');
     DocumentStorageFixtures::reset();
-    Redis::connection()->flushdb();
+    RedisFixtures::reset();
 });
 
 afterEach(function (): void {
@@ -36,7 +37,7 @@ afterEach(function (): void {
     ExecutionFixtures::truncateLedger();
     DB::statement('TRUNCATE prc_procurements, prc_registries, prc_platforms, users, azg_permissions, azg_role_grants, azg_permission_grants, azg_subject_revisions, azg_panel_state CASCADE');
     DocumentStorageFixtures::reset();
-    Redis::connection()->flushdb();
+    RedisFixtures::reset();
 });
 
 test('отдельные OS-процессы daemon feeder, relay, Redis worker, projector, reconcile и CLI работают согласованно на общей PostgreSQL и Redis', function (): void {

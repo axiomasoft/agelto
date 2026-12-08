@@ -205,6 +205,9 @@ final readonly class AcceptanceRuntime implements StageHandler
         if (getenv('PROCESS_CORE_TEST') !== '1' || ! app()->environment('testing')) {
             throw new \LogicException('Acceptance timing policy is isolated-test-only.');
         }
+        // Do not shorten the slice below 36 s to speed up lease-expiry waits: it is the floor, 15 s finalization
+        // reserve + 15 s request cleanup margin (ProxymaCallerFixtures) + 4 s profile timeout + slack. A shorter slice
+        // makes every attempt defer with slice_exhausted before sending. The lease must exceed the slice, so it stays too.
         config(['process.execution' => ['heartbeat_seconds' => 2, 'finalization_reserve_seconds' => 15, 'lease_safety_seconds' => 2],
             'process.daemons.relay.claim_seconds' => 3,
             'process.stages.screening' => ['claim_visibility' => 42, 'slice' => 36, 'lease' => 44],

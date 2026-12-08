@@ -25,7 +25,6 @@ use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Redis;
 use Proxyma\Application\Recovery\Reconciler;
 use Proxyma\Domain\Policy\TenantKey;
 use Symfony\Component\Process\Process;
@@ -49,7 +48,7 @@ final class AcceptanceScenario
         PermitFixtures::clean();
         ExecutionFixtures::truncateLedger();
         DocumentStorageFixtures::reset();
-        Redis::connection()->flushdb();
+        RedisFixtures::reset();
         $this->root = storage_path('app/testing/acceptance-'.bin2hex(random_bytes(6)));
         mkdir($this->root, 0700, true);
         $this->wire = new WireFixture;
@@ -227,7 +226,7 @@ final class AcceptanceScenario
         $this->stop();
         $this->wire->stop();
         File::deleteDirectory($this->root);
-        Redis::connection()->flushdb();
+        RedisFixtures::reset();
         ExecutionFixtures::truncateLedger();
         DocumentStorageFixtures::reset();
     }

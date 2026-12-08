@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Redis;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\ProcessCore\AcceptanceRuntime;
 use Tests\Support\ProcessCore\AcceptanceScenario;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\PackageNetworkFacts;
+use Tests\Support\ProcessCore\RedisFixtures;
 
 pest()->group('admission-fairness', 'sustained-workload', 'bounded-network-demand', 'load');
 
@@ -48,7 +48,7 @@ test('совместная нагрузка сохраняет W C immutable age
                 touch($scenario->root.'/arm-after-lease');
                 $marker = $scenario->awaitBoundary('after-lease');
                 expect(posix_kill($marker['pid'], SIGKILL))->toBeTrue();
-                Redis::connection()->flushdb();
+                RedisFixtures::reset();
                 $scenario->stop();
                 $scenario->start();
                 $faults[] = ['boundary' => 'after-lease', 'signal' => 'SIGKILL', 'work' => $marker['work'],

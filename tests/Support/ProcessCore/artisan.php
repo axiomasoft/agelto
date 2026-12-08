@@ -6,6 +6,7 @@ use App\Services\Procurement\Process\Execution\StageRegistry;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Console\Input\ArgvInput;
+use Tests\Support\Postgres\TokenDatabase;
 use Tests\Support\ProcessCore\AcceptanceRuntime;
 use Tests\Support\ProcessCore\InstallClock;
 use Tests\Support\ProcessCore\PipelineHorizonRuntime;
@@ -29,6 +30,8 @@ $app->instance(StageRegistry::class, new StageRegistry);
 
 TestFilesystemIsolation::configure($app);
 TestEnvironmentGuard::assertBootstrapTestDatabase($app);
+// Under a parallel token the parent test runs on its worker database; this process must see the same rows.
+TokenDatabase::follow($app);
 TestEnvironmentGuard::assertIsolatedTestFilesystem($app);
 Http::preventStrayRequests();
 

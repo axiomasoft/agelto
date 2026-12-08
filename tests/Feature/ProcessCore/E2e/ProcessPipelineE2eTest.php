@@ -78,6 +78,7 @@ use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
+use Tests\Support\ProcessCore\RedisFixtures;
 use Tests\Support\ProcessCore\ScreeningRuntimeFixtures;
 
 pest()->group('e2e');
@@ -237,7 +238,7 @@ beforeEach(function (): void {
     PermitFixtures::clean();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
-    Redis::connection()->flushdb();
+    RedisFixtures::reset();
     $this->workDir = storage_path('app/testing/e2e-'.bin2hex(random_bytes(6)));
     mkdir($this->workDir, 0700, true);
     $this->wire = new WireFixture;
@@ -249,7 +250,7 @@ afterEach(function (): void {
     }
     $this->wire->stop();
     File::deleteDirectory($this->workDir);
-    Redis::connection()->flushdb();
+    RedisFixtures::reset();
 });
 
 function processPipelineE2e(bool $horizon): Closure

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Providers\GeminiWireCodec;
 use Tests\Support\RefreshTestDatabase;
+use Tests\Support\RoutesToTokenDatabase;
 use Tests\TestCase;
 
 /*
@@ -25,7 +26,9 @@ pest()->extend(TestCase::class)
 pest()->extend(TestCase::class)
     ->in('Unit');
 
+// Integration scenarios commit and start OS processes: under a parallel token they get that worker's database.
 pest()->extend(TestCase::class)
+    ->use(RoutesToTokenDatabase::class)
     ->in('Integration');
 
 pest()->beforeEach(function (): void {
