@@ -160,10 +160,42 @@ Integration сценарии коммитят и запускают процес
 Kill-сценарии принимают только смерть дочернего процесса от SIGKILL (`ConcurrentTransactions::executeKilled`),
 любая другая ошибка воркера роняет тест.
 
-Измерения (все `tests/Integration`, 117 тестов, одна и та же команда, контейнер 3 CPU / 6 ГБ): serial 730 с;
-три процесса `--shard=N/3` с token `opt2a`, `opt2b`, `opt2c` — 377 / 172 / 195 с, то есть 377 с по времени
-всего прогона. Долгий шард один: `HorizonCrashTest` лежит в одном файле, а Pest делит шарды по файлам.
-Сами сценарии HorizonCrash: serial 375 с, три процесса с разными token и разными частями датасета около 135 с.
+Сценарии аварий Horizon разнесены по четырём файлам в `tests/Integration/ProcessCore/Faults` по семействам
+границ, потому что Pest делит шарды по файлам: `HorizonCrashTest` (claim и lease: `before-claim`, `after-lease`),
+`HorizonCrashSendTest` (отправка: `before-send`, `sent-intent-before-wire`), `HorizonCrashFinalizeTest`
+(полученные bytes и финализация: `after-bytes`, `finalize-before-commit`) и `HorizonCrashContinuationTest`
+(продолжение и штатная остановка: `mid-range-checkpoint`, `commit-before-ack`, SIGTERM). Тела сценариев лежат
+в `Tests\Support\ProcessCore\HorizonCrashScenarios`. Названия тестов и наборы данных не менялись, изменился
+только файл, поэтому записи в `scenario-transfers.json` не нужны (этих сценариев нет в исходном baseline);
+списки файлов и контрольные суммы имён обновлены в `acceptance-report-v1.json` и `p318-acceptance-v1.json`.
+
+### Команда `make core-test-integration-shards`
+
+```sh
+make core-test-integration-shards            # 3 шарда (по умолчанию)
+SHARDS=2 make core-test-integration-shards   # другое число шардов, от 2 до 9
+```
+
+Одна команда запускает каталог `tests/Integration` в N шардах Pest одновременно (`--shard=K/N`), каждый шард
+в контейнере rig со своим `TEST_TOKEN=intshardK`, то есть со своей БД, своим Redis namespace и своим storage.
+Шарды не трогают `agelto_test` и друг друга; rig не сбрасывается. По окончании команда печатает по строке на шард
+(код выхода, время, passed/failed/skipped) и общий итог с wall time, пишет `integration-shards.json` и
+`executed-scenarios.json` в каталог отчёта. Код выхода команды ненулевой, если упал хотя бы один шард, шард не
+оставил JUnit, либо есть failed/skipped сценарии. На общей машине не ставьте `SHARDS` больше 3: каждый шард
+поднимает свой Horizon. БД `agelto_test_test_intshardK` остаются после прогона, их можно удалить вручную.
+
+Измерения (все `tests/Integration`, 117 тестов, одна и та же команда, контейнер 3 CPU / 6 ГБ):
+
+| Прогон | До разбиения | После разбиения |
+|---|---|---|
+| serial | 730 с | не повторялся: те же 9 сценариев, вместе 372 с |
+| 3 шарда `--shard=N/3`, token `opt2a`, `opt2b`, `opt2c` | 377 / 172 / 195 с, всего 377 с | 273 / 255 / 254 с, всего 273 с |
+
+Три шарда стали быстрее на 104 с (377 → 273 с). Нижняя граница для трёх шардов — сумма времён всех файлов,
+делённая на 3: при параллельном прогоне это около 779 с / 3 ≈ 260 с, потому что под нагрузкой трёх процессов
+файлы идут медленнее, чем serial (729 с). Оставшиеся ~13 с — неравномерность, её даёт `tests/.pest/shards.json`:
+там `ProviderJointSendTest` записан как 37 с, а в параллельном прогоне он занимает 58 с. Обновить эти значения
+может владелец CI, который ведёт `shards.json`.
 
 Предел ускорения: срез 36 с (резерв финализации 15 с + запас очистки запроса 15 с + таймаут 4 с) и lease 44 с
 нельзя сокращать: при меньшем срезе attempt откладывается с `slice_exhausted` до отправки. Сценарии аварий

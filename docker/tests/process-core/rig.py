@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import xml.etree.ElementTree as ET
 
@@ -36,7 +37,7 @@ VOLUMES = {"core-postgres", "core-redis", "core-objects", "core-storage", "core-
            "core-prompts", "core-estimate-prompts"}
 RUNTIME_INPUTS = ROOT / "docker/tests/process-core/runtime-inputs"
 FUTURE = set()
-IMPLEMENTED = {"fast", "faults", "load", "file", "shard", "tia", "release", "release-sample", "ai", "documents", "up", "env", "reset", "install", "unit", "execution", "concurrency", "observability", "network", "platforms", "acquisition", "e2e", "regression", "report", "down"}
+IMPLEMENTED = {"integration-shards", "fast", "faults", "load", "file", "shard", "tia", "release", "release-sample", "ai", "documents", "up", "env", "reset", "install", "unit", "execution", "concurrency", "observability", "network", "platforms", "acquisition", "e2e", "regression", "report", "down"}
 RESET_SUITES = {"faults", "load", "shard", "tia", "execution", "concurrency", "observability",
                 "network", "platforms", "acquisition", "documents", "ai", "e2e", "regression"}
 # The default phpunit.xml selection leaves the Load suite out of routine runs; the full regression
@@ -1062,6 +1063,80 @@ def collect(folder):
     require(not manifest["errors"], "missing/stale acceptance evidence; see summary.json")
 
 
+INTEGRATION_SHARD_PATHS = ["tests/Integration"]
+INTEGRATION_TOKEN_PREFIX = "intshard"
+
+
+def integration_shard_count():
+    raw = os.environ.get("SHARDS", "").strip() or "3"
+    require(re.fullmatch(r"[2-9]", raw) is not None, "SHARDS must be an integer between 2 and 9")
+    return int(raw)
+
+
+def integration_shards(folder):
+    """Runs the tests/Integration directory in N Pest shards at once, each under its own TEST_TOKEN.
+
+    Every shard gets its own database, Redis namespace and storage root (Tests\\Support\\TestIdentity),
+    so the shards never touch agelto_test or each other. The rig is not reset: the token databases are
+    created and restored to the baseline by RoutesToTokenDatabase.
+    """
+    total = integration_shard_count()
+    verify_composer_install()
+    readiness()
+    stop_workers()
+    verify_fixture_inputs()
+    prepare_runtime()
+    budget = suite_budget("integration-shards")
+
+    def run_shard(index):
+        token = f"{INTEGRATION_TOKEN_PREFIX}{index}"
+        junit = f"storage/app/testing/process-core/{folder.name}-integration-shard-{index}.xml"
+        command = ["timeout", "--kill-after=30", str(budget), "php", "-d", "memory_limit=1G",
+                   "./vendor/bin/pest", "--compact", "--no-tia", "--log-junit=" + junit,
+                   "--shard=" + f"{index}/{total}", *INTEGRATION_SHARD_PATHS]
+        started = time.monotonic()
+        result = compose("exec", "-T", "-e", "TEST_TOKEN=" + token, "app", *command, check=False)
+        (folder / f"shard-{index}.log").write_text(result.stdout + result.stderr)
+        copied = compose("cp", f"app:/var/www/html/{junit}", str(folder / f"junit-{index}.xml"), check=False)
+        return {"shard": f"{index}/{total}", "token": token, "exit": result.returncode,
+                "seconds": round(time.monotonic() - started, 1),
+                "junit": copied.returncode == 0 and (folder / f"junit-{index}.xml").is_file()}
+
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=total) as pool:
+        shards = list(pool.map(run_shard, range(1, total + 1)))
+    wall = round(time.monotonic() - started, 1)
+
+    cases = []
+    for shard in shards:
+        path = folder / f"junit-{shard['shard'].split('/')[0]}.xml"
+        shard["cases"] = {"passed": 0, "failed": 0, "skipped": 0}
+        if not shard["junit"]:
+            continue
+        for case in ET.parse(path).iter("testcase"):
+            status = ("failed" if case.find("failure") is not None or case.find("error") is not None
+                      else "skipped" if case.find("skipped") is not None else "passed")
+            shard["cases"][status] += 1
+            cases.append({"class": case.get("classname"), "name": case.get("name"),
+                          "file": case.get("file"), "status": status, "shard": shard["shard"]})
+    write_json(folder / "executed-scenarios.json", cases)
+    totals = Counter(case["status"] for case in cases)
+    summary = {"shards": shards, "wall_seconds": wall, "executed": len(cases),
+               "passed": totals["passed"], "failed": totals["failed"], "skipped": totals["skipped"]}
+    write_json(folder / "integration-shards.json", summary)
+    for shard in shards:
+        print(f"shard {shard['shard']} token {shard['token']}: exit {shard['exit']}, {shard['seconds']}s, "
+              f"{shard['cases']['passed']} passed, {shard['cases']['failed']} failed, {shard['cases']['skipped']} skipped")
+    print(f"Integration shards: {len(cases)} cases, {totals['passed']} passed, {totals['failed']} failed, "
+          f"{totals['skipped']} skipped, wall {wall}s")
+    failed = next((shard["exit"] for shard in shards if shard["exit"] != 0), 0)
+    require(all(shard["junit"] for shard in shards), "a shard produced no JUnit report; see shard-*.log")
+    require(failed == 0, "an Integration shard failed; see shard-*.log")
+    require(cases and totals["failed"] == 0 and totals["skipped"] == 0,
+            "Integration shards contain failed/skipped scenarios or ran nothing")
+    return summary
+
+
 def main(command):
     name = command.removeprefix("core-test-")
     if name in FUTURE:
@@ -1131,6 +1206,8 @@ def execute(command, name):
                 result["tests"] = suite(folder, name)
         elif command == "core-quality":
             result["quality"] = quality(folder)
+        elif name == "integration-shards":
+            result["tests"] = integration_shards(folder)
         elif name == "report":
             collect(folder)
         elif name == "down":
