@@ -50,7 +50,7 @@
     "inputs": [
         {
             "path": "docker/compose.core-test.yml",
-            "sha256": "160ad9788e73b8c9aed6004a730a19e523fbbfba434337bf20aef1884aaf92a0",
+            "sha256": "ca67f1617461c86c0fb5339da57b8de59ede986131a968cac08b3cbfdcddf0f3",
             "original_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111",
             "before_polish_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111"
         },
@@ -252,7 +252,7 @@
         },
         {
             "path": "app/Services/Llm/Schema/CanonicalSchemaValidator.php",
-            "sha256": "12ba74402da84b0847888016cf9c36bbc769d19c9414fe33b9ca4225fd6b8f6a"
+            "sha256": "af30d09871c8d69077932a5b19cd6e9245fb4706e3437a85b30b7336a1f0b3bc"
         },
         {
             "path": "app/Services/Llm/Schema/ContractAttributeReader.php",
