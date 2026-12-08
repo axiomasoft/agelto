@@ -103,7 +103,12 @@ final class ScreeningRuntimeFixtures
                 'requires_raw_pdf_vision' => false,
                 'estimated_positions_bucket' => 'medium',
             ],
+            'is_estimate_candidate' => true,
+            'detected_signals' => ['fer_gesn_codes'],
             'estimate_subtype' => 'lsr_bim',
+            'estimate_form_variant' => 'bim_421_12col',
+            'tax_regime' => 'osno_vat_22',
+            'recommended_track' => 'track_3_llm',
             'classification_note' => null,
         ], JSON_THROW_ON_ERROR);
     }

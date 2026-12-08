@@ -11,6 +11,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
+use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
@@ -65,7 +66,7 @@ test('screening raw recovery preserves its directive through partial progress an
     $outcome = app(ScreeningHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
     expect(app(WorkFinalizer::class)->finish($lease, $outcome)->state?->value)->toBe('succeeded')
         ->and(DB::table('prc_analysis_runs')->value('screening_disposition'))->toBe('extract')
-        ->and(DB::table('prc_analysis_runs')->value('screening_result_schema_version'))->toBe(1)
+        ->and(DB::table('prc_analysis_runs')->value('screening_result_schema_version'))->toBe(2)
         ->and(DB::table('prc_process_work')->where('stage', 'extraction')->count())->toBe(1)
         ->and(DB::table('prc_analysis_llm_requests')->where('recovery_active', true)->count())->toBe(0)
         ->and(DB::table('llm_provider_calls')->count())->toBe(1)
@@ -243,10 +244,33 @@ test('pending runs sealed with pre-change legacy screening schema resume and com
 
     $lease = FinalizeFixtures::running($work);
     $finalOutcome = $handler->execute($input, $contexts->open($lease));
+    $expectedVersion = $legacyClass === ScreeningResult::class ? 1 : 1;
     expect($finalizer->finish($lease, $finalOutcome)->state?->value)->toBe('succeeded')
         ->and(DB::table('prc_analysis_runs')->where('id', $window->run->id->value)->value('screening_disposition'))->toBe('extract')
+        ->and(DB::table('prc_analysis_runs')->where('id', $window->run->id->value)->value('screening_result_schema_version'))->toBe($expectedVersion)
         ->and(DB::table('prc_process_work')->where('stage', 'extraction')->count())->toBe(1);
 })->with([
+    'v1 ScreeningResult schema' => [
+        ScreeningResult::class,
+        [
+            'document_type' => 'estimate',
+            'confidence' => 0.95,
+            'summary' => 'Локальная смета v1',
+            'estimate_cardinality' => 'single',
+            'tags' => ['ФЕР'],
+            'complexity_tier' => 'medium',
+            'complexity_signals' => [
+                'has_two_level_pricing' => false,
+                'has_multi_row_headers' => false,
+                'has_multiple_estimates' => false,
+                'ocr_degraded' => false,
+                'requires_raw_pdf_vision' => false,
+                'estimated_positions_bucket' => 'medium',
+            ],
+            'estimate_subtype' => 'lsr_bim',
+            'classification_note' => null,
+        ],
+    ],
     'pre-P4.3 6-field schema' => [
         LegacyScreeningResult::class,
         [

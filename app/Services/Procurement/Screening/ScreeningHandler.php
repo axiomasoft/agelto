@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Screening;
 
 use App\Dto\Llm\Requests\StructuredResult;
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
@@ -21,6 +22,8 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Llm\StructuredDisposition;
 use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
@@ -29,6 +32,8 @@ use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Ai\NativeParseException;
+use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -39,6 +44,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Pipeline\DiscoveryStep;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
+use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -48,7 +54,8 @@ final readonly class ScreeningHandler implements StageHandler
 {
     public function __construct(private AnalysisRepository $analyses, private AnalysisGeneration $generation,
         private ScreeningContract $contract, private StructuredTaskValidator $validator, private ProcessClock $clock,
-        private StructuredCallExecutor $executor, private AnalysisAssetRecovery $assetRecovery, private AnalysisSendPolicy $sendPolicy, private DiscoveryStep $discovery, private ScreeningPolicy $policy, private AnalysisRepresentation $representation) {}
+        private StructuredCallExecutor $executor, private AnalysisAssetRecovery $assetRecovery, private AnalysisSendPolicy $sendPolicy, private DiscoveryStep $discovery, private ScreeningPolicy $policy, private AnalysisRepresentation $representation,
+        private ?NativeEstimateTrack $nativeTrack = null) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
@@ -85,16 +92,46 @@ final readonly class ScreeningHandler implements StageHandler
             return new StageBlocked($progress->blocked);
         }
         if ($progress->result !== null) {
-            if ($run->source !== null && $this->policy->decide($progress->result, $run->recipe->screening)->disposition === ScreeningDisposition::Extract
+            if (! $progress->deterministicNative
+                && $run->source !== null
+                && $this->policy->decide($progress->result, $run->recipe->screening)->disposition === ScreeningDisposition::Extract
                 && ($progress->discovery === null || $progress->discovery->pending !== [])) {
                 return $this->discovery->execute($run, $progress, $execution);
             }
 
-            return new StageSucceeded(new ScreeningCompleted($run->id, $execution->lease()->workId, $progress->result));
+            return new StageSucceeded(new ScreeningCompleted($run->id, $execution->lease()->workId, $progress->result, $progress->deterministicNative));
         }
         $task = $this->contract->taskForSnapshot($snapshot);
         if ($task === null) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
+        }
+        $hasPendingProviderOp = $execution->lease()->checkpoint?->providerRecoveryPlan instanceof ProviderRecoveryPlan
+            || $this->hasActiveProviderRequest($execution->lease()->workId);
+        $supportsNativeResultType = in_array($task->responseType, [ScreeningOutputV2::class, ScreeningResult::class], true);
+        $nativeTrack = $this->nativeTrack ?? new NativeEstimateTrack($this->representation);
+        if (! $hasPendingProviderOp && $supportsNativeResultType && $nativeTrack->supports($run)) {
+            try {
+                $syntheticV2 = $nativeTrack->buildSyntheticScreening($run, $execution);
+                $synthetic = match ($task->responseType) {
+                    ScreeningOutputV2::class => $syntheticV2,
+                    ScreeningResult::class => $syntheticV2->toScreeningResult(),
+                };
+
+                return new StagePartial(
+                    new ScreeningProgress(result: $synthetic, deterministicNative: true),
+                    new MissingParts(['screening_finalization']),
+                );
+            } catch (NativeParseException $exception) {
+                ProcessLog::deliveryWarning('native_parser_fallback', [
+                    'stage' => 'screening',
+                    'analysis_run_id' => $run->id->value,
+                    'document_version_id' => $run->documentVersionId,
+                    'reason_code' => $exception->reasonCode,
+                    'message' => $exception->getMessage(),
+                ]);
+            } catch (DependencyUnavailable) {
+                return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+            }
         }
         try {
             if (($asset = $this->assetRecovery->inspect($run, $execution)) !== null) {
@@ -103,10 +140,14 @@ final readonly class ScreeningHandler implements StageHandler
             $receipt = $this->generation->screeningReceipt($run, $progress->reaskOrdinal, $task, $execution);
         } catch (AgentHubPending $pending) {
             return $pending->outcome;
+        } catch (OutboundUnavailable $unavailable) {
+            return $this->sendPolicy->networkOutcome($unavailable->outcome);
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {
             return $this->sendPolicy->deniedOutcome($denied, $progress);
+        } catch (DependencyUnavailable) {
+            return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
@@ -144,7 +185,8 @@ final readonly class ScreeningHandler implements StageHandler
             StructuredDisposition::SplitRequired => BlockedReason::ModelResponseIncomplete,
         };
         $reask = in_array($result->disposition, [StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics], true) && $ordinal === 0;
-        $screening = ($result->data instanceof ScreeningResult
+        $screening = ($result->data instanceof ScreeningOutputV2
+            || $result->data instanceof ScreeningResult
             || $result->data instanceof LegacyScreeningResult
             || $result->data instanceof LegacyOptionalFieldsScreeningResult)
             ? $result->data
@@ -152,5 +194,13 @@ final readonly class ScreeningHandler implements StageHandler
 
         return new StagePartial(new ScreeningProgress($reask ? 1 : $ordinal, $screening, $blocked,
             new ProcessUuid($receipt->call->authorization->physicalCallId), $receipt), new MissingParts(['screening_finalization']));
+    }
+
+    private function hasActiveProviderRequest(WorkId $workId): bool
+    {
+        return LedgerRow::one(
+            'SELECT 1 AS ok FROM prc_analysis_llm_requests WHERE work_id=? AND recovery_active LIMIT 1',
+            [$workId->value->value],
+        ) !== null;
     }
 }

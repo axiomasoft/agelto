@@ -4,34 +4,49 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Ai;
 
+use App\Dto\Llm\Routing\AllTargetsExhausted;
+use App\Dto\Llm\Routing\TargetSelectionRequest;
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
+use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
+use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
+use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Exceptions\Procurement\Process\PublicationDeferred;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
+use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningPolicy;
 use App\Services\Procurement\Screening\ScreeningStageCodec;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Only WorkFinalizer/checkpoint invokes these writes, under document + version authority. */
 final readonly class ScreeningFinalizer implements StageResultRepository
@@ -39,7 +54,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
     public function __construct(private AnalysisRepository $analyses, private AnalysisRequestRepository $mapping,
         private RequestRepository $ledger, private ScreeningContract $contract, private ScreeningPolicy $policy,
         private AnalysisAssetRecovery $assetRecovery, private AnalysisPlanRepository $plans,
-        private AnalysisResultProjectionRepository $projection) {}
+        private AnalysisResultProjectionRepository $projection,
+        private ?ComplexityGuard $complexityGuard = null,
+        private ?SmartTargetResolver $smartResolver = null) {}
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
     {
@@ -69,6 +86,9 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         }
         if ($progress->physicalCallId === null) {
             if ($progress->result !== null && $progress->discovery === null) {
+                if ($progress->deterministicNative && $this->isStructuredXmlRepresentation($run->representationId)) {
+                    return;
+                }
                 throw new \LogicException('New screening output requires receipt consumption.');
             }
 
@@ -113,26 +133,64 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             new VersionedPayload($work->nullableString('checkpoint'), $work->nullableInt('checkpoint_schema_version')));
         $accepted = $checkpoint?->stageProgress;
         if (! $accepted instanceof ScreeningProgress || $accepted->result === null || $accepted->blocked !== null
+            || $accepted->deterministicNative !== $result->deterministicNative
             || ! $checkpoint->providerRecoveryPlan instanceof NoProviderRecovery || $this->mapping->active($result->sourceWorkId) !== null
             || CanonicalJson::encode($accepted->result->toArray()) !== $canonical) {
             throw new \LogicException('Screening completion must reference its committed accepted progress.');
         }
         $decision = $this->policy->decide($screening, $run->recipe->screening);
+        $metrics = $this->loadRoutingMetrics($run->representationId);
+        $guard = ($screening instanceof ScreeningOutputV2 || $screening instanceof ScreeningResult)
+            ? ($this->complexityGuard ?? new ComplexityGuard)->evaluate(
+                $screening,
+                $metrics,
+                allowNativeTrack: $result->deterministicNative,
+                nativeAlreadyCommitted: $result->deterministicNative,
+            )
+            : null;
+        $isTrack1Native = $result->deterministicNative
+            && $guard?->analysisTrack === ComplexityGuard::TRACK_1_NATIVE
+            && $metrics->representationKind === RepresentationKind::StructuredXml->value;
+
         $successors = [];
         if ($decision->disposition === ScreeningDisposition::Extract) {
-            if ($run->source !== null) {
-                $this->plans->sealDiscoveryLocked($run, $accepted->discovery ?? throw new PublicationBlocked(BlockedReason::ExtractionIncomplete));
-            }
-            $windows = LedgerRow::all('SELECT window_key FROM prc_analysis_windows WHERE run_id=? ORDER BY window_key COLLATE "C" LIMIT 4097', [$run->id->value]);
-            if ($windows === [] || count($windows) > 4096) {
-                throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
-            }
-            foreach ($windows as $window) {
-                $successors[] = new ExtractionWindowInput($run->id, $window->string('window_key'), $run->recipe->hash);
+            if ($isTrack1Native) {
+                $successors[] = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
+            } else {
+                if ($guard !== null) {
+                    /** @var ScreeningOutputV2|ScreeningResult $screening */
+                    $targetRequest = ($this->complexityGuard ?? new ComplexityGuard)->buildExtractionTargetRequest(
+                        $screening,
+                        $guard,
+                        $metrics,
+                        $run->documentVersionId,
+                    );
+                    $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);
+                    $this->resolveAndStoreExtractionContext($run->id, $targetRequest);
+                }
+
+                if ($run->source !== null) {
+                    $this->plans->sealDiscoveryLocked($run, $accepted->discovery ?? throw new PublicationBlocked(BlockedReason::ExtractionIncomplete));
+                }
+                $windows = LedgerRow::all('SELECT window_key FROM prc_analysis_windows WHERE run_id=? ORDER BY window_key COLLATE "C" LIMIT 4097', [$run->id->value]);
+                if ($windows === [] || count($windows) > 4096) {
+                    throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+                }
+                foreach ($windows as $window) {
+                    $successors[] = new ExtractionWindowInput($run->id, $window->string('window_key'), $run->recipe->hash);
+                }
             }
         }
-        $updated = DB::update('UPDATE prc_analysis_runs SET screening_result=?::jsonb,screening_result_schema_version=1,screening_disposition=?
-            WHERE id=? AND screening_result IS NULL', [$canonical, $decision->disposition->value, $run->id->value]);
+        $schemaVersion = $screening instanceof ScreeningOutputV2 ? 2 : 1;
+        $updated = DB::update('UPDATE prc_analysis_runs SET screening_result=?::jsonb,screening_result_schema_version=?,screening_disposition=?,complexity_tier=?,analysis_track=?
+            WHERE id=? AND screening_result IS NULL', [
+            $canonical,
+            $schemaVersion,
+            $decision->disposition->value,
+            $guard?->complexityTier->value,
+            $guard?->analysisTrack,
+            $run->id->value,
+        ]);
         if ($updated !== 1) {
             $old = LedgerRow::one('SELECT screening_result::text AS result,screening_disposition FROM prc_analysis_runs WHERE id=?', [$run->id->value]);
             if ($old === null || CanonicalJson::encode(json_decode($old->string('result'), flags: JSON_THROW_ON_ERROR)) !== $canonical
@@ -148,5 +206,56 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             [(string) $input->documentVersionId]);
 
         return $successors;
+    }
+
+    private function isStructuredXmlRepresentation(int $representationId): bool
+    {
+        $row = LedgerRow::one('SELECT kind FROM prc_document_representations WHERE id = ?', [$representationId]);
+
+        return $row?->string('kind') === RepresentationKind::StructuredXml->value;
+    }
+
+    private function loadRoutingMetrics(int $representationId): PrepareRoutingMetrics
+    {
+        $row = LedgerRow::one(
+            'SELECT r.kind, r.page_count, r.token_estimate, r.size_bytes, r.meta::text AS meta,
+                    r.coverage_manifest::text AS coverage_manifest, v.filename
+             FROM prc_document_representations r
+             JOIN prc_document_versions v ON v.id = r.document_version_id
+             WHERE r.id = ?',
+            [$representationId],
+        );
+
+        return PrepareRoutingMetrics::fromRepresentationRow($row);
+    }
+
+    private function resolveAndStoreExtractionContext(ProcessUuid $runId, TargetSelectionRequest $request): void
+    {
+        $container = Container::getInstance();
+        if (! Schema::hasTable('llm_routing_policies')) {
+            return;
+        }
+        $hasCatalog = DB::table('llm_routing_policies')->exists()
+            || (Schema::hasTable('llm_models') && DB::table('llm_models')->exists())
+            || (Schema::hasTable('llm_accounts') && DB::table('llm_accounts')->exists());
+        if (! $hasCatalog) {
+            return;
+        }
+
+        $resolver = $this->smartResolver ?? ($container->bound(SmartTargetResolver::class) ? $container->make(SmartTargetResolver::class) : null);
+        if ($resolver === null) {
+            return;
+        }
+
+        $resolved = $resolver->resolve($request);
+        if ($resolved instanceof AllTargetsExhausted) {
+            throw new PublicationDeferred(
+                reason: DeferralReason::NoRoute,
+                retryAt: new RetryAt($resolved->nextRetryAt),
+                message: 'Extraction targets exhausted; deferring until retry window.',
+            );
+        }
+
+        $this->mapping->storeExtractionContext($runId, SmartTargetResolver::toPinnedContext($resolved));
     }
 }

@@ -153,9 +153,13 @@ final class GgeXmlParser
                 throw new RuntimeException('Cannot open GGE XML.');
             }
 
-            $section = ['num' => null, 'name' => null];
+            $section = ['index' => null, 'num' => null, 'name' => null];
             $sectionDepth = -1;
+            $sectionCount = 0;
             $schemaFamily = 'gge_unknown';
+            /** @var list<array{index: int, depth: int}> $summaryContainerStack */
+            $summaryContainerStack = [];
+            $summaryNodeSeq = 0;
             $hasNode = $reader->read();
 
             while ($hasNode) {
@@ -165,8 +169,11 @@ final class GgeXmlParser
 
                 if ($reader->nodeType === XMLReader::END_ELEMENT) {
                     if ($reader->localName === 'Section' && $reader->depth === $sectionDepth) {
-                        $section = ['num' => null, 'name' => null];
+                        $section = ['index' => null, 'num' => null, 'name' => null];
                         $sectionDepth = -1;
+                    }
+                    while ($summaryContainerStack !== [] && $summaryContainerStack[count($summaryContainerStack) - 1]['depth'] >= $reader->depth) {
+                        array_pop($summaryContainerStack);
                     }
                     $hasNode = $reader->read();
 
@@ -201,22 +208,27 @@ final class GgeXmlParser
                         yield ['kind' => 'guid', 'guid' => $guidVal];
                     }
                 } elseif ($name === 'Section') {
-                    $section = ['num' => $reader->getAttribute('Num'), 'name' => $reader->getAttribute('Name')];
+                    $section = [
+                        'index' => $sectionCount++,
+                        'num' => $reader->getAttribute('Num'),
+                        'name' => $reader->getAttribute('Name'),
+                    ];
                     $sectionDepth = $reader->depth;
-                    yield ['kind' => 'section', ...$section];
+                    yield ['kind' => 'section', 'num' => $section['num'], 'name' => $section['name']];
                     if ($reader->isEmptyElement) {
-                        $section = ['num' => null, 'name' => null];
+                        $section = ['index' => null, 'num' => null, 'name' => null];
                         $sectionDepth = -1;
                     }
                 } elseif (($name === 'Num' || $name === 'Name') && $reader->depth === $sectionDepth + 1) {
                     $key = strtolower($name);
                     $section[$key] = trim($reader->readString());
-                    yield ['kind' => 'section_update', ...$section];
+                    yield ['kind' => 'section_update', 'num' => $section['num'], 'name' => $section['name']];
                 } elseif ($name === 'SectionPrice' && $reader->depth === $sectionDepth + 1) {
                     $element = $this->expandSimpleXml($reader);
                     yield [
                         'kind' => 'section_update',
-                        ...$section,
+                        'num' => $section['num'],
+                        'name' => $section['name'],
                         'section_price' => $this->extractSectionPrice($element),
                     ];
                     $hasNode = $reader->next();
@@ -236,11 +248,23 @@ final class GgeXmlParser
                     continue;
                 } elseif (in_array($schemaFamily, ['gge_object_estimate', 'gge_summary_estimate', 'gge_costs_summary'], true)
                     && in_array($name, ['Estimate', 'ObjectEstimate', 'Cost', 'Chapter', 'Summary'], true)) {
+                    $currentDepth = $reader->depth;
+                    $isEmpty = $reader->isEmptyElement;
                     $element = $this->expandSimpleXml($reader);
                     $isContainer = in_array($name, ['Chapter', 'ObjectEstimate', 'Summary', 'Estimate'], true);
                     $row = $this->summaryOrObjectRow($element, $name, $section, allowCostFallback: ! $isContainer);
                     if (! $isContainer || $this->hasSummaryRowData($row)) {
+                        $parentSeq = $summaryContainerStack !== []
+                            ? $summaryContainerStack[count($summaryContainerStack) - 1]['index']
+                            : null;
+                        $nodeSeq = $summaryNodeSeq++;
+                        $row['node_seq'] = $nodeSeq;
+                        $row['parent_seq'] = $parentSeq;
+                        $row['depth'] = $currentDepth;
                         yield $row;
+                        if ($isContainer && ! $isEmpty) {
+                            $summaryContainerStack[] = ['index' => $nodeSeq, 'depth' => $currentDepth];
+                        }
                     }
                     $hasNode = $isContainer ? $reader->read() : $reader->next();
 
@@ -397,7 +421,7 @@ final class GgeXmlParser
     }
 
     /**
-     * @param  array{num: ?string, name: ?string}  $section
+     * @param  array{index: ?int, num: ?string, name: ?string}  $section
      * @return array<string, mixed>
      */
     private function item(SimpleXMLElement $node, array $section): array
@@ -406,6 +430,7 @@ final class GgeXmlParser
 
         return [
             'kind' => 'item',
+            'section_index' => $section['index'],
             'section_num' => $section['num'],
             'section_name' => $section['name'],
             'num' => $this->nonEmptyField($node, 'Cost/Num') ?? $this->nonEmptyField($node, 'Num'),
@@ -428,13 +453,14 @@ final class GgeXmlParser
     }
 
     /**
-     * @param  array{num: ?string, name: ?string}  $section
+     * @param  array{index: ?int, num: ?string, name: ?string}  $section
      * @return array<string, mixed>
      */
     private function work(SimpleXMLElement $node, array $section): array
     {
         return [
             'kind' => 'work',
+            'section_index' => $section['index'],
             'section_num' => $section['num'],
             'section_name' => $section['name'],
             'num' => $this->nonEmptyField($node, 'Num'),
@@ -450,7 +476,7 @@ final class GgeXmlParser
     }
 
     /**
-     * @param  array{num: ?string, name: ?string}  $section
+     * @param  array{index: ?int, num: ?string, name: ?string}  $section
      * @return array<string, mixed>
      */
     private function marketEntry(SimpleXMLElement $node, array $section): array
@@ -460,6 +486,7 @@ final class GgeXmlParser
 
         return [
             'kind' => 'market_resource',
+            'section_index' => $section['index'],
             'section_num' => $section['num'],
             'section_name' => $section['name'],
             'num' => $this->nonEmptyField($node, 'Num'),
@@ -524,7 +551,7 @@ final class GgeXmlParser
     }
 
     /**
-     * @param  array{num: ?string, name: ?string}  $section
+     * @param  array{index: ?int, num: ?string, name: ?string}  $section
      * @return array<string, mixed>
      */
     private function summaryOrObjectRow(SimpleXMLElement $node, string $tag, array $section, bool $allowCostFallback = true): array
@@ -553,6 +580,7 @@ final class GgeXmlParser
 
         return [
             'kind' => strtolower($tag),
+            'section_index' => $section['index'],
             'section_num' => $section['num'],
             'section_name' => $section['name'],
             'num' => $num,

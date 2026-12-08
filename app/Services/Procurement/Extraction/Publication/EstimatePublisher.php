@@ -19,9 +19,14 @@ use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
+use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
+use App\Services\Procurement\Screening\ComplexityGuard;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * DB-only validation: safe both before finalization and under its existing subject locks.
@@ -30,8 +35,11 @@ use App\Services\Procurement\Process\Infrastructure\PayloadReader;
  */
 final readonly class EstimatePublisher
 {
+    private const string NATIVE_STAGE_GROUP = 'native_estimate_publication';
+
     public function __construct(private AnalysisRepository $analyses, private AnalysisPlanRepository $plans,
-        private ChunkRepository $chunks, private ChunkStitcher $stitcher, private AnalysisDocumentResultRepository $documents) {}
+        private ChunkRepository $chunks, private ChunkStitcher $stitcher, private AnalysisDocumentResultRepository $documents,
+        private ?NativeEstimateTrack $nativeTrack = null) {}
 
     /** @return non-empty-list<StitchedEstimate> */
     public function estimates(PublicationInput $input): array
@@ -65,10 +73,43 @@ final readonly class EstimatePublisher
         return $result;
     }
 
+    /**
+     * Stages the validated canonical native output ONCE outside the DB transaction so
+     * PublicationRepository consumes the immutable staged payload inside the transaction
+     * with zero extra S3 reads.
+     */
+    public function preparePublication(PublicationCompleted $result): void
+    {
+        $input = new PublicationInput($result->runId, $result->recipeHash, $result->generation);
+        $run = $this->run($input);
+        if (! $this->isTrack1Native($run)) {
+            return;
+        }
+
+        if ($this->readStagedNative($run) === null) {
+            $this->stageNative($run);
+        }
+    }
+
     /** @return iterable<CanonicalEstimateDocument> */
     public function materialization(PublicationInput $input, ?int $procurement, ?int $platform): iterable
     {
         $run = $this->run($input);
+        if ($this->isTrack1Native($run)) {
+            $staged = $this->readStagedNative($run);
+            if ($staged === null) {
+                if (DB::transactionLevel() > 0) {
+                    throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+                }
+                $staged = $this->stageNative($run);
+            }
+            $track = $this->nativeTrack ?? new NativeEstimateTrack(new AnalysisRepresentation);
+            foreach ($track->canonicalDocumentsFromPayload($run, $staged['attached'], $staged['source'], $procurement, $platform) as $estimate) {
+                yield $estimate;
+            }
+
+            return;
+        }
         if ($run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
             foreach ($this->estimates($input) as $estimate) {
                 yield CanonicalEstimateDocument::fromStitched($estimate, $procurement, $platform);
@@ -90,6 +131,17 @@ final readonly class EstimatePublisher
     public function result(PublicationInput $input): PublicationCompleted
     {
         $run = $this->run($input);
+        if ($this->isTrack1Native($run)) {
+            $staged = $this->readStagedNative($run);
+            if ($staged === null) {
+                if (DB::transactionLevel() > 0) {
+                    throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+                }
+                $staged = $this->stageNative($run);
+            }
+
+            return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, new ContentHash($staged['digest']));
+        }
         if ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue) {
             $document = $this->documents->get($run);
             $digest = new ContentHash(CanonicalJson::hash([
@@ -112,6 +164,122 @@ final readonly class EstimatePublisher
         return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, new ContentHash(CanonicalJson::hash($fields)));
     }
 
+    /**
+     * @return array{
+     *     digest: string,
+     *     attached: AttachedResult,
+     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string}
+     * }
+     */
+    private function stageNative(AnalysisRunSnapshot $run): array
+    {
+        $track = $this->nativeTrack ?? new NativeEstimateTrack(new AnalysisRepresentation);
+        $payload = $track->buildValidatedPayload($run);
+        $docs = $track->canonicalDocumentsFromPayload($run, $payload['attached'], $payload['source'], null, null);
+        $digest = $this->computeNativeDigest($run, $docs);
+
+        $staged = [
+            'run_id' => $run->id->value,
+            'recipe_hash' => $run->recipe->hash->hex,
+            'representation_hash' => $run->representationHash->hex,
+            'generation' => $run->generation,
+            'digest' => $digest,
+            'source' => $payload['source'],
+            'attached' => $payload['attached'],
+        ];
+
+        if (Schema::hasTable('prc_settings')) {
+            $now = now();
+            DB::table('prc_settings')->updateOrInsert(
+                ['group' => self::NATIVE_STAGE_GROUP, 'name' => $run->id->value],
+                ['locked' => false, 'payload' => CanonicalJson::encode($staged), 'created_at' => $now, 'updated_at' => $now],
+            );
+        }
+
+        return [
+            'digest' => $digest,
+            'attached' => $payload['attached'],
+            'source' => $payload['source'],
+        ];
+    }
+
+    /**
+     * @return array{
+     *     digest: string,
+     *     attached: AttachedResult,
+     *     source: array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string}
+     * }|null
+     */
+    private function readStagedNative(AnalysisRunSnapshot $run): ?array
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::NATIVE_STAGE_GROUP)
+            ->where('name', $run->id->value)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        try {
+            $decoded = CanonicalJson::decodeAssocObject($raw);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (($decoded['run_id'] ?? null) !== $run->id->value
+            || ($decoded['recipe_hash'] ?? null) !== $run->recipe->hash->hex
+            || ($decoded['representation_hash'] ?? null) !== $run->representationHash->hex
+            || ($decoded['generation'] ?? null) !== $run->generation
+            || ! is_string($decoded['digest'] ?? null)
+            || ! is_array($decoded['source'] ?? null)
+            || ! is_array($decoded['attached'] ?? null)) {
+            return null;
+        }
+
+        /** @var AttachedResult $attached */
+        $attached = $decoded['attached'];
+        /** @var array{parser_tool: string, schema_family: ?string, schema_version: ?string, output_hash: string} $source */
+        $source = $decoded['source'];
+        $digest = $decoded['digest'];
+
+        $track = $this->nativeTrack ?? new NativeEstimateTrack(new AnalysisRepresentation);
+        $docs = $track->canonicalDocumentsFromPayload($run, $attached, $source, null, null);
+        if ($this->computeNativeDigest($run, $docs) !== $digest) {
+            throw new PublicationBlocked(BlockedReason::ChunkConflict);
+        }
+
+        return [
+            'digest' => $digest,
+            'attached' => $attached,
+            'source' => $source,
+        ];
+    }
+
+    /**
+     * @param  non-empty-list<CanonicalEstimateDocument>  $docs
+     */
+    private function computeNativeDigest(AnalysisRunSnapshot $run, array $docs): string
+    {
+        return CanonicalJson::hash([
+            'track' => ComplexityGuard::TRACK_1_NATIVE,
+            'representation_hash' => $run->representationHash->hex,
+            'estimates' => array_map(static fn (CanonicalEstimateDocument $d): array => [
+                'header' => $d->header,
+                'sections' => $d->sections,
+                'subsections' => $d->subsections,
+                'work_types' => $d->workTypes,
+                'items' => $d->items,
+                'resources' => $d->resources,
+                'totals' => $d->totals,
+            ], $docs),
+        ]);
+    }
+
     private function run(PublicationInput $input): AnalysisRunSnapshot
     {
         $run = $this->analyses->getRun($input->analysisRunId);
@@ -120,5 +288,12 @@ final readonly class EstimatePublisher
         }
 
         return $run;
+    }
+
+    private function isTrack1Native(AnalysisRunSnapshot $run): bool
+    {
+        $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
+
+        return $row?->nullableString('analysis_track') === ComplexityGuard::TRACK_1_NATIVE;
     }
 }

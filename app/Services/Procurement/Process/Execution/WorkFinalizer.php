@@ -30,6 +30,7 @@ use App\Enums\Procurement\Process\Projection\EventCode;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Exceptions\Procurement\Process\PublicationDeferred;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Repositories\Procurement\Process\Work\WorkFinalizationRepository;
@@ -76,6 +77,8 @@ final readonly class WorkFinalizer
             return $this->apply($lease, new StageSucceeded($result));
         } catch (PublicationBlocked $blocked) {
             return $this->settle($lease, new StageBlocked($blocked->reason));
+        } catch (PublicationDeferred $deferred) {
+            return $this->settle($lease, new StageDeferred($deferred->reason, $deferred->retryAt));
         } catch (ArtifactUnavailable) {
             return $this->settle($lease, new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds'))));
         }
@@ -89,6 +92,8 @@ final readonly class WorkFinalizer
             // Reject the proposed chunk in a rollback, then record its explicit outcome through
             // the same fence. Neither the accepted chunk nor the recovery directive is overwritten.
             return $this->apply($lease, new StageBlocked($blocked->reason));
+        } catch (PublicationDeferred $deferred) {
+            return $this->apply($lease, new StageDeferred($deferred->reason, $deferred->retryAt));
         } catch (ArtifactUnavailable) {
             return $this->apply($lease, new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds'))));
         }

@@ -36,20 +36,32 @@ final class ScreeningStageCodec implements StagePayloadCodec
             throw new \InvalidArgumentException('Unexpected screening progress.');
         }
 
-        return new VersionedPayload(CanonicalJson::encode(['reask_ordinal' => $checkpoint->reaskOrdinal,
-            'result' => $checkpoint->result?->toArray(), 'blocked' => $checkpoint->blocked?->value,
-            'discovery' => $checkpoint->discovery?->fields()]), 2);
+        $payload = [
+            'reask_ordinal' => $checkpoint->reaskOrdinal,
+            'result' => $checkpoint->result?->toArray(),
+            'blocked' => $checkpoint->blocked?->value,
+            'discovery' => $checkpoint->discovery?->fields(),
+        ];
+        if ($checkpoint->deterministicNative) {
+            $payload['deterministic_native'] = true;
+        }
+
+        return new VersionedPayload(CanonicalJson::encode($payload), 2);
     }
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
     {
         $r = $this->reader($payload);
-        $r->keys($payload->schemaVersion === 1 ? ['reask_ordinal', 'result', 'blocked'] : ['reask_ordinal', 'result', 'blocked', 'discovery']);
+        $allowed = $payload->schemaVersion === 1
+            ? ['reask_ordinal', 'result', 'blocked']
+            : ['reask_ordinal', 'result', 'blocked', 'discovery', ...(property_exists($r->object, 'deterministic_native') ? ['deterministic_native'] : [])];
+        $r->keys($allowed);
         $blocked = $r->isNull('blocked') ? null : $r->string('blocked');
+        $deterministicNative = property_exists($r->object, 'deterministic_native') && $r->object->deterministic_native === true;
 
         return new ScreeningProgress($r->integer('reask_ordinal'), $r->object->result === null ? null :
             (new ScreeningContract)->restore(CanonicalJson::encode($r->object('result')->object)),
-            $blocked === null ? null : BlockedReason::from($blocked), discovery: $payload->schemaVersion === 1 || $r->isNull('discovery') ? null : DiscoveryCheckpoint::restore(CanonicalJson::encode($r->object('discovery')->object)));
+            $blocked === null ? null : BlockedReason::from($blocked), discovery: $payload->schemaVersion === 1 || $r->isNull('discovery') ? null : DiscoveryCheckpoint::restore(CanonicalJson::encode($r->object('discovery')->object)), deterministicNative: $deterministicNative);
     }
 
     public function encodeResult(ValidatedStageResult $result): VersionedPayload
@@ -58,7 +70,16 @@ final class ScreeningStageCodec implements StagePayloadCodec
             throw new \InvalidArgumentException('Unexpected screening result.');
         }
 
-        return new VersionedPayload(CanonicalJson::encode(['run_id' => $result->runId->value, 'work_id' => $result->sourceWorkId->value->value, 'result' => $result->result->toArray()]), 1);
+        $payload = [
+            'run_id' => $result->runId->value,
+            'work_id' => $result->sourceWorkId->value->value,
+            'result' => $result->result->toArray(),
+        ];
+        if ($result->deterministicNative) {
+            $payload['deterministic_native'] = true;
+        }
+
+        return new VersionedPayload(CanonicalJson::encode($payload), 1);
     }
 
     public function decodeResult(VersionedPayload $payload): ValidatedStageResult
@@ -67,10 +88,12 @@ final class ScreeningStageCodec implements StagePayloadCodec
             throw new \InvalidArgumentException('Unsupported screening result codec.');
         }
         $r = $this->reader($payload);
-        $r->keys(['run_id', 'work_id', 'result']);
+        $allowed = ['run_id', 'work_id', 'result', ...(property_exists($r->object, 'deterministic_native') ? ['deterministic_native'] : [])];
+        $r->keys($allowed);
+        $deterministicNative = property_exists($r->object, 'deterministic_native') && $r->object->deterministic_native === true;
 
         return new ScreeningCompleted(new ProcessUuid($r->string('run_id')), new WorkId(new ProcessUuid($r->string('work_id'))),
-            (new ScreeningContract)->restore(CanonicalJson::encode($r->object('result')->object)));
+            (new ScreeningContract)->restore(CanonicalJson::encode($r->object('result')->object)), $deterministicNative);
     }
 
     private function reader(VersionedPayload $payload): PayloadReader

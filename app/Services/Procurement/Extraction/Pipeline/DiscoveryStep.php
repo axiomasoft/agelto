@@ -23,6 +23,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Services\Llm\Execution\StructuredCallExecutor;
 use App\Services\Llm\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
@@ -57,6 +58,8 @@ final readonly class DiscoveryStep
             $receipt = $this->generation->discoveryReceipt($run, $range, $ordinal, $task, $execution);
         } catch (AgentHubPending $pending) {
             return $pending->outcome;
+        } catch (OutboundUnavailable $unavailable) {
+            return $this->sendPolicy->networkOutcome($unavailable->outcome);
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {

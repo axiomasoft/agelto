@@ -7,6 +7,7 @@ namespace App\Services\Procurement\Screening;
 use App\Dto\Llm\Requests\PromptSnapshot;
 use App\Dto\Llm\Requests\StructuredTask;
 use App\Dto\Llm\Requests\TaskSnapshot;
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
@@ -15,19 +16,32 @@ use App\Enums\Llm\TaskPurpose;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
 use App\Services\Llm\Validation\StructuredTaskValidator;
 
+/**
+ * @phpstan-type AnyScreeningOutput ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
+ */
 final class ScreeningContract
 {
-    /** @return StructuredTask<ScreeningResult> */
+    /** @return StructuredTask<AnyScreeningOutput> */
     public function task(PromptSnapshot $prompt): StructuredTask
     {
-        return new StructuredTask(ScreeningResult::class, $prompt, TaskPurpose::Screening, new ScreeningSemanticValidator);
+        return $this->buildCandidateTask(ScreeningOutputV2::class, $prompt);
     }
 
     /**
-     * Resolves either the current strict screening contract or a compatible legacy contract for
-     * runs sealed before mandatory complexity/subtype fields were introduced.
+     * Explicit v1 contract retained for unit tests and compatibility checks of runs sealed before ScreeningOutputV2.
      *
-     * @return StructuredTask<ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult>|null
+     * @return StructuredTask<AnyScreeningOutput>
+     */
+    public function v1Task(PromptSnapshot $prompt): StructuredTask
+    {
+        return $this->buildCandidateTask(ScreeningResult::class, $prompt);
+    }
+
+    /**
+     * Resolves the current v2 screening contract or a compatible v1/legacy contract for
+     * runs sealed before v2 or mandatory complexity/subtype fields were introduced.
+     *
+     * @return StructuredTask<AnyScreeningOutput>|null
      */
     public function taskForSnapshot(TaskSnapshot $snapshot): ?StructuredTask
     {
@@ -41,7 +55,7 @@ final class ScreeningContract
     }
 
     /** Checkpoint/result decoding is a schema boundary, just like initial model hydration. */
-    public function restore(string $json, ?string $pinnedSchemaHash = null): ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
+    public function restore(string $json, ?string $pinnedSchemaHash = null): ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
     {
         $prompt = new PromptSnapshot('Local screening result validation.', 1);
         $candidates = $this->candidateTasks($prompt);
@@ -59,7 +73,8 @@ final class ScreeningContract
         foreach ($candidates as $candidate) {
             $result = (new StructuredTaskValidator(new CanonicalSchemaValidator))->validate($candidate, $json, 'STOP');
             if ($result->disposition === StructuredDisposition::Accepted
-                && ($result->data instanceof ScreeningResult
+                && ($result->data instanceof ScreeningOutputV2
+                    || $result->data instanceof ScreeningResult
                     || $result->data instanceof LegacyScreeningResult
                     || $result->data instanceof LegacyOptionalFieldsScreeningResult)) {
                 return $result->data;
@@ -70,39 +85,36 @@ final class ScreeningContract
     }
 
     /**
-     * @return list<StructuredTask<ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult>>
+     * @return list<StructuredTask<AnyScreeningOutput>>
      */
     private function candidateTasks(PromptSnapshot $prompt): array
     {
-        $validator = new LegacyScreeningSemanticValidator;
-
         return [
-            $this->buildCandidateTask(ScreeningResult::class, $prompt, $validator),
-            $this->buildCandidateTask(LegacyScreeningResult::class, $prompt, $validator),
-            $this->buildCandidateTask(LegacyOptionalFieldsScreeningResult::class, $prompt, $validator),
+            $this->buildCandidateTask(ScreeningOutputV2::class, $prompt),
+            $this->buildCandidateTask(ScreeningResult::class, $prompt),
+            $this->buildCandidateTask(LegacyScreeningResult::class, $prompt),
+            $this->buildCandidateTask(LegacyOptionalFieldsScreeningResult::class, $prompt),
         ];
     }
 
     /**
-     * @param  class-string<ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult>  $responseType
-     * @return StructuredTask<ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult>
+     * @param  class-string<AnyScreeningOutput>  $responseType
+     * @return StructuredTask<AnyScreeningOutput>
      */
-    private function buildCandidateTask(
-        string $responseType,
-        PromptSnapshot $prompt,
-        LegacyScreeningSemanticValidator $validator,
-    ): StructuredTask {
-        return new StructuredTask($responseType, $prompt, TaskPurpose::Screening, $validator);
+    private function buildCandidateTask(string $responseType, PromptSnapshot $prompt): StructuredTask
+    {
+        return new StructuredTask($responseType, $prompt, TaskPurpose::Screening, new ScreeningSemanticValidator);
     }
 
     /**
-     * @param  StructuredTask<ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult>  $task
+     * @param  StructuredTask<AnyScreeningOutput>  $task
      */
-    private function validateRestored(StructuredTask $task, string $json): ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
+    private function validateRestored(StructuredTask $task, string $json): ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
     {
         $result = (new StructuredTaskValidator(new CanonicalSchemaValidator))->validate($task, $json, 'STOP');
         if ($result->disposition !== StructuredDisposition::Accepted
-            || ! ($result->data instanceof ScreeningResult
+            || ! ($result->data instanceof ScreeningOutputV2
+                || $result->data instanceof ScreeningResult
                 || $result->data instanceof LegacyScreeningResult
                 || $result->data instanceof LegacyOptionalFieldsScreeningResult)) {
             throw new \InvalidArgumentException('Invalid stored screening result.');

@@ -17,14 +17,22 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Extraction\Publication\EstimateWriter;
+use App\Services\Procurement\Process\Contracts\StagePublicationPreparation;
 use App\Services\Procurement\Process\Contracts\StageResultRepository;
 use Illuminate\Support\Facades\DB;
 
 /** No transaction of its own. WorkFinalizer owns result, pointer, journal, outbox and slot release. */
-final readonly class PublicationRepository implements StageResultRepository
+final readonly class PublicationRepository implements StagePublicationPreparation, StageResultRepository
 {
     public function __construct(private EstimatePublisher $publisher, private AnalysisRepository $analyses,
         private EstimateWriter $writer, private AnalysisPromotionRepository $promotions) {}
+
+    public function preparePublication(ValidatedStageResult $result): void
+    {
+        if ($result instanceof PublicationCompleted) {
+            $this->publisher->preparePublication($result);
+        }
+    }
 
     public function storeProgress(WorkInput $input, StageCheckpoint $progress): void
     {

@@ -5,17 +5,29 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Requests\PromptSnapshot;
 use App\Dto\Llm\Routing\AllTargetsExhausted;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Enums\Llm\ComplexityTier;
+use App\Enums\Llm\CorePromptStep;
 use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Document\PageTextStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
+use App\Services\Procurement\Screening\ScreeningContract;
+use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
+use App\Settings\EstimateParsingSettings;
+use Illuminate\Container\Container;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
  * Live analysis admission selector backed by SmartTargetResolver.
@@ -24,35 +36,52 @@ use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
  */
 final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelector
 {
+    private const int FALLBACK_SCREENING_PROMPT_BYTES = 6_000;
+
+    private const int SCREENING_FRAMING_BYTES = 512;
+
     public function __construct(
         private SmartTargetResolver $resolver,
-        private ?AnalysisRequestRepository $requests = null,
+        private AnalysisRequestRepository $requests,
+        private ?PromptComposer $prompts = null,
     ) {}
 
     public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
     {
         $repr = LedgerRow::one(
-            'SELECT page_count, token_estimate, size_bytes, coverage_manifest_schema_version, coverage_manifest::text AS coverage_manifest, meta::text AS meta FROM prc_document_representations WHERE id = ?',
+            'SELECT kind, page_count, token_estimate, size_bytes, coverage_manifest_schema_version, coverage_manifest::text AS coverage_manifest, meta::text AS meta FROM prc_document_representations WHERE id = ?',
             [$candidate->representationId],
         );
 
-        [$pageCount, $isScanned, $estimatedInputTokens] = $this->extractDocumentMetrics($repr);
+        $isStructuredNative = $repr?->nullableString('kind') === RepresentationKind::StructuredXml->value && $this->deterministicNativeEnabled();
+
+        [$pageCount, $isScanned, $fullDocumentTokens] = $this->extractDocumentMetrics($repr);
+        $screeningInputTokens = $this->estimateScreeningInputTokens($repr, $fullDocumentTokens);
 
         $selectionRequest = new TargetSelectionRequest(
             docType: 'any',
             purpose: TaskPurpose::Screening,
             tier: ComplexityTier::Triage,
-            estimatedInputTokens: $estimatedInputTokens,
+            estimatedInputTokens: $screeningInputTokens,
             pageCount: $pageCount,
+            expectedPrefixReuses: 1,
             isScanned: $isScanned,
             documentVersionId: $candidate->documentVersionId,
         );
 
-        $this->requests?->storeDocumentRoutingInputs($candidate->documentVersionId, $selectionRequest);
+        $this->requests->storeDocumentRoutingInputs($candidate->documentVersionId, $selectionRequest);
+
+        if ($isStructuredNative && ! $this->hasActiveScreeningPolicy()) {
+            return $this->deterministicNativeContext();
+        }
 
         $resolved = $this->resolver->resolve($selectionRequest);
 
         if ($resolved instanceof AllTargetsExhausted) {
+            if ($isStructuredNative) {
+                return $this->deterministicNativeContext();
+            }
+
             $retryAfterSeconds = max(1, $resolved->nextRetryAt->getTimestamp() - time());
 
             throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
@@ -73,8 +102,15 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
         $manifest = $this->decodeJson($repr->nullableString('coverage_manifest'));
         $meta = $this->decodeJson($repr->nullableString('meta'));
 
+        $coverageUnit = is_string($manifest['unit'] ?? null) ? $manifest['unit'] : null;
         $sourceUnits = is_int($manifest['source_units'] ?? null) ? $manifest['source_units'] : null;
-        $pageCount = max(1, $sourceUnits ?? ($repr->nullableInt('page_count') ?? 1));
+        $pageCount = max(
+            1,
+            $repr->nullableInt('page_count')
+                ?? (is_int($meta['page_count'] ?? null) ? $meta['page_count'] : null)
+                ?? ($coverageUnit === 'page' ? $sourceUnits : null)
+                ?? 1,
+        );
 
         $isScanned = false;
         $pages = $manifest['pages'] ?? null;
@@ -105,12 +141,100 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
         } else {
             $sizeBytes = max(0, $repr->nullableInt('size_bytes') ?? 0);
             $bytesBased = (int) ceil($sizeBytes / 4);
-            $estimatedInputTokens = $isScanned
-                ? min(500_000, $pageCount * 600)
-                : min(500_000, max($pageCount * 500, min($pageCount * 1500, $bytesBased)));
+            $isGridOrNonPaged = $repr->nullableString('kind') === RepresentationKind::TextGrid->value
+                || ($coverageUnit !== null && $coverageUnit !== 'page');
+
+            if ($isGridOrNonPaged) {
+                $estimatedInputTokens = min(500_000, max(1, $bytesBased));
+            } else {
+                $estimatedInputTokens = $isScanned
+                    ? min(500_000, $pageCount * 600)
+                    : min(500_000, max($pageCount * 500, min($pageCount * 1500, $bytesBased)));
+            }
         }
 
         return [$pageCount, $isScanned, $estimatedInputTokens];
+    }
+
+    /**
+     * Sizes Screening triage admission from the bounded ScreeningPreviewBuilder payload
+     * plus screening prompt & schema instead of the full multi-hundred-page document.
+     */
+    private function estimateScreeningInputTokens(?LedgerRow $repr, int $fullDocumentTokens): int
+    {
+        $sizeBytes = $repr !== null ? max(0, $repr->nullableInt('size_bytes') ?? 0) : 0;
+        // Bounded preview is <= 32,768 chars (~65,536 UTF-8 Cyrillic bytes max).
+        $maxPreviewBytes = ScreeningPreviewBuilder::MAX_PREVIEW_CHARS * 2;
+        $boundedPreviewBytes = $sizeBytes > 0
+            ? min($sizeBytes, $maxPreviewBytes)
+            : ($fullDocumentTokens > 0 ? min($fullDocumentTokens * 4, $maxPreviewBytes) : $maxPreviewBytes);
+
+        $previewTokens = max(256, (int) ceil($boundedPreviewBytes / 3));
+        if ($fullDocumentTokens > 0) {
+            $previewTokens = min($previewTokens, max(256, $fullDocumentTokens));
+        }
+
+        $promptBytes = $this->resolveScreeningPromptBytes();
+        $schemaBytes = strlen((new ScreeningContract)->task(new PromptSnapshot('Screening triage.', 1))->schema->json);
+        $overheadTokens = (int) ceil(($promptBytes + $schemaBytes + self::SCREENING_FRAMING_BYTES) / 3);
+
+        return $previewTokens + $overheadTokens;
+    }
+
+    private function resolveScreeningPromptBytes(): int
+    {
+        try {
+            $composer = $this->prompts;
+            if ($composer === null) {
+                $container = Container::getInstance();
+                if ($container->bound(PromptComposer::class)) {
+                    $composer = $container->make(PromptComposer::class);
+                }
+            }
+            if ($composer !== null && Schema::hasTable('llm_prompts')) {
+                $composed = $composer->compose(CorePromptStep::ScreeningClassify);
+                if ($composed->systemPart !== '') {
+                    return strlen($composed->systemPart);
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return self::FALLBACK_SCREENING_PROMPT_BYTES;
+    }
+
+    private function deterministicNativeEnabled(): bool
+    {
+        try {
+            return app(EstimateParsingSettings::class)->deterministic_native_enabled;
+        } catch (MissingSettings|QueryException) {
+            return true;
+        }
+    }
+
+    private function hasActiveScreeningPolicy(): bool
+    {
+        if (! Schema::hasTable('llm_routing_policies')) {
+            return false;
+        }
+
+        return DB::table('llm_routing_policies')
+            ->where('purpose', TaskPurpose::Screening->value)
+            ->where('is_active', true)
+            ->exists();
+    }
+
+    private function deterministicNativeContext(): PinnedLlmContext
+    {
+        return new PinnedLlmContext(
+            provider: 'deterministic',
+            account: 'native',
+            apiVersion: 'v1',
+            model: 'deterministic-native',
+            routePolicyVersion: 'track1/1',
+            options: [],
+            thinking: [],
+        );
     }
 
     /**

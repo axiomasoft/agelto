@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Dispatcher;
 
+use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Document\Prepare\PreparedBatch;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
@@ -261,7 +262,7 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
 
     /**
      * @param  resource  $assembledStream
-     * @return array<string, int|float>
+     * @return array<string, int|float|bool>
      */
     private function buildPdfMeta(PrepareOcrCheckpoint $progress, mixed $assembledStream): array
     {
@@ -283,6 +284,8 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
 
         $nonWsChars = 0;
         $carry = '';
+        $signalOverlap = '';
+        $cues = ['methods' => [], 'vat_rates' => [], 'has_usn' => false];
         while (! feof($assembledStream)) {
             $chunk = fread($assembledStream, 65536);
             if ($chunk === false || $chunk === '') {
@@ -291,10 +294,20 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
             [$safe, $carry] = $this->splitCompleteUtf8Chunk($carry.$chunk);
             if ($safe !== '') {
                 $nonWsChars += $this->countNonWsChars($safe);
+                $window = $signalOverlap.$safe;
+                $chunkCues = PrepareRoutingMetrics::collectMixedSignalCues($window);
+                $cues['methods'] += $chunkCues['methods'];
+                $cues['vat_rates'] += $chunkCues['vat_rates'];
+                $cues['has_usn'] = $cues['has_usn'] || $chunkCues['has_usn'];
+                $signalOverlap = mb_substr($window, max(0, mb_strlen($window, 'UTF-8') - 256), 256, 'UTF-8');
             }
         }
         if ($carry !== '') {
             $nonWsChars += $this->countNonWsChars($carry);
+            $chunkCues = PrepareRoutingMetrics::collectMixedSignalCues($signalOverlap.$carry);
+            $cues['methods'] += $chunkCues['methods'];
+            $cues['vat_rates'] += $chunkCues['vat_rates'];
+            $cues['has_usn'] = $cues['has_usn'] || $chunkCues['has_usn'];
         }
 
         return [
@@ -303,6 +316,7 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
             'low_confidence_pages' => $lowConfidencePages,
             'proved_blank_pages' => $provedBlankPages,
             'avg_chars_per_page' => (int) round($nonWsChars / $pageCount),
+            'mixed_tax_or_method' => PrepareRoutingMetrics::hasMixedCues($cues),
         ];
     }
 

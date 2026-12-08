@@ -178,7 +178,12 @@ test('screening semantic validation rejects invalid confidence and contradictory
             'requires_raw_pdf_vision' => false,
             'estimated_positions_bucket' => 'medium',
         ],
+        'is_estimate_candidate' => true,
+        'detected_signals' => ['fer_gesn'],
         'estimate_subtype' => 'lsr_bim',
+        'estimate_form_variant' => 'bim_421_12col',
+        'tax_regime' => 'osno_vat_22',
+        'recommended_track' => 'track_3_llm',
         'classification_note' => null,
     ];
     $validator = app(StructuredTaskValidator::class);

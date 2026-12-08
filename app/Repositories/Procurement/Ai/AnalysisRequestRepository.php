@@ -32,6 +32,8 @@ final class AnalysisRequestRepository
 
     private const string ROUTING_INPUTS_GROUP = 'llm_doc_routing_inputs';
 
+    private const string EXTRACTION_CONTEXT_GROUP = 'llm_run_extraction_context';
+
     private const string FAILOVER_STATE_GROUP = 'llm_work_failover';
 
     public function __construct(private readonly ProcessPayloadCodec $codec) {}
@@ -121,6 +123,7 @@ final class AnalysisRequestRepository
         $payload = json_encode([
             'doc_type' => $request->docType,
             'tier' => $request->tierValue,
+            'requires_raw_pdf_vision' => $request->requiresRawPdfVision,
             'page_count' => $request->pageCount,
             'is_scanned' => $request->isScanned,
             'estimated_input_tokens' => $request->estimatedInputTokens,
@@ -138,6 +141,7 @@ final class AnalysisRequestRepository
      * @return ?array{
      *   doc_type: string,
      *   tier: ComplexityTier,
+     *   requires_raw_pdf_vision: bool,
      *   page_count: int,
      *   is_scanned: bool,
      *   estimated_input_tokens: int,
@@ -173,6 +177,7 @@ final class AnalysisRequestRepository
         return [
             'doc_type' => is_string($decoded['doc_type'] ?? null) && $decoded['doc_type'] !== '' ? $decoded['doc_type'] : 'any',
             'tier' => is_string($rawTier) ? (ComplexityTier::tryFrom($rawTier) ?? ComplexityTier::Triage) : ComplexityTier::Triage,
+            'requires_raw_pdf_vision' => (bool) ($decoded['requires_raw_pdf_vision'] ?? false),
             'page_count' => is_int($rawPages) || is_numeric($rawPages) ? max(1, (int) $rawPages) : 1,
             'is_scanned' => (bool) ($decoded['is_scanned'] ?? false),
             'estimated_input_tokens' => is_int($rawInputTokens) || is_numeric($rawInputTokens) ? max(0, (int) $rawInputTokens) : 0,
@@ -239,13 +244,68 @@ final class AnalysisRequestRepository
         ];
     }
 
+    public function storeExtractionContext(ProcessUuid $runId, PinnedLlmContext $context): void
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::EXTRACTION_CONTEXT_GROUP, 'name' => $runId->value],
+            ['locked' => false, 'payload' => $context->json, 'created_at' => $now, 'updated_at' => $now],
+        );
+    }
+
+    public function extractionContext(ProcessUuid $runId): ?PinnedLlmContext
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::EXTRACTION_CONTEXT_GROUP)
+            ->where('name', $runId->value)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        try {
+            return PinnedLlmContext::restore($raw);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     public function effectiveContext(AnalysisRunSnapshot $run, ?WorkId $workId): PinnedLlmContext
     {
         if ($workId === null) {
             return $run->recipe->llm;
         }
 
-        return $this->failoverState($workId)['context'] ?? $run->recipe->llm;
+        if (($failover = $this->failoverState($workId)) !== null) {
+            return $failover['context'];
+        }
+
+        if ($this->isExtractionWork($workId) && ($resolved = $this->extractionContext($run->id)) !== null) {
+            return $resolved;
+        }
+
+        return $run->recipe->llm;
+    }
+
+    private function isExtractionWork(WorkId $workId): bool
+    {
+        if (! Schema::hasTable('prc_process_work')) {
+            return false;
+        }
+
+        return LedgerRow::one(
+            "SELECT 1 AS ok FROM prc_process_work WHERE id = ? AND stage = 'extraction' LIMIT 1",
+            [$workId->value->value],
+        ) !== null;
     }
 
     public function effectiveReplayIntentId(ProcessUuid $runId, WorkId $workId): string

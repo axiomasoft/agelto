@@ -17,6 +17,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
@@ -57,6 +58,7 @@ use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
+use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Schema;
 
@@ -75,6 +77,7 @@ final readonly class AnalysisGeneration
         private FinancialReservationRepository $finance,
         private AgentHubAsyncGeneration $agentHub,
         private ?SmartTargetResolver $smartResolver = null,
+        private ?ScreeningPreviewBuilder $previewBuilder = null,
     ) {}
 
     /** @param StructuredTask<ExtractionOutput|PageExtractionOutput> $task */
@@ -100,7 +103,7 @@ final readonly class AnalysisGeneration
         );
     }
 
-    /** @param StructuredTask<ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult> $task */
+    /** @param StructuredTask<ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult> $task */
     public function screeningReceipt(AnalysisRunSnapshot $run, int $ordinal, StructuredTask $task, ExecutionContext $context): VerifiedReceipt
     {
         return $this->operation(
@@ -142,6 +145,9 @@ final readonly class AnalysisGeneration
     ): VerifiedReceipt {
         $lease = $context->lease();
         $llmContext = $this->mapping->effectiveContext($run, $lease->workId);
+        if ($llmContext->provider === 'deterministic' && $llmContext->account === 'native') {
+            $llmContext = $this->resolveFallbackContext($run, $lease, $task->purpose);
+        }
         $agentHub = $llmContext->provider === 'agenthub';
         $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash)
             : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease);
@@ -149,21 +155,25 @@ final readonly class AnalysisGeneration
             return $receipt;
         }
         $connection = $this->connections->for($llmContext);
-        $text = $this->representation->text(run: $run, context: $context);
-        if ($run->source !== null) {
-            $range = match ($task->purpose) {
-                TaskPurpose::Discovery => $fields['range'],
-                TaskPurpose::Rows => $fields['context_range'] ?? $fields['range'] ?? null,
-                default => null,
-            };
-            if ($range !== null && (! is_array($range) || ! is_int($range['start'] ?? null) || ! is_int($range['end'] ?? null))) {
-                throw new OperationDenied('analysis_range_codec_drift');
+        if ($task->purpose === TaskPurpose::Screening) {
+            $text = ($this->previewBuilder ?? new ScreeningPreviewBuilder($this->representation))->buildForRun($run, $context);
+        } else {
+            $text = $this->representation->text(run: $run, context: $context);
+            if ($run->source !== null) {
+                $range = match ($task->purpose) {
+                    TaskPurpose::Discovery => $fields['range'],
+                    TaskPurpose::Rows => $fields['context_range'] ?? $fields['range'] ?? null,
+                    default => null,
+                };
+                if ($range !== null && (! is_array($range) || ! is_int($range['start'] ?? null) || ! is_int($range['end'] ?? null))) {
+                    throw new OperationDenied('analysis_range_codec_drift');
+                }
+                $text = $this->representation->anchored(
+                    text: $text,
+                    range: $range === null ? null : new PageRange(start: $range['start'], end: $range['end']),
+                    coverage: $this->representation->coverage(run: $run),
+                );
             }
-            $text = $this->representation->anchored(
-                text: $text,
-                range: $range === null ? null : new PageRange(start: $range['start'], end: $range['end']),
-                coverage: $this->representation->coverage(run: $run),
-            );
         }
         $token = substr(hash('sha256', $run->recipe->hash->hex.':'.$run->representationHash->hex), 0, 12);
         $document = (new UntrustedDocumentSanitizer)->wrap(text: $text, delimiterToken: $token);
@@ -370,6 +380,7 @@ final readonly class AnalysisGeneration
                 docType: $stored['doc_type'] ?? 'any',
                 purpose: $purpose,
                 tier: $stored['tier'] ?? ($purpose === TaskPurpose::Screening ? ComplexityTier::Triage : ComplexityTier::Any),
+                requiresRawPdfVision: $stored['requires_raw_pdf_vision'] ?? false,
                 estimatedInputTokens: $stored['estimated_input_tokens'] ?? 0,
                 pageCount: $stored['page_count'] ?? 1,
                 isScanned: $stored['is_scanned'] ?? false,
@@ -432,6 +443,48 @@ final readonly class AnalysisGeneration
         }
 
         $resolver->confirmLaunch($account->label, $context->model);
+    }
+
+    private function resolveFallbackContext(
+        AnalysisRunSnapshot $run,
+        ExecutionLease $lease,
+        TaskPurpose $purpose,
+    ): PinnedLlmContext {
+        $resolver = $this->resolveSmartResolver();
+        if ($resolver === null || ! Schema::hasTable('llm_routing_policies')) {
+            throw new OperationDenied('provider_configuration_hold');
+        }
+
+        $stored = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
+        $request = new TargetSelectionRequest(
+            docType: $stored['doc_type'] ?? 'any',
+            purpose: $purpose,
+            tier: $stored['tier'] ?? ($purpose === TaskPurpose::Screening ? ComplexityTier::Triage : ComplexityTier::Any),
+            requiresRawPdfVision: $stored['requires_raw_pdf_vision'] ?? false,
+            estimatedInputTokens: $stored['estimated_input_tokens'] ?? 4096,
+            pageCount: $stored['page_count'] ?? 1,
+            isScanned: $stored['is_scanned'] ?? false,
+            expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? 1,
+            preferredMode: $stored['preferred_mode'] ?? null,
+            documentVersionId: $run->documentVersionId,
+        );
+
+        $resolved = $resolver->resolve($request);
+        if ($resolved instanceof AllTargetsExhausted) {
+            $retryAfterSeconds = max(1, $resolved->nextRetryAt->getTimestamp() - time());
+
+            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+        }
+
+        $pinned = SmartTargetResolver::toPinnedContext($resolved);
+        $this->mapping->persistFailoverState(
+            workId: $lease->workId,
+            context: $pinned,
+            hopCount: 0,
+            excludedAccountIds: [],
+        );
+
+        return $pinned;
     }
 
     private function resolveSmartResolver(): ?SmartTargetResolver

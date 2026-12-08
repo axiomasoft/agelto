@@ -472,3 +472,39 @@ test('AttachedEstimateContract::snapshot извлекает attached_user стр
         ->and($snapshot['attached_user'])->toContain('/workspace')
         ->and($snapshot['attached_user'])->not->toContain('Подменённая user-инструкция из alpha.');
 });
+
+test('AttachedEstimateContract сохраняет диапазон 16 целых цифр для unit_price при поддержке 6 знаков после запятой', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+
+    $payload13 = validV2AttachedPayload(
+        estimateOverrides: ['total_amount' => '1000000000000.00'],
+        rowOverrides: [
+            'quantity' => '1.000000',
+            'unit_price_base' => '1000000000000.00',
+            'unit_price_curr' => '1000000000000.00',
+            'total_price_curr' => '1000000000000.00',
+        ],
+        totalOverrides: ['value' => '1000000000000.00'],
+    );
+    $validated13 = $contract->validate(CanonicalJson::encode($payload13), $schema);
+    expect($validated13['estimates'][0]['rows'][0]['unit_price_curr'])->toBe('1000000000000.00');
+
+    $payload16 = validV2AttachedPayload(
+        estimateOverrides: ['total_amount' => '1000000000000000.12'],
+        rowOverrides: [
+            'quantity' => '1.000000',
+            'unit_price_curr' => '1000000000000000.123456',
+            'total_price_curr' => '1000000000000000.12',
+        ],
+        totalOverrides: ['value' => '1000000000000000.12'],
+    );
+    $validated16 = $contract->validate(CanonicalJson::encode($payload16), $schema);
+    expect($validated16['estimates'][0]['rows'][0]['unit_price_curr'])->toBe('1000000000000000.123456');
+
+    $payload17 = validV2AttachedPayload(
+        rowOverrides: ['unit_price_curr' => '10000000000000000.00'],
+    );
+    expect(fn () => $contract->validate(CanonicalJson::encode($payload17), $schema))
+        ->toThrow(InvalidArgumentException::class, 'Число сметы выходит за пределы допустимой точности.');
+});

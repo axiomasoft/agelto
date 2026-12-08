@@ -14,7 +14,7 @@ use RuntimeException;
  *     machinist_salary: ?string, materials_cost: ?string, labor_workers: ?string,
  *     labor_machinists: ?string, quantity: ?string, subordinate_flag: ?string,
  *     total_direct_cost: ?string, total_fot: ?string,
- *     section_num: mixed, section_name: mixed,
+ *     section_index: ?int, section_num: mixed, section_name: mixed,
  *     coefficients: list<array<string, mixed>>, resources: list<array<string, mixed>>,
  *     comments: list<string>, fields: list<string>
  * }
@@ -264,14 +264,16 @@ final class Arps110Parser
                 $currentItem = null;
                 $activeResourceQuantity = null;
             }
-            $currentSection = [
+            $sectionIndex = count($sections);
+            $sectionRecord = [
                 'level' => $fields[1] ?? null,
                 'num' => $fields[2] ?? null,
                 'name' => $fields[3] ?? null,
                 'comments' => [],
                 'fields' => $fields,
             ];
-            $sections[] = $currentSection;
+            $sections[] = $sectionRecord;
+            $currentSection = [...$sectionRecord, 'index' => $sectionIndex];
             $lastRecordTarget = 'section';
 
             return;
@@ -439,6 +441,7 @@ final class Arps110Parser
             'subordinate_flag' => $fields[27] ?? null,
             'total_direct_cost' => $totalDirect,
             'total_fot' => $totalFot,
+            'section_index' => is_int($section['index'] ?? null) ? $section['index'] : null,
             'section_num' => $section['num'] ?? null,
             'section_name' => $section['name'] ?? null,
             'coefficients' => [],

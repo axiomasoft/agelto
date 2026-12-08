@@ -33,27 +33,43 @@ final class ScreeningValueNormalizer
      */
     public static function tags(mixed $tags): array
     {
-        if (! is_array($tags) || ! array_is_list($tags) || count($tags) > 12) {
-            throw new InvalidArgumentException('Screening tags must be a list with at most 12 values.');
+        return self::normalizedList($tags, maxItems: 12, maxAggregateLength: 512, itemField: 'tag', listLabel: 'tags');
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function signals(mixed $signals): array
+    {
+        return self::normalizedList($signals, maxItems: 24, maxAggregateLength: 1024, itemField: 'signal', listLabel: 'detected_signals');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function normalizedList(mixed $items, int $maxItems, int $maxAggregateLength, string $itemField, string $listLabel): array
+    {
+        if (! is_array($items) || ! array_is_list($items) || count($items) > $maxItems) {
+            throw new InvalidArgumentException("Screening {$listLabel} must be a list with at most {$maxItems} values.");
         }
 
         $normalized = [];
         $seen = [];
 
-        foreach ($tags as $tag) {
-            $value = self::requiredText($tag, maximumLength: 64, field: 'tag');
+        foreach ($items as $item) {
+            $value = self::requiredText($item, maximumLength: 64, field: $itemField);
             $key = mb_strtolower($value);
 
             if (isset($seen[$key])) {
-                throw new InvalidArgumentException('Screening tags must be unique after case-folding.');
+                throw new InvalidArgumentException("Screening {$listLabel} must be unique after case-folding.");
             }
 
             $seen[$key] = true;
             $normalized[] = $value;
         }
 
-        if (array_sum(array_map(mb_strlen(...), $normalized)) > 512) {
-            throw new InvalidArgumentException('Screening tags exceed the 512-code-point aggregate limit.');
+        if (array_sum(array_map(mb_strlen(...), $normalized)) > $maxAggregateLength) {
+            throw new InvalidArgumentException("Screening {$listLabel} exceed the {$maxAggregateLength}-code-point aggregate limit.");
         }
 
         return $normalized;

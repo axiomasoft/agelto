@@ -198,7 +198,10 @@ final class AttachedEstimateContract
                 }
                 $previous = $index;
                 $this->decimal($row['quantity'] ?? null, 6);
-                foreach (['unit_price_base', 'unit_price_curr', 'total_price_base', 'total_price_curr'] as $field) {
+                foreach (['unit_price_base', 'unit_price_curr'] as $field) {
+                    $this->decimal($row[$field] ?? null, 6);
+                }
+                foreach (['total_price_base', 'total_price_curr'] as $field) {
                     $this->decimal($row[$field] ?? null, 2);
                 }
                 $this->decimal($row['index_value'] ?? null, 6);
@@ -375,7 +378,7 @@ final class AttachedEstimateContract
         if ($value === null) {
             return;
         }
-        $maxIntegerDigits = 18 - $scale;
+        $maxIntegerDigits = $scale === 4 ? 14 : 16;
         $pattern = "/^-?[0-9]{1,{$maxIntegerDigits}}(?:\.[0-9]{1,{$scale}})?$/D";
         if (preg_match($pattern, $value) !== 1) {
             throw new \InvalidArgumentException('Число сметы выходит за пределы допустимой точности.');

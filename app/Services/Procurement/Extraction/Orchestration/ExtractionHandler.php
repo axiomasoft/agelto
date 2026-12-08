@@ -29,6 +29,7 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Services\Llm\Execution\StructuredCallExecutor;
 use App\Services\Llm\Schema\CanonicalJson;
@@ -87,6 +88,8 @@ final readonly class ExtractionHandler implements StageHandler
             $receipt = $this->generation->receipt($window, $range, $ordinal, $task, $execution);
         } catch (AgentHubPending $pending) {
             return $pending->outcome;
+        } catch (OutboundUnavailable $unavailable) {
+            return $this->sendPolicy->networkOutcome($unavailable->outcome);
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {

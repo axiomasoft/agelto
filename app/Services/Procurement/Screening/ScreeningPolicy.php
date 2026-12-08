@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Screening;
 
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningDecision;
@@ -16,7 +17,7 @@ use App\Enums\Procurement\Ai\ScreeningDisposition;
 /** Model confidence never declares an estimate verified; no route/model escalation on resume. */
 final class ScreeningPolicy
 {
-    public function decide(ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $result, ScreeningPolicySnapshot $policy): ScreeningDecision
+    public function decide(ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $result, ScreeningPolicySnapshot $policy): ScreeningDecision
     {
         [$disposition, $reason] = match (true) {
             $policy->ignoredByRule => [ScreeningDisposition::Ignore, ScreeningDecisionReason::IgnoreRule],

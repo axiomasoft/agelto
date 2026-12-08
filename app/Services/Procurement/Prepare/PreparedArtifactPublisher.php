@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare;
 
+use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Document\Prepare\PreparedBatch;
 use App\Dto\Procurement\Document\Prepare\PreparedDocument;
 use App\Dto\Procurement\Document\Prepare\PrepareOcrCheckpoint;
@@ -107,6 +108,10 @@ final readonly class PreparedArtifactPublisher
             failed: [],
             nextBatchSize: 1,
         );
+
+        if (! array_key_exists('mixed_tax_or_method', $meta)) {
+            $meta['mixed_tax_or_method'] = PrepareRoutingMetrics::detectMixedTaxOrMethod($content);
+        }
 
         return new StageSucceeded(new PreparedDocument(
             head: $source->head,

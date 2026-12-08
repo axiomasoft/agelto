@@ -548,6 +548,7 @@ final readonly class AgentHubAsyncGeneration
                 docType: $stored['doc_type'] ?? 'any',
                 purpose: TaskPurpose::Rows,
                 tier: $stored['tier'] ?? ComplexityTier::Any,
+                requiresRawPdfVision: $stored['requires_raw_pdf_vision'] ?? false,
                 estimatedInputTokens: $stored['estimated_input_tokens'] ?? 0,
                 pageCount: $stored['page_count'] ?? 1,
                 isScanned: $stored['is_scanned'] ?? false,

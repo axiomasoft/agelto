@@ -41,7 +41,12 @@ test('rejects cardinality combinations that would lie about visible estimate evi
             'requires_raw_pdf_vision' => false,
             'estimated_positions_bucket' => 'small',
         ],
+        'is_estimate_candidate' => $type === AiDocumentType::Estimate->value,
+        'detected_signals' => [],
         'estimate_subtype' => $type === AiDocumentType::Estimate->value ? 'lsr_bim' : null,
+        'estimate_form_variant' => null,
+        'tax_regime' => null,
+        'recommended_track' => null,
         'classification_note' => null,
     ], JSON_THROW_ON_ERROR);
 

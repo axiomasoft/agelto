@@ -117,3 +117,54 @@ test('маппер восстанавливает паспорт/итоги/ие
         ->and($footer[0]['children'])->toHaveCount(1)
         ->and($footer[0]['children'][0]['label'])->toBe('в т.ч. НДС');
 });
+
+test('Item и EstimateToContractMapper сохраняют дробную точность цены до 6 знаков и большой целочисленный диапазон (1.2345 * 100 = 123.45)', function (): void {
+    $estimate = Estimate::factory()->create([
+        'ordinal' => 1,
+        'currency' => 'RUB',
+        'rows_expected' => 2,
+    ]);
+    $section = Section::factory()->create(['estimate_id' => $estimate->id, 'parent_id' => null, 'position' => 1, 'title' => 'Раздел 1']);
+
+    $item1 = Item::factory()->create([
+        'estimate_id' => $estimate->id,
+        'section_id' => $section->id,
+        'row_index' => 1,
+        'code' => 'ТЦ-1',
+        'name' => 'Кабель силовой',
+        'unit' => 'м',
+        'quantity' => '100',
+        'unit_price_base' => '0.987654',
+        'unit_price_curr' => '1.2345',
+        'total_price_curr' => '123.45',
+        'attributes' => null,
+    ]);
+    $item2 = Item::factory()->create([
+        'estimate_id' => $estimate->id,
+        'section_id' => $section->id,
+        'row_index' => 2,
+        'code' => 'ТЦ-2',
+        'name' => 'Крупная позиция',
+        'unit' => 'шт',
+        'quantity' => '1',
+        'unit_price_curr' => '9007199254740993.123456',
+        'total_price_curr' => '9007199254740993.12',
+        'attributes' => null,
+    ]);
+
+    $fresh1 = $item1->fresh();
+    $fresh2 = $item2->fresh();
+    expect($fresh1->unit_price_curr)->toBe('1.234500')
+        ->and($fresh1->unit_price_base)->toBe('0.987654')
+        ->and($fresh2->unit_price_curr)->toBe('9007199254740993.123456');
+
+    $contract = (new EstimateToContractMapper)->toContract($estimate->fresh());
+    $row1 = $contract['rows'][1];
+    $row2 = $contract['rows'][2];
+
+    expect($row1['unit_price_curr'])->toBe('1.234500')
+        ->and($row1['unit_price_base'])->toBe('0.987654')
+        ->and(bcmul($row1['quantity'], $row1['unit_price_curr'], 2))->toBe('123.45')
+        ->and($row1['total_price_curr'])->toBe('123.45')
+        ->and($row2['unit_price_curr'])->toBe('9007199254740993.123456');
+});

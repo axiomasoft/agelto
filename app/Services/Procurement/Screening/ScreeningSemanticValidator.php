@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Screening;
 
+use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
+use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
+use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Services\Llm\Validation\SemanticValidator;
 use Spatie\LaravelData\Data;
 
-/** @implements SemanticValidator<ScreeningResult> */
+/** @implements SemanticValidator<ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult> */
 final class ScreeningSemanticValidator implements SemanticValidator
 {
     public function errors(Data $data): array
@@ -25,13 +28,27 @@ final class ScreeningSemanticValidator implements SemanticValidator
                 $errors[] = 'screening_tag_out_of_bounds';
             }
         }
+        if ($data instanceof ScreeningOutputV2) {
+            if (count($data->detected_signals) > 24) {
+                $errors[] = 'screening_signal_out_of_bounds';
+            }
+            foreach ($data->detected_signals as $signal) {
+                if (trim($signal) === '' || mb_strlen($signal) > 64) {
+                    $errors[] = 'screening_signal_out_of_bounds';
+                }
+            }
+        }
         if ($data->classification_note !== null && (trim($data->classification_note) === '' || mb_strlen($data->classification_note) > 500)) {
             $errors[] = 'screening_note_out_of_bounds';
         }
         if (($error = $data->structuralError()) !== null) {
-            $errors[] = str_contains($error, 'estimate_subtype')
-                ? 'screening_subtype_conflict'
-                : 'screening_cardinality_conflict';
+            $errors[] = match (true) {
+                str_contains($error, 'estimate_subtype') => 'screening_subtype_conflict',
+                str_contains($error, 'is_estimate_candidate'),
+                str_contains($error, 'estimate_form_variant'),
+                str_contains($error, 'recommended_track') => 'screening_v2_metadata_conflict',
+                default => 'screening_cardinality_conflict',
+            };
         }
 
         return array_values(array_unique($errors));

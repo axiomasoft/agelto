@@ -46,7 +46,7 @@ function validScreeningResultPayload(array $overrides = []): array
  */
 function screeningValidationOutcome(array $payload): StructuredResult
 {
-    $task = (new ScreeningContract)->task(new PromptSnapshot('Screening validation.', 1));
+    $task = (new ScreeningContract)->v1Task(new PromptSnapshot('Screening validation.', 1));
 
     return (new StructuredTaskValidator(new CanonicalSchemaValidator))
         ->validate($task, json_encode($payload, JSON_THROW_ON_ERROR), 'STOP');
@@ -131,7 +131,7 @@ test('structured-валидация принимает ВОР (estimate/vor) с 
         'tags' => ['ВОР', 'П11.1'],
     ]);
 
-    $task = (new ScreeningContract)->task(new PromptSnapshot('Classify document.', 1));
+    $task = (new ScreeningContract)->v1Task(new PromptSnapshot('Classify document.', 1));
     $taskValidator = app(StructuredTaskValidator::class);
 
     $accepted = $taskValidator->validate($task, json_encode($vorPayload, JSON_THROW_ON_ERROR), 'STOP');
@@ -173,7 +173,7 @@ test('structured-валидация принимает ВОР (estimate/vor) с 
 });
 
 test('complexity_tier и complexity_signals обязательны и не-null в JSON-схеме, а estimate_subtype обязателен для сметовых документов', function (): void {
-    $task = (new ScreeningContract)->task(new PromptSnapshot('Classify document.', 1));
+    $task = (new ScreeningContract)->v1Task(new PromptSnapshot('Classify document.', 1));
     $schemaValidator = app(CanonicalSchemaValidator::class);
     $semanticValidator = new ScreeningSemanticValidator;
     $taskValidator = app(StructuredTaskValidator::class);

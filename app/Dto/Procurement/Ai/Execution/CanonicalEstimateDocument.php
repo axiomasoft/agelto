@@ -117,6 +117,44 @@ final readonly class CanonicalEstimateDocument
      */
     public static function fromAttached(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
     {
+        return self::mapEstimateArray(
+            run: $run,
+            estimate: $estimate,
+            source: $source,
+            procurement: $procurement,
+            platform: $platform,
+            deterministicNative: false,
+        );
+    }
+
+    /**
+     * @param  AttachedEstimate  $estimate
+     * @param  array<string, mixed>  $source
+     */
+    public static function fromNative(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
+    {
+        return self::mapEstimateArray(
+            run: $run,
+            estimate: $estimate,
+            source: ['provenance_kind' => 'deterministic_native', 'representation_hash' => $run->representationHash->hex, ...$source],
+            procurement: $procurement,
+            platform: $platform,
+            deterministicNative: true,
+        );
+    }
+
+    /**
+     * @param  AttachedEstimate  $estimate
+     * @param  array<string, mixed>  $source
+     */
+    private static function mapEstimateArray(
+        AnalysisRunSnapshot $run,
+        array $estimate,
+        array $source,
+        ?int $procurement,
+        ?int $platform,
+        bool $deterministicNative,
+    ): self {
         $provenance = static fn (?string $location): array => [
             'analysis_provenance' => CanonicalJson::encode([
                 'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
@@ -265,8 +303,10 @@ final readonly class CanonicalEstimateDocument
             'source_sheet_name' => $estimate['source_sheet_name'] ?? null,
             'source_row_start' => $estimate['source_row_start'] ?? null, 'source_row_end' => $estimate['source_row_end'] ?? null,
             'source_page_start' => $estimate['source_page_start'] ?? null, 'source_page_end' => $estimate['source_page_end'] ?? null,
-            'rows_expected' => null, 'rows_extracted' => count($items), 'validation_status' => 'valid_unverified_coverage',
-            'validation_notes' => CanonicalJson::encode([AttachedEstimateContract::COVERAGE_NOTE]),
+            'rows_expected' => $deterministicNative ? ($passport['rows_expected'] ?? count($items)) : null,
+            'rows_extracted' => count($items),
+            'validation_status' => $deterministicNative ? 'valid' : 'valid_unverified_coverage',
+            'validation_notes' => $deterministicNative ? null : CanonicalJson::encode([AttachedEstimateContract::COVERAGE_NOTE]),
             ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null),
         ];
 
