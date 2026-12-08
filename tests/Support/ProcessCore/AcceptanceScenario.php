@@ -183,7 +183,8 @@ final class AcceptanceScenario
     /** @return array<string, mixed> */
     public function awaitBoundary(string $boundary): array
     {
-        $until = hrtime(true) + 15_000_000_000;
+        // The window includes Horizon boot, which takes 20+ s on a loaded host; a passing run returns at the first marker.
+        $until = hrtime(true) + 30_000_000_000;
         do {
             $this->tick();
             if (is_file($this->root.'/boundary.json')) {
