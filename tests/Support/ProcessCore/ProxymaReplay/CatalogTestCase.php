@@ -90,6 +90,8 @@ trait NativePackageReplay
         $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma-core');
         $paths = [...glob($package.'/database/migrations/*.php'), ...glob($package.'/src/Laravel/Migrations/*.php')];
         usort($paths, static fn (string $a, string $b): int => basename($a) <=> basename($b));
+        // The consumer reacts to catalog mutations by updating its desktop bindings, which live outside the package.
+        $paths[] = database_path('migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php');
         if (! $this->db->getSchemaBuilder()->hasTable('migrations')) {
             $this->db->getSchemaBuilder()->create('migrations', function (Blueprint $table): void {
                 $table->increments('id');
