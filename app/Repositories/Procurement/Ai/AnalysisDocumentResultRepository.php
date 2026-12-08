@@ -26,9 +26,13 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class AnalysisDocumentResultRepository
 {
-    private const string SLICE_GROUP_PREFIX = 'attached_slice_results:';
+    private const string SLICE_NAMESPACE = 'attached_slice_result';
 
-    public function __construct(private AnalysisRepository $analyses, private AnalysisRequestRepository $requests) {}
+    public function __construct(
+        private AnalysisRepository $analyses,
+        private AnalysisRequestRepository $requests,
+        private PipelineRunStateRepository $runStates = new PipelineRunStateRepository,
+    ) {}
 
     public function effectiveInputMode(AnalysisRunSnapshot $run): AnalysisInputMode
     {
@@ -74,29 +78,24 @@ final readonly class AnalysisDocumentResultRepository
             return new PublicationInput($run->id, $input->recipeHash, $run->generation);
         }
 
-        $group = self::SLICE_GROUP_PREFIX.$run->id->value;
-        $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => $group, 'name' => sprintf('slice:%06d', $input->sliceIndex)],
-            [
-                'locked' => false,
-                'payload' => CanonicalJson::encode([
-                    'slice_index' => $input->sliceIndex,
-                    'estimate_ordinal' => $input->estimateOrdinal,
-                    'target_start_page' => $input->targetStartPage,
-                    'target_end_page' => $input->targetEndPage,
-                    'slice_start_page' => $input->sliceStartPage,
-                    'slice_end_page' => $input->sliceEndPage,
-                    'context_lead_pages' => $input->contextLeadPages,
-                    'physical_call_id' => $physical,
-                    'remote_job_id' => $result->remoteJobId->value,
-                    'source_hash' => $result->sourceHash->hex,
-                    'output_hash' => $result->outputHash->hex,
-                    'canonical_json' => $result->canonicalJson,
-                ]),
-                'created_at' => $now,
-                'updated_at' => $now,
-            ],
+        $this->runStates->putRunState(
+            runId: $run->id->value,
+            namespace: self::SLICE_NAMESPACE,
+            payloadJson: CanonicalJson::encode([
+                'slice_index' => $input->sliceIndex,
+                'estimate_ordinal' => $input->estimateOrdinal,
+                'target_start_page' => $input->targetStartPage,
+                'target_end_page' => $input->targetEndPage,
+                'slice_start_page' => $input->sliceStartPage,
+                'slice_end_page' => $input->sliceEndPage,
+                'context_lead_pages' => $input->contextLeadPages,
+                'physical_call_id' => $physical,
+                'remote_job_id' => $result->remoteJobId->value,
+                'source_hash' => $result->sourceHash->hex,
+                'output_hash' => $result->outputHash->hex,
+                'canonical_json' => $result->canonicalJson,
+            ]),
+            stateKey: sprintf('slice:%06d', $input->sliceIndex),
         );
         $this->requests->consumeLocked($link->workId, $physical);
 
@@ -109,15 +108,7 @@ final readonly class AnalysisDocumentResultRepository
             return null;
         }
 
-        $rawRows = DB::table('prc_settings')
-            ->where('group', $group)
-            ->orderBy('name')
-            ->pluck('payload')
-            ->all();
-        $rows = array_values(array_filter(
-            $rawRows,
-            static fn (mixed $value): bool => is_string($value) && $value !== '',
-        ));
+        $rows = $this->runStates->listRunStatePayloads($run->id->value, self::SLICE_NAMESPACE);
         if ($rows === []) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
@@ -157,7 +148,7 @@ final readonly class AnalysisDocumentResultRepository
         if ($inserted !== 1) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);
         }
-        DB::table('prc_settings')->where('group', $group)->delete();
+        $this->runStates->deleteRunState($run->id->value, self::SLICE_NAMESPACE);
 
         return new PublicationInput($run->id, $input->recipeHash, $run->generation);
     }

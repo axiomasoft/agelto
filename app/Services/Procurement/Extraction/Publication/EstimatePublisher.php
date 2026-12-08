@@ -20,6 +20,7 @@ use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
+use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
@@ -290,10 +291,10 @@ final readonly class EstimatePublisher
             'attached' => $payload['attached'],
         ];
 
-        $now = now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::NATIVE_STAGE_GROUP, 'name' => $run->id->value],
-            ['locked' => false, 'payload' => CanonicalJson::encode($staged), 'created_at' => $now, 'updated_at' => $now],
+        app(PipelineRunStateRepository::class)->putRunState(
+            runId: $run->id->value,
+            namespace: self::NATIVE_STAGE_GROUP,
+            payloadJson: CanonicalJson::encode($staged),
         );
 
         return [
@@ -312,10 +313,8 @@ final readonly class EstimatePublisher
      */
     private function readStagedNative(AnalysisRunSnapshot $run): ?array
     {
-        $raw = DB::table('prc_settings')
-            ->where('group', self::NATIVE_STAGE_GROUP)
-            ->where('name', $run->id->value)
-            ->value('payload');
+        $raw = app(PipelineRunStateRepository::class)
+            ->getRunState($run->id->value, self::NATIVE_STAGE_GROUP);
 
         if (! is_string($raw) || $raw === '') {
             return null;

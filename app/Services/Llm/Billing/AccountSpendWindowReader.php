@@ -208,10 +208,9 @@ final readonly class AccountSpendWindowReader
                   AND ar.document_version_id = ?
             ) OR EXISTS (
                 SELECT 1
-                FROM prc_settings s
-                WHERE s."group" = 'llm_call_document_scope'
-                  AND s.name = c.physical_call_id::text
-                  AND (s.payload->>'document_version_id')::bigint = ?
+                FROM llm_provider_call_states s
+                WHERE s.physical_call_id = c.physical_call_id
+                  AND s.document_version_id = ?
             )
         SQL;
         $bindings = [$documentVersionId, $documentVersionId];
