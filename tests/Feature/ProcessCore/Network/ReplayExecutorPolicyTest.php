@@ -925,7 +925,7 @@ test('отклоняет новый distinct route под operation lock даж�
         ->and($this->table('attempts')->where('operation_id', $intent['operation']->operationId->value)->count())->toBe(1);
 });
 
-test('F1 сохраняет WAF cooldown при custom retry неоднозначной записи', function (CallerOutcomeAction $retry): void {
+test('сохраняет WAF cooldown при custom retry неоднозначной записи', function (CallerOutcomeAction $retry): void {
     $registry = new OutcomePolicyRegistry;
     $registry->register('custom-waf', static fn (): CallerOutcomeAction => $retry, wafRateSignal: true);
     $executor = makeExecutorForTest($this, [deliveredHttp(403), deliveredHttp(200)], $registry);
@@ -943,7 +943,7 @@ test('F1 сохраняет WAF cooldown при custom retry неоднозна�
             ->where('target_id', $request->targetId->value)->value('reason_code'))->toBe('waf_rate_signal');
 })->with([CallerOutcomeAction::RetrySameRoute, CallerOutcomeAction::RetryAnotherRoute]);
 
-test('F1 блокирует custom retry доставленного 502/503/504 с невоспроизводимым телом', function (int $status, CallerOutcomeAction $retry): void {
+test('блокирует custom retry доставленного 502/503/504 с невоспроизводимым телом', function (int $status, CallerOutcomeAction $retry): void {
     $stream = fopen('php://temp', 'r+b');
     fwrite($stream, 'one-shot-payload');
     rewind($stream);
@@ -964,7 +964,7 @@ test('F1 блокирует custom retry доставленного 502/503/504 
         ->and($this->table('attempts')->where('operation_id', $request->operationId->value)->value('status'))->toBe('completed');
 })->with([502, 503, 504])->with([CallerOutcomeAction::RetrySameRoute, CallerOutcomeAction::RetryAnotherRoute]);
 
-test('F2 видит credential hold разрешённого shared proxy под его owner tenant', function (): void {
+test('видит credential hold разрешённого shared proxy под его owner tenant', function (): void {
     $owner = new TenantKey('proxy-owner');
     $endpoint = Uuid::random();
     $route = Uuid::random();
@@ -992,7 +992,7 @@ test('F2 видит credential hold разрешённого shared proxy под
         ->and($this->table('permits')->where('operation_id', $request->operationId->value)->count())->toBe(0);
 });
 
-test('F2 сохраняет credential hold после 407 при NULL initial credential version', function (bool $delivered): void {
+test('сохраняет credential hold после 407 при NULL initial credential version', function (bool $delivered): void {
     $endpoint = Uuid::random();
     $this->table('endpoints')->insert(['id' => $endpoint->value, 'tenant_key' => $this->tenant->value,
         'protocol' => 'http', 'host' => 'proxy.test', 'port' => 8080, 'credential_ref' => null, 'credential_version' => null]);

@@ -930,7 +930,7 @@ test('AnalysisReuseService проверяет verifier_version, закрывае
         ->and(DB::table('prc_process_work')->where('id', $rerunWorkId->value->value)->where('stage', 'screening')->exists())->toBeTrue();
 });
 
-test('P5.5 round-2: PrepareFinalizer сохраняет null rules_hash, nested GSFX проверяет archive_depth, и reused run служит базой для LaunchCandidateAnalysisAction', function (): void {
+test('PrepareFinalizer сохраняет null rules_hash, nested GSFX проверяет archive_depth, и reused run служит базой для LaunchCandidateAnalysisAction', function (): void {
     $period = FinancialFixtures::reset();
     AiFixtures::storageDomains();
     $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');

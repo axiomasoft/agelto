@@ -882,7 +882,7 @@ test('03 §4: 2-уровневый рекурсивный ZIP с Win-1251 «См
     expect($worksRepo->missingPreparationDocumentIds())->toBe([$pendingDownloadDoc->id]);
 });
 
-test('Finding 1: RAR/7z supervisor liveness держит reservation workspace и input до реального завершения группы после ToolCleanupUnconfirmed', function (): void {
+test('RAR/7z supervisor liveness держит reservation workspace и input до реального завершения группы после ToolCleanupUnconfirmed', function (): void {
     $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
     $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
@@ -1071,7 +1071,7 @@ PY);
     }
 });
 
-test('Finding 2: конкурирующий процесс при потере lock НЕ удаляет чужой .owner и НЕ unlink-ает .lock (recordFileWriter и temporary spool)', function (): void {
+test('конкурирующий процесс при потере lock НЕ удаляет чужой .owner и НЕ unlink-ает .lock (recordFileWriter и temporary spool)', function (): void {
     $domain = DocumentStorageFixtures::domain(100_000);
     $tmpDomain = DocumentStorageFixtures::domain(100_000, 'tmp-lock');
     $reservation = DocumentStorageFixtures::reservation($domain, 1024, disk: 'local');
@@ -1141,7 +1141,7 @@ test('Finding 2: конкурирующий процесс при потере l
     }
 });
 
-test('Finding 3: брошенный startup-маркер .active без удержанного flock() очищается и освобождает резерв workspace', function (): void {
+test('брошенный startup-маркер .active без удержанного flock() очищается и освобождает резерв workspace', function (): void {
     $f = new PrepareFixtures;
     $reservation = app(PrepareStorageRepository::class)->reserve($f->context()->lease())->workspace;
     $workspace = app(PrepareWorkspace::class);
@@ -1168,7 +1168,7 @@ test('Finding 3: брошенный startup-маркер .active без удер
         ->and(DB::table('prc_storage_reservations')->where('id', $reservation->id->value)->value('status'))->toBe('cleaned');
 });
 
-test('Finding 6: ensureDomain включает active reservation bytes в минимальный floor под domain lock', function (): void {
+test('ensureDomain включает active reservation bytes в минимальный floor под domain lock', function (): void {
     $domainId = LedgerFixtures::uuid();
     $key = 'quota.floor.test';
     $capacityRepo = app(StorageCapacityRepository::class);
@@ -1204,7 +1204,7 @@ test('Finding 6: ensureDomain включает active reservation bytes в ми�
         ->and(DB::table('prc_storage_domains')->where('id', $domainId->value)->value('accounted_durable_bytes'))->toBe(500);
 });
 
-test('Finding 7: sample-with-xlsx.zip распознаётся как zip (NOT xlsx) как под именем bundle.zip, так и bundle.xlsx на local и S3', function (string $diskName, string $filename): void {
+test('sample-with-xlsx.zip распознаётся как zip (NOT xlsx) как под именем bundle.zip, так и bundle.xlsx на local и S3', function (string $diskName, string $filename): void {
     $disk = Storage::fake($diskName);
     $bytes = (string) file_get_contents(base_path('tests/Fixtures/Documents/sample-with-xlsx.zip'));
     $storagePath = 'docs/'.$filename;
@@ -1231,7 +1231,7 @@ test('Finding 7: sample-with-xlsx.zip распознаётся как zip (NOT x
     's3 bundle.xlsx' => ['s3', 'bundle.xlsx'],
 ]);
 
-test('Finding 8: archiveEntry отклоняет заменённого родителя и скрывает незавершённых children при сбое в середине архива', function (): void {
+test('archiveEntry отклоняет заменённого родителя и скрывает незавершённых children при сбое в середине архива', function (): void {
     $domain = DocumentStorageFixtures::domain(100_000_000, 'f8');
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
     config()->set('documents.disk', 'local');
@@ -1315,7 +1315,7 @@ test('Finding 8: archiveEntry отклоняет заменённого роди
         ->and(Document::query()->findOrFail($partialChild->document_id)->removed_at)->not->toBeNull();
 });
 
-test('Finding 9: два конкурентных вложенных sibling-архива не могут совместно превысить root maxEntries/maxTotalBytes', function (): void {
+test('два конкурентных вложенных sibling-архива не могут совместно превысить root maxEntries/maxTotalBytes', function (): void {
     $domain = DocumentStorageFixtures::domain(100_000_000, 'f9-sibling');
     $domainKey = (string) DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key');
     $diskRoot = Storage::disk('local')->path('');
@@ -1389,7 +1389,7 @@ test('Finding 9: два конкурентных вложенных sibling-ар
         ->and(array_column($results, 'status'))->toContain('budget_exceeded');
 });
 
-test('Finding 11: исчерпание time-slice при распаковке архива сохраняет nextOrdinal в checkpoint и продолжает с него без повторной распаковки', function (): void {
+test('исчерпание time-slice при распаковке архива сохраняет nextOrdinal в checkpoint и продолжает с него без повторной распаковки', function (): void {
     $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
     $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
@@ -1553,7 +1553,7 @@ test('Finding 11: исчерпание time-slice при распаковке а
     app()->forgetInstance(ArchiveExtractor::class);
 });
 
-test('Finding 12: DocumentCatalogRepository::reconcile() отвязывает осиротевших потомков архива при снятии или обновлении родителя', function (): void {
+test('DocumentCatalogRepository::reconcile() отвязывает осиротевших потомков архива при снятии или обновлении родителя', function (): void {
     $procurement = Procurement::factory()->create();
     $parent = Document::factory()->create([
         'procurement_id' => $procurement->id,
@@ -1649,19 +1649,19 @@ test('Finding 12: DocumentCatalogRepository::reconcile() отвязывает о
             ->count())->toBeGreaterThanOrEqual(3);
 });
 
-test('R2-1 & R2-5: SIGKILL Python-супервизора без stop-receipt сохраняет workspace пока жив потомок, а пустой .active не принимается за starting', function (): void {
+test('SIGKILL Python-супервизора без stop-receipt сохраняет workspace пока жив потомок, а пустой .active не принимается за starting', function (): void {
     $f = new PrepareFixtures;
     $reservation = app(PrepareStorageRepository::class)->reserve($f->context()->lease())->workspace;
     $workspace = app(PrepareWorkspace::class);
     $dir = $workspace->open($reservation);
 
-    // R2-5: an unlocked empty .active file MUST fail closed (never treated as 'starting').
+    // an unlocked empty .active file MUST fail closed (never treated as 'starting').
     file_put_contents($dir.'/tool-corrupt-empty.active', '');
     expect($workspace->cleanup($reservation))->toBeFalse()
         ->and(is_dir($dir))->toBeTrue();
     @unlink($dir.'/tool-corrupt-empty.active');
 
-    // R2-1: run real tool_supervisor.py via PHP proc_open in background with a child sleeping 1.2s;
+    // run real tool_supervisor.py via PHP proc_open in background with a child sleeping 1.2s;
     // SIGKILL the supervisor while child is running -> .lock is released by kernel, .active has supervised + pgid, no .stopped.
     $controlDir = PipelineTemporaryFile::createDirectory('r2_1_ctl_');
     $toolId = 'tool-r21-'.bin2hex(random_bytes(4));
@@ -1744,7 +1744,7 @@ test('R2-1 & R2-5: SIGKILL Python-супервизора без stop-receipt с�
     }
 });
 
-test('R2-2 & R2-4: второй putStored() и повторный временный spool при активном writing не переводят его в staged и не затирают .owner', function (): void {
+test('второй putStored() и повторный временный spool при активном writing не переводят его в staged и не затирают .owner', function (): void {
     $domain = DocumentStorageFixtures::domain(1_000_000, 'r2-2-4-dur');
     $tmpDomain = DocumentStorageFixtures::domain(1_000_000, 'r2-2-4-tmp');
     $blobs = app(BlobStore::class);
@@ -1827,7 +1827,7 @@ test('R2-2 & R2-4: второй putStored() и повторный временн
     }
 });
 
-test('R2-3: DocumentPreparer -> ArchiveStrategy::process() сохраняет managed workspace с localArchive при ToolCleanupUnconfirmed до подтверждения остановки', function (): void {
+test('DocumentPreparer -> ArchiveStrategy::process() сохраняет managed workspace с localArchive при ToolCleanupUnconfirmed до подтверждения остановки', function (): void {
     Storage::fake('s3');
     $rarBytes = "Rar!\x1a\x07\x01\x00".str_repeat('R', 64);
     $doc = Document::factory()->create(['extension' => 'rar', 'status' => DocumentStatus::Downloaded]);
@@ -1899,7 +1899,7 @@ test('R2-3: DocumentPreparer -> ArchiveStrategy::process() сохраняет ma
     }
 });
 
-test('R2-7: DownloadHandler передаёт local spool path в DocumentExtensionDetector::fromContent() и сохраняет zip для sample-with-xlsx.zip под именем bundle.xlsx', function (): void {
+test('DownloadHandler передаёт local spool path в DocumentExtensionDetector::fromContent() и сохраняет zip для sample-with-xlsx.zip под именем bundle.xlsx', function (): void {
     PermitFixtures::clean();
     DocumentStorageFixtures::reset();
     ExecutionFixtures::authority([StageCode::Download]);
@@ -2000,7 +2000,7 @@ test('R2-7: DownloadHandler передаёт local spool path в DocumentExtensi
         ->and($outcome->result->metadata->detectedExtension)->toBe('zip');
 });
 
-test('R2-8: PrepareHandler сначала проверяет admission и резервирует workspace, затем скачивает S3-объект ровно 1 раз без утечки inspect_*.bin', function (): void {
+test('PrepareHandler сначала проверяет admission и резервирует workspace, затем скачивает S3-объект ровно 1 раз без утечки inspect_*.bin', function (): void {
     $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
     $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
@@ -2100,7 +2100,7 @@ test('R2-8: PrepareHandler сначала проверяет admission и рез
         ->and(DB::table('prc_storage_reservations')->where('phase', 'prepare')->whereNotIn('status', ['cleaned', 'transferred'])->count())->toBe(0);
 });
 
-test('R2-9: после Unprocessable-попытки успешный ретрай родительского архива реактивирует children, их prc_procurement_documents и планирует Prepare', function (): void {
+test('после Unprocessable-попытки успешный ретрай родительского архива реактивирует children, их prc_procurement_documents и планирует Prepare', function (): void {
     $domain = DocumentStorageFixtures::domain(100_000_000, 'r2-9');
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
     config()->set('documents.disk', 'local');
@@ -2218,7 +2218,7 @@ test('R2-9: после Unprocessable-попытки успешный ретра�
         ->and(DB::table('prc_process_work')->where('stage', 'prepare')->where('document_version_id', $part1Ver->id)->exists())->toBeTrue();
 });
 
-test('R2-10: ArchiveStrategy резервирует root-бюджет ДО распаковки/загрузки (включая директории и skipped-записи) и переиспользует резерв при ретрае', function (): void {
+test('ArchiveStrategy резервирует root-бюджет ДО распаковки/загрузки (включая директории и skipped-записи) и переиспользует резерв при ретрае', function (): void {
     $domain = DocumentStorageFixtures::domain(100_000_000, 'r2-10');
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
     config()->set('documents.disk', 'local');
@@ -2352,7 +2352,7 @@ test('R2-10: ArchiveStrategy резервирует root-бюджет ДО ра�
     }
 });
 
-test('R2-11: SliceExhausted сохраняет checkpoint с archiveRulesHash, а смена skip-правил при ретрае не пропускает ранее отфильтрованный файл', function (): void {
+test('SliceExhausted сохраняет checkpoint с archiveRulesHash, а смена skip-правил при ретрае не пропускает ранее отфильтрованный файл', function (): void {
     $domain = DocumentStorageFixtures::domain(1073741824, 'prepare');
     $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-tmp');
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
@@ -2496,7 +2496,7 @@ test('R2-11: SliceExhausted сохраняет checkpoint с archiveRulesHash, �
         ->and($paths[0])->toBe('02_first.pdf');
 });
 
-test('R2-12: StoredDocumentWriter использует активные членства prc_procurement_documents, а reconcile() реактивирует потомков при возврате архива', function (): void {
+test('StoredDocumentWriter использует активные членства prc_procurement_documents, а reconcile() реактивирует потомков при возврате архива', function (): void {
     $domain = DocumentStorageFixtures::domain(100_000_000, 'r2-12');
     config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
     config()->set('documents.disk', 'local');

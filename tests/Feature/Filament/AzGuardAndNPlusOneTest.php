@@ -109,7 +109,7 @@ function insertCanonicalRunRow(int $documentVersionId, int $representationId, in
     return AnalysisRun::query()->findOrFail($id);
 }
 
-test('UI-3: AnalysisPolicy, EstimatePolicy и FixturePolicy реализуют view(?Model) и FiltersAccessQueries', function (): void {
+test('AnalysisPolicy, EstimatePolicy и FixturePolicy реализуют view(?Model) и FiltersAccessQueries', function (): void {
     $allowed = User::factory()->create();
     $allowed->grantPermission(AnalysisPermission::View);
     $allowed->grantPermission(EstimatePermission::View);
@@ -145,7 +145,7 @@ test('UI-3: AnalysisPolicy, EstimatePolicy и FixturePolicy реализуют v
         ->and($fixturePolicy->view($denied, $fixture))->toBeFalse();
 });
 
-test('UI-3: ресурсы без ручных can* overrides управляются строго через AzGuard', function (): void {
+test('ресурсы без ручных can* overrides управляются строго через AzGuard', function (): void {
     Filament::setCurrentPanel(Filament::getPanel('admin'));
 
     $guest = User::factory()->create();
@@ -170,7 +170,7 @@ test('UI-3: ресурсы без ручных can* overrides управляют
         ->and(StatusMappingResource::canCreate())->toBeTrue();
 });
 
-test('UI-3: IncidentResource::getNavigationBadge() не шлёт SQL-запросов без прав и возвращает счётчик при наличии прав', function (): void {
+test('IncidentResource::getNavigationBadge() не шлёт SQL-запросов без прав и возвращает счётчик при наличии прав', function (): void {
     Filament::setCurrentPanel(Filament::getPanel('admin'));
 
     $id = LedgerFixtures::uuid();
@@ -207,7 +207,7 @@ test('UI-3: IncidentResource::getNavigationBadge() не шлёт SQL-запро�
     expect(IncidentResource::getNavigationBadge())->toBe('1');
 });
 
-test('UI-3: AnalysesTable не обходит AzGuard через authorize(true) при отсутствии analysis.view', function (): void {
+test('AnalysesTable не обходит AzGuard через authorize(true) при отсутствии analysis.view', function (): void {
     Filament::setCurrentPanel(Filament::getPanel('admin'));
 
     $viewAnyOnly = User::factory()->create();
@@ -225,7 +225,7 @@ test('UI-3: AnalysesTable не обходит AzGuard через authorize(true)
         ->assertCanNotSeeTableRecords([$analysis]);
 });
 
-test('UI-3: cross-links на закупки в EstimatesTable и EstimateInfolist скрыты без права procurement.view_any', function (): void {
+test('cross-links на закупки в EstimatesTable и EstimateInfolist скрыты без права procurement.view_any', function (): void {
     $estimateOnly = User::factory()->create();
     $estimateOnly->grantPermission(EstimatePermission::ViewAny);
     $estimateOnly->grantPermission(EstimatePermission::View);
@@ -244,7 +244,7 @@ test('UI-3: cross-links на закупки в EstimatesTable и EstimateInfolis
         ->assertDontSee($procurementUrlSegment, escape: false);
 });
 
-test('UI-3: Livewire-мутации на ViewAnalysis, CrawlersTable, IncidentsTable, ControlScopesTable и страницах ре-авторизуют права (403)', function (): void {
+test('Livewire-мутации на ViewAnalysis, CrawlersTable, IncidentsTable, ControlScopesTable и страницах ре-авторизуют права (403)', function (): void {
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
@@ -306,7 +306,7 @@ test('UI-3: Livewire-мутации на ViewAnalysis, CrawlersTable, IncidentsT
     Livewire::test(PromptCompositionPage::class)->assertForbidden();
 });
 
-test('UI-3 N+1: DocumentsTable не делает per-row SELECT через canView($record)', function (): void {
+test('N+1: DocumentsTable не делает per-row SELECT через canView($record)', function (): void {
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
@@ -333,7 +333,7 @@ test('UI-3 N+1: DocumentsTable не делает per-row SELECT через canVi
     expect($largeCount)->toBe($smallCount);
 });
 
-test('UI-3 N+1: AnalysisHistoryRelationManager и ChildDocumentsRelationManager выполняют константное число запросов', function (): void {
+test('N+1: AnalysisHistoryRelationManager и ChildDocumentsRelationManager выполняют константное число запросов', function (): void {
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
@@ -384,7 +384,7 @@ test('UI-3 N+1: AnalysisHistoryRelationManager и ChildDocumentsRelationManager 
         ->and($childrenLarge)->toBe($childrenSmall);
 });
 
-test('UI-3 N+1 и XSS: AuthorizesReadOnlyRelation не гоняет LATERAL join, скрывает непубличные площадки, а RevisionsRelationManager не имеет N+1 и экранирует XSS', function (): void {
+test('N+1 и XSS: AuthorizesReadOnlyRelation не гоняет LATERAL join, скрывает непубличные площадки, а RevisionsRelationManager не имеет N+1 и экранирует XSS', function (): void {
     $analyst = User::factory()->create();
     $analyst->assignRole(AnalystRole::class);
     actingAs($analyst);
@@ -471,7 +471,7 @@ test('UI-3 N+1 и XSS: AuthorizesReadOnlyRelation не гоняет LATERAL join
         ->not->toContain('<script>alert("xss-rev")</script>');
 });
 
-test('UI-3 N+1: Fixtures/RunsRelationManager не делает per-row SELECT при росте числа прогонов', function (): void {
+test('N+1: Fixtures/RunsRelationManager не делает per-row SELECT при росте числа прогонов', function (): void {
     [$fixture, $initialRun] = AiUiFixtures::accepted();
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
@@ -500,7 +500,7 @@ test('UI-3 N+1: Fixtures/RunsRelationManager не делает per-row SELECT п
     expect($largeCount)->toBe($smallCount);
 });
 
-test('UI-3: Analysis::storedScreeningResult() мемоизируется и инвалидируется при изменении результата', function (): void {
+test('Analysis::storedScreeningResult() мемоизируется и инвалидируется при изменении результата', function (): void {
     $analysis = Analysis::factory()->create();
     $analysis->refresh();
 
@@ -531,7 +531,7 @@ test('UI-3: Analysis::storedScreeningResult() мемоизируется и ин
         ->and($updated->summary)->toBe('Обновлённое описание');
 });
 
-test('UI-3: OKPD2 Select в EisCrawlerPlatformForm не грузит всю таблицу, ищет с лимитом <= 50 и валидирует узел за пределами первых 50', function (): void {
+test('OKPD2 Select в EisCrawlerPlatformForm не грузит всю таблицу, ищет с лимитом <= 50 и валидирует узел за пределами первых 50', function (): void {
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
@@ -594,7 +594,7 @@ test('UI-3: OKPD2 Select в EisCrawlerPlatformForm не грузит всю та
     expect(Crawler::query()->where('name', 'Профиль с 68-м ОКПД2')->exists())->toBeTrue();
 });
 
-test('UI-3 N+1: IncidentsTable, ProcessRunsTable и AdminPresentation не делают N+1 запросов к users и platforms', function (): void {
+test('N+1: IncidentsTable, ProcessRunsTable и AdminPresentation не делают N+1 запросов к users и platforms', function (): void {
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
@@ -708,7 +708,7 @@ test('UI-3 N+1: IncidentsTable, ProcessRunsTable и AdminPresentation не де�
         ->and($platformQueries[0]['bindings'])->not->toContain($unrelated->code);
 });
 
-test('UI-3 BCMath: LlmSpendChartWidget точно округляет микродоллары через BCMath без float-деления', function (): void {
+test('BCMath: LlmSpendChartWidget точно округляет микродоллары через BCMath без float-деления', function (): void {
     $moment = CarbonImmutable::now('UTC')->startOfDay()->addHours(12);
     $this->travelTo($moment);
 

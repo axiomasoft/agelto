@@ -411,7 +411,7 @@ test('repair записывает .repair-owner до DB writing и новый so
         ->and(DB::table('prc_storage_reservations')->where('id', $blob->id->value)->value('status'))->toBe('transferred');
 });
 
-test('R2-6: finishRepair() коммитится при удержанном repair flock() и .repair-owner удаляется только после коммита', function (): void {
+test('finishRepair() коммитится при удержанном repair flock() и .repair-owner удаляется только после коммита', function (): void {
     $domain = Fx::domain(capacity: 100_000, prefix: 'r2-6');
     $disk = Storage::disk('local');
     $first = Fx::upload('canonical repair payload', $domain);

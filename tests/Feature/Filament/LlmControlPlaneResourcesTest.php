@@ -581,9 +581,8 @@ test('PipelineSettingsPage закрыта для AnalystRole через AzGuard'
 });
 
 // =========================================================================
-// Dual-Review Round-2 Regressions (Group 2: Findings 11-14)
 // =========================================================================
-test('Round-2 #11: PipelineSettingsPage проверяет права на save/reset, делает diff-save между двумя вкладками, сохраняет 0.075 VAT и провязывает AgentHub TTL', function (): void {
+test('PipelineSettingsPage проверяет права на save/reset, делает diff-save между двумя вкладками, сохраняет 0.075 VAT и провязывает AgentHub TTL', function (): void {
     app(ProcessAuthoritySync::class)->ensureBaseline();
     seedControlPlaneModel('gpt-6-luna', ['sort_order' => 1, 'is_active' => true]);
     seedControlPlaneModel('inactive-triage', ['sort_order' => 2, 'is_active' => false]);
@@ -693,7 +692,7 @@ test('Round-2 #11: PipelineSettingsPage проверяет права на save/
         ->and($asyncRepo->get($opOld->physicalCallId)?->bool('recovery_expired'))->toBeTrue();
 });
 
-test('Round-2 #12: повторная отправка RecordAccountTopUpUiAction с тем же submission_id идемпотентна без двойного зачисления', function (): void {
+test('повторная отправка RecordAccountTopUpUiAction с тем же submission_id идемпотентна без двойного зачисления', function (): void {
     actingAsOperator();
     $provider = seedControlPlaneProvider('gemini-r2-topup');
     $account = LlmAccount::query()->create([
@@ -732,7 +731,7 @@ test('Round-2 #12: повторная отправка RecordAccountTopUpUiActio
         ->and(DB::table('llm_financial_actions')->where('account_id', 'r2-topup-acc')->where('action', 'credit_top_up')->count())->toBe(1);
 });
 
-test('Round-2 #13: EditLlmModel сохраняет неразмапленные ключи JSONB capabilities/pricing и валидирует DDL и PricingSnapshot', function (): void {
+test('EditLlmModel сохраняет неразмапленные ключи JSONB capabilities/pricing и валидирует DDL и PricingSnapshot', function (): void {
     actingAsOperator();
     $model = seedControlPlaneModel('gpt-6-r2-model', [
         'capabilities' => [
@@ -816,7 +815,7 @@ test('Round-2 #13: EditLlmModel сохраняет неразмапленные 
         ]);
 });
 
-test('Round-2 #14: LlmAccountForm поддерживает paid_prepay/subscription_ultra, проверяет совместимость tier с billing_mode и DDL-ограничения', function (): void {
+test('LlmAccountForm поддерживает paid_prepay/subscription_ultra, проверяет совместимость tier с billing_mode и DDL-ограничения', function (): void {
     actingAsOperator();
     $provider = seedControlPlaneProvider('r2-acc-form');
     $remoteUuid = (string) Str::uuid7();
@@ -898,7 +897,7 @@ test('Round-2 #14: LlmAccountForm поддерживает paid_prepay/subscript
         ->assertHasFormErrors(['label', 'remote_account_id']);
 });
 
-test('Astra R2 #9 & #10: LlmModelForm ограничивает schema_version=2 и валидирует PricingSnapshot, а PipelineSettingsPage защищает triage_model_key и точность VAT float', function (): void {
+test('LlmModelForm ограничивает schema_version=2 и валидирует PricingSnapshot, а PipelineSettingsPage защищает triage_model_key и точность VAT float', function (): void {
     actingAsOperator();
 
     // #9a: CreateLlmModel rejects pricing.schema_version = 1 and rejects unbounded upperBound (> 1e15 microUSD).

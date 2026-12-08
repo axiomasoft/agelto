@@ -53,7 +53,7 @@ test('ReceiptStore v2 сжимает конверт через gzip при яв�
         ->and($call->receiptUploadKey)->toEndWith('.json.gz')
         ->and($call->receiptDisk)->toBe('local');
 
-    // Non-UTF-8 502 HTML payload (Wave-3 #15 regression)
+    // Non-UTF-8 502 HTML payload
     app(ReceiptPolicies::class)->register('fixture-provider', new OpenAiReceiptPolicy);
     $nonUtf8Body = "\xFF\xFE<html><body>502 Bad Gateway \x80\x81</body></html>";
     $store = app(ReceiptStore::class);

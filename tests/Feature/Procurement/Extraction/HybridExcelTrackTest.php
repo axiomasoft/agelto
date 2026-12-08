@@ -188,7 +188,7 @@ function captureColumnMapperReceipt(
         ->capture(app(RequestRepository::class)->get($op->physicalCallId), 200, $body);
 }
 
-test('Track 2a HybridExcelTrack разбирает многолистовую книгу (12-гр. БИМ ОСНО 22% + 12-гр. РИМ с авто-исправлением перестановки гр. 10 и УСН 5%) через БД-словари', function (): void {
+test('HybridExcelTrack разбирает многолистовую книгу (12-гр. БИМ ОСНО 22% + 12-гр. РИМ с авто-исправлением перестановки гр. 10 и УСН 5%) через БД-словари', function (): void {
     $textGrid = implode("\n", [
         '## SHEET: ЛСР-БИМ',
         '[sheet:1:row:1]',
@@ -344,7 +344,7 @@ test('Track 2a HybridExcelTrack разбирает многолистовую к
         );
 });
 
-test('Track 2a строго соблюдает порог эскалации >5% (ровно 5.00% проходит, 5.26% эскалирует) и эскалирует при конфликтах', function (): void {
+test('строго соблюдает порог эскалации >5% (ровно 5.00% проходит, 5.26% эскалирует) и эскалирует при конфликтах', function (): void {
     $track = new HybridExcelTrack(new AnalysisRepresentation);
 
     $buildGrid = static function (int $goodCount, int $badCount): string {
@@ -770,7 +770,7 @@ test('сквозной Process Core: при >5% ошибок Track 2a автом
     Http::assertNothingSent();
 });
 
-test('Track 2a HybridExcelTrack поддерживает 11-гр. МДС 81-35, КС-3, ВОР и все 5 налоговых режимов 425-ФЗ (2026)', function (string $scenario): void {
+test('HybridExcelTrack поддерживает 11-гр. МДС 81-35, КС-3, ВОР и все 5 налоговых режимов 425-ФЗ (2026)', function (string $scenario): void {
     $track = new HybridExcelTrack(new AnalysisRepresentation);
 
     if ($scenario === 'mds_usn_no_vat') {
@@ -1010,7 +1010,7 @@ function captureRound2ColumnMapperReceipt(
     app(RequestLedger::class)->capture(app(RequestRepository::class)->get($op->physicalCallId), 200, $body);
 }
 
-test('Round-2 Blocker 1: каноническая 12-гр. БИМ (qty=2, col9=100, col10=3, col11=300, col12=600) проходит HybridExcelTrack без эскалации', function (): void {
+test('каноническая 12-гр. БИМ (qty=2, col9=100, col10=3, col11=300, col12=600) проходит HybridExcelTrack без эскалации', function (): void {
     $grid = implode("\n", [
         '## SHEET: ЛСР БИМ',
         '[sheet:1:row:1]',
@@ -1048,7 +1048,7 @@ test('Round-2 Blocker 1: каноническая 12-гр. БИМ (qty=2, col9=1
         ->and($out->attachedResult['estimates'][0]['total_amount'])->toBe('600.00');
 });
 
-test('Round-2 Blocker 2 & 3: per-sheet preview budget сохраняет второй лист и пропущенный сметный лист эскалирует в TRACK_3_LLM', function (): void {
+test('per-sheet preview budget сохраняет второй лист и пропущенный сметный лист эскалирует в TRACK_3_LLM', function (): void {
     $track = app(HybridExcelTrack::class);
 
     // 1. Per-sheet preview budget: Sheet 1 is huge (>40KB), Sheet 2 still remains visible in preview.
@@ -1110,7 +1110,7 @@ test('Round-2 Blocker 2 & 3: per-sheet preview budget сохраняет вто�
         ->and($suppressedOut->escalationTriggers)->toContain('omitted_estimate_sheet');
 });
 
-test('Round-2 Major 4 & 5 & 6 & 7b & 8: многострочность, обязательные операнды, #REF!, одиночный итог, unit_scale_rub, глава и КС-3 период', function (): void {
+test('многострочность, обязательные операнды, #REF!, одиночный итог, unit_scale_rub, глава и КС-3 период', function (): void {
     $track = app(HybridExcelTrack::class);
 
     // 1. Finding 4 (multiline escaped cell in TextGrid) + Finding 7b (unit_scale_rub=1000 BEFORE rounding: 2.468 -> 2468.00) + Finding 8b (Глава 2)
@@ -1265,7 +1265,7 @@ test('Round-2 Major 4 & 5 & 6 & 7b & 8: многострочность, обяз
         ->and($ks3Out->attachedResult['estimates'][0]['rows'][0]['ks3_amounts']['reporting_period'])->toBe('10000.00');
 });
 
-test('Round-2 Major 10c: локальный payload >1 MiB (1000 строк) проходит validateLocalPayload без падения, а CanonicalSchemaValidator отвергает >1 MiB удалённый ответ', function (): void {
+test('локальный payload >1 MiB (1000 строк) проходит validateLocalPayload без падения, а CanonicalSchemaValidator отвергает >1 MiB удалённый ответ', function (): void {
     $lines = [
         '## SHEET: Большая ЛСР',
         '[sheet:1:row:1]',
@@ -1298,7 +1298,7 @@ test('Round-2 Major 10c: локальный payload >1 MiB (1000 строк) п�
         ->and($contract->validate($encoded, $schema)['estimates'][0]['rows'])->toHaveCount(1000);
 });
 
-test('Round-2 Major 8d: resource source_location сохраняется отдельно от родительской позиции при публикации в prc_estimate_rows', function (): void {
+test('resource source_location сохраняется отдельно от родительской позиции при публикации в prc_estimate_rows', function (): void {
     $grid = implode("\n", [
         '## SHEET: ЛСР с ресурсом',
         '[sheet:1:row:1]',
@@ -1381,7 +1381,7 @@ test('Round-2 Major 8d: resource source_location сохраняется отде
         ->and($resProvenance['source_location'])->toBe('sheet:1:row:3');
 });
 
-test('Round-2 Major 9a & 9b & Blocker 2: dedicated column_mapper контекст (gpt-6-luna, 4096 tokens) и ровно 1 вызов без повторного запроса при InvalidSchema/InvalidSemantics -> TRACK_3_LLM', function (string $badCase): void {
+test('dedicated column_mapper контекст (gpt-6-luna, 4096 tokens) и ровно 1 вызов без повторного запроса при InvalidSchema/InvalidSemantics -> TRACK_3_LLM', function (string $badCase): void {
     $grid = implode("\n", [
         '## SHEET: ЛСР Тест',
         '[sheet:1:row:1]',
@@ -1537,7 +1537,7 @@ test('Round-2 Major 9a & 9b & Blocker 2: dedicated column_mapper контекс�
         ->and(DB::table('prc_process_work')->where('stage', 'extraction')->count())->toBeGreaterThan(0);
 })->with(['invalid_schema', 'invalid_semantics']);
 
-test('Round-2 Major 10a: EstimatePublisher публикует legacy Track 2a run с завершёнными prc_analysis_windows без hybrid_excel_result', function (): void {
+test('EstimatePublisher публикует legacy Track 2a run с завершёнными prc_analysis_windows без hybrid_excel_result', function (): void {
     [$work, $lease, $window, $period] = ExtractionRuntimeFixtures::work(new RowRange(0, 2));
     // Simulate legacy Track 2a run routed to extraction windows (no hybrid_excel_result row in prc_analysis_mappings)
     DB::table('prc_analysis_runs')->where('id', $window->run->id->value)->update([
@@ -1570,7 +1570,7 @@ test('Round-2 Major 10a: EstimatePublisher публикует legacy Track 2a ru
         ->and(DB::table('prc_estimate_items')->count())->toBe(2);
 });
 
-test('Round-2 Major 10d: просроченный worker получает LostOwnership и не может перезаписать hybrid_excel_result принятого воркера', function (): void {
+test('просроченный worker получает LostOwnership и не может перезаписать hybrid_excel_result принятого воркера', function (): void {
     $grid = implode("\n", [
         '## SHEET: ЛСР Lease',
         '[sheet:1:row:1]',
@@ -1664,7 +1664,7 @@ test('Round-2 Major 10d: просроченный worker получает LostOw
         ->and($after['canonical_json'])->toBe($accepted['canonical_json']);
 });
 
-test('Astra R2 Blocker 1: требует disposition для каждого непустого не-служебного листа (включая 2-колоночный ВОР и is_estimate_like=false)', function (): void {
+test('требует disposition для каждого непустого не-служебного листа (включая 2-колоночный ВОР и is_estimate_like=false)', function (): void {
     $track = app(HybridExcelTrack::class);
 
     // 2-column VOR sheet alongside ЛСР №1
@@ -1726,7 +1726,7 @@ test('Astra R2 Blocker 1: требует disposition для каждого не�
         ->and($explicitCover->attachedResult['estimates'])->toHaveCount(1);
 });
 
-test('Astra R2 Blocker 2 & 3: независимая сверка GrandTotal при совпадении subtotal + классификация «Всего»/«Всего за отчетный период» как GrandTotal', function (): void {
+test('независимая сверка GrandTotal при совпадении subtotal + классификация «Всего»/«Всего за отчетный период» как GrandTotal', function (): void {
     $track = app(HybridExcelTrack::class);
 
     // 1. 1 item 100 + subtotal_no_vat 100 + grand_total 9999 MUST fail and escalate!
@@ -1783,7 +1783,7 @@ test('Astra R2 Blocker 2 & 3: независимая сверка GrandTotal п�
         ->and($ks3BadOut->escalationTriggers)->toContain('totals_verification_failed');
 });
 
-test('Astra R2 Blocker 4: безымянная строка (1000) не учитывается в сумме позиций и не проходит тихо при отбрасывании', function (): void {
+test('безымянная строка (1000) не учитывается в сумме позиций и не проходит тихо при отбрасывании', function (): void {
     $track = app(HybridExcelTrack::class);
 
     // 1 named item (100) + 1 unnamed item (1000) + total (1100):
@@ -1808,7 +1808,7 @@ test('Astra R2 Blocker 4: безымянная строка (1000) не учит
         ->and($out->telemetry['sheets']['ЛСР Безымянная']['unnamed_items_dropped'])->toBe(1);
 });
 
-test('Astra R2 Major 5 & 6: КС-3 ненумерованные строки + пустой ks3_period, и БИМ с col 8 cost_coefficients (qty=2, coeff=1.2, 100, 3, 300, 720)', function (): void {
+test('КС-3 ненумерованные строки + пустой ks3_period, и БИМ с col 8 cost_coefficients (qty=2, coeff=1.2, 100, 3, 300, 720)', function (): void {
     $track = app(HybridExcelTrack::class);
 
     // 1. KS-3 two unnumbered rows (100 and 200) -> 2 summary_row items, total 300
@@ -1872,7 +1872,7 @@ test('Astra R2 Major 5 & 6: КС-3 ненумерованные строки + �
         ->and($bimOut->attachedResult['estimates'][0]['rows'][0]['total_price_curr'])->toBe('720.00');
 });
 
-test('Astra R2 Major 8: обновление стоковых паттернов глав в существующей БД без затирания правок оператора и распознавание «Глава 2»', function (): void {
+test('обновление стоковых паттернов глав в существующей БД без затирания правок оператора и распознавание «Глава 2»', function (): void {
     // Simulate a previously seeded DB with pre-P5.2 stock patterns (only Раздел, no Глава)
     $rowDict = ParsingDictionary::query()->where('code', 'spreadsheet_row_patterns')->firstOrFail();
     $sectionEntry = ParsingDictionaryEntry::query()
@@ -1923,7 +1923,7 @@ test('Astra R2 Major 8: обновление стоковых паттернов
     expect($sectionEntry->aliases)->toBe(['^\s*операторская_глава\b']);
 });
 
-test('Astra R2 Major 9: failover изолирован по TaskPurpose и column_mapper никогда не откатывается к screening-провайдеру', function (): void {
+test('failover изолирован по TaskPurpose и column_mapper никогда не откатывается к screening-провайдеру', function (): void {
     $grid = implode("\n", [
         '## SHEET: ЛСР Маршрут',
         '[sheet:1:row:1]',
@@ -1957,7 +1957,7 @@ test('Astra R2 Major 9: failover изолирован по TaskPurpose и column
         ->and($repo->effectiveContext($run, $work, TaskPurpose::Screening)->model)->toBe('gpt-screening-fallback');
 });
 
-test('Astra R2 Major 11a & 11b & 11c: 5% граница арифметики end-to-end с сохранением quality, удаление escalateRunToFullLlm, и SliceExhausted без фолта', function (): void {
+test('5% граница арифметики end-to-end с сохранением quality, удаление escalateRunToFullLlm, и SliceExhausted без фолта', function (): void {
     // 11b: unfenced public escalateRunToFullLlm() helper must not exist
     expect(method_exists(HybridExcelTrack::class, 'escalateRunToFullLlm'))->toBeFalse();
 

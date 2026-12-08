@@ -33,7 +33,7 @@ use App\Support\Numbers\UnitNormalizer;
 // =================================================================================================
 // GOLDEN UNIT TEST 1 (R3 §1): ЛСР РИМ 3.01 (ГЭСН 15-04-005-03) до копейки + БИМ vs РИМ vs РМ
 // =================================================================================================
-test('Golden R3 #1: ЛСР РИМ 3.01 (ГЭСН 15-04-005-03) сходится до копейки (46852.30 ₽) и БИМ не задваивает ЗПМ', function (): void {
+test('ЛСР РИМ 3.01 (ГЭСН 15-04-005-03) сходится до копейки (46852.30 ₽) и БИМ не задваивает ЗПМ', function (): void {
     $verifier = new EstimateArithmeticVerifier;
 
     // Golden Fixture 04 §5.1: ГЭСН 15-04-005-03, Q = 0.74 при 100 м²
@@ -171,7 +171,7 @@ test('Golden R3 #1: ЛСР РИМ 3.01 (ГЭСН 15-04-005-03) сходится 
 // =================================================================================================
 // GOLDEN UNIT TEST 2 (R3 §2.3): ВСЕ 5 налоговых режимов 425-ФЗ 2026 и каскад УСН 5% / 7%
 // =================================================================================================
-test('Golden R3 #2: все 5 налоговых режимов 425-ФЗ 2026, каскад УСН 5%/7%, инерция НДС 20%→22% и возвратные суммы', function (): void {
+test('все 5 налоговых режимов 425-ФЗ 2026, каскад УСН 5%/7%, инерция НДС 20%→22% и возвратные суммы', function (): void {
     $verifier = new EstimateArithmeticVerifier;
 
     // 1. Golden Fixture R3 §2.3: УСН 5% с каскадом компенсации входного НДС 22%
@@ -341,7 +341,7 @@ test('Golden R3 #2: все 5 налоговых режимов 425-ФЗ 2026, к
 // =================================================================================================
 // GOLDEN UNIT TEST 3 (R3): НР/СП 3 гипотезы, запрет K=1.03/1.15 (209/210/пр), стек разделов и gap detector
 // =================================================================================================
-test('Golden R3 #3: 3 гипотезы НР/СП, запрет K=1.03/1.15 по 209/пр (пп. 109,110,112,113), стек разделов и SectionRepairTarget', function (): void {
+test('3 гипотезы НР/СП, запрет K=1.03/1.15 по 209/пр (пп. 109,110,112,113), стек разделов и SectionRepairTarget', function (): void {
     $verifier = new EstimateArithmeticVerifier;
 
     // 3 гипотезы округления процента НР/СП: ФОТ = 10000.00, R_base = 65%, K = 0.8555 -> R*K = 55.6075%
@@ -465,7 +465,7 @@ test('Golden R3 #3: 3 гипотезы НР/СП, запрет K=1.03/1.15 по 
 // =================================================================================================
 // GOLDEN UNIT TEST 4 (R3): UnitNormalizer ("1 000 шт"), 421/пр 7 знаков, Variant A/B, whole-ruble, ×1000
 // =================================================================================================
-test('Golden R3 #4: UnitNormalizer (1 000 шт), unit_multiplier_mismatch, 7 знаков 421/пр, Variant A/B, целорублевый режим и ×1000', function (): void {
+test('UnitNormalizer (1 000 шт), unit_multiplier_mismatch, 7 знаков 421/пр, Variant A/B, целорублевый режим и ×1000', function (): void {
     // UnitNormalizer: exact deterministic BCMath parsing (both shared and analyzer facade!)
     expect(UnitNormalizer::normalize('1 000 шт'))->toBe(['unit_base' => 'шт', 'unit_multiplier' => '1000'])
         ->and(AnalyzerUnitNormalizer::normalize("1\u{00A0}000 шт"))->toBe(['unit_base' => 'шт', 'unit_multiplier' => '1000'])
@@ -555,7 +555,7 @@ test('Golden R3 #4: UnitNormalizer (1 000 шт), unit_multiplier_mismatch, 7 з�
 // =================================================================================================
 // GOLDEN UNIT TEST 5 (R3): Безопасный QuantityFormulaEvaluator (ZERO dynamic PHP evaluation) + ВОР NO PRICES + ВОР↔ЛСР
 // =================================================================================================
-test('Golden R3 #5: безопасный BCMath QuantityFormulaEvaluator (ZERO dynamic PHP evaluation) и ВОР (NO PRICES, формулы, ВОР↔ЛСР 250 символов)', function (): void {
+test('безопасный BCMath QuantityFormulaEvaluator (ZERO dynamic PHP evaluation) и ВОР (NO PRICES, формулы, ВОР↔ЛСР 250 символов)', function (): void {
     // Static security check: strictly ZERO dynamic PHP evaluation in QuantityFormulaEvaluator!
     $source = file_get_contents(base_path('app/Services/Procurement/Extraction/Verification/QuantityFormulaEvaluator.php'));
     expect($source)->toBeString()
@@ -619,7 +619,7 @@ test('Golden R3 #5: безопасный BCMath QuantityFormulaEvaluator (ZERO d
 // =================================================================================================
 // GOLDEN UNIT TEST 6 (R3): 6 классов исключений + Уровень 4 КС-2 / КС-3 / НМЦК
 // =================================================================================================
-test('Golden R3 #6: все 6 классов исключений и инварианты Уровня 4 (КС-2↔ЛСР, КС-3 монотонность/баланс/КС-2, НМЦК)', function (): void {
+test('все 6 классов исключений и инварианты Уровня 4 (КС-2↔ЛСР, КС-3 монотонность/баланс/КС-2, НМЦК)', function (): void {
     $verifier = new EstimateArithmeticVerifier;
 
     // 6 Exception Classes:
@@ -802,7 +802,7 @@ test('Golden R3 #6: все 6 классов исключений и инвари
 // =================================================================================================
 // GOLDEN UNIT TEST 7 (R3): Бюджетный ReaskPolicy (max 2, <= 35%, non-reaskable guards, terminal fallback)
 // =================================================================================================
-test('Golden R3 #7: ReaskPolicy соблюдает max 2, потолок <= 35%, запрет на детерминированные флаги и терминальный arithmetic_discrepancy_flagged', function (): void {
+test('ReaskPolicy соблюдает max 2, потолок <= 35%, запрет на детерминированные флаги и терминальный arithmetic_discrepancy_flagged', function (): void {
     $verifier = new EstimateArithmeticVerifier;
     $policy = new ReaskPolicy;
 
@@ -929,7 +929,7 @@ test('Golden R3 #7: ReaskPolicy соблюдает max 2, потолок <= 35%,
 // DUAL REVIEW R1 REGRESSIONS (Groups 2, 3, 4): Hard ReaskPolicy Invariants, 421/pr Sig-Digits & Modifiers,
 // NR/SP & Sections, All 5 Tax Regimes 425-FZ, KS-3 / VOR / MarketAnalysis
 // =================================================================================================
-test('R1 Group 2: жёсткие максимумы ReaskPolicy, валидация стоимости, авто-деривация ratio и vat_inertia terminal status', function (): void {
+test('жёсткие максимумы ReaskPolicy, валидация стоимости, авто-деривация ratio и vat_inertia terminal status', function (): void {
     $verifier = new EstimateArithmeticVerifier;
 
     // 1. Settings с завышенными лимитами (max=5, cap=0.90) жёстко обрезаются до max 2 и cap 0.35!
@@ -1083,7 +1083,7 @@ test('R1 Group 2: жёсткие максимумы ReaskPolicy, валидац�
     }
 });
 
-test('R1 Group 3: отказ от unrounded fallback, ModifierKind::Qty, equipment без FOT, расхождение applied_rate и EST-XLSX-LSR-001 + нумерация разделов', function (): void {
+test('отказ от unrounded fallback, ModifierKind::Qty, equipment без FOT, расхождение applied_rate и EST-XLSX-LSR-001 + нумерация разделов', function (): void {
     $verifier = new EstimateArithmeticVerifier;
 
     // 1. Нет безусловного unrounded fallback: qty=1000000, price=1, K=1.12345678 -> истинные 7 значащих цифр = 1.123457 -> 1123457.00;
@@ -1216,7 +1216,7 @@ test('R1 Group 3: отказ от unrounded fallback, ModifierKind::Qty, equipme
         ->and($lsrRes->hasCode('numbering_gap'))->toBeTrue();
 });
 
-test('R1 Group 4: строгий 425-ФЗ по режимам НДС, КС-3 балансы + non_additive, ВОР/КС-2 единицы и MarketAnalysis', function (): void {
+test('строгий 425-ФЗ по режимам НДС, КС-3 балансы + non_additive, ВОР/КС-2 единицы и MarketAnalysis', function (): void {
     $verifier = new EstimateArithmeticVerifier;
 
     // 1. OSNO 22%: base=1000, VAT=220, grand=1200 MUST fail (vat_rate_inertia только при реальных 20% = 200)!
@@ -1378,7 +1378,7 @@ test('R1 Group 4: строгий 425-ФЗ по режимам НДС, КС-3 б�
         ->and($marketRes->hasCode('equipment_total_mismatch'))->toBeFalse();
 });
 
-test('R2 Audit Regressions: УСН 0.85/0.80 (НР и СП раздельно), переходный НДС, ОСНО 22% split/duplicate, ВОР footer/resources, КА оборудования', function (): void {
+test('УСН 0.85/0.80 (НР и СП раздельно), переходный НДС, ОСНО 22% split/duplicate, ВОР footer/resources, КА оборудования', function (): void {
     $verifier = new EstimateArithmeticVerifier;
 
     // 1a. УСН 0.85/0.80: отсутствующий понижающий коэффициент К_НР=0.85 или К_СП=0.80 -> диагностика!

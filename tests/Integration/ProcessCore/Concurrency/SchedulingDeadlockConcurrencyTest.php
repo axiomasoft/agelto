@@ -71,11 +71,11 @@ function pcConcurrencyBarrierCode(): string
 }
 
 // ---------------------------------------------------------------------------
-// PC-2: Live multi-connection PG 19 test proving Detail + Download NO LONGER
+// Live multi-connection PG 19 test proving Detail + Download NO LONGER
 //       AB-BA deadlock (40P01) thanks to FOR NO KEY UPDATE!
 // ---------------------------------------------------------------------------
 
-test('PC-2 real PG: Detail (procurement -> document) и Download (document -> INSERT prc_events FK) не дают AB-BA deadlock 40P01', function (): void {
+test('real PG: Detail (procurement -> document) и Download (document -> INSERT prc_events FK) не дают AB-BA deadlock 40P01', function (): void {
     FinalizeFixtures::authority([StageCode::Detail, StageCode::Download]);
     $procurement = Procurement::factory()->create();
     $document = Document::factory()->create([
@@ -208,11 +208,11 @@ test('PC-2 real PG: Detail (procurement -> document) и Download (document -> IN
 });
 
 // ---------------------------------------------------------------------------
-// PC-5: Live multi-connection PG 19 test proving WorkFeeder::admitNext()
+// Live multi-connection PG 19 test proving WorkFeeder::admitNext()
 //       cursor-paginates past 5 locked rows (WorkLocked) and admits #6!
 // ---------------------------------------------------------------------------
 
-test('PC-5 real PG: WorkFeeder курсорно обходит первые 5 заблокированных строк (WorkLocked) и допускает #6', function (): void {
+test('real PG: WorkFeeder курсорно обходит первые 5 заблокированных строк (WorkLocked) и допускает #6', function (): void {
     ExecutionFixtures::authority([StageCode::Listing], lanes: [
         'acquisition' => ['max_outstanding' => 10, 'max_running' => 4, 'low_watermark' => 9, 'refill_max' => 1],
         'acquisition.listing' => ['max_outstanding' => 10, 'max_running' => 4, 'low_watermark' => 9, 'refill_max' => 1],
@@ -273,7 +273,7 @@ test('PC-5 real PG: WorkFeeder курсорно обходит первые 5 з
 });
 
 // ---------------------------------------------------------------------------
-// PC-5 / 06 §1.3: Live multi-connection PG 19 test proving concurrent
+// Live multi-connection PG 19 test proving concurrent
 //                 extraction admissions cannot exceed max_concurrent_windows_per_document!
 // ---------------------------------------------------------------------------
 
@@ -354,7 +354,7 @@ function pcSeedConcurrentExtractionWorks(int $windowCount, string $tag): array
     return $workIds;
 }
 
-test('PC-5 / 06 §1.3 real PG: конкурентный допуск окон одного документа строго соблюдает max_concurrent_windows_per_document', function (): void {
+test('real PG: конкурентный допуск окон одного документа строго соблюдает max_concurrent_windows_per_document', function (): void {
     /** @var PipelineConcurrencySettings $settings */
     $settings = app(PipelineConcurrencySettings::class);
     $originalMaxWindows = $settings->max_concurrent_windows_per_document;
@@ -394,7 +394,7 @@ test('PC-5 / 06 §1.3 real PG: конкурентный допуск окон о
     }
 });
 
-test('PC-5 / 06 §1.3 real PG: конкурентное снижение max_concurrent_windows_per_document с 2 до 1 не допускает 2-е окно документа', function (): void {
+test('real PG: конкурентное снижение max_concurrent_windows_per_document с 2 до 1 не допускает 2-е окно документа', function (): void {
     /** @var PipelineConcurrencySettings $settings */
     $settings = app(PipelineConcurrencySettings::class);
     $originalMaxWindows = $settings->max_concurrent_windows_per_document;
@@ -470,11 +470,11 @@ test('PC-5 / 06 §1.3 real PG: конкурентное снижение max_con
 });
 
 // ---------------------------------------------------------------------------
-// PC-6: Live multi-connection PG 19 test proving merged sorted
+// Live multi-connection PG 19 test proving merged sorted
 //       lockStorageDomains() prevents AB-BA deadlock across two domains!
 // ---------------------------------------------------------------------------
 
-test('PC-6 real PG: объединение storage_domain_id в один отсортированный lockStorageDomains устраняет AB-BA дедлок', function (): void {
+test('real PG: объединение storage_domain_id в один отсортированный lockStorageDomains устраняет AB-BA дедлок', function (): void {
     ExecutionFixtures::authority([StageCode::Download]);
     $domainA = new ProcessUuid('00000000-0000-4000-8000-0000000000aa');
     $domainB = new ProcessUuid('ffffffff-ffff-4fff-bfff-ffffffffffff');

@@ -209,10 +209,10 @@ function pcCreateDocumentExtractionWindows(int $windowCount, string $cohort = 'p
 }
 
 // ---------------------------------------------------------------------------
-// PC-1: WorkStoreRepository::supersedeLocked() releases prc_operation_intents
+// WorkStoreRepository::supersedeLocked() releases prc_operation_intents
 // ---------------------------------------------------------------------------
 
-test('PC-1: supersedeLocked освобождает active download intent, активирует pending и восстанавливает revalidation', function (): void {
+test('supersedeLocked освобождает active download intent, активирует pending и восстанавливает revalidation', function (): void {
     FinalizeFixtures::authority([StageCode::Download]);
     $document = Document::factory()->create(['next_revalidation_due_at' => null]);
     $version = DocumentVersion::factory()->create(['document_id' => $document->id]);
@@ -301,7 +301,7 @@ test('PC-1: supersedeLocked освобождает active download intent, ак�
     expect(app(DocumentWorkRepository::class)->dueRevalidationDocumentIds())->toContain($doc2->id);
 });
 
-test('PC-1: supersedeLocked сохраняет active detail intent при переносе на repinned successor', function (): void {
+test('supersedeLocked сохраняет active detail intent при переносе на repinned successor', function (): void {
     ExecutionFixtures::authority([StageCode::Detail]);
     $procurement = Procurement::factory()->create();
     $intent = LedgerFixtures::uuid();
@@ -330,10 +330,10 @@ test('PC-1: supersedeLocked сохраняет active detail intent при пе�
 });
 
 // ---------------------------------------------------------------------------
-// PC-3: Non-failing PreparationSourceSuperseded
+// Non-failing PreparationSourceSuperseded
 // ---------------------------------------------------------------------------
 
-test('PC-3: PrepareSourceRepository кидает PreparationSourceSuperseded и WorkRunner переводит в superseded без fault budget и handler_hold', function (): void {
+test('PrepareSourceRepository кидает PreparationSourceSuperseded и WorkRunner переводит в superseded без fault budget и handler_hold', function (): void {
     // BlobStore::put requires no outer RefreshDatabase transaction.
     DB::commit();
     ExecutionFixtures::truncateLedger();
@@ -454,11 +454,11 @@ test('PC-3: PrepareSourceRepository кидает PreparationSourceSuperseded и 
 });
 
 // ---------------------------------------------------------------------------
-// PC-4: waitForCapacityLocked(), projectionLag, RetentionService, bounded
+// waitForCapacityLocked(), projectionLag, RetentionService, bounded
 //       dispatch_claim_until, instant wake from WorkFinalizer
 // ---------------------------------------------------------------------------
 
-test('PC-4: CapacityWait не ломает projectionLag и RetentionService, ограничивает dispatch_claim_until и мгновенно будится из WorkFinalizer', function (): void {
+test('CapacityWait не ломает projectionLag и RetentionService, ограничивает dispatch_claim_until и мгновенно будится из WorkFinalizer', function (): void {
     $platform = Platform::query()->where('code', 'eis')->first() ?? Platform::factory()->create(['code' => 'eis']);
     FinalizeFixtures::authority([StageCode::Listing, StageCode::Detail], lanes: [
         'acquisition' => ['max_outstanding' => 6, 'max_running' => 2, 'low_watermark' => 5, 'refill_max' => 6],
@@ -568,11 +568,11 @@ test('PC-4: CapacityWait не ломает projectionLag и RetentionService, о
 });
 
 // ---------------------------------------------------------------------------
-// PC-5 & 06 §1.3: Indexed parentEligiblePairs, cursor pagination in admitNext,
+// Indexed parentEligiblePairs, cursor pagination in admitNext,
 //                 and max_concurrent_windows_per_document anti-monopoly limit
 // ---------------------------------------------------------------------------
 
-test('PC-5: parentEligiblePairs и eligiblePairs используют partial index prc_process_work_fairness_idx без SELECT DISTINCT по всей очереди', function (): void {
+test('parentEligiblePairs и eligiblePairs используют partial index prc_process_work_fairness_idx без SELECT DISTINCT по всей очереди', function (): void {
     ExecutionFixtures::authority([StageCode::Listing, StageCode::Detail]);
     ExecutionFixtures::listingWork('platform:aaa');
     ExecutionFixtures::listingWork('platform:bbb');
@@ -609,7 +609,7 @@ test('PC-5: parentEligiblePairs и eligiblePairs используют partial in
     });
 });
 
-test('PC-5: WorkFeeder::admitNext курсорно пагинирует мимо заблокированных/битых задач #1..#6 и допускает #7..#8', function (): void {
+test('WorkFeeder::admitNext курсорно пагинирует мимо заблокированных/битых задач #1..#6 и допускает #7..#8', function (): void {
     config()->set('process.admission.candidate_limit', 5);
     ExecutionFixtures::authority([StageCode::Listing], lanes: [
         'acquisition' => ['max_outstanding' => 10, 'max_running' => 4, 'low_watermark' => 9, 'refill_max' => 4],
@@ -644,7 +644,7 @@ test('PC-5: WorkFeeder::admitNext курсорно пагинирует мимо
     }
 });
 
-test('PC-5 / 06 §1.3: anti-monopoly лимит max_concurrent_windows_per_document распределяет пул extraction между разными документами', function (): void {
+test('anti-monopoly лимит max_concurrent_windows_per_document распределяет пул extraction между разными документами', function (): void {
     // BlobStore::put requires no outer RefreshDatabase transaction.
     DB::commit();
     ExecutionFixtures::truncateLedger();
@@ -736,11 +736,11 @@ test('PC-5 / 06 §1.3: anti-monopoly лимит max_concurrent_windows_per_docum
 });
 
 // ---------------------------------------------------------------------------
-// PC-6: InvariantRepository REPEATABLE READ READ ONLY, merged lockStorageDomains,
+// InvariantRepository REPEATABLE READ READ ONLY, merged lockStorageDomains,
 //       and $heartbeat() in DocumentStorageReconciler
 // ---------------------------------------------------------------------------
 
-test('PC-6: InvariantScan использует REPEATABLE READ READ ONLY без FOR SHARE на prc_control_scopes и prc_process_lanes', function (): void {
+test('InvariantScan использует REPEATABLE READ READ ONLY без FOR SHARE на prc_control_scopes и prc_process_lanes', function (): void {
     // Release RefreshDatabase's outer transaction so InvariantScan opens a real outermost REPEATABLE READ READ ONLY tx.
     DB::commit();
     ExecutionFixtures::truncateLedger();
@@ -764,7 +764,7 @@ test('PC-6: InvariantScan использует REPEATABLE READ READ ONLY без 
     }
 });
 
-test('PC-6: AuthorityRepository::lockPrefix объединяет все storage_domain_id в один отсортированный запрос lockStorageDomains', function (): void {
+test('AuthorityRepository::lockPrefix объединяет все storage_domain_id в один отсортированный запрос lockStorageDomains', function (): void {
     ExecutionFixtures::authority([StageCode::Download]);
     $domainA = new ProcessUuid('00000000-0000-4000-8000-000000000001');
     $domainB = new ProcessUuid('ffffffff-ffff-4fff-bfff-ffffffffffff');
@@ -801,7 +801,7 @@ test('PC-6: AuthorityRepository::lockPrefix объединяет все storage_
         ->and($storageLockQueries[0]['sql'])->toContain('ORDER BY id FOR UPDATE');
 });
 
-test('PC-6: DocumentStorageReconciler вызывает $heartbeat() на каждом элементе и удерживает DaemonHealth::Healthy при долгом тике', function (): void {
+test('DocumentStorageReconciler вызывает $heartbeat() на каждом элементе и удерживает DaemonHealth::Healthy при долгом тике', function (): void {
     // ArtifactGarbageCollector enforces TransactionGuard::forbidActive('Artifact deletion').
     DB::commit();
     ExecutionFixtures::truncateLedger();
@@ -899,7 +899,7 @@ test('PC-6: DocumentStorageReconciler вызывает $heartbeat() на каж�
     }
 });
 
-test('PC-4: RecoveryRepository соблюдает абсолютный deadline capacity-wait группы — ограничивает redelivery до срока и освобождает группу после истечения', function (): void {
+test('RecoveryRepository соблюдает абсолютный deadline capacity-wait группы — ограничивает redelivery до срока и освобождает группу после истечения', function (): void {
     FinalizeFixtures::authority([StageCode::Listing], lanes: [
         'acquisition' => ['max_outstanding' => 4, 'max_running' => 1, 'low_watermark' => 3, 'refill_max' => 4],
         'acquisition.listing' => ['max_outstanding' => 4, 'max_running' => 1, 'low_watermark' => 3, 'refill_max' => 4],
@@ -945,7 +945,7 @@ test('PC-4: RecoveryRepository соблюдает абсолютный deadline 
         ->and(ExecutionFixtures::work($waiting)->state)->toBe('admitted');
 });
 
-test('PC-5: WorkFeeder сохраняет курсор продолжения и не допускает голодания кандидата на странице 21+ при >100 пропущенных строках', function (): void {
+test('WorkFeeder сохраняет курсор продолжения и не допускает голодания кандидата на странице 21+ при >100 пропущенных строках', function (): void {
     config()->set('process.admission.candidate_limit', 5);
     ExecutionFixtures::authority([StageCode::Listing], lanes: [
         'acquisition' => ['max_outstanding' => 10, 'max_running' => 4, 'low_watermark' => 9, 'refill_max' => 4],
@@ -979,7 +979,7 @@ test('PC-5: WorkFeeder сохраняет курсор продолжения и
     }
 });
 
-test('PC-5 / 06 §1.3: когорта с исключительно capped-документами не отнимает квоту lane у другой когорты с доступными документами', function (): void {
+test('когорта с исключительно capped-документами не отнимает квоту lane у другой когорты с доступными документами', function (): void {
     DB::commit();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
@@ -1044,7 +1044,7 @@ test('PC-5 / 06 §1.3: когорта с исключительно capped-до�
     }
 });
 
-test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и обновляет heartbeat между шагами deleteMarked на одном медленном кандидате и длинном батче', function (): void {
+test('ArtifactGarbageCollector ограничивает S3 timeout и обновляет heartbeat между шагами deleteMarked на одном медленном кандидате и длинном батче', function (): void {
     DB::commit();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();
@@ -1197,7 +1197,7 @@ test('PC-6: ArtifactGarbageCollector ограничивает S3 timeout и об
     }
 });
 
-test('PC-4: RecoveryRepository выбирает и освобождает admitted work с истёкшим абсолютным deadline группы даже при будущем dispatch_claim_until', function (): void {
+test('RecoveryRepository выбирает и освобождает admitted work с истёкшим абсолютным deadline группы даже при будущем dispatch_claim_until', function (): void {
     FinalizeFixtures::authority([StageCode::Listing], lanes: [
         'acquisition' => ['max_outstanding' => 4, 'max_running' => 1, 'low_watermark' => 3, 'refill_max' => 4],
         'acquisition.listing' => ['max_outstanding' => 4, 'max_running' => 1, 'low_watermark' => 3, 'refill_max' => 4],
@@ -1228,7 +1228,7 @@ test('PC-4: RecoveryRepository выбирает и освобождает admitt
         ->and(ExecutionFixtures::work($waiting)->state)->toBe('admitted');
 });
 
-test('PC-5: WorkFeeder сбрасывает continuation cursor к голове после continuation grant, не допуская голодания разблокированной головы под хвостом', function (): void {
+test('WorkFeeder сбрасывает continuation cursor к голове после continuation grant, не допуская голодания разблокированной головы под хвостом', function (): void {
     config()->set('process.admission.candidate_limit', 5);
     ExecutionFixtures::authority([StageCode::Listing], lanes: [
         'acquisition' => ['max_outstanding' => 25, 'max_running' => 25, 'low_watermark' => 24, 'refill_max' => 4],
@@ -1292,7 +1292,7 @@ test('PC-5: WorkFeeder сбрасывает continuation cursor к голове 
         ->and($admittedNewTailCount)->toBeLessThanOrEqual(1);
 });
 
-test('PC-6: DocumentStorageReconciler пробрасывает heartbeat в BlobStore::recoverStoppedRepair и chunk-hashing цикл', function (): void {
+test('DocumentStorageReconciler пробрасывает heartbeat в BlobStore::recoverStoppedRepair и chunk-hashing цикл', function (): void {
     DB::commit();
     ExecutionFixtures::truncateLedger();
     DocumentStorageFixtures::reset();

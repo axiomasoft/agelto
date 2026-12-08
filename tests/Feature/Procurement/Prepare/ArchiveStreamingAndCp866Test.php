@@ -632,7 +632,7 @@ test('запись представления через BlobStore::put() не �
         ->and($objectFiles)->toEqualCanonicalizing([$first->storage_path]);
 });
 
-test('R2-13: CP866-голосование декодирует короткое имя №1.xls как №1.xls и сохраняет UTF-8 bit-11', function (): void {
+test('CP866-голосование декодирует короткое имя №1.xls как №1.xls и сохраняет UTF-8 bit-11', function (): void {
     $cp866Long = iconv('UTF-8', 'CP866', 'Локальная смета №1.txt');
     $cp866Short = iconv('UTF-8', 'CP866', '№1.xls');
     expect($cp866Long)->toBeString()

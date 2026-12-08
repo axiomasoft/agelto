@@ -226,9 +226,9 @@ function wave3DummyCall(string $provider, OperationPurpose $purpose): ProviderCa
 }
 
 // =========================================================================
-// Wave-3 #1: Pre-send proof (`StructuredCallExecutor` + `interruptLocked`)
+// Pre-send proof (`StructuredCallExecutor` + `interruptLocked`)
 // =========================================================================
-test('Wave-3 #1: доказанный pre-send failure списывает резерв в 0 и ставит failed_known/not_sent, а post-send оставляет unknown', function (): void {
+test('доказанный pre-send failure списывает резерв в 0 и ставит failed_known/not_sent, а post-send оставляет unknown', function (): void {
     $server = new WireFixture;
     try {
         // Case A: DNS/Connect pre-send failure (CURLE_COULDNT_RESOLVE_HOST, wireBytes = 0, head = null) -> provedNotSent = true.
@@ -308,9 +308,9 @@ test('Wave-3 #1: доказанный pre-send failure списывает рез
 });
 
 // =========================================================================
-// Wave-3 #2: Stateless `AnalysisProviderRecoveryResolver` + `CancelWork`
+// Stateless `AnalysisProviderRecoveryResolver` + `CancelWork`
 // =========================================================================
-test('Wave-3 #2: AnalysisProviderRecoveryResolver не имеет mutable $verified и CancelWork финализирует существующий receipt без interruptLocked', function (): void {
+test('AnalysisProviderRecoveryResolver не имеет mutable $verified и CancelWork финализирует существующий receipt без interruptLocked', function (): void {
     $reflection = new ReflectionClass(AnalysisProviderRecoveryResolver::class);
     expect($reflection->isReadOnly())->toBeTrue()
         ->and($reflection->hasProperty('verified'))->toBeFalse();
@@ -351,9 +351,9 @@ test('Wave-3 #2: AnalysisProviderRecoveryResolver не имеет mutable $verif
 });
 
 // =========================================================================
-// Wave-3 #3 & #4: Unblock `replay()` on Unknown receipts + protect `abandoned_unknown`
+// Unblock `replay()` on Unknown receipts + protect `abandoned_unknown`
 // =========================================================================
-test('Wave-3 #3 & #4: replay() разблокирован для Unknown-чеков, запрещён для Success, а abandoned_unknown защищён от отката', function (): void {
+test('replay() разблокирован для Unknown-чеков, запрещён для Success, а abandoned_unknown защищён от отката', function (): void {
     wave3EnsureProvider('openai', 'openai', 'https://api.openai.com');
     $finance = app(FinancialReservationRepository::class);
     $requests = app(RequestRepository::class);
@@ -421,9 +421,9 @@ test('Wave-3 #3 & #4: replay() разблокирован для Unknown-чек�
 });
 
 // =========================================================================
-// Wave-3 #5: Scoped `unknown_exposure_cap_usd`
+// Scoped `unknown_exposure_cap_usd`
 // =========================================================================
-test('Wave-3 #5: unknown_exposure_cap_usd скоупирован по (account_id, currency) и не блокирует при сумме ниже порога', function (): void {
+test('unknown_exposure_cap_usd скоупирован по (account_id, currency) и не блокирует при сумме ниже порога', function (): void {
     wave3EnsureProvider('openai', 'openai', 'https://api.openai.com');
     $finance = app(FinancialReservationRepository::class);
     $requests = app(RequestRepository::class);
@@ -479,9 +479,9 @@ test('Wave-3 #5: unknown_exposure_cap_usd скоупирован по (account_i
 });
 
 // =========================================================================
-// Wave-3 #6: OpenAiReceiptPolicy, GeminiAssetReceiptPolicy, AgentHubReceiptPolicy
+// OpenAiReceiptPolicy, GeminiAssetReceiptPolicy, AgentHubReceiptPolicy
 // =========================================================================
-test('Wave-3 #6: OpenAiReceiptPolicy, GeminiAssetReceiptPolicy и AgentHubReceiptPolicy закрывают все пограничные кейсы', function (): void {
+test('OpenAiReceiptPolicy, GeminiAssetReceiptPolicy и AgentHubReceiptPolicy закрывают все пограничные кейсы', function (): void {
     // 1. OpenAiReceiptPolicy
     $openai = new OpenAiReceiptPolicy;
     expect($openai->assess(OperationPurpose::Generate, 502, 'Bad Gateway')->outcome)->toBe(ReceiptOutcome::Unknown)
@@ -717,9 +717,9 @@ test('Wave-3 #6: OpenAiReceiptPolicy, GeminiAssetReceiptPolicy и AgentHubReceip
 });
 
 // =========================================================================
-// Wave-3 #7: AgentHubConnection, AgentHubJobClient streaming, AgentHubNetwork::httpEvidence, recovery_expired
+// AgentHubConnection, AgentHubJobClient streaming, AgentHubNetwork::httpEvidence, recovery_expired
 // =========================================================================
-test('Wave-3 #7: AgentHubConnection без :443/:80, streaming uploadFileStream с $safeFilename, httpEvidence на TransportBlocked и recovery_expired выше $raw === null', function (): void {
+test('AgentHubConnection без :443/:80, streaming uploadFileStream с $safeFilename, httpEvidence на TransportBlocked и recovery_expired выше $raw === null', function (): void {
     // 1. AgentHubConnection does not force :443 or :80.
     config()->set('llm.agenthub.enabled', true);
     config()->set('llm.credentials.w3_ah_token', 'secret-token');
@@ -824,9 +824,9 @@ test('Wave-3 #7: AgentHubConnection без :443/:80, streaming uploadFileStream 
 });
 
 // =========================================================================
-// Wave-3 #8: AnalysisCallCoordinator & AnalysisSendPolicy pause/hold/lease alignment
+// AnalysisCallCoordinator & AnalysisSendPolicy pause/hold/lease alignment
 // =========================================================================
-test('Wave-3 #8: пауза, handler hold, потеря lease и AgentHubPending/OutboundUnavailable не дают InvalidRecipeConfiguration', function (): void {
+test('пауза, handler hold, потеря lease и AgentHubPending/OutboundUnavailable не дают InvalidRecipeConfiguration', function (): void {
     $policy = app(AnalysisSendPolicy::class);
     $checkpoint = new class implements StageCheckpoint
     {
@@ -879,10 +879,10 @@ test('Wave-3 #8: пауза, handler hold, потеря lease и AgentHubPending
 });
 
 // =========================================================================
-// Wave-3 #9: 51 MiB FileUpload, Gemini 4 XHIGH without temperature, OpenAI,
+// 51 MiB FileUpload, Gemini 4 XHIGH without temperature, OpenAI,
 // LlmProviderFactory::networkOrigins(), thinking_tokens in reports, BillingExportCsvReader
 // =========================================================================
-test('Wave-3 #9: ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI ChatCompletions, networkOrigins, thinking_tokens в отчётах и BillingExportCsvReader BOM/тысячи', function (): void {
+test('ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI ChatCompletions, networkOrigins, thinking_tokens в отчётах и BillingExportCsvReader BOM/тысячи', function (): void {
     // 1. ProviderWireRequest: 51 MiB ceiling (53_477_376) + ?api-version= + multipart/form-data.
     $uploadPlan = new ProviderOperationPlan(
         new RequestIdentity(hash('sha256', 'w3-up-r'), hash('sha256', 'w3-up-i'), OperationPurpose::FileUpload, 0, (string) Str::uuid7()),
@@ -1137,9 +1137,8 @@ test('Wave-3 #9: ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, 
 });
 
 // =========================================================================
-// Dual-Review Round-2 Regressions (Group 1: Findings 1-10)
 // =========================================================================
-test('Round-2 #1: SOCKS5 POST disconnect после отправки тела остаётся unknown без освобождения резерва, а pre-send connect/proxy auth списывает в not_sent', function (): void {
+test('SOCKS5 POST disconnect после отправки тела остаётся unknown без освобождения резерва, а pre-send connect/proxy auth списывает в not_sent', function (): void {
     $server = new WireFixture;
     try {
         $requests = app(RequestRepository::class);
@@ -1209,7 +1208,7 @@ test('Round-2 #1: SOCKS5 POST disconnect после отправки тела о
     }
 });
 
-test('Round-2 #2 & #3: истинный streaming upload 50 MiB через CallerOutbound без буферизации в RAM и жёсткий лимит 51 MiB', function (): void {
+test('истинный streaming upload 50 MiB через CallerOutbound без буферизации в RAM и жёсткий лимит 51 MiB', function (): void {
     // 1. HttpRequestPayload & AgentHubJobClient reject > 51 MiB (53_477_376 bytes) even when declared length is absent or inaccurate.
     $overLimit = 53_477_377;
     $bigStream = tmpfile();
@@ -1398,7 +1397,7 @@ PY;
     }
 });
 
-test('Round-2 #4: live и recovered BilledError чеки переводят Gemini billing_group и OpenAI balance_exhausted идемпотентно через SmartTargetResolver', function (): void {
+test('live и recovered BilledError чеки переводят Gemini billing_group и OpenAI balance_exhausted идемпотентно через SmartTargetResolver', function (): void {
     $geminiProvider = wave3EnsureProvider('gemini', 'gemini', 'https://generativelanguage.googleapis.com');
     $openAiProvider = wave3EnsureProvider('openai', 'openai', 'https://api.openai.com');
     app(ReceiptPolicies::class)->register('gemini', new GeminiAssetReceiptPolicy);
@@ -1531,7 +1530,7 @@ test('Round-2 #4: live и recovered BilledError чеки переводят Gemi
     expect($oaiAcc->fresh()->status)->toBe('balance_exhausted');
 });
 
-test('Round-2 #5 & #6: канонический origin с :443/:80 в AnalysisProviderConnections и консистентность platform:sync-catalog после process:sync-analysis', function (): void {
+test('канонический origin с :443/:80 в AnalysisProviderConnections и консистентность platform:sync-catalog после process:sync-analysis', function (): void {
     config()->set('llm.agenthub.enabled', true);
     config()->set('llm.credentials.r2_ah_tok', 'r2-secret');
     config()->set('llm.agenthub.connections', [
@@ -1595,7 +1594,7 @@ test('Round-2 #5 & #6: канонический origin с :443/:80 в AnalysisPr
         ->and($policy['probe_url'] ?? null)->toBe('https://hub.r2.example.test:443/v1/catalog');
 });
 
-test('Round-2 #7 & #8: Screening stage может опрашивать AgentHub job, OwnerLost/Paused/AdapterHeld пробрасываются в AnalysisSendPolicy, а recovery_expired останавливает 30s wake loop', function (): void {
+test('Screening stage может опрашивать AgentHub job, OwnerLost/Paused/AdapterHeld пробрасываются в AnalysisSendPolicy, а recovery_expired останавливает 30s wake loop', function (): void {
     $server = new WireFixture;
     try {
         AgentHubFixtures::install($server);
@@ -1746,7 +1745,7 @@ test('Round-2 #7 & #8: Screening stage может опрашивать AgentHub 
     }
 });
 
-test('Round-2 #9 & #10: unknown-экспозиция агрегируется по (account_id, currency), CostReportCommand и LlmSpendCard берут usd_to_rub_rate, а CSV reader обрабатывает BOM+"quote" и отклоняет "1,250"', function (): void {
+test('unknown-экспозиция агрегируется по (account_id, currency), CostReportCommand и LlmSpendCard берут usd_to_rub_rate, а CSV reader обрабатывает BOM+"quote" и отклоняет "1,250"', function (): void {
     // #9a: Two accounts with $3 unknown exposure each must NOT trigger a $5 unknown_exposure_cap_usd alert!
     $settings = app(BudgetAndLimitsSettings::class);
     $settings->unknown_exposure_cap_usd = '5.00';
@@ -1866,7 +1865,7 @@ test('Round-2 #9 & #10: unknown-экспозиция агрегируется п
         @unlink($csvAmbiguous);
     }
 
-    // #11 (Astra R2): Unambiguous 4+-leading-digit decimal-comma ("1234,125") IS allowed!
+    // Unambiguous 4+-leading-digit decimal-comma ("1234,125") IS allowed!
     $csvUnambiguousDecimalComma = tempnam(sys_get_temp_dir(), 'r2-dec-comma-');
     file_put_contents($csvUnambiguousDecimalComma, "date,cost,currency\n2026-12-01,\"1234,125\",USD\n");
     try {
@@ -1882,9 +1881,8 @@ test('Round-2 #9 & #10: unknown-экспозиция агрегируется п
 });
 
 // =========================================================================
-// Astra Round-2 Regression Tests (#1..#8)
 // =========================================================================
-test('Astra R2 #1 & #4: HttpRequestPayload ограничивает buffered body 51 MiB и AgentHubNetwork не затирает профили на общем origin', function (): void {
+test('HttpRequestPayload ограничивает buffered body 51 MiB и AgentHubNetwork не затирает профили на общем origin', function (): void {
     // #1: Buffered string > 51 MiB rejected before CallerOutbound builds WireBody.
     $oversized = str_repeat('A', HttpRequestPayload::MAX_STREAM_WIRE_BYTES + 1);
     expect(fn () => new HttpRequestPayload([], body: $oversized))
@@ -1937,7 +1935,7 @@ test('Astra R2 #1 & #4: HttpRequestPayload ограничивает buffered bod
         ->and($target->profile($slowProfile->code))->toEqual($slowProfile);
 });
 
-test('Astra R2 #2: AnalysisGeneration::recoveredReceipt() обрабатывает BilledError как live capture, не падая в provider_result_unknown', function (): void {
+test('AnalysisGeneration::recoveredReceipt() обрабатывает BilledError как live capture, не падая в provider_result_unknown', function (): void {
     $geminiProvider = wave3EnsureProvider('gemini', 'gemini', 'https://generativelanguage.googleapis.com');
     $gemAccA = LlmAccount::query()->create([
         'id' => (string) Str::uuid7(),
@@ -2042,7 +2040,7 @@ test('Astra R2 #2: AnalysisGeneration::recoveredReceipt() обрабатывае
         ->and($gemAccB->fresh()->status)->toBe('balance_exhausted');
 });
 
-test('Astra R2 #3: handleBilledErrorReceipt использует catalogAccountId, отклоняет неоднозначные legacy чеки, не пропускает 401 после top-up и не трогает billing_group на single-account 429', function (): void {
+test('handleBilledErrorReceipt использует catalogAccountId, отклоняет неоднозначные legacy чеки, не пропускает 401 после top-up и не трогает billing_group на single-account 429', function (): void {
     $openAi = wave3EnsureProvider('openai', 'openai', 'https://api.openai.com');
     $gemini = wave3EnsureProvider('gemini', 'gemini', 'https://generativelanguage.googleapis.com');
 
@@ -2185,7 +2183,7 @@ test('Astra R2 #3: handleBilledErrorReceipt использует catalogAccountI
         ->and($gemB->fresh()->status)->toBe('active');
 });
 
-test('Astra R2 #5 & #6: CallerExecutionPort проверяет связку Screening, а RuntimeCaller сохраняет handler/configuration hold до AnalysisSendPolicy', function (): void {
+test('CallerExecutionPort проверяет связку Screening, а RuntimeCaller сохраняет handler/configuration hold до AnalysisSendPolicy', function (): void {
     $server = new WireFixture;
     try {
         AgentHubFixtures::install($server);
@@ -2306,7 +2304,7 @@ test('Astra R2 #5 & #6: CallerExecutionPort проверяет связку Scre
     }
 });
 
-test('Astra R2 #7: recovery_expired работает для UNKNOWN_OUTCOME и cancelled work, а CancelWork с BilledError чистит checkpoint в той же tx', function (): void {
+test('recovery_expired работает для UNKNOWN_OUTCOME и cancelled work, а CancelWork с BilledError чистит checkpoint в той же tx', function (): void {
     $server = new WireFixture;
     try {
         AgentHubFixtures::install($server);
@@ -2444,7 +2442,7 @@ test('Astra R2 #7: recovery_expired работает для UNKNOWN_OUTCOME и c
     }
 });
 
-test('Astra R2 #8: non-USD (RUB) unknown-экспозиция нормализуется к USD по usd_to_rub_rate в admission и алертах', function (): void {
+test('non-USD (RUB) unknown-экспозиция нормализуется к USD по usd_to_rub_rate в admission и алертах', function (): void {
     $settings = app(BudgetAndLimitsSettings::class);
     $settings->unknown_exposure_cap_usd = '5.00';
     $settings->usd_to_rub_rate = 100.0;

@@ -121,7 +121,7 @@ function uiAuditPublishedCandidatePair(): array
     return [$estimateA, $estimateB, $runA, $runB];
 }
 
-test('UI-2: ListExecutionTargets ставит SyncAgentHubCatalogJob в очередь без синхронного HTTP и ре-авторизует права', function (): void {
+test('ListExecutionTargets ставит SyncAgentHubCatalogJob в очередь без синхронного HTTP и ре-авторизует права', function (): void {
     config([
         'llm.agenthub.enabled' => true,
         'llm.agenthub.connections' => ['default' => ['base_url' => 'https://hub.example.test']],
@@ -152,7 +152,7 @@ test('UI-2: ListExecutionTargets ставит SyncAgentHubCatalogJob в очер
     $component->callMountedAction()->assertForbidden();
 });
 
-test('UI-2: ExecutionTarget и ViewEstimate не падают на null model/allowed_efforts и ре-авторизуют launchCandidate', function (): void {
+test('ExecutionTarget и ViewEstimate не падают на null model/allowed_efforts и ре-авторизуют launchCandidate', function (): void {
     config(['llm.agenthub.enabled' => true]);
 
     $provider = Provider::factory()->create();
@@ -243,7 +243,7 @@ test('UI-2: ExecutionTarget и ViewEstimate не падают на null model/al
     Livewire::test(ViewEstimate::class, ['record' => $estimate->getKey()])->assertNotFound();
 });
 
-test('UI-2: CompareEstimateRunsPage и SelectPrimaryAction безопасны при null runs, экранируют XSS и редиректят на новую основную смету', function (): void {
+test('CompareEstimateRunsPage и SelectPrimaryAction безопасны при null runs, экранируют XSS и редиректят на новую основную смету', function (): void {
     [$estimateA, $estimateB, $runA, $runB] = uiAuditPublishedCandidatePair();
 
     // Добавляем XSS в название позиции для проверки экранирования на CompareEstimateRunsPage.
@@ -296,7 +296,7 @@ test('UI-2: CompareEstimateRunsPage и SelectPrimaryAction безопасны п
     $mounted->callMountedTableAction()->assertForbidden();
 });
 
-test('UI-2: ItemsRelationManager не падает на неизвестной причине, сохраняет validator notes, экранирует XSS и форматирует валюту сметы', function (): void {
+test('ItemsRelationManager не падает на неизвестной причине, сохраняет validator notes, экранирует XSS и форматирует валюту сметы', function (): void {
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
@@ -329,7 +329,7 @@ test('UI-2: ItemsRelationManager не падает на неизвестной �
         ->assertDontSee('₽');
 });
 
-test('UI-2: FixtureUploader загружает не-сметы без 500, инкрементирует код и закрывает файловый дескриптор в finally', function (): void {
+test('FixtureUploader загружает не-сметы без 500, инкрементирует код и закрывает файловый дескриптор в finally', function (): void {
     Storage::fake('local');
     Storage::fake('estimates');
 
@@ -397,7 +397,7 @@ test('UI-2: FixtureUploader загружает не-сметы без 500, ин�
     }
 });
 
-test('UI-2: ProviderForm использует TextInput, unique(ignoreRecord) и SafeUrl на base_url', function (): void {
+test('ProviderForm использует TextInput, unique(ignoreRecord) и SafeUrl на base_url', function (): void {
     $admin = User::factory()->create();
     $admin->assignRole(SuperAdminRole::class);
     actingAs($admin);
@@ -443,7 +443,7 @@ test('UI-2: ProviderForm использует TextInput, unique(ignoreRecord) и
     expect($existing->fresh()->base_url)->toBe('https://api.openai.com/v2');
 });
 
-test('UI-2: FinalPromptPage не показывает пустую колонку Request, экранирует XSS и ре-авторизует select', function (): void {
+test('FinalPromptPage не показывает пустую колонку Request, экранирует XSS и ре-авторизует select', function (): void {
     [, $run,, $call] = AiUiFixtures::accepted(tags: ['<script>alert(42)</script>']);
 
     $analyst = User::factory()->create();
@@ -464,7 +464,7 @@ test('UI-2: FinalPromptPage не показывает пустую колонк�
     expect($page->instance()->selectedCall())->toBeNull();
 });
 
-test('UI-2: OperatorActionInput поддерживает кастомное поле версии, проверяет подпись и WorkItemsTable выполняет retry_failed_item', function (): void {
+test('OperatorActionInput поддерживает кастомное поле версии, проверяет подпись и WorkItemsTable выполняет retry_failed_item', function (): void {
     // 1. OperatorActionInput: без аутентификации — AuthorizationException (не LogicException).
     Auth::logout();
     expect(fn () => OperatorActionInput::issue('retry_failed_item', 'id-1', 3))

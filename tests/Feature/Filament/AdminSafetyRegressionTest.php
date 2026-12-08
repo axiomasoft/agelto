@@ -231,7 +231,7 @@ function r2SecondVerifiedRunAndCall(string $tag, string $currency = 'USD'): arra
     return [$window->run->id->value, $call];
 }
 
-test('R2-1: FinalPromptPage locks run ID, removes public responsePayload, blocks cross-run receipts, and returns 403 on post-mount revocation', function (): void {
+test('FinalPromptPage locks run ID, removes public responsePayload, blocks cross-run receipts, and returns 403 on post-mount revocation', function (): void {
     app()->instance(StageRegistry::class, new StageRegistry);
     [, $runA,, $callA] = AiUiFixtures::accepted(tags: ['run-a-secret-tag']);
     [$runBId, $callB] = r2SecondVerifiedRunAndCall('run-b-secret-tag');
@@ -268,7 +268,7 @@ test('R2-1: FinalPromptPage locks run ID, removes public responsePayload, blocks
     Livewire::test(FinalPromptPage::class, ['run' => $runA->id])->assertForbidden();
 });
 
-test('R2-2: zero executable eval() calls remain anywhere in app/ or tests/', function (): void {
+test('zero executable eval() calls remain anywhere in app/ or tests/', function (): void {
     $evalMatches = [];
     foreach (['app', 'tests', 'config', 'database', 'routes'] as $dir) {
         foreach (Finder::create()->files()->in(base_path($dir))->name('*.php') as $file) {
@@ -299,7 +299,7 @@ test('R2-2: zero executable eval() calls remain anywhere in app/ or tests/', fun
     expect($evalMatches)->toBe([]);
 });
 
-test('R2-3: RegistryForm preserves null markers on seeded EIS catalog, requires {regNumber}, rejects root [], and round-trips {} vs []', function (): void {
+test('RegistryForm preserves null markers on seeded EIS catalog, requires {regNumber}, rejects root [], and round-trips {} vs []', function (): void {
     $admin = User::factory()->create();
     $admin->assignRole(SuperAdminRole::class);
     actingAs($admin);
@@ -406,7 +406,7 @@ test('R2-3: RegistryForm preserves null markers on seeded EIS catalog, requires 
         ->and($decodedBig->nested_arr)->toBe([]);
 });
 
-test('R2-4a: FixtureUploader handles put()===false, DB failure rollback cleanup, and clean retry with zero orphans', function (): void {
+test('FixtureUploader handles put()===false, DB failure rollback cleanup, and clean retry with zero orphans', function (): void {
     Storage::fake('local');
     Storage::fake('estimates');
 
@@ -526,7 +526,7 @@ test('R2-4a: FixtureUploader handles put()===false, DB failure rollback cleanup,
     }
 });
 
-test('R2-4a-2: FixtureUploader coordinates with FixtureRegistrar, retries code collision without overwriting manifest rows, and enforces strict ZIP/OLE2 signatures', function (): void {
+test('FixtureUploader coordinates with FixtureRegistrar, retries code collision without overwriting manifest rows, and enforces strict ZIP/OLE2 signatures', function (): void {
     Storage::fake('local');
     Storage::fake('estimates');
 
@@ -650,7 +650,7 @@ test('R2-4a-2: FixtureUploader coordinates with FixtureRegistrar, retries code c
     }
 });
 
-test('R2-4b & 4c: FixtureForm validates magic bytes and non-estimate fixtures work across both gold-build paths (including empty legacy profiles)', function (): void {
+test('FixtureForm validates magic bytes and non-estimate fixtures work across both gold-build paths (including empty legacy profiles)', function (): void {
     Storage::fake('local');
     Storage::fake('estimates');
 
@@ -801,7 +801,7 @@ test('R2-4b & 4c: FixtureForm validates magic bytes and non-estimate fixtures wo
     }
 });
 
-test('R2-5: ProcurementResource::externalCardUrl rejects unsafe URLs returned by ResolvesExternalCardUrl extensions', function (): void {
+test('ProcurementResource::externalCardUrl rejects unsafe URLs returned by ResolvesExternalCardUrl extensions', function (): void {
     $platform = Platform::factory()->create(['code' => 'json']);
     $registry = Registry::factory()->for($platform)->create(['settings' => []]);
     $procurement = Procurement::factory()->for($registry)->create([
@@ -863,7 +863,7 @@ test('R2-5: ProcurementResource::externalCardUrl rejects unsafe URLs returned by
     expect(ProcurementResource::externalCardUrl($procurement))->toBe('https://zakupki.gov.ru/card/123');
 });
 
-test('R2-6: ListControlScopes batches only current-page platforms, excludes unrelated platforms, and keeps constant query count', function (): void {
+test('ListControlScopes batches only current-page platforms, excludes unrelated platforms, and keeps constant query count', function (): void {
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
@@ -979,7 +979,7 @@ test('R2-6: ListControlScopes batches only current-page platforms, excludes unre
     expect(count($incidentLargeQueries))->toBe(count($incidentSmallQueries));
 });
 
-test('R2-7: ViewEstimate and AnalysisTargetFields find and resolve eligible accounts and targets beyond the first 200', function (): void {
+test('ViewEstimate and AnalysisTargetFields find and resolve eligible accounts and targets beyond the first 200', function (): void {
     config(['llm.agenthub.enabled' => true]);
     app()->instance(StageRegistry::class, new StageRegistry);
     [, $run] = AiUiFixtures::accepted();
@@ -1149,7 +1149,7 @@ test('R2-7: ViewEstimate and AnalysisTargetFields find and resolve eligible acco
     expect(DB::table('prc_analysis_runs')->count())->toBe($runsBeforeCrossAccount);
 });
 
-test('R2-8: telemetry separates currencies in reuse savings, paginates accounts/workstations independently with page-scoped quota snapshots, and searches top-up accounts beyond 100', function (): void {
+test('telemetry separates currencies in reuse savings, paginates accounts/workstations independently with page-scoped quota snapshots, and searches top-up accounts beyond 100', function (): void {
     app()->instance(StageRegistry::class, new StageRegistry);
 
     // 1. Multi-currency reuse savings must NOT sum USD + RUB into USD.
@@ -1284,7 +1284,7 @@ test('R2-8: telemetry separates currencies in reuse savings, paginates accounts/
     expect($account105->fresh()->credit_deposited_micros)->toBe(26_000_000);
 });
 
-test('R2-9a & 9b: ProviderForm rejects uppercase OpenAI code and StatusMapping Form/Table search bounded platforms beyond 50', function (): void {
+test('ProviderForm rejects uppercase OpenAI code and StatusMapping Form/Table search bounded platforms beyond 50', function (): void {
     $admin = User::factory()->create();
     $admin->assignRole(SuperAdminRole::class);
     actingAs($admin);
@@ -1341,7 +1341,7 @@ test('R2-9a & 9b: ProviderForm rejects uppercase OpenAI code and StatusMapping F
     expect(count($platformFilter->getOptions()))->toBeLessThanOrEqual(50);
 });
 
-test('R2-9c: CompareEstimateRunsPage paginates totals independently from item page changes', function (): void {
+test('CompareEstimateRunsPage paginates totals independently from item page changes', function (): void {
     app()->instance(StageRegistry::class, new StageRegistry);
 
     [, $lease, $input, $window] = PublicationRuntimeFixtures::ready();
@@ -1425,7 +1425,7 @@ test('R2-9c: CompareEstimateRunsPage paginates totals independently from item pa
         ->assertSee('Итог-25');
 });
 
-test('R2-9d: ViewFixture run and ViewPromptSuggestion approve/reject abort with HTTP 403 and zero side effects via callMountedAction when mutation permission is revoked while retaining view access', function (): void {
+test('ViewFixture run and ViewPromptSuggestion approve/reject abort with HTTP 403 and zero side effects via callMountedAction when mutation permission is revoked while retaining view access', function (): void {
     // 1. ViewFixture::runAction()
     $fixtureUser = User::factory()->create();
     $fixtureUser->grantPermission(FixturePermission::ViewAny);

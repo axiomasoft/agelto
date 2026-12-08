@@ -218,7 +218,7 @@ function runTrack1Pipeline(string $bytes, string $filename, string $extension, s
     ];
 }
 
-test('Track 1 NativeEstimateTrack обрабатывает GSFX сквозным потоком за $0 (0 LLM calls) и сохраняет в БД', function (): void {
+test('NativeEstimateTrack обрабатывает GSFX сквозным потоком за $0 (0 LLM calls) и сохраняет в БД', function (): void {
     $result = runTrack1Pipeline(buildSampleGsfxZipBytes(), 'smeta.gsfx', 'gsfx', 'application/zip');
 
     expect($result['run']->analysis_track)->toBe(ComplexityGuard::TRACK_1_NATIVE)
@@ -244,7 +244,7 @@ test('Track 1 NativeEstimateTrack обрабатывает GSFX сквозным
     expect($provenance['provenance_kind'])->toBe('deterministic_native');
 });
 
-test('Track 1 NativeEstimateTrack обрабатывает GGE 3.01 (РИМ с гомоглифами, БИМ, ВОР), GGE 4.02 (КАЦ) и ССРСС с НДС 22% за $0', function (string $scenario): void {
+test('NativeEstimateTrack обрабатывает GGE 3.01 (РИМ с гомоглифами, БИМ, ВОР), GGE 4.02 (КАЦ) и ССРСС с НДС 22% за $0', function (string $scenario): void {
     if ($scenario === 'rim') {
         $xml = <<<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -450,7 +450,7 @@ XML;
     }
 })->with(['rim', 'vor', 'market_analysis', 'bim', 'gge_3_02', 'ssrss_vat22']);
 
-test('Track 1 NativeEstimateTrack обрабатывает АРПС 1.10 за $0 (off-by-one фиксы, тип 50, пропуск 40, Q_sub и ресурсы 30)', function (): void {
+test('NativeEstimateTrack обрабатывает АРПС 1.10 за $0 (off-by-one фиксы, тип 50, пропуск 40, Q_sub и ресурсы 30)', function (): void {
     $arpsLines = [
         '1#АРПС 1.10#Гранд-Смета#2026#',
         '3#Договор №1#Объект Б#г. Казань#ЛСР-АРПС-1#Смета на ремонт#########15000.00#2001#0#Стройка#ПД#ФЕР-2022#',

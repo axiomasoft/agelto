@@ -266,7 +266,7 @@ function makeTrack3WindowRun(int $pageCount = 2, int $overlap = 1, array $anchor
     return [$document, $source, $run, $manifest];
 }
 
-test('Track 3 Gemini 4 uses Files API and multi-turn Interactions previous_interaction_id chaining with zero cachedContents calls', function (): void {
+test('Gemini 4 uses Files API and multi-turn Interactions previous_interaction_id chaining with zero cachedContents calls', function (): void {
     $geminiContext = new PinnedLlmContext(
         provider: 'gemini',
         account: 'fixture-account',
@@ -382,7 +382,7 @@ test('Track 3 Gemini 4 uses Files API and multi-turn Interactions previous_inter
         ->and($body3['input'][0]['processing']['page_options']['end_page'])->toBe(3);
 });
 
-test('Track 3 OpenAI Scenario A compiles N=1 explicit without breakpoints and N>=2 with developer breakpoint and capability TTL', function (): void {
+test('OpenAI Scenario A compiles N=1 explicit without breakpoints and N>=2 with developer breakpoint and capability TTL', function (): void {
     resetTrack3Storage();
     [, $source, $run] = makeTrack3WindowRun(pageCount: 2);
 
@@ -446,7 +446,7 @@ test('Track 3 OpenAI Scenario A compiles N=1 explicit without breakpoints and N>
     expect($req->expectedPrefixReuses)->toBe(4);
 });
 
-test('Track 3 qpdf splits >120 page PDF deterministically without dropping pages or duplicating targets', function (): void {
+test('qpdf splits >120 page PDF deterministically without dropping pages or duplicating targets', function (): void {
     $slicer = app(PdfPageSlicer::class);
     $tmpPdf = sys_get_temp_dir().'/track3_130p_'.bin2hex(random_bytes(4)).'.pdf';
     file_put_contents($tmpPdf, makeTrack3MinimalPdf(130));
@@ -478,7 +478,7 @@ test('Track 3 qpdf splits >120 page PDF deterministically without dropping pages
     }
 });
 
-test('Wave-3 Fix 1 and 3 and 8: ChunkStitcher skips read-only overlap, reconciles split boundary rows and missing_total_parent, and SegmentAssembler preserves 1-page estimates', function (): void {
+test('ChunkStitcher skips read-only overlap, reconciles split boundary rows and missing_total_parent, and SegmentAssembler preserves 1-page estimates', function (): void {
     resetTrack3Storage();
     $anchors = [
         'page:0' => 0,
@@ -588,7 +588,7 @@ test('Wave-3 Fix 1 and 3 and 8: ChunkStitcher skips read-only overlap, reconcile
     ]);
 });
 
-test('Wave-3 Fix 2, 4, 5, 6: WindowPlanner dense pages, CanonicalSchemaValidator limit, StructuredTaskValidator ordering, and AnalysisRepresentation', function (): void {
+test('WindowPlanner dense pages, CanonicalSchemaValidator limit, StructuredTaskValidator ordering, and AnalysisRepresentation', function (): void {
     resetTrack3Storage();
     $anchors = ['page:0' => 0, 'page:1' => 1];
     for ($i = 0; $i < 2500; $i++) {
@@ -656,7 +656,7 @@ test('Wave-3 Fix 2, 4, 5, 6: WindowPlanner dense pages, CanonicalSchemaValidator
     expect($snap4096->sourceAnchors)->toHaveCount(4097);
 });
 
-test('Wave-3 Fix 7 sparse PostgresBulkInserter and Fix 9 manual platform_id=NULL reanalysis & LaunchCandidateAnalysisAction guard', function (): void {
+test('sparse PostgresBulkInserter and manual platform_id=NULL reanalysis & LaunchCandidateAnalysisAction guard', function (): void {
     app(ProcessTransaction::class)->run(function (): void {
         DB::statement('CREATE TEMP TABLE tmp_bulk_sparse_align (label text, opt text, created_at timestamptz, updated_at timestamptz) ON COMMIT DROP');
         PostgresBulkInserter::bulkInsert(
@@ -705,7 +705,7 @@ test('Wave-3 Fix 7 sparse PostgresBulkInserter and Fix 9 manual platform_id=NULL
         ->and($reanalysis?->cohortKey)->toBe('manual');
 });
 
-test('Wave-3 Fix 9b: LaunchCandidateAnalysisAction rejects missing basis plan before inserting candidate run and uses expectedAnalysisGeneration', function (): void {
+test('LaunchCandidateAnalysisAction rejects missing basis plan before inserting candidate run and uses expectedAnalysisGeneration', function (): void {
     [$emptyBasis, $docId, $period] = PageRuntimeFixtures::prepared();
     app(AnalysisProviderConnections::class)->register(
         new AnalysisProviderConnection($emptyBasis->recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, TransportFixtures::profile(), 'key'),
@@ -760,7 +760,7 @@ test('Wave-3 Fix 9b: LaunchCandidateAnalysisAction rejects missing basis plan be
         ->and($emptyBasis->expectedDocumentHeadGeneration)->toBe(2);
 });
 
-test('Wave-3 Fix 10 and 11: EstimatePublisher multi-window stitching and ParseEstimateCommand live reservation id query', function (): void {
+test('EstimatePublisher multi-window stitching and ParseEstimateCommand live reservation id query', function (): void {
     resetTrack3Storage();
     $anchors = [
         'page:0' => 0,
@@ -815,7 +815,7 @@ test('Wave-3 Fix 10 and 11: EstimatePublisher multi-window stitching and ParseEs
         ->and(Schema::hasColumn('llm_budget_reservations', 'physical_call_id'))->toBeFalse();
 });
 
-test('Round-1 Findings 1-5: 130-page attached qpdf dispatch, screening preview never suppresses PDF upload, account/model-scoped interactions, and multi-poll PROCESSING->ACTIVE', function (): void {
+test('130-page attached qpdf dispatch, screening preview never suppresses PDF upload, account/model-scoped interactions, and multi-poll PROCESSING->ACTIVE', function (): void {
     // 1. 130-page attached/qpdf dispatch via ScreeningFinalizer + AttachedDocumentExtractionHandler
     PermitFixtures::clean();
     $pdf130 = makeTrack3MinimalPdf(130);
@@ -1086,7 +1086,7 @@ test('Round-1 Findings 1-5: 130-page attached qpdf dispatch, screening preview n
     }
 });
 
-test('Round-1 Findings 6-18: fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, OpenAI breakpoints, WindowPlanner, stitcher conflict/passport/totals, total_amount guard, 16 MiB result, Opis O(1) cache', function (): void {
+test('fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, OpenAI breakpoints, WindowPlanner, stitcher conflict/passport/totals, total_amount guard, 16 MiB result, Opis O(1) cache', function (): void {
     app()->instance(StageRegistry::class, new StageRegistry);
 
     // 6. Fail-closed missing raw vision (missing/non-PDF blob throws OperationDenied instead of text fallback)
@@ -1374,7 +1374,7 @@ test('Round-1 Findings 6-18: fail-closed raw vision, heartbeat qpdf deadline, mu
         ->and(array_key_exists($simpleSchema->hash, $cachedMap))->toBeTrue();
 });
 
-test('Astra Round-2 Finding 1: AnalysisDocumentResultRepository isolates slice estimate_ordinal, deduplicates by source_location, validates totals post-merge, and keeps order-invariant provenance', function (): void {
+test('AnalysisDocumentResultRepository isolates slice estimate_ordinal, deduplicates by source_location, validates totals post-merge, and keeps order-invariant provenance', function (): void {
     PageRuntimeFixtures::prepared();
     [, , $baseRun] = makeTrack3WindowRun(pageCount: 150);
     Provider::query()->where('code', 'openai')->first() ?? Provider::factory()->create(['code' => 'openai', 'is_active' => true]);
@@ -1630,7 +1630,7 @@ test('Astra Round-2 Finding 1: AnalysisDocumentResultRepository isolates slice e
     }
 });
 
-test('Astra Round-2 Finding 3: AttachedDocumentWorkPlanner dispatches single work for <=120p/non-PDF and bounded slices for >120p including LaunchCandidateAnalysisAction', function (): void {
+test('AttachedDocumentWorkPlanner dispatches single work for <=120p/non-PDF and bounded slices for >120p including LaunchCandidateAnalysisAction', function (): void {
     $period = resetTrack3Storage();
     [, , $run90] = makeTrack3WindowRun(pageCount: 90);
     app(ProcessTransaction::class)->run(fn () => app(AnalysisRepository::class)->storeRunLocked($run90));
@@ -1705,7 +1705,7 @@ test('Astra Round-2 Finding 3: AttachedDocumentWorkPlanner dispatches single wor
     }
 });
 
-test('Astra Round-2 Finding 4: Gemini physical call & catalogAccountId scoping, DiscoveryCheckpoint raw vision flag, RowRange preservation, 50 MiB bound, and multimodal reservation', function (): void {
+test('Gemini physical call & catalogAccountId scoping, DiscoveryCheckpoint raw vision flag, RowRange preservation, 50 MiB bound, and multimodal reservation', function (): void {
     resetTrack3Storage();
     // 4a. FileAssetKey + AnalysisRequestRepository scoped by catalogAccountId & physicalCallId
     $ctxCat1 = new PinnedLlmContext('gemini', 'shared-budget', 'v1', 'gemini-4-hydrogen', 'catalog/2', ['api_surface' => 'interactions'], [], catalogAccountId: 'cat-1');
@@ -1778,7 +1778,7 @@ test('Astra Round-2 Finding 4: Gemini physical call & catalogAccountId scoping, 
     expect($tight->inputMaxTokens)->toBeGreaterThanOrEqual(4_096 + (6 * 1_500) + 25_000);
 });
 
-test('Astra Round-2 Finding 6 and 7: CanonicalEstimateDocument header guard, ChunkStitcher child-before-parent & boundary conflicts, AgentHub 36 MiB, and PageExtractionOutput v1/v2', function (): void {
+test('CanonicalEstimateDocument header guard, ChunkStitcher child-before-parent & boundary conflicts, AgentHub 36 MiB, and PageExtractionOutput v1/v2', function (): void {
     resetTrack3Storage();
     [, , $run] = makeTrack3WindowRun(pageCount: 4, anchors: [
         'page:0' => 0, 'page:0:line:0' => 0,

@@ -576,7 +576,7 @@ test('Барьер 2 сериализует конкурентные публи�
         ->and($deduplicator->procurementCanonicalTotal($concProc->id))->toBe('50000.00');
 });
 
-test('P5.5 round-2: длинные числа в скобках и warnings ARPS/GSFX, блокировки старта дубля, авто-реконсиляция Барьера 2, candidate promotion и изоляция валют', function (): void {
+test('длинные числа в скобках и warnings ARPS/GSFX, блокировки старта дубля, авто-реконсиляция Барьера 2, candidate promotion и изоляция валют', function (): void {
     $procurement = Procurement::factory()->create();
     $domain = DocumentStorageFixtures::domain();
     $policy = app(PreparePolicy::class);

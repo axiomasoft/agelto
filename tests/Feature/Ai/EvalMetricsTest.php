@@ -390,7 +390,7 @@ test('непарная смета предсказания получает со
         ->and($metrics['overall']['precision'])->toBeLessThan(1.0);
 });
 
-test('EV-1: DP-выравнивание строк переживает вставку лишней строки в начале сметы и сдвиг row_index', function () {
+test('DP-выравнивание строк переживает вставку лишней строки в начале сметы и сдвиг row_index', function () {
     $gold = estimatesOf([
         goldRow(1, ['name' => 'Разработка грунта', 'code' => 'ФЕР01-01', 'total_price_curr' => '100.00']),
         goldRow(2, ['name' => 'Укладка кабеля', 'code' => 'ФЕР08-02', 'total_price_curr' => '250.00']),
@@ -408,7 +408,7 @@ test('EV-1: DP-выравнивание строк переживает вста
         ->and($metrics['overall']['precision'])->toBeLessThan(1.0);
 });
 
-test('EV-1: unit_price_curr, resources и regulatory_base участвуют в метриках, а поля без поддержки дают null', function () {
+test('unit_price_curr, resources и regulatory_base участвуют в метриках, а поля без поддержки дают null', function () {
     $gold = estimatesOf([
         goldRow(1, [
             'unit_price_curr' => '100.00',

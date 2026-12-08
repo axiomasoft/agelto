@@ -43,7 +43,7 @@ function uiAuditOperator(): User
     return $user;
 }
 
-test('UI-1: RegistryForm сохраняет 3-уровневые card_url_templates без потерь при редактировании', function (): void {
+test('RegistryForm сохраняет 3-уровневые card_url_templates без потерь при редактировании', function (): void {
     actingAs(uiAuditSuperAdmin());
 
     $nestedSettings = [
@@ -82,7 +82,7 @@ test('UI-1: RegistryForm сохраняет 3-уровневые card_url_templa
         ->and($registry->settings)->toBe($nestedSettings);
 });
 
-test('UI-1: RegistryForm отклоняет невалидный JSON, JSON-список и небезопасные URL-шаблоны', function (): void {
+test('RegistryForm отклоняет невалидный JSON, JSON-список и небезопасные URL-шаблоны', function (): void {
     actingAs(uiAuditSuperAdmin());
 
     $registry = Registry::factory()->create(['settings' => []]);
@@ -124,7 +124,7 @@ test('UI-1: RegistryForm отклоняет невалидный JSON, JSON-сп
         ->assertHasFormErrors(['settings']);
 });
 
-test('UI-1: EditStatusMapping сохраняет правки без ложной коллизии уникальности, но отклоняет чужой дубликат', function (): void {
+test('EditStatusMapping сохраняет правки без ложной коллизии уникальности, но отклоняет чужой дубликат', function (): void {
     actingAs(uiAuditSuperAdmin());
 
     $platform = Platform::factory()->create();
@@ -181,7 +181,7 @@ test('UI-1: EditStatusMapping сохраняет правки без ложно�
         ->assertHasFormErrors(['source_stage']);
 });
 
-test('UI-1: EditStatusMapping блокирует selected_platform_id и не стирает registry_id', function (): void {
+test('EditStatusMapping блокирует selected_platform_id и не стирает registry_id', function (): void {
     actingAs(uiAuditSuperAdmin());
 
     $platformA = Platform::factory()->create();
@@ -211,7 +211,7 @@ test('UI-1: EditStatusMapping блокирует selected_platform_id и не с
         ->and($mapping->canonical_status)->toBe(ProcurementStatus::Bidding->value);
 });
 
-test('UI-1: StatusMappingForm и StatusMappingsTable не выполняют SQL-запросов при сборке схемы/таблицы', function (): void {
+test('StatusMappingForm и StatusMappingsTable не выполняют SQL-запросов при сборке схемы/таблицы', function (): void {
     Platform::factory()->count(3)->create();
 
     DB::flushQueryLog();
@@ -229,7 +229,7 @@ test('UI-1: StatusMappingForm и StatusMappingsTable не выполняют SQL
     expect($queries)->toBeEmpty();
 });
 
-test('UI-1: EditFixture открывается без AssertionError и строит record sub-navigation для EditRecord', function (): void {
+test('EditFixture открывается без AssertionError и строит record sub-navigation для EditRecord', function (): void {
     actingAs(uiAuditOperator());
 
     $fixture = Fixture::factory()->create(['title' => 'Эталон для правки']);

@@ -499,7 +499,7 @@ test('Filament кнопка «Прогнать на эталонах» авто�
         ->assertHasNoTableActionErrors();
 });
 
-test('EV-1: DatasetInputBuilder запрещает пустой экспорт при отсутствующем блобе, а DatasetExporter шлёт DPO в схеме RowsChunkResponse', function (): void {
+test('DatasetInputBuilder запрещает пустой экспорт при отсутствующем блобе, а DatasetExporter шлёт DPO в схеме RowsChunkResponse', function (): void {
     Storage::fake('s3');
 
     $versionMissingBlob = DocumentVersion::factory()->create();
@@ -563,7 +563,7 @@ test('EV-1: DatasetInputBuilder запрещает пустой экспорт �
         ->and($rejected['rows'][0]['name'])->toBe('RAW-ROW');
 });
 
-test('EV-1: LocalEstimateSourcePreparer не сдвигает TSV-колонки и не подставляет order_421_12, а GoldCorpusBuilder стримит файл', function (): void {
+test('LocalEstimateSourcePreparer не сдвигает TSV-колонки и не подставляет order_421_12, а GoldCorpusBuilder стримит файл', function (): void {
     // 1. GSFX TSV without array_filter shifting
     $gsfxPath = sys_get_temp_dir().'/p63_test_'.bin2hex(random_bytes(4)).'.gsfx';
     $zip = new ZipArchive;
@@ -629,7 +629,7 @@ test('EV-1: LocalEstimateSourcePreparer не сдвигает TSV-колонки
     }
 });
 
-test('EV-1: WorkingCopyProvisioner и DatasetImporter выставляют current_version_id, EstimateToContractMapper сохраняет regulatory_base, PromptCritic гейтится SmartTargetResolver', function (): void {
+test('WorkingCopyProvisioner и DatasetImporter выставляют current_version_id, EstimateToContractMapper сохраняет regulatory_base, PromptCritic гейтится SmartTargetResolver', function (): void {
     $fixturesDisk = config('ai.fixtures.disk');
     $documentsDisk = config('documents.disk');
     Storage::fake($fixturesDisk);
