@@ -69,7 +69,7 @@ test('download и один signed refresh входят в тот же package ph
         [$input, $work, $context] = $f->running();
         downloadAccountingOwnerPlatform($f, $work);
         ProxymaCallerFixtures::install($wire);
-        $outcome = $f->handler(ProxymaCallerFixtures::gate($f->network->route->routeId->value))->execute($input, $context);
+        $outcome = $f->handler(ProxymaCallerFixtures::gate($f->network->routeId->value))->execute($input, $context);
         expect(app(DownloadStorageRepository::class)->sends($context->lease()))->toBe(2)
             ->and($f->access->refreshes)->toBe(1)->and($wire->receipts())->toHaveCount(2)
             ->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(2);
@@ -93,7 +93,7 @@ test('исчерпанный download ceiling запрещает HTTP после
         [$input, $work, $context] = $f->running();
         downloadAccountingOwnerPlatform($f, $work);
         ProxymaCallerFixtures::install($wire);
-        $result = $f->handler(ProxymaCallerFixtures::gate($f->network->route->routeId->value))->execute($input, $context);
+        $result = $f->handler(ProxymaCallerFixtures::gate($f->network->routeId->value))->execute($input, $context);
         expect($result)->toBeInstanceOf(StageDeferred::class)
             ->and($f->access->refreshes)->toBe(1)->and($wire->receipts())->toHaveCount(1)
             ->and(app(DownloadStorageRepository::class)->sends($context->lease()))->toBe(1)
@@ -123,7 +123,7 @@ test('дочерний canary учитывается по стабильному
             fn ($handle) => $tx->run(fn () => $operations->renew($handle, 120)), $parent->tick(...), 120, 15);
         try {
             $result = app(CallerOutbound::class)->execute($f->plan('/document')->request, $context,
-                ProxymaCallerFixtures::gate($f->network->route->routeId->value), $wire->policy(), new TransferBudget(262144, 262144));
+                ProxymaCallerFixtures::gate($f->network->routeId->value), $wire->policy(), new TransferBudget(262144, 262144));
             expect($result)->toBeInstanceOf(TransportSucceeded::class)
                 ->and(app(DownloadStorageRepository::class)->sends($parent->lease()))->toBe(1)
                 ->and($wire->receipts())->toHaveCount(1)
@@ -151,7 +151,7 @@ test('download с чужой platform в ancestry не отправляет byte
         ]);
         ProxymaCallerFixtures::install($wire);
         $result = app(CallerOutbound::class)->execute($f->plan('/document')->request, $context,
-            ProxymaCallerFixtures::gate($f->network->route->routeId->value), $wire->policy(), new TransferBudget(262144, 262144));
+            ProxymaCallerFixtures::gate($f->network->routeId->value), $wire->policy(), new TransferBudget(262144, 262144));
         expect($result)->toBeInstanceOf(TransportBlocked::class)->and($result->reason)->toBe(NetworkBlockedReason::OwnerLost)
             ->and($wire->receipts())->toBe([])->and(app(DownloadStorageRepository::class)->sends($context->lease()))->toBe(0);
     } finally {
@@ -186,7 +186,7 @@ test('download после UI добавления package route проходит
         $user->assignRole(OperatorRole::class);
         test()->actingAs($user);
         Livewire::test(RouteProfiles::class)->call('edit', $profileId->value)
-            ->set('data.member_route_ids', [$f->network->route->routeId->value])->set('data.reason', 'Разрешённый package маршрут')
+            ->set('data.member_route_ids', [$f->network->routeId->value])->set('data.reason', 'Разрешённый package маршрут')
             ->call('save')->assertHasNoErrors()->assertSet('revision', 2);
         Auth::logout();
         if ($probe) {

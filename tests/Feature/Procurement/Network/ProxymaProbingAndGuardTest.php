@@ -34,7 +34,7 @@ test('демон восстанавливает просроченный вто�
         ]));
         ProxymaCallerFixtures::install($wire);
         $first = ProxymaCallerFixtures::addProxy('127.0.0.1', $wire->ports['proxy']);
-        $second = $fixture->route->routeId->value;
+        $second = $fixture->routeId->value;
         $profileId = ProxymaCallerFixtures::upsertProfile('probe-regression', [$first, $second], profileId: ProxymaCallerFixtures::DEFAULT_PROFILE_ID);
         $tables = PackageSchema::tables();
         expect(DB::table($tables['route_profile_members'])->where('profile_id', $profileId)->orderBy('position')->pluck('route_id')->all())

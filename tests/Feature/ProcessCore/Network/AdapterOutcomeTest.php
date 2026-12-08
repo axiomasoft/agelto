@@ -49,7 +49,7 @@ function adapterOutcomeFixture(WireFixture $wire): array
     ]));
     ProxymaCallerFixtures::install($wire, emissionIntervalUs: 1000);
 
-    return [$f, $ref, new RoutePolicy([new HttpRouteBinding($f->route->routeId)]),
+    return [$f, $ref, new RoutePolicy([new HttpRouteBinding($f->routeId)]),
         app()->makeWith(StandaloneOutboundClient::class, ['urls' => $wire->policy()])];
 }
 

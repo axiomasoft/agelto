@@ -54,14 +54,14 @@ test('CallerOutbound переводит AdmissionRejected probe при откр�
 
         $tables = PackageSchema::tables();
         DB::table($tables['route_target_health'])->updateOrInsert(
-            ['tenant_key' => TenantKey::SYSTEM, 'route_id' => $f->route->routeId->value, 'target_id' => $f->target->value],
+            ['tenant_key' => TenantKey::SYSTEM, 'route_id' => $f->routeId->value, 'target_id' => $f->target->value],
             [
                 'state' => 'closed',
                 'updated_at' => DB::raw('clock_timestamp()'),
             ],
         );
         DB::table($tables['route_health'])->updateOrInsert(
-            ['tenant_key' => TenantKey::SYSTEM, 'route_id' => $f->route->routeId->value],
+            ['tenant_key' => TenantKey::SYSTEM, 'route_id' => $f->routeId->value],
             [
                 'state' => 'open',
                 'reason_code' => 'route_cooldown',
@@ -81,7 +81,7 @@ test('CallerOutbound переводит AdmissionRejected probe при откр�
         $result = app(CallerOutbound::class)->execute(
             $f->plan(),
             $context,
-            ProxymaCallerFixtures::gate($f->route->routeId->value),
+            ProxymaCallerFixtures::gate($f->routeId->value),
             $wire->policy(),
             new TransferBudget(262144, 262144),
         );

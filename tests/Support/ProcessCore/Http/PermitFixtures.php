@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Support\ProcessCore\Http;
 
-use App\Dto\Procurement\Network\Control\NetworkRouteSelection;
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundOperationHandle;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
@@ -37,7 +36,7 @@ final class PermitFixtures
 
     public readonly ProcessUuid $target;
 
-    public readonly NetworkRouteSelection $route;
+    public readonly ProcessUuid $routeId;
 
     public readonly RequestProfile $profile;
 
@@ -55,7 +54,7 @@ final class PermitFixtures
         ]));
         $this->target = new ProcessUuid(DB::table('prc_source_targets')->where('target_key', 'card')->whereNull('retired_at')
             ->where('platform_id', DB::table('prc_platforms')->where('code', $this->code)->value('id'))->sole()->id);
-        $this->route = new NetworkRouteSelection(new ProcessUuid(ProxymaCallerFixtures::DIRECT_ROUTE_ID));
+        $this->routeId = new ProcessUuid(ProxymaCallerFixtures::DIRECT_ROUTE_ID);
     }
 
     public static function clean(): void
@@ -102,7 +101,7 @@ final class PermitFixtures
             ProxymaCallerFixtures::install($this->wireFixture ?? throw new \LogicException('Wire fixture required for execution.'));
         }
 
-        return ProxymaCallerFixtures::gate($this->route->routeId->value);
+        return ProxymaCallerFixtures::gate($this->routeId->value);
     }
 
     public function plan(TrafficClass $class = TrafficClass::Detail, ?SafeUrl $url = null, ?ProcessUuid $physicalId = null): OutboundRequestPlan

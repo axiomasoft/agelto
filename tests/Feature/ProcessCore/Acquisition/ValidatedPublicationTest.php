@@ -74,7 +74,7 @@ test('acquisition publishes only a current complete validation receipt and uses 
             Duration::seconds(240), Duration::seconds(360), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30));
         $task = app(ListingStoreRepository::class)->task($run['input']);
         ProxymaCallerFixtures::install($wire);
-        $outcome = app(AcquisitionValidation::class)->run($ref, $platform, new RoutePolicy([new HttpRouteBinding($f->route->routeId)]),
+        $outcome = app(AcquisitionValidation::class)->run($ref, $platform, new RoutePolicy([new HttpRouteBinding($f->routeId)]),
             $f->plan(), $wire->policy(), $context, function (PlatformOutbound $outbound) use ($f, $context, $task): StageSucceeded {
                 expect($outbound->execute($f->plan(), $context))->toBeInstanceOf(TransportSucceeded::class);
 

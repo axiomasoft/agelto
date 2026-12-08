@@ -212,7 +212,7 @@ test('без немедленной эскалации в браузер Downloa
         [$input, , $context] = $f->running();
         ProxymaCallerFixtures::install($wire);
 
-        $outcome = $f->handler(ProxymaCallerFixtures::gate($f->network->route->routeId->value))->execute($input, $context);
+        $outcome = $f->handler(ProxymaCallerFixtures::gate($f->network->routeId->value))->execute($input, $context);
         expect($outcome)->toBeInstanceOf(StageDeferred::class)
             ->and($outcome->reason)->toBe(DeferralReason::TargetCooldown);
     } finally {

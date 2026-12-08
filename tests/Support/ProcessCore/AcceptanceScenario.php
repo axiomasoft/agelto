@@ -60,7 +60,7 @@ final class AcceptanceScenario
         ProxymaCallerFixtures::installAcceptanceProfile($this->wire);
         file_put_contents($this->root.'/acceptance.json', json_encode([
             'root' => $this->root, 'url' => $this->wire->url('/ok')->reveal(),
-            'target' => $permits->target->value, 'route' => $permits->route->routeId->value,
+            'target' => $permits->target->value, 'route' => $permits->routeId->value,
             'width' => $width, 'slices' => 3,
         ], JSON_THROW_ON_ERROR));
         $limits = ['max_outstanding' => $width, 'max_running' => 10,

@@ -45,7 +45,7 @@ final class AdapterFixtures
             new SourceTargetDefinition('card', 'detail', $this->network->url->origin, [$this->network->profile], adapterContract: $this->contract),
         ]));
         ProxymaCallerFixtures::install($this->wire, emissionIntervalUs: 1000);
-        $this->routes = new RoutePolicy([new HttpRouteBinding($this->network->route->routeId)]);
+        $this->routes = new RoutePolicy([new HttpRouteBinding($this->network->routeId)]);
         $this->client = app()->makeWith(StandaloneOutboundClient::class, ['urls' => $this->wire->policy()]);
     }
 

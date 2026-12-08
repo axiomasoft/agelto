@@ -105,7 +105,7 @@ test('retirement реального Definition отклоняет reserved и н
         DB::table('prc_outbound_operations')->where('id', $second->lease()->id->value)->update(['platform_id' => $platformId]);
         $new = app(CallerOutbound::class)->execute(new OutboundRequestPlan(LedgerFixtures::uuid(), $target, 'GET',
             new SafeUrl($endpoint->url), $endpoint->profile, TrafficClass::Detail, IdempotencyClass::ReadOnly), $second,
-            ProxymaCallerFixtures::gate($fixture->route->routeId->value), $urlPolicy, new TransferBudget(262144, 262144));
+            ProxymaCallerFixtures::gate($fixture->routeId->value), $urlPolicy, new TransferBudget(262144, 262144));
         $jsonId = DB::table('prc_platforms')->where('code', 'json')->value('id');
 
         expect($retired?->isRetired())->toBeTrue()

@@ -88,7 +88,7 @@ test('package caller сохраняет terminal HTTP evidence и общий sen
             ->update(['platform_id' => DB::table('prc_source_targets')->where('id', $f->target->value)->value('platform_id')]);
         $wire->respond('/ok', 'temporarily unavailable', status: 503);
         $result = app(CallerOutbound::class)->execute($f->plan(), $context,
-            ProxymaCallerFixtures::gate($f->route->routeId->value), $wire->policy(), new TransferBudget(262144, 262144));
+            ProxymaCallerFixtures::gate($f->routeId->value), $wire->policy(), new TransferBudget(262144, 262144));
         expect($result)->toBeInstanceOf(TransportDeferred::class)
             ->and($result->finalResponse?->status)->toBe(503)
             ->and($result->finalResponse?->body->utf8)->toBe('temporarily unavailable')
@@ -283,7 +283,7 @@ test('package redirect cycle конечен и каждый hop имеет со�
         $wire->respond('/ok', '', status: 302, headers: ['Location' => '/cycle']);
         $wire->respond('/cycle', '', status: 302, headers: ['Location' => '/ok']);
         $result = app(CallerOutbound::class)->execute($f->plan(), $context,
-            ProxymaCallerFixtures::gate($f->route->routeId->value), $wire->policy(), new TransferBudget(262144, 262144));
+            ProxymaCallerFixtures::gate($f->routeId->value), $wire->policy(), new TransferBudget(262144, 262144));
         expect($result)->toBeInstanceOf(TransportBlocked::class)
             ->and($wire->receipts())->toHaveCount(2)
             ->and(DB::table(PackageSchema::tables()['attempts'])->count())->toBe(2);

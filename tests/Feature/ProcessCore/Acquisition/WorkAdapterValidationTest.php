@@ -134,7 +134,7 @@ test('Сохранение evidence сохраняет item scope и не объ
         DB::table('prc_adapter_health')->update(['state' => 'healthy']);
         $platform = DB::table('prc_platforms')->where('code', $f->code)->sole()->id;
         $result = app(AcquisitionValidation::class)->run($contract, $platform,
-            new RoutePolicy([new HttpRouteBinding($f->route->routeId)]), $f->plan(), $wire->policy(), $context,
+            new RoutePolicy([new HttpRouteBinding($f->routeId)]), $f->plan(), $wire->policy(), $context,
             function (PlatformOutbound $outbound, AcquisitionAssessment $assessment) use ($f, $context): StageFailedItem {
                 $response = $outbound->execute($f->plan(), $context);
                 expect($response)->toBeInstanceOf(TransportSucceeded::class);
@@ -186,7 +186,7 @@ test('a real-work canary cannot send after its parent loses authority', function
     try {
         [$f, $context, $contract] = workAdapterFixture($wire);
         $platform = DB::table('prc_platforms')->where('code', $f->code)->sole()->id;
-        app(AcquisitionValidation::class)->run($contract, $platform, new RoutePolicy([new HttpRouteBinding($f->route->routeId)]),
+        app(AcquisitionValidation::class)->run($contract, $platform, new RoutePolicy([new HttpRouteBinding($f->routeId)]),
             $f->plan(), $wire->policy(), $context, function (PlatformOutbound $outbound) use ($f, $context, $change): StageBlocked {
                 expect($outbound->execute($f->plan(), $context))->toBeInstanceOf(TransportSucceeded::class);
                 match ($change) {
