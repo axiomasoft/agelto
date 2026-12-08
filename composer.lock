@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "975bbd97515c93eb0aef1ae0053cd22c",
+    "content-hash": "31d1ae43bb66a0f2899ca18b07c1bcfc",
     "packages": [
         {
             "name": "anourvalar/eloquent-serialize",
@@ -363,7 +363,7 @@
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/core",
-                "reference": "75d79e61e8f880c807b9865a4ba03b7d2a805fdf"
+                "reference": "61983cf320f90cb39e58dc2ec26e57268518fab6"
             },
             "require": {
                 "php": "^8.4",
@@ -451,7 +451,7 @@
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/filament",
-                "reference": "6982f43e5f623dc962e7c90c6cf7d403db95f337"
+                "reference": "175f3808470b20a547e816b5afebbe033575ace9"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -514,7 +514,7 @@
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/panels",
-                "reference": "d018f11ed991bbc63b4460e6fc315a6f24c0f5eb"
+                "reference": "0a5f23f766bfde599c3845f8d6cb1e22fcf2e36e"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -580,7 +580,7 @@
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/plugins",
-                "reference": "eaebb60574c57d7b78d0dc5e602bbe3fb9211b33"
+                "reference": "c35a9033679cc893243a0aae2dc749214e2e7cf2"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.1",
@@ -647,7 +647,7 @@
             "dist": {
                 "type": "path",
                 "url": "local/vendors/packman/packages/schema",
-                "reference": "3e691df1976b8f65202d2feffbfd5b63f2fc1152"
+                "reference": "156ca2736a525200fabeda294df24755b93c2a63"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",

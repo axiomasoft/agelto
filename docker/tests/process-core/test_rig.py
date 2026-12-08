@@ -142,8 +142,8 @@ class RigGuardsTest(unittest.TestCase):
     def test_positive_resolved_compose_identity(self):
         self.assertEqual(rig.validate_config(self.config)["name"], "agelto_core_test")
 
-    def test_vendor_mounts_require_both_sanitized_readonly_snapshots(self):
-        for key in ("azguard", "proxyma"):
+    def test_vendor_mounts_require_every_sanitized_readonly_snapshot(self):
+        for key in rig.vendor_keys():
             target = "/var/www/html/local/vendors/" + key
             for mutation in ("missing", "writable", "foreign"):
                 config = copy.deepcopy(self.config)
@@ -1066,23 +1066,26 @@ class VendorDeliveryTest(unittest.TestCase):
         (self.root / "README.md").write_text("consumer fixture")
         self.commit(self.root)
         self.rows = []
-        for key in ("azguard", "proxyma"):
+        for key, catalogue in self.module.CATALOGUE.items():
             source = Path(self.temp.name) / key
             source.mkdir()
             self.git(source, "init", "--template=")
             packages = []
-            for suffix, folder in (("", "core"), ("-filament", "filament")):
-                directory = source / "packages" / folder
+            core_name = catalogue.packages["packages/core"]
+            version = "0.1.0" if catalogue.version_policy is self.module.VersionPolicy.SEMVER else "dev-main"
+            for path, name in catalogue.packages.items():
+                directory = source / path
                 directory.mkdir(parents=True)
-                name = "axiomasoft/proxyma-core" if key == "proxyma" and suffix == "" else "axiomasoft/" + key + suffix
                 manifest = {"name": name, "description": "private fixture", "license": "proprietary"}
-                if suffix:
-                    core_name = "axiomasoft/proxyma-core" if key == "proxyma" else "axiomasoft/" + key
+                if name != core_name:
                     manifest["require"] = {core_name: "self.version"}
+                elif key == "proxyma":
+                    # Like the real Proxyma core, pull every transitive vendor package in.
+                    manifest["require"] = {name: "0.1.0" for other in self.module.CATALOGUE.values()
+                                           if not other.direct for name in other.packages.values()}
                 (directory / "composer.json").write_text(json.dumps(manifest) + "\n")
-                (directory / "payload.txt").write_text(key + folder)
-                packages.append({"name": name, "path": "packages/" + folder,
-                                 "version": "0.1.0" if key == "proxyma" else "dev-main"})
+                (directory / "payload.txt").write_text(key + path)
+                packages.append({"name": name, "path": path, "version": version})
             (source / ".env").write_text("must never reach a snapshot")
             (source / "auth.json").write_text("credential fixture")
             self.commit(source)
@@ -1226,7 +1229,8 @@ class VendorDeliveryTest(unittest.TestCase):
             for package in row["packages"]:
                 repositories.append({"type": "path", "url": "local/vendors/" + row["key"] + "/" + package["path"],
                                      "options": {"symlink": False, "reference": "config", "versions": {package["name"]: package["version"]}}})
-                requirements[package["name"]] = package["version"]
+                if self.module.CATALOGUE[row["key"]].direct:
+                    requirements[package["name"]] = package["version"]
         (self.root / "composer.json").write_text(json.dumps({"name": "fixture/consumer", "license": "proprietary",
                                                             "repositories": repositories, "require": requirements}))
         env = {**os.environ, "COMPOSER_DISABLE_NETWORK": "1", "COMPOSER_HOME": str(self.root / "composer-home")}
@@ -1356,9 +1360,10 @@ class VendorDeliveryTest(unittest.TestCase):
         context = self.root / "context"
         context.mkdir()
         shutil.copy2(rig.ROOT / ".dockerignore", context / ".dockerignore")
-        for key in ("azguard", "proxyma"):
-            for folder in ("core", "filament"):
-                package = context / "local/vendors" / key / "packages" / folder
+        catalogue = rig.vendor_module().CATALOGUE
+        for key, repository in catalogue.items():
+            for path in repository.packages:
+                package = context / "local/vendors" / key / path
                 package.mkdir(parents=True)
                 for name in ("composer.json", "payload.php", ".env", "auth.json", "private.key"):
                     (package / name).write_text("fixture")
@@ -1371,9 +1376,9 @@ class VendorDeliveryTest(unittest.TestCase):
         result = subprocess.run(["docker", "build", "--output=type=local,dest=" + str(output), str(context)],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        for key in ("azguard", "proxyma"):
-            for folder in ("core", "filament"):
-                package = output / "local/vendors" / key / "packages" / folder
+        for key, repository in catalogue.items():
+            for path in repository.packages:
+                package = output / "local/vendors" / key / path
                 self.assertTrue((package / "composer.json").is_file())
                 self.assertTrue((package / "payload.php").is_file())
                 self.assertEqual(sorted(p.name for p in package.iterdir()), ["composer.json", "payload.php"])

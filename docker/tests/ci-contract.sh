@@ -53,9 +53,12 @@ grep -Fq 'php artisan filament:assets --no-interaction' "$core_setup"
 grep -Fq 'php artisan livewire:publish --assets --no-interaction' "$core_setup"
 grep -Fq 'DB_DATABASE: '\'':memory:'\''' "$core_setup"
 grep -Fq 'vendor_manifest.py --rows' "$vendor_setup"
-grep -Fq 'path: local/vendors/azguard' "$vendor_setup"
-grep -Fq 'path: local/vendors/proxyma' "$vendor_setup"
-[[ $(grep -Fc 'persist-credentials: false' "$vendor_setup") -eq 2 ]]
+# Every pinned vendor repository gets its own credential-free checkout.
+vendor_keys=$(python3 -B docker/scripts/vendor_manifest.py --rows | cut -f1)
+for key in $vendor_keys; do
+    grep -Fq "path: local/vendors/$key" "$vendor_setup"
+done
+[[ $(grep -Fc 'persist-credentials: false' "$vendor_setup") -eq $(wc -w <<< "$vendor_keys") ]]
 
 python3 - <<'PYCODE'
 import json
