@@ -20,7 +20,14 @@
   - Локально: `agelto-desktop-worker profile-start <имя>|--all`, `profile-stop <имя>|--all`, `profiles`, `doctor`.
   - Через PHP/сервер: `php artisan desktop:workstation start-profiles|stop-profiles|release-profiles --workstation=<UUID> [--profile=<имя>]`.
 - Перед запуском любого парсинга обязательно выполнить `agelto-desktop-worker doctor` и убедиться, что `sync_agent_running: true`, `managed_policy_valid: true`, `profile_native_hosts_ok: true`, `extension_versions_ok: true`.
-- Если `sync_agent_running: false` (например, после перезагрузки ПК): сначала проверь `systemctl --user status agelto-desktop-worker.service` и запусти `systemctl --user start agelto-desktop-worker.service`; если user-сервис ещё не установлен — предложи пользователю разовую установку через `tools/desktop-worker/packaging/install-systemd-user.sh --server ... --token ... --enable` (не запускай `daemon` внутри короткоживущего процесса агента на постоянку).
+- Если `sync_agent_running: false` (например, после перезагрузки ПК):
+  1. Если установлен `systemd --user` сервис `agelto-desktop-worker.service` — запусти его (`systemctl --user start agelto-desktop-worker.service`).
+  2. Иначе (локальный dev-стенд без `systemd`): **самостоятельно запусти `daemon` в фоне**, подгрузив `~/.config/agelto/desktop-worker.env`:
+     ```sh
+     set -a && source ~/.config/agelto/desktop-worker.env && set +a
+     setsid tools/desktop-worker/target/release/agelto-desktop-worker daemon --interval-ms 2000 --max-open-profiles 10 >/tmp/agelto-daemon.log 2>&1 < /dev/null &
+     ```
+     (Если `~/.config/agelto/desktop-worker.env` отсутствует — попроси токен или зарегистрируй станцию через `php artisan desktop:workstation register`).
 
 ## 4. Запуск и тихий мониторинг парсинга ЕИС
 
