@@ -74,6 +74,7 @@ test('concurrent manual commands serialize the current analysis and deduplicate 
         .'[$llm,$period]=unserialize(base64_decode('.$payload.'));'
         .'$connection=new \App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection($llm,\'https://fixture.test\',\Tests\Support\ProcessCore\FinancialFixtures::pricing(),$period,'
         .'new \App\Dto\Procurement\Platform\Definition\RequestProfile(\'fixture.analysis\',1,2,3,8000000,null,0,1,1,[],\App\Enums\Procurement\Network\ResponseKind::Binary,null,1),\'fixture-only\');'
+        .'app()->bind(\App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector::class, \Tests\Support\Doubles\DefaultEnvTargetSelector::class);'
         .'app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register($connection,preferred:true);'
         .'try {$work=app(\App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction::class)->run('
         .'\App\Models\Procurement\Ai\Analysis::query()->findOrFail('.$analysis->id.'),new \App\Dto\Procurement\Process\Primitives\ProcessUuid('.var_export($id, true).'));'
