@@ -10,8 +10,43 @@ import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
+from enum import Enum
 
-REPOSITORIES = {"azguard": "axiomasoft/azguard", "proxyma": "axiomasoft/proxyma"}
+
+class VersionPolicy(Enum):
+    """How a vendor repository versions the packages it ships."""
+    DEV_MAIN = "dev-main"
+    SEMVER = "semver"
+
+
+@dataclass(frozen=True)
+class VendorRepository:
+    """Allowlisted repository: its GitHub path and the exact package set it must ship."""
+    path: str
+    packages: dict[str, str]
+    version_policy: VersionPolicy
+    # Direct packages are required by composer.json; the rest arrive transitively.
+    direct: bool
+
+
+CATALOGUE = {
+    "azguard": VendorRepository(
+        "axiomasoft/azguard",
+        {"packages/core": "axiomasoft/azguard", "packages/filament": "axiomasoft/azguard-filament"},
+        VersionPolicy.DEV_MAIN, direct=True),
+    "proxyma": VendorRepository(
+        "axiomasoft/proxyma",
+        {"packages/core": "axiomasoft/proxyma-core", "packages/filament": "axiomasoft/proxyma-filament"},
+        VersionPolicy.SEMVER, direct=True),
+    "packman": VendorRepository(
+        "axiomasoft/packman",
+        {"packages/core": "axiomasoft/packman", "packages/schema": "axiomasoft/packman-schema",
+         "packages/plugins": "axiomasoft/packman-plugins", "packages/panels": "axiomasoft/packman-panels",
+         "packages/filament": "axiomasoft/packman-filament"},
+        VersionPolicy.SEMVER, direct=False),
+}
+REPOSITORIES = {key: repository.path for key, repository in CATALOGUE.items()}
 SEMVER = re.compile(
     r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
     r"(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
@@ -50,20 +85,21 @@ def load(path):
         packages = row["packages"]
         require(isinstance(packages, list) and packages, "packages must be nonempty")
         paths = set()
+        catalogue = CATALOGUE[key]
         for package in packages:
             require(isinstance(package, dict) and set(package) == {"name", "path", "version"}, "invalid package fields")
             name, subpath, version = (package[k] for k in ("name", "path", "version"))
-            core_name = "axiomasoft/proxyma-core" if key == "proxyma" else f"axiomasoft/{key}"
-            expected = {"packages/core": core_name, "packages/filament": f"axiomasoft/{key}-filament"}
+            expected = catalogue.packages
             require(isinstance(subpath, str) and subpath in expected and name == expected[subpath]
                     and name not in names and subpath not in paths, "invalid/duplicate package or path traversal")
             require(isinstance(version, str)
-                    and (SEMVER.fullmatch(version) is not None if key == "proxyma" else version == "dev-main"),
+                    and (SEMVER.fullmatch(version) is not None if catalogue.version_policy is VersionPolicy.SEMVER
+                         else version == VersionPolicy.DEV_MAIN.value),
                     "invalid package version")
             paths.add(subpath)
             names.add(name)
-        require(paths == {"packages/core", "packages/filament"}, "both package subpaths are required")
-        require(len({package["version"] for package in packages}) == 1, "UI/core versions must match")
+        require(paths == set(catalogue.packages), "every catalogued package subpath is required")
+        require(len({package["version"] for package in packages}) == 1, "repository packages must share one version")
     return rows
 
 
@@ -166,7 +202,9 @@ def composer_contract(root, rows):
             require(len(repos) == 1 and repos[0].get("type") == "path", "missing/duplicate Composer path repository")
             options = repos[0].get("options", {})
             require(options.get("symlink") is False and options.get("versions", {}).get(package["name"]) == package["version"], "Composer must copy the pinned version")
-            require(composer["require"].get(package["name"]) == package["version"], "Composer requirement differs")
+            requirement = composer["require"].get(package["name"])
+            require(requirement == package["version"] if CATALOGUE[row["key"]].direct else requirement is None,
+                    "Composer requirement differs")
             records = [p for p in locked if p["name"] == package["name"]]
             require(len(records) == 1, "missing/duplicate locked package")
             record = records[0]

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Proxyma\Panel;
 
 use App\Models\Procurement\Platform\Platform;
+use App\Support\Database\SqlRow;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Override;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
@@ -34,7 +36,7 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
             $like = '%'.substr($search, 0, 128).'%';
             $matchingHosts = $this->hostsMatchingPlatformSearch($search);
 
-            $query->where(static function ($q) use ($like, $matchingHosts): void {
+            $query->where(static function (Builder $q) use ($like, $matchingHosts): void {
                 $q->where('target_key', 'ilike', $like)
                     ->orWhere('canonical_origin', 'ilike', $like);
                 foreach ($matchingHosts as $host) {
@@ -44,8 +46,9 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
         }
 
         $options = [];
-        foreach ($query->get(['id', 'target_key', 'canonical_origin']) as $row) {
-            $options[(string) $row->id] = $this->formatLabel((string) $row->target_key, (string) $row->canonical_origin);
+        foreach ($query->get(['id', 'target_key', 'canonical_origin']) as $record) {
+            $row = SqlRow::from($record);
+            $options[$row->string('id')] = $this->formatLabel($row->string('target_key'), $row->string('canonical_origin'));
         }
 
         return $options;
@@ -55,12 +58,16 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
     public function label(string $targetId): ?string
     {
         $tenant = $this->tenants->resolve()->tenant->value;
-        $row = DB::table(PackageSchema::table('targets'))
+        $record = DB::table(PackageSchema::table('targets'))
             ->where('tenant_key', $tenant)
             ->where('id', $targetId)
             ->first(['target_key', 'canonical_origin']);
+        if ($record === null) {
+            return null;
+        }
+        $row = SqlRow::from($record);
 
-        return $row === null ? null : $this->formatLabel((string) $row->target_key, (string) $row->canonical_origin);
+        return $this->formatLabel($row->string('target_key'), $row->string('canonical_origin'));
     }
 
     public function formatLabel(string $targetKey, string $canonicalOrigin): string
@@ -72,7 +79,7 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
             ? "{$host}:{$port}"
             : $host;
 
-        $platformName = $this->platformMap()[$host] ?? null;
+        $platformName = self::platformMap()[$host] ?? null;
         $prefix = $platformName !== null ? "{$platformName} · " : '';
 
         if (preg_match('/^source:([0-9a-f-]{36})$/i', $targetKey, $matches) === 1) {
@@ -82,26 +89,27 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
         return "{$prefix}{$targetKey} ({$hostDisplay})";
     }
 
-    /** @return array<string, string> */
-    private function platformMap(): array
+    /**
+     * Memoized with once(): one platform query per process, as before, with a typed result and
+     * a cache that the test lifecycle flushes between tests.
+     *
+     * @return array<string, string>
+     */
+    private static function platformMap(): array
     {
-        static $map = null;
-
-        if ($map !== null) {
-            return $map;
-        }
-
-        $map = [];
-        foreach (Platform::query()->where('is_public', true)->get(['code', 'name', 'base_url']) as $platform) {
-            $host = parse_url((string) $platform->base_url, PHP_URL_HOST);
-            if (! is_string($host) || $host === '') {
-                continue;
+        return once(static function (): array {
+            $map = [];
+            foreach (Platform::query()->where('is_public', true)->get(['code', 'name', 'base_url']) as $platform) {
+                $host = parse_url((string) $platform->base_url, PHP_URL_HOST);
+                if (! is_string($host) || $host === '') {
+                    continue;
+                }
+                $short = str_contains($platform->name, '(ЕИС)') ? 'ЕИС' : $platform->name;
+                $map[strtolower($host)] = $short;
             }
-            $short = str_contains($platform->name, '(ЕИС)') ? 'ЕИС' : $platform->name;
-            $map[strtolower($host)] = $short;
-        }
 
-        return $map;
+            return $map;
+        });
     }
 
     /** @return list<string> */
@@ -113,7 +121,7 @@ final readonly class AgeltoBindingTargetResolver implements BindingTargetResolve
         }
 
         $hosts = [];
-        foreach ($this->platformMap() as $host => $name) {
+        foreach (self::platformMap() as $host => $name) {
             if (str_contains(mb_strtolower($name), $needle)) {
                 $hosts[] = $host;
             }

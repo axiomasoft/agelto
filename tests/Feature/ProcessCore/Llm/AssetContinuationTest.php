@@ -28,7 +28,6 @@ use App\Services\Llm\Providers\GeminiAssetClient;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
-use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;

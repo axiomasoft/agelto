@@ -9,7 +9,6 @@ use App\Models\User;
 use Illuminate\Support\Facades\Gate;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 use function Pest\Laravel\get;
 
 test('viewPulse — персонал панели (роль или суперадмин) проходит, гость без ролей — нет', function (): void {

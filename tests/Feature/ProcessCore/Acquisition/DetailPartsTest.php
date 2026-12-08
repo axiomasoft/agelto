@@ -56,7 +56,6 @@ use Tests\Support\ProcessCore\ContractFixtures;
 use Tests\Support\ProcessCore\DetailFixtures as F;
 use Tests\Support\ProcessCore\DetailFixtureSource;
 use Tests\Support\ProcessCore\FinalizeFixtures;
-use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\ListingFixtures;
 
 pest()->group('listing-coverage', 'document-storage-and-references');

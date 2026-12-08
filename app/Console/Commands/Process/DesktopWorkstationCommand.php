@@ -59,8 +59,7 @@ final class DesktopWorkstationCommand extends Command
         $routeProfile = $this->option('route-profile');
         $profileKey = is_string($routeProfile) && trim($routeProfile) !== '' ? trim($routeProfile) : null;
         if ($profileKey !== null) {
-            $tables = PackageSchema::tables();
-            $exists = DB::table($tables['route_profiles'])
+            $exists = DB::table(PackageSchema::table('route_profiles'))
                 ->where('tenant_key', TenantKey::SYSTEM)
                 ->where('profile_key', $profileKey)
                 ->whereNull('retired_at')

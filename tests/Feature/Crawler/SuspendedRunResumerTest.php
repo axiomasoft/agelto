@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Schema;
 use Tests\Support\ProcessCore\ExecutionFixtures as E;
 use Tests\Support\ProcessCore\FinalizeFixtures as F;
 use Tests\Support\ProcessCore\FixtureStageCheckpoint;
+use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\NetworkFixtures;
 
 function suspendedProcessWork(int $failures = 0): WorkId
@@ -98,7 +99,7 @@ test('expired target cooldown does not clear a manual pause or rewrite health fr
             'created_at' => now(), 'updated_at' => now(),
         ]);
         DB::table('pxm_target_health')->upsert([
-            'id' => \Tests\Support\ProcessCore\LedgerFixtures::uuid()->value, 'tenant_key' => 'system', 'target_id' => $target->id,
+            'id' => LedgerFixtures::uuid()->value, 'tenant_key' => 'system', 'target_id' => $target->id,
             'state' => 'open', 'availability' => 'unavailable', 'health_epoch' => 1, 'state_version' => 1,
             'open_until' => now()->subMinute(), 'recent_openings' => 1, 'created_at' => now(), 'updated_at' => now(),
         ], ['tenant_key', 'target_id'], ['state', 'open_until']);

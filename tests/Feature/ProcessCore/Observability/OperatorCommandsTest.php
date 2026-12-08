@@ -23,8 +23,6 @@ use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FixtureProviderRecoveryResolver;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
-use function Pest\Laravel\artisan;
-
 pest()->group('acquisition-operations');
 
 // Typed operator commands на реальном ledger: RBAC по ProcessControlPermission, optimistic version,

@@ -17,9 +17,9 @@ Production использует promoted неизменяемый `IMAGE_TAG` б
 
 ## Private Composer packages
 
-Перед сборкой выполните `make vendor:sync`. Он клонирует неизменяемый коммит AzGuard из
-`docker/private-vendors.lock.json` в игнорируемый `local/vendors/azguard`; checkout не является ни
-submodule, ни runtime-артефактом образа. Dockerfile копирует в стадию зависимостей только пути
+Перед сборкой выполните `make vendor:sync`. Он клонирует неизменяемые коммиты AzGuard, Proxyma и
+Packman из `docker/private-vendors.lock.json` в игнорируемые `local/vendors/{azguard,proxyma,packman}`;
+checkout не является ни submodule, ни runtime-артефактом образа. Dockerfile копирует в стадию зависимостей только пути
 пакетов из allowlist и исключает сырой checkout из финальной стадии `application`. Образы app,
 worker и Doctor несут точный SHA манифеста как OCI label и несекретную аттестацию сборки;
 production Doctor проверяет эту аттестацию и установленные пакеты из allowlist без checkout и

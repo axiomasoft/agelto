@@ -37,9 +37,10 @@ make bootstrap MODE=dev ENV_FILE=.env COMPOSE_PROJECT_NAME=agelto_dev \
   ADMIN_PASSWORD_FILE=/secure/path/initial-admin-password
 ```
 
-`local/vendors/azguard` — игнорируемый вложенный checkout, а не submodule. Отслеживаемый
-lock-манифест (`docker/private-vendors.lock.json`) закрепляет origin, полный SHA коммита и
-allowlist пакетов Composer. Перед сборкой выполните `make vendor:check`: он отказывает при
+`local/vendors/{azguard,proxyma,packman}` — игнорируемые вложенные checkout, а не submodule.
+Отслеживаемый lock-манифест (`docker/private-vendors.lock.json`) закрепляет для каждого
+репозитория origin, полный SHA коммита и allowlist пакетов Composer. Получите их командой
+`make vendor:sync`. Перед сборкой выполните `make vendor:check`: он отказывает при
 отсутствующем checkout, чужом origin, неверном SHA или грязном рабочем дереве пакета.
 
 `infra:preflight` нужен несекретный env-файл Compose и сгенерированные файлы `local/secrets/`.

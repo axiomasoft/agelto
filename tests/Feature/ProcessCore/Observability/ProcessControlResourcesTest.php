@@ -35,7 +35,6 @@ use Tests\Support\ProcessCore\FixtureProviderRecoveryResolver;
 use Tests\Support\ProcessCore\LedgerFixtures;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 pest()->group('acquisition-operations');
 

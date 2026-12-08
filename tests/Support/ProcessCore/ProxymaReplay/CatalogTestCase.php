@@ -10,9 +10,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use PDO;
+use Proxyma\Configuration\ProxymaOptions;
+use Proxyma\Contracts\Admission\OwnerAuthority;
 use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Contracts\Catalog\CatalogCommands;
-use Proxyma\Contracts\Admission\OwnerAuthority;
 use Proxyma\Contracts\Security\TlsTrustPolicy;
 use Proxyma\Domain\Catalog\ActorRef;
 use Proxyma\Domain\Catalog\CanonicalOrigin;
@@ -73,10 +74,10 @@ trait NativePackageReplay
             'proxyma.wire.digest_key' => 'isolated-consumer-replay-key-at-least-32-bytes']);
         DB::setDefaultConnection('proxyma_replay');
         $this->db = DB::connection('proxyma_replay');
-        $this->app->bind(\Proxyma\Configuration\ProxymaOptions::class, static function ($app): \Proxyma\Configuration\ProxymaOptions {
+        $this->app->bind(ProxymaOptions::class, static function ($app): ProxymaOptions {
             $raw = $app['config']->get('proxyma', []);
 
-            return \Proxyma\Configuration\ProxymaOptions::fromArray(is_array($raw) ? $raw : [], 'proxyma');
+            return ProxymaOptions::fromArray(is_array($raw) ? $raw : [], 'proxyma');
         });
         $this->app->forgetInstance(ConnectionScope::class);
         $this->app->forgetScopedInstances();

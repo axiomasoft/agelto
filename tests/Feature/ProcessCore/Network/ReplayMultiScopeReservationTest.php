@@ -20,6 +20,7 @@ use Proxyma\Domain\Execution\ScheduledPermit;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Execution\WireBody;
 use Proxyma\Domain\Execution\WireRequest;
+use Proxyma\Domain\Panels\BudgetScopeSchema;
 use Proxyma\Domain\Policy\BudgetConstraint;
 use Proxyma\Domain\Policy\PolicyScope;
 use Proxyma\Domain\Policy\TenantKey;
@@ -132,7 +133,7 @@ test('отклоняет reuse с другим cost body или route без д�
 
 test('predeclared contributor только сужает limits и вызывается до SQL transaction', function (): void {
     $calls = 0;
-    $extraScope = (new \Proxyma\Domain\Panels\BudgetScopeSchema('fixture.extra'))->prefix($this->tenant).'traffic:fixture';
+    $extraScope = (new BudgetScopeSchema('fixture.extra'))->prefix($this->tenant).'traffic:fixture';
     $this->budget($extraScope);
     $this->table('budgets')->where('scope_key', '<>', $this->scopeKey)->update(['max_inflight' => 10]);
     $this->contributor([new BudgetConstraint($extraScope, 100000, 1, 10), new BudgetConstraint($this->scopeKey, 1, 100, 100)], function () use (&$calls): void {
@@ -151,7 +152,7 @@ test('predeclared contributor только сужает limits и вызывае
 });
 
 test('missing extra materialization и cross-tenant scope дают hold без first-reserve UPSERT', function (): void {
-    $foreignScope = (new \Proxyma\Domain\Panels\BudgetScopeSchema('fixture.extra'))->prefix($this->tenant).'tenant:foreign';
+    $foreignScope = (new BudgetScopeSchema('fixture.extra'))->prefix($this->tenant).'tenant:foreign';
     $this->budget($foreignScope, new TenantKey('foreign'));
     $this->contributor([new BudgetConstraint($foreignScope, 1)]);
     $intent = $this->demandOperation();

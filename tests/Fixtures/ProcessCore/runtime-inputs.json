@@ -278,7 +278,7 @@
         {
             "provenance": "versioned AgentHub wire contract v2",
             "runtime": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json",
-            "sha256": "e926892c2ab1216dcc371d5755888a7a9b74eaa943d000c368809684b2e989ac",
+            "sha256": "f4f03c4c6212f29178df96d2b510aa77a6a548b1f8ef1b6d4398a1827b9e0531",
             "source": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json"
         },
         {
@@ -290,7 +290,7 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-column-mapper/0-extraction-column-mapper.md",
-            "sha256": "9a968638cf4c39bc81c976ad31191196863507570a415ebf3a15c88933e30ebc",
+            "sha256": "dd2b12a7b7c435d042eb4e6415925defeac5044e4da8b7f22113c2dd92aa6bb9",
             "source": "resources/estimates/ai/prompts/extraction-column-mapper/0-extraction-column-mapper.md"
         },
         {
@@ -310,10 +310,20 @@
             }
         },
         "proxyma": {
-            "commit": "5ce8b712a5b6cd564775ee8fc846f8b7f759a4da",
+            "commit": "9daa56a552b21971c1e692411892cd279bf0291f",
             "packages": {
-                "packages/core": "db9ad477e0cd50fa19464e5cd98cb703e7e40aed36e82c0746d4626baf1e98ad",
-                "packages/filament": "b983fc5d109b982bfdad1b2a90f1e5e22a608f82d67bc8925820691829d47ec0"
+                "packages/core": "0b60afe11b434f474d0386be78c6fefeacca1276645a98238982de5d30b292d5",
+                "packages/filament": "8b874b6e1ab74855d83e31c14ec203f29ef96689f8c529481d92eec36461879b"
+            }
+        },
+        "packman": {
+            "commit": "3b432693f3a16b4f08569849c94fc5ff9cc9291b",
+            "packages": {
+                "packages/core": "28ac6e5e470b162ae17e22aee48ae81940ee022bd8afd2ddbe083ada04d525e5",
+                "packages/schema": "6ad4d5ac16a64593aa9f658f6a5dbda529347fbddfde922b21fe0a21b49d6e79",
+                "packages/plugins": "f0b2f413ad0e5c4a95eb2776433a29de29d52f967c496883be9ac22b2077c0cb",
+                "packages/panels": "f62843c2f9f0d979dae7facb93c192c800647daa5d5a652e06e3dda51866f3df",
+                "packages/filament": "f369cd9107647f5883300b7d4bac1b1d97da1f71e20ef84ef2ea1c40eec31ec3"
             }
         }
     }

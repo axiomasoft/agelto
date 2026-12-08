@@ -25,7 +25,6 @@ use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Infrastructure\Database\PackageSchema;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
     $user = User::factory()->create();

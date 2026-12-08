@@ -1,5 +1,5 @@
 name: Set up pinned vendor sources
-description: Check out both repositories at the exact commits in the v2 vendor lock.
+description: Check out every vendor repository at the exact commit in the v2 vendor lock.
 runs:
   using: composite
   steps:
@@ -13,7 +13,7 @@ runs:
           repositories[$key]=$repository
           commits[$key]=$commit
         done <<< "$pins"
-        for key in azguard proxyma; do
+        for key in azguard proxyma packman; do
           printf '%s-repository=%s\n%s-commit=%s\n' \
             "$key" "${repositories[$key]}" "$key" "${commits[$key]}" >> "$GITHUB_OUTPUT"
         done
@@ -31,6 +31,13 @@ runs:
         ref: ${{ steps.pins.outputs.proxyma-commit }}
         path: local/vendors/proxyma
         persist-credentials: false
-    - name: Verify both checkouts
+    - name: Check out Packman
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ${{ steps.pins.outputs.packman-repository }}
+        ref: ${{ steps.pins.outputs.packman-commit }}
+        path: local/vendors/packman
+        persist-credentials: false
+    - name: Verify every checkout
       shell: bash
       run: bash docker/scripts/vendor-sync.sh --check

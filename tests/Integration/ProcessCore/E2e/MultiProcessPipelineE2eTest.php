@@ -21,8 +21,6 @@ use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 
-use function Pest\Laravel\artisan;
-
 pest()->group('e2e', 'daemon-reconciliation');
 
 beforeEach(function (): void {

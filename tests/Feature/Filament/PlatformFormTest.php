@@ -10,7 +10,6 @@ use App\Models\User;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 test('форма площадки сохраняет настройки обхода', function (): void {
     $operator = User::factory()->create();

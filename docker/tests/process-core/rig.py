@@ -147,7 +147,7 @@ def validate_config(config):
         env = service.get("environment", {})
         if name in {"app", "horizon", "scheduler"}:
             mounts = {m["target"]: m for m in service.get("volumes", [])}
-            for key in ("azguard", "proxyma"):
+            for key in vendor_keys():
                 mount = mounts.get("/var/www/html/local/vendors/" + key, {})
                 require(mount.get("type") == "bind" and mount.get("read_only") is True
                         and Path(mount.get("source", "")).resolve() == (RUNTIME_INPUTS / key).resolve(),
@@ -390,6 +390,11 @@ def vendor_module():
     return module
 
 
+def vendor_keys():
+    """Checkout keys of every pinned vendor repository, in lock order."""
+    return [row["key"] for row in vendor_module().load(ROOT / "docker/private-vendors.lock.json")]
+
+
 def verify_snapshot(vendor, row, files):
     require(vendor.is_dir() and not vendor.is_symlink(), "missing/unsafe dependency snapshot")
     require(run(["git", "-C", vendor, "rev-parse", "HEAD"]).stdout.strip() == row["commit"],
@@ -478,7 +483,7 @@ def composer_on_bridge(folder, name, *arguments, install=False):
             path.mkdir(exist_ok=True)
         mounts += ["--mount", f"type=bind,src={vendor},dst=/var/www/html/vendor",
                    "--mount", f"type=bind,src={cache},dst=/composer-cache"]
-        for key in ("azguard", "proxyma"):
+        for key in vendor_keys():
             mounts += ["--mount", f"type=bind,src={RUNTIME_INPUTS / key},dst=/var/www/html/local/vendors/{key},readonly"]
     result = run(["docker", "run", "--rm", "--network", "bridge", "--cap-drop=ALL",
                   "--security-opt=no-new-privileges", "--user", f"{os.getuid()}:{os.getgid()}",
