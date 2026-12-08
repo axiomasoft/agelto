@@ -132,6 +132,43 @@ Laravel parallel callback проверяет exact worker DB до миграци
 при boot и перед reset. Не заменяйте эту схему generic советом наследовать dev DB_HOST или
 принудительным sync для Integration: real Redis mode выбирается явно и проходит identity guard.
 
+### Изоляция по token
+
+Все ресурсы процесса выводит один класс `Tests\Support\TestIdentity` из `TEST_TOKEN`; его читают
+bootstrap, `TestFilesystemIsolation`, guards и маршрутизация БД. Без token работает serial runner
+с прежними значениями. С token процесс получает:
+
+- PostgreSQL `agelto_test_test_<token>` (то же имя, которое Laravel даёт Feature worker);
+- Redis prefix `agelto_core_test_t<token>:` и Horizon prefix `agelto_core_test_t<token>:horizon:`.
+  Prefix worker не начинается с prefix serial и чужого worker, поэтому очистка по маске не заденет чужие ключи;
+- каталог `storage/framework/testing/<token>`. Запущенный тестом процесс (Horizon, демоны) берёт собственный
+  `runtime-<pid>`, но сохраняет БД и Redis namespace родителя.
+
+Integration сценарии коммитят и запускают процессы ОС, поэтому не используют `RefreshDatabase`, и Laravel не
+переключал их на worker БД. Trait `RoutesToTokenDatabase` (подключён к `tests/Integration` в `tests/Pest.php`)
+создаёт БД worker, если её нет, восстанавливает сохранённый baseline перед сценарием и после него, а при первом
+использовании выполняет `migrate:fresh`. Процессы, запущенные через `tests/Support/ProcessCore/artisan.php`,
+переходят на БД родителя (`TokenDatabase::follow`). Для serial runner trait ничего не делает.
+`RedisFixtures::reset()` удаляет только ключи namespace текущего token вместо `FLUSHDB`.
+
+Параллельный запуск: каждый процесс получает свой token (`TEST_TOKEN=<имя>` либо индексы ParaTest), например
+три процесса `pest tests/Integration --shard=N/3` с разными token. Не используйте для проверок имена `1`, `2`, `3`,
+если эти БД заняты другим прогоном. БД worker не удаляются автоматически: `--drop-databases` относится к БД,
+которые создаёт Laravel parallel, а `RoutesToTokenDatabase` создаёт свои. Удаляйте `agelto_test_test_<token>`
+после ручных прогонов. Если прогон оборван (OOM, kill), его дочерние Horizon и демоны остаются жить и забирают
+задачи из очереди того же token: перед повторным запуском остановите все процессы `artisan.php` этого token.
+Kill-сценарии принимают только смерть дочернего процесса от SIGKILL (`ConcurrentTransactions::executeKilled`),
+любая другая ошибка воркера роняет тест.
+
+Измерения (все `tests/Integration`, 117 тестов, одна и та же команда, контейнер 3 CPU / 6 ГБ): serial 730 с;
+три процесса `--shard=N/3` с token `opt2a`, `opt2b`, `opt2c` — 377 / 172 / 195 с, то есть 377 с по времени
+всего прогона. Долгий шард один: `HorizonCrashTest` лежит в одном файле, а Pest делит шарды по файлам.
+Сами сценарии HorizonCrash: serial 375 с, три процесса с разными token и разными частями датасета около 135 с.
+
+Предел ускорения: срез 36 с (резерв финализации 15 с + запас очистки запроса 15 с + таймаут 4 с) и lease 44 с
+нельзя сокращать: при меньшем срезе attempt откладывается с `slice_exhausted` до отправки. Сценарии аварий
+Horizon ускоряются только параллельным запуском.
+
 После identity/connectivity guards install получает UTC timestamp через `clock_timestamp()`
 проверенного `core-postgres` и сверяет его с native PHP clock в `app`: PostgreSQL timezone — UTC,
 расхождение не больше 60 секунд, текущий UTC месяц совпадает. Этот единственный anchor передаётся
