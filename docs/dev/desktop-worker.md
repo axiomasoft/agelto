@@ -83,11 +83,43 @@ php artisan desktop:workstation status [--workstation=<UUID>]
 php artisan desktop:workstation bind --workstation=<UUID> --profile=<имя> --route=<UUID>
 php artisan desktop:workstation unbind --workstation=<UUID> --profile=<имя>
 php artisan desktop:workstation disable|enable|rotate-token --workstation=<UUID>
+php artisan desktop:workstation start-profiles --workstation=<UUID> [--profile=<имя>]
+php artisan desktop:workstation stop-profiles --workstation=<UUID> [--profile=<имя>]
+php artisan desktop:workstation release-profiles --workstation=<UUID> [--profile=<имя>]
 ```
 
 `register` и `rotate-token` печатают токен один раз; повторно его получить нельзя. Состояние
 станций и очередь видны на странице «Управление парсингом смет»
 ([инструкция оператора](../operators/how-to/connect-desktop-worker.md)).
+
+## Супервизор профилей браузера (API для PHP, админки и AI-агентов)
+
+Единым владельцем процессов браузера является `agelto-desktop-worker daemon`, запущенный как
+автономный `systemd --user` сервис (без `sudo`, переживает закрытие терминала и завершение
+AI-агента):
+
+```bash
+./tools/desktop-worker/packaging/install-systemd-user.sh \
+  --server https://agelto.example \
+  --token "<WORKSTATION_TOKEN>" \
+  --max-open-profiles 10 \
+  --enable
+```
+
+### Контракт управления для всех потребителей
+
+| Кто управляет | Способ запуска/остановки | Механизм |
+|---|---|---|
+| **PHP / админка / cron** | `DesktopWorkstationSyncService::setProfilesDesiredRunning($wsId, true\|false\|null, $profile)` или `php artisan desktop:workstation start-profiles\|stop-profiles\|release-profiles` | Пишет `metadata.desired_running` в `prc_desktop_profile_bindings`; `/api/desktop/v1/config` отдаёт `desired_running`, и `daemon` сам поднимает/останавливает профили на следующем цикле (2–3 сек) |
+| **AI-агент / локальный CLI** | `agelto-desktop-worker profile-start <имя>\|--all`, `profile-stop <имя>\|--all` | Короткая синхронная JSON-команда в `jobs.sync.sock`; браузер запускается через `setsid()` в `daemon`, процесс не привязан к сессии агента |
+| **Мониторинг / health check** | `agelto-desktop-worker profiles`, `agelto-desktop-worker doctor` | Показывает по каждому профилю `running`, `pid`, `startedAt`, `connected`, а также валидность managed-политики (`managed_policy_valid`) и Native Messaging (`profile_native_hosts_ok`) |
+
+### Гарантии и гайдлайн для AI-агентов
+
+- **Никогда не держите браузеры дочерними процессами агента (`profile-open`):** для запуска парсинга используйте `profile-start` (или `php artisan desktop:workstation start-profiles`). Если агент завершится, `daemon` и браузеры продолжат работу, а следующая сессия агента увидит их через `profiles` и `doctor`.
+- **Ровно 1 экземпляр браузера на профиль (синглтон):** `daemon` сериализует операции через mutex, проверяет `<profile>/browser.pid` + `/proc/<pid>/cmdline` + `SingletonLock` Chromium. Повторный `profile-start` идемпотентен и возвращает `{"status": "already_running", "pid": ...}`.
+- **Предохранитель по памяти:** `daemon --max-open-profiles N` (по умолчанию `10`) запрещает открывать больше `N` профилей одновременно.
+- **Проверка готовности перед запуском парсинга:** всегда начинайте с `agelto-desktop-worker doctor` — он проверяет наличие и валидность `/etc/opt/yandex/browser/policies/managed/agelto-extension.json`, права Native Messaging хостов, работу `daemon`, прокси и подключение расширений.
 
 ## Безопасность
 

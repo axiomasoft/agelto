@@ -797,15 +797,23 @@ final readonly class DesktopWorkstationSyncService
         $bindingRevision = self::intVal($binding->binding_revision);
         $routeId = self::nullableStr($binding->route_id);
 
+        $decodedMetadata = is_string($binding->metadata ?? null)
+            ? json_decode($binding->metadata, true, 16, JSON_THROW_ON_ERROR)
+            : null;
+        $desiredRunning = is_array($decodedMetadata)
+            && array_key_exists('desired_running', $decodedMetadata)
+            && is_bool($decodedMetadata['desired_running'])
+            ? $decodedMetadata['desired_running']
+            : null;
+
         $base = [
             'binding_id' => $bindingId,
             'platform_code' => $platformCode,
             'profile' => $profileName,
             'binding_revision' => $bindingRevision,
             'route_id' => $routeId,
-            'metadata' => is_string($binding->metadata ?? null)
-                ? json_decode($binding->metadata, true, 16, JSON_THROW_ON_ERROR)
-                : null,
+            'metadata' => $decodedMetadata,
+            'desired_running' => $desiredRunning,
         ];
 
         $descriptor = $this->computeDesiredDescriptor(
@@ -875,6 +883,68 @@ final readonly class DesktopWorkstationSyncService
             'mode' => 'proxy',
             'force_revoke' => false,
             'proxy' => $proxy,
+        ];
+    }
+
+    /**
+     * Задать желаемое состояние процесса браузера (`desired_running`) для профилей станции.
+     * `true` — демон автоматически поднимет профили; `false` — остановит; `null` — ручной режим.
+     *
+     * @return array{workstation_id: string, desired_running: ?bool, updated_profiles: list<string>}
+     */
+    public function setProfilesDesiredRunning(string $workstationId, ?bool $desiredRunning, ?string $profileName = null): array
+    {
+        if (! Str::isUuid($workstationId)) {
+            throw new \InvalidArgumentException("Invalid workstation UUID: {$workstationId}");
+        }
+
+        $exists = DB::table('prc_desktop_workstations')->where('id', $workstationId)->exists();
+        if (! $exists) {
+            throw new \DomainException("Workstation {$workstationId} not found.");
+        }
+
+        $query = DB::table('prc_desktop_profile_bindings')
+            ->where('workstation_id', $workstationId)
+            ->orderBy('profile_name');
+
+        if ($profileName !== null && trim($profileName) !== '') {
+            $query->where('profile_name', trim($profileName));
+        }
+
+        $bindings = $query->get(['id', 'profile_name', 'metadata']);
+        if ($profileName !== null && trim($profileName) !== '' && $bindings->isEmpty()) {
+            throw new \DomainException("Profile '{$profileName}' not found on workstation {$workstationId}.");
+        }
+
+        $updated = [];
+        foreach ($bindings as $binding) {
+            $meta = is_string($binding->metadata)
+                ? json_decode($binding->metadata, true, 16, JSON_THROW_ON_ERROR)
+                : [];
+            if (! is_array($meta)) {
+                $meta = [];
+            }
+
+            if ($desiredRunning === null) {
+                unset($meta['desired_running']);
+            } else {
+                $meta['desired_running'] = $desiredRunning;
+            }
+
+            DB::table('prc_desktop_profile_bindings')
+                ->where('id', $binding->id)
+                ->update([
+                    'metadata' => $meta === [] ? null : json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                    'updated_at' => DB::raw('clock_timestamp()'),
+                ]);
+
+            $updated[] = self::str($binding->profile_name);
+        }
+
+        return [
+            'workstation_id' => $workstationId,
+            'desired_running' => $desiredRunning,
+            'updated_profiles' => $updated,
         ];
     }
 

@@ -55,10 +55,28 @@ target/release/agelto-desktop-worker queue-card 340fa329-e394-4537-85ac-c4d60181
    php artisan desktop:workstation bind --workstation=<UUID> --profile=eis-1 --route=<ROUTE_UUID>
    php artisan desktop:workstation unbind --workstation=<UUID> --profile=eis-1
    ```
-2. **Запуск локального Rust-демона на рабочей станции** (токен передаётся **только** через переменную окружения, не в `argv`; правило `<-loopback>` в `--bypass` строго запрещено):
+2. **Запуск локального Rust-демона на рабочей станции** (рекомендуется через `systemd --user`, чтобы демон и профили браузера жили независимо от терминала и AI-агента; токен передаётся **только** через переменную окружения, не в `argv`; правило `<-loopback>` в `--bypass` строго запрещено):
    ```sh
+   # Автономный user-сервис (без sudo):
+   ./tools/desktop-worker/packaging/install-systemd-user.sh \
+     --server https://agelto.example \
+     --token "<TOKEN>" \
+     --max-open-profiles 10 \
+     --enable
+
+   # Или вручную для отладки:
    AGELTO_SYNC_URL=https://agelto.example AGELTO_SYNC_TOKEN=<TOKEN> \
-     target/release/agelto-desktop-worker daemon --interval-ms 3000
+     target/release/agelto-desktop-worker daemon --interval-ms 2000 --max-open-profiles 10
+   ```
+   **Управление профилями браузера через `daemon` (отвязано от терминала/агента, гарантированный синглтон 1 окно на профиль):**
+   ```sh
+   target/release/agelto-desktop-worker profile-start eis-1      # или --all
+   target/release/agelto-desktop-worker profile-stop eis-1       # или --all
+   target/release/agelto-desktop-worker profiles                 # running, pid, startedAt, connected
+   # Либо удалённо из PHP/админки через серверный флаг desired_running:
+   php artisan desktop:workstation start-profiles --workstation=<UUID> [--profile=eis-1]
+   php artisan desktop:workstation stop-profiles --workstation=<UUID> [--profile=eis-1]
+   php artisan desktop:workstation release-profiles --workstation=<UUID>
    ```
 3. **Инварианты безопасности и отказоустойчивости**:
    - **Fail-closed повсеместно**: управляемый профиль невозможно открыть через `profile-open` без активного локального прокси в демоне; при удалении/отключении/нездоровье маршрута или HTTP 401 от сервера расширение переводится в `blocked` (`127.0.0.1:1`) без прямого выхода.
