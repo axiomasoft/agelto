@@ -58,7 +58,7 @@ Pint, Rector в режиме проверки и весь набор тесто�
 | `process:control {action} {target}` | Команды оператора: `pause`, `resume`, `cancel-work`, `cancel-run`, `retry-fault`, `retry-failed-item`, `release-reviewed-listing`, `ack-incident` (`--user`, `--reason`, `--expected`) |
 | `process:daemon {relay\|reconcile\|feed\|project} [--health\|--alive]` | Демоны Process Core |
 | `process:schedule-acquisition` | Планирование обходов по расписанию (запускает планировщик) |
-| `process:sync-documents`, `process:sync-analysis` | Регистрация обработчиков и ёмкостей хранилища для скачивания и подготовки документов; регистрация источников анализа AgentHub (выполняются при развёртывании) |
+| `process:sync-documents`, `process:sync-analysis` | Регистрация обработчиков и ёмкостей хранилища для скачивания и подготовки документов; `process:sync-analysis` также открывает период бюджета и создаёт недостающие цели исполнения для аккаунтов `direct_api` (выполняются при развёртывании) |
 | `process:diagnose {platform} [--kind=] [--proxy-budgets]` | Проверки площадки по штатным данным; `--proxy-budgets` — бюджеты прокси и нагрузка за 5/60 минут |
 | `process:diagnostics [--json]` | Поиск зависших и аномальных состояний с агрегированным алертом |
 | `process:health-report [--sli] [--json]` | Отчёт о состоянии и операционные SLI |
