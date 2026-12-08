@@ -58,6 +58,9 @@ use Illuminate\Support\Str;
  * @property-read int $detail_cycle_seq
  * @property-read int $status_cycle_seq
  * @property-read Carbon|null $next_status_due_at
+ * @property Carbon|null $ignored_at
+ * @property-read int|null $documents_count Loaded by withCount() in the procurement list.
+ * @property-read int|null $estimates_count Loaded by withCount() in the procurement list.
  */
 #[UseFactory(ProcurementFactory::class)]
 #[Fillable([

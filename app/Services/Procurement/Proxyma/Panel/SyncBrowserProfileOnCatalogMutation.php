@@ -88,12 +88,10 @@ final readonly class SyncBrowserProfileOnCatalogMutation
 
     private function markEndpointBindingsPending(string $endpointId, string $status): void
     {
-        $routeIds = DB::table(PackageSchema::table('routes'))
-            ->where('endpoint_id', $endpointId)
-            ->pluck('id')
-            ->filter(static fn (mixed $id): bool => is_string($id))
-            ->values()
-            ->all();
+        $routeIds = array_values(array_filter(
+            DB::table(PackageSchema::table('routes'))->where('endpoint_id', $endpointId)->pluck('id')->all(),
+            is_string(...),
+        ));
 
         $this->markRouteBindingsPending($routeIds, $status);
     }
