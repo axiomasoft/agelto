@@ -599,8 +599,12 @@ test('parentEligiblePairs и eligiblePairs используют partial index pr
     }
 
     // Verify PostgreSQL planner uses prc_process_work_fairness_idx for the loose index scan + EXISTS probe.
+    // The fixture tables hold a handful of rows and have no statistics, so the planner's choice between the
+    // index and a scan is arbitrary; ANALYZE plus no seqscan/bitmap scan makes the index the only legal path.
+    DB::statement('ANALYZE prc_process_work');
     DB::transaction(function () use ($pairQueries): void {
         DB::statement('SET LOCAL enable_seqscan = off');
+        DB::statement('SET LOCAL enable_bitmapscan = off');
         $plan = implode("\n", array_map(
             static fn (object $row): string => (string) $row->{'QUERY PLAN'},
             DB::select('EXPLAIN (COSTS OFF) '.$pairQueries[1]['sql'], $pairQueries[1]['bindings']),
