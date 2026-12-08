@@ -45,6 +45,21 @@ final class ScreeningStageCodec implements StagePayloadCodec
         if ($checkpoint->deterministicNative) {
             $payload['deterministic_native'] = true;
         }
+        if ($checkpoint->columnMapperReaskOrdinal > 0) {
+            $payload['column_mapper_reask_ordinal'] = $checkpoint->columnMapperReaskOrdinal;
+        }
+        if ($checkpoint->hybridExcelCompleted) {
+            $payload['hybrid_excel_completed'] = true;
+        }
+        if ($checkpoint->hybridExcelEscalated) {
+            $payload['hybrid_excel_escalated'] = true;
+        }
+        if ($checkpoint->hybridEscalationReason !== null) {
+            $payload['hybrid_escalation_reason'] = $checkpoint->hybridEscalationReason;
+        }
+        if ($checkpoint->hybridOutputHash !== null) {
+            $payload['hybrid_output_hash'] = $checkpoint->hybridOutputHash;
+        }
 
         return new VersionedPayload(CanonicalJson::encode($payload), 2);
     }
@@ -52,16 +67,46 @@ final class ScreeningStageCodec implements StagePayloadCodec
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
     {
         $r = $this->reader($payload);
+        $optionalV2Keys = [
+            'deterministic_native',
+            'column_mapper_reask_ordinal',
+            'hybrid_excel_completed',
+            'hybrid_excel_escalated',
+            'hybrid_escalation_reason',
+            'hybrid_output_hash',
+        ];
+        $presentOptional = array_values(array_filter(
+            $optionalV2Keys,
+            static fn (string $k): bool => property_exists($r->object, $k),
+        ));
         $allowed = $payload->schemaVersion === 1
             ? ['reask_ordinal', 'result', 'blocked']
-            : ['reask_ordinal', 'result', 'blocked', 'discovery', ...(property_exists($r->object, 'deterministic_native') ? ['deterministic_native'] : [])];
+            : ['reask_ordinal', 'result', 'blocked', 'discovery', ...$presentOptional];
         $r->keys($allowed);
         $blocked = $r->isNull('blocked') ? null : $r->string('blocked');
         $deterministicNative = property_exists($r->object, 'deterministic_native') && $r->object->deterministic_native === true;
+        $columnMapperReask = property_exists($r->object, 'column_mapper_reask_ordinal') ? $r->integer('column_mapper_reask_ordinal') : 0;
+        $hybridCompleted = property_exists($r->object, 'hybrid_excel_completed') && $r->object->hybrid_excel_completed === true;
+        $hybridEscalated = property_exists($r->object, 'hybrid_excel_escalated') && $r->object->hybrid_excel_escalated === true;
+        $hybridReason = property_exists($r->object, 'hybrid_escalation_reason') && ! $r->isNull('hybrid_escalation_reason')
+            ? $r->string('hybrid_escalation_reason')
+            : null;
+        $hybridOutputHash = property_exists($r->object, 'hybrid_output_hash') && ! $r->isNull('hybrid_output_hash')
+            ? $r->string('hybrid_output_hash')
+            : null;
 
-        return new ScreeningProgress($r->integer('reask_ordinal'), $r->object->result === null ? null :
-            (new ScreeningContract)->restore(CanonicalJson::encode($r->object('result')->object)),
-            $blocked === null ? null : BlockedReason::from($blocked), discovery: $payload->schemaVersion === 1 || $r->isNull('discovery') ? null : DiscoveryCheckpoint::restore(CanonicalJson::encode($r->object('discovery')->object)), deterministicNative: $deterministicNative);
+        return new ScreeningProgress(
+            reaskOrdinal: $r->integer('reask_ordinal'),
+            result: $r->object->result === null ? null : (new ScreeningContract)->restore(CanonicalJson::encode($r->object('result')->object)),
+            blocked: $blocked === null ? null : BlockedReason::from($blocked),
+            discovery: $payload->schemaVersion === 1 || $r->isNull('discovery') ? null : DiscoveryCheckpoint::restore(CanonicalJson::encode($r->object('discovery')->object)),
+            deterministicNative: $deterministicNative,
+            columnMapperReaskOrdinal: $columnMapperReask,
+            hybridExcelCompleted: $hybridCompleted,
+            hybridExcelEscalated: $hybridEscalated,
+            hybridEscalationReason: $hybridReason,
+            hybridOutputHash: $hybridOutputHash,
+        );
     }
 
     public function encodeResult(ValidatedStageResult $result): VersionedPayload
@@ -78,6 +123,9 @@ final class ScreeningStageCodec implements StagePayloadCodec
         if ($result->deterministicNative) {
             $payload['deterministic_native'] = true;
         }
+        if ($result->hybridExcel) {
+            $payload['hybrid_excel'] = true;
+        }
 
         return new VersionedPayload(CanonicalJson::encode($payload), 1);
     }
@@ -88,12 +136,24 @@ final class ScreeningStageCodec implements StagePayloadCodec
             throw new \InvalidArgumentException('Unsupported screening result codec.');
         }
         $r = $this->reader($payload);
-        $allowed = ['run_id', 'work_id', 'result', ...(property_exists($r->object, 'deterministic_native') ? ['deterministic_native'] : [])];
+        $allowed = [
+            'run_id',
+            'work_id',
+            'result',
+            ...(property_exists($r->object, 'deterministic_native') ? ['deterministic_native'] : []),
+            ...(property_exists($r->object, 'hybrid_excel') ? ['hybrid_excel'] : []),
+        ];
         $r->keys($allowed);
         $deterministicNative = property_exists($r->object, 'deterministic_native') && $r->object->deterministic_native === true;
+        $hybridExcel = property_exists($r->object, 'hybrid_excel') && $r->object->hybrid_excel === true;
 
-        return new ScreeningCompleted(new ProcessUuid($r->string('run_id')), new WorkId(new ProcessUuid($r->string('work_id'))),
-            (new ScreeningContract)->restore(CanonicalJson::encode($r->object('result')->object)), $deterministicNative);
+        return new ScreeningCompleted(
+            runId: new ProcessUuid($r->string('run_id')),
+            sourceWorkId: new WorkId(new ProcessUuid($r->string('work_id'))),
+            result: (new ScreeningContract)->restore(CanonicalJson::encode($r->object('result')->object)),
+            deterministicNative: $deterministicNative,
+            hybridExcel: $hybridExcel,
+        );
     }
 
     private function reader(VersionedPayload $payload): PayloadReader

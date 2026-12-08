@@ -11,16 +11,20 @@ use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Gold\WorksheetCellReader;
 use App\Services\Procurement\Prepare\PreparedArtifactPublisher;
+use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
+use App\Services\Procurement\Prepare\Spreadsheet\RawSpreadsheetNumericReader;
 use App\Services\Procurement\Prepare\Spreadsheet\SpreadsheetSheetFilter;
 use App\Settings\DocumentAcquisitionSettings;
 use App\Support\Config\TypedConfig;
 use App\Support\Time\Monotonic;
 use Illuminate\Database\QueryException;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Ods as OdsReader;
 use PhpOffice\PhpSpreadsheet\Reader\Xls as XlsReader;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
+use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -313,12 +317,16 @@ final readonly class TextGridRenderer
                 return false;
             }
 
+            $rawNumerics = in_array($extension, ['xlsx', 'ods'], true)
+                ? RawSpreadsheetNumericReader::extract($realPath, $extension)
+                : [];
+
             /** @var array<int, array{values: array<int, array<int, string>>, columns: list<int>}> $sheetCache */
             $sheetCache = [];
-            $extractSheet = function (Worksheet $sheet) use (&$sheetCache): array {
+            $extractSheet = function (Worksheet $sheet) use (&$sheetCache, $rawNumerics): array {
                 $key = spl_object_id($sheet);
                 if (! isset($sheetCache[$key])) {
-                    $values = $this->collectValues($sheet);
+                    $values = $this->collectValues($sheet, $rawNumerics[$sheet->getTitle()] ?? []);
                     $this->applyMerges($sheet->getMergeCells(), $values);
                     ksort($values, SORT_NUMERIC);
                     $values = array_filter($values, static fn (array $rowValues): bool => $rowValues !== []);
@@ -332,7 +340,7 @@ final readonly class TextGridRenderer
             $filter = $this->sheetFilter ?? new SpreadsheetSheetFilter;
             $filtered = $filter->filter($allSheets, static fn (Worksheet $sheet): bool => $extractSheet($sheet)['values'] !== []);
 
-            $lines = [];
+            $lines = [DeterministicSpreadsheetEstimateParser::TEXT_GRID_ESCAPED_MARKER];
             $totalRows = 0;
             $visibleSheetsMeta = [];
             $previews = [];
@@ -437,7 +445,7 @@ final readonly class TextGridRenderer
 
             $cells = [];
             foreach ($columns as $column) {
-                $cells[] = $rowValues[$column] ?? '';
+                $cells[] = DeterministicSpreadsheetEstimateParser::escapeTextGridCell($rowValues[$column] ?? '');
             }
 
             $rowLine = $row."\t".implode("\t", $cells);
@@ -481,16 +489,27 @@ final readonly class TextGridRenderer
     }
 
     /**
+     * @param  array<int, array<int, string>>  $sheetRawNumerics
      * @return array<int, array<int, string>> карта значений `[row][column] => value`, только
      *                                        существующие непустые ячейки
      */
-    private function collectValues(Worksheet $sheet): array
+    private function collectValues(Worksheet $sheet, array $sheetRawNumerics = []): array
     {
         $values = [];
 
         foreach ($sheet->getCellCollection()->getCoordinates() as $coordinate) {
             [$column, $row] = Coordinate::indexesFromString($coordinate);
             $cell = $sheet->getCell($coordinate);
+
+            $isNumericCell = $cell->getDataType() === DataType::TYPE_NUMERIC
+                || ($cell->isFormula() && is_numeric($cell->getOldCalculatedValue()));
+            if ($isNumericCell
+                && isset($sheetRawNumerics[$row][$column])
+                && ! Date::isDateTime($cell, $cell->isFormula() ? $cell->getOldCalculatedValue() : null)) {
+                $values[$row][$column] = $sheetRawNumerics[$row][$column];
+
+                continue;
+            }
 
             try {
                 $rawValue = $cell->getCalculatedValue();

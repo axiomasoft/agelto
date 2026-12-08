@@ -26,14 +26,29 @@ final readonly class LibreOfficeConverter
 
     public function toPdf(string $inputPath, string $outputDir, ?float $deadlineAt = null, ?ExecutionContext $execution = null): string
     {
+        return $this->convertToFormat($inputPath, $outputDir, 'pdf', $deadlineAt, $execution);
+    }
+
+    public function toXlsx(string $inputPath, string $outputDir, ?float $deadlineAt = null, ?ExecutionContext $execution = null): string
+    {
+        return $this->convertToFormat($inputPath, $outputDir, 'xlsx', $deadlineAt, $execution);
+    }
+
+    private function convertToFormat(
+        string $inputPath,
+        string $outputDir,
+        string $format,
+        ?float $deadlineAt = null,
+        ?ExecutionContext $execution = null,
+    ): string {
         try {
             $source = $this->tools->inputPath($inputPath);
             $deadline = $this->deadline($deadlineAt);
 
-            return $this->tools->inWorkspace(prefix: 'soffice_', operation: function (string $directory) use ($source, $inputPath, $outputDir, $deadline, $execution): string {
-                $sandboxOutput = $directory.'/'.pathinfo($source, PATHINFO_FILENAME).'.pdf';
+            return $this->tools->inWorkspace(prefix: 'soffice_', operation: function (string $directory) use ($source, $inputPath, $outputDir, $format, $deadline, $execution): string {
+                $sandboxOutput = $directory.'/'.pathinfo($source, PATHINFO_FILENAME).'.'.$format;
                 $this->tools->run(
-                    command: $this->conversionCommand(directory: $directory, source: $source, target: $sandboxOutput),
+                    command: $this->conversionCommand(directory: $directory, source: $source, target: $sandboxOutput, format: $format),
                     directory: $directory,
                     execution: $execution,
                     deadline: $deadline,
@@ -41,7 +56,7 @@ final readonly class LibreOfficeConverter
                     reportStderr: true,
                 );
 
-                $outputPath = rtrim($outputDir, '/').'/'.pathinfo($inputPath, PATHINFO_FILENAME).'.pdf';
+                $outputPath = rtrim($outputDir, '/').'/'.pathinfo($inputPath, PATHINFO_FILENAME).'.'.$format;
                 $this->tools->copyOutput(
                     source: $sandboxOutput,
                     target: $outputPath,
@@ -62,7 +77,7 @@ final readonly class LibreOfficeConverter
     }
 
     /** @return non-empty-list<string> */
-    private function conversionCommand(string $directory, string $source, string $target): array
+    private function conversionCommand(string $directory, string $source, string $target, string $format = 'pdf'): array
     {
         $binary = $this->stringConfig('ai.tools.soffice_bin');
         $executable = (new ExecutableFinder)->find($binary);
@@ -76,7 +91,7 @@ final readonly class LibreOfficeConverter
                     throw new RuntimeException('Не удалось подготовить скрипт экспорта LibreOffice.');
                 }
 
-                return ['python3', $exporter, $kit, $source, $target];
+                return ['python3', $exporter, $kit, $source, $target, $format];
             }
         }
 
@@ -88,7 +103,7 @@ final readonly class LibreOfficeConverter
             '--nofirststartwizard',
             '--norestore',
             "-env:UserInstallation=file://{$directory}/profile",
-            '--convert-to', 'pdf',
+            '--convert-to', $format,
             '--outdir', $directory,
             $source,
         ];

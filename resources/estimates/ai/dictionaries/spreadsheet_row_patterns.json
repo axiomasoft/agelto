@@ -24,15 +24,15 @@
       "canonical_key": "subtotal",
       "match_mode": "regex",
       "sort_order": 20,
-      "description": "Промежуточные итоги разделов/подразделов.",
-      "aliases": ["(?:итого|всего)\\s+по\\s+(?:под)?разделу", "^\\s*итого\\b"]
+      "description": "Промежуточные итоги разделов/подразделов/глав.",
+      "aliases": ["(?:итого|всего)\\s+по\\s+(?:(?:под)?разделу|главе)", "^\\s*итого\\b"]
     },
     {
       "canonical_key": "section",
       "match_mode": "regex",
       "sort_order": 30,
-      "description": "Заголовок раздела сметы.",
-      "aliases": ["^\\s*раздел\\b"]
+      "description": "Заголовок раздела или главы сметы.",
+      "aliases": ["^\\s*(?:раздел|глава)\\b"]
     },
     {
       "canonical_key": "subsection",

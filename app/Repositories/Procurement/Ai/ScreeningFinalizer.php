@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Dto\Llm\Routing\AllTargetsExhausted;
+use App\Dto\Llm\Routing\ResolvedExecutionTarget;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
 use App\Dto\Procurement\Ai\Screening\ScreeningCompleted;
@@ -22,6 +24,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
+use App\Enums\Llm\ComplexityTier;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
@@ -89,6 +92,12 @@ final readonly class ScreeningFinalizer implements StageResultRepository
                 if ($progress->deterministicNative && $this->isStructuredXmlRepresentation($run->representationId)) {
                     return;
                 }
+                if (! $progress->hybridExcelCompleted
+                    && ! $progress->hybridExcelEscalated
+                    && $progress->blocked === null
+                    && $this->matchesCommittedScreeningProgress($input, $progress)) {
+                    return;
+                }
                 throw new \LogicException('New screening output requires receipt consumption.');
             }
 
@@ -100,14 +109,43 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         if ($link === null) {
             throw new \LogicException('Screening receipt/input identity mismatch.');
         }
-        $expectedLlm = $this->mapping->effectiveContext($run, $link->workId);
+        $expectedLlm = $this->mapping->effectiveContext($run, $link->workId, $progress->consumedPurpose);
+        $expectedInputHash = match (true) {
+            $progress->consumedPurpose === TaskPurpose::ColumnMapper => $run->columnMapperInputHash()->hex,
+            $progress->consumedRange !== null => $run->discoveryInputHash($progress->consumedRange)->hex,
+            default => $run->screeningInputHash()->hex,
+        };
         if ($receipt->call->authorization->physicalCallId !== $physical || $receipt->call->recipeHash !== $run->recipe->hash->hex
-            || $receipt->call->context != $expectedLlm || $receipt->call->inputHash !== ($progress->consumedRange === null ? $run->screeningInputHash()->hex : $run->discoveryInputHash($progress->consumedRange)->hex)
+            || $receipt->call->context != $expectedLlm || $receipt->call->inputHash !== $expectedInputHash
             || $receipt->call->purpose !== OperationPurpose::Generate || $receipt->assessment->outcome !== ReceiptOutcome::Success) {
             throw new \LogicException('Screening receipt/input identity mismatch.');
         }
         $this->ledger->acceptReceiptLocked($receipt);
         $this->mapping->consumeLocked(work: $link->workId, physical: $physical);
+
+        if ($progress->consumedPurpose === TaskPurpose::ColumnMapper) {
+            if ($progress->hybridExcelCompleted) {
+                $payload = $progress->hybridResultPayload;
+                $expectedHash = $progress->hybridOutputHash;
+                if (! is_array($payload)
+                    || ! is_string($expectedHash)
+                    || ! is_string($payload['canonical_json'] ?? null)
+                    || ($payload['physical_call_id'] ?? null) !== $physical
+                    || ($payload['output_hash'] ?? null) !== $expectedHash
+                    || hash('sha256', $payload['canonical_json']) !== $expectedHash) {
+                    throw new \LogicException('Hybrid excel result payload must match committed receipt and output hash.');
+                }
+                $this->mapping->storeHybridExcelResultLocked($run->id, $payload);
+            } elseif ($progress->hybridExcelEscalated && is_array($progress->hybridEscalationPayload)) {
+                $escalationPayload = $progress->hybridEscalationPayload;
+                if (($escalationPayload['physical_call_id'] ?? null) !== $physical) {
+                    throw new \LogicException('Hybrid escalation payload must match committed receipt.');
+                }
+                $this->mapping->storeHybridEscalationLocked($run->id, $escalationPayload);
+            }
+        } elseif ($progress->result instanceof ScreeningOutputV2 || $progress->result instanceof ScreeningResult) {
+            $this->resolveAndStoreColumnMapperContextIfEligible($run, $progress->result);
+        }
     }
 
     public function storeResult(WorkInput $input, ValidatedStageResult $result): array
@@ -134,6 +172,7 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $accepted = $checkpoint?->stageProgress;
         if (! $accepted instanceof ScreeningProgress || $accepted->result === null || $accepted->blocked !== null
             || $accepted->deterministicNative !== $result->deterministicNative
+            || $accepted->hybridExcelCompleted !== $result->hybridExcel
             || ! $checkpoint->providerRecoveryPlan instanceof NoProviderRecovery || $this->mapping->active($result->sourceWorkId) !== null
             || CanonicalJson::encode($accepted->result->toArray()) !== $canonical) {
             throw new \LogicException('Screening completion must reference its committed accepted progress.');
@@ -151,20 +190,53 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $isTrack1Native = $result->deterministicNative
             && $guard?->analysisTrack === ComplexityGuard::TRACK_1_NATIVE
             && $metrics->representationKind === RepresentationKind::StructuredXml->value;
+        $isTrack2aHybrid = $result->hybridExcel
+            && in_array($guard?->analysisTrack, [ComplexityGuard::TRACK_2A_HYBRID_EXCEL, ComplexityGuard::TRACK_2A_SMETA_RU_STRUCTURED], true)
+            && $metrics->representationKind === RepresentationKind::TextGrid->value;
+        $wasHybridEscalated = $accepted->hybridExcelEscalated;
+
+        $effectiveTier = $guard?->complexityTier;
+        $effectiveTrack = $guard?->analysisTrack;
+        if ($wasHybridEscalated) {
+            $effectiveTier = $effectiveTier === ComplexityTier::High ? ComplexityTier::High : ComplexityTier::Medium;
+            $effectiveTrack = ComplexityGuard::TRACK_3_LLM;
+        }
 
         $successors = [];
         if ($decision->disposition === ScreeningDisposition::Extract) {
             if ($isTrack1Native) {
                 $successors[] = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
+            } elseif ($isTrack2aHybrid) {
+                $storedHybrid = $this->mapping->hybridExcelResult($run->id);
+                if ($storedHybrid === null
+                    || ! is_string($storedHybrid['canonical_json'] ?? null)
+                    || ($accepted->hybridOutputHash !== null && ($storedHybrid['output_hash'] ?? null) !== $accepted->hybridOutputHash)) {
+                    throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
+                }
+                $successors[] = new PublicationInput($run->id, $run->recipe->hash, $run->generation);
             } else {
                 if ($guard !== null) {
                     /** @var ScreeningOutputV2|ScreeningResult $screening */
-                    $targetRequest = ($this->complexityGuard ?? new ComplexityGuard)->buildExtractionTargetRequest(
-                        $screening,
-                        $guard,
-                        $metrics,
-                        $run->documentVersionId,
-                    );
+                    if ($wasHybridEscalated) {
+                        $targetRequest = new TargetSelectionRequest(
+                            docType: $screening->document_type->value,
+                            purpose: TaskPurpose::Rows,
+                            tier: $effectiveTier,
+                            requiresRawPdfVision: $guard->requiresRawPdfVision,
+                            estimatedInputTokens: $metrics->estimatedInputTokens,
+                            pageCount: max(1, $metrics->pageCount),
+                            isScanned: $guard->requiresRawPdfVision || $metrics->ocrPageRatio >= 0.50,
+                            expectedPrefixReuses: 2,
+                            documentVersionId: $run->documentVersionId,
+                        );
+                    } else {
+                        $targetRequest = ($this->complexityGuard ?? new ComplexityGuard)->buildExtractionTargetRequest(
+                            $screening,
+                            $guard,
+                            $metrics,
+                            $run->documentVersionId,
+                        );
+                    }
                     $this->mapping->storeDocumentRoutingInputs($run->documentVersionId, $targetRequest);
                     $this->resolveAndStoreExtractionContext($run->id, $targetRequest);
                 }
@@ -187,8 +259,8 @@ final readonly class ScreeningFinalizer implements StageResultRepository
             $canonical,
             $schemaVersion,
             $decision->disposition->value,
-            $guard?->complexityTier->value,
-            $guard?->analysisTrack,
+            $effectiveTier?->value,
+            $effectiveTrack,
             $run->id->value,
         ]);
         if ($updated !== 1) {
@@ -227,6 +299,82 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         );
 
         return PrepareRoutingMetrics::fromRepresentationRow($row);
+    }
+
+    private function matchesCommittedScreeningProgress(ScreeningInput $input, ScreeningProgress $progress): bool
+    {
+        if ($progress->result === null) {
+            return false;
+        }
+
+        $work = LedgerRow::one(
+            "SELECT checkpoint::text AS checkpoint, checkpoint_schema_version FROM prc_process_work
+             WHERE stage='screening' AND document_version_id=? AND state='running' AND input_hash=decode(?,'hex')
+             ORDER BY updated_at DESC LIMIT 1",
+            [$input->documentVersionId, WorkStoreRepository::inputHash((new ProcessPayloadCodec)->encodeInput($input)->json ?? '')->hex],
+        );
+        if ($work === null || $work->nullableString('checkpoint') === null) {
+            return false;
+        }
+
+        $checkpoint = (new ProcessPayloadCodec([new ScreeningStageCodec]))->decodeCheckpoint(
+            new VersionedPayload($work->nullableString('checkpoint'), $work->nullableInt('checkpoint_schema_version')),
+        );
+        $accepted = $checkpoint?->stageProgress;
+
+        return $accepted instanceof ScreeningProgress
+            && $accepted->result !== null
+            && $accepted->blocked === null
+            && $accepted->discovery === null
+            && ! $accepted->hybridExcelCompleted
+            && ! $accepted->hybridExcelEscalated
+            && CanonicalJson::encode($accepted->result->toArray()) === CanonicalJson::encode($progress->result->toArray());
+    }
+
+    private function resolveAndStoreColumnMapperContextIfEligible(
+        AnalysisRunSnapshot $run,
+        ScreeningOutputV2|ScreeningResult $screening,
+    ): void {
+        if ($this->mapping->columnMapperContext($run->id) !== null || ! Schema::hasTable('llm_routing_policies')) {
+            return;
+        }
+
+        $metrics = $this->loadRoutingMetrics($run->representationId);
+        $guard = ($this->complexityGuard ?? new ComplexityGuard)->evaluate($screening, $metrics);
+        if (! in_array($guard->analysisTrack, [ComplexityGuard::TRACK_2A_HYBRID_EXCEL, ComplexityGuard::TRACK_2A_SMETA_RU_STRUCTURED], true)) {
+            return;
+        }
+
+        $docType = $screening->document_type->value;
+        $hasActivePolicy = DB::table('llm_routing_policies')
+            ->where('purpose', TaskPurpose::ColumnMapper->value)
+            ->whereIn('document_type', [$docType, 'any'])
+            ->where('is_active', true)
+            ->exists();
+        if (! $hasActivePolicy) {
+            return;
+        }
+
+        $container = Container::getInstance();
+        $resolver = $this->smartResolver ?? ($container->bound(SmartTargetResolver::class) ? $container->make(SmartTargetResolver::class) : null);
+        if ($resolver === null) {
+            return;
+        }
+
+        $resolved = $resolver->resolve(new TargetSelectionRequest(
+            docType: $docType,
+            purpose: TaskPurpose::ColumnMapper,
+            tier: ComplexityTier::Low,
+            requiresRawPdfVision: false,
+            estimatedInputTokens: $metrics->estimatedInputTokens,
+            pageCount: 1,
+            isScanned: false,
+            expectedPrefixReuses: 1,
+            documentVersionId: $run->documentVersionId,
+        ));
+        if ($resolved instanceof ResolvedExecutionTarget) {
+            $this->mapping->storeColumnMapperContext($run->id, SmartTargetResolver::toPinnedContext($resolved));
+        }
     }
 
     private function resolveAndStoreExtractionContext(ProcessUuid $runId, TargetSelectionRequest $request): void

@@ -16,9 +16,11 @@ is_active: true
 Жёсткие правила распознавания сметных форм:
 
 1. **12-графки по Приказу № 421/пр (БИМ vs РИМ) — КРИТИЧЕСКОЕ РАЗЛИЧЕНИЕ:**
-   - **Приложение № 2 (БИМ, `bim_421_12col`, `base_index`):** 9-я графа — `cost_coefficients` (коэффициенты), **10-я графа — `total_price_base`** (всего в базисном уровне цен), 11-я графа — `index_value` (индекс пересчёта), 12-я графа — `total_price_curr`.
-   - **Приложение № 3 (РИМ, `rim_421_12col`, `resource_index`):** 9-я графа — `index_value` (индекс / ГЭСН-индекс), **10-я графа — `unit_price_curr`** (сметная стоимость на единицу в текущем уровне цен), 11-я графа — `cost_coefficients`, 12-я графа — `total_price_curr`.
-   - Проверяй различие **одновременно** по объединённому тексту 2–3-строчной шапки И по соотношению чисел в первых строках данных (`quantity × unit_price_curr ≈ total_price_curr` vs `total_price_base × index ≈ total_price_curr`).
+   - **Приложение № 2 (БИМ, `bim_421_12col`, `base_index`) — два допустимых варианта граф 8–12:**
+     - Вариант через итог: 8-я — `unit_price_base`, 9-я — `cost_coefficients`, **10-я — `total_price_base`** (`qty × unit_price_base × coeff`), 11-я — `index_value`, 12-я — `total_price_curr` (`total_price_base × index_value`).
+     - Канонический поединичный вариант: **9-я — `unit_price_base`**, **10-я — `index_value`**, **11-я — `unit_price_curr`** (`col9 × col10`), 12-я — `total_price_curr` (`qty × col11 = qty × col9 × col10`).
+   - **Приложение № 3 (РИМ, `rim_421_12col`, `resource_index`):** 8-я — `unit_price_base`, 9-я — `index_value` (индекс / ГЭСН-индекс), **10-я — `unit_price_curr`** (`col8 × col9`), 11-я — `cost_coefficients`, 12-я — `total_price_curr` (`qty × col10 × col11`).
+   - Проверяй различие **одновременно** по объединённому тексту 2–3-строчной шапки И по соотношению чисел в первых строках данных.
 2. **11-графка МДС 81-35 (`mds_81_35_11col`):** учитывай объединённые шапки «Стоимость единицы, руб.» (гр. 5–7) против «Общая стоимость, руб.» (гр. 8–10), возможную перестановку гр. 6/7 и совмещённую гр. 4 «Количество и ед. изм.».
 3. **КС-2 (`ks2_okud_0322005`, 8 граф), КС-3 (`ks3_okud_0322001`, 6 граф → `ks3_from_start`, `ks3_ytd`, `ks3_period`), ВОР (`vor_3_01`, 7 граф → `qty_formula`, `vor_project_link`, ценовые колонки = `null`).**
 

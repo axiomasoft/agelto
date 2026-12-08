@@ -17,6 +17,7 @@ use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Providers\AgentHubWireCodec;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Llm\Schema\CanonicalSchemaValidator;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use Database\Seeders\ParsingDictionarySeeder;
 use Database\Seeders\PromptSeeder;
@@ -507,4 +508,100 @@ test('AttachedEstimateContract сохраняет диапазон 16 целых
     );
     expect(fn () => $contract->validate(CanonicalJson::encode($payload17), $schema))
         ->toThrow(InvalidArgumentException::class, 'Число сметы выходит за пределы допустимой точности.');
+});
+
+test('AttachedEstimateContract различает subtotal_no_vat (Итого по смете = 20) и grand_total (Всего = 24.40) по TotalKind', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = $contract::schema();
+    $payload = validV2AttachedPayload(
+        estimateOverrides: ['total_amount' => '24.40'],
+        rowOverrides: [
+            'quantity' => '2.000',
+            'unit_price_curr' => '10.00',
+            'total_price_curr' => '20.00',
+            'modifiers' => [],
+        ],
+    );
+    $payload['estimates'][0]['totals'] = [
+        [
+            'node_id' => 't1',
+            'parent_id' => null,
+            'label' => 'Итого по смете',
+            'kind' => 'subtotal_no_vat',
+            'rate' => null,
+            'value' => '20.00',
+            'chapter_number' => null,
+            'source_location' => 'sheet:1:row:10',
+        ],
+        [
+            'node_id' => 't2',
+            'parent_id' => null,
+            'label' => 'НДС 22%',
+            'kind' => 'vat',
+            'rate' => '22.00',
+            'value' => '4.40',
+            'chapter_number' => null,
+            'source_location' => 'sheet:1:row:11',
+        ],
+        [
+            'node_id' => 't3',
+            'parent_id' => null,
+            'label' => 'Всего',
+            'kind' => 'grand_total',
+            'rate' => null,
+            'value' => '24.40',
+            'chapter_number' => null,
+            'source_location' => 'sheet:1:row:12',
+        ],
+    ];
+
+    $validated = $contract->validate(CanonicalJson::encode($payload), $schema);
+    expect($validated['estimates'][0]['total_amount'])->toBe('24.40');
+});
+
+test('AttachedEstimateContract::validateLocalPayload валидирует 1000-строчную смету с длинными именами (>1 MiB даже на 100 строк), а удалённый CanonicalSchemaValidator держит лимит 1 MiB', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = $contract::schema();
+    $payload = validV2AttachedPayload(
+        estimateOverrides: ['total_amount' => '100000.00'],
+        totalOverrides: [
+            'label' => 'Всего',
+            'kind' => 'grand_total',
+            'value' => '100000.00',
+        ],
+    );
+
+    $templateRow = $payload['estimates'][0]['rows'][0];
+    $templateRow['resources'] = [];
+    $templateRow['modifiers'] = [];
+    $templateRow['quantity'] = '1.000';
+    $templateRow['unit_price_curr'] = '100.00';
+    $templateRow['total_price_curr'] = '100.00';
+    // ~11 KiB per row name -> even 100 rows exceed 1 MiB, total > 11 MiB!
+    $veryLongPrefix = str_repeat('Очень длинное описание строительно-монтажной позиции с подробными характеристиками. ', 70);
+
+    $rows = [];
+    for ($i = 1; $i <= 1000; $i++) {
+        $rows[] = [
+            ...$templateRow,
+            'row_index' => $i,
+            'source_position_number' => (string) $i,
+            'name' => $veryLongPrefix.' Поз. '.$i,
+            'source_location' => 'ЛСР!A'.$i,
+        ];
+    }
+    $payload['estimates'][0]['rows'] = $rows;
+    $payload['estimates'][0]['passport']['rows_expected'] = 1000;
+
+    $rawJson = CanonicalJson::encode($payload);
+    expect(strlen($rawJson))->toBeGreaterThan(1_048_576);
+
+    $remoteCheck = (new CanonicalSchemaValidator)->validate($rawJson, $schema);
+    expect($remoteCheck->valid())->toBeFalse()
+        ->and($remoteCheck->splitRequired)->toBeTrue()
+        ->and($remoteCheck->errors)->toBe(['response_size_limit']);
+
+    $validated = $contract->validateLocalPayload($payload, $schema);
+    expect($validated['estimates'][0]['rows'])->toHaveCount(1000)
+        ->and($validated['estimates'][0]['total_amount'])->toBe('100000.00');
 });

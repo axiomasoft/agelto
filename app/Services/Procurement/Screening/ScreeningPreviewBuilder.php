@@ -10,6 +10,7 @@ use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Settings\EstimateParsingSettings;
 use Illuminate\Database\QueryException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
@@ -735,6 +736,9 @@ final readonly class ScreeningPreviewBuilder
         $current = null;
 
         foreach ($lines as $line) {
+            if (trim($line) === DeterministicSpreadsheetEstimateParser::TEXT_GRID_ESCAPED_MARKER) {
+                continue;
+            }
             if (str_starts_with($line, '## SHEET: ')) {
                 if ($current !== null) {
                     $sheets[] = $current;

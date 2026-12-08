@@ -10,6 +10,7 @@ use App\Dto\Llm\Requests\StructuredTask;
 use App\Dto\Llm\Requests\TaskManifest;
 use App\Dto\Llm\Requests\TaskSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
@@ -24,6 +25,7 @@ use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Services\Llm\Contracts\PromptScopeRegistry;
 use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Schema\ProviderSchemaCompiler;
+use App\Services\Procurement\Extraction\Pipeline\ColumnMapperSemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Screening\ScreeningContract;
@@ -57,7 +59,9 @@ final readonly class AnalysisRecipeFactory
             new DiscoverySemanticValidator(new PageRange(0, 1)));
         $rows = new StructuredTask(PageExtractionOutput::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:rows'), PageExtractionOutput::class), TaskPurpose::Rows,
             new ExtractionSemanticValidator(new PageRange(0, 1), 1, ['page:0' => 0]));
-        $manifest = new TaskManifest(array_map(static fn (StructuredTask $task): TaskSnapshot => new TaskSnapshot($task->purpose, $task->prompt, $task->schema), [$screening, $discovery, $rows]));
+        $columnMapper = new StructuredTask(ColumnMapperOutput::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:column_mapper'), ColumnMapperOutput::class), TaskPurpose::ColumnMapper,
+            new ColumnMapperSemanticValidator);
+        $manifest = new TaskManifest(array_map(static fn (StructuredTask $task): TaskSnapshot => new TaskSnapshot($task->purpose, $task->prompt, $task->schema), [$screening, $discovery, $rows, $columnMapper]));
         foreach ($manifest->tasks as $task) {
             (new ProviderSchemaCompiler)->compile($task->schema);
         }

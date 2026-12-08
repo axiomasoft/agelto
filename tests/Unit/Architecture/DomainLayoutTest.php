@@ -32,7 +32,8 @@ function alignedDomainLayoutLayers(): array
             'root' => ['OperationFailed', 'UnknownReportFormat', 'InvalidEvalDiffPayload'],
             // Network — typed outbound control exits, без переключения legacy callers.
             // Document — typed head/storage dependency failures.
-            'subareas' => ['Ai', 'Crawler', 'Document', 'Health', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process', 'Proxy'],
+            // Extraction — typed deterministic Track 1/Track 2a parse fallback exceptions.
+            'subareas' => ['Ai', 'Crawler', 'Document', 'Extraction', 'Health', 'Network', 'Parsing', 'Platform', 'Prepare', 'Process', 'Proxy'],
         ],
         // , Completion Notes: три файла ядра закупки остаются в корне.
         'App\Dto\Procurement' => [

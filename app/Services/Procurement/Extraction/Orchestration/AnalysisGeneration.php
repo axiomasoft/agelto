@@ -14,6 +14,7 @@ use App\Dto\Llm\Routing\AllTargetsExhausted;
 use App\Dto\Llm\Routing\ResolvedExecutionTarget;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
@@ -59,8 +60,10 @@ use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
+use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
 use Illuminate\Container\Container;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /** One explicit operation per subrange/reask; recovery never enters the authorization branch. */
@@ -130,6 +133,21 @@ final readonly class AnalysisGeneration
         );
     }
 
+    /** @param StructuredTask<ColumnMapperOutput> $task */
+    public function columnMapperReceipt(AnalysisRunSnapshot $run, int $ordinal, StructuredTask $task, ExecutionContext $context): VerifiedReceipt
+    {
+        $this->ensureColumnMapperContextPinned($run);
+
+        return $this->operation(
+            run: $run,
+            inputHash: $run->columnMapperInputHash(),
+            ordinal: $ordinal,
+            task: $task,
+            context: $context,
+            fields: ['task_purpose' => TaskPurpose::ColumnMapper->value],
+        );
+    }
+
     /**
      * @template T of \Spatie\LaravelData\Data
      *
@@ -145,8 +163,8 @@ final readonly class AnalysisGeneration
         array $fields,
     ): VerifiedReceipt {
         $lease = $context->lease();
-        $llmContext = $this->mapping->effectiveContext($run, $lease->workId);
-        if ($llmContext->provider === 'deterministic' && $llmContext->account === 'native') {
+        $llmContext = $this->mapping->effectiveContext($run, $lease->workId, $task->purpose);
+        if ($task->purpose !== TaskPurpose::ColumnMapper && $llmContext->provider === 'deterministic' && $llmContext->account === 'native') {
             $llmContext = $this->resolveFallbackContext($run, $lease, $task->purpose);
         }
         $agentHub = $llmContext->provider === 'agenthub';
@@ -158,6 +176,8 @@ final readonly class AnalysisGeneration
         $connection = $this->connections->for($llmContext);
         if ($task->purpose === TaskPurpose::Screening) {
             $text = ($this->previewBuilder ?? new ScreeningPreviewBuilder($this->representation))->buildForRun($run, $context);
+        } elseif ($task->purpose === TaskPurpose::ColumnMapper) {
+            $text = (new HybridExcelTrack($this->representation))->buildMapperPreviewForRun($run, $context);
         } else {
             $text = $this->representation->text(run: $run, context: $context);
             if ($run->source !== null) {
@@ -184,7 +204,7 @@ final readonly class AnalysisGeneration
             inputHash: $inputHash->hex,
             purpose: OperationPurpose::Generate,
             semanticReaskOrdinal: $ordinal,
-            replayIntentId: $this->mapping->effectiveReplayIntentId($run->id, $lease->workId),
+            replayIntentId: $this->mapping->effectiveReplayIntentId($run->id, $lease->workId, $task->purpose),
         );
         $generation = new ProviderGenerationInput(
             system: $task->prompt,
@@ -354,7 +374,7 @@ final readonly class AnalysisGeneration
                 && $receipt->assessment->cost !== null
                 && bccomp($receipt->assessment->cost, '0', 8) === 0);
 
-        $priorState = $this->mapping->failoverState($lease->workId);
+        $priorState = $this->mapping->failoverState($lease->workId, $purpose);
         $hopCount = $priorState['hop_count'] ?? 0;
         $excludedIds = array_values(array_unique([...($priorState['excluded_account_ids'] ?? []), $account->id]));
         $maxHops = (new SafeLlmSettings)->routing()['max_failover_hops'];
@@ -399,6 +419,7 @@ final readonly class AnalysisGeneration
                 context: SmartTargetResolver::toPinnedContext($failoverOutcome),
                 hopCount: $hopCount + 1,
                 excludedAccountIds: $excludedIds,
+                purpose: $purpose,
             );
 
             throw new OperationDenied('provider_failover_retry', retryAfterSeconds: 1);
@@ -570,6 +591,56 @@ final readonly class AnalysisGeneration
         }
     }
 
+    private function ensureColumnMapperContextPinned(AnalysisRunSnapshot $run): void
+    {
+        if ($this->mapping->columnMapperContext($run->id) !== null) {
+            return;
+        }
+
+        if (! Schema::hasTable('llm_routing_policies')) {
+            return;
+        }
+
+        $prior = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
+        $docType = $prior['doc_type'] ?? 'estimate';
+
+        $hasActivePolicy = DB::table('llm_routing_policies')
+            ->where('purpose', TaskPurpose::ColumnMapper->value)
+            ->whereIn('document_type', [$docType, 'any'])
+            ->where('is_active', true)
+            ->exists();
+
+        if (! $hasActivePolicy) {
+            return;
+        }
+
+        $resolver = $this->resolveSmartResolver();
+        if ($resolver === null) {
+            return;
+        }
+
+        $resolved = $resolver->resolve(new TargetSelectionRequest(
+            docType: $docType,
+            purpose: TaskPurpose::ColumnMapper,
+            tier: ComplexityTier::Low,
+            requiresRawPdfVision: false,
+            estimatedInputTokens: $prior['estimated_input_tokens'] ?? 0,
+            pageCount: 1,
+            isScanned: false,
+            expectedPrefixReuses: 1,
+            preferredMode: null,
+            documentVersionId: $run->documentVersionId,
+        ));
+
+        if ($resolved instanceof AllTargetsExhausted) {
+            $retryAfterSeconds = max(1, $resolved->nextRetryAt->getTimestamp() - time());
+
+            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+        }
+
+        $this->mapping->storeColumnMapperContext($run->id, SmartTargetResolver::toPinnedContext($resolved));
+    }
+
     private function recoveredReceipt(AnalysisRunSnapshot $run, ContentHash $inputHash, ExecutionLease $lease, TaskPurpose $purpose): ?VerifiedReceipt
     {
         $pinned = $lease->checkpoint?->providerRecoveryPlan;
@@ -580,7 +651,7 @@ final readonly class AnalysisGeneration
         }
         if ($mapping !== null) {
             $call = $this->requests->get($mapping->physicalCallId);
-            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId);
+            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId, $purpose);
             if ($mapping->analysisRunId->value !== $run->id->value || $mapping->expectedWorkInputHash->hex !== $lease->inputHash->hex
                 || $call->recipeHash !== $run->recipe->hash->hex || $call->context != $expectedLlm
                 || $call->inputHash !== $inputHash->hex || $call->purpose !== OperationPurpose::Generate) {

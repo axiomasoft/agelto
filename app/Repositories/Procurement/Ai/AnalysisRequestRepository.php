@@ -15,6 +15,8 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\ComplexityTier;
+use App\Enums\Llm\TaskPurpose;
+use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -34,7 +36,13 @@ final class AnalysisRequestRepository
 
     private const string EXTRACTION_CONTEXT_GROUP = 'llm_run_extraction_context';
 
+    private const string COLUMN_MAPPER_CONTEXT_GROUP = 'llm_run_column_mapper_context';
+
     private const string FAILOVER_STATE_GROUP = 'llm_work_failover';
+
+    private const string HYBRID_EXCEL_RESULT_GROUP = 'hybrid_excel_result';
+
+    private const string HYBRID_EXCEL_ESCALATION_GROUP = 'hybrid_excel_escalation';
 
     public function __construct(private readonly ProcessPayloadCodec $codec) {}
 
@@ -189,8 +197,13 @@ final class AnalysisRequestRepository
     /**
      * @param  list<string>  $excludedAccountIds
      */
-    public function persistFailoverState(WorkId $workId, PinnedLlmContext $context, int $hopCount, array $excludedAccountIds): void
-    {
+    public function persistFailoverState(
+        WorkId $workId,
+        PinnedLlmContext $context,
+        int $hopCount,
+        array $excludedAccountIds,
+        ?TaskPurpose $purpose = null,
+    ): void {
         $now = now();
         $payload = json_encode([
             'context' => json_decode($context->json, true, flags: JSON_THROW_ON_ERROR),
@@ -200,7 +213,7 @@ final class AnalysisRequestRepository
         ], JSON_THROW_ON_ERROR);
 
         DB::table('prc_settings')->updateOrInsert(
-            ['group' => self::FAILOVER_STATE_GROUP, 'name' => $workId->value->value],
+            ['group' => self::FAILOVER_STATE_GROUP, 'name' => $this->failoverStateKey($workId, $purpose)],
             ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
         );
     }
@@ -208,7 +221,7 @@ final class AnalysisRequestRepository
     /**
      * @return ?array{context: PinnedLlmContext, hop_count: int, excluded_account_ids: list<string>}
      */
-    public function failoverState(WorkId $workId): ?array
+    public function failoverState(WorkId $workId, ?TaskPurpose $purpose = null): ?array
     {
         if (! Schema::hasTable('prc_settings')) {
             return null;
@@ -216,7 +229,7 @@ final class AnalysisRequestRepository
 
         $raw = DB::table('prc_settings')
             ->where('group', self::FAILOVER_STATE_GROUP)
-            ->where('name', $workId->value->value)
+            ->where('name', $this->failoverStateKey($workId, $purpose))
             ->value('payload');
 
         if (! is_string($raw) || $raw === '') {
@@ -279,13 +292,60 @@ final class AnalysisRequestRepository
         }
     }
 
-    public function effectiveContext(AnalysisRunSnapshot $run, ?WorkId $workId): PinnedLlmContext
+    public function storeColumnMapperContext(ProcessUuid $runId, PinnedLlmContext $context): void
     {
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::COLUMN_MAPPER_CONTEXT_GROUP, 'name' => $runId->value],
+            ['locked' => false, 'payload' => $context->json, 'created_at' => $now, 'updated_at' => $now],
+        );
+    }
+
+    public function columnMapperContext(ProcessUuid $runId): ?PinnedLlmContext
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::COLUMN_MAPPER_CONTEXT_GROUP)
+            ->where('name', $runId->value)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        try {
+            return PinnedLlmContext::restore($raw);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    public function effectiveContext(AnalysisRunSnapshot $run, ?WorkId $workId, ?TaskPurpose $purpose = null): PinnedLlmContext
+    {
+        if ($purpose === TaskPurpose::ColumnMapper) {
+            if ($workId !== null && ($mapperFailover = $this->failoverState($workId, TaskPurpose::ColumnMapper)) !== null) {
+                return $mapperFailover['context'];
+            }
+
+            if (($mapper = $this->columnMapperContext($run->id)) !== null) {
+                return $mapper;
+            }
+
+            throw new OperationDenied('column_mapper_context_missing');
+        }
+
         if ($workId === null) {
             return $run->recipe->llm;
         }
 
-        if (($failover = $this->failoverState($workId)) !== null) {
+        if (($failover = $this->failoverState($workId, $purpose)) !== null) {
             return $failover['context'];
         }
 
@@ -294,6 +354,15 @@ final class AnalysisRequestRepository
         }
 
         return $run->recipe->llm;
+    }
+
+    private function failoverStateKey(WorkId $workId, ?TaskPurpose $purpose = null): string
+    {
+        if ($purpose === TaskPurpose::ColumnMapper) {
+            return $workId->value->value.':'.$purpose->value;
+        }
+
+        return $workId->value->value;
     }
 
     private function isExtractionWork(WorkId $workId): bool
@@ -308,14 +377,185 @@ final class AnalysisRequestRepository
         ) !== null;
     }
 
-    public function effectiveReplayIntentId(ProcessUuid $runId, WorkId $workId): string
+    public function effectiveReplayIntentId(ProcessUuid $runId, WorkId $workId, ?TaskPurpose $purpose = null): string
     {
-        $failover = $this->failoverState($workId);
+        $failover = $this->failoverState($workId, $purpose);
         if ($failover === null || $failover['hop_count'] <= 0) {
             return $runId->value;
         }
 
-        return ProcessUuid::derived('failover:'.$runId->value.':'.$workId->value->value.':'.$failover['hop_count'])->value;
+        $suffix = $purpose === TaskPurpose::ColumnMapper
+            ? ':'.$purpose->value
+            : '';
+
+        return ProcessUuid::derived('failover:'.$runId->value.':'.$workId->value->value.$suffix.':'.$failover['hop_count'])->value;
+    }
+
+    /**
+     * Atomically commits the Track 2a hybrid result bound to its receipt & output hash
+     * inside an active WorkFinalizer transaction so an expired worker can never overwrite
+     * an already-accepted payload.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function storeHybridExcelResultLocked(ProcessUuid $runId, array $payload): void
+    {
+        CallerTransaction::require('Hybrid excel result commit');
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $existing = $this->hybridExcelResult($runId);
+        if ($existing !== null) {
+            $sameHash = ($existing['output_hash'] ?? null) === ($payload['output_hash'] ?? null);
+            $sameCall = ($existing['physical_call_id'] ?? null) === ($payload['physical_call_id'] ?? null);
+            if ($sameHash && $sameCall) {
+                return;
+            }
+            throw new \LogicException('Hybrid excel result conflict: accepted payload cannot be overwritten.');
+        }
+
+        $now = now();
+        $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $inserted = DB::table('prc_settings')->insertOrIgnore([
+            'group' => self::HYBRID_EXCEL_RESULT_GROUP,
+            'name' => $runId->value,
+            'locked' => true,
+            'payload' => $encoded,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        if ($inserted !== 1) {
+            throw new \LogicException('Hybrid excel result conflict: concurrent commit already accepted.');
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    public function storeHybridExcelResult(ProcessUuid $runId, array $payload): void
+    {
+        $this->storeHybridExcelResultLocked($runId, $payload);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function hybridExcelResult(ProcessUuid $runId): ?array
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::HYBRID_EXCEL_RESULT_GROUP)
+            ->where('name', $runId->value)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        try {
+            $decoded = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+            if (! is_array($decoded)) {
+                return null;
+            }
+
+            $out = [];
+            foreach ($decoded as $key => $value) {
+                if (is_string($key)) {
+                    $out[$key] = $value;
+                }
+            }
+
+            return $out;
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $telemetry
+     */
+    public function storeHybridEscalationLocked(ProcessUuid $runId, array $telemetry): void
+    {
+        CallerTransaction::require('Hybrid excel escalation commit');
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        if ($this->hybridExcelResult($runId) !== null) {
+            throw new \LogicException('Hybrid escalation conflict: accepted hybrid result already exists.');
+        }
+
+        $existing = $this->hybridEscalation($runId);
+        if ($existing !== null) {
+            $existingCall = $existing['physical_call_id'] ?? null;
+            $newCall = $telemetry['physical_call_id'] ?? null;
+            if ($existingCall !== null && $newCall !== null && $existingCall !== $newCall) {
+                throw new \LogicException('Hybrid escalation conflict: escalation already committed for another call.');
+            }
+        }
+
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::HYBRID_EXCEL_ESCALATION_GROUP, 'name' => $runId->value],
+            ['locked' => true, 'payload' => json_encode($telemetry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'created_at' => $now, 'updated_at' => $now],
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $telemetry
+     */
+    public function storeHybridEscalation(ProcessUuid $runId, array $telemetry): void
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::HYBRID_EXCEL_ESCALATION_GROUP, 'name' => $runId->value],
+            ['locked' => false, 'payload' => json_encode($telemetry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'created_at' => $now, 'updated_at' => $now],
+        );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function hybridEscalation(ProcessUuid $runId): ?array
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::HYBRID_EXCEL_ESCALATION_GROUP)
+            ->where('name', $runId->value)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        try {
+            $decoded = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+            if (! is_array($decoded)) {
+                return null;
+            }
+
+            $out = [];
+            foreach ($decoded as $key => $value) {
+                if (is_string($key)) {
+                    $out[$key] = $value;
+                }
+            }
+
+            return $out;
+        } catch (\JsonException) {
+            return null;
+        }
     }
 
     private function link(LedgerRow $row): AnalysisRequestLink

@@ -17,6 +17,7 @@ final readonly class ScreeningCompleted implements ValidatedStageResult
         public WorkId $sourceWorkId,
         public ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult $result,
         public bool $deterministicNative = false,
+        public bool $hybridExcel = false,
     ) {}
 
     public function stage(): StageCode

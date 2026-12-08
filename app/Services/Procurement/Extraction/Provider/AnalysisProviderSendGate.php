@@ -278,7 +278,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $lease = $this->context->lease();
         $link = $this->mapping->active($lease->workId);
         $run = $this->analyses->getRun($this->runId);
-        $effectiveLlm = $this->mapping->effectiveContext($run, $lease->workId);
+        $effectiveLlm = $this->mapping->effectiveContext($run, $lease->workId, $wire->operation->generation?->purpose);
         if ($operation->ownerAttemptId !== $lease->attemptId->value || $operation->ownerWorkGeneration !== $lease->generation
             || ! $this->mapping->current($operation->physicalCallId)
             || $link?->physicalCallId !== $operation->physicalCallId || $link->analysisRunId->value !== $this->runId->value

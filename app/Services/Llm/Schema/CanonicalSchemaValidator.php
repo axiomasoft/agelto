@@ -13,9 +13,43 @@ use stdClass;
 /** Opis owns validation. Only trusted, bounded local definitions may reach its loader. */
 final class CanonicalSchemaValidator
 {
+    private const int REMOTE_RESPONSE_MAX_BYTES = 1_048_576;
+
+    private const int REMOTE_VALIDATION_TIMEOUT_NS = 250_000_000;
+
+    private const int LOCAL_VALIDATION_TIMEOUT_NS = 5_000_000_000;
+
     public function validate(string $raw, CanonicalSchema $schema): SchemaValidationResult
     {
-        if (strlen($raw) > 1048576) {
+        return $this->validateAgainstSchema(
+            raw: $raw,
+            schema: $schema,
+            maxBytes: self::REMOTE_RESPONSE_MAX_BYTES,
+            maxDurationNs: self::REMOTE_VALIDATION_TIMEOUT_NS,
+        );
+    }
+
+    /**
+     * Validates locally assembled canonical JSON (e.g. Track 2a deterministic output)
+     * against the pinned JSON Schema without the 1 MiB remote HTTP response-size cap.
+     */
+    public function validateLocal(string $raw, CanonicalSchema $schema): SchemaValidationResult
+    {
+        return $this->validateAgainstSchema(
+            raw: $raw,
+            schema: $schema,
+            maxBytes: null,
+            maxDurationNs: self::LOCAL_VALIDATION_TIMEOUT_NS,
+        );
+    }
+
+    private function validateAgainstSchema(
+        string $raw,
+        CanonicalSchema $schema,
+        ?int $maxBytes,
+        int $maxDurationNs,
+    ): SchemaValidationResult {
+        if ($maxBytes !== null && strlen($raw) > $maxBytes) {
             return new SchemaValidationResult(errors: ['response_size_limit'], splitRequired: true);
         }
         $this->assertSchema($schema);
@@ -29,7 +63,7 @@ final class CanonicalSchemaValidator
         $validator = new CompliantValidator;
         $validator->setMaxErrors(16);
         $result = $validator->validate($data, $schema->object());
-        if (Monotonic::nanoseconds() - $started > 250_000_000) {
+        if (Monotonic::nanoseconds() - $started > $maxDurationNs) {
             return new SchemaValidationResult(['validation_time_limit']);
         }
 

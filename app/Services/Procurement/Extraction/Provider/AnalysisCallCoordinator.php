@@ -140,19 +140,34 @@ final readonly class AnalysisCallCoordinator
                 $progress = $this->works->lockedCheckpoint($prefix->work)?->stageProgress;
                 $progress = $progress instanceof ScreeningProgress ? $progress : null;
                 $discovery = $plan->generation?->purpose === TaskPurpose::Discovery;
+                $columnMapper = $plan->generation?->purpose === TaskPurpose::ColumnMapper;
                 $range = $progress?->discovery?->pending[0] ?? ($run->source === null ? null : new PageRange(0, $run->source->pageCount));
-                $expectedHash = $discovery && $range !== null ? $run->discoveryInputHash($range)->hex : $run->screeningInputHash()->hex;
-                $expectedOrdinal = $discovery ? ($progress?->discovery?->reasks[$expectedHash] ?? 0) : ($progress->reaskOrdinal ?? 0);
-                if ($screeningRun != $run || ($discovery && ($run->source === null || $progress?->result === null
-                    || $progress->discovery?->pending === [] || (new ScreeningPolicy)->decide($progress->result, $run->recipe->screening)->disposition !== ScreeningDisposition::Extract))
+                $expectedHash = match (true) {
+                    $columnMapper => $run->columnMapperInputHash()->hex,
+                    $discovery && $range !== null => $run->discoveryInputHash($range)->hex,
+                    default => $run->screeningInputHash()->hex,
+                };
+                $expectedOrdinal = match (true) {
+                    $columnMapper => $progress->columnMapperReaskOrdinal ?? 0,
+                    $discovery => $progress?->discovery?->reasks[$expectedHash] ?? 0,
+                    default => $progress->reaskOrdinal ?? 0,
+                };
+                $invalidColumnMapper = $columnMapper && ($progress?->result === null
+                    || $progress->hybridExcelCompleted
+                    || $progress->hybridExcelEscalated
+                    || (new ScreeningPolicy)->decide($progress->result, $run->recipe->screening)->disposition !== ScreeningDisposition::Extract);
+                if ($screeningRun != $run
+                    || $invalidColumnMapper
+                    || ($discovery && ($run->source === null || $progress?->result === null
+                        || $progress->discovery?->pending === [] || (new ScreeningPolicy)->decide($progress->result, $run->recipe->screening)->disposition !== ScreeningDisposition::Extract))
                     || ($plan->identity->purpose === OperationPurpose::Generate && ($plan->identity->inputHash !== $expectedHash
                         || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
-                        || (! $discovery && $progress?->result !== null) || $progress?->blocked !== null))) {
+                        || (! $discovery && ! $columnMapper && $progress?->result !== null) || $progress?->blocked !== null))) {
                     throw new OperationDenied('analysis_screening_drift');
                 }
             }
             if ($plan->generation !== null && $snapshot->input instanceof ScreeningInput
-                && ! in_array($plan->generation->purpose, [TaskPurpose::Screening, TaskPurpose::Discovery], true)) {
+                && ! in_array($plan->generation->purpose, [TaskPurpose::Screening, TaskPurpose::Discovery, TaskPurpose::ColumnMapper], true)) {
                 throw new OperationDenied('analysis_task_stage_mismatch');
             }
             if ($snapshot->input instanceof ExtractionWindowInput
@@ -170,7 +185,7 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied('analysis_subrange_drift');
                 }
             }
-            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId);
+            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId, $plan->generation?->purpose);
             if ($run->recipe->hash->hex !== $plan->identity->recipeHash || $expectedLlm != $plan->context
                 || ($plan->generation !== null && ! $run->recipe->tasks->matches($plan->generation))) {
                 throw new OperationDenied('analysis_recipe_drift');

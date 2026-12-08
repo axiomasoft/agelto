@@ -19,6 +19,31 @@ use RuntimeException;
  */
 final class ParsingDictionarySeeder extends Seeder
 {
+    /**
+     * Exact legacy stock alias snapshots superseded in later releases; if a DB entry still matches
+     * an untouched legacy stock snapshot, upgrade it without clobbering operator edits.
+     *
+     * @var array<string, array<string, list<list<string>>>>
+     */
+    public const array LEGACY_STOCK_ALIASES = [
+        'spreadsheet_row_patterns' => [
+            'section' => [
+                ['^\\s*раздел\\b'],
+            ],
+            'subtotal' => [
+                ['(?:итого|всего)\\s+по\\s+(?:под)?разделу', '^\\s*итого\\b'],
+            ],
+        ],
+        'estimate_total_labels' => [
+            'section_subtotal' => [
+                ['итого по разделу', 'всего по разделу', 'итого по подразделу', 'всего по подразделу'],
+            ],
+            'grand_total' => [
+                ['всего по смете', 'итого по смете с ндс', 'всего с ндс', 'всего по смете с учетом ндс', 'всего по смете (ндс не облагается)', 'всего по акту с ндс', 'итого с учетом ндс'],
+            ],
+        ],
+    ];
+
     public function run(): void
     {
         $directory = resource_path('estimates/ai/dictionaries');
@@ -80,7 +105,7 @@ final class ParsingDictionarySeeder extends Seeder
                         }
                     }
 
-                    ParsingDictionaryEntry::query()->firstOrCreate(
+                    $existing = ParsingDictionaryEntry::query()->firstOrCreate(
                         [
                             'dictionary_id' => $dictionary->id,
                             'canonical_key' => $entry['canonical_key'],
@@ -93,6 +118,16 @@ final class ParsingDictionarySeeder extends Seeder
                             'sort_order' => $entry['sort_order'] ?? 100,
                         ],
                     );
+
+                    if (! $existing->wasRecentlyCreated) {
+                        $legacySets = self::LEGACY_STOCK_ALIASES[$payload['code']][$entry['canonical_key']] ?? [];
+                        if ($legacySets !== [] && in_array($existing->aliases, $legacySets, true)) {
+                            $existing->update([
+                                'aliases' => $aliases,
+                                'description' => $entry['description'] ?? $existing->description,
+                            ]);
+                        }
+                    }
                 }
             }
 

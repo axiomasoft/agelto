@@ -16,14 +16,17 @@ use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisDocumentResultRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
+use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
+use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -39,7 +42,9 @@ final readonly class EstimatePublisher
 
     public function __construct(private AnalysisRepository $analyses, private AnalysisPlanRepository $plans,
         private ChunkRepository $chunks, private ChunkStitcher $stitcher, private AnalysisDocumentResultRepository $documents,
-        private ?NativeEstimateTrack $nativeTrack = null) {}
+        private ?NativeEstimateTrack $nativeTrack = null,
+        private ?HybridExcelTrack $hybridTrack = null,
+        private ?AnalysisRequestRepository $requests = null) {}
 
     /** @return non-empty-list<StitchedEstimate> */
     public function estimates(PublicationInput $input): array
@@ -110,6 +115,14 @@ final readonly class EstimatePublisher
 
             return;
         }
+        if ($this->isTrack2aHybrid($run)) {
+            $track = $this->hybridTrack ?? new HybridExcelTrack(new AnalysisRepresentation);
+            foreach ($track->buildCanonicalDocumentsForRun($run, $procurement, $platform) as $estimate) {
+                yield $estimate;
+            }
+
+            return;
+        }
         if ($run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue) {
             foreach ($this->estimates($input) as $estimate) {
                 yield CanonicalEstimateDocument::fromStitched($estimate, $procurement, $platform);
@@ -141,6 +154,25 @@ final readonly class EstimatePublisher
             }
 
             return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, new ContentHash($staged['digest']));
+        }
+        if ($this->isTrack2aHybrid($run)) {
+            $track = $this->hybridTrack ?? new HybridExcelTrack(new AnalysisRepresentation);
+            $docs = $track->buildCanonicalDocumentsForRun($run, null, null);
+            $digest = new ContentHash(CanonicalJson::hash([
+                'track' => ComplexityGuard::TRACK_2A_HYBRID_EXCEL,
+                'representation_hash' => $run->representationHash->hex,
+                'estimates' => array_map(static fn (CanonicalEstimateDocument $d): array => [
+                    'header' => $d->header,
+                    'sections' => $d->sections,
+                    'subsections' => $d->subsections,
+                    'work_types' => $d->workTypes,
+                    'items' => $d->items,
+                    'resources' => $d->resources,
+                    'totals' => $d->totals,
+                ], $docs),
+            ]));
+
+            return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, $digest);
         }
         if ($run->inputMode === AnalysisInputMode::AttachedDocumentDialogue) {
             $document = $this->documents->get($run);
@@ -295,5 +327,33 @@ final readonly class EstimatePublisher
         $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
 
         return $row?->nullableString('analysis_track') === ComplexityGuard::TRACK_1_NATIVE;
+    }
+
+    private function isTrack2aHybrid(AnalysisRunSnapshot $run): bool
+    {
+        $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
+        $track = $row?->nullableString('analysis_track');
+
+        if (! in_array($track, [
+            ComplexityGuard::TRACK_2A_HYBRID_EXCEL,
+            ComplexityGuard::TRACK_2A_SMETA_RU_STRUCTURED,
+        ], true)) {
+            return false;
+        }
+
+        // Select the hybrid reader strictly from committed hybrid completion evidence
+        // so legacy Track 2a runs with completed extraction windows publish normally.
+        $hasWindows = LedgerRow::one('SELECT 1 AS ok FROM prc_analysis_windows WHERE run_id = ? LIMIT 1', [$run->id->value]) !== null;
+        if ($hasWindows) {
+            return false;
+        }
+
+        $requests = $this->requests ?? new AnalysisRequestRepository(new ProcessPayloadCodec);
+        $stored = $requests->hybridExcelResult($run->id);
+
+        return $stored !== null
+            && is_string($stored['canonical_json'] ?? null)
+            && is_string($stored['output_hash'] ?? null)
+            && hash('sha256', $stored['canonical_json']) === $stored['output_hash'];
     }
 }

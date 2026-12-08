@@ -37,7 +37,7 @@ def uri(path):
     return Path(path).as_uri().encode()
 
 
-def export_pdf(library, source, target):
+def export_document(library, source, target, fmt='pdf'):
     kit = ctypes.CDLL(library, mode=ctypes.RTLD_GLOBAL)
     initialize = kit.libreofficekit_hook_2
     initialize.argtypes = [CString, CString]
@@ -53,8 +53,8 @@ def export_pdf(library, source, target):
             raise RuntimeError(reason.decode(errors='replace'))
         document_api = public_api(document, DocumentApi)
         try:
-            if not document_api.save_as(document, uri(target), b'pdf', None):
-                reason = office_api.get_error(office) or b'Unable to export PDF'
+            if not document_api.save_as(document, uri(target), fmt.encode('ascii'), None):
+                reason = office_api.get_error(office) or f'Unable to export {fmt}'.encode('ascii')
                 raise RuntimeError(reason.decode(errors='replace'))
         finally:
             document_api.destroy(document)
@@ -64,6 +64,6 @@ def export_pdf(library, source, target):
 
 if __name__ == '__main__':
     try:
-        export_pdf(*sys.argv[1:])
+        export_document(*sys.argv[1:])
     except (OSError, RuntimeError) as error:
         sys.exit(str(error))

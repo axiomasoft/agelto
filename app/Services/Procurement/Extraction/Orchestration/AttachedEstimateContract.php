@@ -8,6 +8,7 @@ use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Enums\Llm\PromptStep;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Estimate\TotalKind;
 use App\Models\Llm\Prompt;
 use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\Contracts\PromptScopeRegistry;
@@ -153,6 +154,42 @@ final class AttachedEstimateContract
             throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
         }
         $decoded = CanonicalJson::decodeAssocObject($raw);
+
+        return $this->validateDecodedPayload($decoded, $arithmetic);
+    }
+
+    /**
+     * Validates a locally produced (e.g. Track 2a HybridExcelTrack) payload against
+     * the pinned JSON Schema without the 1 MiB remote provider HTTP response-size cap.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  list<string>  $anomalousRowLocations  Source locations of in-threshold (`<= 5%`) diagnostic rows
+     * @return AttachedResult
+     */
+    public function validateLocalPayload(
+        array $payload,
+        CanonicalSchema $schema,
+        ?ExtractionArithmeticPolicy $arithmetic = null,
+        array $anomalousRowLocations = [],
+    ): array {
+        $encoded = CanonicalJson::encode($payload);
+        if (! (new CanonicalSchemaValidator)->validateLocal($encoded, $schema)->valid()) {
+            throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
+        }
+
+        return $this->validateDecodedPayload($payload, $arithmetic, $anomalousRowLocations);
+    }
+
+    /**
+     * @param  array<string, mixed>  $decoded
+     * @param  list<string>  $anomalousRowLocations
+     * @return AttachedResult
+     */
+    private function validateDecodedPayload(
+        array $decoded,
+        ?ExtractionArithmeticPolicy $arithmetic = null,
+        array $anomalousRowLocations = [],
+    ): array {
         $this->assertStorableStrings($decoded);
         if (! isset($decoded['estimates']) || ! is_array($decoded['estimates']) || $decoded['estimates'] === []) {
             throw new \InvalidArgumentException('Список смет не может быть пустым.');
@@ -240,7 +277,7 @@ final class AttachedEstimateContract
                 }
             }
             $this->validateTotals($estimate['totals']);
-            $this->validateArithmetic($estimate, $arithmetic !== null ? $arithmetic->roundingTolerance : '0.00');
+            $this->validateArithmetic($estimate, $arithmetic !== null ? $arithmetic->roundingTolerance : '0.00', $anomalousRowLocations);
         }
         unset($estimate);
 
@@ -294,9 +331,11 @@ final class AttachedEstimateContract
     /**
      * @param  AttachedEstimate  $estimate
      * @param  numeric-string  $tolerance
+     * @param  list<string>  $anomalousRowLocations
      */
-    private function validateArithmetic(array $estimate, string $tolerance): void
+    private function validateArithmetic(array $estimate, string $tolerance, array $anomalousRowLocations = []): void
     {
+        $anomalousLookup = $anomalousRowLocations === [] ? [] : array_flip($anomalousRowLocations);
         $sum = '0.00';
         $hasItems = false;
         $complete = true;
@@ -305,13 +344,33 @@ final class AttachedEstimateContract
                 continue;
             }
             $hasItems = true;
+            $isFlaggedAnomaly = isset($anomalousLookup[$row['source_location']]);
             $quantity = $row['quantity'] ?? null;
-            foreach (['base', 'curr'] as $level) {
-                $price = $row['unit_price_'.$level] ?? null;
-                $total = $row['total_price_'.$level] ?? null;
-                if (is_numeric($quantity) && is_numeric($price) && is_numeric($total)
-                    && ! ExtractionSemanticValidator::withinTolerance(ExtractionSemanticValidator::multiply($quantity, $price), $total, $tolerance)) {
-                    throw new \InvalidArgumentException('Сумма позиции не соответствует количеству и цене.');
+            $modifierProduct = null;
+            foreach ($row['modifiers'] ?? [] as $modifier) {
+                if (is_numeric($modifier['value'])) {
+                    $modifierProduct = $modifierProduct === null
+                        ? $modifier['value']
+                        : bcmul($modifierProduct, $modifier['value'], 6);
+                }
+            }
+            if (! $isFlaggedAnomaly) {
+                foreach (['base', 'curr'] as $level) {
+                    $price = $row['unit_price_'.$level] ?? null;
+                    $total = $row['total_price_'.$level] ?? null;
+                    if (is_numeric($quantity) && is_numeric($price) && is_numeric($total)) {
+                        $directProduct = ExtractionSemanticValidator::multiply($quantity, $price);
+                        $matchesDirect = ExtractionSemanticValidator::withinTolerance($directProduct, $total, $tolerance);
+                        $matchesWithModifiers = $modifierProduct !== null
+                            && ExtractionSemanticValidator::withinTolerance(
+                                ExtractionSemanticValidator::multiply($directProduct, $modifierProduct),
+                                $total,
+                                $tolerance,
+                            );
+                        if (! $matchesDirect && ! $matchesWithModifiers) {
+                            throw new \InvalidArgumentException('Сумма позиции не соответствует количеству и цене.');
+                        }
+                    }
                 }
             }
             $current = $row['total_price_curr'] ?? null;
@@ -327,9 +386,16 @@ final class AttachedEstimateContract
         foreach ($roots as $root) {
             $label = mb_strtolower(trim($root['label']));
             $value = $root['value'];
+            $rawKind = $root['kind'] ?? null;
+            $kind = is_string($rawKind) ? TotalKind::tryFrom($rawKind) : null;
+
             $positions = in_array($label, ['итого по позициям', 'сумма позиций'], true);
-            $grand = in_array($label, ['итого по смете', 'всего по смете'], true)
-                || (count($roots) === 1 && in_array($label, ['итого', 'всего'], true));
+            if ($kind !== null) {
+                $grand = in_array($kind, [TotalKind::GrandTotal, TotalKind::Total], true);
+            } else {
+                $grand = in_array($label, ['итого по смете', 'всего по смете'], true)
+                    || (count($roots) === 1 && in_array($label, ['итого', 'всего'], true));
+            }
             if (is_numeric($value) && $positions && $hasItems && $complete
                 && ! ExtractionSemanticValidator::withinTolerance($sum, $value, $tolerance)) {
                 throw new \InvalidArgumentException('Итог по позициям не соответствует сумме позиций.');

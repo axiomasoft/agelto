@@ -36,6 +36,7 @@ use App\Exceptions\Procurement\Ai\NativeParseException;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Execution\StructuredCallExecutor;
 use App\Services\Llm\Validation\StructuredTaskValidator;
@@ -44,6 +45,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Pipeline\DiscoveryStep;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
+use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
 use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
@@ -55,7 +57,8 @@ final readonly class ScreeningHandler implements StageHandler
     public function __construct(private AnalysisRepository $analyses, private AnalysisGeneration $generation,
         private ScreeningContract $contract, private StructuredTaskValidator $validator, private ProcessClock $clock,
         private StructuredCallExecutor $executor, private AnalysisAssetRecovery $assetRecovery, private AnalysisSendPolicy $sendPolicy, private DiscoveryStep $discovery, private ScreeningPolicy $policy, private AnalysisRepresentation $representation,
-        private ?NativeEstimateTrack $nativeTrack = null) {}
+        private ?NativeEstimateTrack $nativeTrack = null,
+        private ?HybridExcelTrack $hybridTrack = null) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
@@ -92,11 +95,34 @@ final readonly class ScreeningHandler implements StageHandler
             return new StageBlocked($progress->blocked);
         }
         if ($progress->result !== null) {
+            if ($progress->hybridExcelCompleted) {
+                return new StageSucceeded(new ScreeningCompleted(
+                    runId: $run->id,
+                    sourceWorkId: $execution->lease()->workId,
+                    result: $progress->result,
+                    deterministicNative: false,
+                    hybridExcel: true,
+                ));
+            }
             if (! $progress->deterministicNative
-                && $run->source !== null
-                && $this->policy->decide($progress->result, $run->recipe->screening)->disposition === ScreeningDisposition::Extract
-                && ($progress->discovery === null || $progress->discovery->pending !== [])) {
-                return $this->discovery->execute($run, $progress, $execution);
+                && $this->policy->decide($progress->result, $run->recipe->screening)->disposition === ScreeningDisposition::Extract) {
+                if (! $progress->hybridExcelEscalated) {
+                    $hybridTrack = $this->hybridTrack ?? new HybridExcelTrack(
+                        representation: $this->representation,
+                        generation: $this->generation,
+                        executor: $this->executor,
+                        validator: $this->validator,
+                        assetRecovery: $this->assetRecovery,
+                        sendPolicy: $this->sendPolicy,
+                        requests: app(AnalysisRequestRepository::class),
+                    );
+                    if ($hybridTrack->isEligibleForRun($run, $progress->result)) {
+                        return $hybridTrack->executeColumnMapperStep($run, $progress, $execution);
+                    }
+                }
+                if ($run->source !== null && ($progress->discovery === null || $progress->discovery->pending !== [])) {
+                    return $this->discovery->execute($run, $progress, $execution);
+                }
             }
 
             return new StageSucceeded(new ScreeningCompleted($run->id, $execution->lease()->workId, $progress->result, $progress->deterministicNative));

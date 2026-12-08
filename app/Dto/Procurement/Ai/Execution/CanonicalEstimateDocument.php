@@ -147,6 +147,22 @@ final readonly class CanonicalEstimateDocument
      * @param  AttachedEstimate  $estimate
      * @param  array<string, mixed>  $source
      */
+    public static function fromHybridExcel(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
+    {
+        return self::mapEstimateArray(
+            run: $run,
+            estimate: $estimate,
+            source: ['provenance_kind' => 'hybrid_excel_mapper', 'representation_hash' => $run->representationHash->hex, ...$source],
+            procurement: $procurement,
+            platform: $platform,
+            deterministicNative: true,
+        );
+    }
+
+    /**
+     * @param  AttachedEstimate  $estimate
+     * @param  array<string, mixed>  $source
+     */
     private static function mapEstimateArray(
         AnalysisRunSnapshot $run,
         array $estimate,
@@ -155,6 +171,34 @@ final readonly class CanonicalEstimateDocument
         ?int $platform,
         bool $deterministicNative,
     ): self {
+        /** @var array<string, string> $resourceSourceLocations */
+        $resourceSourceLocations = [];
+        if (is_array($source['resource_source_locations'] ?? null)) {
+            foreach ($source['resource_source_locations'] as $key => $location) {
+                if (is_string($key) && is_string($location) && $location !== '') {
+                    $resourceSourceLocations[$key] = $location;
+                }
+            }
+        }
+        unset($source['resource_source_locations']);
+        /** @var array<string, array{reason: string, sheet?: string, row?: int}> $rowDiagnosticsByLocation */
+        $rowDiagnosticsByLocation = [];
+        if (is_array($source['row_diagnostics'] ?? null)) {
+            foreach ($source['row_diagnostics'] as $diag) {
+                if (is_array($diag)
+                    && is_string($diag['source_location'] ?? null)
+                    && $diag['source_location'] !== ''
+                    && is_string($diag['reason'] ?? null)
+                    && $diag['reason'] !== '') {
+                    $rowDiagnosticsByLocation[$diag['source_location']] = [
+                        'reason' => $diag['reason'],
+                        ...(is_string($diag['sheet'] ?? null) ? ['sheet' => $diag['sheet']] : []),
+                        ...(is_int($diag['row'] ?? null) ? ['row' => $diag['row']] : []),
+                    ];
+                }
+            }
+        }
+        unset($source['row_diagnostics']);
         $provenance = static fn (?string $location): array => [
             'analysis_provenance' => CanonicalJson::encode([
                 'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
@@ -212,6 +256,23 @@ final readonly class CanonicalEstimateDocument
             if ($workTypeName !== null && ! isset($workTypeRows[$workTypeName])) {
                 $workTypeRows[$workTypeName] = ['position' => $index, 'title' => $workTypeName];
             }
+            $qualityPayload = [];
+            if (isset($row['quality'])) {
+                $qualityPayload['model'] = $row['quality'];
+            }
+            if (isset($rowDiagnosticsByLocation[$row['source_location']])) {
+                $diag = $rowDiagnosticsByLocation[$row['source_location']];
+                $qualityPayload['validator'] = [
+                    'reasons' => [$diag['reason']],
+                    'notes' => [
+                        sprintf(
+                            'Track 2a deterministic row diagnostic (%s) at %s',
+                            $diag['reason'],
+                            $row['source_location'],
+                        ),
+                    ],
+                ];
+            }
             $items[] = ['row_index' => $index, 'section_position' => $subsection ?? $section, 'work_type_name' => $workTypeName, 'columns' => [
                 'name' => $row['name'], 'code' => $row['code'] ?? null, 'unit' => $row['unit'] ?? null,
                 ...UnitNormalizer::normalize($row['unit'] ?? null),
@@ -221,12 +282,14 @@ final readonly class CanonicalEstimateDocument
                 'index_code' => $row['index_code'] ?? null, 'index_value' => $row['index_value'] ?? null,
                 'source_position_number' => $row['source_position_number'] ?? null,
                 'attributes' => $attributesArray === null ? null : CanonicalJson::encode($attributesArray),
-                'quality' => isset($row['quality']) ? CanonicalJson::encode(['model' => $row['quality']]) : null,
+                'quality' => $qualityPayload === [] ? null : CanonicalJson::encode($qualityPayload),
                 ...$evidence,
             ]];
-            foreach ($row['resources'] ?? [] as $resource) {
+            foreach ($row['resources'] ?? [] as $resIdx => $resource) {
                 $resourceType = ResourceType::tryFrom($resource['resource_type'])
                     ?? throw new \InvalidArgumentException('Unsupported resource_type: '.$resource['resource_type']);
+                $resKey = $estimate['ordinal'].':'.$index.':'.$resIdx;
+                $resLocation = $resourceSourceLocations[$resKey] ?? $row['source_location'];
                 $resources[] = ['row_index' => $index, 'resource_type' => $resourceType->value,
                     'name' => $resource['name'], 'code' => $resource['code'] ?? null, 'unit' => $resource['unit'] ?? null,
                     ...UnitNormalizer::normalize($resource['unit'] ?? null),
@@ -234,7 +297,7 @@ final readonly class CanonicalEstimateDocument
                     'price_base' => $resource['price_base'] ?? null, 'price_curr' => $resource['price_curr'] ?? null,
                     'index_code' => $resource['index_code'] ?? null, 'index_value' => $resource['index_value'] ?? null,
                     'is_deductible' => $resource['is_deductible'] ?? false,
-                    'transport_cost' => $resource['transport_cost'] ?? null, 'zsr_cost' => $resource['zsr_cost'] ?? null, ...$evidence];
+                    'transport_cost' => $resource['transport_cost'] ?? null, 'zsr_cost' => $resource['zsr_cost'] ?? null, ...$provenance($resLocation)];
             }
         }
         foreach ($estimate['totals'] as $position => $node) {

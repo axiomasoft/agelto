@@ -2,16 +2,31 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Ai\Output\ColumnMapperColumns;
+use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
+use App\Dto\Procurement\Ai\Output\ColumnMapperPassportCell;
+use App\Dto\Procurement\Ai\Output\ColumnMapperSheet;
+use App\Enums\Procurement\Estimate\CalcMethod;
+use App\Enums\Procurement\Estimate\EstimateFormVariant;
+use App\Enums\Procurement\Estimate\EstimateType;
+use App\Enums\Procurement\Estimate\TotalKind;
+use App\Exceptions\Procurement\Prepare\OperationBudgetExceeded;
 use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
+use App\Services\Procurement\Prepare\Spreadsheet\RawSpreadsheetNumericReader;
+use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
+use App\Services\Procurement\Prepare\Tools\XlsxResourceGuard;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\ODS\Writer as OdsWriter;
 use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx as PhpSpreadsheetXlsxWriter;
 
 /** @param list<list<null|float|int|string>> $rows */
 function estimateSpreadsheet(array $rows, string $extension): string
 {
     $base = tempnam(sys_get_temp_dir(), 'estimate_sheet_');
-
     if ($base === false) {
         throw new RuntimeException('Не удалось создать временный файл.');
     }
@@ -32,17 +47,32 @@ function estimateSpreadsheet(array $rows, string $extension): string
     return $path;
 }
 
-test('разбирает разделы позиции ресурсы и итоги в двенадцати графах', function (): void {
+test('разбирает 12-графку БИМ (Прил. 2 421/пр) без PR-1 хардкода с BCMath, ресурсами, многострочным именем и итогами 2026', function (): void {
     $path = estimateSpreadsheet([
-        ['Локальная смета'],
+        ['Локальный сметный расчет № ЛСР-01'],
+        ['№ п/п', 'Обоснование', 'Наименование работ и затрат', 'Ед. изм.', 'Кол-во на ед.', 'Коэфф.', 'Кол-во всего', 'Баз. цена на ед.', 'Коэффициенты', 'Всего в баз. ценах', 'Индексы', 'Всего в текущем уровне цен'],
         range(1, 12),
         ['Раздел 1', '', 'Земляные работы'],
-        [1, 'ФЕР01', 'Разработка грунта', 'м3', '2', '10,00', '20,00'],
-        ['Ресурс', 'М-1', 'Песок', 'т', '3', '2', '6'],
-        ['Накладные расходы', '', 'Накладные расходы', '', '', '', '5'],
-        [2, 'ФЕР02', 'Вывоз грунта', 'м3', '3', '10', '31'],
-        ['Итого по разделу', '', 'Итого по разделу', '', '', '', '56'],
-        ['Всего по смете', '', 'Всего по смете', '', '', '', '56'],
+        ['Подраздел 1.1', '', 'Разработка котлована'],
+        // qty=2, unit_base=1 000,00, cost_coeff=1,15 -> total_base=2 300,00; index=8,50 -> total_curr=19 550,00
+        [1, 'ФЕР01-01-001', 'Разработка грунта экскаватором', '100 м3', '2', '1', '2', "1\u{00A0}000,00", '1,15', '2 300,00', '8,50', '19 550,00'],
+        // Multi-line wrapped continuation of item 1 name
+        ['', '', 'с погрузкой на автомобили-самосвалы'],
+        // Resource sub-row (material)
+        ['', '04.1.02.05', 'Песок строительный', 'м3', '', '', '10', '150,00', '', '1 500,00', '2,00', '3 000,00'],
+        // Equipment sub-row
+        ['', 'ОБ-01', 'Насосное оборудование дренажное', 'шт', '', '', '1', '', '', '', '', '12 000,00'],
+        // Deductible sub-row (negative quantity/amount)
+        ['', '01.1.01', 'Исключение: грунт обратной засыпки', 'м3', '', '', '-2', '100,00', '', '-200,00', '2,00', '-400,00'],
+        // Cost element
+        ['', '', 'Накладные расходы 85%', '', '', '', '', '', '', '', '', '4 200,00'],
+        // Item 2 with intentional arithmetic discrepancy (3 * 100 = 300 != 315)
+        [2, 'ФЕР01-02-001', 'Вывоз грунта', 'м3', '3', '1', '3', '100,00', '', '315,00', '2,00', '630,00'],
+        ['', '', 'Итого по разделу 1', '', '', '', '', '', '', '', '', '20 180,00'],
+        ['', '', 'Итого без НДС', '', '', '', '', '', '', '', '', '20 180,00'],
+        ['', '', 'НДС 22%', '', '', '', '', '', '', '', '', '4 439,60'],
+        ['', '', 'Всего по смете с НДС', '', '', '', '', '', '', '', '', '24 619,60'],
+        ['', '', 'Возвратные суммы', '', '', '', '', '', '', '', '', '500,00'],
     ], 'xlsx');
 
     try {
@@ -52,49 +82,113 @@ test('разбирает разделы позиции ресурсы и ито�
             ->and($result['requires_header_fallback'])->toBeFalse()
             ->and($result['sections'])->toHaveCount(1)
             ->and($result['sections'][0]['name'])->toBe('Земляные работы')
+            ->and($result['subsections'])->toHaveCount(1)
+            ->and($result['subsections'][0]['name'])->toBe('Разработка котлована')
             ->and($result['items'])->toHaveCount(2)
-            ->and($result['items'][0]['code'])->toBe('ФЕР01')
+            ->and($result['items'][0]['code'])->toBe('ФЕР01-01-001')
+            ->and($result['items'][0]['name'])->toBe('Разработка грунта экскаватором с погрузкой на автомобили-самосвалы')
             ->and($result['items'][0]['quantity'])->toBe('2')
-            ->and($result['items'][0]['resources'][0]['name'])->toBe('Песок')
-            ->and($result['items'][0]['cost_elements'][0]['name'])->toBe('Накладные расходы')
-            ->and($result['items'][1]['section_index'])->toBe(0)
-            ->and($result['totals'])->toHaveCount(2)
-            ->and($result['totals'][0]['kind'])->toBe('subtotal')
-            ->and($result['totals'][1]['kind'])->toBe('summary')
-            ->and($result['anomalous_ranges'])->toBe([7]);
+            ->and($result['items'][0]['unit_price_base'])->toBe('1000.00')
+            ->and($result['items'][0]['cost_coefficients'])->toBe('1.15')
+            ->and($result['items'][0]['total_price_base'])->toBe('2300.00')
+            ->and($result['items'][0]['index_value'])->toBe('8.50')
+            ->and($result['items'][0]['total_price_curr'])->toBe('19550.00')
+            ->and($result['items'][0]['resources'])->toHaveCount(4)
+            ->and($result['items'][0]['resources'][0]['resource_type'])->toBe('material')
+            ->and($result['items'][0]['resources'][1]['resource_type'])->toBe('equipment')
+            ->and($result['items'][0]['resources'][2]['is_deductible'])->toBeTrue()
+            ->and($result['items'][0]['cost_elements'][0]['name'])->toBe('Накладные расходы 85%')
+            ->and($result['anomalous_ranges'])->toBe([12])
+            ->and($result['totals'])->toHaveCount(5)
+            ->and(array_column($result['totals'], 'total_kind'))->toBe([
+                TotalKind::SubtotalNoVat->value,
+                TotalKind::SubtotalNoVat->value,
+                TotalKind::Vat->value,
+                TotalKind::GrandTotal->value,
+                TotalKind::ReturnableInformational->value,
+            ])
+            ->and($result['totals'][2]['rate'])->toBe('22');
     } finally {
-        unlink($path);
+        @unlink($path);
     }
 });
 
-test('разбирает одиннадцать граф МДС в файле ODS', function (): void {
+test('разбирает 12-графку РИМ (Прил. 3 421/пр) с индексами ГОСР в гр. 9 и текущей ценой за ед. в гр. 10', function (): void {
     $path = estimateSpreadsheet([
-        ['Локальный сметный расчёт'],
+        ['Локальный сметный расчет (РИМ)'],
+        ['№ п/п', 'Обоснование', 'Наименование работ и затрат', 'Ед. изм.', 'На ед.', 'Коэфф.', 'Всего', 'На ед. в баз. ценах', 'Индекс (ГОСР)', 'На ед. в текущем уровне цен', 'Коэффициенты', 'Всего в текущем уровне цен'],
+        range(1, 12),
+        ['Раздел 1', '', 'Монолитные конструкции'],
+        // RIM: qty=10, unit_base=100, index(col9)=2.50 -> unit_curr(col10)=250, coeff(col11)=1.10 -> total_curr(col12)=2750
+        [1, 'ГЭСН06-01-001', 'Устройство монолитных фундаментов', 'м3', '10', '1', '10', '100,00', '2,50', '250,00', '1,10', '2 750,00'],
+        // Scientific notation cell value normalized before BCMath (1.0E+02 = 100)
+        [2, 'ГЭСН06-01-002', 'Бетонирование стен', 'м3', '1.0E+02', '1', '1.0E+02', '50,00', '3,00', '150,00', '', '1.5E+04'],
+        ['', '', 'Всего по смете', '', '', '', '', '', '', '', '', '17 750,00'],
+    ], 'xlsx');
+
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+
+        expect($result['grid'])->toBe('order_421_12_rim')
+            ->and($result['sheets'][0]['form_variant'])->toBe(EstimateFormVariant::Rim421_12Col->value)
+            ->and($result['sheets'][0]['calc_method'])->toBe(CalcMethod::ResourceIndex->value)
+            ->and($result['anomalous_ranges'])->toBe([])
+            ->and($result['items'])->toHaveCount(2)
+            ->and($result['items'][0]['index_value'])->toBe('2.50')
+            ->and($result['items'][0]['unit_price_curr'])->toBe('250.00')
+            ->and($result['items'][0]['cost_coefficients'])->toBe('1.10')
+            ->and($result['items'][0]['total_price_curr'])->toBe('2750.00')
+            ->and($result['items'][1]['quantity'])->toBe('100')
+            ->and($result['items'][1]['total_price_curr'])->toBe('15000');
+    } finally {
+        @unlink($path);
+    }
+});
+
+test('разбирает 11-графку МДС 81-35 в файле ODS с совмещённой гр. 4, 2-этажными ячейками и перестановкой гр. 6/7', function (): void {
+    $path = estimateSpreadsheet([
+        ['Локальный сметный расчёт (МДС 81-35)'],
+        ['№ п/п', 'Шифр', 'Наименование работ', 'Количество и ед. изм.', 'Стоимость ед., руб.', 'Стоимость ед., руб.', 'Стоимость ед., руб.', 'Общая стоимость, руб.', 'Общая стоимость, руб.', 'Общая стоимость, руб.', 'Затраты труда рабочих, чел.-ч'],
+        ['', '', '', '', 'всего', 'оплаты труда', 'эксплуатации машин / в т.ч. ОТм', 'всего', 'оплаты труда', 'эксплуатации машин / в т.ч. ОТм', 'на ед. / всего'],
         range(1, 11),
         ['Раздел 1', '', 'Монтаж'],
-        [1, 'ТЕР01', 'Монтаж оборудования', 'шт', '2', '15', '30'],
-        ['Всего по смете', '', 'Всего по смете', '', '', '', '30'],
+        [1, 'ТЕР01', 'Монтаж оборудования', "2,5\n100 м2", '100,00', '40,00', "60,00\n15,00", '250,00', '100,00', "150,00\n37,50", "12,0\n30,0"],
+        ['', '', 'Всего по смете', '', '', '', '', '250,00', '', '', ''],
     ], 'ods');
 
     try {
         $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'ods');
 
         expect($result['grid'])->toBe('mds_81_35_11')
+            ->and($result['sheets'][0]['mds_cols6_col7_swapped'])->toBeTrue()
             ->and($result['sections'][0]['name'])->toBe('Монтаж')
-            ->and($result['items'][0]['amount'])->toBe('30')
-            ->and($result['totals'][0]['amount'])->toBe('30')
+            ->and($result['items'][0]['quantity'])->toBe('2.5')
+            ->and($result['items'][0]['unit'])->toBe('100 м2')
+            ->and($result['items'][0]['unit_price_base'])->toBe('100.00')
+            ->and($result['items'][0]['total_price_base'])->toBe('250.00')
+            ->and($result['items'][0]['labor_hours'])->toBe('30.0')
+            ->and($result['items'][0]['mds_breakdown'])->toBe([
+                'unit_labor' => '40.00',
+                'unit_machines' => '60.00',
+                'unit_machinist_salary' => '15.00',
+                'total_labor' => '100.00',
+                'total_machines' => '150.00',
+                'total_machinist_salary' => '37.50',
+            ])
+            ->and($result['totals'][0]['amount'])->toBe('250.00')
             ->and($result['anomalous_ranges'])->toBe([]);
     } finally {
-        unlink($path);
+        @unlink($path);
     }
 });
 
-test('распознаёт десять граф ресурсного метода после пустых строк', function (): void {
+test('распознаёт 10-графку ресурсного метода 421/пр после пустых строк', function (): void {
     $path = estimateSpreadsheet([
         [],
         ['Ресурсная локальная смета'],
+        ['№', 'Шифр', 'Наименование', 'Ед.', 'На ед.', 'Коэф.', 'Всего', 'Цена текущ.', 'Коэф. стоим.', 'Всего текущ.'],
         range(1, 10),
-        [1, 'ГЭСН01', 'Работа', 'м2', '1', '5', '5'],
+        [1, 'ГЭСН01', 'Работа по монтажу', 'м2', '4', '1', '4', '125,00', '1', '500,00'],
     ], 'xlsx');
 
     try {
@@ -102,15 +196,18 @@ test('распознаёт десять граф ресурсного метод
 
         expect($result['grid'])->toBe('order_421_resource_10')
             ->and($result['items'])->toHaveCount(1)
-            ->and($result['items'][0]['row'])->toBe(4);
+            ->and($result['items'][0]['row'])->toBe(5)
+            ->and($result['items'][0]['quantity'])->toBe('4')
+            ->and($result['items'][0]['unit_price_curr'])->toBe('125.00')
+            ->and($result['items'][0]['total_price_curr'])->toBe('500.00')
+            ->and($result['anomalous_ranges'])->toBe([]);
     } finally {
-        unlink($path);
+        @unlink($path);
     }
 });
 
-test('возвращает только сорок строк образца для нестандартной таблицы', function (): void {
+test('возвращает только 40 строк образца для нестандартной таблицы без ColumnMapperOutput', function (): void {
     $rows = [];
-
     for ($index = 1; $index <= 45; $index++) {
         $rows[] = ["Коммерческая строка {$index}"];
     }
@@ -120,38 +217,39 @@ test('возвращает только сорок строк образца д�
     try {
         $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
 
-        expect($result)->toBe([
-            'grid' => null,
-            'requires_header_fallback' => true,
-            'header_sample_rows' => array_map(fn (array $row): array => $row, array_slice($rows, 0, 40)),
-            'sections' => [],
-            'items' => [],
-            'totals' => [],
-            'anomalous_ranges' => [],
-        ]);
+        expect($result['grid'])->toBeNull()
+            ->and($result['requires_header_fallback'])->toBeTrue()
+            ->and($result['header_sample_rows'])->toBe(array_slice($rows, 0, 40))
+            ->and($result['items'])->toBe([])
+            ->and($result['totals'])->toBe([]);
     } finally {
-        unlink($path);
+        @unlink($path);
     }
 });
 
-test('не считает расхождение ровно в пять копеек аномалией', function (): void {
+test('не считает расхождение ровно в 5 копеек аномалией, но фиксирует ошибки формул (#REF!, #DIV/0!)', function (): void {
     $path = estimateSpreadsheet([
+        ['№', 'Шифр', 'Наименование', 'Ед.', 'На ед.', 'Коэф.', 'Всего', 'Баз. цена', 'Коэфф.', 'Всего баз.', 'Индекс', 'Всего тек.'],
         range(1, 12),
-        [1, 'ФЕР01', 'Работа', 'шт', '1', '10', '10,05'],
+        [1, 'ФЕР01', 'Работа в допуске', 'шт', '1', '1', '1', '10,00', '', '10,05', '1', '10,05'],
+        [2, 'ФЕР02', 'Работа с битой формулой', 'шт', '2', '1', '2', '10,00', '', '#REF!', '1', '#DIV/0!'],
     ], 'xlsx');
 
     try {
-        expect((new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx')['anomalous_ranges'])->toBe([]);
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+
+        expect($result['anomalous_ranges'])->toBe([4]);
     } finally {
-        unlink($path);
+        @unlink($path);
     }
 });
 
 test('не принимает позицию с названием материала за подчинённый ресурс', function (): void {
     $path = estimateSpreadsheet([
+        ['№', 'Шифр', 'Наименование', 'Ед.', 'На ед.', 'Коэф.', 'Всего', 'Баз. цена', 'Коэфф.', 'Всего баз.', 'Индекс', 'Всего тек.'],
         range(1, 12),
-        [1, 'ФЕР01', 'Материалы для монтажа', 'шт', '2', '5', '10'],
-        ['', 'М-1', 'Кабель', 'м', '3', '1', '3'],
+        [1, 'ФЕР01', 'Материалы для монтажа', 'шт', '2', '1', '2', '5,00', '', '10,00', '1', '10,00'],
+        ['', 'М-1', 'Кабель силовой', 'м', '', '', '3', '1,00', '', '3,00', '1', '3,00'],
     ], 'xlsx');
 
     try {
@@ -159,25 +257,516 @@ test('не принимает позицию с названием матери�
 
         expect($result['items'])->toHaveCount(1)
             ->and($result['items'][0]['name'])->toBe('Материалы для монтажа')
-            ->and($result['items'][0]['resources'][0]['name'])->toBe('Кабель');
+            ->and($result['items'][0]['resources'])->toHaveCount(1)
+            ->and($result['items'][0]['resources'][0]['name'])->toBe('Кабель силовой');
     } finally {
-        unlink($path);
+        @unlink($path);
     }
 });
 
-test('отклоняет потоковый путь и повреждённый контейнер XLSX', function (): void {
-    $path = tempnam(sys_get_temp_dir(), 'estimate_bad_');
+test('отклоняет потоковый путь, повреждённый XLSX и небезопасный ODS (XlsxResourceGuard для ODS)', function (): void {
+    $badPath = tempnam(sys_get_temp_dir(), 'estimate_bad_');
+    $xxeOds = tempnam(sys_get_temp_dir(), 'estimate_xxe_').'.ods';
 
-    if ($path === false) {
+    if ($badPath === false) {
         throw new RuntimeException('Не удалось создать временный файл.');
     }
 
     try {
-        file_put_contents($path, 'broken');
+        file_put_contents($badPath, 'broken');
 
-        expect(fn () => (new DeterministicSpreadsheetEstimateParser)->parse('phar://'.$path, 'xlsx'))->toThrow(RuntimeException::class)
-            ->and(fn () => (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx'))->toThrow(RuntimeException::class);
+        $zip = new ZipArchive;
+        $zip->open($xxeOds, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $zip->addFromString('content.xml', '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><office:document-content/>');
+        $zip->close();
+
+        $parser = new DeterministicSpreadsheetEstimateParser;
+
+        expect(fn () => $parser->parse('phar://'.$badPath, 'xlsx'))->toThrow(RuntimeException::class)
+            ->and(fn () => $parser->parse($badPath, 'xlsx'))->toThrow(RuntimeException::class)
+            ->and(fn () => $parser->parse($badPath, 'ods'))->toThrow(RuntimeException::class)
+            ->and(fn () => $parser->parse($xxeOds, 'ods'))->toThrow(RuntimeException::class);
     } finally {
-        unlink($path);
+        @unlink($badPath);
+        @unlink($xxeOds);
     }
+});
+
+test('применяет 2-ступенчатую фильтрацию листов: пропускает служебные/скрытые и сохраняет Smeta.ru Source fallback', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'smeta_filter_').'.xlsx';
+    $spreadsheet = new Spreadsheet;
+
+    $serviceSheet = $spreadsheet->getActiveSheet();
+    $serviceSheet->setTitle('RV_DATA');
+    $serviceSheet->fromArray([['Service param', '123']]);
+
+    $hiddenJunk = $spreadsheet->createSheet();
+    $hiddenJunk->setTitle('HiddenJunk');
+    $hiddenJunk->setSheetState(Worksheet::SHEETSTATE_HIDDEN);
+    $hiddenJunk->fromArray([['Junk', '999']]);
+
+    $smetaSource = $spreadsheet->createSheet();
+    $smetaSource->setTitle('Source');
+    $smetaSource->setSheetState(Worksheet::SHEETSTATE_VERYHIDDEN);
+    $smetaSource->fromArray([
+        ['№', 'Шифр', 'Наименование', 'Ед.', 'На ед.', 'Коэф.', 'Всего', 'Баз. цена', 'Коэфф.', 'Всего баз.', 'Индекс', 'Всего тек.'],
+        range(1, 12),
+        [1, 'ФЕР01', 'Работа из скрытого листа Smeta.ru', 'шт', '2', '1', '2', '50,00', '', '100,00', '3,00', '300,00'],
+    ]);
+
+    (new PhpSpreadsheetXlsxWriter($spreadsheet))->save($path);
+
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+
+        expect($result['preserved_smeta_ru_fallback'])->toBeTrue()
+            ->and($result['hidden_structured_sheets'])->toBe(['Source'])
+            ->and($result['filtered_service_sheets'])->toContain('RV_DATA', 'HiddenJunk')
+            ->and($result['items'])->toHaveCount(1)
+            ->and($result['items'][0]['sheet'])->toBe('Source')
+            ->and($result['items'][0]['total_price_curr'])->toBe('300.00');
+    } finally {
+        @unlink($path);
+    }
+});
+
+test('контролирует потолок строк листа, deadline и ПК РИК 250-символьное префиксное сравнение', function (): void {
+    $rows = [
+        ['№', 'Шифр', 'Наименование', 'Ед.', 'На ед.', 'Коэф.', 'Всего', 'Баз. цена', 'Коэфф.', 'Всего баз.', 'Индекс', 'Всего тек.'],
+        range(1, 12),
+    ];
+    for ($i = 1; $i <= 10; $i++) {
+        $rows[] = [$i, "ФЕР0{$i}", "Позиция {$i}", 'шт', '1', '1', '1', '100', '', '100', '2', '200'];
+    }
+    $path = estimateSpreadsheet($rows, 'xlsx');
+
+    try {
+        $parser = new DeterministicSpreadsheetEstimateParser;
+        $capped = $parser->parse($path, 'xlsx', maxRowsPerSheet: 5);
+
+        expect($capped['row_limit_exceeded'])->toBeTrue()
+            ->and(count($capped['items']))->toBeLessThan(10);
+
+        // Deadline enforcement check (at row 500 interval)
+        $bigLines = ['## SHEET: ЛСР', '[sheet:1:row:1]', "1\t№\tШифр\tНаименование\tЕд.\tНа ед.\tКоэф.\tВсего\tБаз.\tКоэфф.\tВсего баз.\tИндекс\tВсего тек."];
+        for ($r = 2; $r <= 600; $r++) {
+            $bigLines[] = "[sheet:1:row:{$r}]";
+            $bigLines[] = "{$r}\t{$r}\tФЕР\tРабота {$r}\tшт\t1\t1\t1\t10\t\t10\t2\t20";
+        }
+        $bigGrid = implode("\n", $bigLines);
+
+        expect(fn () => $parser->parseTextGrid($bigGrid, deadlineAt: microtime(true) - 1.0))
+            ->toThrow(OperationBudgetExceeded::class);
+
+        // ПК «РИК» 255-char truncation prefix match
+        $prefix250 = str_repeat('А', 250);
+        expect(DeterministicSpreadsheetEstimateParser::namesMatchRikPrefix($prefix250.'БВГДЕЖ', $prefix250.'12345'))->toBeTrue()
+            ->and(DeterministicSpreadsheetEstimateParser::namesMatchRikPrefix('Короткое имя А', 'Короткое имя Б'))->toBeFalse();
+    } finally {
+        @unlink($path);
+    }
+});
+
+test('читает произвольные 0-based колонки через ColumnMapperOutput v2 без хардкода смещений', function (): void {
+    // Non-standard commercial layout: col 0=code, col 1=name, col 2=unit, col 3=quantity, col 4=unit_price_curr, col 5=total_price_curr
+    $grid = implode("\n", [
+        '## SHEET: КП',
+        '[sheet:1:row:1]',
+        "1\tАртикул\tПозиция\tЕд.\tКол-во\tЦена\tСумма",
+        '[sheet:1:row:2]',
+        "2\tКП-01\tМонтаж светильника\tшт\t5\t1 200,50\t6 002,50",
+        '[sheet:1:row:3]',
+        "3\t\tИтого без НДС\t\t\t\t6 002,50",
+        '[sheet:1:row:4]',
+        "4\t\tНДС 22%\t\t\t\t1 320,55",
+        '[sheet:1:row:5]',
+        "5\t\tВсего с НДС\t\t\t\t7 323,05",
+    ]);
+
+    $map = new ColumnMapperOutput([
+        new ColumnMapperSheet(
+            sheet_name: 'КП',
+            is_estimate_sheet: true,
+            estimate_type: EstimateType::CommercialProposal,
+            form_variant: EstimateFormVariant::CommercialFreeform,
+            calc_method: CalcMethod::Resource,
+            unit_scale_rub: 1,
+            header_row_start: 0,
+            header_row_end: 0,
+            data_row_start: 1,
+            data_row_end: 1,
+            totals_row_start: 2,
+            columns: ColumnMapperColumns::fromPartial([
+                'code' => 0,
+                'name' => 1,
+                'unit' => 2,
+                'quantity' => 3,
+                'unit_price_curr' => 4,
+                'total_price_curr' => 5,
+            ]),
+            passport_cells: [
+                new ColumnMapperPassportCell('estimate_number', 'КП-2026-01'),
+            ],
+        ),
+    ]);
+
+    $result = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid, $map);
+
+    expect($result['items'])->toHaveCount(1)
+        ->and($result['items'][0]['code'])->toBe('КП-01')
+        ->and($result['items'][0]['quantity'])->toBe('5')
+        ->and($result['items'][0]['unit_price_curr'])->toBe('1200.50')
+        ->and($result['items'][0]['total_price_curr'])->toBe('6002.50')
+        ->and($result['anomalous_ranges'])->toBe([])
+        ->and($result['totals'])->toHaveCount(3)
+        ->and($result['totals'][1]['total_kind'])->toBe(TotalKind::Vat->value)
+        ->and($result['totals'][1]['rate'])->toBe('22')
+        ->and($result['totals'][2]['total_kind'])->toBe(TotalKind::GrandTotal->value)
+        ->and($result['totals'][2]['amount'])->toBe('7323.05');
+});
+
+test('разбирает каноническую 12-графку БИМ (qty=2, гр.9-12 = 100, 3, 300, 600) без ложных аномалий', function (): void {
+    $path = estimateSpreadsheet([
+        ['№ п/п', 'Обоснование', 'Наименование', 'Ед. изм.', 'На ед.', 'Коэф.', 'Кол-во', 'Коэф. стоим.', 'Баз. цена на ед.', 'Индекс', 'Тек. цена на ед.', 'Всего в текущем ур. цен'],
+        range(1, 12),
+        [1, 'ФЕР01-01', 'Монтаж рамы', 'т', '2', '1', '2', '', '100,00', '3,00', '300,00', '600,00'],
+    ], 'xlsx');
+
+    try {
+        $result = (new DeterministicSpreadsheetEstimateParser)->parse($path, 'xlsx');
+
+        expect($result['grid'])->toBe('order_421_12')
+            ->and($result['sheets'][0]['form_variant'])->toBe(EstimateFormVariant::Bim421_12Col->value)
+            ->and($result['anomalous_ranges'])->toBe([])
+            ->and($result['items'])->toHaveCount(1)
+            ->and($result['items'][0]['unit_price_base'])->toBe('100.00')
+            ->and($result['items'][0]['index_value'])->toBe('3.00')
+            ->and($result['items'][0]['unit_price_curr'])->toBe('300.00')
+            ->and($result['items'][0]['total_price_curr'])->toBe('600.00');
+    } finally {
+        @unlink($path);
+    }
+});
+
+test('сохраняет многострочные ячейки МДС 81-35 в TextGridRenderer и decodeTextGridSheets без сдвига колонок и разбиения строки 5', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'mds_multiline_').'.xlsx';
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('ЛСР-МДС');
+    $sheet->fromArray([
+        ['№ п/п', 'Шифр', 'Наименование работ', 'Количество и ед. изм.', 'Стоимость ед., руб. | всего', 'Стоимость ед., руб. | ЭМ / ЗПМ', 'Стоимость ед., руб. | ОТ', 'Общая стоимость, руб. | всего', 'Общая стоимость, руб. | ОТ', 'Общая стоимость, руб. | ЭМ / ЗПМ', 'Затраты труда, чел.-ч'],
+        range(1, 11),
+        ['Раздел 1', '', 'Монтажные работы'],
+        [1, 'ТЕР01', "Монтаж\nоборудования\nщитового", "2,5\n100 м2", '100,00', "60,00\n15,00", '40,00', '250,00', '100,00', "150,00\n37,50", "12,0\n30,0"],
+    ]);
+    (new Xlsx($spreadsheet))->save($path);
+    $spreadsheet->disconnectWorksheets();
+
+    try {
+        $renderer = new TextGridRenderer(new XlsxResourceGuard);
+        $rendered = $renderer->render($path, 'xlsx');
+        expect($rendered)->not->toBeFalse();
+
+        $map = new ColumnMapperOutput([
+            new ColumnMapperSheet('ЛСР-МДС', true, EstimateType::LocalEstimate, EstimateFormVariant::Mds8135_11Col, CalcMethod::BaseIndex, 1, 0, 1, 2, 3, null, ColumnMapperColumns::forMds8135_11Col(), []),
+        ]);
+
+        $parser = new DeterministicSpreadsheetEstimateParser;
+        $parsedFromRenderer = $parser->parseTextGrid($rendered['text'], $map);
+        expect($parsedFromRenderer['items'])->toHaveCount(1)
+            ->and($parsedFromRenderer['unparsed_rows'])->toBe(0)
+            ->and($parsedFromRenderer['anomalous_ranges'])->toBe([])
+            ->and($parsedFromRenderer['items'][0]['row'])->toBe(4)
+            ->and($parsedFromRenderer['items'][0]['name'])->toContain('Монтаж', 'оборудования', 'щитового')
+            ->and($parsedFromRenderer['items'][0]['quantity'])->toBe('2.5')
+            ->and($parsedFromRenderer['items'][0]['unit'])->toBe('100 м2')
+            ->and($parsedFromRenderer['items'][0]['total_price_base'])->toBe('250.00')
+            ->and($parsedFromRenderer['items'][0]['labor_hours'])->toBe('30.0')
+            ->and($parsedFromRenderer['items'][0]['mds_breakdown'])->toBe([
+                'unit_labor' => '40.00',
+                'unit_machines' => '60.00',
+                'unit_machinist_salary' => '15.00',
+                'total_labor' => '100.00',
+                'total_machines' => '150.00',
+                'total_machinist_salary' => '37.50',
+            ]);
+
+        // Unescaped anchor-bounded multiline text_grid must also stay on row 5 without splitting into row 6
+        $rawUnescapedAnchored = implode("\n", [
+            '## SHEET: ЛСР-МДС',
+            '[sheet:1:row:1]',
+            "1\t№\tШифр\tНаименование\tКол-во и ед.\tВсего ед.\tЭМ ед.\tОТ ед.\tВсего\tОТ всего\tЭМ всего\tЧел-ч",
+            '[sheet:1:row:2]',
+            "2\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11",
+            '[sheet:1:row:5]',
+            "5\t1\tТЕР01\tМонтаж\nоборудования\t2,5\n100 м2\t100,00\t60,00\n15,00\t40,00\t250,00\t100,00\t150,00\n37,50\t12,0\n30,0",
+        ]);
+        $parsedUnescaped = $parser->parseTextGrid($rawUnescapedAnchored, $map);
+        expect($parsedUnescaped['items'])->toHaveCount(1)
+            ->and($parsedUnescaped['items'][0]['row'])->toBe(5)
+            ->and($parsedUnescaped['items'][0]['quantity'])->toBe('2.5')
+            ->and($parsedUnescaped['items'][0]['unit'])->toBe('100 м2')
+            ->and($parsedUnescaped['items'][0]['total_price_base'])->toBe('250.00')
+            ->and($parsedUnescaped['items'][0]['mds_breakdown']['unit_machinist_salary'])->toBe('15.00');
+    } finally {
+        @unlink($path);
+    }
+});
+
+test('сохраняет точные десятичные строки (99999999999999.99) без потери точности float в XML и TextGridRenderer', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'exact_decimal_').'.xlsx';
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('ЛСР');
+    $sheet->fromArray([
+        ['№', 'Шифр', 'Наименование', 'Ед.', 'На ед.', 'Коэф.', 'Всего', 'Баз. цена', 'Коэфф.', 'Всего баз.', 'Индекс', 'Всего тек.'],
+        range(1, 12),
+        [1, 'ФЕР01', 'Крупный объект', 'шт', '1', '1', '1', '99999999999999.99', '', '99999999999999.99', '1', '99999999999999.99'],
+    ]);
+    (new Xlsx($spreadsheet))->save($path);
+    $spreadsheet->disconnectWorksheets();
+
+    // Inject exact literal <v>99999999999999.99</v> into sheet1.xml so PHP float encoding cannot alter it at write time
+    $zip = new ZipArchive;
+    $zip->open($path);
+    $sheetXml = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+    $patchedXml = (string) preg_replace('/<v>(?:9\.?9+|1\.0E\+14).*?<\/v>/i', '<v>99999999999999.99</v>', $sheetXml);
+    expect($patchedXml)->toContain('<v>99999999999999.99</v>');
+    $zip->addFromString('xl/worksheets/sheet1.xml', $patchedXml);
+    $zip->close();
+
+    try {
+        $parser = new DeterministicSpreadsheetEstimateParser;
+        $direct = $parser->parse($path, 'xlsx');
+
+        expect($direct['items'][0]['unit_price_base'])->toBe('99999999999999.99')
+            ->and($direct['items'][0]['total_price_base'])->toBe('99999999999999.99')
+            ->and($direct['items'][0]['total_price_curr'])->toBe('99999999999999.99');
+
+        $rendered = (new TextGridRenderer(new XlsxResourceGuard))->render($path, 'xlsx');
+        expect($rendered)->not->toBeFalse()
+            ->and($rendered['text'])->toContain('99999999999999.99');
+
+        $viaGrid = $parser->parseTextGrid($rendered['text']);
+        expect($viaGrid['items'][0]['total_price_curr'])->toBe('99999999999999.99');
+    } finally {
+        @unlink($path);
+    }
+});
+
+test('классифицирует подчинённые дробные номера 1.1/1.2 как ресурсы, распознаёт заголовки «Глава 2» с chapter_number, не делает fallback на lastNumber при #REF! и отклоняет 1,2*unknown/=A1', function (): void {
+    $grid = implode("\n", [
+        '## SHEET: ЛСР',
+        '[sheet:1:row:1]',
+        "1\t№\tШифр\tНаименование\tЕд.\tНа ед.\tКоэф.\tВсего\tБаз. цена\tКоэфф.\tВсего баз.\tИндекс\tВсего тек.",
+        '[sheet:1:row:2]',
+        "2\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12",
+        '[sheet:1:row:3]',
+        "3\t1\tФЕР01-01\tУстройство основания\tм3\t2\t1\t2\t100,00\t1\t200,00\t2,00\t400,00",
+        '[sheet:1:row:4]',
+        "4\t1.1\t04.1.02\tПесок строительный\tм3\t\t\t3\t50,00\t\t150,00\t2,00\t300,00",
+        '[sheet:1:row:5]',
+        "5\t1.2\t04.1.03\tЩебень гранитный\tм3\t\t\t1\t80,00\t\t80,00\t2,00\t160,00",
+        '[sheet:1:row:6]',
+        "6\t\t\tГлава 2. Наружные сети\t\t\t\t\t\t\t\t\t",
+        '[sheet:1:row:7]',
+        "7\t2\tФЕР02-01\tПрокладка труб с битым коэф.\tм\t2\t1\t2\t100,00\t1,2*unknown\t200,00\t2,00\t400,00",
+        '[sheet:1:row:8]',
+        "8\t3\tФЕР02-02\tРабота с формулой в коэф.\tм\t2\t1\t2\t100,00\t=A1\t200,00\t2,00\t400,00",
+        '[sheet:1:row:9]',
+        "9\t\t\tИтого по главе 2\t\t\t\t\t\t\t\t\t800,00",
+        '[sheet:1:row:10]',
+        "10\t\t\tИтого по смете\t\t\t\t\t\t\t100,00\t\t#REF!",
+    ]);
+
+    $map = new ColumnMapperOutput([
+        new ColumnMapperSheet(
+            sheet_name: 'ЛСР',
+            is_estimate_sheet: true,
+            estimate_type: EstimateType::LocalEstimate,
+            form_variant: EstimateFormVariant::Bim421_12Col,
+            calc_method: CalcMethod::BaseIndex,
+            unit_scale_rub: 1,
+            header_row_start: 0,
+            header_row_end: 1,
+            data_row_start: 2,
+            data_row_end: 7,
+            totals_row_start: 8,
+            columns: ColumnMapperColumns::forBim421_12Col(),
+            passport_cells: [],
+        ),
+    ]);
+
+    $result = (new DeterministicSpreadsheetEstimateParser)->parseTextGrid($grid, $map);
+
+    expect($result['items'])->toHaveCount(3)
+        ->and($result['items'][0]['name'])->toBe('Устройство основания')
+        ->and($result['items'][0]['resources'])->toHaveCount(2)
+        ->and($result['items'][0]['resources'][0]['name'])->toBe('Песок строительный')
+        ->and($result['items'][0]['resources'][0]['source_location'])->toBe('sheet:1:row:4')
+        ->and($result['items'][0]['resources'][1]['name'])->toBe('Щебень гранитный')
+        ->and($result['sections'])->toHaveCount(1)
+        ->and($result['sections'][0]['name'])->toBe('Глава 2. Наружные сети')
+        ->and($result['sections'][0]['chapter_number'])->toBe(2)
+        ->and($result['anomalous_ranges'])->toContain(7, 8)
+        ->and(array_column($result['sheets'][0]['row_diagnostics'], 'reason'))->toContain('invalid_multiplier')
+        ->and($result['totals'])->toHaveCount(2)
+        ->and($result['totals'][0]['chapter_number'])->toBe(2)
+        ->and($result['totals'][0]['amount'])->toBe('800.00')
+        ->and($result['totals'][1]['amount'])->toBeNull()
+        ->and($result['totals'][1]['formula_error'])->toBe('#REF!');
+});
+
+test('RawSpreadsheetNumericReader: self-closing ODS table:number-rows-repeated и кэшированные <v> формульных ячеек XLSX (99999999999999.99)', function (): void {
+    // 1. Self-closing <table:table-row table:number-rows-repeated="5"/> in ODS content.xml
+    $odsPath = tempnam(sys_get_temp_dir(), 'ods_self_closing_').'.ods';
+    $zip = new ZipArchive;
+    expect($zip->open($odsPath, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue();
+    $zip->addFromString('mimetype', 'application/vnd.oasis.opendocument.spreadsheet');
+    $zip->addFromString('content.xml', <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body>
+    <office:spreadsheet>
+      <table:table table:name="ODS лист">
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="10"><text:p>10</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row table:number-rows-repeated="5"/>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="99999999999999.99"><text:p>99999999999999.99</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+    </office:spreadsheet>
+  </office:body>
+</office:document-content>
+XML);
+    $zip->close();
+
+    try {
+        $odsNumerics = RawSpreadsheetNumericReader::extract($odsPath, 'ods');
+        expect($odsNumerics['ODS лист'][1][1] ?? null)->toBe('10')
+            ->and($odsNumerics['ODS лист'][7][1] ?? null)->toBe('99999999999999.99');
+    } finally {
+        @unlink($odsPath);
+    }
+
+    // 2. XLSX formula cell with exact cached <v>99999999999999.99</v>
+    $xlsxPath = tempnam(sys_get_temp_dir(), 'xlsx_formula_v_').'.xlsx';
+    $spreadsheet = new Spreadsheet;
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('XLSX формула');
+    $sheet->fromArray([
+        ['№', 'Шифр', 'Наименование', 'Ед.', 'На ед.', 'Коэф.', 'Кол-во', 'Баз. цена', 'Коэфф.', 'Всего баз.', 'Индекс', 'Всего тек.'],
+        range(1, 12),
+        [1, 'ФЕР01', 'Позиция с формулой', 'шт', 1, 1, 1, '=1', 1, '=1', 1, '=1'],
+    ]);
+    (new PhpSpreadsheetXlsxWriter($spreadsheet))->save($xlsxPath);
+
+    // Patch <v> of L3 (col 12, row 3) in xl/worksheets/sheet1.xml to exact 99999999999999.99
+    $xZip = new ZipArchive;
+    expect($xZip->open($xlsxPath))->toBeTrue();
+    $sheetXml = (string) $xZip->getFromName('xl/worksheets/sheet1.xml');
+    $patchedXml = str_replace('<c r="L3"><f>1</f><v>1</v></c>', '<c r="L3"><f>1</f><v>99999999999999.99</v></c>', $sheetXml);
+    expect($patchedXml)->toContain('99999999999999.99');
+    $xZip->addFromString('xl/worksheets/sheet1.xml', $patchedXml);
+    $xZip->close();
+
+    try {
+        $rawXlsx = RawSpreadsheetNumericReader::extract($xlsxPath, 'xlsx');
+        expect($rawXlsx['XLSX формула'][3][12] ?? null)->toBe('99999999999999.99');
+
+        $parser = new DeterministicSpreadsheetEstimateParser;
+        $direct = $parser->parse($xlsxPath, 'xlsx');
+        expect($direct['items'][0]['total_price_curr'])->toBe('99999999999999.99');
+
+        $rendered = (new TextGridRenderer(new XlsxResourceGuard))->render($xlsxPath, 'xlsx');
+        expect($rendered)->not->toBeFalse()
+            ->and($rendered['text'])->toContain(DeterministicSpreadsheetEstimateParser::TEXT_GRID_ESCAPED_MARKER)
+            ->and($rendered['text'])->toContain('99999999999999.99');
+    } finally {
+        @unlink($xlsxPath);
+    }
+});
+
+test('decodeTextGridSheets не искажает обратные слэши (C:\\new\\test) в legacy text_grid без маркера экранирования', function (): void {
+    $legacyGrid = implode("\n", [
+        '## SHEET: Легаси ВОР',
+        '[sheet:1:row:1]',
+        "1\t№\tНаименование\tЕд.\tКоличество",
+        '[sheet:1:row:2]',
+        "2\t1\tСхема C:\\new\\test\\rack\tшт\t5",
+    ]);
+
+    $decoded = DeterministicSpreadsheetEstimateParser::decodeTextGridSheets($legacyGrid);
+    expect($decoded[0]['rows'][1]['cells'][1])->toBe('Схема C:\\new\\test\\rack');
+
+    $escapedGrid = implode("\n", [
+        DeterministicSpreadsheetEstimateParser::TEXT_GRID_ESCAPED_MARKER,
+        '## SHEET: Версионированная ВОР',
+        '[sheet:1:row:1]',
+        "1\t№\tНаименование\tЕд.\tКоличество",
+        '[sheet:1:row:2]',
+        "2\t1\tМонтаж\\nщита\\\\панели\\tряд 1\tшт\t5",
+    ]);
+
+    $decodedEscaped = DeterministicSpreadsheetEstimateParser::decodeTextGridSheets($escapedGrid);
+    expect($decodedEscaped[0]['rows'][1]['cells'][1])->toBe("Монтаж\nщита\\панели\tряд 1");
+});
+
+test('КС-3: две ненумерованные именованные строки не схлопываются в позицию+ресурс, а пустой ks3_period не делает fallback на ks3_from_start', function (): void {
+    $parser = new DeterministicSpreadsheetEstimateParser;
+    $cols = ColumnMapperColumns::fromPartial([
+        'position_no' => 0,
+        'name' => 1,
+        'ks3_from_start' => 2,
+        'ks3_ytd' => 3,
+        'ks3_period' => 4,
+    ]);
+    $map = new ColumnMapperOutput([
+        new ColumnMapperSheet('КС-3', true, EstimateType::SummaryCertificate, EstimateFormVariant::Ks3Okud0322001, null, 1, 0, 0, 1, 2, 3, $cols, []),
+    ]);
+
+    $twoUnnumberedGrid = implode("\n", [
+        '## SHEET: КС-3',
+        '[sheet:1:row:1]',
+        "1\t№\tНаименование\tС начала\tС начала года\tЗа отчетный период",
+        '[sheet:1:row:2]',
+        "2\t\tСтроительные работы\t1000\t500\t100",
+        '[sheet:1:row:3]',
+        "3\t\tМонтажные работы\t2000\t800\t200",
+        '[sheet:1:row:4]',
+        "4\t\tВсего за отчетный период\t3000\t1300\t300",
+    ]);
+
+    $parsed = $parser->parseTextGrid($twoUnnumberedGrid, $map);
+    expect($parsed['items'])->toHaveCount(2)
+        ->and($parsed['items'][0]['row_type'])->toBe('summary_row')
+        ->and($parsed['items'][0]['name'])->toBe('Строительные работы')
+        ->and($parsed['items'][0]['total_price_curr'])->toBe('100')
+        ->and($parsed['items'][0]['resources'])->toBe([])
+        ->and($parsed['items'][1]['row_type'])->toBe('summary_row')
+        ->and($parsed['items'][1]['name'])->toBe('Монтажные работы')
+        ->and($parsed['items'][1]['total_price_curr'])->toBe('200')
+        ->and($parsed['totals'][0]['total_kind'])->toBe('grand_total')
+        ->and($parsed['totals'][0]['amount'])->toBe('300');
+
+    // Blank ks3_period MUST NOT fall back to ks3_from_start (50000)
+    $blankPeriodGrid = implode("\n", [
+        '## SHEET: КС-3',
+        '[sheet:1:row:1]',
+        "1\t№\tНаименование\tС начала\tС начала года\tЗа отчетный период",
+        '[sheet:1:row:2]',
+        "2\t1\tРаботы этапа 1\t50000\t25000\t",
+        '[sheet:1:row:3]',
+        "3\t\tВсего\t50000\t25000\t",
+    ]);
+
+    $blankParsed = $parser->parseTextGrid($blankPeriodGrid, $map);
+    expect($blankParsed['items'][0]['total_price_curr'])->toBeNull()
+        ->and($blankParsed['items'][0]['ks3_amounts']['since_start'])->toBe('50000')
+        ->and($blankParsed['items'][0]['ks3_amounts']['reporting_period'])->toBeNull()
+        ->and($blankParsed['anomalous_ranges'])->toContain(2)
+        ->and($blankParsed['totals'][0]['total_kind'])->toBe('grand_total')
+        ->and($blankParsed['totals'][0]['amount'])->toBeNull();
 });

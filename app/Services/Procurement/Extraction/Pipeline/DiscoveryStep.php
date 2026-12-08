@@ -100,9 +100,18 @@ final readonly class DiscoveryStep
             StructuredDisposition::Unsupported => BlockedReason::UnsupportedProviderOutcome,
         };
 
-        return new StagePartial(new ScreeningProgress($progress->reaskOrdinal, $progress->result, $blocked,
-            new ProcessUuid($receipt->call->authorization->physicalCallId), $receipt,
-            discovery: new DiscoveryCheckpoint($pending, $assignments, $depths, $reasks, $splits), consumedRange: $range), new MissingParts(['discovery']));
+        return new StagePartial(new ScreeningProgress(
+            reaskOrdinal: $progress->reaskOrdinal,
+            result: $progress->result,
+            blocked: $blocked,
+            physicalCallId: new ProcessUuid($receipt->call->authorization->physicalCallId),
+            receipt: $receipt,
+            discovery: new DiscoveryCheckpoint($pending, $assignments, $depths, $reasks, $splits),
+            consumedRange: $range,
+            columnMapperReaskOrdinal: $progress->columnMapperReaskOrdinal,
+            hybridExcelEscalated: $progress->hybridExcelEscalated,
+            hybridEscalationReason: $progress->hybridEscalationReason,
+        ), new MissingParts(['discovery']));
     }
 
     private function splitRangeOnContextOverflow(
@@ -125,6 +134,9 @@ final readonly class DiscoveryStep
                 reaskOrdinal: $progress->reaskOrdinal,
                 result: $progress->result,
                 discovery: new DiscoveryCheckpoint($pending, $checkpoint->assignments, $depths, $checkpoint->reasks, $splits),
+                columnMapperReaskOrdinal: $progress->columnMapperReaskOrdinal,
+                hybridExcelEscalated: $progress->hybridExcelEscalated,
+                hybridEscalationReason: $progress->hybridEscalationReason,
             ),
             new MissingParts(['discovery']),
         );
