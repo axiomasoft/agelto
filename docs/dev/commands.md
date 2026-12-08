@@ -97,7 +97,7 @@ Pint, Rector в режиме проверки и весь набор тесто�
 | `ai:caches {list\|prune}` | Кэш контекста: список и очистка |
 | `ai:storage:lifecycle` | Применяет правила жизненного цикла объектов на бакете |
 | `ai:tools:doctor` | Наличие и версии системных бинарей подготовки документов |
-| `estimate:parse {source} [--dry-run\|--live --cap=]` | Локальный разбор сметы; `--live` идёт через общий журнал запросов и требует бюджетный потолок |
+| `estimate:parse {source} [--dry-run\|--live --cap=]` | Локальный разбор сметы; `--live` идёт через общий журнал запросов и требует бюджетный потолок. Без `--profile` цель выбирается по политикам маршрутизации, как в конвейере; `--profile=<имя>` задаёт явный профиль (конфигурация или каталог) |
 | `estimate:eval:run`, `estimate:eval:compare`, `estimate:eval:diff` | Прогон по эталонам, сравнение прогонов, построчный diff ([Golden Eval Gate](ai/golden-eval-gate.md)) |
 | `estimate:fixtures:{manifest,import,verify}`, `estimate:gold:{build,import}` | Эталонный корпус: манифест, импорт, проверка, золото |
 | `estimate:dataset:{import,export}` | Импорт и экспорт обучающих примеров (JSONL: `sft` или `dpo`) |
