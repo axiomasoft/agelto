@@ -190,23 +190,6 @@ final class Fixture extends Model
         return self::resolveCoordinates($this->document_type, $this->owner_document_type, $profile, strictForEstimate: false)[0];
     }
 
-    public function effectiveForm(): string
-    {
-        $rawForm = $this->type_profile->get('form');
-        if (is_string($rawForm) && preg_match('/^[A-Z0-9]{2,10}$/', strtoupper($rawForm)) === 1) {
-            return strtoupper($rawForm);
-        }
-
-        if (preg_match('/^(?:EST|NEG)-(?:XLSX|XLS|PDF|GSFX|DOCX|JPG)-([A-Z0-9]{2,10})-[0-9]{3}$/', $this->code, $matches) === 1) {
-            return $matches[1];
-        }
-
-        /** @var array<string, mixed> $profile */
-        $profile = $this->type_profile->all();
-
-        return self::resolveCoordinates($this->document_type, $this->owner_document_type, $profile, strictForEstimate: false)[1];
-    }
-
     public function effectiveGoldSource(): GoldSource
     {
         $rawGoldSource = $this->type_profile->get('gold_source');

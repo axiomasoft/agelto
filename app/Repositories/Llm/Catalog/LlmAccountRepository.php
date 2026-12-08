@@ -12,21 +12,6 @@ use InvalidArgumentException;
 
 final readonly class LlmAccountRepository
 {
-    public function findById(string $accountId): ?LlmAccount
-    {
-        return LlmAccount::query()->find($accountId);
-    }
-
-    /** @return Collection<int, LlmAccount> */
-    public function activeForExecutionVia(string $executionVia): Collection
-    {
-        return LlmAccount::query()
-            ->selectable()
-            ->where('execution_via', $executionVia)
-            ->orderBy('label')
-            ->get();
-    }
-
     /**
      * Переводит ТОЛЬКО указанный аккаунт в статус balance_exhausted (без затрагивания peer-аккаунтов группы).
      */

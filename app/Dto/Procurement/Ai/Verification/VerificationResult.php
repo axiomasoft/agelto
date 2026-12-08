@@ -63,18 +63,6 @@ final readonly class VerificationResult
         ));
     }
 
-    /**
-     * @param  1|2|3|4  $level
-     * @return list<VerificationDiagnostic>
-     */
-    public function diagnosticsByLevel(int $level): array
-    {
-        return array_values(array_filter(
-            $this->diagnostics,
-            static fn (VerificationDiagnostic $d): bool => $d->level === $level,
-        ));
-    }
-
     /** @var list<string> Диагностики, отражающие денежное/арифметическое расхождение (независимо от severity/reask). */
     public const array MONETARY_DISCREPANCY_CODES = [
         'vat_rate_inertia_20_vs_22',

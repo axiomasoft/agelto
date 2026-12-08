@@ -153,16 +153,6 @@ final readonly class OutboxRepository
         );
     }
 
-    /** Publish не удался: claim снимается, код ошибки сохраняется, повтор — следующим tick consumer. */
-    public function releaseClaim(ClaimedOutboxMessage $message, string $errorCode): bool
-    {
-        return DB::update(
-            'UPDATE prc_process_outbox SET claim_token = NULL, claim_until = NULL, last_error_code = ?
-             WHERE message_id = ? AND kind = ? AND published_at IS NULL AND claim_token = ?',
-            [$errorCode, $message->messageId->value, $message->kind->value, $message->claimToken->value],
-        ) === 1;
-    }
-
     /** @param list<ClaimedOutboxMessage> $messages */
     public function releaseClaims(array $messages, string $errorCode): void
     {

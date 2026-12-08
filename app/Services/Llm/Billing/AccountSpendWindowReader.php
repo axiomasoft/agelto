@@ -191,27 +191,6 @@ final readonly class AccountSpendWindowReader
     }
 
     /**
-     * @return numeric-string
-     */
-    public function totalUnknownExposureMicros(): string
-    {
-        $row = DB::selectOne(<<<'SQL'
-            SELECT COALESCE(SUM(r.upper_bound), 0)::numeric(24,8) AS amount
-            FROM llm_budget_reservations r
-            JOIN llm_provider_calls c ON c.reservation_id = r.id
-            JOIN llm_provider_requests q ON q.logical_request_id = c.logical_request_id
-            WHERE r.state = 'reserved'
-              AND q.state IN ('unknown', 'abandoned_unknown')
-        SQL);
-
-        $usd = is_object($row) && isset($row->amount) && is_string($row->amount)
-            ? FinancialAmount::normalize($row->amount)
-            : '0.00000000';
-
-        return (string) CostMath::usdStringToMicros($usd);
-    }
-
-    /**
      * Authoritative settled + in-flight reserved spend for a document version across analysis runs.
      *
      * @return numeric-string

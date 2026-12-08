@@ -138,13 +138,4 @@ final readonly class FixtureStoreRepository
             ->select(['id', 'disk', 'storage_path', 'sha256'])
             ->cursor();
     }
-
-    /**
-     * Точечная запись диска эталона по `id` — write-путь backfill'а, когда объект под рукой
-     * только как примитив (id/disk/path/hash), не гидратированная модель.
-     */
-    public function updateDisk(int $id, string $disk): void
-    {
-        Fixture::query()->whereKey($id)->update(['disk' => $disk]);
-    }
 }

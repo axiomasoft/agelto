@@ -265,12 +265,6 @@ final class ProcessPayloadCodec
         );
     }
 
-    /** @return string канонический parent/child lane key */
-    public function decodeFeederWake(VersionedPayload $payload): string
-    {
-        return $this->decodeFeederWakeTarget($payload)['lane'];
-    }
-
     /** @return array{lane: string, workId: ?WorkId} */
     public function decodeFeederWakeTarget(VersionedPayload $payload): array
     {

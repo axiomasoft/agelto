@@ -140,16 +140,6 @@ final readonly class ProjectionRepository
         );
     }
 
-    /**
-     * Active totals одним SQL-снимком с state.active_generation, не двумя несогласованными запросами.
-     *
-     * @return list<MetricTotalRow>
-     */
-    public function activeTotals(string $projectorKey): array
-    {
-        return $this->activeSnapshot($projectorKey)->totals;
-    }
-
     /** Active generation, mode and counters must agree even if a rebuild flips between reads. */
     public function activeSnapshot(string $projectorKey): ProjectionTotals
     {

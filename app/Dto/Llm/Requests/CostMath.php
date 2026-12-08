@@ -208,16 +208,6 @@ final class CostMath
     }
 
     /**
-     * Conservative pre-send reservation upper bound in USD numeric(24,8) (strictly ceiling).
-     *
-     * @return numeric-string
-     */
-    public static function upperBoundUsd(PricingSnapshot $p, ?string $plannedCacheTtl = null): string
-    {
-        return bcdiv(self::upperBoundMicros($p, $plannedCacheTtl), self::MICROS_PER_USD, 8);
-    }
-
-    /**
      * Exact BCMath addition preserving full fractional scale without truncation.
      *
      * @param  numeric-string  $left

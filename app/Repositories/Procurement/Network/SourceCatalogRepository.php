@@ -7,7 +7,6 @@ namespace App\Repositories\Procurement\Network;
 use App\Dto\Procurement\Network\AdapterValidation\AdapterContractRef;
 use App\Dto\Procurement\Network\Control\CatalogSyncReport;
 use App\Dto\Procurement\Network\Control\NetworkChangeResult;
-use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
@@ -53,14 +52,6 @@ final readonly class SourceCatalogRepository
             [$platformId, $providerKey, $capability, $origin]);
 
         return count($rows) === 1 ? $rows[0] : null;
-    }
-
-    public function providerForOrigin(string $origin): ?ProviderKey
-    {
-        $rows = LedgerRow::all("SELECT DISTINCT provider_key FROM prc_source_targets WHERE platform_id IS NULL
-            AND provider_key IS NOT NULL AND capability = 'provider' AND canonical_origin = ? AND retired_at IS NULL", [$origin]);
-
-        return count($rows) === 1 ? new ProviderKey($rows[0]->string('provider_key')) : null;
     }
 
     /** @return list<CanonicalOrigin> */
