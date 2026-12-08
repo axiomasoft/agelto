@@ -19,5 +19,6 @@ final readonly class ComposedPrompt
         public string $systemPart,
         public string $rulesHash,
         public array $promptVersionSet,
+        public ?string $attachedUserInstruction = null,
     ) {}
 }

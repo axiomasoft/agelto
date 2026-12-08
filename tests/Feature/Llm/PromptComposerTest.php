@@ -162,3 +162,73 @@ test('правила с одинаковым step и priority детермини
         ->and($secondOrder->rulesHash)->toBe($firstOrder->rulesHash)
         ->and(mb_strlen($secondOrder->rulesHash))->toBe(64);
 });
+
+test('compose() с candidatePrompt отклоняет несовместимый step/document_type и соблюдает prod-приоритет (байт-в-байт с активацией)', function (): void {
+    Prompt::factory()->create([
+        'document_type' => AiDocumentType::Estimate->value,
+        'key' => 'shared-rule',
+        'step' => EstimatePromptStep::ExtractionRows->value,
+        'content' => 'exact estimate v1',
+        'priority' => 0,
+        'version' => 1,
+        'is_active' => true,
+    ]);
+
+    // Кандидат any v10 при наличии активного exact estimate v1 после активации проигрывает exact-scope.
+    $anyCandidate = Prompt::factory()->create([
+        'document_type' => DocumentTypeScope::Any->value,
+        'key' => 'shared-rule',
+        'step' => EstimatePromptStep::ExtractionRows->value,
+        'content' => 'wildcard any v10',
+        'priority' => 0,
+        'version' => 10,
+        'is_active' => false,
+    ]);
+
+    $previewAny = promptComposer()->compose(EstimatePromptStep::ExtractionRows, candidatePrompt: $anyCandidate);
+    $anyCandidate->update(['is_active' => true]);
+    $afterActivationAny = promptComposer()->compose(EstimatePromptStep::ExtractionRows);
+
+    expect($previewAny->systemPart)->toBe($afterActivationAny->systemPart)
+        ->and($previewAny->rulesHash)->toBe($afterActivationAny->rulesHash)
+        ->and($previewAny->systemPart)->toBe('exact estimate v1');
+
+    // Кандидат exact estimate v2 выигрывает у exact estimate v1 и при preview, и после активации.
+    $exactCandidate = Prompt::factory()->create([
+        'document_type' => AiDocumentType::Estimate->value,
+        'key' => 'shared-rule',
+        'step' => EstimatePromptStep::ExtractionRows->value,
+        'content' => 'exact estimate v2',
+        'priority' => 0,
+        'version' => 2,
+        'is_active' => false,
+    ]);
+    $previewExact = promptComposer()->compose(EstimatePromptStep::ExtractionRows, candidatePrompt: $exactCandidate);
+    $exactCandidate->update(['is_active' => true]);
+    $afterActivationExact = promptComposer()->compose(EstimatePromptStep::ExtractionRows);
+
+    expect($previewExact->systemPart)->toBe($afterActivationExact->systemPart)
+        ->and($previewExact->rulesHash)->toBe($afterActivationExact->rulesHash)
+        ->and($previewExact->systemPart)->toBe('exact estimate v2');
+
+    // Несовместимый step и document_type отвергаются.
+    $wrongStep = Prompt::factory()->create([
+        'document_type' => DocumentTypeScope::Any->value,
+        'key' => 'wrong-step-rule',
+        'step' => CorePromptStep::ScreeningClassify->value,
+        'content' => 'screening',
+        'is_active' => false,
+    ]);
+    $wrongScope = Prompt::factory()->create([
+        'document_type' => 'tech_spec',
+        'key' => 'wrong-scope-rule',
+        'step' => EstimatePromptStep::ExtractionRows->value,
+        'content' => 'tech spec',
+        'is_active' => false,
+    ]);
+
+    expect(fn () => promptComposer()->compose(EstimatePromptStep::ExtractionRows, candidatePrompt: $wrongStep))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => promptComposer()->compose(EstimatePromptStep::ExtractionRows, candidatePrompt: $wrongScope))
+        ->toThrow(InvalidArgumentException::class);
+});

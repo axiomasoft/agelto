@@ -148,7 +148,30 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             && $lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null
             && $path === '/v1/organization/costs'
             && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'llm.openai.costs')->exists();
-        if ($source->provider_key !== null && ! $notification && ! $hubService && ! $billingService
+        $evalStandalone = $source->capability === 'provider'
+            && $lease instanceof OutboundOperationHandle
+            && $lease->kind === E\OutboundOperationKind::Standalone
+            && (
+                (DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'eval.standalone')->exists()
+                    && DB::table('llm_provider_calls as c')
+                        ->join('llm_provider_requests as q', 'q.logical_request_id', '=', 'c.logical_request_id')
+                        ->where('c.physical_call_id', $plan->physicalRequestId->value)
+                        ->whereNotNull('c.send_claimed_at')
+                        ->where('c.receipt_state', 'pending')
+                        ->where('q.state', 'sending')
+                        ->exists())
+                || ($source->provider_key === 'agenthub'
+                    && $plan->method === 'GET'
+                    && $plan->bodyHash === null
+                    && preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}(?:/(?:receipt|result))?)$~D", $path) === 1
+                    && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'eval.agenthub.read')->exists())
+                || ($source->provider_key === 'agenthub'
+                    && $plan->method === 'POST'
+                    && $plan->bodyHash !== null
+                    && $path === '/v1/files'
+                    && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'eval.agenthub.upload')->exists())
+            );
+        if ($source->provider_key !== null && ! $notification && ! $hubService && ! $billingService && ! $evalStandalone
             && ! ($probe && in_array($plan->method, ['GET', 'HEAD'], true)
                 && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'network.probe')->exists())) {
             throw new AdmissionRejected('provider_owner_required');

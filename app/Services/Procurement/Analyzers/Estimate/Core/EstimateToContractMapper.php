@@ -55,6 +55,7 @@ final readonly class EstimateToContractMapper
             'currency' => $estimate->currency,
             'base_year' => $estimate->base_year,
             'price_level' => $estimate->price_level,
+            'regulatory_base' => $estimate->regulatory_base,
             'rows_expected' => $estimate->rows_expected ?? 0,
             'totals' => ['footer' => $this->totalsTree($estimate->totals)],
             'calc_method' => $estimate->calc_method,

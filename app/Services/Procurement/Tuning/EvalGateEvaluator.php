@@ -8,10 +8,10 @@ use Illuminate\Support\Collection;
 use RuntimeException;
 
 /**
- * @phpstan-type PerFieldMetrics array<string, array{f1: float}>
+ * @phpstan-type PerFieldMetrics array<string, array{f1: ?float}>
  * @phpstan-type ResultRow array{code: string, f1: float, row_coverage: float, per_field: PerFieldMetrics}
- * @phpstan-type SubsampleAggregate array{f1: float, row_coverage: float, per_field: array<string, float>, examples: int}
- * @phpstan-type SubsampleDelta array{base: SubsampleAggregate, candidate: SubsampleAggregate, delta: array{f1: float, row_coverage: float, per_field: array<string, float>}}
+ * @phpstan-type SubsampleAggregate array{f1: float, row_coverage: float, per_field: array<string, ?float>, examples: int}
+ * @phpstan-type SubsampleDelta array{base: SubsampleAggregate, candidate: SubsampleAggregate, delta: array{f1: float, row_coverage: float, per_field: array<string, ?float>}}
  * @phpstan-type Subsamples array<string, SubsampleDelta>
  * @phpstan-type GateThresholds array{holdout_f1: float, row_coverage: array{tune: float, holdout: float}, per_fixture: float, suffix: ?string, worst_code: ?string}
  */
@@ -334,10 +334,13 @@ final readonly class EvalGateEvaluator
         $perField = [];
 
         foreach ($fields as $field) {
-            $perField[$field] = round(
-                (float) $results->avg(fn (array $result): float => $result['per_field'][$field]['f1'] ?? 0.0),
-                4,
-            );
+            $values = $results
+                ->map(static fn (array $result): ?float => $result['per_field'][$field]['f1'] ?? null)
+                ->filter(static fn (?float $value): bool => $value !== null);
+
+            $perField[$field] = $values->isEmpty()
+                ? null
+                : round((float) $values->avg(), 4);
         }
 
         return [
@@ -370,16 +373,19 @@ final readonly class EvalGateEvaluator
     }
 
     /**
-     * @param  array<string, float>  $base
-     * @param  array<string, float>  $candidate
-     * @return array<string, float>
+     * @param  array<string, ?float>  $base
+     * @param  array<string, ?float>  $candidate
+     * @return array<string, ?float>
      */
     private function deltaPerField(array $base, array $candidate): array
     {
         $delta = [];
 
         foreach ($base as $field => $baseValue) {
-            $delta[$field] = round(($candidate[$field] ?? 0.0) - $baseValue, 4);
+            $candValue = $candidate[$field] ?? null;
+            $delta[$field] = ($baseValue === null || $candValue === null)
+                ? null
+                : round($candValue - $baseValue, 4);
         }
 
         return $delta;
@@ -395,7 +401,10 @@ final readonly class EvalGateEvaluator
 
         foreach ($fields as $field => $metric) {
             $metricData = $this->jsonObject($metric, "EvalResult per_field {$field}");
-            $metrics[$field] = ['f1' => $this->floatValue($metricData['f1'] ?? null, "EvalResult per_field {$field}.f1")];
+            $rawF1 = $metricData['f1'] ?? null;
+            $metrics[$field] = [
+                'f1' => $rawF1 === null ? null : $this->floatValue($rawF1, "EvalResult per_field {$field}.f1"),
+            ];
         }
 
         return $metrics;

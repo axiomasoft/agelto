@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Tables;
 
 use App\Enums\Llm\ComplexityTier;
+use App\Filament\Resources\Procurement\Ai\Actions\GoldenEvalGateAction;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Schemas\LlmRoutingPolicyForm;
 use App\Models\Llm\LlmModel;
 use App\Models\Llm\LlmRoutingPolicy;
 use Filament\Actions\EditAction;
+use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -121,6 +123,8 @@ final class LlmRoutingPoliciesTable
                     ->label('Активность'),
             ])
             ->recordActions([
+                GoldenEvalGateAction::make(defaultBackground: true),
+                ViewAction::make(),
                 EditAction::make(),
             ]);
     }

@@ -17,6 +17,7 @@ use Illuminate\Support\Collection;
 /**
  * Результат по одной метрике на одном эталонном примере в рамках прогона оценки.
  *
+ * @property string $metric
  * @property string $value
  * @property Collection<string, mixed>|null $details
  * @property-read DatasetExample|null $datasetExample

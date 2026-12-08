@@ -143,6 +143,32 @@ final class AttachedEstimateContract
         ];
     }
 
+    public static function resolveAttachedUserInstructionWithCandidate(
+        PromptStep $step,
+        ?Prompt $candidatePrompt = null,
+        ?PromptReadRepository $promptRead = null,
+    ): ?string {
+        $promptRead ??= app(PromptReadRepository::class);
+        $chain = $step->compositionChain();
+        $scope = $step->documentTypeScope();
+        $prompts = $promptRead->activeForSteps($chain, $scope);
+
+        if ($candidatePrompt !== null) {
+            $candidateId = $candidatePrompt->getKey();
+            $prompts = $prompts
+                ->reject(static fn (Prompt $prompt): bool => $candidateId !== null && $prompt->getKey() === $candidateId)
+                ->push($candidatePrompt);
+            $prompts = $promptRead->resolveFromCollection($prompts, $chain, $scope, $candidatePrompt);
+        }
+
+        $stepPrompt = $prompts->firstWhere('key', $step->value);
+        if ($stepPrompt === null || trim($stepPrompt->content) === '') {
+            return null;
+        }
+
+        return self::extractAttachedUserInstruction($stepPrompt->content);
+    }
+
     /** @param Collection<int, Prompt> $resolvedPrompts */
     private static function resolveAttachedUserInstruction(Collection $resolvedPrompts, PromptStep $step): string
     {
@@ -152,12 +178,17 @@ final class AttachedEstimateContract
             throw new \LogicException('Missing canonical user instruction prompt for step extraction:attached_full.');
         }
 
-        if (preg_match('/^##\s+Инструкция\s+для\s+user-сообщения\b[^\n]*\R+(.+?)(?=\R+##\s+|\z)/msu', $stepPrompt->content, $matches) === 1
+        return self::extractAttachedUserInstruction($stepPrompt->content);
+    }
+
+    private static function extractAttachedUserInstruction(string $content): string
+    {
+        if (preg_match('/^##\s+Инструкция\s+для\s+user-сообщения\b[^\n]*\R+(.+?)(?=\R+##\s+|\z)/msu', $content, $matches) === 1
             && trim($matches[1]) !== '') {
             return trim($matches[1]);
         }
 
-        return trim($stepPrompt->content);
+        return trim($content);
     }
 
     /**

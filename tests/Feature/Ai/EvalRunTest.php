@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Console\Commands\Procurement\Analyzers\Estimate\EvalRunCommand;
 use App\Enums\Procurement\Ai\FixtureClass;
 use App\Enums\Procurement\Ai\GoldSource;
+use App\Jobs\Procurement\Analyzers\Estimate\EvalRunJob;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
@@ -12,6 +14,7 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -117,27 +120,28 @@ function evalRunGold(): array
     ];
 }
 
-test('пустой датасет без --dry-run пишет EvalRun-заглушку без единого LLM-вызова', function () {
-    $this->artisan('estimate:eval:run', ['--task' => 'extraction'])->assertExitCode(0);
+test('пустой датасет без --dry-run фиксирует insufficient_data и завершается ненулевым кодом без LLM-вызова', function () {
+    $this->artisan('estimate:eval:run', ['--task' => 'extraction'])->assertExitCode(1);
 
     expect(EvalRun::query()->count())->toBe(1);
 
     $run = EvalRun::query()->firstOrFail();
 
-    expect($run->provider)->toBe('dry-run')
-        ->and($run->model)->toBe('dry-run')
-        ->and($run->ci_status)->toBe('pass')
-        ->and($run->metrics)->toBeNull();
+    expect($run->provider)->toBe('none')
+        ->and($run->model)->toBe('none')
+        ->and($run->ci_status)->toBe('insufficient_data')
+        ->and($run->metrics?->get('insufficient_data'))->toBeTrue();
 });
 
-test('--dry-run пропускает реальные LLM-вызовы даже с непустым датасетом', function () {
+test('--dry-run пропускает реальные LLM-вызовы даже с непустым датасетом, фиксирует dry_run и возвращает код 1', function () {
     // Ни один провайдер не заведён — `--dry-run` прерывает команду ДО обращения к LLM-инфраструктуре.
     DatasetExample::factory()->create(['task' => 'extraction']);
 
-    $this->artisan('estimate:eval:run', ['--task' => 'extraction', '--dry-run' => true])->assertExitCode(0);
+    $this->artisan('estimate:eval:run', ['--task' => 'extraction', '--dry-run' => true])->assertExitCode(1);
 
     expect(EvalRun::query()->count())->toBe(1)
         ->and(EvalRun::query()->firstOrFail()->provider)->toBe('dry-run')
+        ->and(EvalRun::query()->firstOrFail()->ci_status)->toBe('dry_run')
         ->and(EvalResult::query()->count())->toBe(0);
 });
 
@@ -203,4 +207,33 @@ test('--write-splits: единственный носитель формата �
 
     expect($written['holdout'])->toBe(['EST-XLSX-AAA-002'])
         ->and($written['tune'])->toBe(['EST-GSFX-AAA-001', 'EST-XLSX-BBB-001']);
+});
+
+test('--queue даёт distinct pending exit code при асинхронной постановке, код 1 при --gate и 0 только при sync pass', function () {
+    Queue::fake();
+
+    $this->artisan('estimate:eval:run', ['--task' => 'extraction', '--queue' => true])
+        ->expectsOutputToContain('pending')
+        ->assertExitCode(EvalRunCommand::EXIT_PENDING);
+
+    $queued = EvalRun::query()->latest('id')->firstOrFail();
+    expect($queued->ci_status)->toBe('queued')
+        ->and($queued->finished_at)->toBeNull();
+    Queue::assertPushed(EvalRunJob::class, static fn (EvalRunJob $job): bool => $job->runId === $queued->id);
+
+    $this->artisan('estimate:eval:run', ['--task' => 'extraction', '--queue' => true, '--gate' => true])
+        ->expectsOutputToContain('режим --gate требует завершённого pass-вердикта')
+        ->assertExitCode(1);
+});
+
+test('--queue на sync-очереди возвращает 1 при провале и 0 только при pass', function () {
+    config(['queue.default' => 'sync']);
+
+    // Пустой датасет -> insufficient_data != pass -> exit code 1.
+    $this->artisan('estimate:eval:run', ['--task' => 'extraction', '--queue' => true])
+        ->assertExitCode(1);
+
+    $syncFailed = EvalRun::query()->latest('id')->firstOrFail();
+    expect($syncFailed->ci_status)->toBe('insufficient_data')
+        ->and($syncFailed->finished_at)->not->toBeNull();
 });

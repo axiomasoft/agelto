@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Models\Procurement\Ai\DatasetExample;
+use App\Models\Procurement\Ai\Fixture;
+use App\Models\Procurement\Document\DocumentVersion;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\LazyCollection;
@@ -15,20 +17,135 @@ use Illuminate\Support\LazyCollection;
 final readonly class DatasetExampleReadRepository
 {
     /**
+     * Все document_version_id, связанные с holdout-эталонами через любую запись DatasetExample
+     * (любая задача и ревизия) или напрямую через Fixture::document_id.
+     *
+     * @param  list<string>  $holdoutCodes
+     * @return list<int>
+     */
+    public function holdoutDocumentVersionIds(array $holdoutCodes): array
+    {
+        if ($holdoutCodes === []) {
+            return [];
+        }
+
+        $fromExamples = DatasetExample::query()
+            ->whereHas('fixture', static function (Builder $fixtureQuery) use ($holdoutCodes): void {
+                $fixtureQuery->whereIn('code', $holdoutCodes);
+            })
+            ->distinct()
+            ->pluck('document_version_id')
+            ->all();
+
+        $holdoutDocumentIds = Fixture::query()
+            ->whereIn('code', $holdoutCodes)
+            ->whereNotNull('document_id')
+            ->pluck('document_id')
+            ->all();
+
+        $fromFixtures = $holdoutDocumentIds === []
+            ? []
+            : DocumentVersion::query()
+                ->whereIn('document_id', $holdoutDocumentIds)
+                ->pluck('id')
+                ->all();
+
+        $merged = array_values(array_unique(array_map(
+            static fn (mixed $id): int => is_int($id) || is_numeric($id) ? (int) $id : 0,
+            [...$fromExamples, ...$fromFixtures],
+        )));
+        sort($merged);
+
+        return $merged;
+    }
+
+    /**
+     * Все document_version_id из переданного списка, имеющие ассоциации одновременно с holdout и non-holdout
+     * (по всем ревизиям и задачам DatasetExample, а также через Fixture::document_id).
+     *
+     * @param  list<int>  $documentVersionIds
+     * @param  list<string>  $holdoutCodes
+     * @return list<int>
+     */
+    public function crossSplitDocumentVersionIds(array $documentVersionIds, array $holdoutCodes): array
+    {
+        if ($documentVersionIds === [] || $holdoutCodes === []) {
+            return [];
+        }
+
+        $versionIds = array_values(array_unique(array_map('intval', $documentVersionIds)));
+        $holdoutSet = array_intersect($versionIds, $this->holdoutDocumentVersionIds($holdoutCodes));
+        if ($holdoutSet === []) {
+            return [];
+        }
+
+        $nonHoldoutFromExamples = DatasetExample::query()
+            ->whereIn('document_version_id', $holdoutSet)
+            ->where(static function (Builder $query) use ($holdoutCodes): void {
+                $query->whereNull('fixture_id')
+                    ->orWhereHas('fixture', static function (Builder $fixtureQuery) use ($holdoutCodes): void {
+                        $fixtureQuery->whereNotIn('code', $holdoutCodes);
+                    });
+            })
+            ->distinct()
+            ->pluck('document_version_id')
+            ->all();
+
+        $nonHoldoutDocIds = Fixture::query()
+            ->whereNotIn('code', $holdoutCodes)
+            ->whereNotNull('document_id')
+            ->pluck('document_id')
+            ->all();
+
+        $nonHoldoutFromFixtures = $nonHoldoutDocIds === []
+            ? []
+            : DocumentVersion::query()
+                ->whereIn('id', $holdoutSet)
+                ->whereIn('document_id', $nonHoldoutDocIds)
+                ->pluck('id')
+                ->all();
+
+        $crossSplit = array_values(array_unique(array_map(
+            static fn (mixed $id): int => is_int($id) || is_numeric($id) ? (int) $id : 0,
+            [...$nonHoldoutFromExamples, ...$nonHoldoutFromFixtures],
+        )));
+        sort($crossSplit);
+
+        return $crossSplit;
+    }
+
+    /**
      * @param  list<string>  $holdoutCodes
      * @return Collection<int, DatasetExample>
      */
     public function forTask(string $task, string $split, array $holdoutCodes, ?int $limit): Collection
     {
-        $query = DatasetExample::query()->where('task', $task)->with('documentVersion');
+        $holdoutVersionIds = $this->holdoutDocumentVersionIds($holdoutCodes);
 
-        if ($split !== 'all') {
-            $query->whereHas('fixture', function (Builder $fixtureQuery) use ($holdoutCodes, $split): void {
-                $split === 'holdout'
-                    ? $fixtureQuery->whereIn('code', $holdoutCodes)
-                    : $fixtureQuery->whereNotIn('code', $holdoutCodes);
+        $query = DatasetExample::query()
+            ->selectRaw('DISTINCT ON (document_version_id) *')
+            ->where('task', $task)
+            ->with(['documentVersion', 'fixture']);
+
+        if ($split === 'holdout') {
+            $query->where(static function (Builder $holdoutQuery) use ($holdoutCodes, $holdoutVersionIds): void {
+                $holdoutQuery->whereHas('fixture', static function (Builder $fixtureQuery) use ($holdoutCodes): void {
+                    $fixtureQuery->whereIn('code', $holdoutCodes);
+                });
+                if ($holdoutVersionIds !== []) {
+                    $holdoutQuery->orWhereIn('document_version_id', $holdoutVersionIds);
+                }
             });
+        } elseif ($split === 'tune') {
+            $query->whereHas('fixture', static function (Builder $fixtureQuery) use ($holdoutCodes): void {
+                $fixtureQuery->whereNotIn('code', $holdoutCodes);
+            });
+            if ($holdoutVersionIds !== []) {
+                $query->whereNotIn('document_version_id', $holdoutVersionIds);
+            }
         }
+
+        $query->orderBy('document_version_id')->orderByDesc('version')->orderByDesc('id');
 
         if ($limit !== null) {
             $query->limit($limit);
@@ -45,9 +162,10 @@ final readonly class DatasetExampleReadRepository
      * отменяет.
      *
      * @param  list<string>  $sources
+     * @param  list<string>  $holdoutCodes
      * @return LazyCollection<int, DatasetExample>
      */
-    public function exportableSft(string $task, array $sources): LazyCollection
+    public function exportableSft(string $task, array $sources, string $split = 'all', array $holdoutCodes = []): LazyCollection
     {
         $query = DatasetExample::query()
             ->selectRaw('DISTINCT ON (document_version_id) *')
@@ -61,7 +179,9 @@ final readonly class DatasetExampleReadRepository
             $query->whereIn('source', $sources);
         }
 
-        return $query->orderBy('document_version_id')->orderByDesc('version')->cursor();
+        $this->applySplitFilter($query, $split, $holdoutCodes);
+
+        return $query->orderBy('document_version_id')->orderByDesc('version')->orderByDesc('id')->cursor();
     }
 
     /**
@@ -90,9 +210,10 @@ final readonly class DatasetExampleReadRepository
      * `AnalysisReadRepository::parentOf` (по сохранённому `analysis_id` записи, а не через `activeForVersion`).
      *
      * @param  list<string>  $sources
+     * @param  list<string>  $holdoutCodes
      * @return LazyCollection<int, DatasetExample>
      */
-    public function exportableDpo(string $task, array $sources): LazyCollection
+    public function exportableDpo(string $task, array $sources, string $split = 'all', array $holdoutCodes = []): LazyCollection
     {
         $query = DatasetExample::query()
             ->where('task', $task)
@@ -105,7 +226,44 @@ final readonly class DatasetExampleReadRepository
             $query->whereIn('source', $sources);
         }
 
+        $this->applySplitFilter($query, $split, $holdoutCodes);
+
         return $query->orderBy('document_version_id')->orderBy('version')->cursor();
+    }
+
+    /**
+     * @param  Builder<DatasetExample>  $query
+     * @param  list<string>  $holdoutCodes
+     */
+    private function applySplitFilter(Builder $query, string $split, array $holdoutCodes): void
+    {
+        if ($split === 'all' || $holdoutCodes === []) {
+            return;
+        }
+
+        $holdoutVersionIds = $this->holdoutDocumentVersionIds($holdoutCodes);
+
+        if ($split === 'holdout') {
+            $query->where(static function (Builder $holdoutQuery) use ($holdoutCodes, $holdoutVersionIds): void {
+                $holdoutQuery->whereHas('fixture', static function (Builder $fixtureQuery) use ($holdoutCodes): void {
+                    $fixtureQuery->whereIn('code', $holdoutCodes);
+                });
+                if ($holdoutVersionIds !== []) {
+                    $holdoutQuery->orWhereIn('document_version_id', $holdoutVersionIds);
+                }
+            });
+
+            return;
+        }
+
+        if ($split === 'tune') {
+            $query->whereDoesntHave('fixture', static function (Builder $fixtureQuery) use ($holdoutCodes): void {
+                $fixtureQuery->whereIn('code', $holdoutCodes);
+            });
+            if ($holdoutVersionIds !== []) {
+                $query->whereNotIn('document_version_id', $holdoutVersionIds);
+            }
+        }
     }
 
     /**

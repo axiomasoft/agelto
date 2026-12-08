@@ -26,7 +26,6 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Fixture\FixtureManifestReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
-use App\Services\Procurement\Prepare\Spreadsheet\DeterministicSpreadsheetEstimateParser;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Process\Contracts\LeaseKeeper;
@@ -48,7 +47,6 @@ final readonly class LocalEstimateSourcePreparer
         private FileLocationResolver $locations,
         private AnalysisRepresentation $representation,
         private TextGridRenderer $textGridRenderer,
-        private DeterministicSpreadsheetEstimateParser $spreadsheetParser,
         private GsfxReader $gsfxReader,
     ) {}
 
@@ -184,16 +182,8 @@ final readonly class LocalEstimateSourcePreparer
     private function prepareSpreadsheet(string $path, string $format): string
     {
         $rendered = $this->textGridRenderer->render($path, $format);
-        if (is_array($rendered) && trim($rendered['text']) !== '') {
+        if (is_array($rendered) && $rendered['sheets'] > 0 && $rendered['rows'] > 0 && trim($rendered['text']) !== '') {
             return "[page:1]\n".$rendered['text']."\n";
-        }
-
-        if ($format === 'xlsx') {
-            $parsed = $this->spreadsheetParser->parse($path, 'xlsx');
-            $grid = $parsed['grid'] ?? null;
-            if (is_string($grid) && trim($grid) !== '') {
-                return "[page:1]\n".$grid."\n";
-            }
         }
 
         throw new \RuntimeException('Не удалось извлечь текстовую сетку из таблицы.');
@@ -224,14 +214,14 @@ final readonly class LocalEstimateSourcePreparer
         foreach ($doc->chapters as $chapter) {
             $lines[] = '## CHAPTER: '.$chapter->caption;
             foreach ($chapter->positions as $pos) {
-                $lines[] = implode("\t", array_filter([
+                $lines[] = implode("\t", [
                     $pos->number ?? '',
                     $pos->code ?? '',
                     $pos->name,
                     $pos->unit ?? '',
                     $pos->quantity ?? '',
                     $pos->price_curr ?? $pos->price_base ?? '',
-                ], static fn (string $v): bool => $v !== ''));
+                ]);
             }
         }
 

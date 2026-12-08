@@ -81,12 +81,13 @@ test('текстовое сравнение name/unit нестрогое — tri
     expect($metrics['per_field']['name']['f1'])->toBe(1.0);
 });
 
-test('пустой эталон без строк даёт row_coverage=1.0 (нет строк для сверки)', function () {
+test('пустой эталон без строк даёт row_coverage=1.0 и null для precision/recall/f1 при нулевой поддержке', function () {
     $metrics = (new EvalMetrics)->compare(estimatesOf([]), estimatesOf([]));
 
     expect($metrics['row_coverage'])->toBe(1.0)
-        ->and($metrics['overall']['precision'])->toBe(1.0)
-        ->and($metrics['overall']['recall'])->toBe(1.0);
+        ->and($metrics['overall']['precision'])->toBeNull()
+        ->and($metrics['overall']['recall'])->toBeNull()
+        ->and($metrics['overall']['f1'])->toBeNull();
 });
 
 test('расширенные поля строки (source_position_number/unit_price_base/index_value) участвуют в per_field', function () {
@@ -169,20 +170,20 @@ test('итоги: chapter_number/rate участвуют в сравнении �
         ->and($metrics['totals']['rate']['f1'])->toBeLessThan(1.0);
 });
 
-test('три новых поля паспорта (regulatory_base/regulatory_amendments/index_letter) не заходят в PASSPORT_FIELD_MAP — ни один gold-маппер их не заполняет машинно', function () {
+test('regulatory_base включён в PASSPORT_FIELD_MAP, а regulatory_amendments/index_letter остаются вне него', function () {
     expect(EvalMetrics::PASSPORT_FIELD_MAP)
-        ->not->toContain('regulatory_base')
+        ->toContain('regulatory_base')
         ->not->toContain('passport.regulatory_amendments')
         ->not->toContain('passport.index_letter');
 });
 
-test('расширение EvalMetrics не ломает существующие ключи per_field/overall/row_coverage — passport/totals/quality добавлены отдельно', function () {
+test('расширение EvalMetrics не ломает существующие ключи per_field/overall/row_coverage — passport/totals/resources/quality добавлены отдельно', function () {
     $gold = estimatesOf([goldRow(1)]);
     $predicted = estimatesOf([goldRow(1)]);
 
     $metrics = (new EvalMetrics)->compare($gold, $predicted);
 
-    expect($metrics)->toHaveKeys(['per_field', 'overall', 'row_coverage', 'passport', 'totals', 'quality'])
+    expect($metrics)->toHaveKeys(['per_field', 'overall', 'row_coverage', 'passport', 'totals', 'resources', 'quality'])
         ->and($metrics['overall']['f1'])->toBe(1.0);
 });
 
@@ -387,4 +388,50 @@ test('непарная смета предсказания получает со
     expect($unpaired)->not->toBeNull()
         ->and($unpaired['rule'])->toBeNull()
         ->and($metrics['overall']['precision'])->toBeLessThan(1.0);
+});
+
+test('EV-1: DP-выравнивание строк переживает вставку лишней строки в начале сметы и сдвиг row_index', function () {
+    $gold = estimatesOf([
+        goldRow(1, ['name' => 'Разработка грунта', 'code' => 'ФЕР01-01', 'total_price_curr' => '100.00']),
+        goldRow(2, ['name' => 'Укладка кабеля', 'code' => 'ФЕР08-02', 'total_price_curr' => '250.00']),
+    ]);
+    $predicted = estimatesOf([
+        goldRow(1, ['name' => 'Галлюцинированный заголовок', 'code' => 'FAKE-00', 'total_price_curr' => '1.00']),
+        goldRow(2, ['name' => 'Разработка грунта', 'code' => 'ФЕР01-01', 'total_price_curr' => '100.00']),
+        goldRow(3, ['name' => 'Укладка кабеля', 'code' => 'ФЕР08-02', 'total_price_curr' => '250.00']),
+    ]);
+
+    $metrics = (new EvalMetrics)->compare($gold, $predicted);
+
+    expect($metrics['row_coverage'])->toBe(1.0)
+        ->and($metrics['overall']['recall'])->toBe(1.0)
+        ->and($metrics['overall']['precision'])->toBeLessThan(1.0);
+});
+
+test('EV-1: unit_price_curr, resources и regulatory_base участвуют в метриках, а поля без поддержки дают null', function () {
+    $gold = estimatesOf([
+        goldRow(1, [
+            'unit_price_curr' => '100.00',
+            'resources' => [
+                ['resource_type' => 'material', 'code' => 'MAT-1', 'name' => 'Цемент', 'unit' => 'т', 'quantity' => '2', 'price_curr' => '5000.00'],
+            ],
+        ]),
+    ], ['regulatory_base' => 'ФСНБ-2022']);
+
+    $predicted = estimatesOf([
+        goldRow(1, [
+            'unit_price_curr' => '120.00',
+            'resources' => [
+                ['resource_type' => 'material', 'code' => 'MAT-1', 'name' => 'Цемент', 'unit' => 'т', 'quantity' => '2', 'price_curr' => '6000.00'],
+            ],
+        ]),
+    ], ['regulatory_base' => 'ГЭСН-2020']);
+
+    $metrics = (new EvalMetrics)->compare($gold, $predicted);
+
+    expect($metrics['per_field']['unit_price_curr']['f1'])->toBe(0.0)
+        ->and($metrics['per_field']['index_code']['f1'])->toBeNull()
+        ->and($metrics['passport']['regulatory_base']['f1'])->toBe(0.0)
+        ->and($metrics['resources']['price_curr']['f1'])->toBe(0.0)
+        ->and($metrics['resources']['name']['f1'])->toBe(1.0);
 });

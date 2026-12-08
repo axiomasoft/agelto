@@ -158,14 +158,47 @@ final readonly class GoldCorpusBuilder
         }
 
         // gold_source === Deterministic отсюда.
-        $sourcePath = Storage::disk($disk)->path($fixture->storage_path);
+        $storage = Storage::disk($disk);
 
-        if (! Storage::disk($disk)->exists($fixture->storage_path)) {
+        if (! $storage->exists($fixture->storage_path)) {
             return $this->reportRow($fixture, 'rejected', "файл эталона не найден на диске: {$fixture->storage_path}");
         }
 
+        $stream = $storage->readStream($fixture->storage_path);
+        if (! is_resource($stream)) {
+            return $this->reportRow($fixture, 'rejected', "не удалось открыть поток эталона: {$fixture->storage_path}");
+        }
+
+        $tempBase = tempnam(sys_get_temp_dir(), 'gold_corpus_');
+        if ($tempBase === false) {
+            fclose($stream);
+
+            return $this->reportRow($fixture, 'rejected', 'не удалось создать временный файл для чтения эталона');
+        }
+
+        $ext = strtolower($fixture->source_format);
+        $tempPath = $tempBase.'.'.($ext !== '' ? $ext : 'bin');
+        @unlink($tempBase);
+
         $profilePath = $goldDir.'/'.$fixture->code.'.profile.json';
-        $result = $this->builder->build($fixture->source_format, $sourcePath, $profilePath);
+
+        try {
+            $dest = fopen($tempPath, 'wb');
+            if ($dest === false) {
+                return $this->reportRow($fixture, 'rejected', 'не удалось открыть временный файл эталона для записи');
+            }
+
+            try {
+                stream_copy_to_stream($stream, $dest);
+            } finally {
+                fclose($dest);
+            }
+
+            $result = $this->builder->build($fixture->source_format, $tempPath, $profilePath);
+        } finally {
+            fclose($stream);
+            @unlink($tempPath);
+        }
 
         if ($result['action'] === 'built') {
             return $this->handleBuilt($fixture, $goldDir, $dryRun, $result);

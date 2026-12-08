@@ -2133,3 +2133,83 @@ test('AgentHubAsyncGeneration::submit вызывает SmartTargetResolver::hand
         PermitFixtures::clean();
     }
 });
+
+test('resolveForCandidatePolicy разделяет производственные предикаты (purpose, scope, tier, page bounds) и ослабляет только is_active', function (): void {
+    PermitFixtures::clean();
+    (new LlmCatalogSeeder)->run();
+
+    $provider = Provider::query()->where('code', 'gemini')->firstOrFail();
+    $model = LlmModel::query()->where('model_key', 'gemini-4-hydrogen')->firstOrFail();
+    $account = createCatalogTarget($provider, $model, 'direct_api', 'cand-policy-acc', 'metered_api', 'paid_standard', [
+        'credit_deposited_micros' => 50_000_000,
+    ])->account;
+
+    DB::table('llm_routing_policies')->delete();
+
+    $matchingInactive = LlmRoutingPolicy::query()->create([
+        'document_type' => 'estimate',
+        'purpose' => 'extraction',
+        'complexity_tier' => 'medium',
+        'priority' => 1,
+        'model_id' => $model->id,
+        'pinned_account_id' => $account->id,
+        'input_mode' => 'windowed_structured',
+        'min_pages' => 5,
+        'max_pages' => 25,
+        'is_active' => false,
+    ]);
+    $wrongPurpose = LlmRoutingPolicy::query()->create([
+        'document_type' => 'estimate',
+        'purpose' => 'screening',
+        'complexity_tier' => 'medium',
+        'priority' => 2,
+        'model_id' => $model->id,
+        'pinned_account_id' => $account->id,
+        'input_mode' => 'windowed_structured',
+        'is_active' => false,
+    ]);
+    $wrongScope = LlmRoutingPolicy::query()->create([
+        'document_type' => 'tech_spec',
+        'purpose' => 'extraction',
+        'complexity_tier' => 'medium',
+        'priority' => 3,
+        'model_id' => $model->id,
+        'pinned_account_id' => $account->id,
+        'input_mode' => 'windowed_structured',
+        'is_active' => false,
+    ]);
+    $wrongPages = LlmRoutingPolicy::query()->create([
+        'document_type' => 'estimate',
+        'purpose' => 'extraction',
+        'complexity_tier' => 'medium',
+        'priority' => 4,
+        'model_id' => $model->id,
+        'pinned_account_id' => $account->id,
+        'input_mode' => 'windowed_structured',
+        'min_pages' => 30,
+        'max_pages' => 100,
+        'is_active' => false,
+    ]);
+
+    $resolver = app(SmartTargetResolver::class);
+    $request = new TargetSelectionRequest(
+        docType: 'estimate',
+        purpose: TaskPurpose::Rows,
+        tier: ComplexityTier::Medium,
+        pageCount: 10,
+    );
+
+    $ok = $resolver->resolveForCandidatePolicy($request, $matchingInactive);
+    $rejPurpose = $resolver->resolveForCandidatePolicy($request, $wrongPurpose);
+    $rejScope = $resolver->resolveForCandidatePolicy($request, $wrongScope);
+    $rejPages = $resolver->resolveForCandidatePolicy($request, $wrongPages);
+
+    expect($ok)->toBeInstanceOf(ResolvedExecutionTarget::class)
+        ->and($ok->policy->id)->toBe($matchingInactive->id)
+        ->and($rejPurpose)->toBeInstanceOf(AllTargetsExhausted::class)
+        ->and($rejPurpose->diagnostics['rejections'][0]['reason'] ?? null)->toBe('policy_purpose_mismatch')
+        ->and($rejScope)->toBeInstanceOf(AllTargetsExhausted::class)
+        ->and($rejScope->diagnostics['rejections'][0]['reason'] ?? null)->toBe('policy_document_type_mismatch')
+        ->and($rejPages)->toBeInstanceOf(AllTargetsExhausted::class)
+        ->and($rejPages->diagnostics['rejections'][0]['reason'] ?? null)->toBe('policy_page_range_mismatch');
+});

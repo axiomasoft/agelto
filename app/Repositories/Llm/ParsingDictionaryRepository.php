@@ -295,6 +295,7 @@ final readonly class ParsingDictionaryRepository
     public function serializeDictionary(ParsingDictionary $dictionary): array
     {
         $entries = array_values($dictionary->entries
+            ->filter(static fn (ParsingDictionaryEntry $entry): bool => $entry->is_active ?? true)
             ->sortBy([
                 ['sort_order', 'asc'],
                 ['canonical_key', 'asc'],

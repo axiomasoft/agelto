@@ -22,6 +22,7 @@ final readonly class EvalMetrics
         'name' => 'name',
         'unit' => 'unit',
         'quantity' => 'quantity',
+        'unit_price_curr' => 'unit_price_curr',
         'price' => 'total_price_curr',
         'unit_price_base' => 'unit_price_base',
         'total_price_base' => 'total_price_base',
@@ -32,7 +33,7 @@ final readonly class EvalMetrics
     ];
 
     /** @var list<string> */
-    public const array ROW_NUMERIC_FIELDS = ['quantity', 'price', 'unit_price_base', 'total_price_base', 'index_value'];
+    public const array ROW_NUMERIC_FIELDS = ['quantity', 'unit_price_curr', 'price', 'unit_price_base', 'total_price_base', 'index_value'];
 
     /** @var list<string> */
     public const array PASSPORT_FIELD_MAP = [
@@ -40,6 +41,7 @@ final readonly class EvalMetrics
         'currency',
         'base_year',
         'price_level',
+        'regulatory_base',
         'calc_method',
         'labor_hours_workers',
         'labor_hours_machinists',
@@ -65,6 +67,25 @@ final readonly class EvalMetrics
     /** @var list<string> */
     public const array TOTALS_NUMERIC_FIELDS = ['value', 'rate'];
 
+    /** @var list<string> */
+    public const array RESOURCES_FIELD_MAP = [
+        'resource_type',
+        'code',
+        'name',
+        'unit',
+        'quantity',
+        'price_base',
+        'price_curr',
+        'index_code',
+        'index_value',
+        'transport_cost',
+        'zsr_cost',
+        'is_deductible',
+    ];
+
+    /** @var list<string> */
+    public const array RESOURCES_NUMERIC_FIELDS = ['quantity', 'price_base', 'price_curr', 'index_value', 'transport_cost', 'zsr_cost'];
+
     private const string QUALITY_ROW_TYPE = 'item';
 
     public function __construct(
@@ -75,11 +96,12 @@ final readonly class EvalMetrics
      * @param  list<array<string, mixed>>  $goldEstimates
      * @param  list<array<string, mixed>>  $predictedEstimates
      * @return array{
-     *     per_field: array<string, array{precision: float, recall: float, f1: float}>,
-     *     overall: array{precision: float, recall: float, f1: float},
+     *     per_field: array<string, array{precision: ?float, recall: ?float, f1: ?float}>,
+     *     overall: array{precision: ?float, recall: ?float, f1: ?float},
      *     row_coverage: float,
-     *     passport: array<string, array{precision: float, recall: float, f1: float}>,
-     *     totals: array<string, array{precision: float, recall: float, f1: float}>,
+     *     passport: array<string, array{precision: ?float, recall: ?float, f1: ?float}>,
+     *     totals: array<string, array{precision: ?float, recall: ?float, f1: ?float}>,
+     *     resources: array<string, array{precision: ?float, recall: ?float, f1: ?float}>,
      *     quality: array{marked_rows: int, item_rows: int, fill_rate: float, by_reason: array<string, int>},
      * }
      */
@@ -87,8 +109,9 @@ final readonly class EvalMetrics
     {
         $matches = $this->matchEstimates($goldEstimates, $predictedEstimates);
 
-        $goldRows = $this->flattenRows($goldEstimates, $matches, forGold: true);
-        $predictedRows = $this->flattenRows($predictedEstimates, $matches, forGold: false);
+        $aligned = $this->alignRows($goldEstimates, $predictedEstimates, $matches);
+        $goldRows = $aligned['gold'];
+        $predictedRows = $aligned['predicted'];
 
         $counts = $this->tallyFieldMap($goldRows, $predictedRows, self::FIELD_MAP, self::ROW_NUMERIC_FIELDS);
         $perField = array_map(fn (array $tally): array => $this->precisionRecallF1($tally['tp'], $tally['fp'], $tally['fn']), $counts);
@@ -96,7 +119,9 @@ final readonly class EvalMetrics
         $totalFp = array_sum(array_column($counts, 'fp'));
         $totalFn = array_sum(array_column($counts, 'fn'));
         $matchedGoldRows = count(array_intersect_key($goldRows, $predictedRows));
-        $rowCoverage = $goldRows === [] ? 1.0 : round($matchedGoldRows / count($goldRows), self::SCALE);
+        $rowCoverage = $goldRows === []
+            ? 1.0
+            : (float) bcround(bcdiv((string) $matchedGoldRows, (string) count($goldRows), 8), self::SCALE, \RoundingMode::HalfAwayFromZero);
 
         return [
             'per_field' => $perField,
@@ -114,8 +139,25 @@ final readonly class EvalMetrics
                 array_combine(self::TOTALS_FIELD_MAP, self::TOTALS_FIELD_MAP),
                 self::TOTALS_NUMERIC_FIELDS,
             ),
+            'resources' => $this->aggregateFieldMetrics(
+                $this->matcher->flattenResourcesFromAlignedRows($goldRows),
+                $this->matcher->flattenResourcesFromAlignedRows($predictedRows),
+                array_combine(self::RESOURCES_FIELD_MAP, self::RESOURCES_FIELD_MAP),
+                self::RESOURCES_NUMERIC_FIELDS,
+            ),
             'quality' => $this->qualityCoverage($predictedRows),
         ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $goldEstimates
+     * @param  list<array<string, mixed>>  $predictedEstimates
+     * @param  list<array{slot: int, gold_index: ?int, predicted_index: ?int, rule: ?string}>  $matches
+     * @return array{gold: array<string, array<string, mixed>>, predicted: array<string, array<string, mixed>>}
+     */
+    public function alignRows(array $goldEstimates, array $predictedEstimates, array $matches): array
+    {
+        return $this->matcher->alignRows($goldEstimates, $predictedEstimates, $matches);
     }
 
     /**
@@ -249,7 +291,7 @@ final readonly class EvalMetrics
      * @param  array<string|int, array<string, mixed>>  $predictedFlat
      * @param  array<string, string>  $fieldMap
      * @param  list<string>  $numericFields
-     * @return array<string, array{precision: float, recall: float, f1: float}>
+     * @return array<string, array{precision: ?float, recall: ?float, f1: ?float}>
      */
     private function aggregateFieldMetrics(array $goldFlat, array $predictedFlat, array $fieldMap, array $numericFields): array
     {
@@ -321,18 +363,35 @@ final readonly class EvalMetrics
     }
 
     /**
-     * @return array{precision: float, recall: float, f1: float}
+     * @return array{precision: ?float, recall: ?float, f1: ?float}
      */
     private function precisionRecallF1(int $tp, int $fp, int $fn): array
     {
-        $precision = ($tp + $fp) > 0 ? $tp / ($tp + $fp) : 1.0;
-        $recall = ($tp + $fn) > 0 ? $tp / ($tp + $fn) : 1.0;
-        $f1 = ($precision + $recall) > 0 ? 2 * $precision * $recall / ($precision + $recall) : 0.0;
+        if ($tp + $fp + $fn === 0) {
+            return [
+                'precision' => null,
+                'recall' => null,
+                'f1' => null,
+            ];
+        }
+
+        $precision = ($tp + $fp) > 0
+            ? bcdiv((string) $tp, (string) ($tp + $fp), 8)
+            : null;
+        $recall = ($tp + $fn) > 0
+            ? bcdiv((string) $tp, (string) ($tp + $fn), 8)
+            : null;
+
+        if ($precision !== null && $recall !== null && bccomp(bcadd($precision, $recall, 8), '0', 8) > 0) {
+            $f1 = bcdiv(bcmul('2', bcmul($precision, $recall, 12), 12), bcadd($precision, $recall, 8), 8);
+        } else {
+            $f1 = '0';
+        }
 
         return [
-            'precision' => round($precision, self::SCALE),
-            'recall' => round($recall, self::SCALE),
-            'f1' => round($f1, self::SCALE),
+            'precision' => $precision === null ? null : (float) bcround($precision, self::SCALE, \RoundingMode::HalfAwayFromZero),
+            'recall' => $recall === null ? null : (float) bcround($recall, self::SCALE, \RoundingMode::HalfAwayFromZero),
+            'f1' => (float) bcround($f1, self::SCALE, \RoundingMode::HalfAwayFromZero),
         ];
     }
 }

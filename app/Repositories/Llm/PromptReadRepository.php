@@ -27,20 +27,45 @@ final readonly class PromptReadRepository
     {
         $stepValues = array_map(fn (PromptStep $step): string => $step->value, $steps);
 
-        $latestPerKey = Prompt::query()
+        $rows = Prompt::query()
             ->whereIn('step', $stepValues)
             ->whereIn('document_type', [$documentType->key(), DocumentTypeScope::Any->value])
             ->where('is_active', true)
             ->orderBy('step')
             ->orderBy('priority')
             ->orderBy('key')
-            ->get()
+            ->get();
+
+        return $this->resolveFromCollection($rows, $steps, $documentType);
+    }
+
+    /**
+     * Выбирает по одному победителю на `key` (приоритет: точный `document_type` -> `version` DESC -> `id` DESC)
+     * и упорядочивает по индексу шага в `$steps`, затем `priority` ASC и `key` ASC.
+     *
+     * @param  Collection<int, Prompt>  $prompts
+     * @param  list<PromptStep>  $steps
+     * @return Collection<int, Prompt>
+     */
+    public function resolveFromCollection(
+        Collection $prompts,
+        array $steps,
+        DocumentScope $documentType,
+        ?Prompt $preferredCandidate = null,
+    ): Collection {
+        $stepValues = array_map(static fn (PromptStep $step): string => $step->value, $steps);
+        $allowedDocTypes = array_values(array_unique([$documentType->key(), DocumentTypeScope::Any->value]));
+
+        $latestPerKey = $prompts
+            ->filter(static fn (Prompt $prompt): bool => in_array($prompt->step, $stepValues, true)
+                && in_array($prompt->document_type, $allowedDocTypes, true))
             ->groupBy('key')
             ->map(static fn (Collection $group): ?Prompt => $group
                 ->sortByDesc(static fn (Prompt $prompt): array => [
                     $prompt->document_type === $documentType->key() ? 1 : 0,
                     $prompt->version,
-                    $prompt->id,
+                    $prompt->id ?? 0,
+                    $preferredCandidate !== null && $prompt === $preferredCandidate ? 1 : 0,
                 ])
                 ->first())
             ->filter(static fn (?Prompt $prompt): bool => $prompt !== null);
@@ -49,9 +74,9 @@ final readonly class PromptReadRepository
 
         return $latestPerKey
             ->sortBy([
-                fn (Prompt $a, Prompt $b): int => array_search($a->step, $stepValues, true) <=> array_search($b->step, $stepValues, true),
-                fn (Prompt $a, Prompt $b): int => $a->priority <=> $b->priority,
-                fn (Prompt $a, Prompt $b): int => strcmp($a->key, $b->key),
+                static fn (Prompt $a, Prompt $b): int => array_search($a->step, $stepValues, true) <=> array_search($b->step, $stepValues, true),
+                static fn (Prompt $a, Prompt $b): int => $a->priority <=> $b->priority,
+                static fn (Prompt $a, Prompt $b): int => strcmp($a->key, $b->key),
             ])
             ->values();
     }

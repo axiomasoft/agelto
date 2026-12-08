@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Prompts\Tables;
 
+use App\Filament\Resources\Procurement\Ai\Actions\GoldenEvalGateAction;
 use App\Models\Llm\Prompt;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
@@ -90,6 +91,7 @@ class PromptsTable
                     ->label('Защищена от правок'),
             ])
             ->recordActions([
+                GoldenEvalGateAction::make(defaultBackground: true),
                 ViewAction::make(),
                 EditAction::make(),
             ])

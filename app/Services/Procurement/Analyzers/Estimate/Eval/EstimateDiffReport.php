@@ -73,8 +73,9 @@ final readonly class EstimateDiffReport
      */
     private function diffRows(array $gold, array $predicted, array $matches): array
     {
-        $goldFlat = $this->metrics->flattenRows($gold, $matches, forGold: true);
-        $predictedFlat = $this->metrics->flattenRows($predicted, $matches, forGold: false);
+        $aligned = $this->metrics->alignRows($gold, $predicted, $matches);
+        $goldFlat = $aligned['gold'];
+        $predictedFlat = $aligned['predicted'];
 
         $entries = [];
 

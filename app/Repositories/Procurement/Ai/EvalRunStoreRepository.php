@@ -35,4 +35,22 @@ final readonly class EvalRunStoreRepository
     {
         return EvalResult::query()->create($attributes);
     }
+
+    /**
+     * @param  array<string, mixed>  $details
+     */
+    public function storeOrUpdateResult(int $evalRunId, int $datasetExampleId, string $metric, string $value, array $details): EvalResult
+    {
+        return EvalResult::query()->updateOrCreate(
+            [
+                'eval_run_id' => $evalRunId,
+                'dataset_example_id' => $datasetExampleId,
+                'metric' => $metric,
+            ],
+            [
+                'value' => $value,
+                'details' => $details,
+            ],
+        );
+    }
 }

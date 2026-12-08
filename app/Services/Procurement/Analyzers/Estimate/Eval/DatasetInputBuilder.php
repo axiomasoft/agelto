@@ -51,19 +51,23 @@ final readonly class DatasetInputBuilder
 
         $resolved = $this->resolveTextual($version);
 
-        if ($resolved === null) {
-            return ['skip' => 'no_textual_representation'];
+        if (is_string($resolved)) {
+            return ['skip' => $resolved];
         }
 
         [$kind, $text] = $resolved;
         $text = (new UntrustedDocumentSanitizer)->sanitize($text);
+
+        if (trim($text) === '') {
+            return ['skip' => 'missing_representation_blob'];
+        }
 
         $configuredLimit = config('ai.dataset_export.max_input_chars');
         $maxInputChars = is_int($configuredLimit) || is_float($configuredLimit) || is_string($configuredLimit)
             ? (int) $configuredLimit
             : 0;
 
-        if (mb_strlen($text) > $maxInputChars) {
+        if ($maxInputChars > 0 && mb_strlen($text) > $maxInputChars) {
             return ['skip' => 'input_too_large'];
         }
 
@@ -83,12 +87,14 @@ final readonly class DatasetInputBuilder
      * приоритету `config('ai.dataset_export.representation_priority')`. `structured_xml` исключён
      * ЯВНО (в проде НЕ уходит в LLM целиком — обучение на нём учит неиспользуемому навыку),
      * остальные бинарные kind'ы отсекаются построением фильтра `text/`.
+     * Никогда не возвращает пустую строку при отсутствующем/битом блобе в хранилище.
      *
-     * @return array{0: RepresentationKind, 1: string}|null
+     * @return array{0: RepresentationKind, 1: string}|string
      */
-    private function resolveTextual(DocumentVersion $version): ?array
+    private function resolveTextual(DocumentVersion $version): array|string
     {
         $configuredPriority = config('ai.dataset_export.representation_priority');
+        $sawTextualCandidate = false;
 
         foreach (is_array($configuredPriority) ? $configuredPriority : [] as $kindValue) {
             if (! is_string($kindValue)) {
@@ -107,11 +113,27 @@ final readonly class DatasetInputBuilder
                 continue;
             }
 
+            $sawTextualCandidate = true;
             $location = $this->locationResolver->forRepresentation($representation);
+            $disk = Storage::disk($location->disk);
 
-            return [$kind, (string) Storage::disk($location->disk)->get($location->path)];
+            try {
+                if (! $disk->exists($location->path)) {
+                    continue;
+                }
+
+                $rawText = $disk->get($location->path);
+            } catch (\Throwable) {
+                continue;
+            }
+
+            if (! is_string($rawText) || trim($rawText) === '') {
+                continue;
+            }
+
+            return [$kind, $rawText];
         }
 
-        return null;
+        return $sawTextualCandidate ? 'missing_representation_blob' : 'no_textual_representation';
     }
 }

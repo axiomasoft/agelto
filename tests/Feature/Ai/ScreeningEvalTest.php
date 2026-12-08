@@ -94,28 +94,29 @@ test('смета, помеченная contract_draft → FN учтён', functi
         ->and($result['false_negative_rate'])->toBe(1.0);
 });
 
-test('пустой датасет task=screening → заглушка EvalRun без вызовов', function () {
-    $this->artisan('estimate:eval:run', ['--task' => 'screening'])->assertExitCode(0);
+test('пустой датасет task=screening → insufficient_data без вызовов и код выхода 1', function () {
+    $this->artisan('estimate:eval:run', ['--task' => 'screening'])->assertExitCode(1);
 
     expect(EvalRun::query()->count())->toBe(1)
-        ->and(EvalRun::query()->firstOrFail()->provider)->toBe('dry-run')
+        ->and(EvalRun::query()->firstOrFail()->ci_status)->toBe('insufficient_data')
         ->and(EvalResult::query()->count())->toBe(0);
 });
 
-test('--dry-run → ноль вызовов', function () {
+test('--dry-run → ноль вызовов, статус dry_run и код выхода 1', function () {
     DatasetExample::factory()->create(['task' => 'screening']);
 
-    $this->artisan('estimate:eval:run', ['--task' => 'screening', '--dry-run' => true])->assertExitCode(0);
+    $this->artisan('estimate:eval:run', ['--task' => 'screening', '--dry-run' => true])->assertExitCode(1);
 
     expect(EvalRun::query()->count())->toBe(1)
         ->and(EvalRun::query()->firstOrFail()->provider)->toBe('dry-run')
+        ->and(EvalRun::query()->firstOrFail()->ci_status)->toBe('dry_run')
         ->and(EvalResult::query()->count())->toBe(0)
         ->and(Analysis::query()->count())->toBe(0);
 });
 
-test('extraction-ветка осталась зелёной (существующие кейсы EvalRun не сломаны)', function () {
-    $this->artisan('estimate:eval:run', ['--task' => 'extraction'])->assertExitCode(0);
+test('extraction-ветка с пустым датасетом закрывается fail-closed (insufficient_data, код 1)', function () {
+    $this->artisan('estimate:eval:run', ['--task' => 'extraction'])->assertExitCode(1);
 
     expect(EvalRun::query()->count())->toBe(1)
-        ->and(EvalRun::query()->firstOrFail()->provider)->toBe('dry-run');
+        ->and(EvalRun::query()->firstOrFail()->ci_status)->toBe('insufficient_data');
 });

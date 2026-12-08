@@ -97,6 +97,13 @@ final readonly class EvalSplitPlanner
             : [];
     }
 
+    public function configuredSplitsPath(): ?string
+    {
+        $configured = config('ai.fixtures.splits_path');
+
+        return is_string($configured) && $configured !== '' ? $configured : null;
+    }
+
     private function splitsPath(): string
     {
         $configured = config('ai.fixtures.splits_path');

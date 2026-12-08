@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Services\Llm;
 
 use App\Dto\Llm\Prompt\ComposedPrompt;
+use App\Enums\Llm\DocumentTypeScope;
 use App\Enums\Llm\PromptStep;
+use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\Prompt;
 use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\Schema\PromptContextGenerator;
 use Illuminate\Support\Collection;
+use InvalidArgumentException;
 
 /**
  * Собирает системную часть шага:
@@ -33,8 +36,31 @@ final readonly class PromptComposer
         array $schemaClasses = [],
         bool $includeDictionaries = true,
         ?Collection $resolvedPrompts = null,
+        ?Prompt $candidatePrompt = null,
+        ?ParsingDictionary $candidateDictionary = null,
     ): ComposedPrompt {
-        $prompts = $resolvedPrompts ?? $this->prompts->activeForSteps($step->compositionChain(), $step->documentTypeScope());
+        $chain = $step->compositionChain();
+        $scope = $step->documentTypeScope();
+        $prompts = $resolvedPrompts ?? $this->prompts->activeForSteps($chain, $scope);
+
+        if ($candidatePrompt !== null) {
+            $stepValues = array_map(static fn (PromptStep $chainStep): string => $chainStep->value, $chain);
+            if (! in_array($candidatePrompt->step, $stepValues, true)) {
+                throw new InvalidArgumentException("Candidate prompt '{$candidatePrompt->key}' step '{$candidatePrompt->step}' is incompatible with step '{$step->value}'.");
+            }
+
+            $allowedDocTypes = array_values(array_unique([$scope->key(), DocumentTypeScope::Any->value]));
+            if (! in_array($candidatePrompt->document_type, $allowedDocTypes, true)) {
+                throw new InvalidArgumentException("Candidate prompt '{$candidatePrompt->key}' document_type '{$candidatePrompt->document_type}' is incompatible with scope '{$scope->key()}'.");
+            }
+
+            $candidateId = $candidatePrompt->getKey();
+            $prompts = $prompts
+                ->reject(static fn (Prompt $prompt): bool => $candidateId !== null && $prompt->getKey() === $candidateId)
+                ->push($candidatePrompt);
+
+            $prompts = $this->prompts->resolveFromCollection($prompts, $chain, $scope, $candidatePrompt);
+        }
 
         $parts = [];
 
@@ -43,7 +69,7 @@ final readonly class PromptComposer
             $parts[] = $rulesContent;
         }
 
-        $dictionaryBlock = $includeDictionaries ? $this->schemas->generateForStep($step) : '';
+        $dictionaryBlock = $includeDictionaries ? $this->schemas->generateForStep($step, $candidateDictionary) : '';
         if ($dictionaryBlock !== '') {
             $parts[] = $dictionaryBlock;
         }

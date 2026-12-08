@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\CreateLlmRoutingPolicy;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\EditLlmRoutingPolicy;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\ListLlmRoutingPolicies;
+use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\ViewLlmRoutingPolicy;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Schemas\LlmRoutingPolicyForm;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Tables\LlmRoutingPoliciesTable;
 use App\Models\Llm\LlmRoutingPolicy;
@@ -61,6 +62,7 @@ class LlmRoutingPolicyResource extends Resource
         return [
             'index' => ListLlmRoutingPolicies::route('/'),
             'create' => CreateLlmRoutingPolicy::route('/create'),
+            'view' => ViewLlmRoutingPolicy::route('/{record}'),
             'edit' => EditLlmRoutingPolicy::route('/{record}/edit'),
         ];
     }

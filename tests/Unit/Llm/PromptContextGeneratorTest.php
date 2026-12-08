@@ -134,3 +134,52 @@ test('previewDictionary работает через репозиторий да�
         ->and($preview)->toContain('- index_code: «Индексы», «Индекс», «Ин»')
         ->and($preview)->toContain('- index_value: «Индексы», «Индекс», «Ин»');
 });
+
+test('generateForStep с candidateDictionary отклоняет несовместимый step/scope и совпадает с активацией байт-в-байт', function (): void {
+    $generator = app(PromptContextGenerator::class);
+
+    $matchingCandidate = ParsingDictionary::factory()->create([
+        'code' => 'candidate_rows_dict',
+        'document_type' => 'estimate',
+        'applies_to_steps' => [EstimatePromptStep::ExtractionRows->value],
+        'is_active' => false,
+    ]);
+    ParsingDictionaryEntry::factory()->create([
+        'dictionary_id' => $matchingCandidate->id,
+        'canonical_key' => 'active_key',
+        'aliases' => ['Активный синоним'],
+        'is_active' => true,
+    ]);
+    ParsingDictionaryEntry::factory()->create([
+        'dictionary_id' => $matchingCandidate->id,
+        'canonical_key' => 'inactive_key',
+        'aliases' => ['Скрытый синоним'],
+        'is_active' => false,
+    ]);
+
+    $preview = $generator->generateForStep(EstimatePromptStep::ExtractionRows, $matchingCandidate);
+    $matchingCandidate->update(['is_active' => true]);
+    $afterActivation = $generator->generateForStep(EstimatePromptStep::ExtractionRows);
+
+    expect($preview)->toBe($afterActivation)
+        ->and($preview)->toContain('Активный синоним')
+        ->and($preview)->not->toContain('Скрытый синоним');
+
+    $wrongStepDict = ParsingDictionary::factory()->create([
+        'code' => 'wrong_step_dict',
+        'document_type' => 'estimate',
+        'applies_to_steps' => [CorePromptStep::ScreeningClassify->value],
+        'is_active' => false,
+    ]);
+    $wrongScopeDict = ParsingDictionary::factory()->create([
+        'code' => 'wrong_scope_dict',
+        'document_type' => 'tech_spec',
+        'applies_to_steps' => [EstimatePromptStep::ExtractionRows->value],
+        'is_active' => false,
+    ]);
+
+    expect(fn () => $generator->generateForStep(EstimatePromptStep::ExtractionRows, $wrongStepDict))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $generator->generateForStep(EstimatePromptStep::ExtractionRows, $wrongScopeDict))
+        ->toThrow(InvalidArgumentException::class);
+});

@@ -17,11 +17,11 @@ use RuntimeException;
  * подвыборки `tune`/`holdout` вычисляются из `estimates/eval-splits.json` по членству в `holdout`
  * (та же семантика, что `estimate:eval:run --split`).
  *
- * @phpstan-type PerFieldMetrics array<string, array{f1: float}>
+ * @phpstan-type PerFieldMetrics array<string, array{f1: ?float}>
  * @phpstan-type ResultRow array{code: string, f1: float, row_coverage: float, per_field: PerFieldMetrics}
  * @phpstan-type RunResults array{rows: Collection<int, ResultRow>, example_ids: list<int>}
- * @phpstan-type SubsampleAggregate array{f1: float, row_coverage: float, per_field: array<string, float>, examples: int}
- * @phpstan-type SubsampleDelta array{base: SubsampleAggregate, candidate: SubsampleAggregate, delta: array{f1: float, row_coverage: float, per_field: array<string, float>}}
+ * @phpstan-type SubsampleAggregate array{f1: float, row_coverage: float, per_field: array<string, ?float>, examples: int}
+ * @phpstan-type SubsampleDelta array{base: SubsampleAggregate, candidate: SubsampleAggregate, delta: array{f1: float, row_coverage: float, per_field: array<string, ?float>}}
  * @phpstan-type Subsamples array<string, SubsampleDelta>
  * @phpstan-type UsageProfile array{calls: int, prompt_tokens: int, completion_tokens: int, avg_prompt_tokens: float, cost_micros: int}
  */
@@ -42,9 +42,9 @@ final readonly class EvalRunComparator
      * @return array{
      * base_run_id: int, candidate_run_id: int,
      * subsamples: array<string, array{
-     * base: array{f1: float, row_coverage: float, per_field: array<string, float>, examples: int},
-     * candidate: array{f1: float, row_coverage: float, per_field: array<string, float>, examples: int},
-     * delta: array{f1: float, row_coverage: float, per_field: array<string, float>},
+     * base: array{f1: float, row_coverage: float, per_field: array<string, ?float>, examples: int},
+     * candidate: array{f1: float, row_coverage: float, per_field: array<string, ?float>, examples: int},
+     * delta: array{f1: float, row_coverage: float, per_field: array<string, ?float>},
      * }>,
      * per_fixture: array<string, float>,
      * verdict: 'accept'|'reject',

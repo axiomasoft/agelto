@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Llm\Schema;
 
+use App\Enums\Llm\DocumentTypeScope;
 use App\Enums\Llm\PromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Repositories\Llm\ParsingDictionaryRepository;
+use InvalidArgumentException;
 
 /**
  * Собирает блок СЛОВАРЕЙ СИНОНИМОВ шага для системной инструкции LLM из БД-словарей
@@ -38,11 +40,46 @@ final readonly class PromptContextGenerator
     ) {}
 
     /**
-     * Блок синонимов всех активных словарей, привязанных к `$step`.
+     * Блок синонимов всех активных словарей, привязанных к `$step` (с опциональной подменой кандидата).
      */
-    public function generateForStep(PromptStep $step): string
+    public function generateForStep(PromptStep $step, ?ParsingDictionary $candidateDictionary = null): string
     {
-        return $this->renderDictionaries($this->dictionaries->activeForStep($step));
+        $dictionaries = $this->dictionaries->activeForStep($step);
+
+        if ($candidateDictionary !== null) {
+            $candidatePayload = null;
+            $id = $candidateDictionary->getKey();
+            if (is_int($id) || (is_string($id) && ctype_digit($id))) {
+                $candidatePayload = $this->dictionaries->findForPreview((int) $id);
+            }
+            if ($candidatePayload === null && $candidateDictionary->relationLoaded('entries')) {
+                $candidatePayload = $this->dictionaries->serializeDictionary($candidateDictionary);
+            }
+
+            if ($candidatePayload === null) {
+                throw new InvalidArgumentException("Candidate dictionary '{$candidateDictionary->code}' cannot be resolved for step '{$step->value}'.");
+            }
+
+            $scopeKey = $step->documentTypeScope()->key();
+            $allowedDocTypes = array_values(array_unique([$scopeKey, DocumentTypeScope::Any->value]));
+            if (! in_array($candidatePayload['document_type'], $allowedDocTypes, true)) {
+                throw new InvalidArgumentException("Candidate dictionary '{$candidatePayload['code']}' document_type '{$candidatePayload['document_type']}' is incompatible with scope '{$scopeKey}'.");
+            }
+
+            if (! in_array($step->value, $candidatePayload['applies_to_steps'], true)) {
+                throw new InvalidArgumentException("Candidate dictionary '{$candidatePayload['code']}' does not apply to step '{$step->value}'.");
+            }
+
+            $dictionaries = array_values(array_filter(
+                $dictionaries,
+                static fn (array $dict): bool => $dict['id'] !== $candidatePayload['id'] && $dict['code'] !== $candidatePayload['code'],
+            ));
+            $dictionaries[] = $candidatePayload;
+            usort($dictionaries, static fn (array $left, array $right): int => ($left['sort_order'] <=> $right['sort_order'])
+                ?: strcmp($left['code'], $right['code']));
+        }
+
+        return $this->renderDictionaries($dictionaries);
     }
 
     /**

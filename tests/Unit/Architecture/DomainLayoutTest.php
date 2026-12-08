@@ -28,6 +28,7 @@ function alignedDomainLayoutLayers(): array
         // подобласть `Crawler` заведена первым файлом (`CrawlerRunAlreadyActive`).
         // Prepare: OperationBudgetExceeded зеркалит существующие Services/Dto\Procurement\Prepare.
         // Process — typed control exits handler (LeaseLost/SliceExhausted/DependencyUnavailable).
+        // Extraction — NativeParseException зеркалит существующую Services\Procurement\Extraction.
         'App\Exceptions\Procurement' => [
             'root' => ['OperationFailed', 'UnknownReportFormat', 'InvalidEvalDiffPayload'],
             // Network — typed outbound control exits, без переключения legacy callers.

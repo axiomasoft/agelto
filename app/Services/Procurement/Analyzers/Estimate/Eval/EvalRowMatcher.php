@@ -108,6 +108,92 @@ final readonly class EvalRowMatcher
     }
 
     /**
+     * Needleman-Wunsch DP row alignment per matched estimate slot so inserted/deleted rows
+     * do not shift and break all subsequent rows in the estimate.
+     *
+     * @param  list<array<string, mixed>>  $goldEstimates
+     * @param  list<array<string, mixed>>  $predictedEstimates
+     * @param  list<array{slot: int, gold_index: ?int, predicted_index: ?int, rule: ?string}>  $matches
+     * @return array{gold: array<string, array<string, mixed>>, predicted: array<string, array<string, mixed>>}
+     */
+    public function alignRows(array $goldEstimates, array $predictedEstimates, array $matches): array
+    {
+        $goldFlat = [];
+        $predictedFlat = [];
+        $occurrences = [];
+
+        foreach ($matches as $entry) {
+            $slot = $entry['slot'];
+            $goldRows = $entry['gold_index'] !== null
+                ? $this->normalizedRows($goldEstimates[$entry['gold_index']]['rows'] ?? [])
+                : [];
+            $predictedRows = $entry['predicted_index'] !== null
+                ? $this->normalizedRows($predictedEstimates[$entry['predicted_index']]['rows'] ?? [])
+                : [];
+
+            $alignment = $this->dpAlignSlotRows($goldRows, $predictedRows);
+
+            foreach ($alignment as [$goldIdx, $predIdx]) {
+                if ($goldIdx !== null && $predIdx !== null) {
+                    $gRow = $goldRows[$goldIdx];
+                    $pRow = $predictedRows[$predIdx];
+                    $rowIndex = $this->resolvedRowIndex($gRow, $goldIdx);
+                    $key = $this->occurrenceKey(key: "{$slot}:{$rowIndex}", occurrences: $occurrences);
+                    $goldFlat[$key] = $gRow;
+                    $predictedFlat[$key] = $pRow;
+                } elseif ($goldIdx !== null) {
+                    $gRow = $goldRows[$goldIdx];
+                    $rowIndex = $this->resolvedRowIndex($gRow, $goldIdx);
+                    $key = $this->occurrenceKey(key: "unmatched_gold:{$slot}:{$rowIndex}", occurrences: $occurrences);
+                    $goldFlat[$key] = $gRow;
+                } elseif ($predIdx !== null) {
+                    $pRow = $predictedRows[$predIdx];
+                    $rowIndex = $this->resolvedRowIndex($pRow, $predIdx);
+                    $key = $this->occurrenceKey(key: "unmatched_pred:{$slot}:{$rowIndex}", occurrences: $occurrences);
+                    $predictedFlat[$key] = $pRow;
+                }
+            }
+        }
+
+        return ['gold' => $goldFlat, 'predicted' => $predictedFlat];
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $alignedRows
+     * @return array<string, array<string, mixed>>
+     */
+    public function flattenResourcesFromAlignedRows(array $alignedRows): array
+    {
+        $flat = [];
+        $occurrences = [];
+
+        foreach ($alignedRows as $rowKey => $row) {
+            $resources = $row['resources'] ?? [];
+            if (! is_array($resources)) {
+                continue;
+            }
+
+            foreach ($resources as $resource) {
+                if (! is_array($resource)) {
+                    continue;
+                }
+
+                $type = $this->normalizeText($this->scalarString($resource['resource_type'] ?? ''));
+                $codeOrName = $this->isPresent($resource['code'] ?? null)
+                    ? $this->normalizeText($this->scalarString($resource['code']))
+                    : $this->normalizeText($this->scalarString($resource['name'] ?? ''));
+
+                $key = $this->occurrenceKey(key: "{$rowKey}::res::{$type}::{$codeOrName}", occurrences: $occurrences);
+
+                /** @var array<string, mixed> $resource */
+                $flat[$key] = $resource;
+            }
+        }
+
+        return $flat;
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $estimates
      * @param  list<array{slot: int, gold_index: ?int, predicted_index: ?int, rule: ?string}>  $matches
      * @return array<string, array<string, mixed>> первая строка по ключу "{слот}:{row_index}", повторные по порядку
@@ -152,20 +238,29 @@ final readonly class EvalRowMatcher
     }
 
     /**
-     * Разбирает ключ строки из {@see flattenRows()}: `"{slot}:{row_index}"` или `"duplicate:{occ}:{slot}:{row_index}"`.
+     * Разбирает ключ строки из {@see flattenRows()} / {@see alignRows()}.
      *
      * @return array{slot: int, row_index: int}
      */
     public static function parseRowKey(string $key): array
     {
         if (str_starts_with($key, 'duplicate:')) {
-            $parts = explode(':', $key, 4);
-
-            if (count($parts) !== 4) {
+            $rest = explode(':', $key, 3)[2] ?? '';
+            if ($rest === '') {
                 throw new \InvalidArgumentException("Invalid duplicate row key: {$key}");
             }
 
-            return ['slot' => (int) $parts[2], 'row_index' => (int) $parts[3]];
+            return self::parseRowKey($rest);
+        }
+
+        if (str_starts_with($key, 'unmatched_gold:') || str_starts_with($key, 'unmatched_pred:')) {
+            $parts = explode(':', $key, 3);
+
+            if (count($parts) !== 3) {
+                throw new \InvalidArgumentException("Invalid unmatched row key: {$key}");
+            }
+
+            return ['slot' => (int) $parts[1], 'row_index' => (int) $parts[2]];
         }
 
         $parts = explode(':', $key, 2);
@@ -201,6 +296,7 @@ final readonly class EvalRowMatcher
                 'currency' => $estimate['currency'] ?? null,
                 'base_year' => $estimate['base_year'] ?? null,
                 'price_level' => $estimate['price_level'] ?? null,
+                'regulatory_base' => $estimate['regulatory_base'] ?? null,
                 'calc_method' => $estimate['calc_method'] ?? null,
                 'labor_hours_workers' => $estimate['labor_hours_workers'] ?? null,
                 'labor_hours_machinists' => $estimate['labor_hours_machinists'] ?? null,
@@ -413,5 +509,199 @@ final readonly class EvalRowMatcher
                 occurrences: $occurrences,
             );
         }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function normalizedRows(mixed $rawRows): array
+    {
+        if (! is_array($rawRows)) {
+            return [];
+        }
+
+        $rows = [];
+        foreach ($rawRows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $rowIndex = $row['row_index'] ?? null;
+            if (! is_int($rowIndex) && ! is_string($rowIndex)) {
+                continue;
+            }
+            /** @var array<string, mixed> $row */
+            $rows[] = $row;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function resolvedRowIndex(array $row, int $fallback): int
+    {
+        $rowIndex = $row['row_index'] ?? $fallback;
+
+        return is_int($rowIndex) || (is_string($rowIndex) && is_numeric($rowIndex)) ? (int) $rowIndex : $fallback;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $goldRows
+     * @param  list<array<string, mixed>>  $predictedRows
+     * @return list<array{0: int|null, 1: int|null}>
+     */
+    private function dpAlignSlotRows(array $goldRows, array $predictedRows): array
+    {
+        $n = count($goldRows);
+        $m = count($predictedRows);
+
+        if ($n === 0) {
+            $pairs = [];
+            for ($j = 0; $j < $m; $j++) {
+                $pairs[] = [null, $j];
+            }
+
+            return $pairs;
+        }
+
+        if ($m === 0) {
+            $pairs = [];
+            for ($i = 0; $i < $n; $i++) {
+                $pairs[] = [$i, null];
+            }
+
+            return $pairs;
+        }
+
+        $useBand = ($n * $m) > 2_500_000;
+        $bandRadius = $useBand ? (abs($n - $m) + 200) : max($n, $m);
+
+        /** @var array<int, array<int, float>> $dp */
+        $dp = [];
+        /** @var array<int, array<int, int>> $choice */
+        $choice = []; // 1 = match, 2 = skip gold (i-1), 3 = skip pred (j-1)
+
+        for ($i = 0; $i <= $n; $i++) {
+            $dp[$i] = [];
+            $choice[$i] = [];
+            $jMin = $useBand ? max(0, $i - $bandRadius) : 0;
+            $jMax = $useBand ? min($m, $i + $bandRadius) : $m;
+
+            for ($j = $jMin; $j <= $jMax; $j++) {
+                if ($i === 0 && $j === 0) {
+                    $dp[0][0] = 0.0;
+                    $choice[0][0] = 0;
+
+                    continue;
+                }
+
+                $best = -INF;
+                $bestChoice = 0;
+
+                if ($i > 0 && isset($dp[$i - 1][$j])) {
+                    $best = $dp[$i - 1][$j];
+                    $bestChoice = 2;
+                }
+
+                if ($j > 0 && isset($dp[$i][$j - 1]) && $dp[$i][$j - 1] > $best) {
+                    $best = $dp[$i][$j - 1];
+                    $bestChoice = 3;
+                }
+
+                if ($i > 0 && $j > 0 && isset($dp[$i - 1][$j - 1])) {
+                    $pairScore = $this->rowPairScore($goldRows[$i - 1], $predictedRows[$j - 1]);
+                    if ($pairScore >= 1.0) {
+                        $cand = $dp[$i - 1][$j - 1] + $pairScore;
+                        if ($cand > $best) {
+                            $best = $cand;
+                            $bestChoice = 1;
+                        }
+                    }
+                }
+
+                $dp[$i][$j] = $best;
+                $choice[$i][$j] = $bestChoice;
+            }
+        }
+
+        $aligned = [];
+        $i = $n;
+        $j = $m;
+        while ($i > 0 || $j > 0) {
+            $c = $choice[$i][$j] ?? ($i > 0 ? 2 : 3);
+            if ($c === 1) {
+                $aligned[] = [$i - 1, $j - 1];
+                $i--;
+                $j--;
+            } elseif ($c === 2) {
+                $aligned[] = [$i - 1, null];
+                $i--;
+            } else {
+                $aligned[] = [null, $j - 1];
+                $j--;
+            }
+        }
+
+        return array_reverse($aligned);
+    }
+
+    /**
+     * @param  array<string, mixed>  $gold
+     * @param  array<string, mixed>  $predicted
+     */
+    private function rowPairScore(array $gold, array $predicted): float
+    {
+        $score = 0.0;
+
+        $gName = $this->isPresent($gold['name'] ?? null) ? $this->normalizeText($this->scalarString($gold['name'])) : '';
+        $pName = $this->isPresent($predicted['name'] ?? null) ? $this->normalizeText($this->scalarString($predicted['name'])) : '';
+        if ($gName !== '' && $pName !== '') {
+            if ($gName === $pName) {
+                $score += 4.0;
+            } else {
+                similar_text($gName, $pName, $percent);
+                if ($percent >= 60.0) {
+                    $score += 1.5;
+                }
+            }
+        }
+
+        if ($this->isPresent($gold['code'] ?? null) && $this->isPresent($predicted['code'] ?? null)
+            && $this->valuesMatch($gold['code'], $predicted['code'], false)) {
+            $score += 2.0;
+        }
+
+        if ($this->isPresent($gold['source_position_number'] ?? null) && $this->isPresent($predicted['source_position_number'] ?? null)
+            && $this->valuesMatch($gold['source_position_number'], $predicted['source_position_number'], false)) {
+            $score += 1.5;
+        }
+
+        if ($this->isPresent($gold['row_type'] ?? null) && $this->isPresent($predicted['row_type'] ?? null)
+            && $this->valuesMatch($gold['row_type'], $predicted['row_type'], false)) {
+            $score += 1.0;
+        }
+
+        if ($this->isPresent($gold['unit'] ?? null) && $this->isPresent($predicted['unit'] ?? null)
+            && $this->valuesMatch($gold['unit'], $predicted['unit'], false)) {
+            $score += 0.5;
+        }
+
+        if ($this->isPresent($gold['quantity'] ?? null) && $this->isPresent($predicted['quantity'] ?? null)
+            && $this->valuesMatch($gold['quantity'], $predicted['quantity'], true)) {
+            $score += 1.0;
+        }
+
+        if ($this->isPresent($gold['total_price_curr'] ?? null) && $this->isPresent($predicted['total_price_curr'] ?? null)
+            && $this->valuesMatch($gold['total_price_curr'], $predicted['total_price_curr'], true)) {
+            $score += 1.0;
+        }
+
+        if (isset($gold['row_index'], $predicted['row_index'])
+            && $this->scalarString($gold['row_index']) === $this->scalarString($predicted['row_index'])) {
+            $score += 0.25;
+        }
+
+        return $score;
     }
 }

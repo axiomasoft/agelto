@@ -58,13 +58,17 @@ final readonly class DatasetExporter
      */
     private function writeSft(string $task, string $split, array $sources, ?array $holdoutCodes, array $warnings): array
     {
+        $holdoutVersionSet = $holdoutCodes !== null && $holdoutCodes !== []
+            ? array_flip($this->examples->holdoutDocumentVersionIds($holdoutCodes))
+            : [];
+
         return $this->runExport(
             initialSkipped: ['not_trusted' => $this->examples->countNotTrusted($task, $sources)],
             warnings: $warnings,
-            populate: function (ExportWriter $writer, ComposedPrompt $composed) use ($task, $split, $sources, $holdoutCodes): void {
-                foreach ($this->examples->exportableSft($task, $sources) as $example) {
+            populate: function (ExportWriter $writer, ComposedPrompt $composed) use ($task, $split, $sources, $holdoutCodes, $holdoutVersionSet): void {
+                foreach ($this->examples->exportableSft($task, $sources, $split, $holdoutCodes ?? []) as $example) {
                     /** @var DatasetExample $example */
-                    $context = $this->resolveExampleContext($example, $split, $holdoutCodes, $writer);
+                    $context = $this->resolveExampleContext($example, $split, $holdoutCodes, $writer, $holdoutVersionSet);
 
                     if ($context === null) {
                         continue;
@@ -108,14 +112,18 @@ final readonly class DatasetExporter
      */
     private function writeDpo(string $task, string $split, array $sources, string $dpoSchema, ?array $holdoutCodes, array $warnings): array
     {
+        $holdoutVersionSet = $holdoutCodes !== null && $holdoutCodes !== []
+            ? array_flip($this->examples->holdoutDocumentVersionIds($holdoutCodes))
+            : [];
+
         return $this->runExport(
             initialSkipped: [
                 'not_trusted' => $this->examples->countUntrustedCorrected($task, $sources),
                 'no_analysis_id' => $this->examples->countMissingAnalysisId($task, $sources),
             ],
             warnings: $warnings,
-            populate: function (ExportWriter $writer, ComposedPrompt $composed) use ($task, $split, $sources, $dpoSchema, $holdoutCodes): void {
-                foreach ($this->examples->exportableDpo($task, $sources) as $example) {
+            populate: function (ExportWriter $writer, ComposedPrompt $composed) use ($task, $split, $sources, $dpoSchema, $holdoutCodes, $holdoutVersionSet): void {
+                foreach ($this->examples->exportableDpo($task, $sources, $split, $holdoutCodes ?? []) as $example) {
                     /** @var DatasetExample $example */
                     /** @var Analysis|null $analysis */
                     $analysis = $example->analysis;
@@ -134,21 +142,45 @@ final readonly class DatasetExporter
                         continue;
                     }
 
-                    $context = $this->resolveExampleContext($example, $split, $holdoutCodes, $writer);
+                    $context = $this->resolveExampleContext($example, $split, $holdoutCodes, $writer, $holdoutVersionSet);
 
                     if ($context === null) {
                         continue;
                     }
 
                     [$rowSplit, $repKind, $text] = $context;
-                    $chosen = json_encode($example->gold?->get('estimates') ?? [], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                    $rejected = json_encode($parent->result->get('estimates') ?? [], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                    $userPart = $this->inputBuilder->userTurn($text, null, null);
+                    $goldEstimates = $this->goldEstimates($example);
+                    $parentEstimates = $this->normalizeEstimateList($parent->result->get('estimates') ?? []);
+                    $matches = (new EvalRowMatcher)->matchEstimates($goldEstimates, $parentEstimates);
 
-                    $line = $this->dpoRow($dpoSchema, $composed->systemPart, $userPart, $chosen, $rejected);
-                    $line['meta'] = $this->rowMeta($example, $rowSplit, $repKind);
+                    foreach ($matches as $match) {
+                        if ($match['gold_index'] === null || $match['predicted_index'] === null) {
+                            continue;
+                        }
 
-                    $writer->append($line, $example->source, $rowSplit, $repKind);
+                        $goldEstimate = $goldEstimates[$match['gold_index']];
+                        $rejectedEstimate = $parentEstimates[$match['predicted_index']];
+                        $ordinal = $this->nullableOrdinal($goldEstimate['ordinal'] ?? null);
+                        $estimateNumber = $this->nullableEstimateNumber($goldEstimate['estimate_number'] ?? null);
+                        $goldRows = is_array($goldEstimate['rows'] ?? null) ? $goldEstimate['rows'] : [];
+                        $rejectedRows = is_array($rejectedEstimate['rows'] ?? null) ? $rejectedEstimate['rows'] : [];
+                        $rejectedIncomplete = is_array($rejectedEstimate['incomplete_items'] ?? null) ? $rejectedEstimate['incomplete_items'] : [];
+
+                        $chosen = json_encode([
+                            'rows' => $goldRows,
+                            'incomplete_items' => [],
+                        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                        $rejected = json_encode([
+                            'rows' => $rejectedRows,
+                            'incomplete_items' => $rejectedIncomplete,
+                        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                        $userPart = $this->inputBuilder->userTurn($text, $ordinal, $estimateNumber);
+
+                        $line = $this->dpoRow($dpoSchema, $composed->systemPart, $userPart, $chosen, $rejected);
+                        $line['meta'] = $this->rowMeta($example, $rowSplit, $repKind);
+
+                        $writer->append($line, $example->source, $rowSplit, $repKind);
+                    }
                 }
             },
         );
@@ -178,11 +210,12 @@ final readonly class DatasetExporter
 
     /**
      * @param  list<string>|null  $holdoutCodes
+     * @param  array<int, int>  $holdoutVersionSet
      * @return array{0: string, 1: string, 2: string}|null
      */
-    private function resolveExampleContext(DatasetExample $example, string $split, ?array $holdoutCodes, ExportWriter $writer): ?array
+    private function resolveExampleContext(DatasetExample $example, string $split, ?array $holdoutCodes, ExportWriter $writer, array $holdoutVersionSet = []): ?array
     {
-        $rowSplit = $this->splitOf($example, $holdoutCodes);
+        $rowSplit = $this->splitOf($example, $holdoutCodes, $holdoutVersionSet);
 
         if ($split !== 'all' && $rowSplit !== $split) {
             return null;
@@ -241,9 +274,14 @@ final readonly class DatasetExporter
 
     /**
      * @param  list<string>|null  $holdoutCodes
+     * @param  array<int, int>  $holdoutVersionSet
      */
-    private function splitOf(DatasetExample $example, ?array $holdoutCodes): string
+    private function splitOf(DatasetExample $example, ?array $holdoutCodes, array $holdoutVersionSet = []): string
     {
+        if (isset($holdoutVersionSet[$example->document_version_id])) {
+            return 'holdout';
+        }
+
         $code = $example->fixture?->code;
 
         if ($holdoutCodes === null || $code === null) {
@@ -279,10 +317,14 @@ final readonly class DatasetExporter
     /** @return list<array<string, mixed>> */
     private function goldEstimates(DatasetExample $example): array
     {
-        $estimates = $example->gold?->get('estimates') ?? [];
+        return $this->normalizeEstimateList($example->gold?->get('estimates') ?? [], 'Gold-пример');
+    }
 
+    /** @return list<array<string, mixed>> */
+    private function normalizeEstimateList(mixed $estimates, string $label = 'Gold-пример'): array
+    {
         if (! is_array($estimates)) {
-            throw new RuntimeException('Gold-пример содержит невалидный список смет.');
+            throw new RuntimeException("{$label} содержит невалидный список смет.");
         }
 
         /** @var list<array<string, mixed>> $normalized */
@@ -290,12 +332,12 @@ final readonly class DatasetExporter
 
         foreach ($estimates as $estimate) {
             if (! is_array($estimate)) {
-                throw new RuntimeException('Gold-пример содержит невалидную смету.');
+                throw new RuntimeException("{$label} содержит невалидную смету.");
             }
 
             foreach (array_keys($estimate) as $key) {
                 if (! is_string($key)) {
-                    throw new RuntimeException('Gold-смета содержит невалидный ключ.');
+                    throw new RuntimeException("{$label} содержит смета с невалидным ключом.");
                 }
             }
 

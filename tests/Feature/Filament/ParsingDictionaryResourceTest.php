@@ -192,35 +192,38 @@ test('EntriesRelationManager проверяет SafeRegex для match_mode=rege
         ->toContain('АлиасЧерезFilament_P42');
 });
 
-test('Golden Eval Gate сообщает о симуляции при dry-run/пустых метриках и подтверждает проход только при реальных метриках', function (): void {
+test('Golden Eval Gate сообщает о непройденном шлюзе при пустом датасете и подтверждает проход только при реальных метриках', function (): void {
     $operator = User::factory()->create();
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
 
-    // Пустой датасет при dry_run=false всё равно уходит в dry-run (metrics=null) -> симуляция, не pass!
+    // Пустой датасет при dry_run=false фиксирует insufficient_data (не dry-run stub и не pass!).
     Livewire::test(ListParsingDictionaries::class)
         ->callAction('runGoldenEvalGate', data: [
             'split' => 'tune',
             'dry_run' => false,
         ])
         ->assertHasNoActionErrors()
-        ->assertNotified('Пробный прогон / симуляция без метрик — шлюз не оценён')
+        ->assertNotified('Golden Eval Gate не пройден (insufficient_data)')
         ->assertNotNotified('Golden Eval Gate пройден');
 
-    // Только реальный прогон с непустыми метриками и ci_status=pass даёт вердикт пройденного шлюза.
+    // Только реальный прогон с непустыми метриками и ci_status=pass по точному --run-id даёт вердикт пройденного шлюза.
     app(ConsoleKernel::class)->registerCommand(new class extends Command
     {
-        protected $signature = 'estimate:eval:run {--split=all} {--dry-run}';
+        protected $signature = 'estimate:eval:run {--split=all} {--dry-run} {--run-id=}';
 
         public function handle(): int
         {
-            EvalRun::factory()->create([
+            $runId = (int) $this->option('run-id');
+            $run = EvalRun::query()->findOrFail($runId);
+            $run->update([
                 'provider' => 'gemini',
                 'model' => 'gemini-2.5-pro',
                 'metrics' => ['overall' => ['f1' => 0.94, 'row_coverage' => 0.99]],
                 'ci_status' => 'pass',
+                'finished_at' => now(),
             ]);
-            $this->info('Live eval completed.');
+            $this->info("Live eval completed for #{$run->id}.");
 
             return 0;
         }
@@ -233,4 +236,31 @@ test('Golden Eval Gate сообщает о симуляции при dry-run/п�
         ])
         ->assertHasNoActionErrors()
         ->assertNotified('Golden Eval Gate пройден');
+
+    // Команда без --run-id отклоняется без фолбэка на MAX(id).
+    $decoyPassed = EvalRun::factory()->create([
+        'provider' => 'gemini',
+        'model' => 'gemini-2.5-pro',
+        'metrics' => ['overall' => ['f1' => 0.99, 'row_coverage' => 0.99]],
+        'ci_status' => 'pass',
+    ]);
+    app(ConsoleKernel::class)->registerCommand(new class extends Command
+    {
+        protected $signature = 'estimate:eval:run {--split=all} {--dry-run}';
+
+        public function handle(): int
+        {
+            return 0;
+        }
+    });
+
+    Livewire::test(ListParsingDictionaries::class)
+        ->callAction('runGoldenEvalGate', data: [
+            'split' => 'tune',
+            'dry_run' => false,
+        ])
+        ->assertHasNoActionErrors()
+        ->assertNotified('Ошибка Golden Eval Gate')
+        ->assertNotNotified('Golden Eval Gate пройден');
+    expect($decoyPassed->exists())->toBeTrue();
 });

@@ -25,8 +25,9 @@ final readonly class StructuredTask
         public PromptSnapshot $prompt,
         public TaskPurpose $purpose,
         public SemanticValidator $validator,
+        ?CanonicalSchema $schema = null,
     ) {
-        $this->schema = new CanonicalSchema((new JsonSchemaGenerator)->generate($responseType, canonical: true));
+        $this->schema = $schema ?? new CanonicalSchema((new JsonSchemaGenerator)->generate($responseType, canonical: true));
         (new CanonicalSchemaValidator)->assertSchema($this->schema);
     }
 }

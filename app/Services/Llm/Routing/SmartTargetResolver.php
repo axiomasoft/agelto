@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Llm\Routing;
 
+use App\Dto\Llm\AgentHub\AgentHubPricing;
 use App\Dto\Llm\Requests\CostMath;
 use App\Dto\Llm\Requests\FinancialAmount;
 use App\Dto\Llm\Requests\PinnedLlmContext;
@@ -102,6 +103,111 @@ final readonly class SmartTargetResolver
 
             return $resolved;
         });
+    }
+
+    /**
+     * Resolves an explicit (including inactive) candidate LlmRoutingPolicy using full
+     * SmartTargetResolver eligibility, health, quota, spend-guard, and pricing rules.
+     */
+    public function resolveForCandidatePolicy(
+        TargetSelectionRequest $request,
+        LlmRoutingPolicy $policy,
+        ?CarbonImmutable $now = null,
+    ): ResolvedExecutionTarget|AllTargetsExhausted {
+        $clock = ($now ?? CarbonImmutable::now('UTC'))->utc();
+        $this->accounts->reactivateExpiredQuotaExhausted($clock);
+
+        $mismatchReason = LlmRoutingPolicyRepository::policyMismatchReason(
+            policy: $policy,
+            docType: $request->docType,
+            purpose: $request->purposeValue,
+            tier: $request->tierValue,
+            pageCount: $request->pageCount,
+        );
+        if ($mismatchReason !== null) {
+            return new AllTargetsExhausted(
+                nextRetryAt: $clock->addSeconds(self::MAX_RETRY_HORIZON_SECONDS),
+                diagnostics: [
+                    'candidate_policy_id' => $policy->id,
+                    'rejections' => [[
+                        'policy_id' => $policy->id,
+                        'target_id' => '',
+                        'account_id' => '',
+                        'reason' => $mismatchReason,
+                    ]],
+                ],
+            );
+        }
+
+        $routingSettings = $this->settings->routing();
+        $budgetSettings = $this->settings->budget();
+
+        /** @var EloquentCollection<int, ExecutionTarget> $policyTargets */
+        $policyTargets = ExecutionTarget::query()
+            ->with(['account.provider', 'account.quotaSnapshots', 'model'])
+            ->where('model_id', $policy->model_id)
+            ->orderBy('priority')
+            ->orderBy('id')
+            ->get();
+
+        $hasNonApiCandidates = $policyTargets->contains(
+            static fn (ExecutionTarget $target): bool => $target->account?->billing_mode === 'subscription_quota',
+        );
+
+        /** @var list<array{policy_id: int, target_id: string, account_id: string, reason: string}> $rejections */
+        $rejections = [];
+        $eligible = [];
+
+        foreach ($policyTargets as $target) {
+            $evaluation = $this->evaluateCandidate(
+                request: $request,
+                policy: $policy,
+                target: $target,
+                clock: $clock,
+                routingSettings: $routingSettings,
+                budgetSettings: $budgetSettings,
+                hasNonApiCandidates: $hasNonApiCandidates,
+            );
+
+            if (is_string($evaluation)) {
+                $rejections[] = [
+                    'policy_id' => $policy->id,
+                    'target_id' => $target->id,
+                    'account_id' => $target->account_id,
+                    'reason' => $evaluation,
+                ];
+
+                continue;
+            }
+
+            $eligible[] = $evaluation;
+        }
+
+        if ($eligible !== []) {
+            usort($eligible, static function (ResolvedExecutionTarget $left, ResolvedExecutionTarget $right): int {
+                $scoreCmp = $right->score <=> $left->score;
+                if ($scoreCmp !== 0) {
+                    return $scoreCmp;
+                }
+
+                $priorityCmp = $left->target->priority <=> $right->target->priority;
+                if ($priorityCmp !== 0) {
+                    return $priorityCmp;
+                }
+
+                return strcmp($left->account->id, $right->account->id);
+            });
+
+            return $eligible[0];
+        }
+
+        return new AllTargetsExhausted(
+            nextRetryAt: $this->estimateNextRetryAt($policyTargets, $clock),
+            diagnostics: [
+                'candidate_policy_id' => $policy->id,
+                'rejections' => $rejections,
+            ],
+        );
     }
 
     /**
@@ -974,18 +1080,22 @@ final readonly class SmartTargetResolver
             }
         }
 
-        [$pricing, $plannedCacheTtl, $serviceTier] = $this->buildPricingSnapshot(
-            request: $request,
-            policy: $policy,
-            target: $target,
-            account: $account,
-            model: $model,
-            capabilities: $capabilities,
-            routingSettings: $routingSettings,
-            budgetSettings: $budgetSettings,
-            clock: $clock,
-            resolvedEffort: $resolvedEffort,
-        );
+        try {
+            [$pricing, $plannedCacheTtl, $serviceTier] = $this->buildPricingSnapshot(
+                request: $request,
+                policy: $policy,
+                target: $target,
+                account: $account,
+                model: $model,
+                capabilities: $capabilities,
+                routingSettings: $routingSettings,
+                budgetSettings: $budgetSettings,
+                clock: $clock,
+                resolvedEffort: $resolvedEffort,
+            );
+        } catch (\InvalidArgumentException) {
+            return 'invalid_agenthub_pricing';
+        }
 
         $upperBoundMicros = CostMath::upperBoundMicros($pricing, $plannedCacheTtl);
 
@@ -1119,7 +1229,10 @@ final readonly class SmartTargetResolver
     ): array {
         $pricingData = $target->effectivePricing();
 
-        $serviceTier = $policy->service_tier;
+        $rawServiceTier = $policy->getAttribute('service_tier');
+        $serviceTier = is_string($rawServiceTier) && $rawServiceTier !== ''
+            ? $rawServiceTier
+            : 'standard';
         if ($request->isBackgroundRun && $model->vendor === 'openai') {
             $configuredTier = is_string($routingSettings['openai_background_mode_tier'] ?? null)
                 ? $routingSettings['openai_background_mode_tier']
@@ -1174,6 +1287,33 @@ final readonly class SmartTargetResolver
                     $plannedCacheTtl = $candidateTtl;
                 }
             }
+        }
+
+        if ($account->provider->driver === 'agenthub') {
+            $agentHubPricing = match ($account->billing_mode) {
+                'subscription_quota' => new PricingSnapshot(
+                    currency: 'USD',
+                    version: 'agenthub/1',
+                    purpose: OperationPurpose::Generate,
+                    inputMaxTokens: 0,
+                    outputMaxTokens: 0,
+                    thinkingMaxTokens: 0,
+                    thinkingIncludedInOutput: false,
+                    inputPerMillion: 0,
+                    outputPerMillion: 0,
+                    thinkingPerMillion: 0,
+                    fixedCharge: 0,
+                    cacheCreateCharge: 0,
+                    storageTokenHoursMax: 0,
+                    storagePerTokenHour: 0,
+                    boundEvidence: 'agenthub:subscription_quota:strict',
+                    validUntil: '9999-12-31T00:00:00Z',
+                ),
+                'metered_api' => AgentHubPricing::metered($pricingData),
+                default => throw new \InvalidArgumentException('Unsupported AgentHub billing mode.'),
+            };
+
+            return [$agentHubPricing, 'none', $serviceTier];
         }
 
         $maxOutputCap = $policy->max_output_tokens !== null

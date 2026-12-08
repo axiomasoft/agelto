@@ -95,6 +95,12 @@ final readonly class WorkingCopyProvisioner
             'downloaded_at' => now(),
         ]);
 
+        $document->refresh();
+        if ($document->getAttribute('current_version_id') !== $version->id) {
+            $this->documents->update($document, ['current_version_id' => $version->id]);
+            $document->refresh();
+        }
+
         return [$document, $version, $isNewDocument, $isNewVersion];
     }
 }

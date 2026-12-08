@@ -38,6 +38,8 @@ use App\Services\Platforms\Eis\Card\EisCardCatalog;
 use App\Services\Platforms\Eis\EisSourceClock;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionRuntime;
+use App\Services\Procurement\Analyzers\Estimate\Eval\EvalPredictionGateway;
+use App\Services\Procurement\Analyzers\Estimate\Eval\LiveEvalPredictionGateway;
 use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DocumentRuntime;
@@ -232,6 +234,7 @@ class AppServiceProvider extends ServiceProvider
         // Registry собирается из ai.analyzers и проверяет инварианты один раз при первом resolve.
         $this->app->singleton(DocumentAnalyzerRegistry::class);
         $this->app->bind(PromptScopeRegistry::class, fn () => $this->app->make(DocumentAnalyzerRegistry::class));
+        $this->app->bind(EvalPredictionGateway::class, LiveEvalPredictionGateway::class);
 
     }
 

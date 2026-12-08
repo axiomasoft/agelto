@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Tables;
 
+use App\Filament\Resources\Procurement\Ai\Actions\GoldenEvalGateAction;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Actions\ParsingDictionaryActions;
 use App\Models\Llm\ParsingDictionary;
 use Filament\Actions\BulkActionGroup;
@@ -83,6 +84,7 @@ class ParsingDictionariesTable
             ])
             ->recordActions([
                 ParsingDictionaryActions::previewPromptBlock(),
+                GoldenEvalGateAction::make(defaultBackground: true),
                 ViewAction::make(),
                 EditAction::make(),
             ])

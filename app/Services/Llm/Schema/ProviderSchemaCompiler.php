@@ -28,7 +28,7 @@ final class ProviderSchemaCompiler
     {
         $result = [];
         foreach (get_object_vars($node) as $key => $value) {
-            if (in_array($key, ['$schema', '$defs'], true)) {
+            if (in_array($key, ['$schema', '$defs', 'title'], true)) {
                 continue;
             }
             if ($key === '$ref' && is_string($value)) {
