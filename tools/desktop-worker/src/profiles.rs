@@ -113,9 +113,16 @@ pub fn inspect_managed_policy(policy_path: &Path) -> ManagedPolicyCheck {
                 entry.starts_with(&expected_prefix) && entry.len() > expected_prefix.len()
             })
         });
-    if !has_forcelist {
+    let has_allowlist = parsed["ExtensionInstallAllowlist"]
+        .as_array()
+        .is_some_and(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .any(|id| id == EXTENSION_ID)
+        });
+    if !has_forcelist && !has_allowlist {
         issues.push(format!(
-            "в ExtensionInstallForcelist отсутствует актуальный ID расширения {EXTENSION_ID}"
+            "в ExtensionInstallForcelist/ExtensionInstallAllowlist отсутствует актуальный ID расширения {EXTENSION_ID}"
         ));
     }
 
