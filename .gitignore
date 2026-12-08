@@ -54,7 +54,6 @@ yarn-error.log
 .claude/
 .cursor/
 .codex/
-AGENTS.md
 CLAUDE.md
 /skills-lock.json
 plans/**/.swissknife/
@@ -69,7 +68,6 @@ plans/**/.swissknife/
 /.grok/
 
 # Boost: other agent configs are generated
-.agents/
 .github/skills/
 opencode.json
 
