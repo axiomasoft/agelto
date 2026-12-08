@@ -129,19 +129,26 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
         $hubReadCaller = match (true) {
             $path === '/v1/catalog' => 'llm.agenthub.catalog',
+            $path === '/v1/webhooks' => 'llm.agenthub.webhooks',
             preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}/(?:receipt|result))$~D", $path) === 1 => 'llm.agenthub.job',
             default => null,
         };
         $hubService = $source->provider_key === 'agenthub' && $source->capability === 'provider'
             && (($lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null && $hubReadCaller !== null
                     && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', $hubReadCaller)->exists())
+                || ($lease instanceof OutboundOperationHandle && $plan->method === 'POST' && $path === '/v1/webhooks'
+                    && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'llm.agenthub.webhooks')->exists())
                 || ($lease instanceof ExecutionLease
                     && (($lease->stage === StageCode::Extraction
                             && (($plan->method === 'GET' && preg_match('~^/v1/jobs/(?:by-idempotency/)?[a-f0-9-]{36}(?:/receipt|/result)?$~D', $path))
                                 || ($plan->method === 'POST' && ($path === '/v1/files' || preg_match('~^/v1/jobs/[a-f0-9-]{36}/cancel$~D', $path)))))
                         || ($lease->stage === StageCode::Screening
                             && $this->isValidScreeningHubPoll($lease, $plan, $path)))));
-        if ($source->provider_key !== null && ! $notification && ! $hubService
+        $billingService = $source->provider_key === 'openai' && $source->capability === 'provider'
+            && $lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null
+            && $path === '/v1/organization/costs'
+            && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'llm.openai.costs')->exists();
+        if ($source->provider_key !== null && ! $notification && ! $hubService && ! $billingService
             && ! ($probe && in_array($plan->method, ['GET', 'HEAD'], true)
                 && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'network.probe')->exists())) {
             throw new AdmissionRejected('provider_owner_required');

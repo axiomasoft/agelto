@@ -33,6 +33,7 @@ use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
 use App\Services\Llm\AgentHub\AgentHubConnection;
+use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
 use App\Services\Llm\LlmProviderFactory;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -44,7 +45,7 @@ use App\Support\Database\TransactionGuard;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Response;
 
-final readonly class AgentHubNetwork implements AgentHubCatalogTransport
+final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentHubWebhookTransport
 {
     public function __construct(
         private CallerOutbound $outbound,
@@ -57,6 +58,18 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport
     public function catalog(AgentHubConnection $connection): Response
     {
         return $this->readOutsideWork($connection, '/v1/catalog', 'agenthub.catalog');
+    }
+
+    public function listWebhooks(AgentHubConnection $connection): Response
+    {
+        return $this->serviceOutsideWork($connection, 'GET', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks');
+    }
+
+    public function registerWebhook(AgentHubConnection $connection, string $url): Response
+    {
+        $body = json_encode(['url' => $url], JSON_THROW_ON_ERROR);
+
+        return $this->serviceOutsideWork($connection, 'POST', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks', $body, 'application/json');
     }
 
     /** @return \Closure(string, string, ?string=, ?string=): Response */
@@ -75,20 +88,42 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport
 
     private function readOutsideWork(AgentHubConnection $connection, string $path, string $profileCode): Response
     {
+        return $this->serviceOutsideWork($connection, 'GET', $path, $profileCode, 'llm.'.$profileCode);
+    }
+
+    private function serviceOutsideWork(
+        AgentHubConnection $connection,
+        string $method,
+        string $path,
+        string $profileCode,
+        string $callerCode,
+        ?string $body = null,
+        ?string $contentType = null,
+    ): Response {
         TransactionGuard::forbidActive('AgentHub service read');
         $target = $this->targets->targetForCall(null, 'agenthub', 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
             ?? throw new OperationDenied('provider_target_missing');
         $profile = $this->registeredProfile($target->string('endpoint_policy'), self::profileCodeFor($connection, $profileCode));
         $url = new SafeUrl($connection->origin.$path);
-        $plan = new OutboundRequestPlan(ProcessUuid::random(), new ProcessUuid($target->string('id')), 'GET', $url,
-            $profile, TrafficClass::Diagnostic, IdempotencyClass::ReadOnly, sendLimit: 1);
+        $bodyHash = $body === null ? null : new ContentHash(hash('sha256', $body));
+        $plan = new OutboundRequestPlan(
+            ProcessUuid::random(),
+            new ProcessUuid($target->string('id')),
+            $method,
+            $url,
+            $profile,
+            TrafficClass::Diagnostic,
+            $method === 'GET' ? IdempotencyClass::ReadOnly : IdempotencyClass::AmbiguousWrite,
+            $bodyHash,
+            sendLimit: 1,
+        );
         $routes = $this->profiles->profile(provider: true);
         $probe = CallerSendFacts::needsProbe($routes, $plan->targetId->value);
         $token = ProcessUuid::random();
         $deadline = $profile->totalSeconds + 35;
         $handle = $this->transactions->run(fn () => $this->operations->open(
             ProcessUuid::random(), $token, $probe ? OutboundOperationKind::Probe : OutboundOperationKind::Diagnostic,
-            null, 'llm.'.$profileCode, ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
+            null, $callerCode, ContentHash::of(json_encode($profile->toArray(), JSON_THROW_ON_ERROR)),
             ['system', 'provider:agenthub'], $deadline, $deadline, probeToken: $probe ? $token : null,
             providerKey: new ProviderKey('agenthub'),
         ));
@@ -96,7 +131,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport
             $context = new OutboundExecutionContext($handle,
                 fn ($lease) => $this->transactions->run(fn () => $this->operations->renew($lease, $deadline)), null, $deadline, 15);
             $result = $this->outbound->execute($plan, $context, new CallerGate($routes), new UrlPolicy([$url->origin]),
-                new TransferBudget($profile->maxEntityBytes, $profile->maxEntityBytes), $this->payload($connection));
+                new TransferBudget($profile->maxEntityBytes, $profile->maxEntityBytes), $this->payload($connection, $body, $contentType));
         } finally {
             try {
                 $this->transactions->run(fn () => $this->operations->close($handle));

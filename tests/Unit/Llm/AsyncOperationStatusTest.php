@@ -96,6 +96,7 @@ test('репозиторий различает активные и термин
 
     $makeRow = static function (string $status, bool $expired, bool $evidenceExpired, ?string $receipt): object {
         return (object) [
+            'connection_id' => 'conn-fixture',
             'remote_status' => $status,
             'expired' => $expired,
             'evidence_expired' => $evidenceExpired,
@@ -105,6 +106,7 @@ test('репозиторий различает активные и термин
 
     DB::shouldReceive('selectOne')
         ->times(5)
+        ->withArgs(static fn (string $sql): bool => str_contains($sql, "encode(request_sha256,'hex')"))
         ->andReturn(
             $makeRow('queued', false, true, null),
             $makeRow('queued', true, false, '{"status":"COMPLETED"}'),
@@ -112,6 +114,11 @@ test('репозиторий различает активные и термин
             $makeRow('completed', true, true, null),
             $makeRow('completed', true, true, '{"status":"COMPLETED"}'),
         );
+
+    DB::shouldReceive('selectOne')
+        ->once()
+        ->withArgs(static fn (string $sql, array $bindings): bool => str_contains($sql, 'SELECT connection_id FROM llm_async_operations') && $bindings === [$physical])
+        ->andReturn((object) ['connection_id' => 'conn-fixture']);
 
     $activeNotExpired = $repository->get($physical);
     $activeExpired = $repository->get($physical);

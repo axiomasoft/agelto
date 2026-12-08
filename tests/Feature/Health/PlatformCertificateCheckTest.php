@@ -3,10 +3,36 @@
 declare(strict_types=1);
 
 use App\Dto\Procurement\Health\PlatformCertificateStatus;
+use App\Dto\Procurement\Network\AdapterValidation\AdapterValidatedInput;
+use App\Dto\Procurement\Network\AdapterValidation\AdapterValidationCall;
+use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
+use App\Dto\Procurement\Network\Control\ProviderKey;
+use App\Dto\Procurement\Network\Http\HttpRequestPayload;
+use App\Dto\Procurement\Network\Http\SafeUrl;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Enums\Procurement\Network\IdempotencyClass;
+use App\Enums\Procurement\Network\TrafficClass;
+use App\Models\Procurement\Platform\Platform;
 use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Procurement\Health\PlatformCertificateCheck;
+use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Process\Diagnostics\ProcessDiagnosticsInspector;
-use Illuminate\Support\Facades\Http;
+use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
+use GuzzleHttp\Psr7\Response as PsrResponse;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\DB;
+use Proxyma\Contracts\Bindings\BindingCommands;
+use Proxyma\Domain\Catalog\ActorRef;
+use Proxyma\Domain\Catalog\CatalogMutationActor;
+use Proxyma\Domain\Execution\Uuid;
+use Proxyma\Domain\Policy\BindSubjectPolicyCommand;
+use Proxyma\Domain\Policy\SubjectRef;
+use Proxyma\Domain\Policy\TenantKey;
+use Tests\Support\ProcessCore\Http\CallerFixtures;
+use Tests\Support\ProcessCore\Http\PermitFixtures;
+use Tests\Support\ProcessCore\Http\WireFixture;
+use Tests\Support\ProcessCore\ProxymaCallerFixtures;
+use Tests\Support\ProcessCore\StandaloneBusinessNetwork;
 
 test('inspect отчитывается о 60d WARNING (05.01.2027) и 14d CRITICAL (20.02.2027) до стопа 06.03.2027 с точными UTC-границами', function (): void {
     $health = app(PlatformCertificateCheck::class);
@@ -102,14 +128,41 @@ test('PlatformCertificateCheck строго отклоняет сертифик�
     }
 });
 
-test('verifyLiveIssuerAndCrl проверяет текущий Issuer и fallback на зеркало CRL', function (): void {
-    // Fake CRL endpoints: primary fails, mirror succeeds
-    Http::fake([
-        PlatformCertificateCheck::DEFAULT_CRL_URL => Http::response('', 503),
-        PlatformCertificateCheck::MIRROR_CRL_URL => Http::response('crl-der-bytes', 200),
-    ]);
+test('verifyLiveIssuerAndCrl проверяет текущий Issuer по captured chain и fallback на зеркало CRL через StandaloneOutbound', function (): void {
+    StandaloneBusinessNetwork::ensureDefaultProfile();
+    $platform = Platform::query()->firstOrCreate(['code' => 'eis'], ['name' => 'ЕИС', 'base_url' => 'https://zakupki.gov.ru', 'is_active' => true]);
+    $requestedUrls = [];
+    $owners = [];
+    app()->instance(StandaloneOutbound::class, new class($requestedUrls, $owners) implements StandaloneOutbound
+    {
+        /**
+         * @param  list<string>  $requestedUrls
+         * @param  list<array{platform_id: ?int, provider_key: ?string, capability: string}>  $owners
+         */
+        public function __construct(private array &$requestedUrls, private array &$owners) {}
 
-    // Spin up a local TLS server using an RSA cert with CN=localhost so verifyLiveIssuerAndCrl tests real TLS + CRL logic offline
+        public function validated(AdapterValidationCall $call, Closure $inspect, ?Closure $checkpoint = null): AdapterValidatedInput
+        {
+            throw new LogicException('Not used in CRL test.');
+        }
+
+        public function request(string $callerCode, ?int $platformId, ?ProviderKey $providerKey, string $capability,
+            SafeUrl $url, TrafficClass $trafficClass, ProfileBindings $routePolicy, array $controls, int $deadlineSeconds,
+            string $method = 'GET', HttpRequestPayload $payload = new HttpRequestPayload,
+            IdempotencyClass $idempotency = IdempotencyClass::ReadOnly, ?Closure $checkpoint = null, ?int $sendLimit = null, ?OutboundExecutionContext $context = null): Response
+        {
+            $revealed = $url->reveal();
+            $this->requestedUrls[] = $revealed;
+            $this->owners[] = ['platform_id' => $platformId, 'provider_key' => $providerKey?->value, 'capability' => $capability];
+
+            return match ($revealed) {
+                PlatformCertificateCheck::DEFAULT_CRL_URL => new Response(new PsrResponse(503, [], '')),
+                PlatformCertificateCheck::MIRROR_CRL_URL => new Response(new PsrResponse(200, [], 'crl-der-bytes')),
+                default => new Response(new PsrResponse(404, [], '')),
+            };
+        }
+    });
+
     $privKey = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
     assert($privKey !== false);
     $csr = openssl_csr_new(['commonName' => 'localhost'], $privKey);
@@ -117,70 +170,103 @@ test('verifyLiveIssuerAndCrl проверяет текущий Issuer и fallbac
     $x509 = openssl_csr_sign($csr, null, $privKey, 30, ['digest_alg' => 'sha256']);
     assert($x509 !== false);
     openssl_x509_export($x509, $certPem);
-    openssl_pkey_export($privKey, $keyPem);
 
-    $pemFile = tempnam(sys_get_temp_dir(), 'tls-srv-');
-    assert(is_string($pemFile));
-    file_put_contents($pemFile, $certPem.$keyPem);
     $caFile = tempnam(sys_get_temp_dir(), 'tls-ca-');
     assert(is_string($caFile));
     file_put_contents($caFile, $certPem);
 
-    // Spawn an isolated PHP TLS server subprocess (avoid pcntl_fork so parent PDO sockets stay intact)
-    $portFile = tempnam(sys_get_temp_dir(), 'tls-port-');
-    assert(is_string($portFile));
-    @unlink($portFile);
-    $serverScript = <<<'PHP'
-        $pemFile = $argv[1];
-        $portFile = $argv[2];
-        $ctx = stream_context_create(['ssl' => ['local_cert' => $pemFile, 'passphrase' => '', 'allow_self_signed' => true, 'verify_peer' => false]]);
-        $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $ctx);
-        $name = stream_socket_get_name($server, false);
-        $port = substr($name, strrpos($name, ':') + 1);
-        file_put_contents($portFile, $port);
-        $conn = @stream_socket_accept($server, 5);
-        if (is_resource($conn)) {
-            @stream_socket_enable_crypto($conn, true, STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | STREAM_CRYPTO_METHOD_TLSv1_3_SERVER);
-            @fclose($conn);
-        }
-        @fclose($server);
-        PHP;
-    $proc = proc_open(
-        ['php', '-r', $serverScript, $pemFile, $portFile],
-        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-        $pipes,
-    );
-    assert(is_resource($proc));
-    fclose($pipes[0]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-
-    $port = 0;
-    for ($i = 0; $i < 50; $i++) {
-        if (is_file($portFile)) {
-            $rawPort = trim((string) file_get_contents($portFile));
-            if ($rawPort !== '' && ctype_digit($rawPort)) {
-                $port = (int) $rawPort;
-                break;
-            }
-        }
-        usleep(20_000);
-    }
-    expect($port)->toBeGreaterThan(0);
-
     try {
         config(['outbound.http.tls_bundles' => ['localhost' => $caFile]]);
-        $result = app(PlatformCertificateCheck::class)->verifyLiveIssuerAndCrl('localhost', $port);
+        $result = app(PlatformCertificateCheck::class)->verifyLiveIssuerAndCrl('localhost', 443, [$certPem], platformId: $platform->id);
         expect($result['issuer_cn'])->toBe('localhost')
             ->and($result['issuer_serial'])->not->toBeNull()
             ->and($result['issuer_fingerprint_sha256'])->toMatch('/^[0-9a-f]{64}$/')
             ->and($result['crl_reachable'])->toBeTrue()
-            ->and($result['crl_url'])->toBe(PlatformCertificateCheck::MIRROR_CRL_URL);
+            ->and($result['crl_url'])->toBe(PlatformCertificateCheck::MIRROR_CRL_URL)
+            ->and($requestedUrls)->toBe([
+                PlatformCertificateCheck::DEFAULT_CRL_URL,
+                PlatformCertificateCheck::MIRROR_CRL_URL,
+            ])
+            ->and($owners)->toBe([
+                ['platform_id' => $platform->id, 'provider_key' => null, 'capability' => 'diagnostic'],
+                ['platform_id' => $platform->id, 'provider_key' => null, 'capability' => 'diagnostic'],
+            ]);
     } finally {
-        proc_close($proc);
-        @unlink($portFile);
-        @unlink($pemFile);
         @unlink($caFile);
+    }
+});
+
+test('verifyLiveIssuerAndCrl сообщает unavailable без угадывания по локальному trust bundle при пустом peerChain', function (): void {
+    $privKey = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+    assert($privKey !== false);
+    $csr = openssl_csr_new(['commonName' => 'Local CA Only'], $privKey);
+    assert($csr !== false);
+    $x509 = openssl_csr_sign($csr, null, $privKey, 30, ['digest_alg' => 'sha256']);
+    assert($x509 !== false);
+    openssl_x509_export($x509, $certPem);
+
+    $caFile = tempnam(sys_get_temp_dir(), 'tls-bundle-');
+    assert(is_string($caFile));
+    file_put_contents($caFile, $certPem);
+
+    try {
+        config(['outbound.http.tls_bundles' => ['localhost' => $caFile]]);
+        $result = app(PlatformCertificateCheck::class)->verifyLiveIssuerAndCrl(
+            host: 'localhost',
+            peerChain: [],
+            crlFetcher: static fn (string $url): array => ['status' => 200, 'body' => 'crl-der-bytes'],
+        );
+
+        expect($result['issuer_cn'])->toBe('unavailable')
+            ->and($result['issuer_serial'])->toBeNull()
+            ->and($result['issuer_fingerprint_sha256'])->toBeNull()
+            ->and($result['crl_reachable'])->toBeTrue()
+            ->and($result['crl_url'])->toBe(PlatformCertificateCheck::DEFAULT_CRL_URL);
+    } finally {
+        @unlink($caFile);
+    }
+});
+
+test('verifyLiveIssuerAndCrl маршрутизирует CRL-запрос через реальный StandaloneOutboundClient и каталог prc_source_targets', function (): void {
+    PermitFixtures::clean();
+    $wire = new WireFixture;
+    try {
+        $primaryUrl = $wire->url('/cdp/subca.crl')->reveal();
+        $mirrorUrl = $wire->url('/cdp23/subca.crl', false, 'second.test')->reveal();
+        config(['platforms.eis.readiness.crl_urls' => [$primaryUrl, $mirrorUrl]]);
+
+        $registry = CallerFixtures::platform($wire);
+        CallerFixtures::healthReady();
+        $platformId = $registry->platform_id;
+        app(BindingCommands::class)->bindPolicy(new BindSubjectPolicyCommand(
+            new SubjectRef(TenantKey::system(), 'platform', (string) $platformId),
+            new Uuid(ProxymaCallerFixtures::DEFAULT_PROFILE_ID),
+            'fixture-caller',
+            new CatalogMutationActor(new ActorRef('worker', 'fixture-caller'), 'crl diagnostic policy', 0, Uuid::random()->value),
+            'agelto.acquisition',
+            'diagnostic',
+        ));
+
+        $wire->respond('/cdp/subca.crl', '', 503);
+        $wire->respond('/cdp23/subca.crl', 'crl-der-bytes', 200);
+
+        $result = app(PlatformCertificateCheck::class)->verifyLiveIssuerAndCrl(
+            host: 'fixture.test',
+            peerChain: [],
+            platformId: $platformId,
+        );
+
+        expect($result['issuer_cn'])->toBe('unavailable')
+            ->and($result['issuer_serial'])->toBeNull()
+            ->and($result['issuer_fingerprint_sha256'])->toBeNull()
+            ->and($result['crl_reachable'])->toBeTrue()
+            ->and($result['crl_url'])->toBe($mirrorUrl)
+            ->and($wire->receipts())->toHaveCount(2)
+            ->and(DB::table('prc_source_targets')->where('platform_id', $platformId)->where('capability', 'diagnostic')->where('canonical_origin', CanonicalOrigin::fromUrl($mirrorUrl)->value())->exists())->toBeTrue()
+            ->and(DB::table('prc_outbound_operations')->where('caller_code', 'platform.certificate_crl')->where('platform_id', $platformId)->whereNull('provider_key')->where('state', 'closed')->count())->toBe(2);
+    } finally {
+        $wire->stop();
+        PermitFixtures::clean();
     }
 });
 
@@ -225,9 +311,23 @@ test('ProcessDiagnosticsInspector::caCertificates возвращает пред�
 });
 
 test('verifyLiveIssuerAndCrl криптографически выбирает Sub CA 2024 при leaf-only цепочке и общем Subject DN с Sub CA 2022', function (): void {
-    Http::fake([
-        PlatformCertificateCheck::DEFAULT_CRL_URL => Http::response('crl-der-bytes', 200),
-    ]);
+    StandaloneBusinessNetwork::ensureDefaultProfile();
+    $platform = Platform::query()->firstOrCreate(['code' => 'eis'], ['name' => 'ЕИС', 'base_url' => 'https://zakupki.gov.ru', 'is_active' => true]);
+    app()->instance(StandaloneOutbound::class, new class implements StandaloneOutbound
+    {
+        public function validated(AdapterValidationCall $call, Closure $inspect, ?Closure $checkpoint = null): AdapterValidatedInput
+        {
+            throw new LogicException('Not used in CRL test.');
+        }
+
+        public function request(string $callerCode, ?int $platformId, ?ProviderKey $providerKey, string $capability,
+            SafeUrl $url, TrafficClass $trafficClass, ProfileBindings $routePolicy, array $controls, int $deadlineSeconds,
+            string $method = 'GET', HttpRequestPayload $payload = new HttpRequestPayload,
+            IdempotencyClass $idempotency = IdempotencyClass::ReadOnly, ?Closure $checkpoint = null, ?int $sendLimit = null, ?OutboundExecutionContext $context = null): Response
+        {
+            return new Response(new PsrResponse(200, [], 'crl-der-bytes'));
+        }
+    });
 
     $caCnf = tempnam(sys_get_temp_dir(), 'subca-cnf-');
     assert(is_string($caCnf));
@@ -268,7 +368,6 @@ test('verifyLiveIssuerAndCrl криптографически выбирает S
     openssl_x509_export($sub2022Cert, $sub2022Pem);
     openssl_x509_export($sub2024Cert, $sub2024Pem);
     openssl_x509_export($leafCert, $leafPem);
-    openssl_pkey_export($leafKey, $leafKeyPem);
 
     $sub2024Info = openssl_x509_parse($sub2024Cert);
     assert(is_array($sub2024Info));
@@ -276,58 +375,20 @@ test('verifyLiveIssuerAndCrl криптографически выбирает S
     $expected2024Fp = openssl_x509_fingerprint($sub2024Cert, 'sha256');
     assert(is_string($expected2024Fp));
 
-    // Bundle puts 2022 BEFORE 2024; server sends ONLY the leaf cert (no intermediate in TLS chain).
-    $pemFile = tempnam(sys_get_temp_dir(), 'leaf-only-srv-');
+    // Bundle puts 2022 BEFORE 2024; captured chain has ONLY the leaf cert (no intermediate in TLS chain).
     $caFile = tempnam(sys_get_temp_dir(), 'shared-dn-ca-');
-    $portFile = tempnam(sys_get_temp_dir(), 'tls-port-');
-    assert(is_string($pemFile) && is_string($caFile) && is_string($portFile));
-    file_put_contents($pemFile, $leafPem.$leafKeyPem);
+    assert(is_string($caFile));
     file_put_contents($caFile, $rootPem.$sub2022Pem.$sub2024Pem);
-    @unlink($portFile);
-
-    $serverScript = <<<'PHP'
-        $pemFile = $argv[1];
-        $portFile = $argv[2];
-        $ctx = stream_context_create(['ssl' => ['local_cert' => $pemFile, 'passphrase' => '', 'verify_peer' => false]]);
-        $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $ctx);
-        $name = stream_socket_get_name($server, false);
-        file_put_contents($portFile, substr($name, strrpos($name, ':') + 1));
-        $conn = @stream_socket_accept($server, 5);
-        if (is_resource($conn)) {
-            @stream_socket_enable_crypto($conn, true, STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | STREAM_CRYPTO_METHOD_TLSv1_3_SERVER);
-            @fclose($conn);
-        }
-        @fclose($server);
-        PHP;
-    $proc = proc_open(['php', '-r', $serverScript, $pemFile, $portFile], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    assert(is_resource($proc));
-    fclose($pipes[0]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-
-    $port = 0;
-    for ($i = 0; $i < 50; $i++) {
-        if (is_file($portFile)) {
-            $rawPort = trim((string) file_get_contents($portFile));
-            if ($rawPort !== '' && ctype_digit($rawPort)) {
-                $port = (int) $rawPort;
-                break;
-            }
-        }
-        usleep(20_000);
-    }
-    expect($port)->toBeGreaterThan(0);
 
     try {
         config(['outbound.http.tls_bundles' => ['localhost' => $caFile]]);
-        $result = app(PlatformCertificateCheck::class)->verifyLiveIssuerAndCrl('localhost', $port);
+        $result = app(PlatformCertificateCheck::class)->verifyLiveIssuerAndCrl('localhost', 443, [$leafPem], platformId: $platform->id);
         expect($result['issuer_cn'])->toBe('Shared Sub CA')
             ->and($result['issuer_serial'])->toBe($expected2024Serial)
-            ->and($result['issuer_fingerprint_sha256'])->toBe($expected2024Fp);
+            ->and($result['issuer_fingerprint_sha256'])->toBe($expected2024Fp)
+            ->and($result['crl_reachable'])->toBeTrue()
+            ->and($result['crl_url'])->toBe(PlatformCertificateCheck::DEFAULT_CRL_URL);
     } finally {
-        proc_close($proc);
-        @unlink($portFile);
-        @unlink($pemFile);
         @unlink($caFile);
         @unlink($caCnf);
     }

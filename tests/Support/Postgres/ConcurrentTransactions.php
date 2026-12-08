@@ -22,9 +22,13 @@ final class ConcurrentTransactions
     public static function execute(string $code): array
     {
         $process = self::open(code: $code, waitForBarrier: false);
-        $stdout = stream_get_contents($process['pipes'][1]);
-        $stderr = stream_get_contents($process['pipes'][2]);
-        $exitCode = proc_close($process['process']);
+        try {
+            $stdout = stream_get_contents($process['pipes'][1]);
+            $stderr = stream_get_contents($process['pipes'][2]);
+            $exitCode = proc_close($process['process']);
+        } finally {
+            self::cleanupScript($process['script']);
+        }
 
         return self::result(stdout: $stdout, stderr: $stderr, exitCode: $exitCode);
     }
@@ -38,56 +42,62 @@ final class ConcurrentTransactions
     {
         $processes = [];
 
-        foreach ($workers as $name => $code) {
-            $processes[$name] = self::open(code: $code, waitForBarrier: true);
-        }
-
-        foreach ($processes as $process) {
-            $ready = fgets($process['pipes'][1]);
-
-            if ($ready !== "ready\n") {
-                $stderr = stream_get_contents($process['pipes'][2]);
-                proc_close($process['process']);
-
-                throw new RuntimeException("PostgreSQL worker did not reach the barrier: {$stderr}");
-            }
-        }
-
-        foreach ($processes as $process) {
-            fwrite($process['pipes'][0], "go\n");
-            fclose($process['pipes'][0]);
-        }
-
         try {
-            $afterRelease?->__invoke();
-        } catch (\Throwable $failure) {
-            foreach ($processes as $process) {
-                proc_terminate($process['process'], 9);
-                foreach ($process['pipes'] as $pipe) {
-                    if (is_resource($pipe)) {
-                        fclose($pipe);
-                    }
-                }
-                proc_close($process['process']);
+            foreach ($workers as $name => $code) {
+                $processes[$name] = self::open(code: $code, waitForBarrier: true);
             }
 
-            throw $failure;
+            foreach ($processes as $process) {
+                $ready = fgets($process['pipes'][1]);
+
+                if ($ready !== "ready\n") {
+                    $stderr = stream_get_contents($process['pipes'][2]);
+                    proc_close($process['process']);
+
+                    throw new RuntimeException("PostgreSQL worker did not reach the barrier: {$stderr}");
+                }
+            }
+
+            foreach ($processes as $process) {
+                fwrite($process['pipes'][0], "go\n");
+                fclose($process['pipes'][0]);
+            }
+
+            try {
+                $afterRelease?->__invoke();
+            } catch (\Throwable $failure) {
+                foreach ($processes as $process) {
+                    proc_terminate($process['process'], 9);
+                    foreach ($process['pipes'] as $pipe) {
+                        if (is_resource($pipe)) {
+                            fclose($pipe);
+                        }
+                    }
+                    proc_close($process['process']);
+                }
+
+                throw $failure;
+            }
+
+            $results = [];
+
+            foreach ($processes as $name => $process) {
+                $stdout = stream_get_contents($process['pipes'][1]);
+                $stderr = stream_get_contents($process['pipes'][2]);
+                $exitCode = proc_close($process['process']);
+                $results[$name] = self::result(stdout: $stdout, stderr: $stderr, exitCode: $exitCode);
+            }
+
+            return $results;
+        } finally {
+            foreach ($processes as $process) {
+                self::cleanupScript($process['script']);
+            }
         }
-
-        $results = [];
-
-        foreach ($processes as $name => $process) {
-            $stdout = stream_get_contents($process['pipes'][1]);
-            $stderr = stream_get_contents($process['pipes'][2]);
-            $exitCode = proc_close($process['process']);
-            $results[$name] = self::result(stdout: $stdout, stderr: $stderr, exitCode: $exitCode);
-        }
-
-        return $results;
     }
 
     /**
-     * @return array{process: resource, pipes: array<int, resource>}
+     * @return array{process: resource, pipes: array<int, resource>, script: string}
      */
     private static function open(string $code, bool $waitForBarrier): array
     {
@@ -145,18 +155,90 @@ try {
 }
 PHP;
 
-        $process = proc_open(
-            command: [PHP_BINARY, '-r', $launcher],
-            descriptor_spec: [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            pipes: $pipes,
-            options: ['bypass_shell' => true],
-        );
+        $scriptDir = sys_get_temp_dir().'/pg-tx-'.bin2hex(random_bytes(8));
+        $scriptPath = $scriptDir.'/worker.php';
+        $handle = null;
+        $process = null;
+        $pipes = [];
+        $started = false;
 
-        if (! is_resource($process)) {
-            throw new RuntimeException('Could not start PostgreSQL concurrency worker.');
+        try {
+            $oldUmask = umask(0077);
+            try {
+                if (! @mkdir($scriptDir, 0700) || ! @chmod($scriptDir, 0700)) {
+                    throw new RuntimeException('Could not create private PostgreSQL concurrency directory.');
+                }
+                $handle = @fopen($scriptPath, 'xb');
+            } finally {
+                umask($oldUmask);
+            }
+
+            if (! is_resource($handle)) {
+                throw new RuntimeException('Could not create temporary PostgreSQL concurrency script.');
+            }
+            if (! @chmod($scriptPath, 0600)) {
+                throw new RuntimeException('Could not restrict permissions on temporary PostgreSQL concurrency script.');
+            }
+
+            $contents = "<?php\n".$launcher;
+            $total = strlen($contents);
+            $written = 0;
+            while ($written < $total) {
+                $chunk = fwrite($handle, substr($contents, $written));
+                if ($chunk === false || $chunk === 0) {
+                    throw new RuntimeException('Could not write temporary PostgreSQL concurrency script.');
+                }
+                $written += $chunk;
+            }
+            if (! fflush($handle)) {
+                throw new RuntimeException('Could not flush temporary PostgreSQL concurrency script.');
+            }
+            $closing = $handle;
+            $handle = null;
+            if (! fclose($closing)) {
+                throw new RuntimeException('Could not close temporary PostgreSQL concurrency script.');
+            }
+
+            $process = proc_open(
+                command: [PHP_BINARY, $scriptPath],
+                descriptor_spec: [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                pipes: $pipes,
+                options: ['bypass_shell' => true],
+            );
+
+            if (! is_resource($process)) {
+                throw new RuntimeException('Could not start PostgreSQL concurrency worker.');
+            }
+
+            $started = true;
+
+            return ['process' => $process, 'pipes' => $pipes, 'script' => $scriptPath];
+        } catch (\Throwable $failure) {
+            if (is_resource($process)) {
+                @proc_terminate($process, 9);
+                foreach ($pipes as $pipe) {
+                    if (is_resource($pipe)) {
+                        @fclose($pipe);
+                    }
+                }
+                @proc_close($process);
+            }
+
+            throw $failure;
+        } finally {
+            if (! $started) {
+                if (is_resource($handle)) {
+                    @fclose($handle);
+                }
+                self::cleanupScript($scriptPath);
+            }
         }
+    }
 
-        return ['process' => $process, 'pipes' => $pipes];
+    private static function cleanupScript(string $scriptPath): void
+    {
+        @unlink($scriptPath);
+        @rmdir(dirname($scriptPath));
     }
 
     private static function decode(string $payload): string

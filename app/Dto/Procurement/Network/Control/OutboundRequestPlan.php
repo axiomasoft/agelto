@@ -37,6 +37,7 @@ final readonly class OutboundRequestPlan
         public ?int $sendLimit = null,
         public ?AdapterValidationClaim $adapterClaim = null,
         public array $excludedEgressIds = [],
+        public ?int $timeoutSeconds = null,
     ) {
         if (! in_array($method, self::METHODS, true)) {
             throw new \InvalidArgumentException('Unsupported outbound method.');
@@ -46,6 +47,9 @@ final readonly class OutboundRequestPlan
         }
         if ($sendLimit !== null && ($sendLimit < 1 || $sendLimit > $profile->attempts * ($profile->redirects + 1))) {
             throw new \InvalidArgumentException('Caller send bound exceeds the endpoint policy.');
+        }
+        if ($timeoutSeconds !== null && $timeoutSeconds < 1) {
+            throw new \InvalidArgumentException('Caller request timeout must be positive.');
         }
         if ($method === 'POST' && $idempotency === IdempotencyClass::ReadOnly && $bodyHash === null) {
             throw new \InvalidArgumentException('A read-only POST must pin its body hash.');

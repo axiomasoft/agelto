@@ -46,9 +46,18 @@ test('consumer ports реализуют native interfaces без runtime compati
 
 test('consumer tree не имеет исключений для raw cURL и прямых DNS-вызовов', function (): void {
     $path = 'app/Services/Procurement/Proxyma/Transport/CustomTransport.php';
+    $streamingPath = 'app/Services/Procurement/Proxyma/Transport/StreamingCurlPhysicalTransport.php';
+    $streamingSource = file_get_contents(base_path($streamingPath));
     expect(Rules::violations($path, '<?php curl_init();'))->toContain('direct_transport')
         ->and(Rules::violations('app/Services/Procurement/Proxyma/OtherTransport.php', '<?php curl_init();'))->toContain('direct_transport')
-        ->and(Rules::violations($path, '<?php dns_get_record("fixture.test");'))->toContain('direct_transport');
+        ->and(Rules::violations($path, '<?php dns_get_record("fixture.test");'))->toContain('direct_transport')
+        ->and(Rules::violations($streamingPath, '<?php curl_init();'))->toContain('direct_transport')
+        ->and(Rules::violations($streamingPath, str_replace('$this->sealer->verify($wire);', '', (string) $streamingSource)))->toContain('direct_transport')
+        ->and(Rules::violations($streamingPath, str_replace('curl_init()', 'curl_init("https://unsealed.test")', (string) $streamingSource)))->toContain('direct_transport')
+        ->and(Rules::violations($streamingPath, str_replace('public function sendOnce(', 'public function unsealedCall(): void { curl_init(); } public function sendOnce(', (string) $streamingSource)))->toContain('direct_transport')
+        ->and(Rules::violations('app/Services/Llm/Billing/Client.php', '<?php use Illuminate\\Http\\Client\\Factory as HttpFactory;'))->toContain('direct_transport')
+        ->and(Rules::violations('app/Services/Llm/Billing/Client.php', '<?php $c = app(\\Illuminate\\Http\\Client\\Factory::class);'))->toContain('direct_transport')
+        ->and(Rules::violations('app/Support/Tls/TlsPeerCertificateInspector.php', '<?php stream_socket_client("ssl://example.test:443");'))->toContain('direct_transport');
 });
 
 function finiteReplayRequest(int $attempts = 3, int $redirects = 2, ?int $limit = null): X\OutboundRequest

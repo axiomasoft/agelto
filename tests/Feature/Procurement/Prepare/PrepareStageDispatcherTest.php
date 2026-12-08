@@ -52,8 +52,10 @@ use App\Repositories\Procurement\Document\PrepareStorageRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Document\PrepareHandler;
 use App\Services\Procurement\Document\PrepareStageCodec;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
+use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Prepare\Dispatcher\ImagePrepareStrategy;
 use App\Services\Procurement\Prepare\Dispatcher\NativeEstimatePrepareStrategy;
@@ -334,6 +336,7 @@ test('AnalysisRepresentation::source() и создание screening work раб
     $connections = app(AnalysisProviderConnections::class);
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     $connections->register(new AnalysisProviderConnection(AiFixtures::recipe()->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
+    app()->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
 
     $tools = FakePrepareTools::instance();
 

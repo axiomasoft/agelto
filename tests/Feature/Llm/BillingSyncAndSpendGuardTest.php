@@ -7,31 +7,37 @@ use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
+use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Enums\Llm\OperationPurpose;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
+use App\Repositories\Procurement\Network\OutboundOperationRepository;
+use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Llm\Billing\OpenAiCostsClient;
 use App\Services\Llm\Billing\ProviderBillingSyncService;
+use App\Services\Llm\Contracts\OpenAiCostsTransport;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Procurement\Network\SourceCatalogSync;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
+use App\Services\Procurement\Proxyma\Caller\OpenAiCostsOutbound;
 use App\Services\Procurement\Proxyma\Caller\TelegramOutbound;
+use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use App\Settings\BudgetAndLimitsSettings;
 use Carbon\CarbonImmutable;
 use Database\Seeders\LlmCatalogSeeder;
-use GuzzleHttp\Promise\PromiseInterface;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
+use Tests\Support\ProcessCore\ProxymaProviderFixtures;
 
 function insertLedgerCallForAccount(
     Provider $provider,
@@ -174,28 +180,35 @@ test('SyncProviderBillingCommand сверяет OpenAI Costs API в BCMath, за
             sentAt: CarbonImmutable::now('UTC')->subHours(2),
         );
 
-        /** @var HttpFactory $httpFake */
-        $httpFake = Http::fake([
-            'https://api.openai.com/v1/organization/costs*' => Http::response(json_encode([
-                'data' => [
-                    [
-                        'start_time' => CarbonImmutable::now('UTC')->subDay()->getTimestamp(),
-                        'end_time' => CarbonImmutable::now('UTC')->getTimestamp(),
-                        'results' => [
-                            [
-                                'amount' => ['value' => '12.500000', 'currency' => 'USD'],
-                                'project_id' => 'proj_main',
-                                'api_key_id' => 'key_1',
-                                'line_item' => 'input',
-                            ],
+        $page1Body = json_encode([
+            'data' => [
+                [
+                    'start_time' => CarbonImmutable::now('UTC')->subDay()->getTimestamp(),
+                    'end_time' => CarbonImmutable::now('UTC')->getTimestamp(),
+                    'results' => [
+                        [
+                            'amount' => ['value' => '12.500000', 'currency' => 'USD'],
+                            'project_id' => 'proj_main',
+                            'api_key_id' => 'key_1',
+                            'line_item' => 'input',
                         ],
                     ],
                 ],
-                'has_more' => false,
-            ], JSON_THROW_ON_ERROR), 200),
-        ]);
+            ],
+            'has_more' => false,
+        ], JSON_THROW_ON_ERROR);
 
-        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(http: $httpFake));
+        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(
+            transport: new class($page1Body) implements OpenAiCostsTransport
+            {
+                public function __construct(private string $body) {}
+
+                public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+                {
+                    return ['status' => 200, 'body' => $this->body];
+                }
+            },
+        ));
 
         $this->artisan('llm:billing:sync', ['--days' => 7])
             ->assertSuccessful();
@@ -210,25 +223,32 @@ test('SyncProviderBillingCommand сверяет OpenAI Costs API в BCMath, за
             ->and($alertText)->toContain('20.00%');
 
         // Sliding window lag protection: smaller reported spend ($5.00) must NOT overwrite $12.50
-        /** @var HttpFactory $smallerFake */
-        $smallerFake = (new HttpFactory)->fake([
-            'https://api.openai.com/v1/organization/costs*' => Http::response(json_encode([
-                'data' => [
-                    [
-                        'start_time' => CarbonImmutable::now('UTC')->subDay()->getTimestamp(),
-                        'end_time' => CarbonImmutable::now('UTC')->getTimestamp(),
-                        'results' => [
-                            [
-                                'amount' => ['value' => '5.00', 'currency' => 'USD'],
-                                'project_id' => 'proj_main',
-                            ],
+        $smallerBody = json_encode([
+            'data' => [
+                [
+                    'start_time' => CarbonImmutable::now('UTC')->subDay()->getTimestamp(),
+                    'end_time' => CarbonImmutable::now('UTC')->getTimestamp(),
+                    'results' => [
+                        [
+                            'amount' => ['value' => '5.00', 'currency' => 'USD'],
+                            'project_id' => 'proj_main',
                         ],
                     ],
                 ],
-                'has_more' => false,
-            ], JSON_THROW_ON_ERROR), 200),
-        ]);
-        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(http: $smallerFake));
+            ],
+            'has_more' => false,
+        ], JSON_THROW_ON_ERROR);
+        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(
+            transport: new class($smallerBody) implements OpenAiCostsTransport
+            {
+                public function __construct(private string $body) {}
+
+                public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+                {
+                    return ['status' => 200, 'body' => $this->body];
+                }
+            },
+        ));
 
         $this->artisan('llm:billing:sync', ['--days' => 7])
             ->assertSuccessful();
@@ -518,40 +538,56 @@ test('ProviderBillingSyncService суммирует непересекающие
         ]);
 
         // 1. Disjoint Week 1 ($10 on 2026-11-25) -> $10.00 total
-        $week1Fake = (new HttpFactory)->fake([
-            'https://api.openai.com/v1/organization/costs*' => Http::response(json_encode([
-                'data' => [
-                    [
-                        'start_time' => CarbonImmutable::parse('2026-11-25T00:00:00Z')->getTimestamp(),
-                        'end_time' => CarbonImmutable::parse('2026-11-26T00:00:00Z')->getTimestamp(),
-                        'results' => [
-                            ['amount' => ['value' => '10.00', 'currency' => 'USD'], 'project_id' => 'proj_buckets'],
-                        ],
+        $week1Body = json_encode([
+            'data' => [
+                [
+                    'start_time' => CarbonImmutable::parse('2026-11-25T00:00:00Z')->getTimestamp(),
+                    'end_time' => CarbonImmutable::parse('2026-11-26T00:00:00Z')->getTimestamp(),
+                    'results' => [
+                        ['amount' => ['value' => '10.00', 'currency' => 'USD'], 'project_id' => 'proj_buckets'],
                     ],
                 ],
-                'has_more' => false,
-            ], JSON_THROW_ON_ERROR), 200),
-        ]);
-        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(http: $week1Fake));
+            ],
+            'has_more' => false,
+        ], JSON_THROW_ON_ERROR);
+        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(
+            transport: new class($week1Body) implements OpenAiCostsTransport
+            {
+                public function __construct(private string $body) {}
+
+                public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+                {
+                    return ['status' => 200, 'body' => $this->body];
+                }
+            },
+        ));
         app(ProviderBillingSyncService::class)->sync(windowDays: 7, now: CarbonImmutable::parse('2026-11-30T12:00:00Z'));
         expect($oaiAccount->fresh()->provider_reported_spent_micros)->toBe(10_000_000);
 
         // 2. Disjoint Week 2 ($10 on 2026-12-03) -> sums to $20.00!
-        $week2Fake = (new HttpFactory)->fake([
-            'https://api.openai.com/v1/organization/costs*' => Http::response(json_encode([
-                'data' => [
-                    [
-                        'start_time' => CarbonImmutable::parse('2026-12-03T00:00:00Z')->getTimestamp(),
-                        'end_time' => CarbonImmutable::parse('2026-12-04T00:00:00Z')->getTimestamp(),
-                        'results' => [
-                            ['amount' => ['value' => '10.00', 'currency' => 'USD'], 'project_id' => 'proj_buckets'],
-                        ],
+        $week2Body = json_encode([
+            'data' => [
+                [
+                    'start_time' => CarbonImmutable::parse('2026-12-03T00:00:00Z')->getTimestamp(),
+                    'end_time' => CarbonImmutable::parse('2026-12-04T00:00:00Z')->getTimestamp(),
+                    'results' => [
+                        ['amount' => ['value' => '10.00', 'currency' => 'USD'], 'project_id' => 'proj_buckets'],
                     ],
                 ],
-                'has_more' => false,
-            ], JSON_THROW_ON_ERROR), 200),
-        ]);
-        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(http: $week2Fake));
+            ],
+            'has_more' => false,
+        ], JSON_THROW_ON_ERROR);
+        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(
+            transport: new class($week2Body) implements OpenAiCostsTransport
+            {
+                public function __construct(private string $body) {}
+
+                public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+                {
+                    return ['status' => 200, 'body' => $this->body];
+                }
+            },
+        ));
         app(ProviderBillingSyncService::class)->sync(windowDays: 7, now: CarbonImmutable::parse('2026-12-07T12:00:00Z'));
         expect($oaiAccount->fresh()->provider_reported_spent_micros)->toBe(20_000_000);
 
@@ -584,10 +620,15 @@ test('ProviderBillingSyncService суммирует непересекающие
             'credit_deposited_micros' => 10_000_000,
         ]);
 
-        $failingFake = (new HttpFactory)->fake([
-            'https://api.openai.com/v1/organization/costs*' => Http::response('Upstream Error', 500),
-        ]);
-        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(http: $failingFake));
+        app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(
+            transport: new class implements OpenAiCostsTransport
+            {
+                public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+                {
+                    return ['status' => 500, 'body' => 'Upstream Error'];
+                }
+            },
+        ));
 
         $res = app(ProviderBillingSyncService::class)->sync(windowDays: 7, now: CarbonImmutable::parse('2026-12-07T12:10:00Z'));
         expect($res->openAiSynced)->toBeFalse()
@@ -621,17 +662,25 @@ test('ProviderBillingSyncService сохраняет reconciled_opening_micros и
     config(['llm.credentials.openai_admin' => 'sk-admin-test-key']);
 
     // Two identical $10 daily bucket syncs against a $100 legacy reported total MUST keep $110 (never collapse to $10!)
-    $identicalDayFake = (new HttpFactory)->fake([
-        'https://api.openai.com/v1/organization/costs*' => Http::response(json_encode([
-            'data' => [[
-                'start_time' => CarbonImmutable::parse('2026-12-01T00:00:00Z')->getTimestamp(),
-                'end_time' => CarbonImmutable::parse('2026-12-02T00:00:00Z')->getTimestamp(),
-                'results' => [['amount' => ['value' => '10.00', 'currency' => 'USD'], 'project_id' => 'proj_legacy']],
-            ]],
-            'has_more' => false,
-        ], JSON_THROW_ON_ERROR), 200),
-    ]);
-    app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(http: $identicalDayFake));
+    $identicalDayBody = json_encode([
+        'data' => [[
+            'start_time' => CarbonImmutable::parse('2026-12-01T00:00:00Z')->getTimestamp(),
+            'end_time' => CarbonImmutable::parse('2026-12-02T00:00:00Z')->getTimestamp(),
+            'results' => [['amount' => ['value' => '10.00', 'currency' => 'USD'], 'project_id' => 'proj_legacy']],
+        ]],
+        'has_more' => false,
+    ], JSON_THROW_ON_ERROR);
+    app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(
+        transport: new class($identicalDayBody) implements OpenAiCostsTransport
+        {
+            public function __construct(private string $body) {}
+
+            public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+            {
+                return ['status' => 200, 'body' => $this->body];
+            }
+        },
+    ));
 
     app(ProviderBillingSyncService::class)->sync(windowDays: 7, now: CarbonImmutable::parse('2026-12-07T12:00:00Z'));
     expect($oaiAccount->fresh()->provider_reported_spent_micros)->toBe(110_000_000)
@@ -654,35 +703,49 @@ test('ProviderBillingSyncService сохраняет reconciled_opening_micros и
     $oaiAccount->update(['locally_enabled' => false]);
 
     $innerRan = false;
-    $outerFake = (new HttpFactory)->fake([
-        'https://api.openai.com/v1/organization/costs*' => function () use (&$innerRan): PromiseInterface {
-            if (! $innerRan) {
-                $innerRan = true;
-                $innerHttp = (new HttpFactory)->fake([
-                    'https://api.openai.com/v1/organization/costs*' => Http::response(json_encode([
-                        'data' => [[
-                            'start_time' => CarbonImmutable::parse('2026-12-03T00:00:00Z')->getTimestamp(),
-                            'end_time' => CarbonImmutable::parse('2026-12-04T00:00:00Z')->getTimestamp(),
-                            'results' => [['amount' => ['value' => '25.00', 'currency' => 'USD'], 'project_id' => 'proj_concurrent']],
-                        ]],
-                        'has_more' => false,
-                    ], JSON_THROW_ON_ERROR), 200),
-                ]);
-                app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(http: $innerHttp));
-                app(ProviderBillingSyncService::class)->sync(windowDays: 7, now: CarbonImmutable::parse('2026-12-07T12:10:00Z'));
-            }
+    $innerBody = json_encode([
+        'data' => [[
+            'start_time' => CarbonImmutable::parse('2026-12-03T00:00:00Z')->getTimestamp(),
+            'end_time' => CarbonImmutable::parse('2026-12-04T00:00:00Z')->getTimestamp(),
+            'results' => [['amount' => ['value' => '25.00', 'currency' => 'USD'], 'project_id' => 'proj_concurrent']],
+        ]],
+        'has_more' => false,
+    ], JSON_THROW_ON_ERROR);
+    $outerBody = json_encode([
+        'data' => [[
+            'start_time' => CarbonImmutable::parse('2026-11-26T00:00:00Z')->getTimestamp(),
+            'end_time' => CarbonImmutable::parse('2026-11-27T00:00:00Z')->getTimestamp(),
+            'results' => [['amount' => ['value' => '15.00', 'currency' => 'USD'], 'project_id' => 'proj_concurrent']],
+        ]],
+        'has_more' => false,
+    ], JSON_THROW_ON_ERROR);
+    app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(
+        transport: new class($innerRan, $innerBody, $outerBody) implements OpenAiCostsTransport
+        {
+            public function __construct(private bool &$innerRan, private string $innerBody, private string $outerBody) {}
 
-            return Http::response(json_encode([
-                'data' => [[
-                    'start_time' => CarbonImmutable::parse('2026-11-26T00:00:00Z')->getTimestamp(),
-                    'end_time' => CarbonImmutable::parse('2026-11-27T00:00:00Z')->getTimestamp(),
-                    'results' => [['amount' => ['value' => '15.00', 'currency' => 'USD'], 'project_id' => 'proj_concurrent']],
-                ]],
-                'has_more' => false,
-            ], JSON_THROW_ON_ERROR), 200);
+            public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+            {
+                if (! $this->innerRan) {
+                    $this->innerRan = true;
+                    app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(
+                        transport: new class($this->innerBody) implements OpenAiCostsTransport
+                        {
+                            public function __construct(private string $body) {}
+
+                            public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+                            {
+                                return ['status' => 200, 'body' => $this->body];
+                            }
+                        },
+                    ));
+                    app(ProviderBillingSyncService::class)->sync(windowDays: 7, now: CarbonImmutable::parse('2026-12-07T12:10:00Z'));
+                }
+
+                return ['status' => 200, 'body' => $this->outerBody];
+            }
         },
-    ]);
-    app()->instance(OpenAiCostsClient::class, new OpenAiCostsClient(http: $outerFake));
+    ));
     app(ProviderBillingSyncService::class)->sync(windowDays: 7, now: CarbonImmutable::parse('2026-12-07T12:15:00Z'));
 
     $freshConcurrent = $concurrentAccount->fresh();
@@ -778,4 +841,118 @@ test('FinancialReservationRepository учитывает проверенный o
     });
     expect($account->fresh()->ledger_reserved_micros)->toBe(0)
         ->and($account->fresh()->ledger_spent_micros)->toBe(4_500_000);
+});
+
+test('OpenAiCostsClient маршрутизирует GET /v1/organization/costs через Proxyma CallerOutbound и OpenAiCostsOutbound', function (): void {
+    PermitFixtures::clean();
+    $wire = new WireFixture;
+    try {
+        FinancialFixtures::reset();
+        (new LlmCatalogSeeder)->run();
+        new PermitFixtures($wire);
+        $origin = $wire->url('/')->origin;
+        $profile = TransportFixtures::profile(['code' => 'openai.costs', 'attempts' => 1, 'distinct_routes' => 1, 'delays_ms' => [], 'redirects' => 0]);
+        app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(
+            new ProviderKey('openai'),
+            [new SourceTargetDefinition('provider:openai:costs', 'provider', $origin, [$profile], new OriginBudgetPolicy(600, 1, 2))],
+        ));
+        $targetId = DB::table('prc_source_targets')->where('provider_key', 'openai')->soleValue('id');
+        ProxymaProviderFixtures::installTarget($targetId, $origin->value(), 'openai');
+
+        $wire->respond('/v1/organization/costs', json_encode([
+            'object' => 'page',
+            'data' => [[
+                'object' => 'bucket',
+                'start_time' => 1764547200,
+                'end_time' => 1764633600,
+                'results' => [[
+                    'object' => 'organization.costs.result',
+                    'amount' => ['value' => '3.25', 'currency' => 'USD'],
+                    'project_id' => 'proj_wire',
+                    'api_key_id' => 'key_wire',
+                    'line_item' => 'input',
+                ]],
+            ]],
+            'has_more' => false,
+            'next_page' => null,
+        ], JSON_THROW_ON_ERROR));
+
+        $outbound = new OpenAiCostsOutbound(
+            app(CallerOutbound::class),
+            app(OutboundOperationRepository::class),
+            app(ProcessTransaction::class),
+            app(ProfileResolver::class),
+            app(SourceCatalogRepository::class),
+            $wire->policy(),
+        );
+        $client = new OpenAiCostsClient(origin: $origin->value(), transport: $outbound);
+        $report = $client->fetchDailyCosts('sk-admin-wire-secret', 1764547200, 1764633600);
+
+        expect($report->totalCostMicros)->toBe(3_250_000)
+            ->and($report->byProjectMicros)->toBe(['proj_wire' => 3_250_000])
+            ->and($wire->receipts())->toHaveCount(1)
+            ->and($wire->receipts()[0]['method'])->toBe('GET')
+            ->and($wire->receipts()[0]['path'])->toStartWith('/v1/organization/costs?')
+            ->and($wire->receipts()[0]['headers']['authorization'] ?? $wire->receipts()[0]['headers']['Authorization'] ?? null)->toBe('Bearer sk-admin-wire-secret');
+    } finally {
+        $wire->stop();
+        PermitFixtures::clean();
+    }
+});
+
+test('OpenAiCostsOutbound ограничивает физический timeout запроса значением min(catalog, caller)', function (): void {
+    PermitFixtures::clean();
+    $wire = new WireFixture;
+    try {
+        FinancialFixtures::reset();
+        (new LlmCatalogSeeder)->run();
+        new PermitFixtures($wire);
+        $origin = $wire->url('/')->origin;
+        $profile = TransportFixtures::profile([
+            'code' => 'openai.costs',
+            'connect_seconds' => 10,
+            'low_speed_seconds' => 20,
+            'total_seconds' => 60,
+            'attempts' => 1,
+            'distinct_routes' => 1,
+            'delays_ms' => [],
+            'redirects' => 0,
+        ]);
+        app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(
+            new ProviderKey('openai'),
+            [new SourceTargetDefinition('provider:openai:costs', 'provider', $origin, [$profile], new OriginBudgetPolicy(600, 1, 2))],
+        ));
+        $targetId = DB::table('prc_source_targets')->where('provider_key', 'openai')->soleValue('id');
+        ProxymaProviderFixtures::installTarget($targetId, $origin->value(), 'openai');
+        config(['proxyma.policy.project_defaults' => [
+            'route.allow_direct' => true,
+            'timeout.connect_ms' => 10_000,
+        ]]);
+
+        $wire->respond('/v1/organization/costs', json_encode([
+            'object' => 'page',
+            'data' => [],
+            'has_more' => false,
+            'next_page' => null,
+        ], JSON_THROW_ON_ERROR));
+
+        $outbound = new OpenAiCostsOutbound(
+            app(CallerOutbound::class),
+            app(OutboundOperationRepository::class),
+            app(ProcessTransaction::class),
+            app(ProfileResolver::class),
+            app(SourceCatalogRepository::class),
+            $wire->policy(),
+        );
+        $client = new OpenAiCostsClient(origin: $origin->value(), transport: $outbound, timeoutSeconds: 3);
+        $client->fetchDailyCosts('sk-admin-wire-secret', 1764547200, 1764633600);
+
+        $operationRow = DB::table('pxm_operations')->orderByDesc('created_at')->first();
+        expect($operationRow)->not->toBeNull()
+            ->and((int) $operationRow->request_timeout_ms)->toBe(3000)
+            ->and((int) $operationRow->connect_timeout_ms)->toBe(3000);
+    } finally {
+        $wire->stop();
+        PermitFixtures::clean();
+    }
 });

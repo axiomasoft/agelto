@@ -35,6 +35,11 @@ final class AiUiFixtures
         $raw['estimate_cardinality'] = $cardinality;
         if ($documentType !== 'estimate') {
             $raw['estimate_subtype'] = null;
+            $raw['is_estimate_candidate'] = false;
+            $raw['detected_signals'] = [];
+            $raw['estimate_form_variant'] = null;
+            $raw['tax_regime'] = null;
+            $raw['recommended_track'] = 'non_estimate';
         }
         $raw['tags'] = $tags;
         ScreeningRuntimeFixtures::capture($lease, $window, $period, json_encode($raw, JSON_THROW_ON_ERROR), usage: $usage);

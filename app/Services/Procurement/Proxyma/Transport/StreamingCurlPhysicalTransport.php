@@ -35,6 +35,14 @@ use Throwable;
 /**
  * Physical HTTP transport for seekable stream bodies using CURLOPT_READFUNCTION so large
  * multipart spools (up to 51 MiB) stream in 64 KiB chunks with O(1) PHP memory.
+ *
+ * Locked vendor/axiomasoft/proxyma-core constraint:
+ * - Proxyma\Domain\Execution\WireBody::fromStream() reads the entire stream into a PHP string via
+ *   stream_get_contents(), and Proxyma\Infrastructure\Http\PhysicalHttpTransport only binds
+ *   CURLOPT_POSTFIELDS => $wire->request->body->bytes() (no WireBody::fromFile(), CURLOPT_INFILE,
+ *   or CURLOPT_READFUNCTION support exists in the locked package).
+ * - This adapter therefore exists solely for seekable upload streams and remains strictly sealed
+ *   by ProxymaOwnershipRules: WireSealer::verify() validates the HMAC seal before any cURL call.
  */
 final readonly class StreamingCurlPhysicalTransport implements PhysicalTransport
 {
@@ -170,7 +178,7 @@ final readonly class StreamingCurlPhysicalTransport implements PhysicalTransport
             $added = true;
             $this->runMultiLoop($multi, $curl, $wire, $state);
 
-            return $this->buildResponse($multi, $curl, $wire, $state, $streamFailed || ($expectedBytes > 0 && $bytesRead > $expectedBytes));
+            return $this->buildResponse($multi, $curl, $wire, $state, $streamFailed || ($expectedBytes > 0 && $bytesRead !== $expectedBytes));
         } finally {
             $state->reader?->close();
             if ($multi !== null) {

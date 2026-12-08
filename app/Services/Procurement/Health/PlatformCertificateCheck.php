@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Health;
 
 use App\Dto\Procurement\Health\PlatformCertificateStatus;
+use App\Dto\Procurement\Network\Control\ProviderKey;
+use App\Dto\Procurement\Network\Http\SafeUrl;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Enums\Procurement\Network\TrafficClass;
+use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
+use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use App\Services\Procurement\SourceTlsTrust;
 use App\Settings\AlertingAndDiagnosticsSettings;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
@@ -21,7 +27,11 @@ final readonly class PlatformCertificateCheck
 
     public const string MIRROR_CRL_URL = 'http://nuc-cdp.voskhod.ru/cdp23/subca_ssl_rsa2024_dv.crl';
 
-    public function __construct(private SourceTlsTrust $trust) {}
+    public function __construct(
+        private SourceTlsTrust $trust,
+        private ?StandaloneOutbound $outbound = null,
+        private ?ProfileResolver $profiles = null,
+    ) {}
 
     /** @return list<string> SHA-256 fingerprints of installed platform CAs */
     public function check(string $platform): array
@@ -151,47 +161,35 @@ final readonly class PlatformCertificateCheck
     }
 
     /**
-     * Live check of peer leaf issuer and Sub CA 2024 CRL availability.
+     * Offline X.509 issuer verification from a captured peer chain
+     * plus CRL availability check routed through Proxyma StandaloneOutbound.
      *
+     * When no live peer chain was supplied by the caller, the live issuer is
+     * reported as unavailable instead of guessing from the local CA bundle.
+     *
+     * @param  list<string|\OpenSSLCertificate>  $peerChain
+     * @param  (\Closure(string): array{status: int, body: string})|null  $crlFetcher
+     * @param  list<string>|null  $crlUrls
      * @return array{issuer_cn: string, issuer_serial: ?string, issuer_fingerprint_sha256: ?string, crl_reachable: bool, crl_url: ?string}
      */
-    public function verifyLiveIssuerAndCrl(string $host = 'zakupki.gov.ru', int $port = 443): array
-    {
+    public function verifyLiveIssuerAndCrl(
+        string $host = 'zakupki.gov.ru',
+        int $port = 443,
+        array $peerChain = [],
+        ?\Closure $crlFetcher = null,
+        ?int $platformId = null,
+        ?ProviderKey $providerKey = null,
+        ?string $platformCode = null,
+        ?array $crlUrls = null,
+    ): array {
+        if ($platformId !== null && $providerKey !== null) {
+            throw new InvalidArgumentException('CRL diagnostic owner cannot specify both platformId and providerKey.');
+        }
+
         $caFile = $this->trust->optionsFor($host)['verify'] ?? null;
-        $sslOptions = [
-            'verify_peer' => true,
-            'verify_peer_name' => true,
-            'peer_name' => $host,
-            'capture_peer_cert' => true,
-            'capture_peer_cert_chain' => true,
-        ];
-        if (is_string($caFile) && $caFile !== '') {
-            $sslOptions['cafile'] = $caFile;
-        }
-
-        $context = stream_context_create(['ssl' => $sslOptions]);
-        $errno = 0;
-        $errstr = '';
-        $stream = @stream_socket_client(
-            "ssl://{$host}:{$port}",
-            $errno,
-            $errstr,
-            10,
-            STREAM_CLIENT_CONNECT,
-            $context,
-        );
-        if (! is_resource($stream)) {
-            throw new InvalidArgumentException("TLS handshake failed for {$host}:{$port} ({$errstr}).");
-        }
-
-        try {
-            $params = stream_context_get_params($stream);
-            $options = $params['options'];
-            $sslOptions = is_array($options['ssl'] ?? null) ? $options['ssl'] : [];
-            $peerCert = $sslOptions['peer_certificate'] ?? null;
-            if (! $peerCert instanceof \OpenSSLCertificate) {
-                throw new InvalidArgumentException("Peer certificate unavailable for {$host}:{$port}.");
-            }
+        if ($peerChain !== []) {
+            $parsedChain = $this->parseCapturedPeerChain($peerChain, $host, $port);
+            $peerCert = $parsedChain[0];
             $info = openssl_x509_parse($peerCert);
             if (! is_array($info)) {
                 throw new InvalidArgumentException("Unreadable peer certificate for {$host}:{$port}.");
@@ -200,16 +198,52 @@ final readonly class PlatformCertificateCheck
             $issuerCn = is_array($info['issuer'] ?? null) && is_string($info['issuer']['CN'] ?? null)
                 ? $info['issuer']['CN']
                 : 'unknown';
-            [$issuerSerial, $issuerFingerprint] = $this->resolveIssuingIntermediate($sslOptions['peer_certificate_chain'] ?? null, $peerCert, $info, $caFile);
-        } finally {
-            fclose($stream);
+            [$issuerSerial, $issuerFingerprint] = $this->resolveIssuingIntermediate($parsedChain, $peerCert, $info, $caFile);
+        } else {
+            $issuerCn = 'unavailable';
+            $issuerSerial = null;
+            $issuerFingerprint = null;
+        }
+
+        $resolvedPlatformCode = $this->resolvePlatformCode($host, $platformId, $platformCode);
+        $resolvedPlatformId = $platformId;
+        if ($resolvedPlatformId === null && $providerKey === null && $resolvedPlatformCode !== null) {
+            $resolvedPlatformId = $this->lookupPlatformId($resolvedPlatformCode);
         }
 
         $crlReachable = false;
         $crlUrl = null;
-        foreach ([self::DEFAULT_CRL_URL, self::MIRROR_CRL_URL] as $candidateUrl) {
+        foreach ($this->crlCandidateUrls($resolvedPlatformCode, $crlUrls) as $candidateUrl) {
             try {
-                $response = Http::timeout(10)->get($candidateUrl);
+                if ($crlFetcher !== null) {
+                    $fetched = $crlFetcher($candidateUrl);
+                    if ($fetched['status'] >= 200 && $fetched['status'] < 300 && $fetched['body'] !== '') {
+                        $crlReachable = true;
+                        $crlUrl = $candidateUrl;
+                        break;
+                    }
+
+                    continue;
+                }
+
+                [$ownerPlatformId, $ownerProviderKey] = $this->resolveDiagnosticOwnerForUrl($candidateUrl, $resolvedPlatformId, $providerKey);
+                if ($ownerPlatformId === null && $ownerProviderKey === null) {
+                    throw new InvalidArgumentException('CRL diagnostic request requires a registered platformId or providerKey owner.');
+                }
+
+                $outbound = $this->outbound ?? app(StandaloneOutbound::class);
+                $profiles = $this->profiles ?? app(ProfileResolver::class);
+                $response = $outbound->request(
+                    callerCode: 'platform.certificate_crl',
+                    platformId: $ownerPlatformId,
+                    providerKey: $ownerProviderKey,
+                    capability: 'diagnostic',
+                    url: new SafeUrl($candidateUrl),
+                    trafficClass: TrafficClass::Diagnostic,
+                    routePolicy: $profiles->profile(),
+                    controls: ['system', 'monitoring'],
+                    deadlineSeconds: 60,
+                );
                 if ($response->successful() && $response->body() !== '') {
                     $crlReachable = true;
                     $crlUrl = $candidateUrl;
@@ -227,6 +261,140 @@ final readonly class PlatformCertificateCheck
             'crl_reachable' => $crlReachable,
             'crl_url' => $crlUrl,
         ];
+    }
+
+    private function resolvePlatformCode(string $host, ?int $platformId, ?string $platformCode): ?string
+    {
+        if ($platformCode !== null && $platformCode !== '') {
+            return $platformCode;
+        }
+        if ($platformId !== null) {
+            try {
+                if (Schema::hasTable('prc_platforms')) {
+                    $code = DB::table('prc_platforms')->where('id', $platformId)->value('code');
+                    if (is_string($code) && $code !== '') {
+                        return $code;
+                    }
+                }
+            } catch (QueryException) {
+                // Fall back to configuration lookup.
+            }
+        }
+
+        $normalizedHost = strtolower($host);
+        foreach (array_keys(config()->array('platforms.definitions', [])) as $candidateCode) {
+            if (! is_string($candidateCode) || $candidateCode === '') {
+                continue;
+            }
+            $certificates = config()->array("platforms.{$candidateCode}.readiness.certificates", []);
+            if (array_key_exists($normalizedHost, $certificates) || array_key_exists($host, $certificates)) {
+                return $candidateCode;
+            }
+        }
+
+        return null;
+    }
+
+    private function lookupPlatformId(string $platformCode): ?int
+    {
+        try {
+            if (! Schema::hasTable('prc_platforms')) {
+                return null;
+            }
+            $id = DB::table('prc_platforms')->where('code', $platformCode)->value('id');
+
+            return is_int($id) ? $id : null;
+        } catch (QueryException) {
+            return null;
+        }
+    }
+
+    /** @return array{0: ?int, 1: ?ProviderKey} */
+    private function resolveDiagnosticOwnerForUrl(string $candidateUrl, ?int $platformId, ?ProviderKey $providerKey): array
+    {
+        if ($platformId !== null || $providerKey !== null) {
+            return [$platformId, $providerKey];
+        }
+
+        try {
+            if (! Schema::hasTable('prc_source_targets')) {
+                return [null, null];
+            }
+            $origin = CanonicalOrigin::fromUrl($candidateUrl)->value();
+            $rows = DB::table('prc_source_targets')
+                ->where('capability', 'diagnostic')
+                ->where('canonical_origin', $origin)
+                ->whereNull('retired_at')
+                ->limit(2)
+                ->get(['platform_id', 'provider_key']);
+            if ($rows->count() !== 1) {
+                return [null, null];
+            }
+            $row = $rows->first();
+            if ($row === null) {
+                return [null, null];
+            }
+            if (is_int($row->platform_id) && $row->provider_key === null) {
+                return [$row->platform_id, null];
+            }
+            if ($row->platform_id === null && is_string($row->provider_key) && $row->provider_key !== '') {
+                return [null, new ProviderKey($row->provider_key)];
+            }
+        } catch (QueryException) {
+            return [null, null];
+        }
+
+        return [null, null];
+    }
+
+    /**
+     * @param  list<string>|null  $explicitUrls
+     * @return list<string>
+     */
+    private function crlCandidateUrls(?string $platformCode, ?array $explicitUrls): array
+    {
+        if ($explicitUrls !== null) {
+            $urls = array_values(array_filter(
+                $explicitUrls,
+                static fn (string $url): bool => $url !== '',
+            ));
+            if ($urls !== []) {
+                return $urls;
+            }
+        }
+
+        if ($platformCode !== null) {
+            $configured = config("platforms.{$platformCode}.readiness.crl_urls");
+            if (is_array($configured) && $configured !== []) {
+                $urls = array_values(array_filter(
+                    $configured,
+                    static fn (mixed $url): bool => is_string($url) && $url !== '',
+                ));
+                if ($urls !== []) {
+                    return $urls;
+                }
+            }
+        }
+
+        return [self::DEFAULT_CRL_URL, self::MIRROR_CRL_URL];
+    }
+
+    /**
+     * @param  non-empty-list<string|\OpenSSLCertificate>  $peerChain
+     * @return non-empty-list<\OpenSSLCertificate>
+     */
+    private function parseCapturedPeerChain(array $peerChain, string $host, int $port): array
+    {
+        $parsed = [];
+        foreach ($peerChain as $entry) {
+            $cert = $entry instanceof \OpenSSLCertificate ? $entry : @openssl_x509_read($entry);
+            if (! $cert instanceof \OpenSSLCertificate) {
+                throw new InvalidArgumentException("Unreadable peer certificate for {$host}:{$port}.");
+            }
+            $parsed[] = $cert;
+        }
+
+        return $parsed;
     }
 
     /**

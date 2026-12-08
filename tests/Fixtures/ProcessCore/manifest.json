@@ -75,8 +75,8 @@
             "provenance": "P3.14 current contract/prompt/schema/test hashes and legacy eval inventory. No paid model calls; unverified legacy labels are explicitly not canonical quality proof.",
             "captured_at": "2026-11-03",
             "contract_hashes_refreshed_at": "2026-12-08",
-            "previous_accepted_sha256": "fe4e50be0a6f7920a1b74a7091172e9dad4333087e4ad65cac77c90afd45035f",
-            "sha256": "e7ace66c8e7df0357966af3c1edea2e998c1f5b5c65e35a0fa0f6f6b48da0ab6",
+            "previous_accepted_sha256": "e7ace66c8e7df0357966af3c1edea2e998c1f5b5c65e35a0fa0f6f6b48da0ab6",
+            "sha256": "0288477a15ee6023eb3aaca1f12fc1315880fe61ce57728c5fc17fea42727470",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "91cc4e52385e19a3d741da7b200ae32060d8039154f5a3ccb0a305f77541db0e",
+            "sha256": "e87d7bf881c1f89e0434cafe13be4def1ec6ac8c4894f0edb0e1e170655a3e16",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -446,10 +446,11 @@
             "original_path": "tests/Fixtures/ProcessCore/scenario-transfers.json",
             "change_reason": "Final legacy UI/schema/config cutover; canonical successor assertions and original provenance retained.",
             "accepted_change_item": "Proxyma:P9.5",
-            "current_change_reason": "P10.3 exact manifest/current replay identities; frozen provenance retained.",
+            "current_change_reason": "CP-4 cross-phase domain regressions refresh; frozen provenance retained.",
             "before_polish_sha256": "f20bcd74414ee724e4f849e5d9d9431aa310e83bdd6a787fe4fd7e830d37e040",
             "before_proxyma_ui_sha256": "c66a84c03963ccf52e00c9b7dffb4049d15d3e6b60a9c1697262d83e60b62044",
-            "before_proxyma_runtime_removal_sha256": "bd9a7f5731edb0b34e6f6b40521e5a55215a6e5e472746b2d8de809ff19f8b7a"
+            "before_proxyma_runtime_removal_sha256": "bd9a7f5731edb0b34e6f6b40521e5a55215a6e5e472746b2d8de809ff19f8b7a",
+            "before_cp4_sha256": "91cc4e52385e19a3d741da7b200ae32060d8039154f5a3ccb0a305f77541db0e"
         },
         {
             "id": "document-storage-v1",

@@ -91,7 +91,7 @@ test('canonical result modal renders accepted screening and explains a missing e
         ->assertSchemaComponentStateSet('screening_branch', 'retain/known_type_no_analyzer')
         ->assertSchemaComponentExists('summary', checkComponentUsing: function (ViewEntry $entry): bool {
             expect($entry->getState()['message'] ?? null)
-                ->toContain('Первичный анализ завершён: retain. Разбор не планировался.');
+                ->toContain('Решение первичного анализа: Сохранить документ.');
 
             return true;
         })

@@ -106,9 +106,17 @@ test('параллельные разборы завершаются в обра
     DB::table('prc_ai_analyses')->where('analysis_run_id', $basis->id->value)->update(['review_status' => 'approved']);
     $review = DB::table('prc_ai_analyses')->where('analysis_run_id', $basis->id->value)->sole();
     $workers = [];
+    $connectionParams = [
+        $connection->context,
+        $connection->origin,
+        $connection->pricing,
+        $connection->periodId,
+        $connection->profile,
+    ];
     foreach (['first', 'second'] as $worker) {
-        $payload = var_export(base64_encode(serialize([candidateCommand($basis), $connection])), true);
-        $workers[$worker] = '[$command,$connection]=unserialize(base64_decode('.$payload.'));'
+        $payload = var_export(base64_encode(serialize([candidateCommand($basis), $connectionParams])), true);
+        $workers[$worker] = '[$command,$connectionParams]=unserialize(base64_decode('.$payload.'));'
+            .'$connection=new \App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection(...[...$connectionParams,"fixture-secret"]);'
             .'app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register($connection,name:"local");'
             .'return ["run"=>app(\App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction::class)->launch($command),
                 "pid"=>\Illuminate\Support\Facades\DB::selectOne("SELECT pg_backend_pid() AS pid")->pid];';

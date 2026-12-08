@@ -22,9 +22,9 @@ use App\Services\Health\ApplicationReadiness;
 use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
 use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
 use App\Services\Llm\AgentHub\AgentHubWebhookWake;
-use App\Services\Llm\AgentHub\HttpAgentHubWebhookTransport;
 use App\Services\Llm\Contracts\LlmAlertNotifier;
 use App\Services\Llm\Contracts\LlmIncidentGateway;
+use App\Services\Llm\Contracts\OpenAiCostsTransport;
 use App\Services\Llm\Contracts\PromptScopeRegistry;
 use App\Services\Llm\Contracts\UsageSource;
 use App\Services\Llm\Execution\ProviderCodecs;
@@ -84,6 +84,7 @@ use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use App\Services\Procurement\Process\Policy\ValidateSavingSettings;
+use App\Services\Procurement\Proxyma\Caller\OpenAiCostsOutbound;
 use App\Services\Procurement\SourceTargetValidator;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
@@ -117,7 +118,8 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(AgentHubCatalogTransport::class, AgentHubNetwork::class);
-        $this->app->bind(AgentHubWebhookTransport::class, HttpAgentHubWebhookTransport::class);
+        $this->app->bind(AgentHubWebhookTransport::class, AgentHubNetwork::class);
+        $this->app->bind(OpenAiCostsTransport::class, OpenAiCostsOutbound::class);
         $this->app->bind(AgentHubWebhookWake::class, AgentHubProcessWake::class);
         $this->app->bind(LlmAlertNotifier::class, TelegramLlmAlertNotifier::class);
         $this->app->bind(LlmIncidentGateway::class, ProcessLlmIncidentGateway::class);

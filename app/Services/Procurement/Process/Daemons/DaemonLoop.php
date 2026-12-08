@@ -13,6 +13,7 @@ use App\Services\Procurement\Process\Contracts\ProcessDaemon;
 use App\Services\Procurement\Process\Infrastructure\DatabaseFailureClassifier;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
+use App\Support\Process\SupervisorSocketNotifier;
 use Closure;
 use Illuminate\Support\Facades\DB;
 
@@ -220,18 +221,7 @@ final class DaemonLoop
                 'ts' => (int) floor(microtime(true) * 1000),
             ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
-            $errno = 0;
-            $errstr = '';
-            $stream = @stream_socket_client('udg://'.$sockPath, $errno, $errstr, 0);
-            if ($stream === false) {
-                return;
-            }
-            try {
-                stream_set_blocking($stream, false);
-                @fwrite($stream, $payload);
-            } finally {
-                @fclose($stream);
-            }
+            SupervisorSocketNotifier::sendDatagram($sockPath, $payload);
         } catch (\Throwable) {
         }
     }

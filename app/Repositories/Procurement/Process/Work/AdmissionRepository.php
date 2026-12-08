@@ -280,24 +280,23 @@ final readonly class AdmissionRepository
         if (! $prefix->handlerHealthy) {
             return AdmissionResult::refused(AdmissionStatus::HandlerUnavailable);
         }
-        $code = $snapshot->handler->stage;
-        $requiredLanes = $this->policy->requiredLanes($code);
+        $stage = $snapshot->handler->stage;
+        $requiredLanes = $this->policy->requiredLanes($stage);
         foreach ($prefix->lanes as $lane) {
             if (in_array($lane->key, $requiredLanes, true) && $lane->outstanding >= $lane->maxOutstanding) {
                 return AdmissionResult::refused(AdmissionStatus::CapacityFull);
             }
         }
-        $parent = $prefix->lane($this->policy->parentLane($code));
+        $parent = $prefix->lane($this->policy->parentLane($stage));
         $cursor = $this->codec->decodeFairnessCursor(new VersionedPayload($parent->fairnessCursor, $parent->fairnessCursorSchemaVersion));
         if ($cursor != $expectedCursor) {
             return AdmissionResult::refused(AdmissionStatus::CursorMoved);
         }
-        if ($this->policy->enforcesPerDocumentWindowLimit($code)) {
-            $maxPerDocument = $this->maxConcurrentWindowsPerDocument();
-            $documentVersionId = self::lockedDocumentVersionId($prefix->subjects);
-            $lastLaneIndex = array_key_last($requiredLanes);
-            if ($documentVersionId !== null && $lastLaneIndex !== null) {
-                $leafLane = $prefix->lane($requiredLanes[$lastLaneIndex]);
+        $documentVersionId = self::lockedDocumentVersionId($prefix->subjects);
+        if ($documentVersionId !== null) {
+            foreach ($this->policy->documentCappedStages([$stage]) as ['leafLaneKey' => $leafLaneKey]) {
+                $maxPerDocument ??= $this->maxConcurrentWindowsPerDocument();
+                $leafLane = $prefix->lane($leafLaneKey);
                 if ($this->activeForDocumentVersion($leafLane->id, $documentVersionId) >= $maxPerDocument) {
                     return AdmissionResult::refused(AdmissionStatus::DocumentCapped);
                 }
@@ -316,7 +315,7 @@ final readonly class AdmissionRepository
             return AdmissionResult::refused(AdmissionStatus::CohortCapped);
         }
 
-        return $this->grantLocked($snapshot, $prefix, $cursor->advance($cohort, $code), $ids);
+        return $this->grantLocked($snapshot, $prefix, $cursor->advance($cohort, $stage), $ids);
     }
 
     /**
@@ -431,19 +430,14 @@ final readonly class AdmissionRepository
      */
     private function documentCapFilterSql(array $stages, string $stageColumn, array &$bindings): string
     {
+        $capped = $this->policy->documentCappedStages($stages);
+        if ($capped === []) {
+            return '';
+        }
+        $maxPerDocument = $this->maxConcurrentWindowsPerDocument();
         $clauses = [];
-        $maxPerDocument = null;
-        foreach ($stages as $stage) {
-            if (! $this->policy->enforcesPerDocumentWindowLimit($stage)) {
-                continue;
-            }
-            $lanes = $this->policy->requiredLanes($stage);
-            $lastIndex = array_key_last($lanes);
-            if ($lastIndex === null) {
-                continue;
-            }
-            $maxPerDocument ??= $this->maxConcurrentWindowsPerDocument();
-            $cappedVersions = $this->cappedDocumentVersionIds($lanes[$lastIndex], $maxPerDocument);
+        foreach ($capped as ['stage' => $stage, 'leafLaneKey' => $leafLaneKey]) {
+            $cappedVersions = $this->cappedDocumentVersionIds($leafLaneKey, $maxPerDocument);
             if ($cappedVersions === []) {
                 continue;
             }

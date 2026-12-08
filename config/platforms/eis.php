@@ -14,6 +14,10 @@ return [
         'endpoint' => 'diagnostic',
         'selector' => 'form[action*="extendedsearch"], input[name="searchString"]',
         'access_check_selector' => '#anubis_challenge, script[src*="/.within.website/x/"]',
+        'crl_urls' => [
+            'http://nuc-cdp.digital.gov.ru/cdp/subca_ssl_rsa2024_dv.crl',
+            'http://nuc-cdp.voskhod.ru/cdp23/subca_ssl_rsa2024_dv.crl',
+        ],
     ],
     'okpd2' => [
         'children_endpoint' => 'https://zakupki.gov.ru/epz/api/nsi/okpd2/children.html',

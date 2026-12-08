@@ -212,6 +212,23 @@ final readonly class ProcessPolicy
     }
 
     /**
+     * Stage и leaf lane для stages с anti-monopoly лимитом max_concurrent_windows_per_document.
+     *
+     * @param  list<StageCode>|null  $stages
+     * @return list<array{stage: StageCode, leafLaneKey: string}>
+     */
+    public function documentCappedStages(?array $stages = null): array
+    {
+        $pairs = [];
+        foreach (array_filter($stages ?? StageCode::cases(), $this->enforcesPerDocumentWindowLimit(...)) as $code) {
+            $lanes = self::REQUIRED_LANES[$code->value];
+            $pairs[] = ['stage' => $code, 'leafLaneKey' => $lanes[array_key_last($lanes)]];
+        }
+
+        return $pairs;
+    }
+
+    /**
      * Полная цепочка scopes stage: system → purpose root → stage scope.
      *
      * @return list<ScopeDefinition>

@@ -99,16 +99,24 @@ test('SIGKILL of the real extraction runner resumes the same work with zero addi
             new SourceTargetDefinition('provider:fixture-provider:generate', 'provider', $origin, [$profile], new OriginBudgetPolicy(600, 1, 2)),
         ]));
         ProxymaProviderFixtures::installTarget(DB::table('prc_source_targets')->where('provider_key', 'fixture-provider')->sole()->id, $origin->value());
-        $connection = new AnalysisProviderConnection($recipe->llm, $origin->value(), FinancialFixtures::pricing(), $period, $profile,
-            'fixture-only-key', $server->policy());
+        $connectionArgs = [
+            $recipe->llm,
+            $origin->value(),
+            FinancialFixtures::pricing(),
+            $period,
+            $profile,
+            'fixture-only-key',
+            $server->policy(),
+        ];
         $body = json_encode(['fixture_receipt' => 1, 'outcome' => 'success', 'cost' => '0.00200001',
             'candidates' => [['finishReason' => 'STOP', 'content' => ['parts' => [['text' => AiFixtures::raw()]]]]]], JSON_THROW_ON_ERROR);
         $server->respond('/v1beta/models/fixture-model:generateContent', $body, headers: ['Content-Type' => 'application/json'], method: 'POST');
         app(WorkFeeder::class)->tick('analysis');
         $delivery = new DeliveryEnvelope($work, ExecutionFixtures::delivery($work), LedgerFixtures::uuid(), 1);
-        $payload = base64_encode(serialize([$connection, $delivery, Storage::disk('local')->path(''), $boundary]));
+        $payload = base64_encode(serialize([$connectionArgs, $delivery, Storage::disk('local')->path(''), $boundary]));
         $code = '\Tests\Support\ProcessCore\ExtractionRuntimeFixtures::bind();\Tests\Support\ProcessCore\ProxymaProviderFixtures::configure();'
-            .'[$connection,$delivery,$localRoot,$boundary]=unserialize(base64_decode('.var_export($payload, true).'));'
+            .'[$connectionArgs,$delivery,$localRoot,$boundary]=unserialize(base64_decode('.var_export($payload, true).'));'
+            .'$connection=new \App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection(...$connectionArgs);'
             .'config(["filesystems.disks.local.root"=>$localRoot]); \Illuminate\Support\Facades\Storage::forgetDisk("local");'
             .'app(\App\Services\Llm\Execution\ReceiptPolicies::class)->register("fixture-provider",new \Tests\Support\ProcessCore\FinancialFixtures);'
             .'app(\App\Services\Llm\Execution\ProviderCodecs::class)->register("fixture-provider",new \App\Services\Llm\Providers\GeminiWireCodec);'

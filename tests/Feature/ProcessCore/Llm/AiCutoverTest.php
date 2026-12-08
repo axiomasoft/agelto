@@ -67,6 +67,11 @@ function acceptedRetainedScreening(): Analysis
     $raw['document_type'] = 'tech_spec';
     $raw['estimate_cardinality'] = 'none';
     $raw['estimate_subtype'] = null;
+    $raw['is_estimate_candidate'] = false;
+    $raw['detected_signals'] = [];
+    $raw['estimate_form_variant'] = null;
+    $raw['tax_regime'] = null;
+    $raw['recommended_track'] = 'non_estimate';
     ScreeningRuntimeFixtures::capture($lease, $window, $period, json_encode($raw, JSON_THROW_ON_ERROR));
     $input = new ScreeningInput($window->run->documentVersionId, $window->run->representationHash, $window->run->recipe->hash);
     $finalizer = app(WorkFinalizer::class);

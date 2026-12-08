@@ -6,11 +6,12 @@ use App\Enums\Llm\AsyncOperationStatus;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Async\AsyncOperationRepository;
 use App\Services\Llm\AgentHub\AgentHubConnection;
+use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
 use App\Settings\LlmRoutingSettings;
 use Database\Seeders\LlmCatalogSeeder;
-use Illuminate\Http\Client\Request;
+use GuzzleHttp\Psr7\Response as PsrResponse;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Tests\Support\ProcessCore\FinancialFixtures;
 
 test('llm:agenthub:register-webhook регистрирует endpoint, сохраняет только webhook_endpoint_id и не сохраняет секрет в БД', function (): void {
@@ -35,17 +36,32 @@ test('llm:agenthub:register-webhook регистрирует endpoint, сохр�
 
     $endpointId = 'aaaaaaaa-bbbb-4ccc-8ddd-111111111111';
     $signingSecret = str_repeat('ab', 32);
+    $registeredCalls = [];
 
-    Http::fake([
-        'http://agenthub:8080/v1/webhooks' => Http::sequence()
-            ->push(['data' => []], 200)
-            ->push([
-                'id' => $endpointId,
-                'url' => 'http://app:8080/api/agenthub/v1/webhook',
-                'enabled' => true,
-                'signing_secret' => $signingSecret,
-            ], 201),
-    ]);
+    app()->bind(AgentHubWebhookTransport::class, static function () use ($endpointId, $signingSecret, &$registeredCalls): AgentHubWebhookTransport {
+        return new class($endpointId, $signingSecret, $registeredCalls) implements AgentHubWebhookTransport
+        {
+            /** @param list<array{origin: string, token: string, url: string}> $registeredCalls */
+            public function __construct(private string $endpointId, private string $signingSecret, private array &$registeredCalls) {}
+
+            public function listWebhooks(AgentHubConnection $connection): Response
+            {
+                return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
+            }
+
+            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            {
+                $this->registeredCalls[] = ['origin' => $connection->origin, 'token' => $connection->credential(), 'url' => $url];
+
+                return new Response(new PsrResponse(201, ['Content-Type' => 'application/json'], json_encode([
+                    'id' => $this->endpointId,
+                    'url' => 'http://app:8080/api/agenthub/v1/webhook',
+                    'enabled' => true,
+                    'signing_secret' => $this->signingSecret,
+                ], JSON_THROW_ON_ERROR)));
+            }
+        };
+    });
 
     $this->artisan('llm:agenthub:register-webhook')
         ->expectsOutputToContain($endpointId)
@@ -60,12 +76,10 @@ test('llm:agenthub:register-webhook регистрирует endpoint, сохр�
         ->and($config['api_version'] ?? null)->toBe('v1')
         ->and($config)->not->toHaveKey('signing_secret')
         ->and($config)->not->toHaveKey('webhook_secret')
-        ->and(json_encode($config, JSON_THROW_ON_ERROR))->not->toContain($signingSecret);
-
-    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
-        && $request->url() === 'http://agenthub:8080/v1/webhooks'
-        && $request->data()['url'] === 'http://app:8080/api/agenthub/v1/webhook'
-        && $request->hasHeader('Authorization', 'Bearer client-token-123'));
+        ->and(json_encode($config, JSON_THROW_ON_ERROR))->not->toContain($signingSecret)
+        ->and($registeredCalls)->toBe([
+            ['origin' => 'http://agenthub:8080', 'token' => 'client-token-123', 'url' => 'http://app:8080/api/agenthub/v1/webhook'],
+        ]);
 });
 
 test('llm:agenthub:register-webhook идемпотентен при уже зарегистрированном URL', function (): void {
@@ -87,18 +101,37 @@ test('llm:agenthub:register-webhook идемпотентен при уже за�
     );
 
     $existingId = 'bbbbbbbb-cccc-4ddd-8eee-222222222222';
-    Http::fake([
-        'http://agenthub:8080/v1/webhooks' => Http::response([
-            'data' => [
-                [
-                    'id' => $existingId,
-                    'url' => 'http://agelto-app:8080/api/agenthub/v1/webhook',
-                    'enabled' => true,
-                    'created_at' => '2026-12-08T00:00:00Z',
-                ],
-            ],
-        ], 200),
-    ]);
+    $listCalls = 0;
+    $registerCalls = 0;
+    app()->bind(AgentHubWebhookTransport::class, static function () use ($existingId, &$listCalls, &$registerCalls): AgentHubWebhookTransport {
+        return new class($existingId, $listCalls, $registerCalls) implements AgentHubWebhookTransport
+        {
+            public function __construct(private string $existingId, private int &$listCalls, private int &$registerCalls) {}
+
+            public function listWebhooks(AgentHubConnection $connection): Response
+            {
+                $this->listCalls++;
+
+                return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode([
+                    'data' => [
+                        [
+                            'id' => $this->existingId,
+                            'url' => 'http://agelto-app:8080/api/agenthub/v1/webhook',
+                            'enabled' => true,
+                            'created_at' => '2026-12-08T00:00:00Z',
+                        ],
+                    ],
+                ], JSON_THROW_ON_ERROR)));
+            }
+
+            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            {
+                $this->registerCalls++;
+
+                return new Response(new PsrResponse(500));
+            }
+        };
+    });
 
     $this->artisan('llm:agenthub:register-webhook', [
         '--url' => 'http://agelto-app:8080/api/agenthub/v1/webhook/',
@@ -106,7 +139,7 @@ test('llm:agenthub:register-webhook идемпотентен при уже за�
         ->expectsOutputToContain($existingId)
         ->assertExitCode(0);
 
-    Http::assertSentCount(1);
+    expect($listCalls)->toBe(1)->and($registerCalls)->toBe(0);
     $provider = Provider::query()->where('code', 'agenthub')->sole();
     expect($provider->connection_config->get('webhook_endpoint_id'))->toBe($existingId);
 });
@@ -146,32 +179,41 @@ test('llm:agenthub:register-webhook использует внутренний Do
         ],
     );
 
-    Http::fake([
-        'http://agenthub-primary:8080/v1/webhooks' => Http::sequence()
-            ->push(['data' => []], 200)
-            ->push([
-                'id' => '11111111-1111-4111-8111-111111111111',
-                'url' => 'http://nginx/api/agenthub/v1/webhook',
-                'enabled' => true,
-            ], 201),
-        'http://agenthub-secondary:8080/v1/webhooks' => Http::sequence()
-            ->push(['data' => []], 200)
-            ->push([
-                'id' => '22222222-2222-4222-8222-222222222222',
-                'url' => 'http://nginx/api/agenthub/v1/webhook?connection=secondary',
-                'enabled' => true,
-            ], 201),
-    ]);
+    $registered = [];
+    app()->bind(AgentHubWebhookTransport::class, static function () use (&$registered): AgentHubWebhookTransport {
+        return new class($registered) implements AgentHubWebhookTransport
+        {
+            /** @param list<array{origin: string, url: string}> $registered */
+            public function __construct(private array &$registered) {}
+
+            public function listWebhooks(AgentHubConnection $connection): Response
+            {
+                return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
+            }
+
+            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            {
+                $this->registered[] = ['origin' => $connection->origin, 'url' => $url];
+                $id = str_contains($connection->origin, 'secondary')
+                    ? '22222222-2222-4222-8222-222222222222'
+                    : '11111111-1111-4111-8111-111111111111';
+
+                return new Response(new PsrResponse(201, ['Content-Type' => 'application/json'], json_encode([
+                    'id' => $id,
+                    'url' => $url,
+                    'enabled' => true,
+                ], JSON_THROW_ON_ERROR)));
+            }
+        };
+    });
 
     $this->artisan('llm:agenthub:register-webhook')->assertExitCode(0);
     $this->artisan('llm:agenthub:register-webhook', ['--connection' => 'secondary'])->assertExitCode(0);
 
-    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
-        && $request->url() === 'http://agenthub-primary:8080/v1/webhooks'
-        && $request->data()['url'] === 'http://nginx/api/agenthub/v1/webhook');
-    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
-        && $request->url() === 'http://agenthub-secondary:8080/v1/webhooks'
-        && $request->data()['url'] === 'http://nginx/api/agenthub/v1/webhook?connection=secondary');
+    expect($registered)->toBe([
+        ['origin' => 'http://agenthub-primary:8080', 'url' => 'http://nginx/api/agenthub/v1/webhook'],
+        ['origin' => 'http://agenthub-secondary:8080', 'url' => 'http://nginx/api/agenthub/v1/webhook?connection=secondary'],
+    ]);
 
     // Проверяем, что AgentHubWebhookController по ?connection=secondary проверяет секрет и обновляет операцию этого подключения.
     $period = FinancialFixtures::reset();
@@ -237,31 +279,52 @@ test('llm:agenthub:register-webhook удерживает advisory lock PostgreSQ
     $lockHeldDuringList = null;
     $lockHeldDuringCreate = null;
 
-    Http::fake(function (Request $request) use ($secondPdo, $lockKey, &$endpoints, &$lockHeldDuringList, &$lockHeldDuringCreate) {
-        $stmt = $secondPdo->prepare('SELECT pg_try_advisory_lock(hashtextextended(?, 0))');
-        $stmt->execute([$lockKey]);
-        $acquiredByCompetitor = (bool) $stmt->fetchColumn();
-        if ($acquiredByCompetitor) {
-            $unlock = $secondPdo->prepare('SELECT pg_advisory_unlock(hashtextextended(?, 0))');
-            $unlock->execute([$lockKey]);
-        }
+    app()->bind(AgentHubWebhookTransport::class, static function () use ($secondPdo, $lockKey, &$endpoints, &$lockHeldDuringList, &$lockHeldDuringCreate): AgentHubWebhookTransport {
+        return new class($secondPdo, $lockKey, $endpoints, $lockHeldDuringList, $lockHeldDuringCreate) implements AgentHubWebhookTransport
+        {
+            /** @param list<array<string, mixed>> $endpoints */
+            public function __construct(
+                private PDO $secondPdo,
+                private string $lockKey,
+                private array &$endpoints,
+                private ?bool &$lockHeldDuringList,
+                private ?bool &$lockHeldDuringCreate,
+            ) {}
 
-        if ($request->method() === 'GET') {
-            $lockHeldDuringList = ! $acquiredByCompetitor;
+            public function listWebhooks(AgentHubConnection $connection): Response
+            {
+                $this->lockHeldDuringList = ! $this->tryCompetitorLock();
 
-            return Http::response(['data' => $endpoints], 200);
-        }
+                return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => $this->endpoints], JSON_THROW_ON_ERROR)));
+            }
 
-        $lockHeldDuringCreate = ! $acquiredByCompetitor;
-        $created = [
-            'id' => 'cccccccc-dddd-4eee-8fff-333333333333',
-            'url' => $request->data()['url'],
-            'enabled' => true,
-            'signing_secret' => 'secret-once',
-        ];
-        $endpoints[] = $created;
+            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            {
+                $this->lockHeldDuringCreate = ! $this->tryCompetitorLock();
+                $created = [
+                    'id' => 'cccccccc-dddd-4eee-8fff-333333333333',
+                    'url' => $url,
+                    'enabled' => true,
+                    'signing_secret' => 'secret-once',
+                ];
+                $this->endpoints[] = $created;
 
-        return Http::response($created, 201);
+                return new Response(new PsrResponse(201, ['Content-Type' => 'application/json'], json_encode($created, JSON_THROW_ON_ERROR)));
+            }
+
+            private function tryCompetitorLock(): bool
+            {
+                $stmt = $this->secondPdo->prepare('SELECT pg_try_advisory_lock(hashtextextended(?, 0))');
+                $stmt->execute([$this->lockKey]);
+                $acquiredByCompetitor = (bool) $stmt->fetchColumn();
+                if ($acquiredByCompetitor) {
+                    $unlock = $this->secondPdo->prepare('SELECT pg_advisory_unlock(hashtextextended(?, 0))');
+                    $unlock->execute([$this->lockKey]);
+                }
+
+                return $acquiredByCompetitor;
+            }
+        };
     });
 
     $this->artisan('llm:agenthub:register-webhook')->assertExitCode(0);
@@ -345,16 +408,33 @@ test('llm:agenthub:register-webhook применяет ?connection= к --url, о
     );
 
     $signingSecret = str_repeat('cd', 24);
-    Http::fake([
-        'http://agenthub-secondary:8080/v1/webhooks' => Http::sequence()
-            ->push(['data' => []], 200)
-            ->push([
-                'id' => '55555555-5555-4555-8555-555555555555',
-                'url' => 'http://agelto/api/agenthub/v1/webhook?connection=secondary',
-                'enabled' => true,
-                'signing_secret' => $signingSecret,
-            ], 201),
-    ]);
+    $calls = [];
+    app()->bind(AgentHubWebhookTransport::class, static function () use ($signingSecret, &$calls): AgentHubWebhookTransport {
+        return new class($signingSecret, $calls) implements AgentHubWebhookTransport
+        {
+            /** @param list<array{method: string, origin: string, url: ?string}> $calls */
+            public function __construct(private string $signingSecret, private array &$calls) {}
+
+            public function listWebhooks(AgentHubConnection $connection): Response
+            {
+                $this->calls[] = ['method' => 'GET', 'origin' => $connection->origin, 'url' => null];
+
+                return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['data' => []], JSON_THROW_ON_ERROR)));
+            }
+
+            public function registerWebhook(AgentHubConnection $connection, string $url): Response
+            {
+                $this->calls[] = ['method' => 'POST', 'origin' => $connection->origin, 'url' => $url];
+
+                return new Response(new PsrResponse(201, ['Content-Type' => 'application/json'], json_encode([
+                    'id' => '55555555-5555-4555-8555-555555555555',
+                    'url' => 'http://agelto/api/agenthub/v1/webhook?connection=secondary',
+                    'enabled' => true,
+                    'signing_secret' => $this->signingSecret,
+                ], JSON_THROW_ON_ERROR)));
+            }
+        };
+    });
 
     // Конфликтующий query-параметр connection=... в --url должен отклоняться до HTTP-вызовов.
     $this->artisan('llm:agenthub:register-webhook', [
@@ -367,7 +447,7 @@ test('llm:agenthub:register-webhook применяет ?connection= к --url, о
         '--url' => 'http://agelto/api/agenthub/v1/webhook?connection=secondary',
     ])->assertExitCode(2);
 
-    Http::assertNothingSent();
+    expect($calls)->toBe([]);
 
     $this->artisan('llm:agenthub:register-webhook', [
         '--connection' => 'secondary',
@@ -378,9 +458,10 @@ test('llm:agenthub:register-webhook применяет ?connection= к --url, о
         ->doesntExpectOutputToContain('AGENTHUB_WEBHOOK_SECRET')
         ->assertExitCode(0);
 
-    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
-        && $request->url() === 'http://agenthub-secondary:8080/v1/webhooks'
-        && $request->data()['url'] === 'http://agelto/api/agenthub/v1/webhook?connection=secondary');
+    expect($calls)->toBe([
+        ['method' => 'GET', 'origin' => 'http://agenthub-secondary:8080', 'url' => null],
+        ['method' => 'POST', 'origin' => 'http://agenthub-secondary:8080', 'url' => 'http://agelto/api/agenthub/v1/webhook?connection=secondary'],
+    ]);
 });
 
 test('AgentHubConnection безопасно откатывается к config при пустой группе настроек llm_routing', function (): void {

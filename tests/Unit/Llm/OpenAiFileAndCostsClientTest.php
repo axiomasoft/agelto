@@ -16,12 +16,11 @@ use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Exceptions\Llm\OperationDenied;
 use App\Services\Llm\Billing\OpenAiCostsClient;
+use App\Services\Llm\Contracts\OpenAiCostsTransport;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Providers\OpenAiFileClient;
 use App\Services\Llm\Providers\OpenAiReceiptPolicy;
 use Carbon\CarbonImmutable;
-use Illuminate\Http\Client\Request;
-use Illuminate\Support\Facades\Http;
 
 function makeOpenAiFilePlan(OperationPurpose $purpose, string $inputHash): ProviderOperationPlan
 {
@@ -208,18 +207,34 @@ JSON;
     $capturedUrls = [];
     $capturedAuth = [];
 
-    Http::fake(function (Request $request) use ($page1Json, $page2Json, &$capturedUrls, &$capturedAuth) {
-        $capturedUrls[] = $request->url();
-        $capturedAuth[] = $request->header('Authorization')[0] ?? '';
+    $client = new OpenAiCostsClient(
+        origin: 'https://api.openai.com',
+        transport: new class($page1Json, $page2Json, $capturedUrls, $capturedAuth) implements OpenAiCostsTransport
+        {
+            /**
+             * @param  list<string>  $capturedUrls
+             * @param  list<string>  $capturedAuth
+             */
+            public function __construct(
+                private string $page1Json,
+                private string $page2Json,
+                private array &$capturedUrls,
+                private array &$capturedAuth,
+            ) {}
 
-        if (str_contains($request->url(), 'page=cursor_page_2')) {
-            return Http::response($page2Json, 200, ['Content-Type' => 'application/json']);
-        }
+            public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+            {
+                $this->capturedUrls[] = $url;
+                $this->capturedAuth[] = 'Bearer '.$adminKey;
 
-        return Http::response($page1Json, 200, ['Content-Type' => 'application/json']);
-    });
+                if (str_contains($url, 'page=cursor_page_2')) {
+                    return ['status' => 200, 'body' => $this->page2Json];
+                }
 
-    $client = new OpenAiCostsClient(origin: 'https://api.openai.com', http: Http::getFacadeRoot());
+                return ['status' => 200, 'body' => $this->page1Json];
+            }
+        },
+    );
     $asOf = CarbonImmutable::parse('2025-12-08T12:00:00Z');
     $report = $client->fetchSlidingWindowCosts('sk-admin-secret-token', asOf: $asOf, windowDays: 7);
 
@@ -257,16 +272,25 @@ JSON;
 });
 
 test('OpenAiCostsClient защищается от зацикливания next_page курсора и не-USD валюты', function (): void {
-    Http::fake([
-        'https://api.openai.com/v1/organization/costs*' => Http::response(json_encode([
-            'object' => 'page',
-            'data' => [],
-            'has_more' => true,
-            'next_page' => 'loop_cursor',
-        ], JSON_THROW_ON_ERROR), 200),
-    ]);
+    $loopBody = json_encode([
+        'object' => 'page',
+        'data' => [],
+        'has_more' => true,
+        'next_page' => 'loop_cursor',
+    ], JSON_THROW_ON_ERROR);
 
-    $client = new OpenAiCostsClient(origin: 'https://api.openai.com', http: Http::getFacadeRoot());
+    $client = new OpenAiCostsClient(
+        origin: 'https://api.openai.com',
+        transport: new class($loopBody) implements OpenAiCostsTransport
+        {
+            public function __construct(private string $loopBody) {}
+
+            public function get(string $origin, string $url, #[SensitiveParameter] string $adminKey, int $timeoutSeconds): array
+            {
+                return ['status' => 200, 'body' => $this->loopBody];
+            }
+        },
+    );
 
     expect(fn () => $client->fetchDailyCosts('sk-admin-key', 1_764_547_200, 1_764_633_600))
         ->toThrow(RuntimeException::class, 'repeated next_page cursor');

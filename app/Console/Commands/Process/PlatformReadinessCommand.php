@@ -117,7 +117,11 @@ final class PlatformReadinessCommand extends Command
             $this->info('Прямая проверка прошла. Физическая попытка '.$result->physicalRequestId?->value);
             $endpointHost = strtolower((string) parse_url($endpoint->url, PHP_URL_HOST));
             if ($endpointHost !== '' && $trust->optionsFor($endpointHost) !== []) {
-                $live = $certificates->verifyLiveIssuerAndCrl($endpointHost);
+                $live = $certificates->verifyLiveIssuerAndCrl(
+                    host: $endpointHost,
+                    platformId: $platform->id,
+                    platformCode: $code->value,
+                );
                 $this->info(sprintf(
                     'Текущий Issuer: %s (serial=%s, sha256=%s); CRL: %s',
                     $live['issuer_cn'],

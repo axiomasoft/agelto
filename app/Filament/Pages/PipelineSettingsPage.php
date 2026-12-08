@@ -4,16 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Pages;
 
+use App\Actions\Admin\SavePipelineSettingsAction;
 use App\Enums\Telemetry\LogChannel;
 use App\Models\Llm\LlmModel;
-use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
-use App\Settings\AgeltoSettings;
-use App\Settings\AlertingAndDiagnosticsSettings;
-use App\Settings\BudgetAndLimitsSettings;
-use App\Settings\DocumentAcquisitionSettings;
-use App\Settings\EstimateParsingSettings;
-use App\Settings\LlmRoutingSettings;
-use App\Settings\PipelineConcurrencySettings;
 use AzGuard\Filament\Concerns\AuthorizesPage;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -31,11 +24,8 @@ use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
-use ReflectionNamedType;
-use ReflectionProperty;
 
 /**
  * 6-вкладочная страница управления всеми группами `AgeltoSettings` (`prc_settings`)
@@ -66,16 +56,6 @@ final class PipelineSettingsPage extends Page
     #[Locked]
     public array $originalState = [];
 
-    /** @var array<string, class-string<AgeltoSettings>> */
-    private const array SETTINGS_CLASSES = [
-        'pipeline_concurrency' => PipelineConcurrencySettings::class,
-        'llm_routing' => LlmRoutingSettings::class,
-        'estimate_parsing' => EstimateParsingSettings::class,
-        'document_acquisition' => DocumentAcquisitionSettings::class,
-        'budget_limits' => BudgetAndLimitsSettings::class,
-        'alerting_diagnostics' => AlertingAndDiagnosticsSettings::class,
-    ];
-
     public function getTitle(): string
     {
         return 'Настройки пайплайна';
@@ -83,7 +63,7 @@ final class PipelineSettingsPage extends Page
 
     public function mount(): void
     {
-        $loaded = $this->loadSettingsState();
+        $loaded = app(SavePipelineSettingsAction::class)->loadState();
         $this->originalState = $loaded;
         $this->form->fill($loaded);
     }
@@ -128,52 +108,11 @@ final class PipelineSettingsPage extends Page
         /** @var array<string, array<string, mixed>> $state */
         $state = $this->form->getState();
 
-        $changedGroups = [];
-        $auditChanges = [];
+        $action = app(SavePipelineSettingsAction::class);
 
         try {
-            DB::transaction(function () use ($state, &$changedGroups, &$auditChanges): void {
-                ProcessLaneSettingsSynchronizer::acquireTransactionLock();
-                DB::table('prc_settings')->whereIn('group', array_keys(self::SETTINGS_CLASSES))->lockForUpdate()->get();
-
-                $instances = [];
-                $dirtyGroups = [];
-
-                foreach (self::SETTINGS_CLASSES as $group => $class) {
-                    app()->forgetInstance($class);
-                    $settings = app($class);
-                    $instances[$group] = $settings;
-
-                    $groupInput = $state[$group] ?? [];
-                    $groupBaseline = $this->originalState[$group] ?? [];
-                    $groupDiff = $this->applyGroupState($group, $settings, $groupInput, $groupBaseline);
-
-                    if ($groupDiff !== []) {
-                        $dirtyGroups[] = $group;
-                        $auditChanges[$group] = $groupDiff;
-                    }
-                }
-
-                // Всегда валидируем и синхронизируем пул, если изменены настройки параллелизма
-                // либо оператор повторно подтвердил форму без изменений (проверка потолка Horizon).
-                if ($dirtyGroups === []) {
-                    $dirtyGroups = ['pipeline_concurrency'];
-                }
-
-                foreach ($dirtyGroups as $group) {
-                    try {
-                        $instances[$group]->save();
-                        $changedGroups[] = $group;
-                    } catch (ValidationException $exception) {
-                        throw $this->remapValidationException($group, $exception);
-                    }
-                }
-            });
+            $result = $action->save($state, $this->originalState);
         } catch (ValidationException $exception) {
-            foreach (self::SETTINGS_CLASSES as $class) {
-                app()->forgetInstance($class);
-            }
-
             /** @var list<string> $messages */
             $messages = [];
             foreach ($exception->errors() as $fieldMessages) {
@@ -196,11 +135,10 @@ final class PipelineSettingsPage extends Page
             throw $exception;
         }
 
-        foreach (self::SETTINGS_CLASSES as $class) {
-            app()->forgetInstance($class);
-        }
+        $changedGroups = $result['saved_groups'];
+        $auditChanges = $result['changes'];
 
-        $loaded = $this->loadSettingsState();
+        $loaded = $action->loadState();
         $this->originalState = $loaded;
         $this->form->fill($loaded);
 
@@ -233,10 +171,7 @@ final class PipelineSettingsPage extends Page
                 ->action(function (): void {
                     abort_unless(static::canAccess(), 403);
 
-                    foreach (self::SETTINGS_CLASSES as $class) {
-                        app()->forgetInstance($class);
-                    }
-                    $loaded = $this->loadSettingsState();
+                    $loaded = app(SavePipelineSettingsAction::class)->loadState(forgetCached: true);
                     $this->originalState = $loaded;
                     $this->form->fill($loaded);
                 }),
@@ -967,153 +902,6 @@ final class PipelineSettingsPage extends Page
                     ])
                     ->columns(2),
             ]);
-    }
-
-    /** @return array<string, array<string, mixed>> */
-    private function loadSettingsState(): array
-    {
-        /** @var array<string, array<string, mixed>> $state */
-        $state = [];
-        foreach (self::SETTINGS_CLASSES as $group => $class) {
-            $settings = app($class);
-            /** @var array<string, mixed> $values */
-            $values = $settings->toArray();
-
-            if ($group === 'estimate_parsing' && is_array($values['allowed_vat_rates'] ?? null)) {
-                $values['allowed_vat_rates'] = array_values(array_map(
-                    static function (mixed $rate): string {
-                        if (is_string($rate)) {
-                            return trim($rate);
-                        }
-                        if (is_int($rate) || is_float($rate)) {
-                            $float = (float) $rate;
-                            if (is_finite($float)) {
-                                $encoded = json_encode($float, JSON_PRESERVE_ZERO_FRACTION);
-                                if (is_string($encoded)) {
-                                    return $encoded;
-                                }
-                            }
-
-                            return (string) $float;
-                        }
-
-                        return is_scalar($rate) ? (string) $rate : '';
-                    },
-                    $values['allowed_vat_rates'],
-                ));
-            }
-
-            $state[$group] = $values;
-        }
-
-        return $state;
-    }
-
-    /**
-     * @param  array<string, mixed>  $input
-     * @param  array<string, mixed>  $baselineGroup
-     * @return array<string, array{from: mixed, to: mixed}>
-     */
-    private function applyGroupState(string $group, AgeltoSettings $settings, array $input, array $baselineGroup): array
-    {
-        $changes = [];
-
-        foreach (array_keys($settings::rules()) as $property) {
-            if (str_contains($property, '.')) {
-                continue;
-            }
-            if (! array_key_exists($property, $input)) {
-                continue;
-            }
-
-            $reflection = new ReflectionProperty($settings, $property);
-            $current = $settings->{$property};
-            $next = $this->coerceValue($reflection, $property, $input[$property]);
-            $baseline = array_key_exists($property, $baselineGroup)
-                ? $this->coerceValue($reflection, $property, $baselineGroup[$property])
-                : $current;
-
-            if ($next === $baseline) {
-                continue;
-            }
-
-            if ($current !== $baseline && $current !== $next) {
-                throw ValidationException::withMessages([
-                    "data.{$group}.{$property}" => [
-                        'Настройка была изменена другим оператором. Обновите страницу перед сохранением.',
-                    ],
-                ]);
-            }
-
-            if ($current !== $next) {
-                $settings->{$property} = $next;
-                $changes[$property] = ['from' => $current, 'to' => $next];
-            }
-        }
-
-        return $changes;
-    }
-
-    private function coerceValue(ReflectionProperty $reflection, string $property, mixed $value): mixed
-    {
-        $type = $reflection->getType();
-        if (! $type instanceof ReflectionNamedType) {
-            return $value;
-        }
-
-        return match ($type->getName()) {
-            'bool' => (bool) $value,
-            'int' => is_numeric($value) ? (int) $value : $value,
-            'float' => is_numeric($value) ? (float) $value : $value,
-            'string' => is_scalar($value) ? trim((string) $value) : $value,
-            'array' => $this->coerceArrayValue($property, $value),
-            default => $value,
-        };
-    }
-
-    /** @return list<mixed> */
-    private function coerceArrayValue(string $property, mixed $value): array
-    {
-        $items = is_array($value) ? array_values($value) : [];
-
-        if ($property === 'allowed_vat_rates') {
-            return array_map(
-                static fn (mixed $item): mixed => is_numeric($item) ? (float) $item : $item,
-                $items,
-            );
-        }
-
-        return array_values(array_filter(
-            array_map(
-                static fn (mixed $item): string => is_scalar($item) ? trim((string) $item) : '',
-                $items,
-            ),
-            static fn (string $item): bool => $item !== '',
-        ));
-    }
-
-    private function remapValidationException(string $group, ValidationException $exception): ValidationException
-    {
-        /** @var array<string, list<string>> $mapped */
-        $mapped = [];
-        foreach ($exception->errors() as $field => $messages) {
-            $baseField = explode('.', (string) $field)[0];
-            $key = "data.{$group}.{$baseField}";
-            $stringMessages = [];
-            if (is_iterable($messages)) {
-                foreach ($messages as $message) {
-                    if (is_string($message)) {
-                        $stringMessages[] = $message;
-                    }
-                }
-            }
-            $mapped[$key] = array_values(array_unique([
-                ...($mapped[$key] ?? []),
-                ...$stringMessages,
-            ]));
-        }
-
-        return ValidationException::withMessages($mapped);
     }
 
     private function horizonCeilingHelper(string $supervisor): string

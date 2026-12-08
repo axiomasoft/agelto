@@ -180,7 +180,10 @@ final readonly class CallerOutbound
             return new TransportBlocked(E\NetworkBlockedReason::ConfigurationHold);
         }
         $attempts = $plan->adapterClaim?->canary === true || $plan->trafficClass === E\TrafficClass::Diagnostic ? 1 : $plan->maxAttempts();
-        $total = $plan->profile->totalSeconds * 1000;
+        $effectiveTotalSeconds = $plan->timeoutSeconds === null
+            ? $plan->profile->totalSeconds
+            : min($plan->profile->totalSeconds, $plan->timeoutSeconds);
+        $total = $effectiveTotalSeconds * 1000;
         $timeouts = new X\RequestTimeoutPolicy(min($total, $plan->profile->connectSeconds * 1000),
             min($total, $plan->profile->lowSpeedSeconds * 1000), $total, 15_000, $attempts,
             min($attempts, $plan->profile->distinctRoutes), $plan->profile->redirects, $plan->profile->delaysMs);

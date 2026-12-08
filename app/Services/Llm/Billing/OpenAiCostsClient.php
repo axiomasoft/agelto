@@ -8,9 +8,8 @@ use App\Dto\Llm\Billing\OpenAiCostBucket;
 use App\Dto\Llm\Billing\OpenAiCostLineItem;
 use App\Dto\Llm\Billing\OpenAiCostsReport;
 use App\Dto\Llm\Requests\CostMath;
+use App\Services\Llm\Contracts\OpenAiCostsTransport;
 use Carbon\CarbonImmutable;
-use Illuminate\Http\Client\Factory as HttpFactory;
-use Illuminate\Support\Facades\Http;
 
 /**
  * Client for OpenAI Organization Admin Costs API (GET /v1/organization/costs).
@@ -33,7 +32,7 @@ final readonly class OpenAiCostsClient
 
     public function __construct(
         private string $origin = 'https://api.openai.com',
-        private ?HttpFactory $http = null,
+        private ?OpenAiCostsTransport $transport = null,
         private int $limit = self::DEFAULT_LIMIT,
         private int $maxPages = self::DEFAULT_MAX_PAGES,
         private int $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
@@ -92,10 +91,6 @@ final readonly class OpenAiCostsClient
         }
 
         $baseUrl = rtrim($this->origin, '/').'/v1/organization/costs';
-        $httpClient = $this->http ?? Http::getFacadeRoot();
-        if (! $httpClient instanceof HttpFactory) {
-            throw new \RuntimeException('HTTP client factory is not available.');
-        }
 
         $buckets = [];
         /** @var array<string, numeric-string> $byDayUsd */
@@ -118,20 +113,16 @@ final readonly class OpenAiCostsClient
             }
 
             $url = $baseUrl.'?'.$this->buildQueryString($startUnix, $endUnix, $projectId, $pageCursor);
-            $response = $httpClient
-                ->timeout($this->timeoutSeconds)
-                ->withToken($adminKey)
-                ->acceptJson()
-                ->get($url);
+            $response = $this->sendGet($url, $adminKey);
 
-            if (! $response->successful()) {
+            if ($response['status'] < 200 || $response['status'] >= 300) {
                 throw new \RuntimeException(sprintf(
                     'OpenAI Costs API request failed with HTTP %d.',
-                    $response->status(),
+                    $response['status'],
                 ));
             }
 
-            $payload = $this->decodeExactPayload($response->body());
+            $payload = $this->decodeExactPayload($response['body']);
             $data = $payload['data'] ?? null;
             if (! is_array($data) || ! array_is_list($data)) {
                 throw new \RuntimeException('OpenAI Costs API response missing data array.');
@@ -260,6 +251,18 @@ final readonly class OpenAiCostsClient
             byApiKeyMicros: $byApiKeyMicros,
             pagesFetched: $pagesFetched,
         );
+    }
+
+    /**
+     * Routes OpenAI Costs GET requests through the owned OpenAiCostsTransport port.
+     *
+     * @return array{status: int, body: string}
+     */
+    private function sendGet(string $url, #[\SensitiveParameter] string $adminKey): array
+    {
+        $transport = $this->transport ?? app(OpenAiCostsTransport::class);
+
+        return $transport->get($this->origin, $url, $adminKey, $this->timeoutSeconds);
     }
 
     private function buildQueryString(int $startUnix, int $endUnix, ?string $projectId, ?string $pageCursor): string

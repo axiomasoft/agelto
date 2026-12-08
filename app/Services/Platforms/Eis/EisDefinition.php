@@ -66,6 +66,18 @@ final readonly class EisDefinition implements PlatformDefinitionProvider
             $targets[$key] ??= new SourceTargetDefinition($key, 'download', $origin, [$this->policy->endpoints->get('document')->profile],
                 originBudget: $this->policy->originBudget, routeOriginBudget: $this->policy->routeOriginBudget, egressOriginBudget: $this->policy->egressOriginBudget);
         }
+        $crlUrls = $config->get('platforms.eis.readiness.crl_urls', []);
+        if (is_array($crlUrls)) {
+            foreach ($crlUrls as $crlUrl) {
+                if (! is_string($crlUrl) || $crlUrl === '') {
+                    continue;
+                }
+                $origin = CanonicalOrigin::fromUrl($crlUrl);
+                $key = 'crl.'.substr($origin->hash()->hex, 0, 16);
+                $targets[$key] ??= new SourceTargetDefinition($key, 'diagnostic', $origin, [$this->policy->endpoints->get('diagnostic')->profile],
+                    originBudget: $this->policy->originBudget, routeOriginBudget: $this->policy->routeOriginBudget, egressOriginBudget: $this->policy->egressOriginBudget);
+            }
+        }
         $this->targets = new SourceTargetDefinitions('eis', array_values($targets));
     }
 
