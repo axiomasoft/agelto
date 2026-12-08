@@ -22,7 +22,7 @@ test('оператор находит соответствие по этапу �
     await matchingRow.getByRole('link', { name: 'Изменить' }).click();
 
     await expect(page).toHaveURL(/\/status-mappings\/[^/]+\/edit$/);
-    await expect(main.getByLabel('Канонический статус', { exact: false })).toBeVisible();
+    await expect(main.getByLabel('Статус в реестре закупок', { exact: false })).toBeVisible();
 });
 
 test('оператор исправляет некорректный адрес провайдера и сохраняет подключение', async ({ page }) => {
@@ -33,11 +33,11 @@ test('оператор исправляет некорректный адрес 
     await page.goto(`${providers}/create`);
 
     const main = page.getByRole('main');
-    const address = main.getByRole('textbox', { name: 'Базовый адрес' });
+    const address = main.getByRole('textbox', { name: 'Адрес API' });
     const create = main.getByRole('button', { name: 'Создать', exact: true });
 
     await main.getByRole('textbox', { name: /^Код/ }).fill(code);
-    await main.getByRole('textbox', { name: /^Драйвер/ }).fill('gemini');
+    await main.getByRole('textbox', { name: /^Тип подключения/ }).fill('gemini');
     await address.fill('некорректный-адрес');
     await create.click();
 

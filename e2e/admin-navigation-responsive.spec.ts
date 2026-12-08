@@ -1,14 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// Filament renders only groups that contain at least one visible item. The
-// AzGuard group remains part of the configured order (covered by the feature
-// contract), but its plugin items are not exposed by this application panel.
+// Filament renders only groups that contain at least one visible item, in the
+// order of AdminNavigationGroup.
 const visibleNavigationGroups = [
     'Закупки',
     'Площадки',
-    'Сбор данных',
-    'Качество анализа',
-    'Настройка AI',
+    'Сбор и обработка',
+    'ИИ · Подключения',
+    'ИИ · Маршрутизация',
+    'ИИ · Инструкции',
+    'ИИ · Качество',
+    'Прокси',
+    'Прокси · Диагностика',
     'Система',
 ];
 
@@ -103,9 +106,9 @@ test('доказывает exact owner routes, Sections и mobile table actions'
 
     await page.setViewportSize(viewports[1]);
     await page.goto('/admin/procurement/platform/status-mappings');
-    await expect(page.getByRole('heading', { name: 'Соответствие статусов' })).toBeVisible();
-    await expect(page.getByText('Этап площадки', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('Канонический статус', { exact: true }).first()).toBeAttached();
+    await expect(page.getByRole('heading', { name: 'Статусы площадок' })).toBeVisible();
+    await expect(page.getByText('Статус на площадке', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Статус в реестре закупок', { exact: true }).first()).toBeAttached();
     await expectNoHorizontalOverflow(page);
 
     for (const viewport of viewports) {
@@ -114,16 +117,15 @@ test('доказывает exact owner routes, Sections и mobile table actions'
         await expect(page.getByText('Задание сбора', { exact: true })).toBeVisible();
         await expect(page.getByRole('textbox', { name: /Название/ })).toBeVisible();
         await expect(page.getByText('Расписание и доступность', { exact: true })).toBeVisible();
-        await expect(page.getByText('До переключения маршруты редактируются в действующем legacy каталоге.', { exact: true })).toBeVisible();
         await expect(page.getByRole('button', { name: 'Создать', exact: true })).toBeVisible();
         await expectNoHorizontalOverflow(page);
 
         await page.goto('/admin/procurement/ai/prompts');
         await page.getByRole('link', { name: /Просмотр/i }).first().click();
         await expect(page).toHaveURL(/\/admin\/procurement\/ai\/prompts\/[^/]+$/);
-        await expect(page.getByText('Промт', { exact: true })).toBeVisible();
-        await expect(page.getByText('Тело промта', { exact: true })).toBeVisible();
-        await expect(page.getByText('Все версии этого промта', { exact: true })).toBeVisible();
+        await expect(page.getByText('Настройки инструкции', { exact: true })).toBeVisible();
+        await expect(page.getByText('Текст инструкции', { exact: true }).first()).toBeVisible();
+        await expect(page.getByText('История версий', { exact: true })).toBeVisible();
         await expectNoHorizontalOverflow(page);
     }
 
@@ -131,18 +133,19 @@ test('доказывает exact owner routes, Sections и mobile table actions'
 });
 
 test('различает role denial и unauthenticated redirect для прямых URL', async ({ page, browser }, testInfo) => {
+    // The AzGuard role pages are not exposed by this panel, so they answer 404 for every role.
     const deniedRoutes = {
         'super-admin-navigation': null,
-        'operator-navigation': '/admin/azguard-roles',
-        'analyst-navigation': '/admin/procurement/platform/platforms',
+        'operator-navigation': { route: '/admin/azguard-roles', status: 404 },
+        'analyst-navigation': { route: '/admin/procurement/platform/platforms', status: 403 },
     };
-    const deniedRoute = deniedRoutes[testInfo.project.name as keyof typeof deniedRoutes];
+    const denied = deniedRoutes[testInfo.project.name as keyof typeof deniedRoutes];
 
-    if (deniedRoute) {
-        const response = await page.goto(deniedRoute);
+    if (denied) {
+        const response = await page.goto(denied.route);
 
-        expect(response?.status()).toBe(403);
-        await expect(page).toHaveURL(new RegExp(`${deniedRoute}$`));
+        expect(response?.status()).toBe(denied.status);
+        await expect(page).toHaveURL(new RegExp(`${denied.route}$`));
     }
 
     const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
