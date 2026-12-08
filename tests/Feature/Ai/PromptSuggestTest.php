@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Enums\Procurement\Ai\AnalysisStep;
-use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
@@ -12,7 +11,6 @@ use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -39,21 +37,10 @@ test('битое значение document_type отвергается БД', fu
         ->toThrow(QueryException::class);
 });
 
-test('битое значение analysis_step отвергается БД', function (): void {
-    // `analysis_step` кастуется в AnalysisStep на границе Eloquent (ValueError раньше запроса),
-    // поэтому нарушение check-constraint проверяется мимо модели — сырой insert построителем.
-    expect(fn () => DB::table((new PromptSuggestion)->getTable())->insert([
-        'uuid' => (string) Str::uuid7(),
-        'kind' => PromptSuggestionKind::PromptPatch->value,
-        'status' => 'pending',
-        'prompt_key' => EstimatePromptStep::ExtractionRows->value,
-        'prompt_step' => EstimatePromptStep::ExtractionRows->value,
-        'proposed_content' => 'text',
-        'document_type' => 'estimate',
-        'analysis_step' => 'not-a-real-step',
-        'rationale' => 'rationale',
-        'evidence' => json_encode([], JSON_THROW_ON_ERROR),
-    ]))->toThrow(QueryException::class);
+test('битое значение analysis_step отвергается на границе модели', function (): void {
+    // Колонка хранится как text: допустимые стадии задаёт enum AnalysisStep в касте модели.
+    expect(fn () => PromptSuggestion::factory()->create(['analysis_step' => 'not-a-real-step']))
+        ->toThrow(ValueError::class);
 });
 
 test('--dry-run показывает вход критика и не делает ни одного вызова', function (): void {

@@ -25826,6 +25826,20 @@
             ],
             "reason": "P2.1 unified LLM catalog cutover removed legacy LlmRoute/Prism/FakeLlmProvider/StructuredResponseValidator stack; coverage transferred to executable unified catalog, provider codec, and structured-chain tests.",
             "contract": "P2.1 unified LLM catalog cutover (LlmCatalogSeeder, LlmRoutingPolicy, StructuredTaskValidator, ProviderCodecs)"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Ai/PromptSuggestTest.php",
+                "name": "битое значение analysis_step отвергается БД"
+            },
+            "replacements": [
+                {
+                    "file": "tests/Feature/Ai/PromptSuggestTest.php",
+                    "name": "битое значение analysis_step отвергается на границе модели"
+                }
+            ],
+            "reason": "PostgreSQL enum types were replaced by text columns validated by PHP enums (c2a0a1d); analysis_step is now rejected by the AnalysisStep cast of PromptSuggestion.",
+            "contract": "Text columns validated by PHP enums at the Eloquent boundary"
         }
     ]
 }
