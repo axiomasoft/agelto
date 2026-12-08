@@ -98,7 +98,8 @@ SUITE_PATHS = {"ai": ["tests/Feature/ProcessCore/Llm", "tests/Feature/Llm/Gemini
                           "tests/Feature/ProcessCore/Documents/DownloadPublicationFaultTest.php",
                           "tests/Feature/ProcessCore/Observability/PostCommitSinksTest.php",
                           "tests/Feature/ProcessCore/Observability/ProjectionRetentionTest.php",
-                          "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php"]}
+                          "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php",
+                          "tests/Integration/Support/TokenIsolationTest.php"]}
 
 
 class GuardError(RuntimeError):
