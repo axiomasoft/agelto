@@ -9,6 +9,12 @@ use Spatie\LaravelSettings\SettingsCasts\SettingsCast;
 
 final class EstimateParsingSettings extends AgeltoSettings
 {
+    /**
+     * Hard ceiling for max_reasks_per_document: the repair ledger, call ordinals and
+     * discovery checkpoints admit exactly one repair call per document.
+     */
+    public const int MAX_REASKS_PER_DOCUMENT_CEILING = 1;
+
     public int $screening_preview_head_pages;
 
     public int $screening_preview_tail_pages;
@@ -107,7 +113,7 @@ final class EstimateParsingSettings extends AgeltoSettings
             'line_rounding_tolerance_pct' => ['required', 'numeric', 'min:0', 'max:0.05'],
             'section_tolerance_pct' => ['required', 'numeric', 'min:0', 'max:0.05'],
             'legacy_whole_ruble_mode' => ['required', 'boolean'],
-            'max_reasks_per_document' => ['required', 'integer', 'min:0', 'max:5'],
+            'max_reasks_per_document' => ['required', 'integer', 'min:0', 'max:'.self::MAX_REASKS_PER_DOCUMENT_CEILING],
             'reask_budget_cap_ratio' => ['required', 'numeric', 'min:0', 'max:1.0'],
         ];
     }

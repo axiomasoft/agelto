@@ -7,6 +7,7 @@ namespace App\Filament\Pages;
 use App\Actions\Admin\SavePipelineSettingsAction;
 use App\Enums\Telemetry\LogChannel;
 use App\Models\Llm\LlmModel;
+use App\Settings\EstimateParsingSettings;
 use AzGuard\Filament\Concerns\AuthorizesPage;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -573,10 +574,11 @@ final class PipelineSettingsPage extends Page
                             ->label('Режим архивных смет (допуск 1.00 руб.)'),
                         TextInput::make('estimate_parsing.max_reasks_per_document')
                             ->label('Макс. число re-ask на документ')
+                            ->helperText('0 — без повторных запросов, 1 — один ремонтный запрос на документ.')
                             ->numeric()
                             ->integer()
                             ->minValue(0)
-                            ->maxValue(5)
+                            ->maxValue(EstimateParsingSettings::MAX_REASKS_PER_DOCUMENT_CEILING)
                             ->required(),
                         TextInput::make('estimate_parsing.reask_budget_cap_ratio')
                             ->label('Бюджетный потолок re-ask (доля)')
