@@ -13,11 +13,10 @@ use Tests\Support\Postgres\TestDatabaseBaseline;
  * RefreshDatabase that restores the migrated baseline instead of re-running migrate:fresh
  * after a test committed outside the wrapping transaction (see TestDatabaseBaseline).
  *
- * A test that opts out of the wrapping transaction (an empty connectionsToTransact, e.g. the
- * Proxyma package replay whose workers must see its schema) writes to the default connection
- * in autocommit. Laravel cannot notice that, so the next test would inherit its rows; such a
- * test therefore always hands a restored database to the next one. The restore costs about
- * 0.1-0.2 s per such test; skipping it is what let rows leak, so it is not an optimisation target.
+ * Before each test the default and transacted connections are compared with the captured state
+ * and restored if a test left rows behind: Laravel cannot notice rows written by child processes,
+ * autocommit statements or tests that opt out of the wrapper (an empty connectionsToTransact,
+ * e.g. the Proxyma package replay).
  */
 trait RefreshTestDatabase
 {
@@ -42,16 +41,11 @@ trait RefreshTestDatabase
                 TestDatabaseBaseline::capture($connection);
             }
         }
-        if ($this->connectionsToTransact() === []) {
-            $this->beforeApplicationDestroyed(static function (): void {
-                RefreshDatabaseState::$migrated = false;
-            });
-        }
     }
 
     private function databaseIsPristine(): bool
     {
-        foreach ($this->transactedConnections() as $connection) {
+        foreach ($this->baselineConnections() as $connection) {
             if (! TestDatabaseBaseline::isPristine($connection)) {
                 return false;
             }
