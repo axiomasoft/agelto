@@ -7119,14 +7119,6 @@
     ],
     "source_classes": [
         {
-            "path": "app/Dto/Platforms/Eis/EisListingQueryOverrides.php",
-            "fqcn": "App\\Dto\\Platforms\\Eis\\EisListingQueryOverrides",
-            "original_path": "app/Dto/Procurement/Crawler/EisListingQueryOverrides.php",
-            "original_sha256": "0228f70915895a41a6afff2d16231c081479ea77ea30fadb76b713553cfe133e",
-            "original_fqcn": "App\\Dto\\Procurement\\Crawler\\EisListingQueryOverrides",
-            "change_reason": "P4.2 mechanical namespace/import/fixture path move; scenario names and assertions preserved."
-        },
-        {
             "path": "app/Dto/Platforms/Eis/EisSearchFilter.php",
             "fqcn": "App\\Dto\\Platforms\\Eis\\EisSearchFilter",
             "original_path": "app/Dto/Procurement/Crawler/EisSearchFilter.php",
@@ -8030,6 +8022,17 @@
             "retired_in": "Proxyma:P10.3",
             "reason": "Replaced generic runtime/implementation fixture removed; original provenance retained and actual consumer replay required.",
             "historical_sha256": "abdeed66baa8eea586ca347a86509ea098fecf3083a04bb765284564bd0e8730"
+        },
+        {
+            "path": "app/Dto/Platforms/Eis/EisListingQueryOverrides.php",
+            "fqcn": "App\\Dto\\Platforms\\Eis\\EisListingQueryOverrides",
+            "original_path": "app/Dto/Procurement/Crawler/EisListingQueryOverrides.php",
+            "original_sha256": "0228f70915895a41a6afff2d16231c081479ea77ea30fadb76b713553cfe133e",
+            "original_fqcn": "App\\Dto\\Procurement\\Crawler\\EisListingQueryOverrides",
+            "change_reason": "P4.2 mechanical namespace/import/fixture path move; scenario names and assertions preserved.",
+            "retired_in": "Dead-code cleanup",
+            "reason": "Value object for EIS listing query overrides that no production code constructs or reads; no docs claim it and no test used it.",
+            "historical_sha256": "ab9e69024f59feae683ca6fdf99411f157923575a33556328fdd6863434daf09"
         }
     ],
     "retired_files": [

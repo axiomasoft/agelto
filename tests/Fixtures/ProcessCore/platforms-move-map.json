@@ -5,7 +5,8 @@
     {
       "old": "app/Dto/Procurement/Crawler/EisListingQueryOverrides.php",
       "new": "app/Dto/Platforms/Eis/EisListingQueryOverrides.php",
-      "before_sha256": "0228f70915895a41a6afff2d16231c081479ea77ea30fadb76b713553cfe133e"
+      "before_sha256": "0228f70915895a41a6afff2d16231c081479ea77ea30fadb76b713553cfe133e",
+      "removed_in": "Dead-code cleanup"
     },
     {
       "old": "app/Dto/Procurement/Crawler/EisSearchFilter.php",
