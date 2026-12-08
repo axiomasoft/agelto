@@ -149,7 +149,8 @@ class RigGuardsTest(unittest.TestCase):
 
     def test_шард_исключает_падения_и_работает_параллельно(self):
         pest, _ = self.run_suite_commands("shard", {"SHARD": "2/4", "CORE_TEST_PARALLEL": "4"})
-        for argument in ("--shard=2/4", "--exclude-group=faults", "--parallel", "--processes=4", "--testsuite=Unit,Feature"):
+        for argument in ("--shard=2/4", "--exclude-group=faults", "--parallel", "--processes=4", "--testsuite=Unit,Feature",
+                         "--passthru-php=-d memory_limit=1G"):
             self.assertIn(argument, pest)
 
     def test_integration_шарда_идёт_отдельным_последовательным_проходом(self):

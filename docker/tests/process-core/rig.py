@@ -917,7 +917,9 @@ def suite(folder, name):
         junit = f"storage/app/testing/process-core/{folder.name}-{name}{label}.xml"
         command = [*base, "./vendor/bin/pest", "--compact", "--log-junit=" + junit]
         if workers is not None:
-            command += ["--parallel", f"--processes={workers}"]
+            # Pest workers are separate PHP processes: the -d of the runner does not reach them and the
+            # CLI default of 256 MiB exhausts a worker that executes many heavy tests.
+            command += ["--parallel", f"--processes={workers}", "--passthru-php=-d memory_limit=1G"]
         command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
         if name == "shard":
             # Fault tests kill real worker processes, so they never share a rig with parallel
