@@ -25,7 +25,7 @@ use App\Services\Procurement\Document\DocumentPriorityScorer;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
-use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;

@@ -18,7 +18,7 @@ use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
-use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\SmartAnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Contracts\StageHandler;
