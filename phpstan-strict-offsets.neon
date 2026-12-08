@@ -7,3 +7,5 @@ includes:
 parameters:
     reportPossiblyNonexistentGeneralArrayOffset: true
     reportPossiblyNonexistentConstantArrayOffset: true
+    # Own result cache: sharing the default file with phpstan.neon would invalidate both.
+    resultCachePath: %tmpDir%/resultCache-strict-offsets.php
