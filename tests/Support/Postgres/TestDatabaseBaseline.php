@@ -224,7 +224,10 @@ final class TestDatabaseBaseline
         return $positions;
     }
 
-    /** Relations, columns, constraints, indexes, triggers and functions of the test schema. */
+    /**
+     * Relations, columns, constraints, indexes, triggers and functions of the test schema.
+     * Do not cache it behind a pg_class signature: that was measured and gave 0-8% on restore-heavy files, inside run-to-run noise.
+     */
     private static function fingerprint(Connection $connection): string
     {
         return (string) $connection->scalar(<<<'SQL'
