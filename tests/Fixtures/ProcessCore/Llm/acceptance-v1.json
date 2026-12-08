@@ -50,7 +50,7 @@
     "inputs": [
         {
             "path": "docker/compose.core-test.yml",
-            "sha256": "a6cf05dab0f63b81e49b5e38848be36635318c7661ac4fc85ffd60ad05886fa4",
+            "sha256": "160ad9788e73b8c9aed6004a730a19e523fbbfba434337bf20aef1884aaf92a0",
             "original_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111",
             "before_polish_sha256": "bf900f2ba4c70f9606be34da22fae835c6698b19fd766ac4de6e5d531b60c111"
         },
@@ -222,7 +222,7 @@
         },
         {
             "path": "app/Repositories/Llm/Request/RequestRepository.php",
-            "sha256": "c752560bf2a9fc9ef896c7eeeacd76011bd852a600ad453d7d04838b00189c13",
+            "sha256": "b7b9ac31dacd5786672dc60a2148f7e643ee50b095cfdde9481dd165467f3530",
             "original_sha256": "af8bad8ca42c63f8706ad15e115163eab187b83663fe46495cc97b20c7b42d0e"
         },
         {
@@ -296,7 +296,7 @@
         },
         {
             "path": "app/Services/Procurement/Extraction/Orchestration/AnalysisGeneration.php",
-            "sha256": "2130fabd00937191a5e576873c8d6995589d99c0e329838aab91b9a529700150",
+            "sha256": "d93f65f3adf92e40714194150fcf1a3ba6cfd4faecb3e73112d7284fc8ef222b",
             "before_proxyma_runtime_removal_sha256": "c7ba0f37f37c8b8651714fd5bcad90489eda8826afeff0459509bf143b792134"
         },
         {
@@ -326,7 +326,7 @@
         },
         {
             "path": "composer.lock",
-            "sha256": "be3a7f370d43876ecefcb97fcb4ba5a6fe3b35fd90a5ba0759c5e05f41267823",
+            "sha256": "97c249c24f774ec189f225d7184cfa37904b9a5f1cdac9090c797d2d86735c0c",
             "original_sha256": "e5981e6030590ce94182e8d364f1b6c0dfa9ed571e2642bc899a98e3435d912f",
             "before_proxyma_runtime_removal_sha256": "261267132daf469821d596ae4a0a9ddd3f2c422800f7b40aec6727d80d4d5d05"
         },
@@ -518,7 +518,7 @@
         },
         {
             "path": "tests/Feature/ProcessCore/Llm/AssetContinuationTest.php",
-            "sha256": "029f017689264eafc1eb83238c574ff4a62bec2f4310ad28d199b7718f33ad74",
+            "sha256": "8268539db86d1701d53a245126606403d78a57bbbdf837b4ac6223ebfe83e4be",
             "original_path": "tests/Feature/ProcessCore/Llm/T22AssetContinuationTest.php",
             "original_sha256": "a7b6702ec1ab72ff04a787cf98aa651bea9227e9c50cebb1cdda755efcdb25a5",
             "before_polish_sha256": "f2503a152129a06628a3f7119d1dbc63e261a903fe5aa16258dc4be40576438e",
