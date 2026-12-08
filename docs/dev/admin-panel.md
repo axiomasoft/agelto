@@ -18,15 +18,18 @@ status: living
 
 | Группа меню | Подпапки и страницы |
 |:--|:--|
-| Закупки | `Procurements/` (реестр закупок), `Documents/` (документы), `Estimates/` (сметы), `Ai/Analyses/` (анализ документов) |
-| Площадки | `Platform/Platforms`, `Registries`, `StatusMappings`, `ParsingRuleSets`; `Health/PlatformChecks` |
-| Сбор и обработка | `Crawler/Crawlers` (настройки сбора), `Process/Runs`, `Process/Work`, `Process/Incidents`, `Process/ControlScopes` (паузы), `OperationLogs/` (журнал обработки); страница `EstimatePipelineControlPage` |
-| Настройка ИИ | `Ai/Providers`, `LlmModels`, `LlmAccounts`, `LlmRoutingPolicies`, `ExecutionTargets`, `Prompts`, `PromptSuggestions`, `ParsingDictionaries`, `DatasetExamples`, `Fixtures`; страница `PromptCompositionPage` |
+| Закупки | `Procurements/` (список закупок), `Documents/` (документы), `Estimates/` (сметы), `Ai/Analyses/` (анализ документов) |
+| Площадки | `Platform/Platforms`, `Registries` («Реестры площадок»), `StatusMappings`, `ParsingRuleSets` |
+| Сбор и обработка | страница `EstimatePipelineControlPage` («Управление парсингом смет», первая в группе), `Crawler/Crawlers` (настройки сбора), `Process/Runs`, `Process/Work`, `Process/Incidents`, `Process/ControlScopes` (паузы), `Health/PlatformChecks` («Проверки площадок»), `OperationLogs/` (журнал обработки) |
+| ИИ · Подключения | `Ai/Providers`, `LlmModels`, `LlmAccounts` («Аккаунты и квоты»), `ExecutionTargets` («Доступные агенты») |
+| ИИ · Маршрутизация | `LlmRoutingPolicies` |
+| ИИ · Инструкции | `Prompts`, страница `PromptCompositionPage` («Сборка инструкции»), `ParsingDictionaries`, `PromptSuggestions` («Правки инструкций») |
+| ИИ · Качество | `Fixtures` («Эталонные документы»), `DatasetExamples` («Эталонные ответы») |
 | Прокси, Прокси · Диагностика | Подключает плагин Proxyma ([сетевой слой](network-layer.md)) |
 | Система | `PipelineSettingsPage` ([настройки](runtime-settings.md)), ссылка «Документация» |
 
-Порядок групп фиксирован в `AdminPanelProvider::navigationGroups()`: «Закупки» → «Площадки» →
-«Сбор и обработка» → «Настройка ИИ» → «Прокси» → «Прокси · Диагностика» → «Система»; ресурсы
+Порядок групп — порядок case в `App\Filament\Support\AdminNavigationGroup`, который панель передаёт в `navigationGroups()`: «Закупки» → «Площадки» →
+«Сбор и обработка» → «ИИ · Подключения» → «ИИ · Маршрутизация» → «ИИ · Инструкции» → «ИИ · Качество» → «Прокси» → «Прокси · Диагностика» → «Система»; ресурсы
 используют только эти группы. Группы — операторские домены, а не PHP-namespace: URL, ключи прав и
 политики от них не зависят. Пункт «Документация» ведёт на маршрут `documentation.show`
 (`/documentation/`) и виден только при `DocumentationPermission::View`; это ссылка, а не граница

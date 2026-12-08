@@ -80,7 +80,7 @@ export default defineConfig({
                         { text: 'Закупки и результаты', link: '/operators/panel/procurement' },
                         { text: 'Площадки и источники', link: '/operators/panel/platforms' },
                         { text: 'Сбор и обработка', link: '/operators/panel/collection' },
-                        { text: 'Настройка ИИ', link: '/operators/panel/ai-setup' },
+                        { text: 'ИИ: подключения, маршрутизация, инструкции, качество', link: '/operators/panel/ai-setup' },
                         { text: 'Пример: аккаунт → модель → политика', link: '/operators/panel/ai-walkthrough' },
                         { text: 'Система, прокси, документация', link: '/operators/panel/system' },
                     ],
