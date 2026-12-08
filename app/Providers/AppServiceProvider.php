@@ -19,6 +19,7 @@ use App\Pulse\Cards\LlmSpendCard;
 use App\Pulse\Cards\PipelineStagesCard;
 use App\Pulse\Cards\ProcessPlatformHealthCard;
 use App\Repositories\Procurement\Ai\ReusableCorrectionReadRepository;
+use App\Repositories\Procurement\Parsing\ParsingDriftSignalRepository;
 use App\Services\Health\ApplicationReadiness;
 use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
 use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
@@ -159,7 +160,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(DocumentListExtractor::class, UniversalDocumentListExtractor::class);
         $this->app->bind(EventTableExtractor::class, UniversalEventTableExtractor::class);
         $this->app->bind(JsonPayloadExtractor::class, UniversalJsonExtractor::class);
-        $this->app->bind(DriftCollector::class, LoggingDriftCollector::class);
+        $this->app->bind(
+            DriftCollector::class,
+            fn (): LoggingDriftCollector => new LoggingDriftCollector($this->app->make(ParsingDriftSignalRepository::class)),
+        );
         $this->app->bind(EisCardRoutes::class, static function (Application $app): EisCardRoutes {
             $catalog = new EisCardCatalog;
             $procedures = $catalog->cardUrlTemplates();
