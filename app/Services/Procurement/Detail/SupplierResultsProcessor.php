@@ -27,8 +27,9 @@ use Illuminate\Support\Facades\DB;
  * Записывает supplier-results через ProcurementDetailStoreRepository и ProcurementPartyStoreRepository:
  * protocols по source_number, bids построчно, awards с ролью winner для известной организации.
  * Анонимный award сохраняет ранг; повторный разбор не стирает позднее обогащение winner_org_id.
- * Пустая вкладка даёт no-op. Document_version_id протокола, clarifications и cancellations
- * не заполняются: вкладка не содержит необходимых ссылок и фактов.
+ * Пустая вкладка даёт no-op. При однозначном совпадении документа закупки по номеру
+ * или дате публикации заполняется `prc_protocols.document_version_id`. Разъяснения
+ * и отмены не заполняются: вкладка не содержит необходимых ссылок и фактов.
  */
 final readonly class SupplierResultsProcessor
 {
@@ -39,6 +40,7 @@ final readonly class SupplierResultsProcessor
         private ProcurementStoreRepository $procurementStoreRepository,
         private ProcurementOutcomeEvaluator $outcomeEvaluator,
         private PartitionCoverage $partitions,
+        private ProtocolDocumentVersionResolver $protocolDocumentVersions = new ProtocolDocumentVersionResolver,
     ) {}
 
     public function process(Procurement $procurement, SupplierResultsData $data): void
@@ -89,14 +91,21 @@ final readonly class SupplierResultsProcessor
 
     private function storeProtocol(Procurement $procurement, ProtocolData $data, Carbon $occurredAt): Protocol
     {
+        $attributes = [
+            'type' => $data->type,
+            'signed_at' => $data->signedAt,
+            'published_at' => $data->publishedAt,
+        ];
+
+        $documentVersionId = $this->protocolDocumentVersions->resolve($procurement->id, $data);
+        if ($documentVersionId !== null) {
+            $attributes['document_version_id'] = $documentVersionId;
+        }
+
         $protocol = $this->detailStoreRepository->upsertProtocol(
             procurementId: $procurement->id,
             sourceNumber: $data->sourceNumber,
-            attributes: [
-                'type' => $data->type,
-                'signed_at' => $data->signedAt,
-                'published_at' => $data->publishedAt,
-            ],
+            attributes: $attributes,
         );
 
         if ($protocol->wasRecentlyCreated) {
