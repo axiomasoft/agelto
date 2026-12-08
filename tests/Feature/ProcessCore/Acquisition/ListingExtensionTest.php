@@ -13,12 +13,9 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\SnapshotConsistency;
 use App\Enums\Procurement\Process\Core\StageCode;
-use App\Enums\Procurement\ProcurementStatus;
 use App\Models\Procurement\Platform\Registry;
-use App\Models\Procurement\Platform\StatusMapping;
 use App\Repositories\Procurement\Crawler\RefreshRepository;
 use App\Repositories\Procurement\ProcurementReadRepository;
-use App\Services\Procurement\Acquisition\Status\StatusRemapper;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\DetailFixtures;
@@ -83,16 +80,6 @@ test('listing сохраняет typed extension, историю и действ
     expect($read->findLatestRevision($p->id)?->id)->toBe($before->id)
         ->and($p->refresh()->head_generation)->toBe($head)->and($p->revision_count)->toBe($revisions)
         ->and(DB::table('prc_events')->where('procurement_id', $p->id)->count())->toBe($events);
-
-    // A genuine mapping change creates exactly one revision, retaining the extension.
-    StatusMapping::query()->updateOrCreate(['registry_id' => $registry->id, 'source_stage' => $p->source_stage],
-        ['platform_id' => null, 'canonical_status' => 'evaluation']);
-    expect(app(StatusRemapper::class)->remap($p->id, $head))->toBeTrue()
-        ->and($p->refresh()->status)->toBe(ProcurementStatus::Evaluation)
-        ->and($p->head_generation)->toBe($head + 1)->and($p->revision_count)->toBe($revisions + 1)
-        ->and($read->findLatestRevision($p->id)?->snapshot['extension'])->toBe($before->snapshot['extension'])
-        ->and($before->fresh()?->snapshot)->toBe($before->snapshot)
-        ->and(DB::table('prc_eis_details')->where('procurement_id', $p->id)->value('etp_name'))->toBe('Current ETP');
 });
 
 test('explicit CompleteEmpty очищает extension, а следующий listing сохраняет именно пустой typed snapshot', function (): void {

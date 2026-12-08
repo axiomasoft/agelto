@@ -11,13 +11,13 @@ use App\Enums\Procurement\ProcurementStatus;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Platform\StatusMapping;
 use App\Models\Procurement\Procurement;
-use App\Services\Procurement\Acquisition\Status\StatusRemapper;
 use App\Services\Procurement\Acquisition\Status\UnmappedStatusReporter;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\StatusMappingService;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\DetailFixtures as F;
 use Tests\Support\ProcessCore\FinalizeFixtures;
+use Tests\Support\Procurement\SnapshotFactory;
 
 pest()->group('unknown-status-mapping');
 
@@ -40,7 +40,7 @@ test('fifty unknown statuses share one scoped incident and consume zero item fau
     expect(DB::table('prc_process_incidents')->where('kind', 'unmapped_status')->count())->toBe(2);
 });
 
-test('exact registry precedes default and remap publishes one coherent revision and event', function (): void {
+test('exact registry precedes default and a changed mapping publishes one coherent revision and event on the next ingest', function (): void {
     F::bind();
     $registry = Registry::factory()->eis()->create();
     StatusMapping::query()->create(['platform_id' => $registry->platform_id, 'registry_id' => null, 'source_stage' => 'mapped-fixture', 'canonical_status' => 'bidding']);
@@ -50,10 +50,11 @@ test('exact registry precedes default and remap publishes one coherent revision 
     $f = F::work($registry, 'remap', 'raw-remap');
     $p = $f['p'];
     StatusMapping::query()->where('registry_id', $registry->id)->where('source_stage', 'raw-remap')->update(['canonical_status' => 'evaluation']);
-    expect(app(StatusRemapper::class)->remap($p->id, $p->head_generation))->toBeTrue();
-    expect($p->refresh()->status)->toBe(ProcurementStatus::Evaluation)->and($p->revision_count)->toBe(2)
+    // Production applies a changed mapping on the next source observation (status refresh/detail), through the same
+    // SnapshotFinalizer path as this ingest.
+    $next = F::ingest(SnapshotFactory::make($registry, ['registryNumber' => 'remap', 'sourceStage' => 'raw-remap']));
+    expect($next->id)->toBe($p->id)->and($p->refresh()->status)->toBe(ProcurementStatus::Evaluation)->and($p->revision_count)->toBe(2)
         ->and(DB::table('prc_events')->where('procurement_id', $p->id)->where('event_type', 'status_changed')->count())->toBe(2);
-    expect(app(StatusRemapper::class)->remap($p->id, 1))->toBeFalse()
-        ->and(app(StatusRemapper::class)->remap($p->id, $p->head_generation))->toBeTrue()
-        ->and($p->refresh()->revision_count)->toBe(2);
+    F::ingest(SnapshotFactory::make($registry, ['registryNumber' => 'remap', 'sourceStage' => 'raw-remap']));
+    expect($p->refresh()->revision_count)->toBe(2);
 });
