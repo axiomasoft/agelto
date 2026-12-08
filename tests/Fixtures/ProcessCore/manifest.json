@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "04fb52507b70b4e477c0c39007e15d5a9383a89ddeaaab295b5eb85c552213bd",
+            "sha256": "ac6fac42ea0d310b655464968796405d4f6a439daadf673ba4553e26c1170d45",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -4712,19 +4712,6 @@
             "before_polish_sha256": "23a574a511b285e1ae795d9df471865cfaf15ec7b8bf656738796ed23e4b542a"
         },
         {
-            "path": "tests/Unit/Procurement/Analyzers/Estimate/SegmentAssemblerTest.php",
-            "scenarios": [
-                "граница ровно на overlap-странице — 2 верных сегмента без потери страницы",
-                "противоречивые маркеры на overlap-странице — раннее окно побеждает для start, позднее для end",
-                "смета, продолжающаяся через несколько discovery-окон (continuation) — 1 сегмент, не N",
-                "estimate_end без предшествующего estimate_start — сегмент помечен suspicious, страница не теряется",
-                "estimate_start без последующего estimate_end (конец документа) — сегмент suspicious, страницы не теряются",
-                "сегментация детерминирована — повторный вызов с тем же набором маркеров даёт тот же результат"
-            ],
-            "original_sha256": "5a430cbb5d371a2124af46da47be9f2a9468648f5b2bdf8e692417fa47e06733",
-            "before_polish_sha256": "5a430cbb5d371a2124af46da47be9f2a9468648f5b2bdf8e692417fa47e06733"
-        },
-        {
             "path": "tests/Unit/Procurement/Estimate/EstimateRowContractTest.php",
             "scenarios": [
                 "новое поле утверждённого списка валидируется (work_type_name, index_code, source_position_number)",
@@ -8766,6 +8753,12 @@
             "retired_in": "polish/test-suite relevance audit",
             "reason": "CardAnchorProbe and its test: no production caller, drift is reported through LoggingDriftCollector.",
             "historical_sha256": "ad6bd2d5482086ba6cc0de856f81d1cd9adadc7c56b6e5b663ac5e59f931ca98"
+        },
+        {
+            "path": "tests/Unit/Procurement/Analyzers/Estimate/SegmentAssemblerTest.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "SegmentAssembler/CoverageMap and the SegmentAssembler unit test: no production caller; chunk coverage is checked by ChunkCommitter and EstimatePublisher.",
+            "historical_sha256": "8051975f13b3f838a1596d172b362111c456ee9b4571d9dee26d7faa2f2e2363"
         }
     ],
     "contract_references": [

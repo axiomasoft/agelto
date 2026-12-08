@@ -42,7 +42,6 @@ use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Screening\PrepareRoutingMetrics;
-use App\Dto\Procurement\Analyzers\Estimate\DiscoveryMarkerLine;
 use App\Dto\Procurement\Analyzers\Estimate\EstimatePassport;
 use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
 use App\Dto\Procurement\Document\Download\DocumentHead;
@@ -83,7 +82,6 @@ use App\Enums\Procurement\Document\CoverageUnit;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Estimate\CalcMethod;
-use App\Enums\Procurement\Estimate\DiscoveryMarker;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
@@ -124,7 +122,6 @@ use App\Services\Llm\Schema\JsonSchemaGenerator;
 use App\Services\Llm\Schema\ProviderSchemaCompiler;
 use App\Services\Llm\Validation\SemanticValidator;
 use App\Services\Llm\Validation\StructuredTaskValidator;
-use App\Services\Procurement\Analyzers\Estimate\Core\SegmentAssembler;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
@@ -478,7 +475,7 @@ test('qpdf splits >120 page PDF deterministically without dropping pages or dupl
     }
 });
 
-test('ChunkStitcher skips read-only overlap, reconciles split boundary rows and missing_total_parent, and SegmentAssembler preserves 1-page estimates', function (): void {
+test('ChunkStitcher skips read-only overlap, reconciles split boundary rows and missing_total_parent', function (): void {
     resetTrack3Storage();
     $anchors = [
         'page:0' => 0,
@@ -576,16 +573,6 @@ test('ChunkStitcher skips read-only overlap, reconciles split boundary rows and 
         ->and($prov0['reconciled_boundary'] ?? false)->toBeFalse()
         ->and($prov1['reconciled_boundary'] ?? false)->toBeTrue()
         ->and($prov2['reconciled_boundary'] ?? false)->toBeFalse();
-
-    $singlePage = (new SegmentAssembler)->assemble([
-        new DiscoveryMarkerLine(2, DiscoveryMarker::EstimateStart, 'Одностраничная смета'),
-        new DiscoveryMarkerLine(2, DiscoveryMarker::EstimateEnd),
-    ], totalPages: 3);
-    expect($singlePage)->toBe([
-        ['ordinal' => 1, 'page_start' => 1, 'page_end' => 1, 'title' => null, 'suspicious' => true],
-        ['ordinal' => 2, 'page_start' => 2, 'page_end' => 2, 'title' => 'Одностраничная смета', 'suspicious' => false],
-        ['ordinal' => 3, 'page_start' => 3, 'page_end' => 3, 'title' => null, 'suspicious' => true],
-    ]);
 });
 
 test('WindowPlanner dense pages, CanonicalSchemaValidator limit, StructuredTaskValidator ordering, and AnalysisRepresentation', function (): void {

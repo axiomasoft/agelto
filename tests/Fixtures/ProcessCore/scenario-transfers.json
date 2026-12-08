@@ -23394,6 +23394,54 @@
             },
             "reason": "CardAnchorProbe had no production caller (no job, handler or command invokes it) and no document describes it; layout drift is reported through LoggingDriftCollector.",
             "contract": "Dead-code cleanup: CardAnchorProbe removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Procurement/Analyzers/Estimate/SegmentAssemblerTest.php",
+                "name": "граница ровно на overlap-странице — 2 верных сегмента без потери страницы"
+            },
+            "reason": "SegmentAssembler is not called by the current extraction pipeline (DiscoveryStep and WindowPlanner plan the windows; ChunkStitcher joins chunks); its marker-collapsing logic has no production caller and no document describes it.",
+            "contract": "Dead-code cleanup: SegmentAssembler removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Procurement/Analyzers/Estimate/SegmentAssemblerTest.php",
+                "name": "противоречивые маркеры на overlap-странице — раннее окно побеждает для start, позднее для end"
+            },
+            "reason": "SegmentAssembler is not called by the current extraction pipeline (DiscoveryStep and WindowPlanner plan the windows; ChunkStitcher joins chunks); its marker-collapsing logic has no production caller and no document describes it.",
+            "contract": "Dead-code cleanup: SegmentAssembler removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Procurement/Analyzers/Estimate/SegmentAssemblerTest.php",
+                "name": "смета, продолжающаяся через несколько discovery-окон (continuation) — 1 сегмент, не N"
+            },
+            "reason": "SegmentAssembler is not called by the current extraction pipeline (DiscoveryStep and WindowPlanner plan the windows; ChunkStitcher joins chunks); its marker-collapsing logic has no production caller and no document describes it.",
+            "contract": "Dead-code cleanup: SegmentAssembler removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Procurement/Analyzers/Estimate/SegmentAssemblerTest.php",
+                "name": "estimate_end без предшествующего estimate_start — сегмент помечен suspicious, страница не теряется"
+            },
+            "reason": "SegmentAssembler is not called by the current extraction pipeline (DiscoveryStep and WindowPlanner plan the windows; ChunkStitcher joins chunks); its marker-collapsing logic has no production caller and no document describes it.",
+            "contract": "Dead-code cleanup: SegmentAssembler removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Procurement/Analyzers/Estimate/SegmentAssemblerTest.php",
+                "name": "estimate_start без последующего estimate_end (конец документа) — сегмент suspicious, страницы не теряются"
+            },
+            "reason": "SegmentAssembler is not called by the current extraction pipeline (DiscoveryStep and WindowPlanner plan the windows; ChunkStitcher joins chunks); its marker-collapsing logic has no production caller and no document describes it.",
+            "contract": "Dead-code cleanup: SegmentAssembler removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Procurement/Analyzers/Estimate/SegmentAssemblerTest.php",
+                "name": "сегментация детерминирована — повторный вызов с тем же набором маркеров даёт тот же результат"
+            },
+            "reason": "SegmentAssembler is not called by the current extraction pipeline (DiscoveryStep and WindowPlanner plan the windows; ChunkStitcher joins chunks); its marker-collapsing logic has no production caller and no document describes it.",
+            "contract": "Dead-code cleanup: SegmentAssembler removed"
         }
     ]
 }

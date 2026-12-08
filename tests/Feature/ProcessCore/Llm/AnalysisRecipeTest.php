@@ -14,7 +14,6 @@ use App\Dto\Procurement\Ai\Output\MoneyDecimal;
 use App\Dto\Procurement\Ai\Output\QuantityDecimal;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
-use App\Dto\Procurement\Ai\Planning\CoverageMap;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
@@ -74,9 +73,6 @@ test('recipe roundtrip не читает изменившиеся prompt model a
 test('half-open typed ranges checkpoint codecs и hashes сохраняют input identity без rows accumulator', function (): void {
     $range = new RowRange(0, 4);
     [$left, $right] = $range->split();
-    expect((new CoverageMap($range, [$left, $right]))->complete())->toBeTrue()
-        ->and((new CoverageMap($range, [$left]))->complete())->toBeFalse()
-        ->and((new CoverageMap($range, [new RowRange(0, 5)]))->complete())->toBeFalse();
     expect([$left->fields(), $right->fields()])->toBe([['start' => 0, 'end' => 2], ['start' => 2, 'end' => 4]])
         ->and(fn () => new RowRange(1, 1))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new PageRange(-1, 4))->toThrow(InvalidArgumentException::class)
