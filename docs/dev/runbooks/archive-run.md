@@ -22,7 +22,8 @@ flowchart LR
 
 1. Сиды: `db:seed` (`BaseSeeder`) создаёт площадки, каталог LLM, промпты, словари, сопоставление статусов, дерево ОКПД2 и профили сбора ([профили](../crawling-pipeline.md#запуск-и-расписание)).
    Каталог прокси ЕИС ставит `EisCrawlerProxySeeder`: ему нужны `EIS_PROXY_SEED_OPERATOR` (id оператора) и
-   `DEFAULT_PROXY_URLS` — ровно три различных аутентифицированных SOCKS5-адреса; он создаёт профили маршрутов `eis.audit`
+   локальный JSON-файл `resources/proxies/list.json` (формат — в `resources/proxies/list.example.json`,
+   поддерживаются аутентифицированные `http`/`https`/`socks5`-прокси); он создаёт профили маршрутов `eis.audit`
    и `default` с бюджетами из `platforms.eis.budgets`. `EisAuditSeeder` добавляет профиль «ЕИС 44-ФЗ — CSV аудит
    (завершённые, ОКПД2 43)» с маршрутом `eis.audit`; перед повторным посевом остановите его прогон ([сетевой слой](../network-layer.md)).
 2. Откройте стадии: `php artisan platform:sync-catalog` (`listing`, `detail`, `status_refresh`) и

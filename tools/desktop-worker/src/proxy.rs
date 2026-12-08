@@ -5,7 +5,7 @@ use rustls::RootCertStore;
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName};
 use std::collections::HashMap;
-use std::net::{Ipv6Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -56,6 +56,18 @@ impl UpstreamProxyConfig {
         let raw = Zeroizing::new(format!("{username}:{password}"));
         let encoded = Zeroizing::new(STANDARD.encode(raw.as_bytes()));
         Ok(Zeroizing::new(format!("Basic {}", encoded.as_str())))
+    }
+
+    fn decode_basic_auth(&self) -> Option<(Zeroizing<String>, Zeroizing<String>)> {
+        let header = self.proxy_auth_header.as_ref()?;
+        let b64 = header.strip_prefix("Basic ")?;
+        let bytes = Zeroizing::new(STANDARD.decode(b64).ok()?);
+        let decoded = Zeroizing::new(String::from_utf8(bytes.to_vec()).ok()?);
+        let (user, pass) = decoded.split_once(':')?;
+        Some((
+            Zeroizing::new(user.to_string()),
+            Zeroizing::new(pass.to_string()),
+        ))
     }
 }
 
@@ -390,7 +402,7 @@ async fn handle_client(
     }
 
     let scheme_lower = config.scheme.to_ascii_lowercase();
-    if scheme_lower != "http" && scheme_lower != "https" {
+    if !matches!(scheme_lower.as_str(), "http" | "https" | "socks5" | "socks5h") {
         write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
         return;
     }
@@ -408,7 +420,22 @@ async fn handle_client(
     };
     let _ = tcp_upstream.set_nodelay(true);
 
-    if scheme_lower == "https" {
+    if scheme_lower == "socks5" || scheme_lower == "socks5h" {
+        forward_via_socks5(
+            &mut client,
+            &mut tcp_upstream,
+            is_connect,
+            target,
+            &req_head,
+            &req_trailing,
+            &config,
+            &profile,
+            &auth_tx,
+            &listener_cancel,
+            &cancel,
+        )
+        .await;
+    } else if scheme_lower == "https" {
         let Ok(server_name) = ServerName::try_from(config.host.clone()) else {
             write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
             return;
@@ -608,6 +635,310 @@ async fn forward_via_upstream<S>(
         _ = cancel.cancelled() => {}
         _ = tokio::io::copy_bidirectional(client, upstream) => {}
     }
+}
+
+enum Socks5HandshakeError {
+    AuthRejected,
+    Failed,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn forward_via_socks5<S>(
+    client: &mut TcpStream,
+    upstream: &mut S,
+    is_connect: bool,
+    target: &str,
+    req_head: &[u8],
+    req_trailing: &[u8],
+    config: &UpstreamProxyConfig,
+    profile: &str,
+    auth_tx: &mpsc::UnboundedSender<AuthFailureEvent>,
+    listener_cancel: &CancellationToken,
+    cancel: &CancellationToken,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (dest_host, dest_port, origin_head) = if is_connect {
+        let Some((host, port)) = parse_host_port(target) else {
+            write_simple_response(client, "HTTP/1.1 400 Bad Request", "").await;
+            return;
+        };
+        (host, port, None)
+    } else {
+        let Some((host, port, rebuilt)) = parse_http_target_and_origin_request(target, req_head)
+        else {
+            write_simple_response(client, "HTTP/1.1 400 Bad Request", "").await;
+            return;
+        };
+        (host, port, Some(rebuilt))
+    };
+
+    let auth = config.decode_basic_auth();
+    let hs_res = tokio::select! {
+        _ = listener_cancel.cancelled() => return,
+        _ = cancel.cancelled() => return,
+        res = tokio::time::timeout(
+            HANDSHAKE_TIMEOUT,
+            socks5_handshake(upstream, &dest_host, dest_port, auth.as_ref()),
+        ) => res,
+    };
+
+    match hs_res {
+        Ok(Ok(())) => {}
+        Ok(Err(Socks5HandshakeError::AuthRejected)) => {
+            let _ = auth_tx.send(AuthFailureEvent {
+                profile: profile.to_string(),
+                generation: config.generation.clone(),
+                detail: "SOCKS5 upstream proxy authentication rejected".to_string(),
+            });
+            write_simple_response(
+                client,
+                "HTTP/1.1 502 Bad Gateway",
+                "X-Agelto-Proxy-Error: proxy_auth_failed\r\n",
+            )
+            .await;
+            return;
+        }
+        _ => {
+            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
+            return;
+        }
+    }
+
+    if is_connect {
+        if client
+            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .await
+            .is_err()
+        {
+            return;
+        }
+        if !req_trailing.is_empty()
+            && (upstream.write_all(req_trailing).await.is_err() || upstream.flush().await.is_err())
+        {
+            return;
+        }
+    } else if let Some(rebuilt) = origin_head {
+        if upstream.write_all(&rebuilt).await.is_err() {
+            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
+            return;
+        }
+        if !req_trailing.is_empty() && upstream.write_all(req_trailing).await.is_err() {
+            return;
+        }
+        if upstream.flush().await.is_err() {
+            return;
+        }
+    }
+
+    tokio::select! {
+        _ = listener_cancel.cancelled() => {}
+        _ = cancel.cancelled() => {}
+        _ = tokio::io::copy_bidirectional(client, upstream) => {}
+    }
+}
+
+async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    upstream: &mut S,
+    dest_host: &str,
+    dest_port: u16,
+    auth: Option<&(Zeroizing<String>, Zeroizing<String>)>,
+) -> std::result::Result<(), Socks5HandshakeError> {
+    // 1. Greeting (RFC 1928)
+    let greeting: &[u8] = if auth.is_some() {
+        &[0x05, 0x02, 0x00, 0x02]
+    } else {
+        &[0x05, 0x01, 0x00]
+    };
+    upstream
+        .write_all(greeting)
+        .await
+        .map_err(|_| Socks5HandshakeError::Failed)?;
+    upstream
+        .flush()
+        .await
+        .map_err(|_| Socks5HandshakeError::Failed)?;
+
+    let mut method_resp = [0u8; 2];
+    upstream
+        .read_exact(&mut method_resp)
+        .await
+        .map_err(|_| Socks5HandshakeError::Failed)?;
+    if method_resp[0] != 0x05 {
+        return Err(Socks5HandshakeError::Failed);
+    }
+
+    // 2. Optional Username/Password authentication (RFC 1929)
+    match method_resp[1] {
+        0x00 => {}
+        0x02 => {
+            let Some((user, pass)) = auth else {
+                return Err(Socks5HandshakeError::AuthRejected);
+            };
+            let u_bytes = user.as_bytes();
+            let p_bytes = pass.as_bytes();
+            if u_bytes.len() > 255 || p_bytes.len() > 255 {
+                return Err(Socks5HandshakeError::AuthRejected);
+            }
+            let mut auth_req = Zeroizing::new(Vec::with_capacity(3 + u_bytes.len() + p_bytes.len()));
+            auth_req.push(0x01);
+            auth_req.push(u_bytes.len() as u8);
+            auth_req.extend_from_slice(u_bytes);
+            auth_req.push(p_bytes.len() as u8);
+            auth_req.extend_from_slice(p_bytes);
+            upstream
+                .write_all(&auth_req)
+                .await
+                .map_err(|_| Socks5HandshakeError::Failed)?;
+            upstream
+                .flush()
+                .await
+                .map_err(|_| Socks5HandshakeError::Failed)?;
+
+            let mut auth_resp = [0u8; 2];
+            upstream
+                .read_exact(&mut auth_resp)
+                .await
+                .map_err(|_| Socks5HandshakeError::Failed)?;
+            if auth_resp[1] != 0x00 {
+                return Err(Socks5HandshakeError::AuthRejected);
+            }
+        }
+        0xFF => return Err(Socks5HandshakeError::AuthRejected),
+        _ => return Err(Socks5HandshakeError::Failed),
+    }
+
+    // 3. CONNECT command (remote DNS via ATYP=0x03 for hostnames so DNS never leaks locally)
+    let mut req = Vec::with_capacity(7 + dest_host.len());
+    req.extend_from_slice(&[0x05, 0x01, 0x00]);
+    if let Ok(ip4) = dest_host.parse::<Ipv4Addr>() {
+        req.push(0x01);
+        req.extend_from_slice(&ip4.octets());
+    } else if let Ok(ip6) = dest_host.parse::<Ipv6Addr>() {
+        req.push(0x04);
+        req.extend_from_slice(&ip6.octets());
+    } else {
+        let host_bytes = dest_host.as_bytes();
+        if host_bytes.is_empty() || host_bytes.len() > 255 {
+            return Err(Socks5HandshakeError::Failed);
+        }
+        req.push(0x03);
+        req.push(host_bytes.len() as u8);
+        req.extend_from_slice(host_bytes);
+    }
+    req.extend_from_slice(&dest_port.to_be_bytes());
+    upstream
+        .write_all(&req)
+        .await
+        .map_err(|_| Socks5HandshakeError::Failed)?;
+    upstream
+        .flush()
+        .await
+        .map_err(|_| Socks5HandshakeError::Failed)?;
+
+    let mut head = [0u8; 4];
+    upstream
+        .read_exact(&mut head)
+        .await
+        .map_err(|_| Socks5HandshakeError::Failed)?;
+    if head[0] != 0x05 || head[1] != 0x00 {
+        return Err(Socks5HandshakeError::Failed);
+    }
+
+    match head[3] {
+        0x01 => {
+            let mut rest = [0u8; 6];
+            upstream
+                .read_exact(&mut rest)
+                .await
+                .map_err(|_| Socks5HandshakeError::Failed)?;
+        }
+        0x04 => {
+            let mut rest = [0u8; 18];
+            upstream
+                .read_exact(&mut rest)
+                .await
+                .map_err(|_| Socks5HandshakeError::Failed)?;
+        }
+        0x03 => {
+            let mut len = [0u8; 1];
+            upstream
+                .read_exact(&mut len)
+                .await
+                .map_err(|_| Socks5HandshakeError::Failed)?;
+            let mut rest = vec![0u8; len[0] as usize + 2];
+            upstream
+                .read_exact(&mut rest)
+                .await
+                .map_err(|_| Socks5HandshakeError::Failed)?;
+        }
+        _ => return Err(Socks5HandshakeError::Failed),
+    }
+
+    Ok(())
+}
+
+fn parse_host_port(target: &str) -> Option<(String, u16)> {
+    let trimmed = target.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (host, port_part) = rest.split_once("]:")?;
+        let port: u16 = port_part.parse().ok()?;
+        if host.is_empty() || port == 0 {
+            return None;
+        }
+        return Some((host.to_string(), port));
+    }
+    let (host, port_part) = trimmed.rsplit_once(':')?;
+    let port: u16 = port_part.parse().ok()?;
+    if host.is_empty() || port == 0 {
+        return None;
+    }
+    Some((host.to_string(), port))
+}
+
+fn parse_http_target_and_origin_request(
+    target: &str,
+    req_head: &[u8],
+) -> Option<(String, u16, Vec<u8>)> {
+    let url = reqwest::Url::parse(target).ok()?;
+    if url.scheme() != "http" {
+        return None;
+    }
+    let host = url.host_str()?.to_string();
+    let port = url.port_or_known_default().unwrap_or(80);
+    let mut origin_target = url.path().to_string();
+    if origin_target.is_empty() {
+        origin_target.push('/');
+    }
+    if let Some(q) = url.query() {
+        origin_target.push('?');
+        origin_target.push_str(q);
+    }
+
+    let text = String::from_utf8_lossy(req_head);
+    let mut lines = text.split("\r\n");
+    let first_line = lines.next()?;
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next()?;
+    let _old_target = parts.next()?;
+    let version = parts.next()?;
+
+    let mut out = format!("{method} {origin_target} {version}\r\n");
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        if let Some((name, _)) = line.split_once(':')
+            && (name.eq_ignore_ascii_case("proxy-connection")
+                || name.eq_ignore_ascii_case("proxy-authorization"))
+        {
+            continue;
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str("\r\n");
+    Some((host, port, out.into_bytes()))
 }
 
 async fn read_http_head<S: AsyncRead + Unpin>(
@@ -1195,6 +1526,88 @@ mod tests {
         assert!(resp.contains("max_connections_exceeded"));
 
         drop(held);
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn tunnels_connect_through_authenticated_socks5_upstream() {
+        let socks_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socks_port = socks_listener.local_addr().unwrap().port();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = socks_listener.accept().await.unwrap();
+            let mut greet = [0u8; 4];
+            sock.read_exact(&mut greet).await.unwrap();
+            assert_eq!(greet, [0x05, 0x02, 0x00, 0x02]);
+            sock.write_all(&[0x05, 0x02]).await.unwrap();
+
+            let mut auth_head = [0u8; 2];
+            sock.read_exact(&mut auth_head).await.unwrap();
+            assert_eq!(auth_head[0], 0x01);
+            let mut u = vec![0u8; auth_head[1] as usize];
+            sock.read_exact(&mut u).await.unwrap();
+            let mut plen = [0u8; 1];
+            sock.read_exact(&mut plen).await.unwrap();
+            let mut p = vec![0u8; plen[0] as usize];
+            sock.read_exact(&mut p).await.unwrap();
+            assert_eq!(String::from_utf8(u).unwrap(), "socks_user");
+            assert_eq!(String::from_utf8(p).unwrap(), "socks_pass");
+            sock.write_all(&[0x01, 0x00]).await.unwrap();
+
+            let mut cmd = [0u8; 5];
+            sock.read_exact(&mut cmd).await.unwrap();
+            assert_eq!(&cmd[..4], &[0x05, 0x01, 0x00, 0x03]);
+            let mut domain = vec![0u8; cmd[4] as usize];
+            sock.read_exact(&mut domain).await.unwrap();
+            assert_eq!(String::from_utf8(domain).unwrap(), "zakupki.gov.ru");
+            let mut dport = [0u8; 2];
+            sock.read_exact(&mut dport).await.unwrap();
+            assert_eq!(u16::from_be_bytes(dport), 443);
+
+            sock.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0])
+                .await
+                .unwrap();
+
+            let mut payload = [0u8; 4];
+            sock.read_exact(&mut payload).await.unwrap();
+            assert_eq!(&payload, b"PING");
+            sock.write_all(b"PONG").await.unwrap();
+        });
+
+        let (auth_tx, _auth_rx) = mpsc::unbounded_channel();
+        let mut manager = ProxyManager::new(auth_tx);
+        let auth_hdr = UpstreamProxyConfig::build_basic_auth("socks_user", "socks_pass").unwrap();
+        let local_port = manager
+            .set_active(
+                "socks-prof",
+                UpstreamProxyConfig {
+                    generation: "b1:r1:e1:c1".to_string(),
+                    route_id: None,
+                    scheme: "socks5".to_string(),
+                    host: "127.0.0.1".to_string(),
+                    port: socks_port,
+                    credential_version: Some(1),
+                    proxy_auth_header: Some(auth_hdr),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+
+        let mut client = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        client
+            .write_all(b"CONNECT zakupki.gov.ru:443 HTTP/1.1\r\nHost: zakupki.gov.ru:443\r\n\r\n")
+            .await
+            .unwrap();
+        let (head, _) = read_http_head(&mut client).await.unwrap().unwrap();
+        assert_eq!(parse_response_status(&head), Some(200));
+
+        client.write_all(b"PING").await.unwrap();
+        let mut pong = [0u8; 4];
+        client.read_exact(&mut pong).await.unwrap();
+        assert_eq!(&pong, b"PONG");
+
+        server.await.unwrap();
         manager.shutdown().await;
     }
 }
