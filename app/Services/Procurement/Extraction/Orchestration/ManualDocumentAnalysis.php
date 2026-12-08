@@ -15,7 +15,6 @@ use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -35,7 +34,6 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         private RerunAnalysisAction $reruns,
         private RunStoreRepository $runs,
         private ProcessTransaction $transactions,
-        private AnalysisTargetSelector $selector,
     ) {}
 
     public function request(int $documentId, ProcessUuid $commandId, PinnedLlmContext $context, int $actorId, bool $forceFresh = false): void
@@ -51,10 +49,7 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
      */
     public function requestRoutedRerun(Analysis $analysis, int $actorId): void
     {
-        $candidate = $this->analyses->rerunCandidate($analysis->document_version_id)
-            ?? throw new InvalidArgumentException('Для повторного анализа нужно подготовленное представление документа.');
-
-        $this->requestRerun($analysis, $this->selector->selectForDocument($candidate), $actorId);
+        $this->requestRerun($analysis, $this->reruns->routedContextForVersion($analysis->document_version_id), $actorId);
     }
 
     public function requestRerun(Analysis $analysis, PinnedLlmContext $context, int $actorId): void

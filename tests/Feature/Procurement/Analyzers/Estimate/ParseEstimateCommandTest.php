@@ -9,6 +9,8 @@ use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
+use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
 use App\Dto\Procurement\Ai\Output\DiscoveredPage;
@@ -28,6 +30,7 @@ use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Models\Llm\Provider;
@@ -38,12 +41,14 @@ use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Providers\OpenAiResponsesClient;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Support\Numbers\EstimateBcMath;
+use ArrayObject;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\Artisan;
@@ -132,7 +137,7 @@ test('ParseEstimateCommand и AnalysisConfiguration сохраняют v2-пол
     $command = app(ParseEstimateCommand::class);
     $resolver = new ReflectionMethod($command, 'resolveDryRunProfile');
     /** @var array{context: PinnedLlmContext, pricing: PricingSnapshot, origin: string} $terra */
-    $terra = $resolver->invoke($command, 'gpt-6.1-terra');
+    $terra = $resolver->invoke($command, 'gpt-6.1-terra', new LocalAnalysisInput(RepresentationKind::Text, 1, 0, '{}'));
 
     $usage300k = new ProviderUsage(300_000, 0, 0, 0, 0, false);
     expect($terra['pricing']->schemaVersion)->toBe(2)
@@ -178,6 +183,77 @@ test('ParseEstimateCommand и AnalysisConfiguration сохраняют v2-пол
     $direct = (new AnalysisConfiguration)->connections['terra_direct'];
     expect($direct->pricing->longContextThresholdTokens)->toBe(272_000)
         ->and($direct->pricing->calculateActualCost($usage300k))->toBe('0.60000000');
+});
+
+test('estimate:parse dry-run без --profile выбирает цель маршрутизацией, а явный --profile остаётся явным', function (): void {
+    $xlsxPath = sys_get_temp_dir().'/parse_estimate_'.bin2hex(random_bytes(6)).'.xlsx';
+    $writer = new Writer;
+    $writer->openToFile($xlsxPath);
+    $writer->addRow(Row::fromValues(['№', 'Наименование', 'Ед. изм.', 'Кол-во', 'Сумма']));
+    $writer->addRow(Row::fromValues(['1', 'Разработка грунта', '1000 м3', '2', '15000.00']));
+    $writer->close();
+
+    $routed = new PinnedLlmContext('openai', 'routed-account', 'v1', 'routed-model', 'route/1', ['max_output_tokens' => 4096], []);
+    $profile = new RequestProfile('fixture.routed', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    $pricing = new PricingSnapshot(
+        currency: 'USD',
+        version: 'route/1',
+        purpose: OperationPurpose::Generate,
+        inputMaxTokens: 128_000,
+        outputMaxTokens: 4096,
+        thinkingMaxTokens: 4096,
+        thinkingIncludedInOutput: true,
+        inputPerMillion: 1_000_000,
+        outputPerMillion: 5_000_000,
+        thinkingPerMillion: 5_000_000,
+        fixedCharge: 0,
+        cacheCreateCharge: 0,
+        storageTokenHoursMax: 0,
+        storagePerTokenHour: 0,
+        boundEvidence: 'catalog:routed-model',
+        validUntil: '2027-12-31T23:59:59Z',
+    );
+    app(AnalysisProviderConnections::class)->register(
+        new AnalysisProviderConnection($routed, 'https://api.openai.com', $pricing, '', $profile, 'fixture-secret'),
+        name: 'routed',
+    );
+    $seen = new ArrayObject;
+    $this->app->instance(AnalysisTargetSelector::class, new readonly class($routed, $seen) implements AnalysisTargetSelector
+    {
+        /** @param ArrayObject<int, LocalAnalysisInput> $seen */
+        public function __construct(private PinnedLlmContext $context, private ArrayObject $seen) {}
+
+        public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            return $this->context;
+        }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+        {
+            $this->seen[] = $input;
+
+            return $this->context;
+        }
+    });
+
+    try {
+        $exitCode = Artisan::call('estimate:parse', ['source' => $xlsxPath, '--dry-run' => true, '--json' => true]);
+        $output = Artisan::output();
+        expect($exitCode)->toBe(0, $output);
+        $decoded = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
+        expect($decoded['model'])->toBe('routed-model')
+            ->and($seen)->toHaveCount(1)
+            ->and($seen[0]->kind)->toBe(RepresentationKind::Text);
+
+        $explicitExit = Artisan::call('estimate:parse', ['source' => $xlsxPath, '--profile' => 'openai', '--dry-run' => true, '--json' => true]);
+        $explicitOutput = Artisan::output();
+        expect($explicitExit)->toBe(0, $explicitOutput);
+        $explicit = json_decode($explicitOutput, true, flags: JSON_THROW_ON_ERROR);
+        expect($explicit['model'])->toBe('gpt-6-luna')
+            ->and($seen)->toHaveCount(1);
+    } finally {
+        @unlink($xlsxPath);
+    }
 });
 
 test('команда estimate:parse поддерживает gsfx и pdf в режиме dry-run по умолчанию', function (): void {

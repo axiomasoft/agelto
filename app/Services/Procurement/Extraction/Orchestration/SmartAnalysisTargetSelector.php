@@ -8,7 +8,9 @@ use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PromptSnapshot;
 use App\Dto\Llm\Routing\AllTargetsExhausted;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
+use App\Dto\Procurement\Ai\Execution\RepresentationRoutingMetrics;
 use App\Enums\Llm\ComplexityTier;
 use App\Enums\Llm\CorePromptStep;
 use App\Enums\Llm\TaskPurpose;
@@ -52,7 +54,32 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             [$candidate->representationId],
         );
 
-        $isStructuredNative = $repr?->nullableString('kind') === RepresentationKind::StructuredXml->value && $this->deterministicNativeEnabled();
+        return $this->selectForScreeningTriage($repr === null ? null : new RepresentationRoutingMetrics(
+            kind: RepresentationKind::tryFrom($repr->nullableString('kind') ?? ''),
+            pageCount: $repr->nullableInt('page_count'),
+            tokenEstimate: $repr->nullableInt('token_estimate'),
+            sizeBytes: $repr->nullableInt('size_bytes'),
+            coverageManifestJson: $repr->nullableString('coverage_manifest'),
+            metaJson: $repr->nullableString('meta'),
+        ), $candidate->documentVersionId);
+    }
+
+    public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+    {
+        return $this->selectForScreeningTriage(new RepresentationRoutingMetrics(
+            kind: $input->kind,
+            pageCount: $input->pageCount,
+            tokenEstimate: null,
+            sizeBytes: $input->sizeBytes,
+            coverageManifestJson: $input->coverageManifestJson,
+            metaJson: null,
+        ), null);
+    }
+
+    /** Screening-triage admission routing; routing inputs are recorded only for a stored version. */
+    private function selectForScreeningTriage(?RepresentationRoutingMetrics $repr, ?int $documentVersionId): PinnedLlmContext
+    {
+        $isStructuredNative = $repr?->kind === RepresentationKind::StructuredXml && $this->deterministicNativeEnabled();
 
         [$pageCount, $isScanned, $fullDocumentTokens] = $this->extractDocumentMetrics($repr);
         $screeningInputTokens = $this->estimateScreeningInputTokens($repr, $fullDocumentTokens);
@@ -65,10 +92,12 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             pageCount: $pageCount,
             expectedPrefixReuses: 1,
             isScanned: $isScanned,
-            documentVersionId: $candidate->documentVersionId,
+            documentVersionId: $documentVersionId,
         );
 
-        $this->requests->storeDocumentRoutingInputs($candidate->documentVersionId, $selectionRequest);
+        if ($documentVersionId !== null) {
+            $this->requests->storeDocumentRoutingInputs($documentVersionId, $selectionRequest);
+        }
 
         if ($isStructuredNative && ! $this->hasActiveScreeningPolicy()) {
             return $this->deterministicNativeContext();
@@ -92,20 +121,20 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
     /**
      * @return array{0: int, 1: bool, 2: int}
      */
-    private function extractDocumentMetrics(?LedgerRow $repr): array
+    private function extractDocumentMetrics(?RepresentationRoutingMetrics $repr): array
     {
         if ($repr === null) {
             return [1, false, 0];
         }
 
-        $manifest = $this->decodeJson($repr->nullableString('coverage_manifest'));
-        $meta = $this->decodeJson($repr->nullableString('meta'));
+        $manifest = $this->decodeJson($repr->coverageManifestJson);
+        $meta = $this->decodeJson($repr->metaJson);
 
         $coverageUnit = is_string($manifest['unit'] ?? null) ? $manifest['unit'] : null;
         $sourceUnits = is_int($manifest['source_units'] ?? null) ? $manifest['source_units'] : null;
         $pageCount = max(
             1,
-            $repr->nullableInt('page_count')
+            $repr->pageCount
                 ?? (is_int($meta['page_count'] ?? null) ? $meta['page_count'] : null)
                 ?? ($coverageUnit === 'page' ? $sourceUnits : null)
                 ?? 1,
@@ -134,13 +163,13 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
             $isScanned = ($meta['is_scanned'] ?? $meta['scanned'] ?? false) === true;
         }
 
-        $tokenEstimate = $repr->nullableInt('token_estimate');
+        $tokenEstimate = $repr->tokenEstimate;
         if ($tokenEstimate !== null && $tokenEstimate > 0) {
             $estimatedInputTokens = $tokenEstimate;
         } else {
-            $sizeBytes = max(0, $repr->nullableInt('size_bytes') ?? 0);
+            $sizeBytes = max(0, $repr->sizeBytes ?? 0);
             $bytesBased = (int) ceil($sizeBytes / 4);
-            $isGridOrNonPaged = $repr->nullableString('kind') === RepresentationKind::TextGrid->value
+            $isGridOrNonPaged = $repr->kind === RepresentationKind::TextGrid
                 || ($coverageUnit !== null && $coverageUnit !== 'page');
 
             if ($isGridOrNonPaged) {
@@ -159,9 +188,9 @@ final readonly class SmartAnalysisTargetSelector implements AnalysisTargetSelect
      * Sizes Screening triage admission from the bounded ScreeningPreviewBuilder payload
      * plus screening prompt & schema instead of the full multi-hundred-page document.
      */
-    private function estimateScreeningInputTokens(?LedgerRow $repr, int $fullDocumentTokens): int
+    private function estimateScreeningInputTokens(?RepresentationRoutingMetrics $repr, int $fullDocumentTokens): int
     {
-        $sizeBytes = $repr !== null ? max(0, $repr->nullableInt('size_bytes') ?? 0) : 0;
+        $sizeBytes = $repr !== null ? max(0, $repr->sizeBytes ?? 0) : 0;
         // Bounded preview is <= 32,768 chars (~65,536 UTF-8 Cyrillic bytes max).
         $maxPreviewBytes = ScreeningPreviewBuilder::MAX_PREVIEW_CHARS * 2;
         $boundedPreviewBytes = $sizeBytes > 0

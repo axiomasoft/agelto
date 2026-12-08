@@ -8,6 +8,7 @@ use App\Dto\Llm\Requests\TaskSnapshot;
 use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
@@ -495,6 +496,11 @@ test('ScreeningHandler при NativeParseException логирует native_parse
         {
             return $this->llm;
         }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+        {
+            return $this->llm;
+        }
     });
 
     $xml = '<?xml version="1.0" encoding="UTF-8"?><ExplanatoryNote xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="ExplanatoryNote-2026.xsd"><GeneralInfo><Name>Пояснительная записка</Name></GeneralInfo></ExplanatoryNote>';
@@ -564,6 +570,11 @@ test('NativeParseException -> LLM estimate-positive fallback сохраняет 
         public function __construct(private PinnedLlmContext $llm) {}
 
         public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            return $this->llm;
+        }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
         {
             return $this->llm;
         }
@@ -866,6 +877,11 @@ test('ScreeningHandler возобновляет и потребляет pinned p
         public function __construct(private PinnedLlmContext $llm) {}
 
         public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            return $this->llm;
+        }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
         {
             return $this->llm;
         }

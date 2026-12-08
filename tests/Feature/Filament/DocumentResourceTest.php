@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\SourceDocumentKey;
@@ -38,6 +39,7 @@ use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
+use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
@@ -187,6 +189,11 @@ test('«Перезапустить разбор» выбирает модель 
         {
             return $this->context;
         }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+        {
+            return $this->context;
+        }
     });
 
     procurementDocumentViewer(OperatorRole::class);
@@ -303,4 +310,34 @@ test('анализ можно поставить в очередь до скач
         ->and(DB::table('prc_process_work')->where('stage', 'download')->where('document_id', $document->id)->count())->toBe(1)
         ->and(DB::table('prc_analysis_runs')->count())->toBe(0);
     Http::assertNothingSent();
+});
+
+test('повторный прогон эталона через RerunAnalysisAction выбирает модель маршрутизацией, а не профилем окружения', function (): void {
+    [, $initialRun, $accepted] = AiUiFixtures::accepted();
+    $envProfile = new PinnedLlmContext('gemini', 'default-account', 'v1beta', 'env-model', 'route/1', [], []);
+    $routed = new PinnedLlmContext('gemini', 'routed-account', 'v1beta', 'routed-model', 'route/1', [], []);
+    $profile = new RequestProfile('fixture.default', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    app(AnalysisProviderConnections::class)->register(
+        new AnalysisProviderConnection($envProfile, 'https://fixture.test', FinancialFixtures::pricing(), '', $profile, 'fixture-secret'),
+        preferred: true,
+    );
+    $this->app->instance(AnalysisTargetSelector::class, new readonly class($routed) implements AnalysisTargetSelector
+    {
+        public function __construct(private PinnedLlmContext $context) {}
+
+        public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            return $this->context;
+        }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+        {
+            return $this->context;
+        }
+    });
+
+    app(RerunAnalysisAction::class)->run($accepted);
+
+    $new = AnalysisRun::query()->where('supersedes_run_id', $initialRun->id)->sole();
+    expect(data_get($new->recipe_json, 'llm.model'))->toBe('routed-model');
 });

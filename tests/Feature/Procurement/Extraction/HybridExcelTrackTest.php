@@ -7,6 +7,7 @@ use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Output\ColumnMapperColumns;
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
@@ -492,6 +493,11 @@ test('сквозной Process Core Track 2a: 1 вызов column_mapper -> Publ
         {
             return $this->llm;
         }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+        {
+            return $this->llm;
+        }
     });
     $connections = app(AnalysisProviderConnections::class);
     $profile = new RequestProfile('fixture.analysis', 1, 2, 3, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
@@ -648,6 +654,11 @@ test('сквозной Process Core: при >5% ошибок Track 2a автом
         public function __construct(private PinnedLlmContext $llm) {}
 
         public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            return $this->llm;
+        }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
         {
             return $this->llm;
         }

@@ -4,14 +4,9 @@ declare(strict_types=1);
 
 namespace App\Actions\Procurement\Estimate;
 
-use App\Dto\Llm\Requests\PinnedLlmContext;
-use App\Dto\Llm\Routing\AllTargetsExhausted;
-use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use App\Enums\Llm\ComplexityTier;
-use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
@@ -24,10 +19,9 @@ use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Ai\DocumentAnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
-use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -51,8 +45,7 @@ final readonly class RetryPipelineFailuresAction
         private ManualDocumentAnalysis $manualAnalysis,
         private DocumentAnalysisRequestRepository $analysisRequests,
         private AnalysisRunReadRepository $analysisRuns,
-        private AnalysisProviderConnections $connections,
-        private SmartTargetResolver $targetResolver,
+        private RerunAnalysisAction $reruns,
         private ProcessTransaction $transactions,
         private RunStoreRepository $runs,
     ) {}
@@ -193,7 +186,6 @@ final readonly class RetryPipelineFailuresAction
         }
 
         if ($canRequeueDiscrepancies && $selection['discrepancy_targets'] !== []) {
-            $context = $this->resolveRetryContext();
             foreach ($selection['discrepancy_targets'] as $target) {
                 $docId = $target['document_id'];
                 $versionId = $target['version_id'];
@@ -207,8 +199,7 @@ final readonly class RetryPipelineFailuresAction
                 }
 
                 if (
-                    $context === null
-                    || $this->analysisRequests->hasPending($docId)
+                    $this->analysisRequests->hasPending($docId)
                     || $this->analysisRuns->findActive($versionId) !== null
                 ) {
                     $skipped++;
@@ -217,6 +208,7 @@ final readonly class RetryPipelineFailuresAction
                 }
 
                 try {
+                    $context = $this->reruns->routedContextForVersion($versionId);
                     $this->manualAnalysis->request(
                         documentId: $docId,
                         commandId: $itemCommandId,
@@ -283,30 +275,5 @@ final readonly class RetryPipelineFailuresAction
             'work_targets' => $workTargets,
             'discrepancy_targets' => $discrepancyTargets,
         ];
-    }
-
-    private function resolveRetryContext(): ?PinnedLlmContext
-    {
-        $resolved = $this->targetResolver->resolve(new TargetSelectionRequest(
-            docType: 'estimate',
-            purpose: TaskPurpose::AttachedFull,
-            tier: ComplexityTier::High,
-        ));
-        if ($resolved instanceof AllTargetsExhausted) {
-            $resolved = $this->targetResolver->resolve(new TargetSelectionRequest(
-                docType: 'estimate',
-                purpose: TaskPurpose::Rows,
-                tier: ComplexityTier::High,
-            ));
-        }
-        if (! $resolved instanceof AllTargetsExhausted) {
-            return SmartTargetResolver::toPinnedContext($resolved);
-        }
-
-        try {
-            return $this->connections->preferred()->context;
-        } catch (\Throwable) {
-            return null;
-        }
     }
 }
