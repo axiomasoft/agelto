@@ -524,13 +524,13 @@ test('RetryPipelineFailuresAction и TelemetryService ограничиваютс
         ->and(collect($telemetry['recent_failures'])->pluck('id')->all())->not->toContain($listingFail->value->value);
 
     $firstRetry = app(RetryPipelineFailuresAction::class)->execute($operator, ProcessUuid::random(), 'Первый повтор');
-    expect($firstRetry)->toBe(['retried_work_items' => 1, 'requeued_discrepancy_estimates' => 0, 'skipped' => 0])
+    expect($firstRetry)->toBe(['retried_work_items' => 1, 'requeued_discrepancy_estimates' => 0, 'skipped' => 0, 'skip_reasons' => []])
         ->and(DB::table('prc_process_work')->where('work_identity->manual_retry->retry_of_work_id', $listingFail->value->value)->count())->toBe(0)
         ->and(DB::table('prc_process_work')->where('work_identity->manual_retry->retry_of_work_id', $prepareFail->value->value)->count())->toBe(1);
 
     // Second retry with a DIFFERENT commandId must NOT re-retry the already-retried prepare failure!
     $secondRetry = app(RetryPipelineFailuresAction::class)->execute($operator, ProcessUuid::random(), 'Повторный запуск');
-    expect($secondRetry)->toBe(['retried_work_items' => 0, 'requeued_discrepancy_estimates' => 0, 'skipped' => 0]);
+    expect($secondRetry)->toBe(['retried_work_items' => 0, 'requeued_discrepancy_estimates' => 0, 'skipped' => 0, 'skip_reasons' => []]);
 
     // 4. Top-up idempotency via submission_id
     $provider = Provider::factory()->create(['code' => 'topup-idem', 'driver' => 'openai']);
