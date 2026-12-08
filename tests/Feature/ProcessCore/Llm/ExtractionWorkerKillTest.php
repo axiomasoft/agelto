@@ -129,17 +129,8 @@ test('SIGKILL of the real extraction runner resumes the same work with zero addi
             .'$outcome=app(\App\Services\Procurement\Process\Execution\WorkRunner::class)->runDelivery($delivery);'
             .'$work=\Tests\Support\ProcessCore\ExecutionFixtures::work($delivery->workId);'
             .'return ["unexpected_survival"=>$outcome->value,"state"=>$work->state,"reason"=>$work->reason_code];';
-        $survived = null;
-        $killObserved = false;
-        $failureDetail = '';
-        try {
-            $survived = ConcurrentTransactions::execute($code);
-        } catch (RuntimeException $failure) {
-            $killObserved = true;
-            $failureDetail = $failure->getMessage();
-        }
-        expect($survived)->toBeNull(json_encode($survived, JSON_THROW_ON_ERROR))->and($killObserved)->toBeTrue();
-        expect($server->receipts())->toHaveCount(1, $failureDetail)
+        ConcurrentTransactions::executeKilled($code);
+        expect($server->receipts())->toHaveCount(1)
             ->and(ExecutionFixtures::work($work)->state)->toBe('running')
             ->and(DB::table('prc_analysis_chunks')->count())->toBe(0)
             ->and(DB::table('llm_provider_calls')->value('receipt_state'))->toBe('verified')

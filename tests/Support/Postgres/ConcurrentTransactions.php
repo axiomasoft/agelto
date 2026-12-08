@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support\Postgres;
 
 use Illuminate\Support\Facades\ParallelTesting;
+use LogicException;
 use RuntimeException;
 use Tests\Support\TestEnvironmentGuard;
 
@@ -16,6 +17,40 @@ use Tests\Support\TestEnvironmentGuard;
  */
 final class ConcurrentTransactions
 {
+    /**
+     * Runs a worker that must be killed by SIGKILL. A clean exit, a non-zero exit or a failed setup throws
+     * LogicException with the worker's output, so a guard or bootstrap error can never pass for the kill.
+     */
+    public static function executeKilled(string $code): void
+    {
+        $process = self::open(code: $code, waitForBarrier: false);
+        try {
+            $stdout = stream_get_contents($process['pipes'][1]);
+            $stderr = stream_get_contents($process['pipes'][2]);
+            // EOF on the pipes does not guarantee the child is already reaped.
+            $deadline = hrtime(true) + 5_000_000_000;
+            do {
+                $status = proc_get_status($process['process']);
+                if (! $status['running']) {
+                    break;
+                }
+                usleep(10_000);
+            } while (hrtime(true) < $deadline);
+            proc_close($process['process']);
+        } finally {
+            self::cleanupScript($process['script']);
+        }
+
+        if ($status['running'] || ! $status['signaled'] || $status['termsig'] !== SIGKILL) {
+            throw new LogicException(sprintf(
+                'PostgreSQL worker was expected to die from SIGKILL, got %s. stdout: %s stderr: %s',
+                $status['running'] ? 'a live process' : ($status['signaled'] ? "signal {$status['termsig']}" : "exit code {$status['exitcode']}"),
+                $stdout,
+                $stderr,
+            ));
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */

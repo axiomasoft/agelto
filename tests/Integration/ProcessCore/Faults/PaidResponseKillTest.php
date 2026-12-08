@@ -80,13 +80,8 @@ test('SIGKILL настоящего extraction runner различает authoriz
             app(\App\Services\Procurement\Process\Execution\WorkRunner::class)->runDelivery($delivery);
             return ['unexpected_survival'=>true];
             PHP);
-        $killed = false;
-        try {
-            ConcurrentTransactions::execute($code);
-        } catch (RuntimeException) {
-            $killed = true;
-        }
-        expect($killed)->toBeTrue()->and(is_file($root.'/killed.json'))->toBeTrue();
+        ConcurrentTransactions::executeKilled($code);
+        expect(is_file($root.'/killed.json'))->toBeTrue();
         $marker = json_decode((string) file_get_contents($root.'/killed.json'), true, flags: JSON_THROW_ON_ERROR);
         $notSent = $boundary === 'authorization-before-send-claim';
         expect($marker['work'])->toBe($work->value->value)
