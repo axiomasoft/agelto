@@ -21,41 +21,23 @@ Agelto — внутренний инструмент операторов и к�
 этих границ находятся в [`crawling-pipeline.md`](crawling-pipeline.md),
 [`document-pipeline.md`](document-pipeline.md) и [`llm-providers.md`](llm-providers.md).
 
-## Проверка изоляции площадок — 2026-10-23, до слияния main
+## Изоляция площадок
 
-Проверены все PHP-файлы `app/**` (поиск зависимостей, импортов адаптеров, названий полей,
-URL и конфигурационных ключей; чтение найденных путей исполнения), а также `routes/`,
-`resources/js/`, `config/`, схема и фабрики БД. Подключение второй реальной площадки не
-проверялось. Ниже статические выводы о существующем коде, а не результат интеграции с ней.
+Код площадки живёт в `Platforms/<Code>` на каждом слое (`app/Services`, `Dto`, `Enums`, `Models`,
+`Filament`), а подключается через определение (`PlatformDefinition`), которое отдаёт провайдер
+из `config/platforms.php` → `definitions`. Общий слой выбирает источник, фильтр и разбор карточки
+по точному коду площадки и не подставляет ЕИС для неизвестной: отсутствие регистрации прерывает
+обработку явной ошибкой.
 
-Контур организаций исправлен: DTO, модель и резолвер принимают типизированные непрозрачные
-идентификаторы `(platformCode, type, value)`; типы и разбор принадлежат адаптеру площадки.
-Колонки кодов ЕИС и прежний `eruz_number` переносятся в общую таблицу идентификаторов.
-Контракт и ограничения описаны в [`database.md`](database.md).
+Организации принимают типизированные непрозрачные идентификаторы `(platformCode, type, value)`;
+типы и разбор принадлежат адаптеру площадки ([база данных](database.md)).
 
-На момент проверки рабочей ветки были найдены следующие зависимости:
-
-| Приоритет | Место | Зависимость и последствие | Требуемое исправление |
-|:--|:--|:--|:--|
-| Высокий | `AppServiceProvider::register`, `CsvBlockIngestor::ingest` | `ListingRowMapper` глобально привязан к `EisCsvRowMapper`. Выбор `SourceMethod` по площадке не переключает маппер; строки другого источника попадают в раскладку ЕИС. | Резолвить маппер по adapter definition выбранного реестра; отсутствие регистрации должно явно останавливать обработку. |
-| Высокий | `Modes/DetailAnalysisProcessor`, `Detail/CommonInfoProcessor`, `ProcurementDetailStoreRepository`, `CommonInfoData` | Общий detail-путь напрямую вызывает пять парсеров ЕИС, переносит её поля ИКЗ через общий DTO и пишет `prc_eis_details`. Другая площадка наследует разбор и персистентность ЕИС. | Вынести разбор карточки и запись расширения ЕИС в её адаптер; общий процессор оставляет статусы, организации, позиции, финансирование и документы. |
-| Высокий | `Health/Checks/ListingFilterCheck`, `Health/PlatformHealthChecker`, `HealthBaselineReader` | Общая проверка фильтра вызывает `Eis/CsvSourceMethod`, создаёт `EisListingQueryOverrides` и читает русский CSV-заголовок. На весь checker один baseline; другая площадка либо отклоняется по несовпадению baseline, либо получает путь ЕИС при подмене baseline. | Выбирать реализацию пробы и baseline по площадке; не исполнять пробу неподдержанного источника. |
-| Средний | `Modes/FreshRunProcessor::run`, `ArchiveWindowScanner::scan` | Оба общих цикла читают `crawler.eis.block_size`. Размер страницы другой площадки меняет условия окончания/дробления окна, но ядро продолжает сравнивать с размером ЕИС. | Получать фактический размер блока из контракта источника или метаданных результата. Простого переименования ключа недостаточно. |
-| Средний | `Services/Health/ReleaseStateReadiness::baseDataIsReady` | Готовность приложения требует `eis/fz44`, двух профилей с конкретными именами и ровно пяти status mappings; это условие одного seed-набора, а не общей готовности. | Разделить проверку установочного профиля и готовность активных зарегистрированных площадок. |
-| Низкий | `EisDetails`, `EisProcedureType`, `EisSearchFilter`, `EisListingQueryOverrides`; команды `VerifyFreshBoundary`, `VerifyDocumentUid`, `SyncOkpd2Nodes`; `SourceMethodUnavailableException` | Явно специфичные типы и диагностические команды находятся среди общих классов; старое исключение также называет `crawler.platforms.eis.source_methods`. Сами расширения допустимы, но их расположение и сообщение размывают границу. | При исправлении соответствующих путей разместить типы/команды в области ЕИС и убрать ссылку на конкретную площадку из общего исключения. |
-
-`SourceMethodFactory` и `PlatformAdapterRegistry` уже выбирают источник, фильтр и форму по
-точной площадке без подстановки ЕИС для неизвестного реестра. Регистрации адаптеров и URL в
-конфигурации, seed-данные ЕИС и исторические миграции сами по себе не являются нарушением.
-После слияния с `main` глобальная привязка маппера заменена выбором по `listing_mapper`,
-парсеры карточки выбираются по `detail_parser`, размер блока — по `block_size` выбранной
-площадки. Эти исправления `main` сохранены при разрешении конфликтов. `HealthBaselineReader`
-также умеет выбирать baseline по площадке. Поэтому строки 1 и 4 закрыты, строки 2 и 3 —
-частично: общие DTO/персистентность детальных сведений и `ListingFilterCheck` всё ещё содержат
-специфику ЕИС. P4.2 переносит специфичные типы в `Platforms/Eis` без изменения behavior;
-оставшиеся legacy зависимости фиксирует сокращаемый architecture baseline. Проверка готовности
-и предметные cutovers остаются за своими owning пакетами.
-Общая изоляция системы пока не подтверждена.
+Подключение второй реальной площадки пока не проверялось, поэтому общая изоляция подтверждена
+только статически. Заведомо ЕИС-специфичные места вне `Platforms/Eis`: `ReleaseStateReadiness`
+требует начальные данные ЕИС (`eis` / `fz44`, профили, соответствия статусов) как условие
+готовности приложения; ЕИС-специфичны также модель `EisDetails`, тип `EisProcedureType` и фильтр
+`EisSearchFilter`, лежащие в `Models`, `Enums` и `Dto` под `Platforms/Eis`. Порядок добавления
+площадки — [расширение платформ](platform-extension.md).
 
 ## Домены
 
@@ -67,80 +49,70 @@ URL и конфигурационных ключей; чтение найден�
 | `Procurement` | `prc_*` | Единый домен закупок: заказы, документы, сметы, AI-подомен предметки (анализы/датасет), crawling-инфраструктура, площадки, логи |
 | `Reference` | `ref_*` | Общие справочники: ОКПД2, КТРУ, ОКВЭД2, КБК |
 | `Organization` | `org_*` | Организации |
-| `Llm` | `llm_*` | Провайдер-агностичный LLM-транспорт: провайдеры, маршруты, промты, вызовы (D22, P1.5) |
+| `Llm` | `llm_*` | Провайдер-агностичный слой моделей: каталог, аккаунты, политики маршрутизации, инструкции, словари парсинга, учёт вызовов |
 | `Platforms/<Code>` | существующие таблицы сохраняются | Форматы, URL, парсеры, DTO, extension models и form/schema компоненты конкретной площадки; ЕИС — `Platforms/Eis`, таблица `prc_eis_details` |
 
-Таксономия `prc_`-мегадомена — осознанное решение (D11, `plans/archive/2026.07.07-EST-AI/plan.md` §5), не 9-префиксная
-схема из раннего ТЗ; закреплена ADR [`adr/0001-prc-megadomain.md`](adr/0001-prc-megadomain.md).
+Таксономия `prc_`-мегадомена — осознанное решение, а не девятипрефиксная схема из раннего ТЗ;
+закреплена ADR [`adr/0001-prc-megadomain.md`](adr/0001-prc-megadomain.md).
 
-## Целевая модель хранения (канон, D72)
+## Модель хранения
 
-Топология — **одна БД** (решение владельца 2026-07-31, D71; подтверждено числами боевых прогонов
-P7.3: из пяти критериев физического разделения разделение подтверждают 0 при требуемых двух
-одновременно). Данные делятся **не** на «чистые/грязные», а по **темпу и сроку жизни**:
+Топология — **одна БД**: физическое разделение не подтверждено измерениями (из пяти критериев
+разделения требуемые два одновременно не выполняются). Данные делятся не на «чистые» и «грязные»,
+а по темпу и сроку жизни:
 
 | Класс | Таблицы | Режим хранения |
 |:--|:--|:--|
-| **Поток** | `prc_fetches`, `llm_calls`, `prc_events`, `prc_operation_logs` | партиции `pg_partman` + retention (DROP по окну) + агрессивный autovacuum горячих партиций |
-| **Состояние** | `prc_procurements`, `prc_documents`, `prc_revisions` | обновляется вперёд ревизиями; retention не предписан (`prc_revisions` — доменный аудит, `retention = NULL` намеренно, D41) |
-| **Продукт** | `prc_estimates`+потроха, `org_organizations` | редкая запись, вечное хранение, основное чтение |
+| **Поток** | `prc_events`, `llm_provider_calls`, журнал работы Process Core | `prc_events` партиционирована `pg_partman`; удаление старых партиций выключено |
+| **Состояние** | `prc_procurements`, `prc_documents`, `prc_revisions` | обновляется вперёд ревизиями; `prc_revisions` — доменный аудит и тоже партиционирована, без удаления |
+| **Продукт** | `prc_estimates` и дочерние таблицы, `org_organizations` | редкая запись, вечное хранение, основное чтение |
 
-Несущие правила модели:
+Несущие правила:
 
-1. Поток однонаправленный `crawl → document → analysis → estimate`; кроулинг только дописывает
-   вперёд и **не переписывает продукт** (исключение на сегодня — `org_organizations`: детальная
-   стадия карточки создаёт и обновляет её строки, `OrganizationResolver`).
-2. Продукт **неизменяем после верификации** — новая версия вместо `UPDATE` (не реализовано,
-   ждёт стабилизации сметной модели).
-3. Логическая граница вокруг продукта — схемы `pub`/`raw` **в одной базе** (не реализовано;
-   механизм — `search_path` в `config/database.php`, сегодня жёстко `public`).
-4. Выдача **не ходит в живые таблицы парсинга**: кэш вне Postgres (эффективный драйвер — Redis),
-   курсорная пагинация, rate limit. API-контура выдачи в проекте пока нет.
+1. Поток однонаправленный `crawl → document → analysis → estimate`; сбор только дописывает вперёд
+   и не переписывает продукт (исключение — `org_organizations`: детальная стадия карточки
+   создаёт и обновляет её строки через `OrganizationResolver`).
+2. Продукт должен быть неизменяемым после верификации: новая версия вместо `UPDATE` (пока не
+   реализовано, ждёт стабилизации сметной модели).
+3. Логическая граница вокруг продукта — схемы `pub` / `raw` в одной базе (не реализовано; механизм —
+   `search_path` в `config/database.php`, сейчас жёстко `public`).
+4. Выдача не должна ходить в живые таблицы парсинга: кэш вне Postgres (Redis), курсорная
+   пагинация, ограничение частоты. API выдачи пока нет.
 
-Пункты 2–4 — предмет отдельного плана, а не доработка. Возврат к двум БД рассматривается только
-по проверяемому условию пересмотра (разные индексы/`fillfactor`/retention у контуров ЛИБО
-доля закупок со сметами в единицах процентов И два критерия разделения одновременно) и только
-решением владельца. Полная таблица критериев, измеренные значения, проверка непересечения
-контуров и машинные предикаты условия пересмотра —
-`plans/archive/2026.07.31-SYS-INTEGRITY/research/09-storage-topology.md`; партиционирование и retention —
-[`database.md`](database.md).
+Пункты 2–4 — отдельная работа, а не доработка. Возврат к двум БД рассматривается только при
+проверяемых условиях (разные индексы, `fillfactor` и retention у контуров либо доля закупок со
+сметами в единицах процентов при двух критериях разделения одновременно) и решением владельца.
+Партиционирование и хранение — [база данных](database.md#партиционирование-и-хранение).
 
 ## Раскладка `app/**` по слоям
 
-Нет `app/Process/**` (v1-канон корневого слоя не возрождается, D1) — процессная когезия v1
-сохраняется на уровне подпапок сервиса, не корневого слоя:
+Корневого слоя `app/Process/**` нет: процессная когезия держится на уровне подпапок сервиса,
+а не корневого слоя:
 
 - `Controllers/` — только HTTP: auth, validate, delegate to Action/Service/Job dispatch, response.
 - `Repositories/` — read/write доступ к `prc_*`/`org_*`/`llm_*`; `*ReadRepository`/`*StoreRepository`
-  (см. skill `repositories`). Персистентность — ТОЛЬКО через них (не сквозной Eloquent из сервисов).
-- `Services/Procurement/{Prepare,Screening,Extraction}/` — стадии пайплайна документа/сметы
-  (`app/Services/Procurement/`: `PipelineDispatcher`, `DocumentDownloader`, `Prepare/`, `Screening/`,
-  `Extraction/`, `Detail/`).
-- `Services/Platforms/<Code>/` — адаптеры одной площадки; те же `Platforms/<Code>` roots используются
-  в DTO/Enums/Models/Filament, factories и seeders. ЕИС перенесена механически; таблица
-  `prc_eis_details` и текущие config keys сохранены. Границы и legacy dependency baseline:
-  [`platform-extension.md`](platform-extension.md#где-лежит-код-площадки).
-- `Services/Procurement/Proxy/` — слой маршрутизации исходящего трафика (`ProxyResolver`,
-  `ProxyCircuitBreaker`, `ProxyScoreCalculator`) единой точкой выдачи для HTTP-каналов кроулинга и
-  LLM; порт `App\Services\Llm\Contracts\OutboundProxy` — узкая граница со стороны домена `Llm`,
-  реализация — адаптер `PoolOutboundProxy` со стороны прокси-слоя. Подробнее —
-  [`crawling-pipeline.md`](crawling-pipeline.md).
-- `Services/Llm/` — транспортный слой домена `Llm`: `LlmRouteResolver`, `PromptComposer`,
-  `CorrectionAwareComposer`, `LlmCacheManager`, `LlmCallRecorder`, `ShadowDispatch`, `Providers/`
-  (`PrismGeminiProvider`, `OpenAiCompatibleProvider`), `Contracts/` (`LlmProvider` и capability-
-  интерфейсы), `Schema/` (генерация словаря синонимов промт-контекста и `response_schema` из
-  Data-классов), `Dto/`,
-  `Validation/`; модели/фабрики/репозитории транспорта — `app/Models/Llm/**`,
-  `database/factories/Llm/**`, `app/Repositories/Llm/**` (D22, P1.5). Подробнее —
-  [`llm-providers.md`](llm-providers.md).
-- `Services/Storage/` — адресация файлов на дисках (P6): `FileLocationResolver` — единственная
-  точка «по записи дай диск+путь» (read-половина фолбэкает `null`/пробует цепочку прошлых
-  поколений на окно cutover, D51) и «на какой диск класть новый объект» (write-половина —
-  единственный легальный читатель конфиг-ключей диска, `crawler.documents_disk`/
-  `ai.fixtures.disk`/`crawler.raw_disk`); `FileLocation` — неизменяемый VO (`disk`+`path`).
-  `Console/Commands/Storage/DiskBackfillCommand` (`storage:disk-backfill`) — материализация `null`
-  и перенос объектов между дисками с верификацией sha256/размера. Подробнее — колонка `disk` в
-  [`database.md`](database.md) и runbook [`storage-provider-switch.md`](runbooks/storage-provider-switch.md).
+  Персистентность — ТОЛЬКО через них (не сквозной Eloquent из сервисов).
+- `Services/Procurement/` — стадии пайплайна документа и сметы: `Detail/`, `Document/`, `Prepare/`,
+  `Screening/`, `Extraction/`, `Estimate/`, `Parsing/`; ядро оркестрации — `Process/` (допуск, аренды,
+  демоны, проекции, диагностика), [Process Core](process-core.md).
+- `Services/Platforms/<Code>/` — адаптеры одной площадки; те же корни `Platforms/<Code>` в DTO,
+  Enums, Models, Filament, фабриках и сидерах. Таблица `prc_eis_details` сохранена. Границы —
+  [расширение платформ](platform-extension.md#где-лежит-код-площадки).
+- `Services/Procurement/Network/` и `Services/Procurement/Proxyma/` — исходящий трафик: политика,
+  каталог целей, вызывающая сторона и транспорт поверх пакета Proxyma ([сетевой слой](network-layer.md)).
+  `Proxy/ProxyBindingResolver` связывает профили маршрутов с привязками.
+- `Services/Llm/` — слой моделей: `Routing/SmartTargetResolver` (выбор цели), `Execution/`
+  (запись запроса, отправка, квитанции `ReceiptStore`), `Providers/` (кодеки OpenAI Responses,
+  Gemini Interactions и generateContent, AgentHub), `AgentHub/`, `Billing/`, `Cache/`,
+  `PromptComposer`, `Schema/`, `Validation/`; модели, фабрики и репозитории — `app/Models/Llm/**`,
+  `database/factories/Llm/**`, `app/Repositories/Llm/**`. Подробнее — [каталог LLM](llm-catalog.md)
+  и [LLM-провайдеры](llm-providers.md).
+- `Services/Storage/` — адресация файлов на дисках: `FileLocationResolver` — единственная точка
+  «по записи дай диск и путь» (при отсутствии объекта пробует цепочку запасных дисков) и «на какой
+  диск класть новый объект» (единственный легальный читатель конфиг-ключей `documents.disk`,
+  `ai.fixtures.disk`, `acquisition.raw_disk`); `FileLocation` — неизменяемый объект (`disk` +
+  `path`). Подробнее — колонка `disk` в [базе данных](database.md) и runbook
+  [смена S3-провайдера](runbooks/storage-provider-switch.md).
 - `Dto/` / `Enums/` — доменные контракты и enum'ы; размещение внутри доменной папки — по правилу
   подобластей, см. «Правило размещения внутри доменной папки слоя» ниже.
 - `Jobs/Procurement/` — очереди (`PipelineJob` — общий абстракт, `PrepareDocumentJob`,
@@ -160,7 +132,7 @@ P7.3: из пяти критериев физического разделени
 отдельности (журнал операций, диспетчер конвейера). Подобласть файла определяет её **носитель**, не
 потребитель: enum кладётся туда, где лежит модель/таблица, чьё состояние он описывает; DTO — туда,
 где живёт стадия или сущность, чью структуру он несёт — прямое следствие правила зеркала слоёв
-(skill `laravel-structure`: `Models/X` ↔ `Enums/X` ↔ `Repositories/X`, у одной подобласти один адрес
+(правило структуры: `Models/X` ↔ `Enums/X` ↔ `Repositories/X`, у одной подобласти один адрес
 во всех слоях). Технические подкаталоги слоя (`Contracts/`, `Dto/`, `Exceptions/`, `Providers/`,
 `Schema/`, `Validation/`) и типовой каталог анализатора (`Analyzers/<Тип>/`) подобластями не
 являются и правилу не подчиняются. Плоский слой (без подкаталогов подобластей) легален, если ВСЕ
@@ -188,7 +160,7 @@ worker-контейнере `horizon`; повтор job не должен дуб
 Несущие решения зафиксированы в каталоге `adr/`; меняем договорённость — обновляем ADR, не код молча.
 
 - [`0001-prc-megadomain.md`](adr/0001-prc-megadomain.md) — таксономия `prc_`-мегадомена.
-- [`0002-prism-transport-facade.md`](adr/0002-prism-transport-facade.md) — Prism за фасадом `LlmProvider`.
+- [`0002-prism-transport-facade.md`](adr/0002-prism-transport-facade.md) — транспорт LLM за собственным контрактом (Prism удалён, контракт — `ProviderWireCodec`).
 - [`0003-row-range-plus-windowed-fallback.md`](adr/0003-row-range-plus-windowed-fallback.md) — row-range + windowed fallback.
 - [`0004-jsonb-for-non-estimate-results.md`](adr/0004-jsonb-for-non-estimate-results.md) — результат не-смет в jsonb.
 - [`0005-protected-prompts.md`](adr/0005-protected-prompts.md) — `is_protected` промты read-only в админке.

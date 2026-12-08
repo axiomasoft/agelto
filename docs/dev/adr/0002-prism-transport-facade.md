@@ -4,36 +4,40 @@ type: adr
 status: living
 ---
 
-# ADR 0002: Prism за фасадом `LlmProvider`
+# ADR 0002: транспорт LLM за собственным контрактом
 
-- Status: Accepted
+- Status: Superseded (транспорт Prism удалён; решение о собственном контракте остаётся в силе)
 - Date: 2026-07-07
-- Источник: `plans/archive/2026.07.07-EST-AI/plan.md` §5 Decision Log, D8, D14; `plans/archive/2026.07.07-EST-AI/research/G-llm-transport-training.md` §1
 
 ## Context
 
-Транспорт для LLM-вызовов нужен был выбрать между first-party `laravel/ai` (анонс февраль 2026,
-v0.8.1 на момент решения — всё ещё 0.x/preview, Gemini `cachedContents` только через generic
-`providerOptions()`, кастомный провайдер-контракт не документирован) и `prism-php/prism` (v0.91.0,
-~2 года прод-использования, typed Gemini caching/files, документированная driver-архитектура).
+Транспорт для LLM-вызовов нужно было выбрать между first-party `laravel/ai` (на момент решения
+версия 0.x, кэширование Gemini только через общие опции, контракт кастомного провайдера не
+документирован) и `prism-php/prism` (типизированные файлы и кэш Gemini, документированная
+архитектура драйверов).
 
-## Decision
+## Decision (исходное)
 
-Транспорт — Prism, спрятанный за собственным доменным контрактом `LlmProvider`
-(`app/Services/Llm/Contracts/LlmProvider.php`), а не вызывается напрямую из бизнес-кода. Контракт
-держится адаптер-совместимым с `laravel/ai` — пересмотр возможен после его выхода в 1.0.
-Кэширование — capability-based (D14): промт всегда prefix-stable, опциональный cache-hint
-интерпретируется конкретным адаптером (`SupportsContextCaching` — Gemini-only сегодня).
+Транспорт скрывается за собственным доменным контрактом (тогда `LlmProvider`), а не вызывается
+напрямую из бизнес-кода. Кэширование — по возможностям: промт всегда стабилен по префиксу, а
+необязательную подсказку кэша интерпретирует конкретный адаптер. На момент решения контракт
+реализовывал Prism.
+
+## Что произошло
+
+Prism из проекта удалён. Провайдеры OpenAI (Responses API), Gemini (Interactions API и
+`generateContent`) и AgentHub подключены собственными проводными кодеками в
+`app/Services/Llm/Providers/`, а отправка, учёт и квитанции вынесены в `Services/Llm/Execution/`.
+Контракт `LlmProvider` заменён контрактом проводного кодека `ProviderWireCodec`
+(`Services/Llm/Contracts/`). Бизнес-код по-прежнему не зависит от конкретного транспорта: менять
+провайдера или протокол нужно только в слое `Providers`.
 
 ## Consequences
 
-- Плюс: typed Gemini Files API + context caching без риска на 0.x/preview-миграции `laravel/ai`.
-- Плюс: смена транспорта (Prism → laravel/ai после 1.0, или добавление третьего провайдера) не
-  трогает домен — только `Services/Llm/Providers/*`.
-- Минус (принят осознанно): Prism тоже 0.x — версия зафиксирована, обновления через явный
-  `composer update` с ревью changelog, не автоматически.
+- Смена протокола или добавление провайдера не затрагивает домен.
+- Версию сторонней библиотеки больше не нужно фиксировать, но кодеки сопровождаются командой.
 
 ## Смежное
 
-- `../llm-providers.md` — контракт, роутинг, capability-матрица целиком (Д6).
+- [Каталог LLM](../llm-catalog.md) и [LLM-провайдеры](../llm-providers.md) — актуальная схема.
 - ADR [0004](0004-jsonb-for-non-estimate-results.md) — генерализация результата под контракт.
