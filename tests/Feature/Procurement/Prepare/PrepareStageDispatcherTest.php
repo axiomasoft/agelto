@@ -79,6 +79,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xls as XlsWriter;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as XlsxWriter;
 use Symfony\Component\Process\Process;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -589,6 +590,39 @@ test('SpreadsheetPrepareStrategy переводит all-sheets-filtered в unpro
     expect(DB::table('prc_documents')->where('id', $docJunkId)->value('status'))->toBe('unprocessable');
 });
 
+test('SpreadsheetPrepareStrategy переводит service-only книгу, превысившую лимит строк, в unprocessable без LibreOffice fallback', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+
+    config(['ai.prepare.xlsx_max_rows' => 1]);
+    $serviceOnlyBook = new Spreadsheet;
+    $serviceOnlyBook->getActiveSheet()->setTitle('RV_DATA');
+    $serviceOnlyBook->getActiveSheet()->setCellValue('A1', 'service-row-1');
+    $serviceOnlyBook->getActiveSheet()->setCellValue('A2', 'service-row-2');
+    $serviceOnlyBook->getActiveSheet()->setCellValue('A3', 'service-row-3');
+    $hidden = $serviceOnlyBook->createSheet();
+    $hidden->setTitle('HiddenNotes');
+    $hidden->setSheetState(Worksheet::SHEETSTATE_HIDDEN);
+    $hidden->setCellValue('A1', 'hidden');
+
+    $tmp = tempnam(sys_get_temp_dir(), 'svc_over_').'.xlsx';
+    (new XlsxWriter($serviceOnlyBook))->save($tmp);
+    $serviceOnlyBook->disconnectWorksheets();
+    $bytes = (string) file_get_contents($tmp);
+    @unlink($tmp);
+
+    [$f, $docId] = seedDispatcherFixture($bytes, 'service-only-oversize.xlsx', 'xlsx');
+    $ctx = $f->context();
+    $outcome = app(PrepareHandler::class)->execute($f->input, $ctx);
+
+    expect($outcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcome->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
+        ->and($outcome->result->reason)->toBe(UnprocessableReason::UnreadableFormat)
+        ->and($tools->calls('soffice_bin'))->toBe([])
+        ->and(app(WorkFinalizer::class)->finish($ctx->lease(), $outcome)->status)->toBe(CompletionStatus::Applied)
+        ->and(DB::table('prc_documents')->where('id', $docId)->value('status'))->toBe('unprocessable');
+});
+
 test('SpreadsheetPrepareStrategy использует LibreOffice fallback при превышении лимита инструмента', function (): void {
     $tools = FakePrepareTools::instance();
     $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
@@ -615,6 +649,241 @@ test('SpreadsheetPrepareStrategy использует LibreOffice fallback пр�
     expect(DB::table('prc_documents')->where('id', $docBigId)->value('status'))->toBe('prepared')
         ->and($repBig->kind)->toBe(RepresentationKind::Text->value)
         ->and(Storage::disk($repBig->disk)->get($repBig->storage_path))->toContain('LibreOffice fallback text');
+});
+
+/** @param list<array{name: string, state: int}> $sheets */
+function buildSyntheticXlsbFixture(array $sheets, ?string $rawWorkbookBin = null): string
+{
+    $biffRecord = static function (int $id, string $payload): string {
+        $sizeBytes = '';
+        $size = strlen($payload);
+        do {
+            $byte = $size & 0x7F;
+            $size >>= 7;
+            if ($size > 0) {
+                $byte |= 0x80;
+            }
+            $sizeBytes .= chr($byte);
+        } while ($size > 0);
+
+        $idBytes = $id < 0x80
+            ? chr($id)
+            : chr(($id & 0x7F) | 0x80).chr(($id >> 7) & 0x7F);
+
+        return $idBytes.$sizeBytes.$payload;
+    };
+
+    if ($rawWorkbookBin === null) {
+        $workbookBin = $biffRecord(0x0083, '').$biffRecord(0x008F, '');
+        foreach ($sheets as $index => $sheet) {
+            $relId = 'rId'.($index + 1);
+            $relUtf16 = mb_convert_encoding($relId, 'UTF-16LE', 'UTF-8');
+            $nameUtf16 = mb_convert_encoding($sheet['name'], 'UTF-16LE', 'UTF-8');
+            $payload = pack('VVV', $sheet['state'], $index + 1, intdiv(strlen($relUtf16), 2))
+                .$relUtf16
+                .pack('V', intdiv(strlen($nameUtf16), 2))
+                .$nameUtf16;
+            $workbookBin .= $biffRecord(0x009C, $payload);
+        }
+        $workbookBin .= $biffRecord(0x0090, '').$biffRecord(0x0084, '');
+    } else {
+        $workbookBin = $rawWorkbookBin;
+    }
+
+    $baseTmp = tempnam(sys_get_temp_dir(), 'xlsb_fix_');
+    $tmp = $baseTmp.'.xlsb';
+    $zip = new ZipArchive;
+    expect($zip->open($tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue();
+    $zip->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.bin"/></Relationships>');
+    $zip->addFromString('xl/workbook.bin', $workbookBin);
+    foreach ($sheets as $index => $_sheet) {
+        $zip->addFromString('xl/worksheets/sheet'.($index + 1).'.bin', $biffRecord(0x0081, '').$biffRecord(0x0082, ''));
+    }
+    $zip->close();
+    $bytes = (string) file_get_contents($tmp);
+    @unlink($tmp);
+    @unlink($baseTmp);
+
+    return $bytes;
+}
+
+test('SpreadsheetPrepareStrategy отклоняет service-only XLSB без запуска LibreOffice', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+
+    $serviceXlsb = buildSyntheticXlsbFixture([
+        ['name' => 'RV_DATA', 'state' => 0],
+        ['name' => 'HiddenNotes', 'state' => 1],
+    ]);
+    [$fSvc, $docSvcId] = seedDispatcherFixture($serviceXlsb, 'service-only.xlsb', 'xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12');
+    $ctxSvc = $fSvc->context();
+    $outSvc = app(PrepareHandler::class)->execute($fSvc->input, $ctxSvc);
+    expect($outSvc)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outSvc->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
+        ->and($outSvc->result->reason)->toBe(UnprocessableReason::UnreadableFormat)
+        ->and($tools->calls('soffice_bin'))->toBe([])
+        ->and(app(WorkFinalizer::class)->finish($ctxSvc->lease(), $outSvc)->status)->toBe(CompletionStatus::Applied)
+        ->and(DB::table('prc_documents')->where('id', $docSvcId)->value('status'))->toBe('unprocessable');
+});
+
+test('SpreadsheetPrepareStrategy отклоняет нечитаемый XLSB без запуска LibreOffice', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+
+    $corruptXlsb = buildSyntheticXlsbFixture([], rawWorkbookBin: 'corrupt-non-biff12');
+    [$fBad, $docBadId] = seedDispatcherFixture($corruptXlsb, 'corrupt.xlsb', 'xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12');
+    $ctxBad = $fBad->context();
+    $outBad = app(PrepareHandler::class)->execute($fBad->input, $ctxBad);
+    expect($outBad)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outBad->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
+        ->and($outBad->result->reason)->toBe(UnprocessableReason::UnreadableFormat)
+        ->and($tools->calls('soffice_bin'))->toBe([])
+        ->and(app(WorkFinalizer::class)->finish($ctxBad->lease(), $outBad)->status)->toBe(CompletionStatus::Applied)
+        ->and(DB::table('prc_documents')->where('id', $docBadId)->value('status'))->toBe('unprocessable');
+});
+
+test('SpreadsheetPrepareStrategy пропускает допустимый XLSB в LibreOffice', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+    $tools->configure(key: 'pdfinfo_bin', code: 'print("Pages: 1")');
+    $tools->configure(key: 'pdftotext_bin', code: 'print("Смета XLSB")');
+
+    $validXlsb = buildSyntheticXlsbFixture([
+        ['name' => 'Смета', 'state' => 0],
+        ['name' => 'HiddenNotes', 'state' => 1],
+    ]);
+    [$fOk, $docOkId] = seedDispatcherFixture($validXlsb, 'estimate.xlsb', 'xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12');
+    $ctxOk = $fOk->context();
+    $outOk = app(PrepareHandler::class)->execute($fOk->input, $ctxOk);
+    expect($tools->calls('soffice_bin'))->toHaveCount(1)
+        ->and(app(WorkFinalizer::class)->finish($ctxOk->lease(), $outOk)->status)->toBe(CompletionStatus::Applied)
+        ->and(DB::table('prc_documents')->where('id', $docOkId)->value('status'))->toBe('prepared');
+});
+
+test('SpreadsheetPrepareStrategy проверяет реальную видимость листов .xls и отклоняет hidden-sheet XLS без LibreOffice', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+
+    config(['ai.prepare.xlsx_max_rows' => 1]);
+    $xlsBook = new Spreadsheet;
+    $hiddenEstimate = $xlsBook->getActiveSheet();
+    $hiddenEstimate->setTitle('СкрытаяСмета');
+    $hiddenEstimate->setSheetState(Worksheet::SHEETSTATE_HIDDEN);
+    $hiddenEstimate->setCellValue('A1', 'Строка 1');
+    $hiddenEstimate->setCellValue('A2', 'Строка 2');
+
+    $visibleService = $xlsBook->createSheet();
+    $visibleService->setTitle('RV_DATA');
+    $visibleService->setCellValue('A1', 'service-secret');
+
+    $tmp = tempnam(sys_get_temp_dir(), 'hidden_xls_').'.xls';
+    (new XlsWriter($xlsBook))->save($tmp);
+    $xlsBook->disconnectWorksheets();
+    $xlsBytes = (string) file_get_contents($tmp);
+    @unlink($tmp);
+
+    [$f, $docId] = seedDispatcherFixture($xlsBytes, 'hidden-only.xls', 'xls', 'application/vnd.ms-excel');
+    $ctx = $f->context();
+    $outcome = app(PrepareHandler::class)->execute($f->input, $ctx);
+
+    expect($outcome)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outcome->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
+        ->and($outcome->result->reason)->toBe(UnprocessableReason::UnreadableFormat)
+        ->and($tools->calls('soffice_bin'))->toBe([])
+        ->and(app(WorkFinalizer::class)->finish($ctx->lease(), $outcome)->status)->toBe(CompletionStatus::Applied)
+        ->and(DB::table('prc_documents')->where('id', $docId)->value('status'))->toBe('unprocessable');
+});
+
+test('SpreadsheetPrepareStrategy при mixed-sheet fallback фильтрует XLSX для LibreOffice без утечки служебных листов', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->configure(key: 'soffice_bin', code: <<<'PY'
+import xml.etree.ElementTree as ET
+import zipfile
+
+if args == ['--version']:
+    print('LibreOffice 7.6.4.1 30(Build:4)')
+    sys.exit(0)
+
+src = Path(args[-1])
+with zipfile.ZipFile(src) as zf:
+    wb = ET.fromstring(zf.read('xl/workbook.xml'))
+    visible = []
+    for elem in wb.iter():
+        if elem.tag.endswith('}sheet') or elem.tag == 'sheet':
+            if elem.attrib.get('state', 'visible') == 'visible':
+                visible.append(elem.attrib['name'])
+
+if 'RV_DATA' in visible:
+    sys.exit('RV_DATA service sheet leaked as visible to LibreOffice')
+
+out = Path(args[args.index('--outdir') + 1]) / src.with_suffix('.pdf').name
+out.write_text('%PDF-1.4\n' + ','.join(visible))
+PY);
+    $tools->configure(key: 'pdfinfo_bin', code: 'print("Pages: 1")');
+    $tools->configure(key: 'pdftotext_bin', code: 'print("Смета чистая позиция 1")');
+
+    config(['ai.prepare.xlsx_max_rows' => 1]);
+
+    // Mixed XLSX exceeding grid limits -> selectively hides RV_DATA before LibreOffice
+    $mixedXlsx = new Spreadsheet;
+    $s1 = $mixedXlsx->getActiveSheet();
+    $s1->setTitle('Смета');
+    $s1->setCellValue('A1', 'Строка 1');
+    $s1->setCellValue('A2', 'Строка 2');
+    $s2 = $mixedXlsx->createSheet();
+    $s2->setTitle('RV_DATA');
+    $s2->setCellValue('A1', 'SECRET_SERVICE_CELL');
+
+    $tmpXlsx = tempnam(sys_get_temp_dir(), 'mixed_xlsx_').'.xlsx';
+    (new XlsxWriter($mixedXlsx))->save($tmpXlsx);
+    $mixedXlsx->disconnectWorksheets();
+    $xlsxBytes = (string) file_get_contents($tmpXlsx);
+    @unlink($tmpXlsx);
+
+    [$fXlsx, $docXlsxId] = seedDispatcherFixture($xlsxBytes, 'mixed.xlsx', 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    $ctxXlsx = $fXlsx->context();
+    $outXlsx = app(PrepareHandler::class)->execute($fXlsx->input, $ctxXlsx);
+    expect($tools->calls('soffice_bin'))->toHaveCount(1)
+        ->and(app(WorkFinalizer::class)->finish($ctxXlsx->lease(), $outXlsx)->status)->toBe(CompletionStatus::Applied)
+        ->and(DB::table('prc_documents')->where('id', $docXlsxId)->value('status'))->toBe('prepared');
+
+    $repXlsx = DB::table('prc_document_representations')->where('document_version_id', $fXlsx->input->documentVersionId)->where('range_key', 'complete')->first();
+    expect(Storage::disk($repXlsx->disk)->get($repXlsx->storage_path))
+        ->toContain('Смета чистая позиция 1')
+        ->not->toContain('RV_DATA', 'SECRET_SERVICE_CELL');
+});
+
+test('SpreadsheetPrepareStrategy при mixed-sheet fallback отклоняет mixed XLS без утечки служебных листов', function (): void {
+    $tools = FakePrepareTools::instance();
+    $tools->soffice(succeeds: true, pdfContents: ["%PDF-1.4\n"]);
+
+    config(['ai.prepare.xlsx_max_rows' => 1]);
+
+    // Mixed XLS exceeding grid limits -> selective conversion unavailable, fails closed without LibreOffice
+    $mixedXls = new Spreadsheet;
+    $xs1 = $mixedXls->getActiveSheet();
+    $xs1->setTitle('Смета');
+    $xs1->setCellValue('A1', 'Строка 1');
+    $xs1->setCellValue('A2', 'Строка 2');
+    $xs2 = $mixedXls->createSheet();
+    $xs2->setTitle('RV_DATA');
+    $xs2->setCellValue('A1', 'SECRET_SERVICE_CELL');
+
+    $tmpXls = tempnam(sys_get_temp_dir(), 'mixed_xls_').'.xls';
+    (new XlsWriter($mixedXls))->save($tmpXls);
+    $mixedXls->disconnectWorksheets();
+    $xlsBytes = (string) file_get_contents($tmpXls);
+    @unlink($tmpXls);
+
+    [$fXls, $docXlsId] = seedDispatcherFixture($xlsBytes, 'mixed.xls', 'xls', 'application/vnd.ms-excel');
+    $ctxXls = $fXls->context();
+    $outXls = app(PrepareHandler::class)->execute($fXls->input, $ctxXls);
+    expect($outXls)->toBeInstanceOf(StageSucceeded::class)
+        ->and($outXls->result)->toBeInstanceOf(UnprocessableDocumentResult::class)
+        ->and($outXls->result->reason)->toBe(UnprocessableReason::UnreadableFormat)
+        ->and($tools->calls('soffice_bin'))->toBe([])
+        ->and(app(WorkFinalizer::class)->finish($ctxXls->lease(), $outXls)->status)->toBe(CompletionStatus::Applied)
+        ->and(DB::table('prc_documents')->where('id', $docXlsId)->value('status'))->toBe('unprocessable');
 });
 
 test('PdfPrepareStrategy точно считает avg_chars_per_page на 40000-символьной кириллической странице', function (): void {

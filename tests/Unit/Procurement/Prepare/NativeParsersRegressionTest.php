@@ -22,6 +22,7 @@ use App\Services\Procurement\Prepare\Tools\PdfTextExtractor;
 use App\Services\Procurement\Prepare\Tools\TextGridRenderer;
 use App\Services\Procurement\Prepare\Tools\XlsxResourceGuard;
 use App\Support\Files\PipelineTemporaryFile;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
@@ -31,6 +32,8 @@ use PhpOffice\PhpSpreadsheet\Writer\Ods as OdsWriter;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx as XlsxWriter;
 use Tests\Support\ProcessCore\FakePrepareTools;
 use Tests\Support\ProcessCore\ToolContext;
+
+uses(RefreshDatabase::class);
 
 afterEach(fn () => FakePrepareTools::cleanup());
 

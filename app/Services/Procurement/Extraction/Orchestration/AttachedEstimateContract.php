@@ -484,7 +484,20 @@ final class AttachedEstimateContract
             $relevantErrors[] = $diag;
         }
 
-        if ($relevantErrors === [] && (! $validateWholeEstimateTotals || $result->repairTargets === [])) {
+        $relevantRepairTargets = [];
+        if ($validateWholeEstimateTotals) {
+            $anomalousIndexKeys = array_keys($anomalousRowIndexes);
+            foreach ($result->repairTargets as $target) {
+                if ($target->anomalousRowIndexes !== []
+                    && array_diff($target->anomalousRowIndexes, $anomalousIndexKeys) === []
+                    && in_array($target->reason, ['row_arithmetic_mismatch', 'equipment_total_mismatch'], true)) {
+                    continue;
+                }
+                $relevantRepairTargets[] = $target;
+            }
+        }
+
+        if ($relevantErrors === [] && $relevantRepairTargets === []) {
             return;
         }
 

@@ -948,15 +948,15 @@ def quality(folder):
     fixture_catalog = run([sys.executable, "-B", "docker/tests/process-core/fixture_manifest.py", ROOT], check=False)
     (folder / "fixture-manifest.log").write_text(fixture_catalog.stdout + fixture_catalog.stderr)
     results = {"schema-tests": schema_tests.returncode, "fixture-manifest": fixture_catalog.returncode}
-    for name, command in [("pint", ["./vendor/bin/pint", "--test"]),
+    for name, command in [("pint", ["php", "-d", "memory_limit=1G", "./vendor/bin/pint", "--test"]),
                           ("phpstan", ["./vendor/bin/phpstan", "analyse", "--memory-limit=1G", "--no-progress"]),
-                          ("architecture", ["./vendor/bin/pest", "--no-tia",
+                          ("architecture", ["php", "-d", "memory_limit=1G", "./vendor/bin/pest", "--no-tia",
                                              "--compact", "tests/Unit/Architecture"]),
-                          ("docs-integrity", ["./vendor/bin/pest", "--no-tia",
+                          ("docs-integrity", ["php", "-d", "memory_limit=1G", "./vendor/bin/pest", "--no-tia",
                                               "--compact", "tests/Unit/Docs/DocsIntegrityTest.php"]),
                           ("schema-docs", ["php", "tests/Support/ProcessCore/verify-baseline.php"])]:
         log_path = folder / (name + ".log")
-        if command[0] == "./vendor/bin/pest":
+        if "./vendor/bin/pest" in command:
             result = bounded_pest(folder, name, command, log_path)
         else:
             result = compose("exec", "-T", "app", *command, check=False)

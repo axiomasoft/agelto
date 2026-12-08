@@ -104,6 +104,125 @@ test('проверка XML отклоняет повреждённый ZIP-ко�
     }
 });
 
+test('xlsx guard разрешает и проверяет листы по workbook.xml + workbook.xml.rels (включая нестандартные пути)', function (): void {
+    config([
+        'ai.prepare.xlsx_max_cells' => 3,
+        'ai.prepare.xlsx_max_compression_ratio' => 10_000,
+    ]);
+    $path = hostileXlsx([
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Custom" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="custom_sheets/part1.xml"/></Relationships>',
+        'xl/custom_sheets/part1.xml' => '<worksheet><sheetData><row><c r="A1"/><c r="B1"/><c r="C1"/><c r="D1"/></row></sheetData></worksheet>',
+    ]);
+
+    try {
+        $guard = app(XlsxResourceGuard::class);
+        expect($guard->accepts(path: $path, extension: 'xlsx'))->toBeFalse()
+            ->and($guard->withinCellBudgetInProcess(path: $path, extension: 'xlsx', maxCells: 3))->toBeFalse()
+            ->and($guard->withinCellBudgetInProcess(path: $path, extension: 'xlsx', maxCells: 4, maxDecodedBytes: 256 * 1024 * 1024))->toBeTrue();
+    } finally {
+        @unlink($path);
+    }
+});
+
+test('xlsx guard отклоняет traversal и external target в workbook.xml.rels', function (string $attrs): void {
+    $path = hostileXlsx([
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Evil" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '.$attrs.'/></Relationships>',
+        'xl/worksheets/sheet1.xml' => '<worksheet><sheetData/></worksheet>',
+    ]);
+
+    try {
+        $guard = app(XlsxResourceGuard::class);
+        expect($guard->accepts(path: $path, extension: 'xlsx'))->toBeFalse()
+            ->and($guard->withinCellBudgetInProcess(path: $path, extension: 'xlsx', maxCells: 100))->toBeFalse();
+    } finally {
+        @unlink($path);
+    }
+})->with([
+    'traversal' => ['Target="../../etc/passwd"'],
+    'external' => ['Target="https://evil.test/sheet.xml" TargetMode="External"'],
+]);
+
+test('xlsx guard отклоняет некорректные workbook/sheet relationships и не откатывается к conventional путям', function (array $entries): void {
+    $path = hostileXlsx($entries);
+
+    try {
+        $guard = app(XlsxResourceGuard::class);
+        expect($guard->accepts(path: $path, extension: 'xlsx'))->toBeFalse()
+            ->and($guard->withinCellBudgetInProcess(path: $path, extension: 'xlsx', maxCells: 100))->toBeFalse();
+    } finally {
+        @unlink($path);
+    }
+})->with([
+    'external workbook target in _rels/.rels' => [[
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="https://evil.test/workbook.xml" TargetMode="External"/></Relationships>',
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        'xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row><c r="A1"/></row></sheetData></worksheet>',
+    ]],
+    'traversing workbook target in _rels/.rels' => [[
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="../../etc/passwd"/></Relationships>',
+        'xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row><c r="A1"/></row></sheetData></worksheet>',
+    ]],
+    'missing workbook target in _rels/.rels' => [[
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/missing-workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row><c r="A1"/></row></sheetData></worksheet>',
+    ]],
+    'unresolved sheet rId in workbook.xml' => [[
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rIdMissing"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        'xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row><c r="A1"/></row></sheetData></worksheet>',
+    ]],
+    'missing workbook.xml.rels when workbook.xml references sheet rId' => [[
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row><c r="A1"/></row></sheetData></worksheet>',
+    ]],
+    'missing referenced worksheet part in workbook.xml.rels' => [[
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/missing-sheet.xml"/></Relationships>',
+        'xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row><c r="A1"/></row></sheetData></worksheet>',
+    ]],
+]);
+
+test('xlsx guard разрешает case-variant _rels/.rels, workbook.xml и workbook.xml.rels и не дедуплицирует дубликаты <sheet>', function (): void {
+    config([
+        'ai.prepare.xlsx_max_cells' => 5,
+        'ai.prepare.xlsx_max_compression_ratio' => 10_000,
+    ]);
+
+    $casePath = hostileXlsx([
+        '_RELS/.RELS' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/Workbook.xml"/></Relationships>',
+        'xl/Workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/Workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/Sheet1.xml"/></Relationships>',
+        'xl/worksheets/Sheet1.xml' => '<worksheet><sheetData><row><c r="A1"/><c r="B1"/><c r="C1"/></row></sheetData></worksheet>',
+    ]);
+
+    $dupSheetPath = hostileXlsx([
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/><sheet name="S2" sheetId="2" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        'xl/worksheets/sheet1.xml' => '<worksheet><sheetData><row><c r="A1"/><c r="B1"/><c r="C1"/></row></sheetData></worksheet>',
+    ]);
+
+    try {
+        $guard = app(XlsxResourceGuard::class);
+        expect($guard->accepts(path: $casePath, extension: 'xlsx'))->toBeTrue()
+            ->and($guard->withinCellBudgetInProcess(path: $casePath, extension: 'xlsx', maxCells: 3))->toBeTrue()
+            ->and($guard->accepts(path: $dupSheetPath, extension: 'xlsx'))->toBeFalse()
+            ->and($guard->withinCellBudgetInProcess(path: $dupSheetPath, extension: 'xlsx', maxCells: 5))->toBeFalse()
+            ->and($guard->withinCellBudgetInProcess(path: $dupSheetPath, extension: 'xlsx', maxCells: 6))->toBeTrue();
+    } finally {
+        @unlink($casePath);
+        @unlink($dupSheetPath);
+    }
+});
+
 /** @param array<string, string> $entries */
 function hostileXlsx(array $entries): string
 {

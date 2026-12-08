@@ -857,6 +857,7 @@ test('Пауза автоскачивания блокирует AnalysisFeeder/
         $manualContext = $window->run->recipe->llm;
         app(ManualDocumentAnalysis::class)->request($docAnalysisMissing->id, ProcessUuid::random(), $manualContext, $operator->id);
         app(ManualDocumentAnalysis::class)->reconcile();
+        app(DocumentFeeder::class)->reconcile();
 
         expect(DB::table('prc_operation_intents')
             ->where('subject_kind', 'prc_documents')

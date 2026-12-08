@@ -85,7 +85,7 @@ function buildSampleGsfxZipBytes(): string
         <Resources>
           <Mat Caption="Бетон тяжелый B25" Code="04.1.02.05" Units="м3" Quantity="255" IndexCode="IND-1">
             <PriceBase Value="100.00"/>
-            <PriceCurr Value="4500.00"/>
+            <PriceCurr Value="215.00"/>
           </Mat>
           <Mch Caption="Краны на автомобильном ходу" Code="91.05.05" Units="маш.-ч" Quantity="12.5">
             <PriceBase Value="200.00"/>

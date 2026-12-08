@@ -206,3 +206,25 @@ test('превышение бюджета ячеек — false, не исклю�
 
     expect($result)->toBeFalse();
 });
+
+test('разреженная матрица с populatedRows * distinctColumns > maxCells и превышение maxTextBytes отклоняются до сборки строки', function () {
+    $path = buildXlsx(function (Spreadsheet $spreadsheet) {
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Диагональ');
+        for ($i = 1; $i <= 10; $i++) {
+            $sheet->setCellValue([$i, $i], 'val-'.$i);
+        }
+    });
+    $output = tempnam(sys_get_temp_dir(), 'grid_bound_');
+    expect($output)->not->toBeFalse();
+
+    try {
+        // 10 cells exist, so cellBudget = 10, but populatedRows * distinctColumns = 10 * 10 = 100 > 50
+        expect(TextGridRenderer::runSubprocess($path, 'xlsx', 100, 50, $output))->toBe(1)
+            ->and(TextGridRenderer::runSubprocess($path, 'xlsx', 100, 100, $output, null, 200, 0, 128))->toBe(1)
+            ->and(TextGridRenderer::runSubprocess($path, 'xlsx', 100, 100, $output, null, 4096, 0, 2048))->toBe(0);
+    } finally {
+        @unlink($path);
+        @unlink($output);
+    }
+});

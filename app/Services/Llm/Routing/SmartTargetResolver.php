@@ -717,8 +717,8 @@ final readonly class SmartTargetResolver
 
         if ($driver === 'openai') {
             $mergedCapabilities = [
-                ...$resolved->model->capabilities,
-                ...$resolved->target->capabilities_override,
+                ...($resolved->model->capabilities ?? []),
+                ...($resolved->target->capabilities_override ?? []),
             ];
             $supportsBreakpoints = ($mergedCapabilities['prompt_cache_breakpoints'] ?? false) === true;
             $supportedTtls = array_values(array_filter(
