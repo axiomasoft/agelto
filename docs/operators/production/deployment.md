@@ -356,11 +356,8 @@ docker compose --env-file "$ENV_FILE" --project-name "$COMPOSE_PROJECT_NAME" -f 
 Все команды обязаны завершиться с exit code 0. Ненастроенный target, отсутствующий env/profile,
 неизвестный digest или любой красный runtime check дают `NO-GO` до трафика; время такого preflight
 не входит в 72 часа. Не создавайте локальный production-like stack вместо целевого окружения и не
-переносите P4.1 probe scope в production неявно.
+переносите пробный объём локальных проверок в production неявно.
 
-Зафиксированная попытка P4.3 от 2026-09-11 получила `NO-GO` до трафика из-за отсутствующих
-`COMPOSE_PROJECT_NAME`, `.env.production`, host profile и доступного production target. Её artifact
-остаётся nonterminal и продолжает тот же evidence chain после материализации prerequisites.
 
 ## 5. Повторный релиз уже настроенного окружения
 

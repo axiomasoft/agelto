@@ -5,8 +5,8 @@ type: runbook
 
 # Structured AI: приёмка orchestration и граница quality
 
-P3.14 связывает finance → joint network claim → immutable receipt → validated chunk →
-единственную publication. Состояние приёмки V1–V6 фиксирует coordinator на итоговом candidate.
+Цепочка вызова связывает finance → joint network claim → immutable receipt → validated chunk →
+единственную publication. Состояние приёмки фиксируется на итоговом кандидате релиза.
 Наличие этого документа или fixture manifest само по себе не означает успешную приёмку.
 
 ## Детерминированная проверка
@@ -53,8 +53,7 @@ php vendor/bin/pest --no-tia tests/Feature/ProcessCore/Llm/AcceptanceManifestTes
 ```
 
 Domain suites и полный no-TIA regression выполняет coordinator. Эти новые tests не заменяют
-реальные concurrency/fault checks и не утверждают, что финальные T16/load/E2E уже выполнены.
-Изменений schema в P3.14 нет; reset/dev DB не требуются для этой локальной правки.
+реальные concurrency/fault checks и не утверждают, что итоговые проверки конкурентности, нагрузки и E2E выполнены.
 
 ## Качество модели: не измерено
 
@@ -77,5 +76,5 @@ Paid holdout не запускался. Production cap/risk appetite не утв
 выбираются; test cap относится только к isolated fixture account. Синхронный paid eval сейчас
 явно Unsupported без owning authorization contract. Этот пункт не активирует его скрытым
 fallback. Подготовка controlled eval с pinned recipe и explicit spend cap остаётся отдельной
-работой owning P3.16–P3.19. До human gold и реального отчёта вывод quality — `not_measured`;
+работой. До human gold и реального отчёта вывод quality — `not_measured`;
 готовность orchestration не означает пригодность AI для автоматического business use.

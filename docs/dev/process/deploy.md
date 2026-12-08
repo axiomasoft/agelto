@@ -46,7 +46,7 @@ status: living
 `stop_grace_period` контейнера `horizon` ОБЯЗАН быть ≥ самого длинного supervisor-таймаута
 (`config/horizon.php`) — Docker default 10s убил бы job на 300+с. Прод-канон:
 `HORIZON_STOP_GRACE_PERIOD` (default 4200s, `docker-compose.prod.yml`). Полный разбор инварианта
-`job timeout < supervisor timeout < retry_after` и Redis durability (D34) —
+`job timeout < supervisor timeout < retry_after` и устойчивость Redis —
 [`../runbooks/horizon-backlog.md`](../runbooks/horizon-backlog.md).
 
 ## Проверка после деплоя

@@ -59,19 +59,19 @@ S3-совместимого хранилища Silo) живут только в 
 контексте app, затем `make prod:doctor IMAGE_TAG=<immutable-tag>`. `/up` проверяет только
 живость и их не заменяет.
 
-## Redis durability (D34)
+## Устойчивость Redis
 
 `command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy",
 "noeviction"]` — без этого дефолтный `redis:7-alpine` живёт только на периодических RDB-снапшотах,
 crash/OOM теряет очередь Horizon (до часа работы пайплайна). `noeviction` — очередь задач, ключи
 нельзя вытеснять под memory-pressure как обычный кэш.
 
-## Бэкапы (P7.7, D33)
+## Бэкапы
 
 `make db:backup ENV=prod` — `pg_dump` + ОБЯЗАТЕЛЬНАЯ проверка restore на одноразовую scratch-БД
 (`docker/postgres/backup-and-verify.sh`); дамп на bind-mount `./storage/backups` (виден на хосте,
-переживает пересоздание контейнера). Off-host копирование/ротация/cron-расписание — инфра-решение
-владельца, вне scope этого раздела (открытый вопрос плана EST-AI).
+переживает пересоздание контейнера). Off-host копирование/ротация/cron-расписание — инфраструктурное решение
+владельца и в этом разделе не описаны.
 
 ## Смежное
 

@@ -15,7 +15,7 @@ status: living
 | `scheduler` | `php artisan schedule:work` — acquisition schedule, retention, health report, partition maintenance и scheduler heartbeat |
 | `process-relay`, `process-reconciler`, `process-feeder`, `process-projector` | Отдельные `process:daemon` для outbox delivery, recovery, admission и проекций; readiness проверяет их durable heartbeat |
 | `postgres` | `agelto_postgres:17-partman` — Postgres 17 + `pg_partman` (партиционирование `llm_calls`/`fetches`/`operation_logs`/`events`) |
-| `redis` | Cache/session/queue (`QUEUE_CONNECTION=redis`); prod — AOF durability (D34, см. `production.md`) |
+| `redis` | Cache/session/queue (`QUEUE_CONNECTION=redis`); prod — AOF-журнал (см. `production.md`) |
 | `minio` | S3-совместимое хранилище (`FILESYSTEM_DISK=s3`) — документы, LLM-блобы |
 | `browser` | Задел под будущий Node+Playwright рендер-сервис площадок с клиентским рендерингом (не на критическом пути сегодня — ЕИС HTTP-first) |
 
