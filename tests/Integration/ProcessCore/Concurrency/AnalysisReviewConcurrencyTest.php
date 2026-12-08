@@ -14,6 +14,7 @@ use App\Models\Procurement\Estimate\Item;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Barrier;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
 
@@ -57,7 +58,7 @@ function simultaneousAnalysisApprovals(array $requests): array
     try {
         $results = ConcurrentTransactions::concurrently($workers, function () use (&$waiting): void {
             try {
-                $deadline = hrtime(true) + 5_000_000_000;
+                $deadline = hrtime(true) + Barrier::nanoseconds();
                 do {
                     $waiting = DB::select("SELECT pid,wait_event,query FROM pg_stat_activity
                         WHERE application_name='analysis-review-approval' AND wait_event_type='Lock'");

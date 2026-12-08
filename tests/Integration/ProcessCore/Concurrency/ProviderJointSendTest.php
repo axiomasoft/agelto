@@ -270,7 +270,7 @@ test('Proxyma ожидание slot повторно проверяет кажд
     $f = new ProviderSendFixtures($this->server);
     new ProxymaProviderFixtures($f);
     DB::table('pxm_budgets')->update(['tat' => DB::raw("clock_timestamp()+interval '2 seconds'")]);
-    $changer = $f->worker('$until=hrtime(true)+10000000000; while (!\\Illuminate\\Support\\Facades\\DB::table("pxm_permits")->exists()) { if(hrtime(true)>$until){throw new \\RuntimeException("reservation barrier timed out");} usleep(10000); } '.$change.' return ["changed"=>true];');
+    $changer = $f->worker('$until=hrtime(true)+\\Tests\\Support\\Barrier::nanoseconds(); while (!\\Illuminate\\Support\\Facades\\DB::table("pxm_permits")->exists()) { if(hrtime(true)>$until){throw new \\RuntimeException("reservation barrier timed out");} usleep(10000); } '.$change.' return ["changed"=>true];');
     $claim = $f->worker('$claim=$gate->claimSend($operation,$wire); if($claim->transport!==null){ $claim->transport->sendOnce($wire); } return ["denial"=>$claim->denial?->value];');
     $results = ConcurrentTransactions::concurrently(['send' => $claim, 'change' => $changer]);
     expect($results['change']['changed'])->toBeTrue()

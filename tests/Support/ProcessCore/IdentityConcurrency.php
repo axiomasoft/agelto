@@ -13,6 +13,7 @@ use App\Repositories\Procurement\Crawler\ListingStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Barrier;
 
 final class IdentityConcurrency
 {
@@ -60,7 +61,7 @@ final class IdentityConcurrency
 
     private static function until(\Closure $predicate): void
     {
-        $deadline = microtime(true) + 10;
+        $deadline = microtime(true) + Barrier::seconds();
         while (! $predicate()) {
             if (microtime(true) > $deadline) {
                 throw new \RuntimeException('Identity barrier timed out.');

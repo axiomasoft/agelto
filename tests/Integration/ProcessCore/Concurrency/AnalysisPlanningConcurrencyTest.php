@@ -6,6 +6,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\Barrier;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\AiUiFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -35,7 +36,7 @@ test('два producer после одного pre-read сериализуют ve
     try {
         $results = ConcurrentTransactions::concurrently(['first' => $code, 'second' => $code], function () use ($key, &$observed): void {
             try {
-                $deadline = hrtime(true) + 5_000_000_000;
+                $deadline = hrtime(true) + Barrier::nanoseconds();
                 do {
                     $observed = DB::select("SELECT pid,wait_event,query FROM pg_stat_activity WHERE application_name='p313-analysis-planning' AND wait_event_type='Lock'");
                     if (count($observed) === 2) {
@@ -90,7 +91,7 @@ test('concurrent manual commands serialize the current analysis and deduplicate 
         $results = ConcurrentTransactions::concurrently(['first' => $code($command), 'second' => $code($sameCommand ? $command : LedgerFixtures::uuid()->value)],
             function () use ($key, &$observed): void {
                 try {
-                    $deadline = hrtime(true) + 5_000_000_000;
+                    $deadline = hrtime(true) + Barrier::nanoseconds();
                     do {
                         $observed = DB::select("SELECT pid,wait_event,query FROM pg_stat_activity WHERE application_name='p313-manual-reanalysis' AND wait_event_type='Lock'");
                         if (count($observed) === 2) {

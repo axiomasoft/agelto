@@ -8,6 +8,7 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Services\Procurement\Network\UrlPolicy;
 use Symfony\Component\Process\Process;
+use Tests\Support\Barrier;
 
 final class WireFixture
 {
@@ -39,7 +40,7 @@ final class WireFixture
         // recorded requests, so a shared server would leak state. The certificate is the cached part.
         $this->process = new Process(['python3', base_path('tests/Support/ProcessCore/Http/server.py'), $this->root, (string) $tlsPort, $authenticatedSocks ? 'socks' : 'http']);
         $this->process->setTimeout(null)->start();
-        $until = hrtime(true) + 5_000_000_000;
+        $until = hrtime(true) + Barrier::nanoseconds();
         while (! str_contains($this->process->getOutput(), "\n")) {
             if (! $this->process->isRunning() || hrtime(true) > $until) {
                 $this->stop();

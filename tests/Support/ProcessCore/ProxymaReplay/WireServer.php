@@ -7,6 +7,7 @@ namespace Tests\Support\ProcessCore\ProxymaReplay;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Symfony\Component\Process\Process;
+use Tests\Support\Barrier;
 
 final class WireServer
 {
@@ -53,7 +54,7 @@ final class WireServer
 
     public function await(string $kind, int $count = 1): array
     {
-        $until = hrtime(true) + 5_000_000_000;
+        $until = hrtime(true) + Barrier::nanoseconds();
         do {
             $events = $this->events($kind);
             if (count($events) >= $count) {

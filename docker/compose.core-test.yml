@@ -26,6 +26,10 @@ x-runtime: &runtime
     DB_USERNAME: core_test
     DB_PASSWORD: core-test-only
     DB_URL: ""
+    # A PHP process or a PostgreSQL connection can take many seconds on a host that runs several test
+    # workers at once; both only bound a hang, so they are generous here and short in production.
+    DB_CONNECT_TIMEOUT: "30"
+    PROCESS_CORE_BARRIER_SECONDS: "30"
     REDIS_HOST: core-redis
     REDIS_PORT: "6379"
     REDIS_USERNAME: ""

@@ -32,6 +32,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Horizon\SupervisorCommandString;
 use Laravel\Horizon\WorkerCommandString;
+use Tests\Support\Barrier;
 use Tests\Support\ProcessCore\Http\TransportFixtures;
 use Tests\Support\TestEnvironmentGuard;
 
@@ -184,7 +185,7 @@ final readonly class AcceptanceRuntime implements StageHandler
         file_put_contents($root.'/boundary.json', json_encode(['boundary' => $boundary, 'work' => $work,
             'pid' => getmypid(), 'backend_pid' => (int) DB::selectOne('SELECT pg_backend_pid() AS pid')->pid,
             'transaction_level' => DB::transactionLevel()], JSON_THROW_ON_ERROR));
-        $until = hrtime(true) + 15_000_000_000;
+        $until = hrtime(true) + Barrier::nanoseconds();
         while (! is_file($root.'/release') && hrtime(true) < $until) {
             usleep(10_000);
         }

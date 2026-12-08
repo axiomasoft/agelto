@@ -7,6 +7,7 @@ namespace Tests\Support\Postgres;
 use Illuminate\Support\Facades\ParallelTesting;
 use LogicException;
 use RuntimeException;
+use Tests\Support\Barrier;
 use Tests\Support\TestEnvironmentGuard;
 
 /**
@@ -28,7 +29,7 @@ final class ConcurrentTransactions
             $stdout = stream_get_contents($process['pipes'][1]);
             $stderr = stream_get_contents($process['pipes'][2]);
             // EOF on the pipes does not guarantee the child is already reaped.
-            $deadline = hrtime(true) + 5_000_000_000;
+            $deadline = hrtime(true) + Barrier::nanoseconds();
             do {
                 $status = proc_get_status($process['process']);
                 if (! $status['running']) {

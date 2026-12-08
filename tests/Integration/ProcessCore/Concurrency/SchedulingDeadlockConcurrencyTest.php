@@ -55,7 +55,7 @@ function pcConcurrencyBarrierCode(): string
 {
     return <<<'PHP'
     $await = static function (Closure $predicate): void {
-        $deadline = hrtime(true) + 8_000_000_000;
+        $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
         while (! $predicate()) {
             if (hrtime(true) > $deadline) {
                 throw new RuntimeException('PC concurrency PG barrier timed out.');

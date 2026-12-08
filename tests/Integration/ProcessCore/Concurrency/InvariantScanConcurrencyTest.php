@@ -28,7 +28,7 @@ function invariantBarrierCode(): string
 {
     return <<<'PHP'
     $await = static function (Closure $predicate): void {
-        $deadline = hrtime(true) + 5_000_000_000;
+        $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
         while (! $predicate()) {
             if (hrtime(true) > $deadline) {
                 throw new RuntimeException('Invariant PG barrier timed out.');

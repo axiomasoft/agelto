@@ -24,6 +24,7 @@ use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Barrier;
 
 /**
  * Fixture finalize/lease.
@@ -231,7 +232,7 @@ final class FinalizeFixtures
     /** @param \Closure(): bool $condition */
     private static function await(\Closure $condition): void
     {
-        $deadline = hrtime(true) + 10_000_000_000;
+        $deadline = hrtime(true) + Barrier::nanoseconds();
         while (! $condition()) {
             if (hrtime(true) > $deadline) {
                 throw new \RuntimeException('Process barrier timed out.');

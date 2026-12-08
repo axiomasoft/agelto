@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Symfony\Component\Process\Process;
+use Tests\Support\Barrier;
 use Tests\Support\ProcessCore\AcceptanceScenario;
 
 pest()->group('delivery-and-daemon-lifecycle', 'provider-and-worker-recovery', 'faults');
@@ -21,7 +22,7 @@ test('настоящий RelayDaemon SIGKILL между commit publish и mark �
             'PROCESS_CORE_QUEUE_MODE' => 'redis', 'QUEUE_CONNECTION' => 'redis',
         ]);
         $relay->setTimeout(null)->start();
-        $until = hrtime(true) + 10_000_000_000;
+        $until = hrtime(true) + Barrier::nanoseconds();
         while (! is_file($scenario->root.'/boundary.json') && hrtime(true) < $until && $relay->isRunning()) {
             usleep(20_000);
         }
