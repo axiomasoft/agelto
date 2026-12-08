@@ -67,6 +67,7 @@ Schedule::command('process:retention --batches=20')
     ->hourly()
     ->withoutOverlapping(30)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
+// Garbage collection of stale /pipeline-tmp/tool_ctl_* files.
 Schedule::command('documents:purge-temp')
     ->hourly()
     ->withoutOverlapping(30);
@@ -114,8 +115,3 @@ Schedule::command('ai:caches prune')
 Schedule::command('horizon:snapshot')
     ->everyFiveMinutes()
     ->withoutOverlapping(3);
-
-// 5. Сборка мусора /pipeline-tmp/tool_ctl_*:
-Schedule::command('documents:purge-temp')
-    ->hourly()
-    ->withoutOverlapping(20);
