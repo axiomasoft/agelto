@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Enums\Procurement\Ai\ReviewStatus;
+use App\Enums\Procurement\Document\DocumentStatus;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Correction;
 use App\Models\Procurement\Document\DocumentVersion;
@@ -13,6 +15,7 @@ use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * схема обратной связи оператора (аудит F ось 6): ревью-колонки на `prc_ai_analyses`
@@ -25,8 +28,7 @@ test('боевой анализ по умолчанию unreviewed и не им�
     expect($analysis->review_status)->toBe(ReviewStatus::Unreviewed)
         ->and($analysis->reviewed_by)->toBeNull()
         ->and($analysis->parent_analysis_id)->toBeNull()
-        ->and($analysis->superseded_at)->toBeNull()
-        ->and($analysis->is_shadow)->toBeFalse();
+        ->and($analysis->superseded_at)->toBeNull();
 });
 
 test('второй активный анализ на ту же версию документа и шаг запрещён partial unique индексом', function () {
@@ -62,25 +64,7 @@ test('superseded анализ не конфликтует с новым акти
         ->and(Analysis::query()->active()->where('document_version_id', $documentVersion->id)->count())->toBe(1);
 });
 
-test('теневой анализ не конфликтует с активным боевым анализом той же версии и шага', function () {
-    $documentVersion = DocumentVersion::factory()->create();
-
-    Analysis::factory()->create([
-        'document_version_id' => $documentVersion->id,
-        'step' => AnalysisStep::Screening,
-    ]);
-
-    $shadow = Analysis::factory()->create([
-        'document_version_id' => $documentVersion->id,
-        'step' => AnalysisStep::Screening,
-        'is_shadow' => true,
-    ]);
-
-    expect($shadow->is_shadow)->toBeTrue()
-        ->and(Analysis::query()->active()->where('document_version_id', $documentVersion->id)->count())->toBe(1);
-});
-
-test('scope active выбирает только не заменённые и не теневые анализы', function () {
+test('scope active выбирает только не заменённые анализы', function () {
     $documentVersion = DocumentVersion::factory()->create();
 
     $active = Analysis::factory()->create(['document_version_id' => $documentVersion->id]);
@@ -88,15 +72,24 @@ test('scope active выбирает только не заменённые и н
         'document_version_id' => DocumentVersion::factory(),
         'superseded_at' => Carbon::now(),
     ]);
-    Analysis::factory()->create([
-        'document_version_id' => DocumentVersion::factory(),
-        'is_shadow' => true,
-    ]);
 
     $result = Analysis::query()->active()->get();
 
     expect($result)->toHaveCount(1)
         ->and($result->first()->is($active))->toBeTrue();
+});
+
+test('колонка is_shadow удалена, а перечисления статусов содержат только записываемые значения', function (): void {
+    expect(Schema::hasColumn('prc_ai_analyses', 'is_shadow'))->toBeFalse()
+        ->and(array_column(AnalysisStatus::cases(), 'value'))->toBe(['succeeded'])
+        ->and(array_column(DocumentStatus::cases(), 'value'))->toBe([
+            'discovered',
+            'downloaded',
+            'expanded',
+            'prepared',
+            'deduplicated_sibling',
+            'unprocessable',
+        ]);
 });
 
 test('коррекция хранит JSONPath поля, enum причину и переформулировку hint для промта', function () {

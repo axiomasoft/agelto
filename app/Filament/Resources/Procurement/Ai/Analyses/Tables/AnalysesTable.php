@@ -223,10 +223,6 @@ class AnalysesTable
 
     private static function lifecycle(Analysis $record): string
     {
-        if ($record->is_shadow) {
-            return 'Проверочный анализ';
-        }
-
         return $record->superseded_at === null ? 'Актуальный' : 'Заменён';
     }
 

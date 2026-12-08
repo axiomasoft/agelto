@@ -76,7 +76,7 @@ test('ChildDocumentsRelationManager отображает распакованн�
         'archive_depth' => 1,
         'title' => 'ЛСР-1.gsfx',
         'extension' => 'gsfx',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     DB::table('prc_analysis_runs')->where('id', $sourceRun->id)->update([
         'screening_disposition' => ScreeningDisposition::Extract->value,
@@ -91,7 +91,7 @@ test('ChildDocumentsRelationManager отображает распакованн�
         'archive_depth' => 2,
         'title' => 'ЛСР-2-копия.xlsx',
         'extension' => 'xlsx',
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $reusedVersion = DocumentVersion::factory()->for($reusedChild)->create([
         'filename' => 'ЛСР-2-копия.xlsx',

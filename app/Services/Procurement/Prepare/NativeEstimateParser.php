@@ -21,6 +21,7 @@ use App\Services\Procurement\Prepare\Gge\GgeXmlParser;
 use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Services\Procurement\Prepare\Tools\IsolatedPhpRunner;
 use App\Support\Config\TypedConfig;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Numbers\DecimalNormalizer;
@@ -197,27 +198,19 @@ final readonly class NativeEstimateParser
                 throw new \UnexpectedValueException('ai.prepare.gsfx_parse_memory_limit must be a non-empty string.');
             }
 
-            $tools = $this->tools ?? new BoundedToolProcess;
+            $runner = new IsolatedPhpRunner($this->tools ?? new BoundedToolProcess);
             $deadline = Monotonic::seconds() + ArchiveWorkspaceHelper::boundedTimeout($timeout, $deadlineAt);
             $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Strategies\GsfxStrategy::runSubprocess($argv[2], $argv[3], $argv[4]));';
 
             try {
-                $tools->run(
-                    command: [
-                        TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
-                        '-d', 'allow_url_fopen=0',
-                        '-d', "memory_limit={$memoryLimit}",
-                        '-r', $script,
-                        '--',
-                        base_path('vendor/autoload.php'),
-                        $propertiesPath,
-                        $dataPath,
-                        $outputPath,
-                    ],
+                $runner->run(
+                    script: $script,
+                    arguments: [$propertiesPath, $dataPath, $outputPath],
                     directory: $workspace,
-                    execution: $execution,
                     deadline: $deadline,
-                    roDirs: [base_path('app'), base_path('vendor')],
+                    memoryLimit: $memoryLimit,
+                    execution: $execution,
+                    phpBinary: TypedConfig::nonEmptyString('ai.tools.php_bin', PHP_BINARY),
                     reportStderr: true,
                 );
             } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {

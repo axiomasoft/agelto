@@ -7,7 +7,6 @@ namespace App\Actions\Procurement\Estimate;
 use App\Actions\Procurement\Ai\ReviewAnalysisAction;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
-use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
@@ -163,7 +162,6 @@ final readonly class BulkMarkEstimatesReviewedAction
                     $analysis = Analysis::query()->lockForUpdate()->find($analysisId);
                     if (
                         $analysis !== null
-                        && $analysis->status === AnalysisStatus::Succeeded
                         && $analysis->review_status === ReviewStatus::Unreviewed
                     ) {
                         $this->reviewAnalysis->approve($analysis->id, $actor->id);

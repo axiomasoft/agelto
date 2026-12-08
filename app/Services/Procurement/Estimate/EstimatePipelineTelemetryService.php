@@ -14,7 +14,6 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /**
@@ -120,28 +119,22 @@ final readonly class EstimatePipelineTelemetryService
     /** @return list<array{lane_key: string, active: int, outstanding: int, max_running: int, max_outstanding: int}> */
     private function lanes(): array
     {
-        if (! Schema::hasTable('prc_process_lanes')) {
-            return [];
-        }
-
         $lanes = DB::table('prc_process_lanes')
             ->whereIn('lane_key', self::LANE_ORDER)
             ->get(['id', 'lane_key', 'max_running', 'max_outstanding'])
             ->keyBy('lane_key');
 
         $countsByLaneId = [];
-        if (Schema::hasTable('prc_process_reservations')) {
-            $rows = DB::table('prc_process_reservations')
-                ->selectRaw("lane_id, count(*) AS outstanding, count(*) FILTER (WHERE state = 'running') AS running")
-                ->groupBy('lane_id')
-                ->get();
+        $rows = DB::table('prc_process_reservations')
+            ->selectRaw("lane_id, count(*) AS outstanding, count(*) FILTER (WHERE state = 'running') AS running")
+            ->groupBy('lane_id')
+            ->get();
 
-            foreach ($rows as $row) {
-                $countsByLaneId[self::str($row->lane_id)] = [
-                    'active' => self::int($row->running),
-                    'outstanding' => self::int($row->outstanding),
-                ];
-            }
+        foreach ($rows as $row) {
+            $countsByLaneId[self::str($row->lane_id)] = [
+                'active' => self::int($row->running),
+                'outstanding' => self::int($row->outstanding),
+            ];
         }
 
         $result = [];
@@ -179,10 +172,6 @@ final readonly class EstimatePipelineTelemetryService
                 'failed_item' => 0,
                 'total_pending' => 0,
             ];
-        }
-
-        if (! Schema::hasTable('prc_process_work')) {
-            return array_values($byStage);
         }
 
         $rows = DB::table('prc_process_work as w')
@@ -232,10 +221,6 @@ final readonly class EstimatePipelineTelemetryService
             $statuses[$case->value] = 0;
         }
 
-        if (! Schema::hasTable('prc_documents')) {
-            return $statuses;
-        }
-
         $rows = DB::table('prc_documents')
             ->whereNull('removed_at')
             ->selectRaw('status, count(*) AS total')
@@ -261,10 +246,6 @@ final readonly class EstimatePipelineTelemetryService
             'non_estimate' => 0,
             'unspecified' => 0,
         ];
-
-        if (! Schema::hasTable('prc_analysis_runs')) {
-            return $distribution;
-        }
 
         $rows = DB::table('prc_analysis_runs')
             ->selectRaw("COALESCE(analysis_track, 'unspecified') AS track, count(*) AS total")
@@ -293,57 +274,32 @@ final readonly class EstimatePipelineTelemetryService
      */
     private function dedupAndReuse(): array
     {
-        $prepareReused = Schema::hasTable('prc_document_representations')
-            ? (int) DB::table('prc_document_representations')->whereRaw("meta->>'reused_from_representation_id' IS NOT NULL")->count()
-            : 0;
+        $prepareReused = (int) DB::table('prc_document_representations')->whereRaw("meta->>'reused_from_representation_id' IS NOT NULL")->count();
 
-        $analysisReused = Schema::hasTable('prc_analysis_runs')
-            ? (int) DB::table('prc_analysis_runs')->whereNotNull('reused_from_run_id')->count()
-            : 0;
+        $analysisReused = (int) DB::table('prc_analysis_runs')->whereNotNull('reused_from_run_id')->count();
 
-        $siblingDocsDedup = Schema::hasTable('prc_documents')
-            ? (int) DB::table('prc_documents')
-                ->where(function (Builder $query): void {
-                    $query->whereNotNull('deduplicated_by_document_id')
-                        ->orWhere('status', DocumentStatus::DeduplicatedSibling->value);
-                })
-                ->count()
-            : 0;
+        $siblingDocsDedup = (int) DB::table('prc_documents')
+            ->where(function (Builder $query): void {
+                $query->whereNotNull('deduplicated_by_document_id')
+                    ->orWhere('status', DocumentStatus::DeduplicatedSibling->value);
+            })
+            ->count();
 
-        $siblingEstimatesDedup = Schema::hasTable('prc_estimates')
-            ? (int) DB::table('prc_estimates')->whereNotNull('duplicate_of_estimate_id')->count()
-            : 0;
+        $siblingEstimatesDedup = (int) DB::table('prc_estimates')->whereNotNull('duplicate_of_estimate_id')->count();
 
         /** @var array<string, numeric-string> $exactByCurrency */
         $exactByCurrency = [];
         $unknownCostCalls = 0;
 
-        if (
-            $analysisReused > 0
-            && Schema::hasTable('prc_analysis_llm_requests')
-            && Schema::hasTable('llm_provider_calls')
-        ) {
+        if ($analysisReused > 0) {
             $query = DB::table('prc_analysis_runs as reused')
                 ->join('prc_analysis_llm_requests as req', 'req.analysis_run_id', '=', 'reused.reused_from_run_id')
-                ->join('llm_provider_calls as call', 'call.physical_call_id', '=', 'req.physical_call_id');
+                ->join('llm_provider_calls as call', 'call.physical_call_id', '=', 'req.physical_call_id')
+                ->leftJoin('llm_budget_reservations as res', 'res.id', '=', 'call.reservation_id')
+                ->leftJoin('llm_budget_periods as period', 'period.id', '=', 'res.period_id')
+                ->leftJoin('llm_budget_accounts as acc', 'acc.account_id', '=', 'call.account_id');
 
-            $hasPeriods = Schema::hasTable('llm_budget_reservations') && Schema::hasTable('llm_budget_periods');
-            $hasAccounts = Schema::hasTable('llm_budget_accounts');
-
-            if ($hasPeriods) {
-                $query->leftJoin('llm_budget_reservations as res', 'res.id', '=', 'call.reservation_id')
-                    ->leftJoin('llm_budget_periods as period', 'period.id', '=', 'res.period_id');
-            }
-            if ($hasAccounts) {
-                $query->leftJoin('llm_budget_accounts as acc', 'acc.account_id', '=', 'call.account_id');
-            }
-
-            $currencyExpr = match (true) {
-                $hasPeriods && $hasAccounts => "UPPER(COALESCE(NULLIF(BTRIM(period.currency), ''), NULLIF(BTRIM(acc.currency), ''), 'UNKNOWN'))",
-                $hasPeriods => "UPPER(COALESCE(NULLIF(BTRIM(period.currency), ''), 'UNKNOWN'))",
-                $hasAccounts => "UPPER(COALESCE(NULLIF(BTRIM(acc.currency), ''), 'UNKNOWN'))",
-                default => "'UNKNOWN'",
-            };
+            $currencyExpr = "UPPER(COALESCE(NULLIF(BTRIM(period.currency), ''), NULLIF(BTRIM(acc.currency), ''), 'UNKNOWN'))";
 
             $rows = $query
                 ->whereNotNull('reused.reused_from_run_id')
@@ -394,10 +350,6 @@ final readonly class EstimatePipelineTelemetryService
     /** @return list<array{id: string, stage: string, state: string, reason_code: string, document_id: ?int, updated_at: string, transition_seq: int}> */
     private function recentFailures(): array
     {
-        if (! Schema::hasTable('prc_process_work')) {
-            return [];
-        }
-
         $rows = DB::table('prc_process_work as w')
             ->whereIn('w.stage', self::STAGE_ORDER)
             ->whereIn('w.state', ['failed_item', 'blocked'])
@@ -431,20 +383,12 @@ final readonly class EstimatePipelineTelemetryService
 
     private function discrepancyFlaggedCount(): int
     {
-        if (! Schema::hasTable('prc_estimates')) {
-            return 0;
-        }
-
         return $this->primaryDiscrepancyQuery()->count();
     }
 
     /** @return list<array{id: int, estimate_number: ?string, total_amount: ?string, currency: ?string, procurement_id: ?int, document_id: ?int, updated_at: string}> */
     private function recentDiscrepancyEstimates(): array
     {
-        if (! Schema::hasTable('prc_estimates')) {
-            return [];
-        }
-
         $rows = $this->primaryDiscrepancyQuery()
             ->with('documentVersion:id,document_id')
             ->orderByDesc('updated_at')
@@ -499,13 +443,6 @@ final readonly class EstimatePipelineTelemetryService
     /** @return LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}> */
     private function workstations(int $page, int $perPage): LengthAwarePaginator
     {
-        if (! Schema::hasTable('prc_desktop_workstations')) {
-            /** @var LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}> $empty */
-            $empty = new LengthAwarePaginator([], 0, $perPage, $page, ['pageName' => 'workstationsPage']);
-
-            return $empty;
-        }
-
         $paginator = DB::table('prc_desktop_workstations')
             ->selectRaw("id, name, route_profile_key, enabled, last_seen_at, (enabled AND last_seen_at IS NOT NULL AND last_seen_at >= clock_timestamp() - interval '5 minutes') AS is_online")
             ->orderBy('name')
@@ -540,9 +477,6 @@ final readonly class EstimatePipelineTelemetryService
     private function desktopQueue(): array
     {
         $queue = ['pending' => 0, 'leased' => 0, 'uploaded' => 0, 'completed' => 0, 'failed' => 0, 'active_total' => 0];
-        if (! Schema::hasTable('prc_desktop_download_tasks')) {
-            return $queue;
-        }
 
         $rows = DB::table('prc_desktop_download_tasks')
             ->selectRaw('status, count(*) AS total')
@@ -571,13 +505,6 @@ final readonly class EstimatePipelineTelemetryService
     /** @return LengthAwarePaginator<int, LlmAccount> */
     private function llmAccounts(int $page, int $perPage): LengthAwarePaginator
     {
-        if (! Schema::hasTable('llm_accounts')) {
-            /** @var LengthAwarePaginator<int, LlmAccount> $empty */
-            $empty = new LengthAwarePaginator([], 0, $perPage, $page, ['pageName' => 'accountsPage']);
-
-            return $empty;
-        }
-
         $paginator = LlmAccount::query()
             ->with('provider')
             ->orderBy('label')

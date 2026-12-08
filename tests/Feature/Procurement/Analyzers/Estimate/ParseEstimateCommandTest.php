@@ -687,7 +687,7 @@ test('estimate:parse --live --stage=screening фиксирует авториз�
             ->and($decoded['estimates'] ?? null)->toBe([])
             ->and($server->receipts())->toHaveCount(1);
 
-        $authSetting = DB::table('prc_settings')->where('group', 'cli_live_authorization')->first();
+        $authSetting = DB::table('prc_analysis_run_states')->where('namespace', 'cli_live_authorization')->first();
         expect($authSetting)->not->toBeNull();
         $authPayload = json_decode((string) $authSetting->payload, true, flags: JSON_THROW_ON_ERROR);
         expect($authPayload['stage'] ?? null)->toBe('screening')

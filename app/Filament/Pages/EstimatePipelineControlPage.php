@@ -194,15 +194,30 @@ final class EstimatePipelineControlPage extends Page
             return;
         }
 
-        Notification::make()
+        $notification = Notification::make()
             ->title(sprintf(
                 'Поставлено в повтор: задач=%d, смет с расхождением=%d (пропущено=%d)',
                 $summary['retried_work_items'],
                 $summary['requeued_discrepancy_estimates'],
                 $summary['skipped'],
             ))
-            ->success()
-            ->send();
+            ->success();
+
+        if ($summary['skip_reasons'] !== []) {
+            $labels = [
+                'missing_representation' => 'нет подготовленного представления',
+                'routes_exhausted' => 'исчерпаны маршруты ИИ',
+                'already_active' => 'уже в обработке',
+                'work_not_retried' => 'задача не принята к повтору',
+            ];
+            $parts = [];
+            foreach ($summary['skip_reasons'] as $code => $count) {
+                $parts[] = sprintf('%s: %d', $labels[$code] ?? $code, $count);
+            }
+            $notification->body('Причины пропуска: '.implode(', ', $parts));
+        }
+
+        $notification->send();
     }
 
     protected function getHeaderActions(): array

@@ -29,6 +29,7 @@ use App\Services\Procurement\Prepare\Gsfx\GsfxReader;
 use App\Services\Procurement\Prepare\Gsfx\GsfxUnreadableException;
 use App\Services\Procurement\Prepare\RepresentationWriter;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Services\Procurement\Prepare\Tools\IsolatedPhpRunner;
 use App\Services\Procurement\Prepare\Tools\PreparedRepresentationHelper;
 use App\Services\Storage\FileLocationResolver;
 use App\Support\Config\TypedConfig;
@@ -185,27 +186,17 @@ final readonly class GsfxStrategy implements PreparationStrategy
                 throw new \UnexpectedValueException('ai.prepare.gsfx_parse_memory_limit must be a non-empty string.');
             }
 
-            $tools = $this->tools ?? new BoundedToolProcess;
+            $runner = new IsolatedPhpRunner($this->tools ?? new BoundedToolProcess);
             $deadline = Monotonic::seconds() + ArchiveWorkspaceHelper::boundedTimeout($timeout, $deadlineAt);
             $script = 'require $argv[1]; exit(\App\Services\Procurement\Prepare\Strategies\GsfxStrategy::runSubprocess($argv[2], $argv[3], $argv[4]));';
 
             try {
-                $tools->run(
-                    command: [
-                        PHP_BINARY,
-                        '-d', 'allow_url_fopen=0',
-                        '-d', "memory_limit={$memoryLimit}",
-                        '-r', $script,
-                        '--',
-                        base_path('vendor/autoload.php'),
-                        $propertiesPath,
-                        $dataPath,
-                        $outputPath,
-                    ],
+                $runner->run(
+                    script: $script,
+                    arguments: [$propertiesPath, $dataPath, $outputPath],
                     directory: $workspace,
-                    execution: null,
                     deadline: $deadline,
-                    roDirs: [base_path('app'), base_path('vendor')],
+                    memoryLimit: $memoryLimit,
                     reportStderr: true,
                 );
             } catch (ToolCleanupUnconfirmed|ToolUnavailable $exception) {

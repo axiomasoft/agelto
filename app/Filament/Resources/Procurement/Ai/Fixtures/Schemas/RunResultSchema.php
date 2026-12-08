@@ -168,10 +168,6 @@ final class RunResultSchema
                 : 'Решение первичного анализа: '.AdminPresentation::label(ScreeningDisposition::class, $run->screening_disposition).'.'];
         }
 
-        if ($analysis->status !== AnalysisStatus::Succeeded) {
-            return ['message' => 'Результат разбора не опубликован; состояние обработки видно в очереди задач.'];
-        }
-
         $documentType = $analysis->document_type === null
             ? null
             : AiDocumentType::tryFrom($analysis->document_type);

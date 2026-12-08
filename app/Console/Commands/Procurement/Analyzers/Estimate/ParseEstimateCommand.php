@@ -95,6 +95,7 @@ use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
+use App\Repositories\Procurement\Ai\PipelineRunStateRepository;
 use App\Repositories\Procurement\Document\ArtifactRepository;
 use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
@@ -1241,18 +1242,14 @@ final class ParseEstimateCommand extends Command
                 source: $manifest,
             );
             $analyses->storeRunLocked($run);
-            $now = now();
-            DB::table('prc_settings')->updateOrInsert(
-                ['group' => 'cli_live_authorization', 'name' => $run->id->value],
-                [
-                    'locked' => true,
-                    'payload' => CanonicalJson::encode([
-                        'stage' => $authorizedStage,
-                        'cap_usd' => $capUsd,
-                    ]),
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ],
+            app(PipelineRunStateRepository::class)->putRunState(
+                runId: $run->id->value,
+                namespace: 'cli_live_authorization',
+                payloadJson: CanonicalJson::encode([
+                    'stage' => $authorizedStage,
+                    'cap_usd' => $capUsd,
+                ]),
+                locked: true,
             );
 
             return $run;
@@ -1316,10 +1313,8 @@ final class ParseEstimateCommand extends Command
         string $stepPurpose,
         string $expectedUpperBound,
     ): ?ExecutionLease {
-        $authPayload = DB::table('prc_settings')
-            ->where('group', 'cli_live_authorization')
-            ->where('name', $run->id->value)
-            ->value('payload');
+        $authPayload = app(PipelineRunStateRepository::class)
+            ->getRunState($run->id->value, 'cli_live_authorization');
         if (! is_string($authPayload) || $authPayload === '') {
             $this->error('Отсутствует запись авторизации --stage/--cap для CLI-разбора.');
 

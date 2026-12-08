@@ -166,10 +166,12 @@ final readonly class RequestRepository
         }
         if ($effectiveDocVersionId !== null && Container::getInstance()->bound('db')) {
             DB::insert(
-                'INSERT INTO prc_settings ("group", name, locked, payload, created_at, updated_at)
-                 VALUES (\'llm_call_document_scope\', ?, true, ?::jsonb, clock_timestamp(), clock_timestamp())
-                 ON CONFLICT ("group", name) DO NOTHING',
-                [$physical, CanonicalJson::encode(['document_version_id' => $effectiveDocVersionId])],
+                "INSERT INTO llm_provider_call_states (physical_call_id, document_version_id, expires_at, created_at, updated_at)
+                 VALUES (?, ?, clock_timestamp() + interval '30 days', clock_timestamp(), clock_timestamp())
+                 ON CONFLICT (physical_call_id) DO UPDATE SET
+                     document_version_id = COALESCE(llm_provider_call_states.document_version_id, EXCLUDED.document_version_id),
+                     updated_at = clock_timestamp()",
+                [$physical, $effectiveDocVersionId],
             );
         }
         DB::update("UPDATE llm_provider_requests SET state='sending',request_epoch=?,reservation_amount=? WHERE logical_request_id=?", [$epoch, $plan->pricing->upperBound, $requestId]);

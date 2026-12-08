@@ -119,11 +119,11 @@ test('отклонение снимает допуск gold к экспорту,
         ->and($examples->exportableSft(task: 'extraction', sources: ['llm'])->pluck('id')->all())->toBe([$snapshot->id]);
 });
 
-test('коррекция не записывается для анализа без успешного результата', function (): void {
+test('коррекция не записывается для анализа без определённого типа документа', function (): void {
     $analysis = Analysis::factory()->create([
-        'status' => AnalysisStatus::Skipped,
+        'status' => AnalysisStatus::Succeeded,
         'step' => AnalysisStep::Extraction,
-        'document_type' => 'estimate',
+        'document_type' => null,
     ]);
     $reviewer = User::factory()->create();
 

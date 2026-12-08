@@ -110,22 +110,18 @@ test('точный тег-якорь и поиск summary/tag не захват
         'result' => screeningEnvelope(summary: 'Уникальная смета для поиска', tags: ['якорь']),
         'superseded_at' => now(),
     ]);
-    $shadow = screeningAnalysis([
-        'result' => screeningEnvelope(summary: 'Уникальная смета для поиска', tags: ['якорь']),
-        'is_shadow' => true,
-    ]);
 
     Livewire::test(ListAnalyses::class)
         ->filterTable('screening_tag', ['value' => 'якорь'])
         ->assertCanSeeTableRecords([$target])
-        ->assertCanNotSeeTableRecords([$other, $superseded, $shadow])
+        ->assertCanNotSeeTableRecords([$other, $superseded])
         ->removeTableFilter('screening_tag')
         ->searchTable('Уникальная')
         ->assertCanSeeTableRecords([$target])
-        ->assertCanNotSeeTableRecords([$other, $superseded, $shadow])
+        ->assertCanNotSeeTableRecords([$other, $superseded])
         ->searchTable('якорь')
         ->assertCanSeeTableRecords([$target])
-        ->assertCanNotSeeTableRecords([$other, $superseded, $shadow]);
+        ->assertCanNotSeeTableRecords([$other, $superseded]);
 
     expect(AnalysisResource::getUrl('index', [
         'tableFilters' => ['screening_tag' => ['value' => 'якорь']],

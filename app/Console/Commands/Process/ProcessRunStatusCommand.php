@@ -14,7 +14,6 @@ use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -60,11 +59,9 @@ final class ProcessRunStatusCommand extends Command
             $groups = $reads->workGroups($id);
             $report['work_groups'] = $groups;
             $report['work_groups_truncated'] = count($groups) >= 20;
-            $pausedScopes = Schema::hasTable('prc_control_scopes')
-                ? DB::table('prc_control_scopes')->where('desired_mode', 'paused')->orderBy('scope_key')->pluck('scope_key')->all()
-                : [];
+            $pausedScopes = DB::table('prc_control_scopes')->where('desired_mode', 'paused')->orderBy('scope_key')->pluck('scope_key')->all();
             $unhealthyDaemons = [];
-            if (Schema::hasTable('prc_process_daemon_heartbeats') && DB::table('prc_process_daemon_heartbeats')->exists()) {
+            if (DB::table('prc_process_daemon_heartbeats')->exists()) {
                 foreach (DaemonKind::activeKinds() as $kind) {
                     $status = $daemons->of($kind);
                     if ($status !== DaemonHealth::Healthy) {

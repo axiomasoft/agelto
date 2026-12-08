@@ -1704,8 +1704,49 @@ test('Gemini physical call & catalogAccountId scoping, DiscoveryCheckpoint raw v
         ->and(fn () => $key1->assertContext($ctxCat2))->toThrow(InvalidArgumentException::class);
 
     $reqRepo = app(AnalysisRequestRepository::class);
-    $runId = LedgerFixtures::uuid();
+    [, , $scopedRun] = makeTrack3WindowRun(pageCount: 2);
+    $runId = $scopedRun->id;
     $callId = LedgerFixtures::uuid()->value;
+    $reqId = LedgerFixtures::uuid()->value;
+    $providerId = (int) DB::table('llm_providers')->insertGetId([
+        'code' => 'gemini_test_scope_'.bin2hex(random_bytes(4)),
+        'name' => 'Gemini Scope Test',
+        'driver' => 'gemini',
+        'is_active' => true,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    DB::table('llm_provider_requests')->insert([
+        'logical_request_id' => $reqId,
+        'logical_key' => DB::raw("decode('".hash('sha256', 'scope-key-'.$reqId)."','hex')"),
+        'recipe_hash' => DB::raw("decode('".$scopedRun->recipe->hash->hex."','hex')"),
+        'input_hash' => DB::raw("decode('".hash('sha256', 'scope-input-'.$reqId)."','hex')"),
+        'purpose' => 'generate',
+        'semantic_reask_ordinal' => 0,
+        'replay_intent_id' => $runId->value,
+        'state' => 'succeeded',
+        'request_epoch' => 1,
+        'consumer_correlation_id' => 'test-scope-'.$reqId,
+        'context_json' => '{}',
+        'context_schema_version' => 1,
+        'max_physical_attempts' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    DB::table('llm_provider_calls')->insert([
+        'physical_call_id' => $callId,
+        'logical_request_id' => $reqId,
+        'attempt_ordinal' => 1,
+        'provider_id' => $providerId,
+        'account' => 'shared-budget',
+        'api_version' => 'v1',
+        'model' => 'gemini-4-hydrogen',
+        'request_epoch' => 1,
+        'outcome' => 'success',
+        'receipt_state' => 'verified',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
     $reqRepo->storeCallInteraction($callId, $runId, 'int_b', 'shared-budget', 'cat-1', 'gemini-4-hydrogen', 'int_a', 'window:w1', true, 12_345);
     $reqRepo->storeInteractionId($runId, 'int_cat1', account: 'shared-budget', model: 'gemini-4-hydrogen', predecessorId: 'int_a', documentBearing: true, scopeOverride: 'discovery', catalogAccountId: 'cat-1', usedTokens: 9_999);
     expect($reqRepo->callInteraction($callId)['predecessor_id'] ?? null)->toBe('int_a')

@@ -390,7 +390,6 @@ final readonly class ProcurementSiblingDeduplicator
                             SELECT 1 FROM prc_ai_analyses a
                             WHERE a.id = e.analysis_id
                               AND a.superseded_at IS NULL
-                              AND NOT a.is_shadow
                         )
                     )
                 )";
@@ -447,7 +446,7 @@ final readonly class ProcurementSiblingDeduplicator
                     && $canon->nullableString('removed_at') === null
                     && ! $canon->bool('link_removed')
                     && $canon->nullableInt('current_version_id') === $boundCanonVersionId
-                    && in_array($canon->string('status'), [DocumentStatus::Prepared->value, DocumentStatus::Screened->value, DocumentStatus::Extracted->value], true)) {
+                    && $canon->string('status') === DocumentStatus::Prepared->value) {
                     $canonRepr = LedgerRow::one(
                         "SELECT r.kind, r.coverage_manifest::text AS coverage_manifest, r.meta::text AS meta_json
                          FROM prc_document_representations r

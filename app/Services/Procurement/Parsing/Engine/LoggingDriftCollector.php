@@ -7,7 +7,9 @@ namespace App\Services\Procurement\Parsing\Engine;
 use App\Dto\Procurement\Parsing\Extraction\DriftSignal;
 use App\Enums\Procurement\Parsing\DriftSeverity;
 use App\Enums\Telemetry\LogChannel;
+use App\Repositories\Procurement\Parsing\ParsingDriftSignalRepository;
 use App\Services\Procurement\Platform\Contracts\DriftCollector;
+use Throwable;
 
 /**
  * Делает дрейф вёрстки видимым: каждый новый сигнал сразу пишется в канал `platforms`
@@ -24,6 +26,10 @@ final class LoggingDriftCollector implements DriftCollector
     /** @var array<string, DriftSignal> */
     private array $signals = [];
 
+    public function __construct(
+        private readonly ?ParsingDriftSignalRepository $store = null,
+    ) {}
+
     public function record(DriftSignal $signal): void
     {
         $key = implode("\0", [$signal->signalCode, $signal->stage->value, $signal->fieldOrSelector]);
@@ -37,6 +43,14 @@ final class LoggingDriftCollector implements DriftCollector
             DriftSeverity::Critical => LogChannel::Platforms->error('parsing.drift_detected', $context),
             DriftSeverity::Warning => LogChannel::Platforms->warning('parsing.drift_detected', $context),
         };
+
+        if ($this->store !== null) {
+            try {
+                $this->store->record($signal);
+            } catch (Throwable) {
+                // Ошибка записи витрины дрейфа не должна прерывать парсинг страницы.
+            }
+        }
     }
 
     /**

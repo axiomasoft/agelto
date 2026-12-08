@@ -51,16 +51,16 @@ final readonly class AnalysisResultProjectionRepository
         }
         // The version subject lock serializes accepted replacements; reviews and old results remain historical.
         $parent = LedgerRow::one('SELECT id FROM prc_ai_analyses WHERE document_version_id=? AND step=?
-            AND superseded_at IS NULL AND NOT is_shadow', [$run->documentVersionId, $step->value]);
+            AND superseded_at IS NULL', [$run->documentVersionId, $step->value]);
         DB::update('UPDATE prc_ai_analyses SET superseded_at=clock_timestamp(),updated_at=clock_timestamp()
-            WHERE document_version_id=? AND step=? AND superseded_at IS NULL AND NOT is_shadow', [$run->documentVersionId, $step->value]);
+            WHERE document_version_id=? AND step=? AND superseded_at IS NULL', [$run->documentVersionId, $step->value]);
 
         return DB::table('prc_ai_analyses')->insertGetId([
             'uuid' => $uuid, 'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
             'step' => $step->value, 'status' => 'succeeded', 'document_type' => $documentType, 'result' => $result,
             'provider' => $run->recipe->llm->provider, 'model' => $run->recipe->llm->model,
             'parent_analysis_id' => $parent?->int('id'),
-            'review_status' => 'unreviewed', 'is_shadow' => false,
+            'review_status' => 'unreviewed',
             'finished_at' => DB::raw('clock_timestamp()'), 'created_at' => DB::raw('clock_timestamp()'), 'updated_at' => DB::raw('clock_timestamp()'),
         ]);
     }

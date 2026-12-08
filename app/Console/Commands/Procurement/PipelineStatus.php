@@ -15,7 +15,6 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
@@ -63,11 +62,7 @@ final class PipelineStatus extends Command
             DocumentStatus::Downloaded->value => 'Downloaded',
             DocumentStatus::Expanded->value => 'Expanded',
             DocumentStatus::Prepared->value => 'Prepared',
-            DocumentStatus::Screened->value => 'Screened',
-            DocumentStatus::Extracted->value => 'Extracted',
-            DocumentStatus::Ignored->value => 'Ignored',
             DocumentStatus::DeduplicatedSibling->value => 'DeduplicatedSibling',
-            DocumentStatus::Failed->value => 'Failed',
             DocumentStatus::Unprocessable->value => 'Unprocessable',
         ];
 
@@ -176,32 +171,28 @@ final class PipelineStatus extends Command
 
     private function printRuntimeBlockers(): void
     {
-        if (Schema::hasTable('prc_control_scopes')) {
-            $paused = DB::table('prc_control_scopes')
-                ->where('desired_mode', 'paused')
-                ->where(static function (Builder $query): void {
-                    $query->where('scope_key', 'system')
-                        ->orWhere('scope_key', 'documents')
-                        ->orWhere('scope_key', 'like', 'documents:%');
-                })
-                ->orderBy('scope_key')
-                ->pluck('scope_key')
-                ->filter(static fn (mixed $v): bool => is_string($v))
-                ->values()
-                ->all();
-            if ($paused !== []) {
-                $this->warn('Приостановленные scopes: '.implode(', ', $paused));
-            }
+        $paused = DB::table('prc_control_scopes')
+            ->where('desired_mode', 'paused')
+            ->where(static function (Builder $query): void {
+                $query->where('scope_key', 'system')
+                    ->orWhere('scope_key', 'documents')
+                    ->orWhere('scope_key', 'like', 'documents:%');
+            })
+            ->orderBy('scope_key')
+            ->pluck('scope_key')
+            ->filter(static fn (mixed $v): bool => is_string($v))
+            ->values()
+            ->all();
+        if ($paused !== []) {
+            $this->warn('Приостановленные scopes: '.implode(', ', $paused));
         }
 
-        if (Schema::hasTable('llm_budget_periods')) {
-            $openPeriods = DB::table('llm_budget_periods')
-                ->whereRaw('period_start <= clock_timestamp() AND period_end > clock_timestamp()')
-                ->count();
-            $availablePeriods = DB::table('llm_budget_periods')
-                ->whereRaw('period_start <= clock_timestamp() AND period_end > clock_timestamp() AND (spent + reserved) < cap')
-                ->count();
-            $this->line("Активных LLM-бюджетных периодов: {$openPeriods} (с остатком лимита: {$availablePeriods})");
-        }
+        $openPeriods = DB::table('llm_budget_periods')
+            ->whereRaw('period_start <= clock_timestamp() AND period_end > clock_timestamp()')
+            ->count();
+        $availablePeriods = DB::table('llm_budget_periods')
+            ->whereRaw('period_start <= clock_timestamp() AND period_end > clock_timestamp() AND (spent + reserved) < cap')
+            ->count();
+        $this->line("Активных LLM-бюджетных периодов: {$openPeriods} (с остатком лимита: {$availablePeriods})");
     }
 }

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\Analyses\Pages;
 
 use App\Actions\Procurement\Ai\ReviewAnalysisAction;
-use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\CorrectionReason;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Exceptions\Llm\OperationDenied;
@@ -75,8 +74,7 @@ class ViewAnalysis extends ViewRecord
             ->color('success')
             ->authorize('update')
             ->requiresConfirmation()
-            ->visible(fn (Analysis $record): bool => $record->status === AnalysisStatus::Succeeded
-                && $record->review_status !== ReviewStatus::Approved)
+            ->visible(fn (Analysis $record): bool => $record->review_status !== ReviewStatus::Approved)
             ->action(function (Analysis $record): void {
                 abort_unless(AnalysisResource::canEdit($record), 403);
                 $changed = app(ReviewAnalysisAction::class)->approve(analysisId: $record->id, reviewerId: (int) Auth::id());
@@ -107,8 +105,7 @@ class ViewAnalysis extends ViewRecord
             ->label('Отклонить с коррекцией')
             ->color('danger')
             ->authorize('update')
-            ->visible(fn (Analysis $record): bool => $record->status === AnalysisStatus::Succeeded
-                && $record->document_type !== null)
+            ->visible(fn (Analysis $record): bool => $record->document_type !== null)
             ->form([
                 TextInput::make('field_path')
                     ->label('Поле (JSONPath)')
@@ -161,7 +158,6 @@ class ViewAnalysis extends ViewRecord
             ->color('warning')
             ->authorize('update')
             ->requiresConfirmation()
-            ->visible(fn (Analysis $record): bool => in_array($record->status, [AnalysisStatus::Succeeded, AnalysisStatus::Failed], strict: true))
             ->action(function (Analysis $record): void {
                 abort_unless(AnalysisResource::canEdit($record), 403);
                 $actor = Auth::id();

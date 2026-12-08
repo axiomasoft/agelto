@@ -24,7 +24,6 @@ use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
-use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
 /** Explicit active linkage, never ORDER BY latest call. Historical physical rows remain immutable. */
@@ -43,8 +42,6 @@ final class AnalysisRequestRepository
 
     private const string INTERACTION_ID_GROUP = 'llm_run_gemini_interaction';
 
-    private const string CALL_INTERACTION_GROUP = 'llm_call_gemini_interaction';
-
     private const string FILE_POLL_GROUP = 'llm_gemini_file_poll';
 
     private const string FAILOVER_STATE_GROUP = 'llm_work_failover';
@@ -61,7 +58,10 @@ final class AnalysisRequestRepository
 
     private const string BUDGET_FRACTION = '0.35';
 
-    public function __construct(private readonly ProcessPayloadCodec $codec) {}
+    public function __construct(
+        private readonly ProcessPayloadCodec $codec,
+        private readonly PipelineRunStateRepository $runStates = new PipelineRunStateRepository,
+    ) {}
 
     public function linkLocked(ExecutionLease $lease, ProcessUuid $run, AuthorizedProviderOperation $operation, ProcessUuid $linkId): void
     {
@@ -152,7 +152,7 @@ final class AnalysisRequestRepository
             'preferred_mode' => $request->preferredMode,
         ], JSON_THROW_ON_ERROR);
 
-        $this->putState(self::ROUTING_INPUTS_GROUP, (string) $documentVersionId, $payload, at: $now);
+        $this->runStates->putDocumentVersionState($documentVersionId, self::ROUTING_INPUTS_GROUP, $payload, at: $now);
     }
 
     /**
@@ -169,7 +169,7 @@ final class AnalysisRequestRepository
      */
     public function readDocumentRoutingInputs(int $documentVersionId): ?array
     {
-        $raw = $this->statePayload(self::ROUTING_INPUTS_GROUP, (string) $documentVersionId);
+        $raw = $this->runStates->getDocumentVersionState($documentVersionId, self::ROUTING_INPUTS_GROUP);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -215,7 +215,7 @@ final class AnalysisRequestRepository
             'updated_at' => $now->toIso8601String(),
         ], JSON_THROW_ON_ERROR);
 
-        $this->putState(self::FAILOVER_STATE_GROUP, $this->failoverStateKey($workId, $purpose), $payload, at: $now);
+        $this->runStates->putWorkState($workId->value->value, self::FAILOVER_STATE_GROUP, $payload, $this->failoverStateScope($purpose), at: $now);
     }
 
     /**
@@ -223,7 +223,7 @@ final class AnalysisRequestRepository
      */
     public function failoverState(WorkId $workId, ?TaskPurpose $purpose = null): ?array
     {
-        $raw = $this->statePayload(self::FAILOVER_STATE_GROUP, $this->failoverStateKey($workId, $purpose));
+        $raw = $this->runStates->getWorkState($workId->value->value, self::FAILOVER_STATE_GROUP, $this->failoverStateScope($purpose));
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -252,12 +252,12 @@ final class AnalysisRequestRepository
 
     public function storeExtractionContext(ProcessUuid $runId, PinnedLlmContext $context): void
     {
-        $this->putState(self::EXTRACTION_CONTEXT_GROUP, $runId->value, $context->json);
+        $this->runStates->putRunState($runId->value, self::EXTRACTION_CONTEXT_GROUP, $context->json);
     }
 
     public function extractionContext(ProcessUuid $runId): ?PinnedLlmContext
     {
-        $raw = $this->statePayload(self::EXTRACTION_CONTEXT_GROUP, $runId->value);
+        $raw = $this->runStates->getRunState($runId->value, self::EXTRACTION_CONTEXT_GROUP);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -287,8 +287,7 @@ final class AnalysisRequestRepository
         }
 
         $now = now();
-        $this->putState(
-            self::CALL_INTERACTION_GROUP,
+        $this->runStates->putCallInteraction(
             $physicalCallId,
             json_encode([
                 'run_id' => $runId->value,
@@ -327,7 +326,7 @@ final class AnalysisRequestRepository
             return null;
         }
 
-        $raw = $this->statePayload(self::CALL_INTERACTION_GROUP, $physicalCallId);
+        $raw = $this->runStates->getCallInteraction($physicalCallId);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -378,9 +377,9 @@ final class AnalysisRequestRepository
         $scope = $scopeOverride ?? ($workId !== null ? 'work:'.$workId->value->value : ($account !== null || $model !== null ? 'discovery' : null));
         $name = $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId);
         $now = now();
-        $this->putState(
+        $this->runStates->putRunState(
+            $runId->value,
             self::INTERACTION_ID_GROUP,
-            $name,
             json_encode([
                 'run_id' => $runId->value,
                 'account' => $account,
@@ -393,6 +392,7 @@ final class AnalysisRequestRepository
                 'used_tokens' => $usedTokens,
                 'updated_at' => $now->toIso8601String(),
             ], JSON_THROW_ON_ERROR),
+            stateKey: $name,
             at: $now,
         );
     }
@@ -430,11 +430,12 @@ final class AnalysisRequestRepository
         ?string $catalogAccountId = null,
     ): ?string {
         if ($account === null && $model === null && $workId === null && $catalogAccountId === null) {
-            return $this->readScopedInteractionId($runId->value, null, null, null);
+            return $this->readScopedInteractionId($runId, $runId->value, null, null, null);
         }
 
         if ($workId !== null) {
             $workScoped = $this->readScopedInteractionId(
+                $runId,
                 $this->interactionKey($runId, $account, $model, 'work:'.$workId->value->value, $catalogAccountId),
                 $account,
                 $model,
@@ -446,6 +447,7 @@ final class AnalysisRequestRepository
         }
 
         return $this->readScopedInteractionId(
+            $runId,
             $this->interactionKey($runId, $account, $model, 'discovery', $catalogAccountId),
             $account,
             $model,
@@ -458,7 +460,7 @@ final class AnalysisRequestRepository
      */
     public function interactionRecord(ProcessUuid $runId, string $account, string $model, string $scope, ?string $catalogAccountId = null): ?array
     {
-        $raw = $this->statePayload(self::INTERACTION_ID_GROUP, $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId));
+        $raw = $this->runStates->getRunState($runId->value, self::INTERACTION_ID_GROUP, $this->interactionKey($runId, $account, $model, $scope, $catalogAccountId));
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -490,9 +492,9 @@ final class AnalysisRequestRepository
         ];
     }
 
-    private function readScopedInteractionId(string $name, ?string $expectedAccount, ?string $expectedModel, ?string $expectedCatalogAccountId): ?string
+    private function readScopedInteractionId(ProcessUuid $runId, string $name, ?string $expectedAccount, ?string $expectedModel, ?string $expectedCatalogAccountId): ?string
     {
-        $raw = $this->statePayload(self::INTERACTION_ID_GROUP, $name);
+        $raw = $this->runStates->getRunState($runId->value, self::INTERACTION_ID_GROUP, $name);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -532,7 +534,7 @@ final class AnalysisRequestRepository
 
     public function filePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash): int
     {
-        $raw = $this->statePayload(self::FILE_POLL_GROUP, $runId->value.':'.$workId->value->value.':'.$fileKeyHash);
+        $raw = $this->runStates->getRunState($runId->value, self::FILE_POLL_GROUP, $workId->value->value.':'.$fileKeyHash);
         if (! is_string($raw) || $raw === '') {
             return 0;
         }
@@ -545,20 +547,18 @@ final class AnalysisRequestRepository
     public function advanceFilePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash, int $completedOrdinal): void
     {
         $now = now();
-        $this->putState(
+        $this->runStates->putRunState(
+            $runId->value,
             self::FILE_POLL_GROUP,
-            $runId->value.':'.$workId->value->value.':'.$fileKeyHash,
             json_encode(['ordinal' => $completedOrdinal + 1, 'updated_at' => $now->toIso8601String()], JSON_THROW_ON_ERROR),
+            stateKey: $workId->value->value.':'.$fileKeyHash,
             at: $now,
         );
     }
 
     public function clearFilePollOrdinal(ProcessUuid $runId, WorkId $workId, string $fileKeyHash): void
     {
-        DB::table('prc_settings')
-            ->where('group', self::FILE_POLL_GROUP)
-            ->where('name', $runId->value.':'.$workId->value->value.':'.$fileKeyHash)
-            ->delete();
+        $this->runStates->deleteRunState($runId->value, self::FILE_POLL_GROUP, $workId->value->value.':'.$fileKeyHash);
     }
 
     public function filePollReplayIntentId(ProcessUuid $runId, WorkId $workId, string $fileKeyHash, int $ordinal): string
@@ -596,12 +596,12 @@ final class AnalysisRequestRepository
 
     public function storeColumnMapperContext(ProcessUuid $runId, PinnedLlmContext $context): void
     {
-        $this->putState(self::COLUMN_MAPPER_CONTEXT_GROUP, $runId->value, $context->json);
+        $this->runStates->putRunState($runId->value, self::COLUMN_MAPPER_CONTEXT_GROUP, $context->json);
     }
 
     public function columnMapperContext(ProcessUuid $runId): ?PinnedLlmContext
     {
-        $raw = $this->statePayload(self::COLUMN_MAPPER_CONTEXT_GROUP, $runId->value);
+        $raw = $this->runStates->getRunState($runId->value, self::COLUMN_MAPPER_CONTEXT_GROUP);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -643,13 +643,13 @@ final class AnalysisRequestRepository
         return $run->recipe->llm;
     }
 
-    private function failoverStateKey(WorkId $workId, ?TaskPurpose $purpose = null): string
+    private function failoverStateScope(?TaskPurpose $purpose = null): string
     {
         if ($purpose === TaskPurpose::ColumnMapper) {
-            return $workId->value->value.':'.$purpose->value;
+            return $purpose->value;
         }
 
-        return $workId->value->value;
+        return '';
     }
 
     private function isExtractionWork(WorkId $workId): bool
@@ -696,15 +696,14 @@ final class AnalysisRequestRepository
 
         $now = now();
         $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-        $inserted = DB::table('prc_settings')->insertOrIgnore([
-            'group' => self::HYBRID_EXCEL_RESULT_GROUP,
-            'name' => $runId->value,
-            'locked' => true,
-            'payload' => $encoded,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-        if ($inserted !== 1) {
+        $inserted = $this->runStates->insertRunStateIfAbsent(
+            runId: $runId->value,
+            namespace: self::HYBRID_EXCEL_RESULT_GROUP,
+            payloadJson: $encoded,
+            locked: true,
+            at: $now,
+        );
+        if (! $inserted) {
             throw new \LogicException('Hybrid excel result conflict: concurrent commit already accepted.');
         }
     }
@@ -714,7 +713,7 @@ final class AnalysisRequestRepository
      */
     public function hybridExcelResult(ProcessUuid $runId): ?array
     {
-        return $this->stringKeyedState(self::HYBRID_EXCEL_RESULT_GROUP, $runId->value);
+        return $this->decodeStringKeyedJson($this->runStates->getRunState($runId->value, self::HYBRID_EXCEL_RESULT_GROUP));
     }
 
     /**
@@ -736,7 +735,7 @@ final class AnalysisRequestRepository
             }
         }
 
-        $this->putState(self::HYBRID_EXCEL_ESCALATION_GROUP, $runId->value, json_encode($telemetry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), locked: true);
+        $this->runStates->putRunState($runId->value, self::HYBRID_EXCEL_ESCALATION_GROUP, json_encode($telemetry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), locked: true);
     }
 
     /**
@@ -744,7 +743,7 @@ final class AnalysisRequestRepository
      */
     public function hybridEscalation(ProcessUuid $runId): ?array
     {
-        return $this->stringKeyedState(self::HYBRID_EXCEL_ESCALATION_GROUP, $runId->value);
+        return $this->decodeStringKeyedJson($this->runStates->getRunState($runId->value, self::HYBRID_EXCEL_ESCALATION_GROUP));
     }
 
     /**
@@ -953,13 +952,13 @@ final class AnalysisRequestRepository
             'updated_at' => $now->toIso8601String(),
         ], JSON_THROW_ON_ERROR);
 
-        $this->putState(self::RUN_REPAIR_STATE_GROUP, $runId->value, $payload, at: $now);
+        $this->runStates->putRunState($runId->value, self::RUN_REPAIR_STATE_GROUP, $payload, at: $now);
     }
 
     /** @return ?array{attempts: int, reason: ?string} */
     public function runRepairState(ProcessUuid $runId): ?array
     {
-        $raw = $this->statePayload(self::RUN_REPAIR_STATE_GROUP, $runId->value);
+        $raw = $this->runStates->getRunState($runId->value, self::RUN_REPAIR_STATE_GROUP);
 
         if (! is_string($raw) || $raw === '') {
             return null;
@@ -999,7 +998,7 @@ final class AnalysisRequestRepository
             'physical_call_ids' => [],
         ];
 
-        $raw = $this->statePayload(self::DOC_REPAIR_STATE_GROUP, (string) $documentVersionId);
+        $raw = $this->runStates->getDocumentVersionState($documentVersionId, self::DOC_REPAIR_STATE_GROUP);
 
         if (! is_string($raw) || $raw === '') {
             return $empty;
@@ -1048,33 +1047,15 @@ final class AnalysisRequestRepository
      */
     private function persistDocRepairState(int $documentVersionId, array $state): void
     {
-        $this->putState(self::DOC_REPAIR_STATE_GROUP, (string) $documentVersionId, json_encode($state, JSON_THROW_ON_ERROR));
-    }
-
-    /**
-     * Per-run pipeline state lives in prc_settings rows keyed by (group, name).
-     */
-    private function statePayload(string $group, string $name): mixed
-    {
-        return DB::table('prc_settings')->where('group', $group)->where('name', $name)->value('payload');
-    }
-
-    private function putState(string $group, string $name, string $payload, bool $locked = false, ?CarbonInterface $at = null): void
-    {
-        $at ??= now();
-        DB::table('prc_settings')->updateOrInsert(
-            ['group' => $group, 'name' => $name],
-            ['locked' => $locked, 'payload' => $payload, 'created_at' => $at, 'updated_at' => $at],
-        );
+        $this->runStates->putDocumentVersionState($documentVersionId, self::DOC_REPAIR_STATE_GROUP, json_encode($state, JSON_THROW_ON_ERROR));
     }
 
     /**
      * @return array<string, mixed>|null
      */
-    private function stringKeyedState(string $group, string $name): ?array
+    private function decodeStringKeyedJson(?string $raw): ?array
     {
-        $raw = $this->statePayload($group, $name);
-        if (! is_string($raw) || $raw === '') {
+        if ($raw === null || $raw === '') {
             return null;
         }
 

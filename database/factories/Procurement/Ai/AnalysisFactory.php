@@ -48,7 +48,6 @@ final class AnalysisFactory extends Factory
             'operator_comment' => null,
             'parent_analysis_id' => null,
             'superseded_at' => null,
-            'is_shadow' => false,
         ];
     }
 
@@ -57,10 +56,8 @@ final class AnalysisFactory extends Factory
         return $this->afterMaking(function (Analysis $analysis): void {
             if (
                 $analysis->step === AnalysisStep::Screening
-                && $analysis->status === AnalysisStatus::Succeeded
                 && $analysis->result === null
                 && $analysis->superseded_at === null
-                && ! $analysis->is_shadow
             ) {
                 $analysis->document_type ??= AiDocumentType::Unknown->value;
                 $analysis->result = (new StoredScreeningResult(

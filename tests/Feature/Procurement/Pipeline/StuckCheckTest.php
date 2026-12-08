@@ -90,7 +90,7 @@ function stuckAnalysisFixture(AnalysisStep $step, bool $expired, int $ageMinutes
     $window = AiFixtures::window();
     // Isolate the work-lease detector from the retained document-backlog diagnostic.
     DB::table('prc_documents')->where('current_version_id', $window->run->documentVersionId)
-        ->update(['status' => DocumentStatus::Extracted->value]);
+        ->update(['status' => DocumentStatus::Expanded->value]);
     $input = $step === AnalysisStep::Screening
         ? new ScreeningInput($window->run->documentVersionId, $window->run->representationHash, $window->run->recipe->hash)
         : new ExtractionWindowInput($window->run->id, $window->windowKey, $window->run->recipe->hash);
@@ -219,7 +219,7 @@ test('unknown-скрининги ниже порога не алертят', fun
         'status' => AnalysisStatus::Succeeded,
         'updated_at' => now()->subHour(),
     ]);
-    Document::query()->update(['status' => DocumentStatus::Extracted->value]);
+    Document::query()->update(['status' => DocumentStatus::Expanded->value]);
 
     $this->artisan('process:diagnostics')->assertSuccessful();
 
@@ -342,7 +342,7 @@ test('без Telegram-конфига алерт не падает, а тихо �
 });
 
 test('pipeline:status отрабатывает без ошибок и показывает счётчики документов/анализов', function () {
-    Document::factory()->create(['status' => DocumentStatus::Extracted]);
+    Document::factory()->create(['status' => DocumentStatus::Prepared]);
     Analysis::factory()->create(['step' => AnalysisStep::Screening, 'status' => AnalysisStatus::Succeeded]);
     Document::factory()->create([
         'status' => DocumentStatus::Unprocessable,

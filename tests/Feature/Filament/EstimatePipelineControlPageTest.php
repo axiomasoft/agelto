@@ -18,7 +18,10 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Procurement\Ai\AnalysisStatus;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
@@ -26,6 +29,7 @@ use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
+use App\Exceptions\Llm\OperationDenied;
 use App\Filament\Pages\EstimatePipelineControlPage;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Guards\Admin\Roles\AnalystRole;
@@ -35,7 +39,9 @@ use App\Jobs\Llm\SyncAgentHubCatalogJob;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmAccountQuotaSnapshot;
 use App\Models\Llm\Provider;
+use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Procurement;
@@ -153,7 +159,7 @@ test('EstimatePipelineControlPage отображает живую телемет
     $doc = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $version = DocumentVersion::factory()->for($doc)->create();
     Estimate::factory()->create([
@@ -238,7 +244,7 @@ test('EstimatePipelineControlPage переключает настройки ав
     $doc = Document::factory()->create([
         'procurement_id' => $procurement->id,
         'platform_id' => $procurement->platform_id,
-        'status' => DocumentStatus::Extracted,
+        'status' => DocumentStatus::Prepared,
     ]);
     $version = DocumentVersion::factory()->for($doc)->create();
     Estimate::factory()->create([
@@ -501,7 +507,7 @@ test('RetryPipelineFailuresAction и TelemetryService ограничиваютс
 
     // 3. Prepare failed_item MUST be retried once, then excluded on subsequent retries once successor exists
     $procurement = Procurement::factory()->create();
-    $docPrep = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Failed]);
+    $docPrep = Document::factory()->create(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id, 'status' => DocumentStatus::Prepared]);
     $verPrep = DocumentVersion::factory()->for($docPrep)->create();
     $prepareFail = app(ProcessTransaction::class)->run(fn () => ExecutionFixtures::store(new PrepareInput($verPrep->id, app(PreparePolicy::class)->hash), cohort: 'manual', priority: 100));
     app(WorkFinalizer::class)->finish(FinalizeFixtures::running($prepareFail), $failureOutcome);
@@ -1200,7 +1206,7 @@ test('RetryPipelineFailuresAction фиксирует выборку до вып�
     $insertReusedRun($srcEur);
 
     // Seed a discrepancy estimate with explicit updated_at so we assert rendered timestamp!
-    $discDoc = Document::factory()->create(['procurement_id' => $proc->id, 'platform_id' => $proc->platform_id, 'status' => DocumentStatus::Extracted]);
+    $discDoc = Document::factory()->create(['procurement_id' => $proc->id, 'platform_id' => $proc->platform_id, 'status' => DocumentStatus::Prepared]);
     $discVer = DocumentVersion::factory()->for($discDoc)->create();
     $discEstimate = Estimate::factory()->create([
         'procurement_id' => $proc->id,
@@ -1279,7 +1285,7 @@ test('RetryPipelineFailuresAction фиксирует выборку до вып�
 
     $workIds = [];
     for ($i = 1; $i <= 51; $i++) {
-        $d = Document::factory()->create(['procurement_id' => $proc->id, 'platform_id' => $proc->platform_id, 'status' => DocumentStatus::Failed]);
+        $d = Document::factory()->create(['procurement_id' => $proc->id, 'platform_id' => $proc->platform_id, 'status' => DocumentStatus::Prepared]);
         $v = DocumentVersion::factory()->for($d)->create();
         $w = app(ProcessTransaction::class)->run(fn () => ExecutionFixtures::store(new PrepareInput($v->id, app(PreparePolicy::class)->hash), cohort: 'manual', priority: 100));
         app(WorkFinalizer::class)->finish(FinalizeFixtures::running($w), $failureOutcome);
@@ -1371,4 +1377,84 @@ test('RetryPipelineFailuresAction перезапускает расхожден�
         ->all();
     expect(json_encode($models))->toContain('routed-model')
         ->and(json_encode($models))->not->toContain('env-model');
+});
+
+test('RetryPipelineFailuresAction возвращает причины пропуска при отсутствии представления и исчерпании маршрутов', function (): void {
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    actingAs($operator);
+
+    $procurement = Procurement::factory()->create();
+    DB::table('prc_platforms')->where('id', $procurement->platform_id)->update(['is_public' => true]);
+
+    // Документ без подготовленного представления -> missing_representation
+    $docNoRepr = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'status' => DocumentStatus::Prepared,
+    ]);
+    $verNoRepr = DocumentVersion::factory()->for($docNoRepr)->create();
+    $docNoRepr->update(['current_version_id' => $verNoRepr->id]);
+    $analysisNoRepr = Analysis::factory()->create([
+        'document_version_id' => $verNoRepr->id,
+        'step' => AnalysisStep::Extraction,
+        'status' => AnalysisStatus::Succeeded,
+    ]);
+    Estimate::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'document_version_id' => $verNoRepr->id,
+        'analysis_id' => $analysisNoRepr->id,
+        'analysis_run_id' => null,
+        'validation_status' => EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
+    ]);
+
+    // Документ с представлением, но маршруты ИИ исчерпаны -> routes_exhausted
+    $docNoRoute = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'status' => DocumentStatus::Prepared,
+    ]);
+    $verNoRoute = DocumentVersion::factory()->for($docNoRoute)->create();
+    $docNoRoute->update(['current_version_id' => $verNoRoute->id]);
+    DocumentRepresentation::factory()->create([
+        'document_version_id' => $verNoRoute->id,
+        'kind' => RepresentationKind::Text,
+        'range_key' => 'complete',
+        'coverage_manifest' => '{"unit":"page","source_units":1,"covered":[[0,1]],"missing":[],"complete":true}',
+    ]);
+    $analysisNoRoute = Analysis::factory()->create([
+        'document_version_id' => $verNoRoute->id,
+        'step' => AnalysisStep::Extraction,
+        'status' => AnalysisStatus::Succeeded,
+    ]);
+    Estimate::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'document_version_id' => $verNoRoute->id,
+        'analysis_id' => $analysisNoRoute->id,
+        'analysis_run_id' => null,
+        'validation_status' => EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
+    ]);
+
+    $this->app->instance(AnalysisTargetSelector::class, new readonly class implements AnalysisTargetSelector
+    {
+        public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            throw new OperationDenied('no_routes');
+        }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+        {
+            throw new OperationDenied('no_routes');
+        }
+    });
+
+    $result = app(RetryPipelineFailuresAction::class)->execute($operator, ProcessUuid::random(), 'Проверка причин пропуска');
+
+    expect($result['skipped'])->toBe(2)
+        ->and($result['skip_reasons'])->toBe([
+            'routes_exhausted' => 1,
+            'missing_representation' => 1,
+        ]);
 });

@@ -13,7 +13,6 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 #[AsCommand(name: 'process:status')]
@@ -68,9 +67,6 @@ final class ProcessStatusCommand extends Command
 
     private function printDocumentsControl(PlatformCode $platform): void
     {
-        if (! Schema::hasTable('prc_control_scopes')) {
-            return;
-        }
         $paused = DB::table('prc_control_scopes')
             ->where('desired_mode', 'paused')
             ->where(static function (Builder $query) use ($platform): void {
@@ -91,7 +87,7 @@ final class ProcessStatusCommand extends Command
 
     private function printRuntimeBlockers(DaemonReadiness $daemons): void
     {
-        if (Schema::hasTable('prc_process_daemon_heartbeats') && DB::table('prc_process_daemon_heartbeats')->exists()) {
+        if (DB::table('prc_process_daemon_heartbeats')->exists()) {
             $parts = [];
             foreach (DaemonKind::activeKinds() as $kind) {
                 $status = $daemons->of($kind);
@@ -110,28 +106,24 @@ final class ProcessStatusCommand extends Command
             $this->line('daemons='.implode(' ', $parts));
         }
 
-        if (Schema::hasTable('prc_process_handler_holds')) {
-            $holds = DB::table('prc_process_handler_holds')
-                ->where('state', 'held')
-                ->orderBy('stage')
-                ->get(['stage', 'handler_version'])
-                ->map(static function (object $row): string {
-                    $stageKey = is_string($row->stage ?? null) ? $row->stage : 'unknown';
-                    $ver = is_string($row->handler_version ?? null) ? $row->handler_version : 'unknown';
+        $holds = DB::table('prc_process_handler_holds')
+            ->where('state', 'held')
+            ->orderBy('stage')
+            ->get(['stage', 'handler_version'])
+            ->map(static function (object $row): string {
+                $stageKey = is_string($row->stage ?? null) ? $row->stage : 'unknown';
+                $ver = is_string($row->handler_version ?? null) ? $row->handler_version : 'unknown';
 
-                    return "{$stageKey}@{$ver}";
-                })
-                ->all();
-            if ($holds !== []) {
-                $this->line('handler_holds='.implode(', ', $holds));
-            }
+                return "{$stageKey}@{$ver}";
+            })
+            ->all();
+        if ($holds !== []) {
+            $this->line('handler_holds='.implode(', ', $holds));
         }
 
-        if (Schema::hasTable('prc_process_incidents')) {
-            $openIncidents = DB::table('prc_process_incidents')->where('state', 'open')->count();
-            if ($openIncidents > 0) {
-                $this->line('open_incidents='.$openIncidents);
-            }
+        $openIncidents = DB::table('prc_process_incidents')->where('state', 'open')->count();
+        if ($openIncidents > 0) {
+            $this->line('open_incidents='.$openIncidents);
         }
     }
 }

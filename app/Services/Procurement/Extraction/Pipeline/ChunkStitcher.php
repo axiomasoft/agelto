@@ -29,8 +29,9 @@ final class ChunkStitcher
     /**
      * @param  list<ValidatedChunk>  $chunks
      * @param  array<string, mixed>|null  $passportOverride
+     * @param  list<int>|null  $pageOrder
      */
-    public function stitch(AnalysisWindowPlan $plan, array $chunks, ?array $passportOverride = null): StitchedEstimate
+    public function stitch(AnalysisWindowPlan $plan, array $chunks, ?array $passportOverride = null, ?array $pageOrder = null): StitchedEstimate
     {
         if ($chunks === [] || count($chunks) > 4096) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
@@ -183,6 +184,12 @@ final class ChunkStitcher
         }
         $ordered = array_values($rows);
         usort($ordered, static fn ($a, $b): int => $a->row->row_index <=> $b->row->row_index);
+        if ($plan->required instanceof PageRange) {
+            $reorderer = new ScanPageReorderer;
+            $ordered = $pageOrder !== null
+                ? $reorderer->reorderByPageOrder($ordered, $pageOrder)
+                : $reorderer->reorderAuto($ordered)['rows'];
+        }
         $nodes = array_values($totals);
         $errors = (new ExtractionSemanticValidator(
             expected: $plan->required,

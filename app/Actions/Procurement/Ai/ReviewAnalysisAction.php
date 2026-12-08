@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Actions\Procurement\Ai;
 
-use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Repositories\Procurement\Ai\AnalysisReviewRepository;
 use App\Repositories\Procurement\Ai\DatasetExampleStoreRepository;
@@ -27,9 +26,6 @@ final readonly class ReviewAnalysisAction
     {
         return $this->transactions->run(function () use ($analysisId, $reviewerId): bool {
             $analysis = $this->reviews->lockForReview($analysisId);
-            if ($analysis->status !== AnalysisStatus::Succeeded) {
-                throw new \InvalidArgumentException('Only succeeded analyses may be approved.');
-            }
             $changed = $analysis->review_status !== ReviewStatus::Approved;
             if ($changed) {
                 $this->reviews->update($analysis, [
@@ -57,7 +53,7 @@ final readonly class ReviewAnalysisAction
 
         return $this->transactions->run(function () use ($analysisId, $reviewerId, $correction, $correctionUuid): bool {
             $analysis = $this->reviews->lockForReview($analysisId);
-            if ($analysis->status !== AnalysisStatus::Succeeded || $analysis->document_type === null) {
+            if ($analysis->document_type === null) {
                 return false;
             }
             $this->reviews->storeCorrectionLocked($analysis, $reviewerId, $correctionUuid, $correction);

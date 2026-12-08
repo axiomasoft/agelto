@@ -13,6 +13,7 @@ use App\Exceptions\Procurement\Prepare\ToolFailed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Prepare\Tools\BoundedToolProcess;
+use App\Services\Procurement\Prepare\Tools\IsolatedPhpRunner;
 use App\Support\Config\TypedConfig;
 use App\Support\Time\Monotonic;
 use Closure;
@@ -51,26 +52,20 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
                 $script = 'require $argv[1]; exit(\\App\\Services\\Procurement\\Prepare\\Archive\\ZipArchiveAdapter::runListSubprocess($argv[2], $argv[3], $argv[4]));';
 
                 try {
-                    $tools->run(
-                        command: [
-                            PHP_BINARY,
-                            '-d', 'allow_url_fopen=0',
-                            '-d', 'memory_limit=256M',
-                            '-r', $script,
-                            '--',
-                            base_path('vendor/autoload.php'),
+                    (new IsolatedPhpRunner($tools))->run(
+                        script: $script,
+                        arguments: [
                             $source,
                             $maxEntries === null ? '' : (string) $maxEntries,
                             $outputJson,
                         ],
                         directory: $directory,
-                        execution: $execution,
                         deadline: $deadline,
+                        execution: $execution,
                         tmpBytes: 33_554_432,
                         inputPath: $source,
                         maxOutputBytes: 1_048_576,
                         reportStderr: true,
-                        roDirs: [base_path('app'), base_path('vendor')],
                         activeDirectory: $workspaceDirectory,
                     );
                 } catch (ToolCleanupUnconfirmed|ToolUnavailable|LeaseLost $exception) {
@@ -344,27 +339,21 @@ final readonly class ZipArchiveAdapter implements ArchiveFormatAdapter
                 $script = 'require $argv[1]; exit(\\App\\Services\\Procurement\\Prepare\\Archive\\ZipArchiveAdapter::runExtractSubprocess($argv[2], $argv[3], $argv[4], $argv[5]));';
 
                 try {
-                    $tools->run(
-                        command: [
-                            PHP_BINARY,
-                            '-d', 'allow_url_fopen=0',
-                            '-d', 'memory_limit=256M',
-                            '-r', $script,
-                            '--',
-                            base_path('vendor/autoload.php'),
+                    (new IsolatedPhpRunner($tools))->run(
+                        script: $script,
+                        arguments: [
                             $source,
                             $specJson,
                             $stagedOutput,
                             $metaJson,
                         ],
                         directory: $directory,
-                        execution: $execution,
                         deadline: $deadline,
+                        execution: $execution,
                         tmpBytes: max(4_194_304, $limit + 2_097_152),
                         inputPath: $source,
                         maxOutputBytes: 1_048_576,
                         reportStderr: true,
-                        roDirs: [base_path('app'), base_path('vendor')],
                         activeDirectory: $workspaceDirectory,
                     );
                 } catch (ToolCleanupUnconfirmed|ToolUnavailable|LeaseLost $exception) {
