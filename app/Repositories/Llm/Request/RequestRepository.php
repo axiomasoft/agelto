@@ -31,7 +31,6 @@ use App\Services\Llm\Settings\SafeLlmSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /** Generic persistence only: no knowledge of work, stages or analysis tables. */
@@ -165,7 +164,7 @@ final readonly class RequestRepository
                 [$upperBoundMicros, $catalogAccount->id],
             );
         }
-        if ($effectiveDocVersionId !== null && Container::getInstance()->bound('db') && Schema::hasTable('prc_settings')) {
+        if ($effectiveDocVersionId !== null && Container::getInstance()->bound('db')) {
             DB::insert(
                 'INSERT INTO prc_settings ("group", name, locked, payload, created_at, updated_at)
                  VALUES (\'llm_call_document_scope\', ?, true, ?::jsonb, clock_timestamp(), clock_timestamp())
@@ -347,7 +346,7 @@ final readonly class RequestRepository
 
     private function resolveDocumentVersionIdFromRun(string $replayIntentId): ?int
     {
-        if (! Str::isUuid($replayIntentId) || ! Container::getInstance()->bound('db') || ! Schema::hasTable('prc_analysis_runs')) {
+        if (! Str::isUuid($replayIntentId) || ! Container::getInstance()->bound('db')) {
             return null;
         }
 
@@ -357,7 +356,7 @@ final readonly class RequestRepository
     private function lockCatalogAccountForContext(PinnedLlmContext $context): ?LlmAccount
     {
         $container = Container::getInstance();
-        if (! $container->bound('db') || ! Schema::hasTable('llm_accounts')) {
+        if (! $container->bound('db')) {
             return null;
         }
 

@@ -7,7 +7,6 @@ namespace App\Services\Procurement\Proxyma\Panel;
 use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 use Proxyma\Domain\Catalog\Events\EndpointCredentialsRotated;
 use Proxyma\Domain\Catalog\Events\EndpointRetired;
 use Proxyma\Domain\Catalog\Events\EndpointUpserted;
@@ -61,10 +60,6 @@ final readonly class SyncBrowserProfileOnCatalogMutation
 
     public function handleRouteProfileUpserted(RouteProfileUpserted $event): void
     {
-        if (! Schema::hasTable('prc_desktop_workstations')) {
-            return;
-        }
-
         $workstationIds = DB::table('prc_desktop_workstations')
             ->where('route_profile_key', $event->profile->profileKey)
             ->where('enabled', true)
@@ -99,7 +94,7 @@ final readonly class SyncBrowserProfileOnCatalogMutation
     /** @param list<string> $routeIds */
     private function markRouteBindingsPending(array $routeIds, string $status): void
     {
-        if ($routeIds === [] || ! Schema::hasTable('prc_desktop_profile_bindings')) {
+        if ($routeIds === []) {
             return;
         }
 

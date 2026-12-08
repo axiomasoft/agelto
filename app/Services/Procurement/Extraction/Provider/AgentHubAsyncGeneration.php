@@ -48,7 +48,6 @@ use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Settings\SafeLlmSettings;
 use Illuminate\Container\Container;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\Schema;
 
 final readonly class AgentHubAsyncGeneration
 {
@@ -634,7 +633,7 @@ final readonly class AgentHubAsyncGeneration
     private function findCatalogAccount(PinnedLlmContext $context): ?LlmAccount
     {
         $container = Container::getInstance();
-        if (! $container->bound('db') || ! Schema::hasTable('llm_accounts')) {
+        if (! $container->bound('db')) {
             return null;
         }
 
