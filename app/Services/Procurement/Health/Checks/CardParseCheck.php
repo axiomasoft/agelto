@@ -40,13 +40,12 @@ final readonly class CardParseCheck implements PassiveHealthCheck
             ?? throw new \LogicException('Missing diagnostic aggregate.');
         $sample = $row->int('sample');
         $bad = $row->int('bad');
-        $knownBrokenTabs = 0;
         $share = $sample === 0 ? 0 : $bad / $sample;
 
         return $this->results->make(
             kind: $this->kind(),
             baseline: $baseline,
-            measured: ['sample' => $sample, 'bad' => $bad, 'share' => $share, 'known_broken_tabs_excluded' => $knownBrokenTabs],
+            measured: ['sample' => $sample, 'bad' => $bad, 'share' => $share],
             sampleSize: $sample,
             badShares: [$share],
         );
