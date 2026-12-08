@@ -293,11 +293,11 @@ test('устаревший ACK отбрасывается, browser_disconnected 
     $ws = $sync->registerWorkstation('ws-edge-1');
     $sync->bindProfile($ws['workstation_id'], 'eis-1', $routeSocks->value);
 
-    // 1. SOCKS5 маршрут в браузерном профиле переводится в fail-closed blocked (unsupported_protocol).
+    // 1. SOCKS5 маршрут в браузерном профиле поддерживается и отдаётся с scheme=socks5.
     $cfg = $this->withToken($ws['token'])->getJson('/api/desktop/v1/config')->assertOk()->json('profiles');
-    expect($cfg[0]['mode'])->toBe('blocked');
-    expect($cfg[0]['block_reason'])->toBe('unsupported_protocol');
-    expect($cfg[0]['force_revoke'])->toBeTrue();
+    expect($cfg[0]['mode'])->toBe('proxy');
+    expect($cfg[0]['proxy']['scheme'])->toBe('socks5');
+    expect($cfg[0]['force_revoke'])->toBeFalse();
 
     // 2. ACK со статусом browser_disconnected сохраняется, а более старый b1 после b3 отбрасывается как stale.
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/ack', [

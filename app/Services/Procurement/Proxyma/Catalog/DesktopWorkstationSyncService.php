@@ -954,7 +954,7 @@ final readonly class DesktopWorkstationSyncService
             ];
         }
 
-        if (! in_array($endpoint->protocol, [ProxyProtocol::Http, ProxyProtocol::Https], true)) {
+        if (! in_array($endpoint->protocol, [ProxyProtocol::Http, ProxyProtocol::Https, ProxyProtocol::Socks5], true)) {
             return [
                 'generation' => sprintf('b%d:r%d:e%d:unsupported_protocol', $bindingRevision, $route->revision, $endpoint->revision),
                 'expected_status' => 'blocked',
