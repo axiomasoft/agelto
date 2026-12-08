@@ -13,6 +13,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\Barrier;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\AcceptanceRuntime;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -93,7 +94,10 @@ test('SIGKILL настоящего extraction runner различает authoriz
             ->and(DB::table('prc_analysis_chunks')->count())->toBe(0);
         $remainingLeaseSeconds = (float) DB::table('prc_process_work')->where('id', $work->value->value)
             ->selectRaw('extract(epoch from (lease_until - clock_timestamp())) as seconds')->value('seconds');
-        $until = hrtime(true) + (int) ceil(max(0, $remainingLeaseSeconds + 2 + 3) * 1_000_000_000);
+        // Recovery picks a work up 2 s after its lease ran out (RecoveryQueryRepository::expiredRunning). The reconciler
+        // swallows a failed attempt, for example a 5 s statement timeout on a loaded host, and retries on the next tick,
+        // so the wait has to outlast a failed attempt: the barrier counts from the moment the work becomes recoverable.
+        $until = hrtime(true) + (int) ceil(max(0, $remainingLeaseSeconds + 2) * 1_000_000_000) + Barrier::nanoseconds();
         while (ExecutionFixtures::work($work)->state === 'running' && hrtime(true) < $until) {
             app(RecoveryReconciler::class)->recoverExpiredRunning();
             usleep(100_000);
