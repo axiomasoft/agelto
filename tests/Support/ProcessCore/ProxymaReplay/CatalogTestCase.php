@@ -91,7 +91,7 @@ trait NativePackageReplay
         $paths = [...glob($package.'/database/migrations/*.php'), ...glob($package.'/src/Laravel/Migrations/*.php')];
         usort($paths, static fn (string $a, string $b): int => basename($a) <=> basename($b));
         // The consumer reacts to catalog mutations by updating its desktop bindings, which live outside the package.
-        $paths[] = database_path('migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php');
+        $paths[] = $this->consumerMigrationPath();
         if (! $this->db->getSchemaBuilder()->hasTable('migrations')) {
             $this->db->getSchemaBuilder()->create('migrations', function (Blueprint $table): void {
                 $table->increments('id');
@@ -118,6 +118,19 @@ trait NativePackageReplay
             putenv("{$key}={$value}");
             $_ENV[$key] = $_SERVER[$key] = $value;
         }
+    }
+
+    private function consumerMigrationPath(): string
+    {
+        return database_path('migrations/2026_12_06_100000_create_prc_desktop_workstations_tables.php');
+    }
+
+    /** Removes the consumer-owned tables so that only the package schema remains in the replay schema. */
+    protected function rollBackConsumerSchema(): void
+    {
+        $path = $this->consumerMigrationPath();
+        (require $path)->down();
+        $this->db->table('migrations')->where('migration', basename($path, '.php'))->delete();
     }
 
     protected function tearDownNativePackageReplay(): void

@@ -49,6 +49,7 @@ test('encrypted store migration изолирована и обратима вм�
     $package = getenv('PROXYMA_CANDIDATE_CORE') ?: base_path('vendor/axiomasoft/proxyma-core');
     $options = ['--database' => 'proxyma_replay', '--path' => [$package.'/database/migrations', $package.'/src/Laravel/Migrations'],
         '--realpath' => true, '--force' => true];
+    $this->rollBackConsumerSchema();
     $this->artisan('migrate:rollback', $options)->assertExitCode(0);
     expect($this->db->select('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()'))->toHaveCount(1);
     $this->artisan('migrate', $options)->assertExitCode(0);
