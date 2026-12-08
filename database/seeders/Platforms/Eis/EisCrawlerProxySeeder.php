@@ -30,6 +30,12 @@ final class EisCrawlerProxySeeder extends Seeder
 {
     public const string SERVICE = 'ЕИС — RU CSV audit';
 
+    public const string DEFAULT_PROXY_LIST_RELATIVE_PATH = 'proxies/list.json';
+
+    public function __construct(
+        private readonly ?string $proxyListPath = null,
+    ) {}
+
     public function run(): void
     {
         $operator = env('EIS_PROXY_SEED_OPERATOR');
@@ -59,27 +65,15 @@ final class EisCrawlerProxySeeder extends Seeder
         $origin = CanonicalOrigin::fromUrl(config()->string('platforms.eis.endpoints.listing.url'));
         $egress = EgressIdentity::conservativePool('eis-socks');
         $routes = [];
-        $entries = [];
-        foreach (explode(',', (string) env('DEFAULT_PROXY_URLS')) as $url) {
-            $p = parse_url(trim($url));
-            if (! is_array($p) || ($p['scheme'] ?? '') !== 'socks5' || ! isset($p['host'], $p['port'], $p['user'], $p['pass'])
-                || $p['user'] === '' || $p['pass'] === '' || isset($p['path']) || isset($p['query']) || isset($p['fragment'])) {
-                throw new \RuntimeException('Expected authenticated SOCKS5 endpoints.');
-            }
-            $entries[strtolower($p['host']).':'.$p['port']] = $p;
-        }
-        if (count($entries) !== 3) {
-            throw new \RuntimeException('Expected three distinct SOCKS5 endpoints.');
-        }
-        ksort($entries);
+        $entries = $this->loadProxyEntries();
         $actor = static fn (string $key, int $revision = 0): CatalogMutationActor => new CatalogMutationActor(
             $operator, 'Initial EIS catalog', $revision, 'eis-install:'.$key);
-        foreach ($entries as $address => $p) {
+        foreach ($entries as $address => $entry) {
             $endpoint = self::id('endpoint:'.$address);
             $route = self::id('route:'.$address);
-            $catalog->upsertEndpoint(new UpsertEndpointCommand($endpoint, $tenant, ProxyProtocol::Socks5,
-                $p['host'], $p['port'], null, $actor('endpoint:'.$endpoint->value)));
-            app(RotateCredentials::class)->handle($endpoint, $tenant, rawurldecode($p['user']), rawurldecode($p['pass']),
+            $catalog->upsertEndpoint(new UpsertEndpointCommand($endpoint, $tenant, $entry['protocol'],
+                $entry['host'], $entry['port'], null, $actor('endpoint:'.$endpoint->value)));
+            app(RotateCredentials::class)->handle($endpoint, $tenant, $entry['user'], $entry['pass'],
                 $actor('credential:'.$endpoint->value, 1));
             $budgets = [
                 $this->budget('origin_budget', $origin->budgetScopeKey()),
@@ -129,5 +123,93 @@ final class EisCrawlerProxySeeder extends Seeder
     private static function id(string $key): Uuid
     {
         return new Uuid(NamedUuid::uuid5(NamedUuid::NAMESPACE_URL, 'agelto:eis:'.$key)->toString());
+    }
+
+    /**
+     * Загружает список прокси из JSON-файла (`resources/proxies/list.json`).
+     *
+     * @return array<string, array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string}>
+     */
+    private function loadProxyEntries(): array
+    {
+        $path = $this->proxyListPath ?? resource_path(self::DEFAULT_PROXY_LIST_RELATIVE_PATH);
+        if (! is_file($path) || ! is_readable($path)) {
+            throw new \RuntimeException("Proxy list JSON file not found or unreadable: {$path}");
+        }
+
+        $raw = file_get_contents($path);
+        if (! is_string($raw) || trim($raw) === '') {
+            throw new \RuntimeException("Proxy list JSON file is empty: {$path}");
+        }
+
+        return self::parseProxyListJson($raw);
+    }
+
+    /**
+     * Разбирает JSON-манифест прокси (`{"proxies": [{"url": "...", "enabled": true}]}`)
+     * с поддержкой протоколов `http`, `https` и `socks5`.
+     *
+     * @return array<string, array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string}>
+     */
+    public static function parseProxyListJson(string $json): array
+    {
+        try {
+            $decoded = json_decode($json, associative: true, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new \RuntimeException('Invalid proxy list JSON: '.$exception->getMessage(), previous: $exception);
+        }
+
+        if (! is_array($decoded) || ! isset($decoded['proxies']) || ! is_array($decoded['proxies'])) {
+            throw new \RuntimeException('Proxy list JSON must contain a "proxies" array.');
+        }
+
+        $entries = [];
+        foreach ($decoded['proxies'] as $item) {
+            if (is_string($item)) {
+                $url = $item;
+            } elseif (is_array($item)) {
+                if (($item['enabled'] ?? true) === false) {
+                    continue;
+                }
+                if (! is_string($item['url'] ?? null)) {
+                    throw new \RuntimeException('Each proxy entry must contain a string "url".');
+                }
+                $url = $item['url'];
+            } else {
+                throw new \RuntimeException('Invalid proxy entry format in JSON.');
+            }
+
+            $p = parse_url(trim($url));
+            $scheme = is_array($p) ? strtolower((string) ($p['scheme'] ?? '')) : '';
+            $protocol = match ($scheme) {
+                'http' => ProxyProtocol::Http,
+                'https' => ProxyProtocol::Https,
+                'socks5' => ProxyProtocol::Socks5,
+                default => null,
+            };
+
+            if (! is_array($p) || $protocol === null || ! isset($p['host'], $p['port'], $p['user'], $p['pass'])
+                || $p['host'] === '' || $p['user'] === '' || $p['pass'] === ''
+                || isset($p['path']) || isset($p['query']) || isset($p['fragment'])) {
+                throw new \RuntimeException('Expected authenticated HTTP/HTTPS/SOCKS5 proxy endpoints.');
+            }
+
+            $key = $scheme.'://'.strtolower($p['host']).':'.$p['port'];
+            $entries[$key] = [
+                'protocol' => $protocol,
+                'host' => $p['host'],
+                'port' => $p['port'],
+                'user' => rawurldecode($p['user']),
+                'pass' => rawurldecode($p['pass']),
+            ];
+        }
+
+        if ($entries === []) {
+            throw new \RuntimeException('Expected at least one enabled authenticated proxy endpoint.');
+        }
+
+        ksort($entries);
+
+        return $entries;
     }
 }

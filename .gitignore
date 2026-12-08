@@ -139,3 +139,6 @@ project_context.txt
 
 # Local AI-agent context is never tracked
 .ai/
+
+# Локальный список прокси с учётными данными (в git хранится только list.example.json)
+/resources/proxies/list.json
