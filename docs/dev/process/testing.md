@@ -26,6 +26,21 @@ make core-quality
 других staged inputs обновите их записи в `tests/Fixtures/ProcessCore/runtime-inputs.json`.
 Для миграций используется собственный inventory схемы и проверка каталога PostgreSQL.
 
+### Уровни наборов
+
+| Уровень | Что входит | Как запустить |
+|---|---|---|
+| Быстрый цикл | изменённые файлы и их предметная группа | `make core-test-file TEST_FILE=tests/...`, `make core-test-<группа>` |
+| Чистые тесты | `tests/Unit`, без миграций домена | `make core-test-unit`, параллельно: `CORE_TEST_PARALLEL=4 make core-test-unit` |
+| Обычный набор | наборы `Unit`, `Feature`, `Integration` (по умолчанию в `phpunit.xml`) | `SHARD=1/4 make core-test-shard` … `4/4`; так же запускает CI на PR |
+| Сбои процессов | `tests/Integration/ProcessCore/Faults` и связанные файлы | `make core-test-faults` |
+| Нагрузка | набор `Load` (`tests/Integration/ProcessCore/Load`) | `make core-test-load`; в обычный набор не входит |
+| Полная регрессия | все наборы, включая `Load` на малом корпусе, и проверка исходных сценариев | `make core-test-regression` |
+
+Обычный набор выполняется последовательно. Тесты `Replay*` требуют каноническую базу
+`agelto_test`, а конкурентные интеграционные тесты открывают собственные соединения,
+поэтому параллельный Pest для `Feature` и `Integration` не годится как приёмка.
+
 ### Браузерные сценарии
 
 `@playwright/test` и образ браузерного профиля стенда используют Playwright 1.62.1.

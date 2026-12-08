@@ -39,6 +39,9 @@ FUTURE = set()
 IMPLEMENTED = {"faults", "load", "file", "shard", "tia", "release", "release-sample", "ai", "documents", "up", "env", "reset", "install", "unit", "execution", "concurrency", "observability", "network", "platforms", "acquisition", "e2e", "regression", "report", "down"}
 RESET_SUITES = {"faults", "load", "shard", "tia", "execution", "concurrency", "observability",
                 "network", "platforms", "acquisition", "documents", "ai", "e2e", "regression"}
+# The default phpunit.xml selection leaves the Load suite out of routine runs; the full regression
+# still proves its small-corpus scenario.
+REGRESSION_TESTSUITES = "--testsuite=Unit,Feature,Integration,Load"
 GSFX_FIXTURE = "tests/Fixtures/ProcessCore/synthetic-estimate.gsfx"
 # Domain suites execute their owning assertions; concurrency tests use separate processes and
 # database connections. Transport, platform adapters and reconciliation have their own suites.
@@ -865,7 +868,9 @@ def suite(folder, name):
     command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
     if shard is not None:
         command += ["--ci", "--shard=" + shard]
-    command += selected if selected is not None else (["--testsuite=Unit"] if name == "unit" else SUITE_PATHS.get(name, []))
+    command += selected if selected is not None else (["--testsuite=Unit"] if name == "unit"
+                                                      else [REGRESSION_TESTSUITES] if name == "regression"
+                                                      else SUITE_PATHS.get(name, []))
     options = []
     if name == "tia":
         tia_home = prepare_tia(folder)

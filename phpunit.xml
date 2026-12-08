@@ -3,6 +3,7 @@
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="tests/bootstrap.php"
          colors="true"
+         defaultTestSuite="Unit,Feature,Integration"
 >
     <testsuites>
         <testsuite name="Unit">
@@ -13,6 +14,11 @@
         </testsuite>
         <testsuite name="Integration">
             <directory>tests/Integration</directory>
+            <exclude>tests/Integration/ProcessCore/Load</exclude>
+        </testsuite>
+        <!-- Load runs only on request (make core-test-load, core-test-regression), never in the routine suite. -->
+        <testsuite name="Load">
+            <directory>tests/Integration/ProcessCore/Load</directory>
         </testsuite>
     </testsuites>
     <source>

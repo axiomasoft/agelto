@@ -898,8 +898,10 @@ with rig.project_lock():
             (fixtures / "manifest.json").write_text(json.dumps({"files": [
                 {"path": cases[0]["file"], "scenarios": ["first", "windows-1251"]}]}))
             observed = cases[:1]
+            commands = []
 
             def execute(*args, **kwargs):
+                commands.append(args)
                 if args[0] == "cp":
                     suite = rig.ET.Element("testsuite")
                     for case in observed:
@@ -918,6 +920,8 @@ with rig.project_lock():
             self.assertEqual((result["executed"], result["original_preserved"]), (3, 2))
             self.assertEqual(result["scenario_comparison_sha256"],
                              rig.hashlib.sha256((folder / "scenario-comparison.json").read_bytes()).hexdigest())
+            pest = next(command for command in commands if command[0] == "exec")
+            self.assertEqual(pest[-1], "--testsuite=Unit,Feature,Integration,Load")
 
     def test_report_requires_candidate_bound_comparison_artifact_and_its_hash(self):
         from test_acceptance_report import EvidenceFixture
