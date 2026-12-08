@@ -81,9 +81,9 @@ test('каталог ЕИС сохраняет общие и помаршрут�
     expect($policies)->not->toBeEmpty();
     foreach ($policies as $encoded) {
         $policy = json_decode($encoded, true, flags: JSON_THROW_ON_ERROR);
-        expect($policy['origin_budget'])->toEqual(['rate_per_minute' => 6, 'burst' => 1, 'max_inflight' => 1])
-            ->and($policy['route_origin_budget'])->toEqual(['rate_per_minute' => 2, 'burst' => 1, 'max_inflight' => 1])
-            ->and($policy['egress_origin_budget'])->toEqual(['rate_per_minute' => 2, 'burst' => 1, 'max_inflight' => 1]);
+        expect($policy['origin_budget'])->toEqual(config('platforms.eis.budgets.origin_budget'))
+            ->and($policy['route_origin_budget'])->toEqual(config('platforms.eis.budgets.route_origin_budget'))
+            ->and($policy['egress_origin_budget'])->toEqual(config('platforms.eis.budgets.egress_origin_budget'));
     }
     Http::assertNothingSent();
 });
