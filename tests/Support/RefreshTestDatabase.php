@@ -12,6 +12,12 @@ use Tests\Support\Postgres\TestDatabaseBaseline;
 /**
  * RefreshDatabase that restores the migrated baseline instead of re-running migrate:fresh
  * after a test committed outside the wrapping transaction (see TestDatabaseBaseline).
+ *
+ * A test that opts out of the wrapping transaction (an empty connectionsToTransact, e.g. the
+ * Proxyma package replay whose workers must see its schema) writes to the default connection
+ * in autocommit. Laravel cannot notice that, so the next test would inherit its rows; such a
+ * test therefore always hands a restored database to the next one. The restore costs about
+ * 0.1-0.2 s per such test; skipping it is what let rows leak, so it is not an optimisation target.
  */
 trait RefreshTestDatabase
 {
@@ -29,16 +35,21 @@ trait RefreshTestDatabase
         $this->migrateAndBeginTransaction();
 
         if ($migrating) {
-            foreach ($this->transactedConnections() as $connection) {
+            foreach ($this->baselineConnections() as $connection) {
                 TestDatabaseBaseline::capture($connection);
             }
+        }
+        if ($this->connectionsToTransact() === []) {
+            $this->beforeApplicationDestroyed(static function (): void {
+                RefreshDatabaseState::$migrated = false;
+            });
         }
     }
 
     private function restoreDatabaseBaselines(): bool
     {
         TestEnvironmentGuard::assertActiveTestDatabase($this->app);
-        foreach ($this->transactedConnections() as $connection) {
+        foreach ($this->baselineConnections() as $connection) {
             if (! TestDatabaseBaseline::restore($connection)) {
                 return false;
             }
@@ -47,12 +58,16 @@ trait RefreshTestDatabase
         return true;
     }
 
-    /** @return list<Connection> */
-    private function transactedConnections(): array
+    /**
+     * The transacted connections plus the default one, which a test without a wrapper still writes to.
+     *
+     * @return list<Connection>
+     */
+    private function baselineConnections(): array
     {
         $database = $this->app->make('db');
         $connections = [];
-        foreach ($this->connectionsToTransact() as $name) {
+        foreach (array_unique([...$this->connectionsToTransact(), $database->getDefaultConnection()]) as $name) {
             $connection = $database->connection($name);
             if ($connection instanceof Connection) {
                 $connections[] = $connection;
