@@ -12,11 +12,10 @@ use Symfony\Component\Finder\Finder;
 function alignedDomainLayoutLayers(): array
 {
     return [
-        // , Completion Notes: 7 корневых (6 ядро + `OperationLogLevel` кросс), Completion Notes .
         'App\Enums\Procurement' => [
             'root' => [
                 'AwardStatus', 'BidStatus', 'ProcurementEventType',
-                'ProcurementStatus', 'ProtocolType', 'OperationLogLevel', 'StatusMappingApplicability',
+                'ProcurementStatus', 'ProtocolType', 'StatusMappingApplicability',
                 'DetailSnapshotStatus',
             ],
             // подобласть `Network` — typed network authority/transport enums (structure#s01).

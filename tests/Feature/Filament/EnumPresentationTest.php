@@ -6,7 +6,6 @@ use App\Enums\Llm\CoreLlmPurpose;
 use App\Enums\Llm\CorePromptStep;
 use App\Enums\Procurement\Crawler\CrawlerMode;
 use App\Enums\Procurement\Crawler\ListingSortField;
-use App\Enums\Procurement\Crawler\RunStopPolicy;
 use App\Enums\Procurement\Crawler\SourceMethod;
 use App\Enums\Procurement\ProcurementStatus;
 use App\Enums\Procurement\Proxy\ProxyScope;
@@ -17,7 +16,6 @@ test('показывает разрешённые enum и LLM значения �
     $enumClasses = [
         ProcurementStatus::class,
         CrawlerMode::class,
-        RunStopPolicy::class,
         SourceMethod::class,
         ListingSortField::class,
         ProxyScope::class,
