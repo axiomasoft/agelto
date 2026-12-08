@@ -18281,42 +18281,6 @@
         },
         {
             "source": {
-                "file": "tests/Feature/Health/HealthCheckCommandTest.php",
-                "name": "выключенный healthcheck не читает площадку, не пишет историю и не ходит в сеть"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Feature/Health/HealthCheckCommandTest.php",
-                    "name": "legacy health execution flag cannot suppress explicit passive diagnostics"
-                },
-                {
-                    "file": "tests/Feature/Health/HealthCheckCommandTest.php",
-                    "name": "passive health diagnostics have no independent legacy schedule"
-                }
-            ],
-            "reason": "P3.17 final UI/schema/config cutover: legacy reader/flag behavior is retired; the named successor asserts canonical ownership and absence, preserving each remaining scenario obligation.",
-            "contract": "D18; structure#s06; legacy-inventory#li-absence; P3.17"
-        },
-        {
-            "source": {
-                "file": "tests/Feature/Health/HealthCheckCommandTest.php",
-                "name": "выключенный healthcheck не регистрируется в расписании"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Feature/Health/HealthCheckCommandTest.php",
-                    "name": "legacy health execution flag cannot suppress explicit passive diagnostics"
-                },
-                {
-                    "file": "tests/Feature/Health/HealthCheckCommandTest.php",
-                    "name": "passive health diagnostics have no independent legacy schedule"
-                }
-            ],
-            "reason": "P3.17 final UI/schema/config cutover: legacy reader/flag behavior is retired; the named successor asserts canonical ownership and absence, preserving each remaining scenario obligation.",
-            "contract": "D18; structure#s06; legacy-inventory#li-absence; P3.17"
-        },
-        {
-            "source": {
                 "file": "tests/Feature/Infra/PartitionCoverageTest.php",
                 "name": "last historical month accepts fetch, event and revision inserts"
             },
@@ -23334,6 +23298,22 @@
             },
             "reason": "b205fca removed the legacy network cutover machinery; ProxymaUiAuthorityTest, which carried these pre-package Proxyma UI scenarios, was deleted with it and no current test replaces it.",
             "contract": "b205fca Remove legacy network cutover machinery and compatibility shims"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Health/HealthCheckCommandTest.php",
+                "name": "выключенный healthcheck не читает площадку, не пишет историю и не ходит в сеть"
+            },
+            "reason": "The health-check on/off switch (process.diagnostics.enabled) and the scheduled crawler:health-check command no longer exist; process:diagnose runs only when called and is passive. The successor tests only set the dead key or looked for the removed command, so they were deleted instead of kept as vacuous replacements.",
+            "contract": "P3.17 final UI/schema/config cutover (before a394eac): process:diagnose is explicit and passive"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Health/HealthCheckCommandTest.php",
+                "name": "выключенный healthcheck не регистрируется в расписании"
+            },
+            "reason": "The health-check on/off switch (process.diagnostics.enabled) and the scheduled crawler:health-check command no longer exist; process:diagnose runs only when called and is passive. The successor tests only set the dead key or looked for the removed command, so they were deleted instead of kept as vacuous replacements.",
+            "contract": "P3.17 final UI/schema/config cutover (before a394eac): process:diagnose is explicit and passive"
         }
     ]
 }
