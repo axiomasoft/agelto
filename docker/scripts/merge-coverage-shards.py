@@ -21,7 +21,9 @@ def validate(directory, head, root):
     inputs = root / 'tests/Fixtures/ProcessCore/runtime-inputs.json'
     baseline = (json.loads(inputs.read_text())['repositories'],
                 groups.sha256(root / 'tests/Fixtures/ProcessCore/manifest.json'), groups.sha256(inputs))
-    cases = set()
+    # Pest names every dataset row of a test identically, so a repeated (class, name) inside one shard is a
+    # dataset, not a rerun. Only the same test reported by two different shards breaks the partition.
+    cases: dict[tuple[str, str], str] = {}
     suites = ET.Element('testsuites')
     duration = 0
     for group, samples in groups.SHARDS.items():
@@ -36,9 +38,8 @@ def validate(directory, head, root):
         root_xml = ET.parse(shard / f'{group}.xml').getroot()
         for case in root_xml.findall('.//testcase'):
             key = (case.get('classname', ''), case.get('name', ''))
-            if key in cases:
+            if cases.setdefault(key, group) != group:
                 raise ValueError(f'duplicate test across coverage shards: {key}')
-            cases.add(key)
         suites.extend(list(root_xml) if root_xml.tag == 'testsuites' else [root_xml])
         duration += int((shard / f'{group}.milliseconds').read_text().strip())
     return suites, duration, baseline

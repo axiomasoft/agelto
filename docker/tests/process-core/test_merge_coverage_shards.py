@@ -67,5 +67,12 @@ class MergeCoverageShardsTest(unittest.TestCase):
             merge.validate(self.directory, self.head, self.root)
 
 
+    def test_строки_датасета_внутри_одного_шарда_не_считаются_дубликатом(self):
+        xml = self.shard('coverage-1') / 'coverage-1.xml'
+        xml.write_text('<testsuites><testsuite><testcase classname="C" name="dataset" assertions="1"/><testcase classname="C" name="dataset" assertions="1"/></testsuite></testsuites>')
+        suites, _, _ = merge.validate(self.directory, self.head, self.root)
+        self.assertEqual(len(suites.findall('.//testcase')), 5)
+
+
 if __name__ == '__main__':
     unittest.main()
