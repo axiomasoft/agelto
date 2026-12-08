@@ -14,7 +14,6 @@ use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
-use App\Services\Procurement\Process\Execution\NoProviderOperations;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +22,7 @@ use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\FixtureProviderRecoveryResolver;
 use Tests\Support\ProcessCore\FixtureStageCheckpoint;
 use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\NoProviderOperations;
 
 pest()->group('analysis-execution', 'provider-and-worker-recovery', 'claim-recovery-and-invariants');
 
