@@ -18,16 +18,33 @@ final readonly class RequestIdentity
         public OperationPurpose $purpose,
         public int $semanticReaskOrdinal,
         public string $replayIntentId,
+        public ?string $taskPurpose = null,
+        public ?string $targetIdentity = null,
     ) {
         foreach ([$recipeHash, $inputHash] as $hash) {
             if (preg_match('/^[a-f0-9]{64}$/D', $hash) !== 1) {
                 throw new \InvalidArgumentException('Invalid request hash.');
             }
         }
-        if ($semanticReaskOrdinal < 0 || $semanticReaskOrdinal > 1 || ! Str::isUuid($replayIntentId)) {
+        if ($semanticReaskOrdinal < 0 || $semanticReaskOrdinal > 2 || ! Str::isUuid($replayIntentId)) {
             throw new \InvalidArgumentException('Invalid semantic/replay identity.');
         }
-        $this->logicalKey = CanonicalJson::hash(['version' => 1, 'recipe_hash' => $recipeHash, 'input_hash' => $inputHash,
-            'purpose' => $purpose->value, 'semantic_reask_ordinal' => $semanticReaskOrdinal, 'replay_intent_id' => $replayIntentId]);
+
+        $payload = [
+            'version' => 1,
+            'recipe_hash' => $recipeHash,
+            'input_hash' => $inputHash,
+            'purpose' => $purpose->value,
+            'semantic_reask_ordinal' => $semanticReaskOrdinal,
+            'replay_intent_id' => $replayIntentId,
+        ];
+        if ($taskPurpose !== null && $taskPurpose !== '') {
+            $payload['task_purpose'] = $taskPurpose;
+        }
+        if ($targetIdentity !== null && $targetIdentity !== '') {
+            $payload['target_identity'] = $targetIdentity;
+        }
+
+        $this->logicalKey = CanonicalJson::hash($payload);
     }
 }

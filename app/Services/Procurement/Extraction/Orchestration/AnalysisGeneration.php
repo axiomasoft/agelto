@@ -34,6 +34,7 @@ use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
+use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -129,6 +130,88 @@ final readonly class AnalysisGeneration
                 ...($window->range instanceof PageRange ? ['context_range' => $window->range->fields()] : []),
             ],
         );
+    }
+
+    /**
+     * @param  StructuredTask<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2>  $task
+     * @param  array<string, mixed>  $repairPayload
+     */
+    public function repairReceipt(
+        AnalysisWindowSnapshot $window,
+        RowRange|PageRange $range,
+        int $repairOrdinal,
+        StructuredTask $task,
+        ExecutionContext $context,
+        array $repairPayload,
+    ): VerifiedReceipt {
+        $targetIdentity = SectionRepairTarget::payloadTargetIdentity($repairPayload);
+
+        return $this->operation(
+            run: $window->run,
+            inputHash: $window->subrangeInputHash($range, TaskPurpose::Repair, $targetIdentity),
+            ordinal: $repairOrdinal,
+            task: $task,
+            context: $context,
+            fields: [
+                'range' => $range->fields(),
+                'estimate_ordinal' => $window->estimateOrdinal,
+                'anchors' => $window->sourceAnchors,
+                'repair_payload' => $repairPayload,
+                ...($window->range instanceof PageRange ? ['context_range' => $window->range->fields()] : []),
+            ],
+            taskPurpose: $task->purpose->value,
+            targetIdentity: $targetIdentity,
+        );
+    }
+
+    /**
+     * Computes the priced upper bound (USD, scale 8) for a proposed repair request before sending.
+     *
+     * @param  StructuredTask<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2>  $task
+     * @param  array<string, mixed>  $repairPayload
+     */
+    public function prepareRepairUpperBound(
+        AnalysisWindowSnapshot $window,
+        RowRange|PageRange $range,
+        int $repairOrdinal,
+        StructuredTask $task,
+        ExecutionContext $context,
+        array $repairPayload,
+    ): ?string {
+        try {
+            $lease = $context->lease();
+            $llmContext = $this->mapping->effectiveContext($window->run, $lease->workId, $task->purpose);
+            $connection = $this->connections->for($llmContext);
+            $fields = [
+                'range' => $range->fields(),
+                'estimate_ordinal' => $window->estimateOrdinal,
+                'anchors' => $window->sourceAnchors,
+                'repair_payload' => $repairPayload,
+                ...($window->range instanceof PageRange ? ['context_range' => $window->range->fields()] : []),
+            ];
+            $text = $this->representation->text(run: $window->run, context: $context);
+            if ($window->run->source !== null) {
+                $coverage = $this->representation->coverage(run: $window->run);
+                $text = $this->representation->anchored(text: $text, range: $range instanceof PageRange ? $range : null, coverage: $coverage);
+            }
+            $token = substr(hash('sha256', $window->run->recipe->hash->hex.':'.$window->run->representationHash->hex), 0, 12);
+            $document = (new UntrustedDocumentSanitizer)->wrap(text: $text, delimiterToken: $token);
+            $user = $document."\n\n".CanonicalJson::encode([...$fields, 'semantic_reask_ordinal' => $repairOrdinal]);
+            $generation = new ProviderGenerationInput(
+                system: $task->prompt,
+                user: $user,
+                schema: (new ProviderSchemaCompiler)->compile($task->schema),
+                files: [],
+                capabilities: null,
+                purpose: $task->purpose,
+                inlineFiles: [],
+            );
+            $pricing = $this->tightenCatalogPricing($connection->pricing, $task->prompt->content, $user, $generation, $llmContext->provider);
+
+            return $pricing->upperBound;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /** @param StructuredTask<ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult> $task */
@@ -234,6 +317,8 @@ final readonly class AnalysisGeneration
         ExecutionContext $context,
         array $fields,
         bool $requiresRawPdfVisionFlag = false,
+        ?string $taskPurpose = null,
+        ?string $targetIdentity = null,
     ): VerifiedReceipt {
         $lease = $context->lease();
         $llmContext = $this->mapping->effectiveContext($run, $lease->workId, $task->purpose);
@@ -400,6 +485,8 @@ final readonly class AnalysisGeneration
             purpose: OperationPurpose::Generate,
             semanticReaskOrdinal: $ordinal,
             replayIntentId: $this->mapping->effectiveReplayIntentId($run->id, $lease->workId, $task->purpose),
+            taskPurpose: $taskPurpose,
+            targetIdentity: $targetIdentity,
         );
         $generation = new ProviderGenerationInput(
             system: $task->prompt,
@@ -1124,7 +1211,7 @@ final readonly class AnalysisGeneration
         }
         $range = match ($purpose) {
             TaskPurpose::Discovery => $fields['range'] ?? null,
-            TaskPurpose::Rows => $fields['range'] ?? $fields['context_range'] ?? null,
+            TaskPurpose::Rows, TaskPurpose::Repair => $fields['range'] ?? $fields['context_range'] ?? null,
             default => null,
         };
         if ($range === null) {

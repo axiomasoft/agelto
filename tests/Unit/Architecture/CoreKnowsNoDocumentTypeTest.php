@@ -60,8 +60,8 @@ test('периметр ядра собран правилом вычитания
 
     // Счётчик — канарейка периметра ядра: любой добавленный или удалённый файл ядра
     // меняет число и требует осознанно обновить его здесь вместе с причиной в коммите.
-    // 195 = 193 (P5.1) + 2 P5.2 (HybridExcelTrack, ColumnMapperSemanticValidator) - 1 удалённый legacy-контракт извлечения + 1 AttachedDocumentWorkPlanner (P5.3).
-    expect($classes)->toHaveCount(195)
+    // 198 = 195 (P5.1 + P5.2 + P5.3) + 3 новых ядровых файлов P5.4 (EstimateArithmeticVerifier, QuantityFormulaEvaluator, ReaskPolicy).
+    expect($classes)->toHaveCount(198)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\DiagnosticSourceMethod')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')

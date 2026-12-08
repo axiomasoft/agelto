@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\RequestIdentity;
+use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
+use App\Dto\Procurement\Ai\Verification\ReaskBudgetContext;
+use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
+use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
+use App\Dto\Procurement\Ai\Verification\VerificationResult;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -19,7 +25,10 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\TaskPurpose;
+use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -28,24 +37,31 @@ use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Repositories\Llm\PromptReadRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Llm\AgentHub\AgentHubJobClient;
+use App\Services\Llm\Contracts\PromptScopeRegistry;
 use App\Services\Llm\Execution\ProviderOperationPlan;
+use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Providers\AgentHubWireCodec;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
+use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Screening\PdfPageSlicer;
 use App\Support\Database\TransactionGuard;
 use App\Support\Files\PipelineTemporaryFile;
+use App\Support\Numbers\EstimateBcMath;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
 
@@ -65,6 +81,11 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         private TransitionRepository $transitions,
         private ?AnalysisRequestRepository $requests = null,
         private ?PdfPageSlicer $pdfSlicer = null,
+        private ?ReaskPolicy $reaskPolicy = null,
+        private ?PromptComposer $prompts = null,
+        private ?PromptReadRepository $promptRead = null,
+        private ?PromptScopeRegistry $scopes = null,
+        private ?VerificationContextBuilder $contextBuilder = null,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -142,16 +163,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     }
                     $execution->checkpoint($progress);
                 }
-                $connection = $this->connections->for($llmContext);
-                $plan = new ProviderOperationPlan(
-                    identity: new RequestIdentity($input->recipeHash->hex, $lease->inputHash->hex, OperationPurpose::Generate, 0, $run->id->value),
-                    context: $llmContext,
-                    pricing: $connection->pricing,
-                    consumerCorrelationId: $lease->workId->value->value,
-                    documentVersionId: $run->documentVersionId,
-                );
-                $wire = $this->codec->compile($plan, $connection->origin, $system, $user, $schema->object(), $fileId);
-                $this->async->submit($run, $execution, $wire, $fileId, [[$filename, $uploadBytes, $uploadHashHex]]);
+                $this->submitAttachedOperation($run, $execution, $llmContext, $schema, $blob, $filename, $fileId, $system, $user, $progress, $uploadBytes, $uploadHashHex);
             }
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
             return $this->sendPolicy->fromFailure($failure, $progress);
@@ -163,24 +175,86 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
+
+        $currentReaskCount = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
+        $requestsRepo = $this->resolveRequests();
+        $docAttempts = $requestsRepo?->documentRepairAttempts($run->documentVersionId) ?? 0;
+        $effectiveReaskCount = max($currentReaskCount, $docAttempts);
+        $ledgerPrimary = $requestsRepo?->settledPrimaryCostUsd($run->documentVersionId);
+        $receiptCost = $this->nullableReceiptCostUsd($receipt);
+        $prevPrimary = $progress instanceof AttachedDocumentUpload && $progress->primaryCostUsd !== '0.00000000'
+            ? EstimateBcMath::parse($progress->primaryCostUsd)
+            : null;
+        $effectivePrimaryCost = $ledgerPrimary ?? ($currentReaskCount > 0 ? $prevPrimary : ($receiptCost ?? $prevPrimary));
+        $primaryCostUsd = $effectivePrimaryCost ?? '0.00000000';
+
+        $docCumulative = $requestsRepo !== null ? $requestsRepo->cumulativeRepairCostUsd($run->documentVersionId) : '0.00000000';
+        $prevCumulative = EstimateBcMath::parse($progress instanceof AttachedDocumentUpload ? $progress->cumulativeReaskCostUsd : '0.00000000') ?? '0.00000000';
+        $receiptCumulative = ($currentReaskCount > 0 && $receiptCost !== null)
+            ? EstimateBcMath::add($prevCumulative, $receiptCost, 8)
+            : $prevCumulative;
+        $cumulativeReaskCostUsd = bccomp($docCumulative, $receiptCumulative, 8) > 0 ? $docCumulative : $receiptCumulative;
+
+        $canFallbackToPending = $progress instanceof AttachedDocumentUpload
+            && $currentReaskCount > 0
+            && $progress->pendingCanonicalJson !== null;
+        $pendingCanonicalJson = $canFallbackToPending ? $progress->pendingCanonicalJson : null;
+        $pendingRepairPayload = $progress instanceof AttachedDocumentUpload && is_array($progress->pendingRepairPayload)
+            ? $this->toStringKeyedArray($progress->pendingRepairPayload)
+            : null;
+
         try {
-            $result = $this->codec->decodeGeneration($receipt)->modelJson;
-            $canonical = $this->contract->validate(
-                raw: $result,
-                schema: $schema,
-                arithmetic: $run->recipe->arithmetic,
-                validateWholeEstimateTotals: $input->sliceIndex === null,
-            );
             $remote = $this->codec->remoteReceipt($receipt);
             $jobId = $remote['job_id'] ?? null;
             if (! is_string($jobId)) {
                 throw new \JsonException('Missing AgentHub job ID.');
             }
+            $result = $this->codec->decodeGeneration($receipt)->modelJson;
+            $didMergeRepair = false;
+            try {
+                if ($input->sliceIndex !== null) {
+                    $canonical = $this->contract->validate(
+                        raw: $result,
+                        schema: $schema,
+                        arithmetic: $run->recipe->arithmetic,
+                        validateWholeEstimateTotals: false,
+                    );
+                } else {
+                    $decodedCanonical = $this->contract->validateStructure($result, $schema);
+                    if ($canFallbackToPending && $pendingCanonicalJson !== null && $pendingRepairPayload !== null) {
+                        $baseCanonical = json_decode($pendingCanonicalJson, true, flags: JSON_THROW_ON_ERROR);
+                        if (! is_array($baseCanonical)) {
+                            throw new \InvalidArgumentException('Corrupted base canonical JSON before targeted merge.');
+                        }
+                        $mergedCanonical = $this->mergeAuthorizedRepairTargets(
+                            $this->toStringKeyedArray($baseCanonical),
+                            $decodedCanonical,
+                            $pendingRepairPayload,
+                        );
+                        $canonical = $this->contract->validateStructure(CanonicalJson::encode($mergedCanonical), $schema);
+                        $didMergeRepair = true;
+                    } else {
+                        $canonical = $decodedCanonical;
+                    }
+                }
+            } catch (\InvalidArgumentException|\JsonException $repairStructureFailure) {
+                if ($canFallbackToPending && $pendingCanonicalJson !== null) {
+                    $requestsRepo?->recordRunRepairState($run->id, $effectiveReaskCount, 'repair_response_invalid');
 
-            return new StageSucceeded(new DocumentExtractionCompleted(
-                new ProcessUuid($receipt->call->authorization->physicalCallId), new ProcessUuid($jobId),
-                $sourceHash, new ContentHash(hash('sha256', $result)), CanonicalJson::encode($canonical),
-            ));
+                    return new StageSucceeded(new DocumentExtractionCompleted(
+                        new ProcessUuid($receipt->call->authorization->physicalCallId),
+                        new ProcessUuid($jobId),
+                        $sourceHash,
+                        new ContentHash(hash('sha256', $pendingCanonicalJson)),
+                        $pendingCanonicalJson,
+                        reaskAttempts: $effectiveReaskCount,
+                        reaskReason: 'repair_response_invalid',
+                        cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+                    ));
+                }
+
+                throw $repairStructureFailure;
+            }
         } catch (\InvalidArgumentException|\JsonException $failure) {
             $this->async->consumeSettledLinkage($execution, $receipt);
             ProcessLog::deliveryWarning('attached_extraction_response_invalid', [
@@ -191,6 +265,107 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
             return new StageBlocked(BlockedReason::AiResponseInvalid);
         }
+
+        $policy = $this->reaskPolicy ?? new ReaskPolicy;
+        $analysisTrack = $this->analysisTrack($run);
+        $contextBuilder = $this->resolveContextBuilder();
+        $terminalReason = null;
+        $repairDecision = null;
+        if ($input->sliceIndex === null) {
+            foreach ($canonical['estimates'] as $estimate) {
+                $passport = $estimate['passport'] ?? null;
+                $rawType = is_array($passport) ? ($passport['estimate_type'] ?? null) : null;
+                $estType = is_string($rawType)
+                    ? (VerifiableEstimate::estimateTypeFromSubtype($rawType) ?? EstimateType::tryFrom($rawType))
+                    : null;
+                $periodStart = is_array($passport) && is_string($passport['period_start'] ?? null) ? $passport['period_start'] : null;
+                $verificationCtx = $contextBuilder->buildForDocumentVersion(
+                    documentVersionId: $run->documentVersionId,
+                    arithmetic: $run->recipe->arithmetic,
+                    currentEstimateType: $estType,
+                    currentPeriodStart: $periodStart,
+                );
+                $verification = $this->contract->verifyEstimate($estimate, $run->recipe->arithmetic, context: $verificationCtx, analysisTrack: $analysisTrack);
+                if ($verification->diagnostics === [] && $verification->repairTargets === [] && ! $verification->hasMonetaryDiscrepancy()) {
+                    continue;
+                }
+                $proposedUpperBound = $this->prepareAttachedRepairUpperBound($run, $llmContext, $system, $user, $verification);
+                $decision = $policy->decide($verification, new ReaskBudgetContext(
+                    reaskCount: $effectiveReaskCount,
+                    primaryCostUsd: $effectivePrimaryCost,
+                    reaskEstimatedCostUsd: $proposedUpperBound,
+                    cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+                    analysisTrack: $analysisTrack,
+                    previousJobId: $jobId,
+                ));
+                if ($decision->shouldReask) {
+                    $repairDecision = $decision;
+                    break;
+                }
+                $terminalReason ??= $decision->reason;
+            }
+        }
+
+        if ($effectiveReaskCount > 0 && $repairDecision === null && $terminalReason === null) {
+            $terminalReason = 'repair_succeeded';
+        }
+
+        $encodedCanonical = CanonicalJson::encode($canonical);
+        if ($repairDecision !== null) {
+            $fileId = $progress instanceof AttachedDocumentUpload ? $progress->fileId->value : $this->async->uploadedFile($execution);
+            if ($fileId === null) {
+                $requestsRepo?->recordRunRepairState($run->id, $effectiveReaskCount, 'repair_file_missing');
+
+                return new StageSucceeded(new DocumentExtractionCompleted(
+                    new ProcessUuid($receipt->call->authorization->physicalCallId),
+                    new ProcessUuid($jobId),
+                    $sourceHash,
+                    new ContentHash(hash('sha256', $result)),
+                    $encodedCanonical,
+                    reaskAttempts: $effectiveReaskCount,
+                    reaskReason: 'repair_file_missing',
+                    cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+                ));
+            }
+            $nextProgress = new AttachedDocumentUpload(
+                fileId: new ProcessUuid($fileId),
+                sourceHash: $sourceHash,
+                reaskCount: $effectiveReaskCount + 1,
+                primaryCostUsd: $primaryCostUsd,
+                cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+                previousJobId: $jobId,
+                pendingCanonicalJson: $encodedCanonical,
+                pendingRepairPayload: $repairDecision->repairPayload,
+            );
+            $execution->checkpoint($nextProgress);
+            $this->async->consumeSettledLinkage($execution, $receipt);
+            $extension = preg_replace('/[^a-zA-Z0-9]+/', '', pathinfo($blob->string('filename'), PATHINFO_EXTENSION));
+            $filename = $extension === '' ? 'document' : 'document.'.$extension;
+            try {
+                $this->submitAttachedOperation($run, $execution, $llmContext, $schema, $blob, $filename, $fileId, $system, $user, $nextProgress);
+            } catch (AgentHubPending $pending) {
+                return $pending->outcome;
+            } catch (AnalysisSendDenied $denied) {
+                return $this->sendPolicy->outcome($denied, $nextProgress);
+            } catch (OutboundUnavailable $unavailable) {
+                return $this->sendPolicy->networkOutcome($unavailable->outcome);
+            } catch (OperationDenied $denied) {
+                return $this->sendPolicy->deniedOutcome($denied, $nextProgress);
+            }
+        }
+
+        $requestsRepo?->recordRunRepairState($run->id, $effectiveReaskCount, $terminalReason);
+
+        return new StageSucceeded(new DocumentExtractionCompleted(
+            new ProcessUuid($receipt->call->authorization->physicalCallId),
+            new ProcessUuid($jobId),
+            $sourceHash,
+            new ContentHash(hash('sha256', $didMergeRepair ? $encodedCanonical : $result)),
+            $encodedCanonical,
+            reaskAttempts: $effectiveReaskCount,
+            reaskReason: $terminalReason,
+            cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+        ));
     }
 
     private function source(int $version): LedgerRow
@@ -406,5 +581,359 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
 
         return new OperationDenied($previous + 1 >= self::MAX_UPLOAD_ATTEMPTS
             ? 'agenthub_upload_attempts_exhausted' : 'provider_upload_unavailable');
+    }
+
+    private function submitAttachedOperation(
+        AnalysisRunSnapshot $run,
+        ExecutionContext $execution,
+        PinnedLlmContext $llmContext,
+        CanonicalSchema $schema,
+        LedgerRow $blob,
+        string $filename,
+        string $fileId,
+        string $system,
+        string $user,
+        ExtractionProgress|AttachedDocumentUpload $progress,
+        ?int $uploadBytes = null,
+        ?string $uploadHashHex = null,
+    ): never {
+        $lease = $execution->lease();
+        $connection = $this->connections->for($llmContext);
+        $reaskOrdinal = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
+        $effectiveSystem = $system;
+        $effectiveUser = $user;
+        $taskPurpose = null;
+        $targetIdentity = null;
+        if ($progress instanceof AttachedDocumentUpload && $progress->pendingRepairPayload !== null) {
+            $effectiveSystem = $this->composeRepairSystem($system);
+            $effectiveUser = $this->composeRepairUser($user, $progress->pendingRepairPayload);
+            $taskPurpose = TaskPurpose::Repair->value;
+            $targetIdentity = SectionRepairTarget::payloadTargetIdentity($progress->pendingRepairPayload);
+        }
+        $plan = new ProviderOperationPlan(
+            identity: new RequestIdentity(
+                recipeHash: $run->recipe->hash->hex,
+                inputHash: $lease->inputHash->hex,
+                purpose: OperationPurpose::Generate,
+                semanticReaskOrdinal: $reaskOrdinal,
+                replayIntentId: $run->id->value,
+                taskPurpose: $taskPurpose,
+                targetIdentity: $targetIdentity,
+            ),
+            context: $llmContext,
+            pricing: $connection->pricing,
+            consumerCorrelationId: $lease->workId->value->value,
+            documentVersionId: $run->documentVersionId,
+        );
+        $wire = $this->codec->compile($plan, $connection->origin, $effectiveSystem, $effectiveUser, $schema->object(), $fileId);
+        $this->async->submit(
+            $run,
+            $execution,
+            $wire,
+            $fileId,
+            [[$filename, $uploadBytes ?? $blob->int('size_bytes'), $uploadHashHex ?? $blob->string('blob_hash')]],
+        );
+    }
+
+    private function composeRepairSystem(string $baseSystem): string
+    {
+        try {
+            $container = Container::getInstance();
+            $prompts = $this->prompts ?? ($container->bound(PromptComposer::class) ? $container->make(PromptComposer::class) : null);
+            $promptRead = $this->promptRead ?? ($container->bound(PromptReadRepository::class) ? $container->make(PromptReadRepository::class) : null);
+            $scopes = $this->scopes ?? ($container->bound(PromptScopeRegistry::class) ? $container->make(PromptScopeRegistry::class) : null);
+            if ($prompts !== null && $promptRead !== null && $scopes !== null) {
+                $step = $scopes->promptStepFor(AiDocumentType::Estimate, ReaskPolicy::REPAIR_PROMPT_STEP);
+                $resolved = $promptRead->activeForSteps($step->compositionChain(), $step->documentTypeScope());
+                $composed = $prompts->compose($step, resolvedPrompts: $resolved);
+                if ($composed->systemPart !== '') {
+                    return $baseSystem."\n\n".$composed->systemPart;
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through to compact inline repair instruction if optional DB prompts are unavailable.
+        }
+
+        return $baseSystem."\n\nВыполни точечный ремонт (`extraction:repair`) только проблемного раздела по JSON-diff, без подгонки чисел.";
+    }
+
+    /** @param array<string, mixed> $repairPayload */
+    private function composeRepairUser(string $baseUser, array $repairPayload): string
+    {
+        return $baseUser."\n\nРЕЖИМ ТОЧЕЧНОГО РЕМОНТА (extraction:repair):\n".CanonicalJson::encode($repairPayload);
+    }
+
+    /**
+     * Merges ONLY authorized targeted estimates/sections/rows from a repair response into `$baseCanonical`.
+     * Untargeted estimates and untargeted sections/rows are preserved unchanged.
+     *
+     * @param  array<string, mixed>  $baseCanonical
+     * @param  array<string, mixed>  $repairCanonical
+     * @param  array<string, mixed>  $repairPayload
+     * @return array<string, mixed>
+     */
+    private function mergeAuthorizedRepairTargets(array $baseCanonical, array $repairCanonical, array $repairPayload): array
+    {
+        $rawTargets = is_array($repairPayload['targets'] ?? null) ? $repairPayload['targets'] : [];
+        if ($rawTargets === []) {
+            return $baseCanonical;
+        }
+
+        /** @var array<int, list<array<string, mixed>>> $targetsByOrdinal */
+        $targetsByOrdinal = [];
+        foreach ($rawTargets as $t) {
+            if (! is_array($t)) {
+                continue;
+            }
+            $ordinal = is_int($t['estimate_ordinal'] ?? null) && $t['estimate_ordinal'] >= 1 ? $t['estimate_ordinal'] : 1;
+            $targetsByOrdinal[$ordinal][] = $this->toStringKeyedArray($t);
+        }
+
+        $baseEstimates = array_values((array) ($baseCanonical['estimates'] ?? []));
+        $repairEstimates = array_values((array) ($repairCanonical['estimates'] ?? []));
+        $mergedEstimates = [];
+
+        foreach ($baseEstimates as $index => $baseEstimate) {
+            if (! is_array($baseEstimate)) {
+                continue;
+            }
+            $ordinal = $index + 1;
+            $ordinalTargets = $targetsByOrdinal[$ordinal] ?? [];
+            if ($ordinalTargets === []) {
+                // Keep untargeted estimates untouched.
+                $mergedEstimates[] = $baseEstimate;
+
+                continue;
+            }
+
+            $repairEstimate = $this->resolveMatchingRepairEstimate($repairEstimates, $index, $ordinalTargets);
+            if ($repairEstimate === null) {
+                $mergedEstimates[] = $baseEstimate;
+
+                continue;
+            }
+
+            $baseRows = array_values(array_filter((array) ($baseEstimate['rows'] ?? []), 'is_array'));
+            $repairRows = array_values(array_filter((array) ($repairEstimate['rows'] ?? []), 'is_array'));
+
+            $authorizedRowIndexes = [];
+            $authorizedSectionNorms = [];
+            $includeRootTotals = false;
+
+            foreach ($ordinalTargets as $target) {
+                foreach ((array) ($target['anomalous_row_indexes'] ?? []) as $rowIdx) {
+                    if (is_int($rowIdx)) {
+                        $authorizedRowIndexes[$rowIdx] = true;
+                    }
+                }
+                $sectionId = is_string($target['section_id'] ?? null) ? trim($target['section_id']) : '';
+                $sectionIdentity = is_string($target['section_identity'] ?? null) ? trim($target['section_identity']) : '';
+                $normalizedFromIdentity = null;
+                if ($sectionIdentity !== '' && preg_match('/^estimate:\d+:(.+)$/', $sectionIdentity, $m) === 1) {
+                    $normalizedFromIdentity = $m[1];
+                }
+
+                if ($sectionId === 'root' || $normalizedFromIdentity === 'root') {
+                    $includeRootTotals = true;
+                } elseif ($normalizedFromIdentity !== null) {
+                    $authorizedSectionNorms[$this->normalizeSectionKey($normalizedFromIdentity)] = true;
+                } elseif ($sectionId !== '') {
+                    $authorizedSectionNorms[$this->normalizeSectionKey($sectionId)] = true;
+                }
+            }
+
+            // Build section-matched or index-matched replacements from `$repairRows`.
+            $repairByRowIndex = [];
+            $repairBySection = [];
+            foreach ($repairRows as $rRow) {
+                if (is_int($rRow['row_index'] ?? null)) {
+                    $repairByRowIndex[(int) $rRow['row_index']] = $rRow;
+                }
+                $rSection = $this->normalizeSectionKey(is_string($rRow['section_title'] ?? null) ? $rRow['section_title'] : '');
+                if ($rSection !== '') {
+                    $repairBySection[$rSection][] = $rRow;
+                }
+            }
+
+            $mergedRows = [];
+            $replacedSections = [];
+            $hasAnySectionTarget = $authorizedSectionNorms !== [];
+
+            foreach ($baseRows as $bRow) {
+                $bIdx = is_int($bRow['row_index'] ?? null) ? (int) $bRow['row_index'] : null;
+                $bSectionNorm = $this->normalizeSectionKey(is_string($bRow['section_title'] ?? null) ? $bRow['section_title'] : '');
+                $inTargetedSection = $bSectionNorm !== '' && isset($authorizedSectionNorms[$bSectionNorm]);
+
+                if ($inTargetedSection) {
+                    if (! isset($replacedSections[$bSectionNorm])) {
+                        $replacementSlice = $repairBySection[$bSectionNorm] ?? [];
+                        if ($replacementSlice === [] && $repairBySection === [] && count($authorizedSectionNorms) === 1 && count($repairEstimates) === 1 && $repairRows !== []) {
+                            // Repair returned a sub-slice containing only the targeted section without section_title repetition.
+                            $replacementSlice = $repairRows;
+                        }
+                        if ($replacementSlice !== []) {
+                            $replacedSections[$bSectionNorm] = true;
+                            foreach ($replacementSlice as $repRow) {
+                                $mergedRows[] = $repRow;
+                            }
+
+                            continue;
+                        }
+                    } else {
+                        // Already spliced the replacement slice for this section.
+                        continue;
+                    }
+                    $mergedRows[] = $bRow;
+
+                    continue;
+                }
+
+                if (! $hasAnySectionTarget && $bIdx !== null && isset($authorizedRowIndexes[$bIdx]) && isset($repairByRowIndex[$bIdx])) {
+                    $mergedRows[] = $repairByRowIndex[$bIdx];
+
+                    continue;
+                }
+
+                $mergedRows[] = $bRow;
+            }
+
+            // Append any newly restored section rows if the targeted section had 0 rows in baseCanonical.
+            foreach ($authorizedSectionNorms as $secNorm => $_) {
+                if (! isset($replacedSections[$secNorm]) && isset($repairBySection[$secNorm])) {
+                    foreach ($repairBySection[$secNorm] as $repRow) {
+                        $mergedRows[] = $repRow;
+                    }
+                }
+            }
+
+            $updatedEstimate = $baseEstimate;
+            $updatedEstimate['rows'] = $mergedRows;
+            if ($includeRootTotals && is_array($repairEstimate['totals'] ?? null) && $repairEstimate['totals'] !== []) {
+                $updatedEstimate['totals'] = $repairEstimate['totals'];
+            }
+            $mergedEstimates[] = $updatedEstimate;
+        }
+
+        $baseCanonical['estimates'] = $mergedEstimates;
+
+        return $baseCanonical;
+    }
+
+    /**
+     * @param  list<mixed>  $repairEstimates
+     * @param  list<array<string, mixed>>  $ordinalTargets
+     * @return ?array<string, mixed>
+     */
+    private function resolveMatchingRepairEstimate(array $repairEstimates, int $index, array $ordinalTargets): ?array
+    {
+        if (isset($repairEstimates[$index]) && is_array($repairEstimates[$index])) {
+            return $this->toStringKeyedArray($repairEstimates[$index]);
+        }
+        if (count($repairEstimates) === 1 && is_array($repairEstimates[0])) {
+            return $this->toStringKeyedArray($repairEstimates[0]);
+        }
+        foreach ($ordinalTargets as $t) {
+            $sectionId = is_string($t['section_id'] ?? null) ? $this->normalizeSectionKey($t['section_id']) : '';
+            foreach ($repairEstimates as $cand) {
+                if (! is_array($cand)) {
+                    continue;
+                }
+                foreach ((array) ($cand['rows'] ?? []) as $row) {
+                    if (is_array($row) && is_string($row['section_title'] ?? null) && $sectionId !== ''
+                        && $this->normalizeSectionKey($row['section_title']) === $sectionId) {
+                        return $this->toStringKeyedArray($cand);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function toStringKeyedArray(array $data): array
+    {
+        $out = [];
+        foreach ($data as $key => $value) {
+            if (is_string($key)) {
+                $out[$key] = $value;
+            }
+        }
+
+        return $out;
+    }
+
+    private function normalizeSectionKey(string $title): string
+    {
+        return mb_strtolower((string) preg_replace('/\s+/u', ' ', trim($title)));
+    }
+
+    private function prepareAttachedRepairUpperBound(
+        AnalysisRunSnapshot $run,
+        PinnedLlmContext $llmContext,
+        string $system,
+        string $user,
+        VerificationResult $verification,
+    ): ?string {
+        try {
+            $connection = $this->connections->for($llmContext);
+            $upperBound = EstimateBcMath::parse($connection->pricing->upperBound);
+            if ($upperBound === null) {
+                return null;
+            }
+            if ($verification->repairTargets === [] && ! $verification->hasMonetaryDiscrepancy()) {
+                return '0.00000000';
+            }
+
+            return bcadd($upperBound, '0', 8);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @return numeric-string|null */
+    private function nullableReceiptCostUsd(VerifiedReceipt $receipt): ?string
+    {
+        $cost = $receipt->assessment->cost;
+        if ($cost === null) {
+            return null;
+        }
+        $parsed = EstimateBcMath::parse($cost);
+
+        return $parsed !== null && bccomp($parsed, '0', 8) >= 0 ? bcadd($parsed, '0', 8) : null;
+    }
+
+    private function resolveRequests(): ?AnalysisRequestRepository
+    {
+        if ($this->requests !== null) {
+            return $this->requests;
+        }
+        try {
+            return Container::getInstance()->make(AnalysisRequestRepository::class);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function resolveContextBuilder(): VerificationContextBuilder
+    {
+        if ($this->contextBuilder !== null) {
+            return $this->contextBuilder;
+        }
+        try {
+            return Container::getInstance()->make(VerificationContextBuilder::class);
+        } catch (\Throwable) {
+            return new VerificationContextBuilder;
+        }
+    }
+
+    private function analysisTrack(AnalysisRunSnapshot $run): ?string
+    {
+        $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
+
+        return $row?->nullableString('analysis_track');
     }
 }

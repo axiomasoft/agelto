@@ -35,9 +35,11 @@ test('проверяет сумму позиции с произведением
     );
     $output = new ExtractionOutput([new AnchoredEstimateRow(1, 'p0:r0', 0, $row)], []);
 
-    expect($validator->errors($output))->toBe([]);
+    expect($validator->errors($output))->toBe([])
+        ->and($validator->warnings($output))->toBe([]);
     $row->total_price_curr = '7788.15';
-    expect($validator->errors($output))->toContain('totals_arithmetic');
+    expect($validator->errors($output))->toBe([])
+        ->and($validator->warnings($output))->toContain('totals_arithmetic');
 });
 
 test('округляет общее произведение коэффициентов до семи знаков до расчёта стоимости', function (): void {
@@ -61,7 +63,7 @@ test('округляет общее произведение коэффицие�
         unit: 'м2',
         quantity: '1000000',
         unit_price_curr: '1',
-        total_price_curr: '1123456.80',
+        total_price_curr: '1123457.00',
         attributes: new RowAttributes(modifiers: [
             new RowModifier(name: 'К=1.12345678', value: '1.12345678'),
             new RowModifier(name: 'К=1.0', value: '1.0'),
@@ -69,9 +71,11 @@ test('округляет общее произведение коэффицие�
     );
     $output = new ExtractionOutput([new AnchoredEstimateRow(1, 'p0:r0', 0, $row)], []);
 
-    expect($validator->errors($output))->toBe([]);
+    expect($validator->errors($output))->toBe([])
+        ->and($validator->warnings($output))->toBe([]);
     $row->total_price_curr = '1123456.79';
-    expect($validator->errors($output))->toContain('totals_arithmetic');
+    expect($validator->errors($output))->toBe([])
+        ->and($validator->warnings($output))->toContain('totals_arithmetic');
 });
 
 test('переводит тысячи рублей в рубли без потери копеек', function (): void {

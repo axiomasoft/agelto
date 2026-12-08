@@ -21,6 +21,7 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
      * @param  array<string,int>  $depths
      * @param  array<string,int>  $reasks
      * @param  ?array{account: string, catalog_account_id?: ?string, model: string, predecessor_id: ?string, interaction_id: string, document_bearing: bool, scope: string, used_tokens?: ?int}  $geminiContinuation
+     * @param  array<string,mixed>|null  $repairPayload
      */
     public function __construct(
         public ?ExtractionCheckpoint $checkpoint = null,
@@ -33,7 +34,17 @@ final readonly class ExtractionProgress implements ConsumesProviderOperation, St
         public RowRange|PageRange|null $consumedRange = null,
         public ?RecoveredProviderAsset $recoveredAsset = null,
         public ?array $geminiContinuation = null,
+        public int $repairAttempts = 0,
+        public string $primaryCostUsd = '0.00000000',
+        public string $cumulativeRepairCostUsd = '0.00000000',
+        public ?string $repairReason = null,
+        public ?array $repairPayload = null,
+        public ?string $pendingFallbackChunkJson = null,
+        public ?string $consumedRepairTargetIdentity = null,
     ) {
+        if ($repairAttempts < 0 || $repairAttempts > 2) {
+            throw new \InvalidArgumentException('Invalid bounded repair attempts.');
+        }
         foreach ([$depths, $reasks] as $index => $map) {
             if (count($map) > 511) {
                 throw new \InvalidArgumentException('Extraction progress map exceeds the split tree bound.');

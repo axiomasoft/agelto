@@ -89,6 +89,11 @@ test('anchors ranges units arithmetic coverage и parent forest проверяю
     AiFixtures::ensurePromptsSeeded();
     $task = AiFixtures::extractionTask(new RowRange(0, 2), 1, ['p0:r0' => 0, 'p0:r1' => 0]);
     $result = app(StructuredTaskValidator::class)->validate($task, json_encode($payload, JSON_THROW_ON_ERROR), 'STOP');
+    if ($error === 'totals_arithmetic') {
+        expect($result->disposition)->toBe(Decision::Accepted)->and($result->errors)->toBe([])->and($result->data)->not->toBeNull();
+
+        return;
+    }
     expect($result->disposition)->toBe(Decision::InvalidSemantics)->and($result->errors)->toContain($error)->and($result->data)->toBeNull();
 })->with([
     ['anchor', 'invalid_source_anchor'], ['page', 'invalid_source_anchor'], ['estimate', 'invalid_source_anchor'], ['range', 'row_out_of_range'],

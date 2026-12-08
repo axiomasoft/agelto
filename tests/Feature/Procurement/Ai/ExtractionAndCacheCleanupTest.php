@@ -73,10 +73,14 @@ test('арифметика принимает документированный
     expect($validate($payload)->disposition)->toBe(StructuredDisposition::Accepted);
 
     $payload['rows'][0]['row']['total_price_curr'] = '230.03';
-    expect($validate($payload)->errors)->toContain('totals_arithmetic');
+    $resMismatch = $validate($payload);
+    expect($resMismatch->disposition)->toBe(StructuredDisposition::Accepted)
+        ->and($resMismatch->errors)->toBe([]);
     unset($payload['rows'][0]['row']['attributes']);
     $payload['rows'][0]['row']['total_price_curr'] = '230.00';
-    expect($validate($payload)->disposition)->toBe(StructuredDisposition::InvalidSemantics);
+    $resNoMod = $validate($payload);
+    expect($resNoMod->disposition)->toBe(StructuredDisposition::Accepted)
+        ->and($resNoMod->errors)->toBe([]);
 });
 
 test('явный итог по позициям сверяется с полным набором цен с учётом допуска округления', function (): void {
@@ -92,7 +96,9 @@ test('явный итог по позициям сверяется с полны
     expect($validator->validate($task, CanonicalJson::encode($payload), 'STOP')->disposition)->toBe(StructuredDisposition::Accepted);
 
     $payload['totals'][0]['value'] = '30.02';
-    expect($validator->validate($task, CanonicalJson::encode($payload), 'STOP')->errors)->toContain('totals_arithmetic');
+    $resTotalMismatch = $validator->validate($task, CanonicalJson::encode($payload), 'STOP');
+    expect($resTotalMismatch->disposition)->toBe(StructuredDisposition::Accepted)
+        ->and($resTotalMismatch->errors)->toBe([]);
     $payload['totals'][0]['label'] = 'Всего с НДС';
     expect($validator->validate($task, CanonicalJson::encode($payload), 'STOP')->disposition)->toBe(StructuredDisposition::Accepted);
 });

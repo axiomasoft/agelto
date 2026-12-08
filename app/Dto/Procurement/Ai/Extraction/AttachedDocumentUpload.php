@@ -11,6 +11,9 @@ use App\Enums\Procurement\Process\Core\StageCode;
 
 final readonly class AttachedDocumentUpload implements StageCheckpoint
 {
+    /**
+     * @param  array<string, mixed>|null  $pendingRepairPayload
+     */
     public function __construct(
         public ProcessUuid $fileId,
         public ContentHash $sourceHash,
@@ -23,7 +26,17 @@ final readonly class AttachedDocumentUpload implements StageCheckpoint
         public ?int $sliceBytes = null,
         public ?ContentHash $uploadedHash = null,
         public ?int $estimateOrdinal = null,
-    ) {}
+        public int $reaskCount = 0,
+        public string $primaryCostUsd = '0.00000000',
+        public string $cumulativeReaskCostUsd = '0.00000000',
+        public ?string $previousJobId = null,
+        public ?string $pendingCanonicalJson = null,
+        public ?array $pendingRepairPayload = null,
+    ) {
+        if ($reaskCount < 0 || $reaskCount > 2) {
+            throw new \InvalidArgumentException('Attached document reaskCount must be between 0 and 2.');
+        }
+    }
 
     public function stage(): StageCode
     {

@@ -73,4 +73,34 @@ final class WindowExtractionTask
     {
         return self::$schemaHashes[$class] ??= (new CanonicalSchema((new JsonSchemaGenerator)->generate($class, canonical: true)))->hash;
     }
+
+    /** @return StructuredTask<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> */
+    public static function forRepair(AnalysisWindowSnapshot $window, RowRange|PageRange $range): StructuredTask
+    {
+        if (($window->range instanceof PageRange) !== ($range instanceof PageRange)) {
+            throw new \InvalidArgumentException('Range unit drift.');
+        }
+        $snapshot = $window->run->recipe->tasks->task(TaskPurpose::Repair);
+        $isSoleRange = ($range == $window->range)
+            && ($window->run->source === null
+                || ($range instanceof PageRange && $range->start === 0 && $range->end === $window->run->source->pageCount));
+
+        $responseType = self::resolveResponseType($range, $snapshot->schema->hash);
+
+        return new StructuredTask(
+            $responseType,
+            $snapshot->prompt,
+            TaskPurpose::Repair,
+            new ExtractionSemanticValidator(
+                expected: $range,
+                estimateOrdinal: $window->estimateOrdinal,
+                sourceAnchors: $window->sourceAnchors,
+                blankPages: $window->run->source->blankPages ?? [],
+                checkPositionTotals: false,
+                arithmetic: $window->run->recipe->arithmetic,
+                allowEmptySubslice: ! $isSoleRange,
+                validateTotalParents: false,
+            ),
+        );
+    }
 }

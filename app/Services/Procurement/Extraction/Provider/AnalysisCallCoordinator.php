@@ -10,9 +10,11 @@ use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Dto\Llm\Requests\ProviderCall;
 use App\Dto\Llm\Requests\ProviderOperationIds;
 use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
+use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
@@ -127,8 +129,19 @@ final readonly class AnalysisCallCoordinator
             try {
                 if ($snapshot->input instanceof DocumentExtractionInput) {
                     $effectiveMode = $this->mapping->effectiveInputMode($run, $lease->workId);
+                    $progress = $this->works->lockedCheckpoint($prefix->work)?->stageProgress;
+                    $expectedOrdinal = $progress instanceof AttachedDocumentUpload ? $progress->reaskCount : 0;
+                    $isAttachedRepair = $progress instanceof AttachedDocumentUpload && $progress->reaskCount > 0;
+                    $expectedTaskPurpose = $isAttachedRepair ? TaskPurpose::Repair->value : null;
+                    $expectedTargetIdentity = $isAttachedRepair && is_array($progress->pendingRepairPayload)
+                        ? SectionRepairTarget::payloadTargetIdentity($progress->pendingRepairPayload)
+                        : null;
                     if ($snapshot->input->analysisRunId != $runId || $effectiveMode !== AnalysisInputMode::AttachedDocumentDialogue
-                        || $plan->identity->inputHash !== $lease->inputHash->hex || $plan->identity->semanticReaskOrdinal !== 0) {
+                        || $plan->identity->inputHash !== $lease->inputHash->hex
+                        || $expectedOrdinal < 0 || $expectedOrdinal > 2
+                        || $plan->identity->semanticReaskOrdinal !== $expectedOrdinal
+                        || $plan->identity->taskPurpose !== $expectedTaskPurpose
+                        || $plan->identity->targetIdentity !== $expectedTargetIdentity) {
                         throw new \InvalidArgumentException('Document extraction binding drift.');
                     }
                 } elseif ($run->source === null || ! $snapshot->input instanceof ScreeningInput) {
@@ -182,10 +195,22 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied('analysis_progress_codec_drift');
                 }
                 $range = $progress?->checkpoint?->pending[0] ?? $window->range;
-                $ordinal = $progress?->reasks[$window->subrangeKey($range)->hex] ?? 0;
-                if ($plan->identity->inputHash !== $window->subrangeInputHash($range)->hex
+                $isRepair = $plan->generation?->purpose === TaskPurpose::Repair;
+                $targetIdentity = $isRepair && is_array($progress?->repairPayload)
+                    ? SectionRepairTarget::payloadTargetIdentity($progress->repairPayload)
+                    : null;
+                $expectedInputHash = $isRepair
+                    ? $window->subrangeInputHash($range, TaskPurpose::Repair, $targetIdentity)->hex
+                    : $window->subrangeInputHash($range)->hex;
+                $ordinal = $isRepair
+                    ? ($progress !== null ? $progress->repairAttempts : 0)
+                    : ($progress?->reasks[$window->subrangeKey($range)->hex] ?? 0);
+                if ($plan->identity->inputHash !== $expectedInputHash
                     || $plan->identity->semanticReaskOrdinal !== $ordinal || $progress?->blocked !== null
-                    || $progress?->checkpoint?->pending === []) {
+                    || $progress?->checkpoint?->pending === []
+                    || ($isRepair && ($progress?->repairPayload === null || $ordinal < 1 || $ordinal > 1
+                        || $plan->identity->taskPurpose !== TaskPurpose::Repair->value
+                        || $plan->identity->targetIdentity !== $targetIdentity))) {
                     throw new OperationDenied('analysis_subrange_drift');
                 }
             }
@@ -200,7 +225,22 @@ final readonly class AnalysisCallCoordinator
                 && ! $this->requests->approvedReplay($plan->identity)) {
                 throw new OperationDenied('replay_intent_not_authorized');
             }
+            if ($plan->identity->taskPurpose === TaskPurpose::Repair->value) {
+                $reservation = $this->mapping->authorizeAndReserveRepair(
+                    documentVersionId: $run->documentVersionId,
+                    repairKey: $plan->identity->logicalKey,
+                    primaryCostUsd: $this->mapping->settledPrimaryCostUsd($run->documentVersionId),
+                    repairUpperBoundUsd: $plan->pricing->upperBound,
+                    maxReasks: 1,
+                );
+                if (! $reservation['allowed']) {
+                    throw new OperationDenied($reservation['reason']);
+                }
+            }
             $operation = $this->ledger->authorize($plan, $lease->attemptId->value, $lease->generation, $periodId, $ids, $wire, $run->documentVersionId);
+            if ($plan->identity->taskPurpose === TaskPurpose::Repair->value) {
+                $this->mapping->recordRepairPhysicalCall($run->documentVersionId, $operation->physicalCallId);
+            }
             $prior = $this->mapping->active($lease->workId);
             if ($prior !== null && $prior->physicalCallId !== $operation->physicalCallId) {
                 $old = $this->requests->get($prior->physicalCallId);

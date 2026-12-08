@@ -3,11 +3,18 @@
 declare(strict_types=1);
 
 use App\Actions\Procurement\Process\CancelWork;
+use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
 use App\Dto\Procurement\Ai\Execution\SelectPrimaryCommand;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
+use App\Dto\Procurement\Ai\Output\FlatTotalNode;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
+use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
+use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
+use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
@@ -16,8 +23,11 @@ use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Estimate\ResourceType;
+use App\Enums\Procurement\Estimate\TotalKind;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Llm\OperationDenied;
@@ -28,8 +38,11 @@ use App\Models\Procurement\Estimate\Resource;
 use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
+use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
+use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Work\OutboxRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -40,6 +53,7 @@ use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Llm\Execution\RequestLedger;
 use App\Services\Llm\Providers\AgentHubWireCodec;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Procurement\Extraction\Orchestration\AttachedDocumentExtractionHandler;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
@@ -47,11 +61,13 @@ use App\Services\Procurement\Extraction\Orchestration\SelectPrimaryEstimateActio
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
+use App\Services\Procurement\Extraction\Publication\EstimatePublisher;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Opis\JsonSchema\CompliantValidator;
@@ -59,12 +75,14 @@ use Tests\Support\ProcessCore\AgentHubFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
+use Tests\Support\ProcessCore\LedgerFixtures;
+use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use Tests\Support\ProcessCore\PublicationRuntimeFixtures;
 
 pest()->group('analysis-execution', 'provider-and-worker-recovery', 'structured-extraction-contract');
 
 /** @return array{AnalysisRunSnapshot, WorkId, ExecutionTarget} */
-function launchAgentHubDialogue(WireFixture $wire, AnalysisRunSnapshot $basis, bool $metered = false): array
+function launchAgentHubDialogue(WireFixture $wire, AnalysisRunSnapshot $basis, bool $metered = false, string $maxCostUsd = '1.250000'): array
 {
     AgentHubFixtures::install($wire);
     $finance = app(FinancialReservationRepository::class);
@@ -76,7 +94,7 @@ function launchAgentHubDialogue(WireFixture $wire, AnalysisRunSnapshot $basis, b
             'kind' => 'api', 'provider' => 'gemini', 'billing_mode' => 'metered_api', 'billing_tier' => 'paid_standard',
             'capabilities' => ['schema_mode' => 'native_inline', 'normalized_files' => true, 'supports_attachments' => true, 'enforces_output_token_cap' => true],
             'pricing' => ['currency' => 'USD', 'input_per_million_usd' => '1.00', 'output_per_million_usd' => '8.00',
-                'cached_input_per_million_usd' => '0.20', 'max_cost_usd' => '1.250000'],
+                'cached_input_per_million_usd' => '0.20', 'max_cost_usd' => $maxCostUsd],
         ]);
     }
     AgentHubFixtures::json($wire, '/v1/catalog', $catalog);
@@ -386,13 +404,27 @@ test('разбор вложения восстанавливает потеря�
             ->and($period->soleValue('reserved'))->toBe('0.00000000')
             ->and($period->soleValue('spent'))->toBe($expectedSpent);
 
-        if (! $valid) {
+        if (in_array($case, ['json', 'digest'], true)) {
             expect($finish($lease, $outcome)->state?->value)->toBe('blocked')
                 ->and(DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('reason_code'))->toBe('ai_response_invalid')
                 ->and(DB::table('prc_analysis_llm_requests')->where('work_id', $work->value->value)->where('recovery_active', true)->count())->toBe(0)
                 ->and(json_decode((string) DB::table('prc_process_work')->where('id', $work->value->value)->soleValue('checkpoint'), true, flags: JSON_THROW_ON_ERROR)['provider_recovery_plan'])->toBe(['variant' => 'none'])
                 ->and(DB::table('prc_analysis_document_results')->where('analysis_run_id', $id->value)->exists())->toBeFalse()
                 ->and(Estimate::query()->where('analysis_run_id', $id->value)->exists())->toBeFalse();
+
+            return;
+        }
+
+        if (in_array($case, ['item', 'subtotal', 'grand'], true)) {
+            expect($finish($lease, $outcome)->state?->value)->toBe('succeeded');
+            $publication = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $id->value)->where('stage', 'publication')->soleValue('id')));
+            $pubLease = FinalizeFixtures::running($publication);
+            expect($finish($pubLease, $publish(new PublicationInput($id, $run->recipe->hash, 1), $open($pubLease)))->state?->value)->toBe('succeeded');
+            $flagged = Estimate::query()->where('analysis_run_id', $id->value)->sole();
+            $flaggedNotes = json_decode((string) $flagged->validation_notes, true, flags: JSON_THROW_ON_ERROR);
+            expect($flagged->validation_status)->toBe('arithmetic_discrepancy_flagged')
+                ->and($flaggedNotes['reask_reason'] ?? null)->toBe('discrepancy_ratio_exceeded')
+                ->and($flaggedNotes['diagnostic_codes'] ?? [])->not->toBe([]);
 
             return;
         }
@@ -1134,4 +1166,517 @@ test('при ошибке 503 чтения результата терминал
     } finally {
         $wire->stop();
     }
+});
+
+test('ReaskPolicy в live AttachedDocumentExtractionHandler выполняет строго 1 точечный extraction:repair и публикует reask_exhausted, а 0/0 тариф отклоняется терминально', function (): void {
+    $wire = new WireFixture;
+    try {
+        // Часть A: платный metered режим с primary=0.60 USD и repair upper bound=0.20 USD (<= 35% от 0.60 = 0.21):
+        // допускается РОВНО 1 extraction:repair, после которого выжившее расхождение фиксируется как reask_exhausted!
+        [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready();
+        $open = app(ExecutionContextFactory::class)->open(...);
+        $finish = app(WorkFinalizer::class)->finish(...);
+        $publish = app(PublicationHandler::class)->execute(...);
+        $finish($initialLease, $publish($initialInput, $open($initialLease)));
+
+        [$run, $work] = launchAgentHubDialogue($wire, $window->run, metered: true, maxCostUsd: '0.200000');
+        $lease = FinalizeFixtures::running($work);
+        $filename = agentHubDialogueUpload($wire, $run);
+
+        $brokenRaw = json_encode(['estimates' => [agentHubV2Estimate([
+            'total_amount' => '1000.00',
+            'source_sheet_name' => 'Смета',
+            'passport' => array_merge(agentHubV2Passport(), ['tax_regime' => 'vat_exempt_no_compensation']),
+            'rows' => [
+                agentHubV2Row(['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел 1', 'source_location' => 'Смета!A1']),
+                agentHubV2Row(['row_index' => 2, 'row_type' => 'item', 'name' => 'Монтаж', 'source_location' => 'Смета!A2', 'quantity' => '1', 'unit' => 'шт', 'unit_price_curr' => '900.00', 'total_price_curr' => '900.00']),
+            ],
+            'totals' => [
+                ['node_id' => 'total', 'parent_id' => null, 'label' => 'Всего', 'kind' => 'grand_total', 'rate' => null, 'value' => '1000.00', 'chapter_number' => null, 'source_location' => 'Смета!F3'],
+            ],
+        ])]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+
+        $seenJobs = [
+            '30000000-0000-4000-8000-000000000001',
+            '30000000-0000-4000-8000-000000000002',
+        ];
+        foreach ($seenJobs as $queuedJobId) {
+            $wire->respond('/v1/jobs', json_encode(['job_id' => $queuedJobId, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST', recordBody: true);
+        }
+
+        for ($attempt = 0; $attempt <= 1; $attempt++) {
+            $jobId = $seenJobs[$attempt];
+            if ($attempt === 0) {
+                $deferOutcome = agentHubDialogueExtract($run, $lease);
+                expect($deferOutcome)->toBeInstanceOf(StageDeferred::class);
+                $finish($lease, $deferOutcome);
+                $lease = FinalizeFixtures::rerun($work);
+            }
+
+            $op = DB::table('llm_async_operations')->where('remote_job_id', $jobId)->sole();
+            $physical = $op->physical_call_id;
+            $submitReq = collect($wire->receipts())->where('path', '/v1/jobs')->last();
+            $submittedBody = json_decode(base64_decode($submitReq['body_base64'], true), flags: JSON_THROW_ON_ERROR);
+            if ($attempt > 0) {
+                expect($submittedBody->messages[0]->content)->toContain('extraction:repair')
+                    ->and($submittedBody->messages[1]->content)->toContain('РЕЖИМ ТОЧЕЧНОГО РЕМОНТА');
+            }
+            $bodyHash = CanonicalJson::hash(['dialogue' => $submittedBody, 'inline_files' => null, 'max_tokens' => null]);
+            $requestHash = CanonicalJson::hash(['attachments' => [[$filename, strlen('fixture source'), hash('sha256', 'fixture source')]], 'body_sha256' => $bodyHash, 'history' => null]);
+
+            $receipt = agentHubDialogueReceipt($physical, $requestHash, $brokenRaw);
+            $receipt['job_id'] = $jobId;
+            $receipt['provider'] = 'gemini';
+            $receipt['billing_mode'] = 'metered_api';
+            $receipt['total_cost_usd'] = $attempt === 0 ? '0.600000' : '0.100000';
+            $receipt['attempts'][0]['status'] = 'SUCCEEDED';
+            $receipt['attempts'][0]['cost_usd'] = $receipt['total_cost_usd'];
+            AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId, ['job_id' => $jobId, 'status' => 'COMPLETED', 'request_sha256' => $requestHash]);
+            AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId.'/receipt', $receipt);
+            AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId.'/result', ['job_id' => $jobId, 'status' => 'COMPLETED', 'raw_output' => $brokenRaw, 'output' => json_decode($brokenRaw, true, flags: JSON_THROW_ON_ERROR)]);
+            DB::table('llm_async_operations')->where('physical_call_id', $physical)->update([
+                'remote_status' => 'completed',
+                'next_poll_at' => DB::raw("clock_timestamp() - interval '1 second'"),
+            ]);
+            AgentHubFixtures::tickRemote($physical);
+
+            $outcome = agentHubDialogueExtract($run, $lease);
+            if ($attempt === 0) {
+                expect($outcome)->toBeInstanceOf(StageDeferred::class);
+                $finish($lease, $outcome);
+                $lease = FinalizeFixtures::rerun($work);
+            } else {
+                expect($finish($lease, $outcome)->state?->value)->toBe('succeeded');
+            }
+        }
+
+        // Ровно 2 вызова (1 primary + max 1 extraction:repair), НЕ больше!
+        expect(DB::table('llm_async_operations')->count())->toBe(2);
+
+        $publication = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $run->id->value)->where('stage', 'publication')->soleValue('id')));
+        $pubLease = FinalizeFixtures::running($publication);
+        expect($finish($pubLease, $publish(new PublicationInput($run->id, $run->recipe->hash, 1), $open($pubLease)))->state?->value)->toBe('succeeded');
+
+        $estimate = Estimate::query()->where('analysis_run_id', $run->id->value)->sole();
+        $notes = json_decode((string) $estimate->validation_notes, true, flags: JSON_THROW_ON_ERROR);
+        expect($estimate->validation_status)->toBe('arithmetic_discrepancy_flagged')
+            ->and($notes['reask_attempts'] ?? null)->toBe(1)
+            ->and($notes['reask_reason'] ?? null)->toBe('reask_exhausted');
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('ReaskPolicy в live AttachedDocumentExtractionHandler при 0/0 тарифе сразу фиксирует budget_pricing_unavailable без repair-запроса', function (): void {
+    // Нулевой/нетарифицированный primary=0 и upperBound=0 НЕ одобряет ремонт -> 0 вызовов repair и reason=budget_pricing_unavailable!
+    $wireZero = new WireFixture;
+    try {
+        [, $lease2, $input2, $window2] = PublicationRuntimeFixtures::ready();
+        $open = app(ExecutionContextFactory::class)->open(...);
+        $finish = app(WorkFinalizer::class)->finish(...);
+        $publish = app(PublicationHandler::class)->execute(...);
+        $finish($lease2, $publish($input2, $open($lease2)));
+
+        [$runZero, $workZero] = launchAgentHubDialogue($wireZero, $window2->run, metered: false);
+        $zeroLease = FinalizeFixtures::running($workZero);
+        $zeroFilename = agentHubDialogueUpload($wireZero, $runZero);
+        $zeroJob = '31000000-0000-4000-8000-000000000001';
+        $wireZero->respond('/v1/jobs', json_encode(['job_id' => $zeroJob, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST', recordBody: true);
+        $finish($zeroLease, agentHubDialogueExtract($runZero, $zeroLease));
+        $zeroLease = FinalizeFixtures::rerun($workZero);
+
+        $opZ = DB::table('llm_async_operations')->where('remote_job_id', $zeroJob)->sole();
+        $physZ = $opZ->physical_call_id;
+        $submitZ = collect($wireZero->receipts())->where('path', '/v1/jobs')->sole();
+        $bodyZ = json_decode(base64_decode($submitZ['body_base64'], true), flags: JSON_THROW_ON_ERROR);
+        $reqHashZ = CanonicalJson::hash([
+            'attachments' => [[$zeroFilename, strlen('fixture source'), hash('sha256', 'fixture source')]],
+            'body_sha256' => CanonicalJson::hash(['dialogue' => $bodyZ, 'inline_files' => null, 'max_tokens' => null]),
+            'history' => null,
+        ]);
+        $brokenZeroRaw = json_encode(['estimates' => [agentHubV2Estimate([
+            'total_amount' => '1000.00',
+            'source_sheet_name' => 'Смета',
+            'passport' => array_merge(agentHubV2Passport(), ['tax_regime' => 'vat_exempt_no_compensation']),
+            'rows' => [
+                agentHubV2Row(['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел 1', 'source_location' => 'Смета!A1']),
+                agentHubV2Row(['row_index' => 2, 'row_type' => 'item', 'name' => 'Монтаж', 'source_location' => 'Смета!A2', 'quantity' => '1', 'unit' => 'шт', 'unit_price_curr' => '900.00', 'total_price_curr' => '900.00']),
+            ],
+            'totals' => [
+                ['node_id' => 'total', 'parent_id' => null, 'label' => 'Всего', 'kind' => 'grand_total', 'rate' => null, 'value' => '1000.00', 'chapter_number' => null, 'source_location' => 'Смета!F3'],
+            ],
+        ])]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $receiptZ = agentHubDialogueReceipt($physZ, $reqHashZ, $brokenZeroRaw);
+        $receiptZ['job_id'] = $zeroJob;
+        AgentHubFixtures::json($wireZero, '/v1/jobs/'.$zeroJob, ['job_id' => $zeroJob, 'status' => 'COMPLETED', 'request_sha256' => $reqHashZ]);
+        AgentHubFixtures::json($wireZero, '/v1/jobs/'.$zeroJob.'/receipt', $receiptZ);
+        AgentHubFixtures::json($wireZero, '/v1/jobs/'.$zeroJob.'/result', ['job_id' => $zeroJob, 'status' => 'COMPLETED', 'raw_output' => $brokenZeroRaw, 'output' => json_decode($brokenZeroRaw, true, flags: JSON_THROW_ON_ERROR)]);
+        DB::table('llm_async_operations')->where('physical_call_id', $physZ)->update([
+            'remote_status' => 'completed',
+            'next_poll_at' => DB::raw("clock_timestamp() - interval '1 second'"),
+        ]);
+        AgentHubFixtures::tickRemote($physZ);
+
+        expect($finish($zeroLease, agentHubDialogueExtract($runZero, $zeroLease))->state?->value)->toBe('succeeded')
+            ->and(DB::table('llm_async_operations')->count())->toBe(1);
+
+        $pubZ = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $runZero->id->value)->where('stage', 'publication')->soleValue('id')));
+        $pubLeaseZ = FinalizeFixtures::running($pubZ);
+        expect($finish($pubLeaseZ, $publish(new PublicationInput($runZero->id, $runZero->recipe->hash, 1), $open($pubLeaseZ)))->state?->value)->toBe('succeeded');
+
+        $estZero = Estimate::query()->where('analysis_run_id', $runZero->id->value)->sole();
+        $notesZ = json_decode((string) $estZero->validation_notes, true, flags: JSON_THROW_ON_ERROR);
+        expect($estZero->validation_status)->toBe('arithmetic_discrepancy_flagged')
+            ->and($notesZ['reask_attempts'] ?? null)->toBe(0)
+            ->and($notesZ['reask_reason'] ?? null)->toBe('budget_pricing_unavailable');
+    } finally {
+        $wireZero->stop();
+    }
+});
+
+test('unit_multiplier_mismatch сохраняется как non-reaskable warning без блокировки и без траты токенов переспроса', function (): void {
+    $wire = new WireFixture;
+    try {
+        [, $initialLease, $initialInput, $window] = PublicationRuntimeFixtures::ready();
+        $open = app(ExecutionContextFactory::class)->open(...);
+        $finish = app(WorkFinalizer::class)->finish(...);
+        $publish = app(PublicationHandler::class)->execute(...);
+        $finish($initialLease, $publish($initialInput, $open($initialLease)));
+
+        [$run, $work] = launchAgentHubDialogue($wire, $window->run);
+        $lease = FinalizeFixtures::running($work);
+        $filename = agentHubDialogueUpload($wire, $run);
+
+        $jobId = '40000000-0000-4000-8000-000000000001';
+        $wire->respond('/v1/jobs', json_encode(['job_id' => $jobId, 'status' => 'QUEUED'], JSON_THROW_ON_ERROR), 202, ['Content-Type' => 'application/json'], 'POST', recordBody: true);
+        $finish($lease, agentHubDialogueExtract($run, $lease));
+        $lease = FinalizeFixtures::rerun($work);
+
+        $op = DB::table('llm_async_operations')->sole();
+        $physical = $op->physical_call_id;
+        $submitReq = collect($wire->receipts())->where('path', '/v1/jobs')->sole();
+        $body = json_decode(base64_decode($submitReq['body_base64'], true), flags: JSON_THROW_ON_ERROR);
+        $bodyHash = CanonicalJson::hash(['dialogue' => $body, 'inline_files' => null, 'max_tokens' => null]);
+        $requestHash = CanonicalJson::hash(['attachments' => [[$filename, strlen('fixture source'), hash('sha256', 'fixture source')]], 'body_sha256' => $bodyHash, 'history' => null]);
+
+        $raw = json_encode(['estimates' => [agentHubV2Estimate([
+            'total_amount' => '1000.00',
+            'source_sheet_name' => 'Смета',
+            'passport' => array_merge(agentHubV2Passport(), ['tax_regime' => 'vat_exempt_no_compensation']),
+            'rows' => [
+                agentHubV2Row(['row_index' => 1, 'row_type' => 'item', 'name' => 'Кирпич', 'source_location' => 'Смета!A2', 'quantity' => '5000', 'unit' => '1 000 шт', 'unit_price_curr' => '200.00', 'total_price_curr' => '1000.00']),
+            ],
+            'totals' => [
+                ['node_id' => 'total', 'parent_id' => null, 'label' => 'Всего', 'kind' => 'grand_total', 'rate' => null, 'value' => '1000.00', 'chapter_number' => null, 'source_location' => 'Смета!F3'],
+            ],
+        ])]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+
+        $receipt = agentHubDialogueReceipt($physical, $requestHash, $raw);
+        $receipt['job_id'] = $jobId;
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId, ['job_id' => $jobId, 'status' => 'COMPLETED', 'request_sha256' => $requestHash]);
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId.'/receipt', $receipt);
+        AgentHubFixtures::json($wire, '/v1/jobs/'.$jobId.'/result', ['job_id' => $jobId, 'status' => 'COMPLETED', 'raw_output' => $raw, 'output' => json_decode($raw, true, flags: JSON_THROW_ON_ERROR)]);
+        DB::table('llm_async_operations')->where('physical_call_id', $physical)->update([
+            'remote_status' => 'completed',
+            'next_poll_at' => DB::raw("clock_timestamp() - interval '1 second'"),
+        ]);
+        AgentHubFixtures::tickRemote($physical);
+
+        expect($finish($lease, agentHubDialogueExtract($run, $lease))->state?->value)->toBe('succeeded')
+            ->and(DB::table('llm_async_operations')->count())->toBe(1);
+
+        $publication = new WorkId(new ProcessUuid(DB::table('prc_process_work')->where('analysis_run_id', $run->id->value)->where('stage', 'publication')->soleValue('id')));
+        $pubLease = FinalizeFixtures::running($publication);
+        expect($finish($pubLease, $publish(new PublicationInput($run->id, $run->recipe->hash, 1), $open($pubLease)))->state?->value)->toBe('succeeded');
+
+        $estimate = Estimate::query()->where('analysis_run_id', $run->id->value)->sole();
+        $notes = json_decode((string) $estimate->validation_notes, true, flags: JSON_THROW_ON_ERROR);
+        expect($notes['diagnostic_codes'] ?? [])->toContain('unit_multiplier_mismatch')
+            ->and($notes['reask_reason'] ?? null)->toBe('only_non_reaskable_diagnostics')
+            ->and($notes['reask_attempts'] ?? null)->toBe(0);
+    } finally {
+        $wire->stop();
+    }
+});
+
+test('Точечное слияние многосметного ремонта не перезаписывает нецелевые сметы и строки и перепроверяет объединённый документ', function (): void {
+    $handler = app(AttachedDocumentExtractionHandler::class);
+    $mergeMethod = (new ReflectionClass($handler))->getMethod('mergeAuthorizedRepairTargets');
+    $mergeMethod->setAccessible(true);
+
+    $base = [
+        'estimates' => [
+            agentHubV2Estimate([
+                'ordinal' => 1,
+                'total_amount' => '1500.00',
+                'rows' => [
+                    agentHubV2Row(['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел 1', 'section_title' => 'Раздел 1']),
+                    agentHubV2Row(['row_index' => 2, 'row_type' => 'item', 'name' => 'Нецелевая строка разд. 1', 'section_title' => 'Раздел 1', 'total_price_curr' => '500.00']),
+                    agentHubV2Row(['row_index' => 3, 'row_type' => 'section_header', 'name' => 'Раздел 2', 'section_title' => 'Раздел 2']),
+                    agentHubV2Row(['row_index' => 4, 'row_type' => 'item', 'name' => 'Сломанная строка разд. 2', 'section_title' => 'Раздел 2', 'total_price_curr' => '900.00']),
+                ],
+                'totals' => [['node_id' => 't1', 'parent_id' => null, 'label' => 'Всего', 'kind' => 'grand_total', 'rate' => null, 'value' => '1500.00', 'chapter_number' => null, 'source_location' => 'S1!A5']],
+            ]),
+            agentHubV2Estimate([
+                'ordinal' => 2,
+                'total_amount' => '2000.00',
+                'rows' => [
+                    agentHubV2Row(['row_index' => 1, 'row_type' => 'item', 'name' => 'Смета 2 нетронутая', 'total_price_curr' => '2000.00']),
+                ],
+                'totals' => [],
+            ]),
+        ],
+    ];
+
+    // Ответ ремонта попытался вернуть только Раздел 2 + постороннюю подмену сметы 2, но авторизована ТОЛЬКО (estimate_ordinal=1, Раздел 2):
+    $repairResponse = [
+        'estimates' => [
+            agentHubV2Estimate([
+                'ordinal' => 1,
+                'total_amount' => '1500.00',
+                'rows' => [
+                    agentHubV2Row(['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел 1', 'section_title' => 'Раздел 1']),
+                    agentHubV2Row(['row_index' => 2, 'row_type' => 'item', 'name' => 'ЧУЖАЯ ПОДМЕНА РАЗДЕЛА 1', 'section_title' => 'Раздел 1', 'total_price_curr' => '1.00']),
+                    agentHubV2Row(['row_index' => 3, 'row_type' => 'section_header', 'name' => 'Раздел 2', 'section_title' => 'Раздел 2']),
+                    agentHubV2Row(['row_index' => 4, 'row_type' => 'item', 'name' => 'Починенная строка разд. 2', 'section_title' => 'Раздел 2', 'total_price_curr' => '1000.00']),
+                ],
+                'totals' => [],
+            ]),
+        ],
+    ];
+
+    $repairPayload = [
+        'targets' => [[
+            'estimate_ordinal' => 1,
+            'section_id' => 'Раздел 2',
+            'section_identity' => 'estimate:1:Раздел 2',
+            'anomalous_row_indexes' => [4],
+        ]],
+    ];
+
+    $merged = $mergeMethod->invoke($handler, $base, $repairResponse, $repairPayload);
+    expect($merged['estimates'])->toHaveCount(2)
+        ->and($merged['estimates'][0]['rows'][1]['name'])->toBe('Нецелевая строка разд. 1')
+        ->and($merged['estimates'][0]['rows'][3]['name'])->toBe('Починенная строка разд. 2')
+        ->and($merged['estimates'][0]['rows'][3]['total_price_curr'])->toBe('1000.00')
+        ->and($merged['estimates'][1]['rows'][0]['name'])->toBe('Смета 2 нетронутая')
+        ->and($merged['estimates'][1]['rows'][0]['total_price_curr'])->toBe('2000.00');
+});
+
+test('mergeAuthorizedRepairTargets корректно заменяет многострочный раздел без section_title без дублирования строк 2..N и защищает от cross-splice', function (): void {
+    $handler = app(AttachedDocumentExtractionHandler::class);
+    $mergeMethod = (new ReflectionClass($handler))->getMethod('mergeAuthorizedRepairTargets');
+    $mergeMethod->setAccessible(true);
+
+    $base = [
+        'estimates' => [
+            agentHubV2Estimate([
+                'ordinal' => 1,
+                'total_amount' => '1500.00',
+                'rows' => [
+                    agentHubV2Row(['row_index' => 1, 'row_type' => 'section_header', 'name' => 'Раздел 1', 'section_title' => 'Раздел 1']),
+                    agentHubV2Row(['row_index' => 2, 'row_type' => 'item', 'name' => 'Нетронутая строка разд. 1', 'section_title' => 'Раздел 1', 'total_price_curr' => '500.00']),
+                    agentHubV2Row(['row_index' => 3, 'row_type' => 'section_header', 'name' => 'Раздел 2', 'section_title' => 'Раздел 2']),
+                    agentHubV2Row(['row_index' => 4, 'row_type' => 'item', 'name' => 'Устаревшая строка 2 разд. 2', 'section_title' => 'Раздел 2', 'total_price_curr' => '400.00']),
+                    agentHubV2Row(['row_index' => 5, 'row_type' => 'item', 'name' => 'Устаревшая строка 3 разд. 2', 'section_title' => 'Раздел 2', 'total_price_curr' => '500.00']),
+                ],
+                'totals' => [['node_id' => 't1', 'parent_id' => null, 'label' => 'Всего', 'kind' => 'grand_total', 'rate' => null, 'value' => '1500.00', 'chapter_number' => null, 'source_location' => 'S1!A6']],
+            ]),
+        ],
+    ];
+
+    // 1. Одиночный целевой раздел, ремонт вернул sub-slice без section_title:
+    $untitledRepairResponse = [
+        'estimates' => [
+            agentHubV2Estimate([
+                'ordinal' => 1,
+                'total_amount' => '1500.00',
+                'rows' => [
+                    agentHubV2Row(['row_index' => 3, 'row_type' => 'section_header', 'name' => 'Раздел 2', 'section_title' => null]),
+                    agentHubV2Row(['row_index' => 4, 'row_type' => 'item', 'name' => 'Починенная строка 1 разд. 2', 'section_title' => null, 'total_price_curr' => '1000.00']),
+                ],
+                'totals' => [],
+            ]),
+        ],
+    ];
+
+    $singleTargetPayload = [
+        'targets' => [[
+            'estimate_ordinal' => 1,
+            'section_id' => 'Раздел 2',
+            'section_identity' => 'estimate:1:Раздел 2',
+            'anomalous_row_indexes' => [4, 5],
+        ]],
+    ];
+
+    $mergedSingle = $mergeMethod->invoke($handler, $base, $untitledRepairResponse, $singleTargetPayload);
+    $rowsSingle = $mergedSingle['estimates'][0]['rows'];
+    expect($rowsSingle)->toHaveCount(4)
+        ->and(array_column($rowsSingle, 'name'))->toBe([
+            'Раздел 1',
+            'Нетронутая строка разд. 1',
+            'Раздел 2',
+            'Починенная строка 1 разд. 2',
+        ]);
+
+    // 2. Несколько целевых разделов + sub-slice без section_title -> fallback не срабатывает, cross-splice не происходит:
+    $multiTargetPayload = [
+        'targets' => [
+            [
+                'estimate_ordinal' => 1,
+                'section_id' => 'Раздел 1',
+                'section_identity' => 'estimate:1:Раздел 1',
+                'anomalous_row_indexes' => [2],
+            ],
+            [
+                'estimate_ordinal' => 1,
+                'section_id' => 'Раздел 2',
+                'section_identity' => 'estimate:1:Раздел 2',
+                'anomalous_row_indexes' => [4, 5],
+            ],
+        ],
+    ];
+
+    $mergedMulti = $mergeMethod->invoke($handler, $base, $untitledRepairResponse, $multiTargetPayload);
+    expect(array_column($mergedMulti['estimates'][0]['rows'], 'name'))->toBe([
+        'Раздел 1',
+        'Нетронутая строка разд. 1',
+        'Раздел 2',
+        'Устаревшая строка 2 разд. 2',
+        'Устаревшая строка 3 разд. 2',
+    ]);
+
+    // 3. Одиночный целевой раздел (Раздел 2), но ремонт вернул строки другого раздела (Раздел 1) -> cross-splice не происходит:
+    $wrongSectionRepairResponse = [
+        'estimates' => [
+            agentHubV2Estimate([
+                'ordinal' => 1,
+                'total_amount' => '1500.00',
+                'rows' => [
+                    agentHubV2Row(['row_index' => 1, 'row_type' => 'item', 'name' => 'Чужая строка разд. 1', 'section_title' => 'Раздел 1', 'total_price_curr' => '999.00']),
+                ],
+                'totals' => [],
+            ]),
+        ],
+    ];
+
+    $mergedWrongSection = $mergeMethod->invoke($handler, $base, $wrongSectionRepairResponse, $singleTargetPayload);
+    expect(array_column($mergedWrongSection['estimates'][0]['rows'], 'name'))->toBe([
+        'Раздел 1',
+        'Нетронутая строка разд. 1',
+        'Раздел 2',
+        'Устаревшая строка 2 разд. 2',
+        'Устаревшая строка 3 разд. 2',
+    ]);
+});
+
+test('EstimatePublisher читает persisted состояние ремонта (0, 1 успех, reask_exhausted) и строит VerificationContext для связанных документов', function (): void {
+    [, $lease, $input, $window] = PublicationRuntimeFixtures::ready();
+    $open = app(ExecutionContextFactory::class)->open(...);
+    $finish = app(WorkFinalizer::class)->finish(...);
+    $publish = app(PublicationHandler::class)->execute(...);
+    $finish($lease, $publish($input, $open($lease)));
+
+    $run = $window->run;
+    $requests = app(AnalysisRequestRepository::class);
+    $publisher = app(EstimatePublisher::class);
+    $metaMethod = (new ReflectionClass($publisher))->getMethod('stitchedRepairMetadata');
+    $metaMethod->setAccessible(true);
+
+    // 1. 0 попыток:
+    expect($metaMethod->invoke($publisher, $run))->toBe([0, null]);
+
+    // 2. 1 успешный ремонт:
+    $requests->recordRunRepairState($run->id, 1, 'repair_succeeded');
+    expect($metaMethod->invoke($publisher, $run))->toBe([1, 'repair_succeeded']);
+
+    // 3. reask_exhausted:
+    $requests->recordRunRepairState($run->id, 1, 'reask_exhausted');
+    expect($metaMethod->invoke($publisher, $run))->toBe([1, 'reask_exhausted']);
+
+    // 4. VerificationContextBuilder загружает procurement initial_price и опубликованные сметы закупки:
+    $procId = DB::table('prc_document_versions as v')
+        ->join('prc_documents as d', 'd.id', '=', 'v.document_id')
+        ->where('v.id', $run->documentVersionId)
+        ->soleValue('procurement_id');
+    DB::table('prc_procurements')->where('id', $procId)->update(['initial_price' => '50000.00']);
+
+    $ctx = app(VerificationContextBuilder::class)->buildForDocumentVersion($run->documentVersionId);
+    expect($ctx->procurementInitialPrice)->toBe('50000.00')
+        ->and($ctx->procurementEstimates)->not->toBeEmpty();
+
+    // 5. RequestIdentity различает schema retry и arithmetic repair по purpose + targetIdentity:
+    $schemaId = new RequestIdentity(
+        recipeHash: $run->recipe->hash->hex,
+        inputHash: $window->subrangeInputHash($window->range)->hex,
+        purpose: OperationPurpose::Generate,
+        semanticReaskOrdinal: 1,
+        replayIntentId: $run->id->value,
+    );
+    $repairTargetHash = SectionRepairTarget::payloadTargetIdentity([
+        'targets' => [['estimate_ordinal' => 1, 'section_id' => 'Раздел 2', 'section_identity' => 'estimate:1:Раздел 2']],
+    ]);
+    $repairId = new RequestIdentity(
+        recipeHash: $run->recipe->hash->hex,
+        inputHash: $window->subrangeInputHash($window->range, TaskPurpose::Repair, $repairTargetHash)->hex,
+        purpose: OperationPurpose::Generate,
+        semanticReaskOrdinal: 1,
+        replayIntentId: $run->id->value,
+        taskPurpose: TaskPurpose::Repair->value,
+        targetIdentity: $repairTargetHash,
+    );
+    expect($repairId->logicalKey)->not->toBe($schemaId->logicalKey)
+        ->and($repairId->taskPurpose)->toBe('repair')
+        ->and($repairId->targetIdentity)->toBe($repairTargetHash);
+});
+
+test('Частичное totals-only окно не выбрасывает PublicationBlocked до сборки остальных окон сметы', function (): void {
+    [, $pageLease, $pageRun] = PageRuntimeFixtures::work();
+    $pageRange = new PageRange(0, 1);
+    $pageWindow = new AnalysisWindowSnapshot(
+        LedgerFixtures::uuid(),
+        $pageRun,
+        'pages:0:1',
+        $pageRange,
+        1,
+        $pageRun->source?->anchorsFor($pageRange) ?? [],
+    );
+    app(ProcessTransaction::class)->run(function () use ($pageRun, $pageWindow): void {
+        DB::select('SELECT id FROM prc_documents WHERE id=(SELECT document_id FROM prc_document_versions WHERE id=?) FOR UPDATE', [$pageRun->documentVersionId]);
+        DB::select('SELECT id FROM prc_document_versions WHERE id=? FOR UPDATE', [$pageRun->documentVersionId]);
+        app(AnalysisRepository::class)->storeWindowLocked($pageWindow);
+        app(AnalysisPlanRepository::class)->sealLocked($pageRun, [
+            new AnalysisWindowPlan($pageRun, 1, $pageWindow->range, [$pageWindow]),
+        ]);
+    });
+    $extractionHandler = app(ExtractionHandler::class);
+    $evalWindowRepair = (new ReflectionClass($extractionHandler))->getMethod('evaluateWindowRepair');
+    $evalWindowRepair->setAccessible(true);
+    $totalsOnlyOutput = new PageExtractionOutput(
+        rows: [],
+        totals: [
+            new FlatTotalNode(
+                estimate_ordinal: 1,
+                node_id: 'tot1',
+                parent_id: null,
+                source_anchor: 'page:0:line:0',
+                label: 'Всего',
+                value: '1000.00',
+                kind: TotalKind::GrandTotal,
+                rate: null,
+                chapter_number: null,
+            ),
+        ],
+        covered_pages: [0],
+    );
+    expect($evalWindowRepair->invoke(
+        $extractionHandler,
+        $pageWindow,
+        $pageRange,
+        $totalsOnlyOutput,
+        0,
+        '1.00000000',
+        '0.00000000',
+        app(ExecutionContextFactory::class)->open($pageLease),
+    ))->toBeNull();
 });

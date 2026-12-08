@@ -15,7 +15,10 @@ use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\QuantityDecimal;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
+use App\Enums\Procurement\Estimate\ModifierKind;
 use App\Services\Llm\Validation\SemanticValidator;
+use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
+use App\Support\Numbers\EstimateBcMath;
 use Spatie\LaravelData\Data;
 
 /** @implements SemanticValidator<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> */
@@ -79,9 +82,6 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
                 || $row->row_index !== (int) $position[1] * 100000 + (int) $position[2])) {
                 $errors[] = 'row_out_of_range';
             }
-            if (! $this->rowAmountsMatch(anchored: $anchored, rounding: $rounding, coefficient: $coefficient)) {
-                $errors[] = 'totals_arithmetic';
-            }
             if ($row->quantity !== null && ($row->unit === null || trim($row->unit) === '')) {
                 $errors[] = 'missing_unit';
             }
@@ -93,12 +93,37 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
             $errors[] = 'coverage_gap';
         }
         $errors = [...$errors, ...$this->totalsErrors($data->totals)];
-        if ($this->arithmetic !== null && $this->checkPositionTotals
-            && ! $this->positionTotalMatches(rows: $data->rows, totals: $data->totals, tolerance: $rounding)) {
-            $errors[] = 'totals_arithmetic';
-        }
 
         return array_values(array_unique($errors));
+    }
+
+    /**
+     * Collects non-blocking arithmetic & unit warnings (`totals_arithmetic`, `unit_multiplier_mismatch`)
+     * so structurally valid rows pass through to the 4-level verifier and `ReaskPolicy`.
+     *
+     * @param  ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2  $data
+     * @return list<string>
+     */
+    public function warnings(Data $data): array
+    {
+        $warnings = [];
+        $rounding = $this->arithmetic->roundingTolerance ?? '0.00';
+        $coefficient = $this->arithmetic?->coefficientTolerance;
+
+        foreach ($data->rows as $anchored) {
+            if ($this->rowHasUnitMultiplierMismatch($anchored, $rounding, $coefficient)) {
+                $warnings[] = 'unit_multiplier_mismatch';
+            } elseif (! $this->rowAmountsMatch(anchored: $anchored, rounding: $rounding, coefficient: $coefficient)) {
+                $warnings[] = 'totals_arithmetic';
+            }
+        }
+
+        if ($this->arithmetic !== null && $this->checkPositionTotals
+            && ! $this->positionTotalMatches(rows: $data->rows, totals: $data->totals, tolerance: $rounding)) {
+            $warnings[] = 'totals_arithmetic';
+        }
+
+        return array_values(array_unique($warnings));
     }
 
     /**
@@ -112,20 +137,73 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
             return true;
         }
         $quantity = (new QuantityDecimal($row->quantity))->numeric();
-        $factors = [];
-        foreach ($coefficient === null ? [] : ($row->attributes->modifiers ?? []) as $modifier) {
-            if ($modifier->value !== null) {
-                $factors[] = (new MoneyDecimal($modifier->value))->numeric();
-            }
-        }
+        $factors = $this->costFactors($anchored, $coefficient);
         $indexed = $coefficient !== null && $row->index_value !== null && $row->total_price_base !== null
             ? self::multiply(left: (new MoneyDecimal($row->total_price_base))->numeric(), right: (new MoneyDecimal($row->index_value))->numeric())
             : null;
 
         return $this->amountMatches(quantity: $quantity, price: $row->unit_price_base, total: $row->total_price_base, factors: $factors,
-            indexed: null, rounding: $rounding, coefficient: $coefficient)
+            indexed: null, rounding: $rounding, coefficient: $coefficient, unit: $row->unit)
             && $this->amountMatches(quantity: $quantity, price: $row->unit_price_curr, total: $row->total_price_curr, factors: $factors,
-                indexed: $indexed, rounding: $rounding, coefficient: $coefficient);
+                indexed: $indexed, rounding: $rounding, coefficient: $coefficient, unit: $row->unit);
+    }
+
+    /**
+     * @param  numeric-string  $rounding
+     * @param  numeric-string|null  $coefficient
+     */
+    private function rowHasUnitMultiplierMismatch(AnchoredEstimateRow $anchored, string $rounding, ?string $coefficient): bool
+    {
+        $row = $anchored->row;
+        if ($row->quantity === null) {
+            return false;
+        }
+        $quantity = (new QuantityDecimal($row->quantity))->numeric();
+        $factors = $this->costFactors($anchored, $coefficient);
+        $indexed = $coefficient !== null && $row->index_value !== null && $row->total_price_base !== null
+            ? self::multiply(left: (new MoneyDecimal($row->total_price_base))->numeric(), right: (new MoneyDecimal($row->index_value))->numeric())
+            : null;
+
+        foreach ([
+            [$row->unit_price_base, $row->total_price_base, null],
+            [$row->unit_price_curr, $row->total_price_curr, $indexed],
+        ] as [$price, $total, $idx]) {
+            if ($price === null || $total === null) {
+                continue;
+            }
+            $outcome = (new EstimateArithmeticVerifier)->checkDualRoundingEquation(
+                quantity: $quantity,
+                price: (new MoneyDecimal($price))->numeric(),
+                actualTotal: (new MoneyDecimal($total))->numeric(),
+                factors: $coefficient === null ? [] : $factors,
+                unit: $row->unit,
+                lineToleranceRub: $rounding,
+                lineTolerancePct: '0',
+                indexedExpected: $coefficient === null ? null : $idx,
+                coeffToleranceOverride: $coefficient,
+                allowDirectWithoutAddon: true,
+            );
+            if ($outcome['unit_multiplier_mismatch']) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<numeric-string>
+     */
+    private function costFactors(AnchoredEstimateRow $anchored, ?string $coefficient): array
+    {
+        $factors = [];
+        foreach ($coefficient === null ? [] : ($anchored->row->attributes->modifiers ?? []) as $modifier) {
+            if ($modifier->value !== null && $modifier->kind !== ModifierKind::Qty) {
+                $factors[] = (new MoneyDecimal($modifier->value))->numeric();
+            }
+        }
+
+        return $factors;
     }
 
     /**
@@ -135,40 +213,38 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
      * @param  numeric-string  $rounding
      * @param  numeric-string|null  $coefficient
      */
-    private function amountMatches(string $quantity, ?string $price, ?string $total, array $factors, ?string $indexed, string $rounding, ?string $coefficient): bool
-    {
+    private function amountMatches(
+        string $quantity,
+        ?string $price,
+        ?string $total,
+        array $factors,
+        ?string $indexed,
+        string $rounding,
+        ?string $coefficient,
+        ?string $unit = null,
+    ): bool {
         if ($price === null || $total === null) {
             return true;
         }
         $actual = (new MoneyDecimal($total))->numeric();
         $priceNormalized = (new MoneyDecimal($price))->numeric();
-        $expected = self::multiply(left: $quantity, right: $priceNormalized);
-        if (self::withinTolerance(expected: $expected, actual: $actual, tolerance: $rounding)) {
-            return true;
-        }
-        if ($coefficient === null) {
-            return false;
-        }
-        if ($indexed !== null && self::withinTolerance(expected: $indexed, actual: $actual, tolerance: $coefficient)) {
-            return true;
-        }
-        $combinedFactor = '1';
-        foreach ($factors as $factor) {
-            $expected = bcmul($expected, $factor, 16);
-            $combinedFactor = bcmul($combinedFactor, $factor, 16);
-        }
-        if ($factors !== []) {
-            $roundedFactor = self::roundHalfUp($combinedFactor, 7);
-            $expected421 = self::multiply(
-                left: self::multiply(left: $quantity, right: $roundedFactor),
-                right: $priceNormalized,
-            );
-            if (self::withinTolerance(expected: $expected421, actual: $actual, tolerance: $coefficient)) {
-                return true;
-            }
-        }
 
-        return $factors !== [] && self::withinTolerance(expected: $expected, actual: $actual, tolerance: $coefficient);
+        $verifier = new EstimateArithmeticVerifier;
+        $outcome = $verifier->checkDualRoundingEquation(
+            quantity: $quantity,
+            price: $priceNormalized,
+            actualTotal: $actual,
+            factors: $coefficient === null ? [] : $factors,
+            unit: $unit,
+            lineToleranceRub: $rounding,
+            lineTolerancePct: '0',
+            indexedExpected: $coefficient === null ? null : $indexed,
+            coeffToleranceOverride: $coefficient,
+            allowDirectWithoutAddon: true,
+        );
+
+        // Preserve unit_multiplier_mismatch as non-reaskable warning instead of rejecting as totals_arithmetic.
+        return $outcome['matched'] || $outcome['unit_multiplier_mismatch'];
     }
 
     /**
@@ -305,17 +381,6 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
      */
     public static function roundHalfUp(string $value, int $precision): string
     {
-        if ($precision < 0) {
-            throw new \InvalidArgumentException('Rounding precision must be non-negative.');
-        }
-        $offset = '0.'.str_repeat('0', $precision).'5';
-        if (bccomp($value, '0', self::fractionLength($value)) < 0) {
-            $offset = '-'.$offset;
-        }
-        if (! is_numeric($offset)) {
-            throw new \LogicException('Invalid rounding offset.');
-        }
-
-        return bcadd($value, $offset, $precision);
+        return EstimateBcMath::round($value, $precision);
     }
 }

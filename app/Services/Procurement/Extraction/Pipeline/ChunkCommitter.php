@@ -16,6 +16,7 @@ use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Llm\TaskPurpose;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisDocumentResultRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
@@ -59,11 +60,16 @@ final readonly class ChunkCommitter implements StageResultRepository
         }
         if ($progress->physicalCallId !== null) {
             $receipt = $progress->receipt ?? throw new \LogicException('Operation consumption requires verified receipt evidence.');
+            if ($progress->consumedRange === null) {
+                throw new \LogicException('Receipt consumption identity/outcome mismatch.');
+            }
+            $expectedInputHash = $progress->consumedRepairTargetIdentity !== null
+                ? $window->subrangeInputHash($progress->consumedRange, TaskPurpose::Repair, $progress->consumedRepairTargetIdentity)->hex
+                : $window->subrangeInputHash($progress->consumedRange)->hex;
             if ($receipt->call->authorization->physicalCallId !== $progress->physicalCallId->value
                 || $receipt->call->recipeHash !== $input->recipeHash->hex
                 || $receipt->call->purpose !== OperationPurpose::Generate
-                || $progress->consumedRange === null
-                || $receipt->call->inputHash !== $window->subrangeInputHash($progress->consumedRange)->hex
+                || $receipt->call->inputHash !== $expectedInputHash
                 || $receipt->assessment->outcome !== ReceiptOutcome::Success) {
                 throw new \LogicException('Receipt consumption identity/outcome mismatch.');
             }
@@ -102,6 +108,13 @@ final readonly class ChunkCommitter implements StageResultRepository
                 );
             }
             $this->requests->consumeLocked(work: $mapping->workId, physical: $progress->physicalCallId->value);
+        }
+        if ($progress->repairAttempts > 0 || $progress->repairReason !== null) {
+            $this->requests->recordRunRepairState(
+                runId: $window->run->id,
+                attempts: max($progress->repairAttempts, $this->requests->documentRepairAttempts($window->run->documentVersionId)),
+                reason: $progress->repairReason,
+            );
         }
         $this->analyses->storeWindowProgressLocked(window: $window, checkpoint: $progress->checkpoint);
     }

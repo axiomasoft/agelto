@@ -201,8 +201,8 @@ test('ExtractionSemanticValidator округляет произведение qu
     expect($validateRow('1.5', '0.01', '0.02')->disposition)->toBe(StructuredDisposition::Accepted);
 
     $rejected = $validateRow('1.5', '0.01', '0.01');
-    expect($rejected->disposition)->toBe(StructuredDisposition::InvalidSemantics)
-        ->and($rejected->errors)->toContain('totals_arithmetic')
+    expect($rejected->disposition)->toBe(StructuredDisposition::Accepted)
+        ->and($rejected->errors)->toBe([])
         ->and($validateRow('0.333333', '3.00', '1.00')->disposition)->toBe(StructuredDisposition::Accepted)
         ->and($validateRow('-1.5', '0.01', '-0.02')->disposition)->toBe(StructuredDisposition::Accepted);
 

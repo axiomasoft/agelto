@@ -59,7 +59,7 @@ function validV2AttachedPayload(
             'source_row_end' => 45,
             'source_page_start' => 1,
             'source_page_end' => 3,
-            'total_amount' => '1000.00',
+            'total_amount' => '1562.82',
             'passport' => [
                 'estimate_type' => 'local_estimate',
                 'reference' => 'Проект 123-ОВ',
@@ -68,7 +68,7 @@ function validV2AttachedPayload(
                 'calc_method' => 'resource_index',
                 'tax_regime' => 'usn_vat_5',
                 'vat_rate' => '5',
-                'input_vat_compensation_amount' => '626331.20',
+                'input_vat_compensation_amount' => '268.40',
                 'base_year' => 2022,
                 'price_level' => 'I кв. 2026 г.',
                 'regulatory_base' => 'ФСНБ-2022',
@@ -105,9 +105,9 @@ function validV2AttachedPayload(
                 'index_code' => 'ИПР-1',
                 'index_value' => '1.150000',
                 'total_price_base' => null,
-                'total_price_curr' => '1000.00',
+                'total_price_curr' => '1220.00',
                 'work_type_name' => 'Монтаж',
-                'vor_formula' => '2*0.5',
+                'vor_formula' => '1',
                 'vor_project_link' => 'Лист ЭМ-3',
                 'equipment_costs' => ['transport_cost' => '50.00', 'zsr_cost' => '20.00'],
                 'modifiers' => [['code' => 'К=1.15', 'value' => '1.15', 'kind' => 'winter']],
@@ -130,17 +130,49 @@ function validV2AttachedPayload(
                 ]],
                 ...$rowOverrides,
             ]],
-            'totals' => [[
-                'node_id' => 't1',
-                'parent_id' => null,
-                'label' => 'Итого',
-                'kind' => 'input_vat_compensation',
-                'rate' => '22.00',
-                'value' => '1000.00',
-                'chapter_number' => 2,
-                'source_location' => 'ЛСР!F40',
-                ...$totalOverrides,
-            ]],
+            'totals' => [
+                [
+                    'node_id' => 't1',
+                    'parent_id' => null,
+                    'label' => 'Компенсация входного НДС 22%',
+                    'kind' => 'input_vat_compensation',
+                    'rate' => '22.00',
+                    'value' => '268.40',
+                    'chapter_number' => 2,
+                    'source_location' => 'ЛСР!F38',
+                    ...$totalOverrides,
+                ],
+                [
+                    'node_id' => 't2',
+                    'parent_id' => null,
+                    'label' => 'Итого без НДС',
+                    'kind' => 'subtotal_no_vat',
+                    'rate' => null,
+                    'value' => '1220.00',
+                    'chapter_number' => 2,
+                    'source_location' => 'ЛСР!F39',
+                ],
+                [
+                    'node_id' => 't3',
+                    'parent_id' => null,
+                    'label' => 'НДС 5%',
+                    'kind' => 'vat',
+                    'rate' => '5.00',
+                    'value' => '74.42',
+                    'chapter_number' => 2,
+                    'source_location' => 'ЛСР!F40',
+                ],
+                [
+                    'node_id' => 't4',
+                    'parent_id' => null,
+                    'label' => 'Всего с НДС',
+                    'kind' => 'grand_total',
+                    'rate' => null,
+                    'value' => '1562.82',
+                    'chapter_number' => 2,
+                    'source_location' => 'ЛСР!F41',
+                ],
+            ],
             ...$estimateOverrides,
         ]],
     ];
@@ -479,26 +511,66 @@ test('AttachedEstimateContract сохраняет диапазон 16 целых
     $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
 
     $payload13 = validV2AttachedPayload(
-        estimateOverrides: ['total_amount' => '1000000000000.00'],
+        estimateOverrides: [
+            'total_amount' => '1000000000000.00',
+            'totals' => [[
+                'node_id' => 't1',
+                'parent_id' => null,
+                'label' => 'Всего',
+                'kind' => 'grand_total',
+                'rate' => null,
+                'value' => '1000000000000.00',
+                'chapter_number' => null,
+                'source_location' => 'ЛСР!F40',
+            ]],
+        ],
+        passportOverrides: [
+            'tax_regime' => 'vat_exempt_no_compensation',
+            'vat_rate' => null,
+            'input_vat_compensation_amount' => null,
+        ],
         rowOverrides: [
             'quantity' => '1.000000',
             'unit_price_base' => '1000000000000.00',
             'unit_price_curr' => '1000000000000.00',
+            'index_value' => null,
             'total_price_curr' => '1000000000000.00',
+            'equipment_costs' => null,
+            'modifiers' => [],
+            'resources' => [],
         ],
-        totalOverrides: ['value' => '1000000000000.00'],
     );
     $validated13 = $contract->validate(CanonicalJson::encode($payload13), $schema);
     expect($validated13['estimates'][0]['rows'][0]['unit_price_curr'])->toBe('1000000000000.00');
 
     $payload16 = validV2AttachedPayload(
-        estimateOverrides: ['total_amount' => '1000000000000000.12'],
+        estimateOverrides: [
+            'total_amount' => '1000000000000000.12',
+            'totals' => [[
+                'node_id' => 't1',
+                'parent_id' => null,
+                'label' => 'Всего',
+                'kind' => 'grand_total',
+                'rate' => null,
+                'value' => '1000000000000000.12',
+                'chapter_number' => null,
+                'source_location' => 'ЛСР!F40',
+            ]],
+        ],
+        passportOverrides: [
+            'tax_regime' => 'vat_exempt_no_compensation',
+            'vat_rate' => null,
+            'input_vat_compensation_amount' => null,
+        ],
         rowOverrides: [
             'quantity' => '1.000000',
             'unit_price_curr' => '1000000000000000.123456',
+            'index_value' => null,
             'total_price_curr' => '1000000000000000.12',
+            'equipment_costs' => null,
+            'modifiers' => [],
+            'resources' => [],
         ],
-        totalOverrides: ['value' => '1000000000000000.12'],
     );
     $validated16 = $contract->validate(CanonicalJson::encode($payload16), $schema);
     expect($validated16['estimates'][0]['rows'][0]['unit_price_curr'])->toBe('1000000000000000.123456');
@@ -515,11 +587,20 @@ test('AttachedEstimateContract различает subtotal_no_vat (Итого п
     $schema = $contract::schema();
     $payload = validV2AttachedPayload(
         estimateOverrides: ['total_amount' => '24.40'],
+        passportOverrides: [
+            'tax_regime' => 'osno_vat_22',
+            'vat_rate' => '22.00',
+            'input_vat_compensation_amount' => null,
+        ],
         rowOverrides: [
             'quantity' => '2.000',
             'unit_price_curr' => '10.00',
+            'index_value' => null,
             'total_price_curr' => '20.00',
+            'vor_formula' => '2',
+            'equipment_costs' => null,
             'modifiers' => [],
+            'resources' => [],
         ],
     );
     $payload['estimates'][0]['totals'] = [
@@ -563,17 +644,32 @@ test('AttachedEstimateContract::validateLocalPayload валидирует 1000-�
     $contract = new AttachedEstimateContract;
     $schema = $contract::schema();
     $payload = validV2AttachedPayload(
-        estimateOverrides: ['total_amount' => '100000.00'],
-        totalOverrides: [
-            'label' => 'Всего',
-            'kind' => 'grand_total',
-            'value' => '100000.00',
+        estimateOverrides: [
+            'total_amount' => '100000.00',
+            'totals' => [[
+                'node_id' => 't1',
+                'parent_id' => null,
+                'label' => 'Всего',
+                'kind' => 'grand_total',
+                'rate' => null,
+                'value' => '100000.00',
+                'chapter_number' => null,
+                'source_location' => 'ЛСР!F40',
+            ]],
+        ],
+        passportOverrides: [
+            'tax_regime' => 'vat_exempt_no_compensation',
+            'vat_rate' => null,
+            'input_vat_compensation_amount' => null,
+            'rows_expected' => 1000,
         ],
     );
 
     $templateRow = $payload['estimates'][0]['rows'][0];
     $templateRow['resources'] = [];
     $templateRow['modifiers'] = [];
+    $templateRow['index_value'] = null;
+    $templateRow['equipment_costs'] = null;
     $templateRow['quantity'] = '1.000';
     $templateRow['unit_price_curr'] = '100.00';
     $templateRow['total_price_curr'] = '100.00';
@@ -604,4 +700,58 @@ test('AttachedEstimateContract::validateLocalPayload валидирует 1000-�
     $validated = $contract->validateLocalPayload($payload, $schema);
     expect($validated['estimates'][0]['rows'])->toHaveCount(1000)
         ->and($validated['estimates'][0]['total_amount'])->toBe('100000.00');
+});
+
+test('AttachedEstimateContract принимает 7 знаков после запятой для quantity/index_value/modifiers и делегирует ВОР + Уровни 2–4', function (): void {
+    $contract = new AttachedEstimateContract;
+    $schema = new CanonicalSchema(CanonicalJson::decodeObject($contract::snapshot()['attached_schema']));
+
+    // 7 дробных разрядов (421/пр) в quantity, index_value и modifiers[].value:
+    $payload = validV2AttachedPayload(
+        estimateOverrides: ['total_amount' => '1439.15'],
+        passportOverrides: ['input_vat_compensation_amount' => '247.16'],
+        rowOverrides: [
+            'quantity' => '1.0000001',
+            'is_deductible' => false,
+            'index_value' => '1.1234567',
+            'modifiers' => [['code' => 'К=1.1234567', 'value' => '1.1234567', 'kind' => 'winter']],
+            'equipment_costs' => ['transport_cost' => '0.00', 'zsr_cost' => '0.00'],
+            'total_price_curr' => '1123.46',
+            'vor_formula' => '1.0000001',
+            'resources' => [],
+        ],
+    );
+    $payload['estimates'][0]['totals'] = [
+        ['node_id' => 't1', 'parent_id' => null, 'label' => 'Компенсация НДС', 'kind' => 'input_vat_compensation', 'rate' => '22', 'value' => '247.16', 'chapter_number' => null, 'source_location' => 'ЛСР!F38'],
+        ['node_id' => 't2', 'parent_id' => null, 'label' => 'Итого без НДС', 'kind' => 'subtotal_no_vat', 'rate' => null, 'value' => '1123.46', 'chapter_number' => null, 'source_location' => 'ЛСР!F39'],
+        ['node_id' => 't3', 'parent_id' => null, 'label' => 'НДС 5%', 'kind' => 'vat', 'rate' => '5', 'value' => '68.53', 'chapter_number' => null, 'source_location' => 'ЛСР!F40'],
+        ['node_id' => 't4', 'parent_id' => null, 'label' => 'Всего с НДС', 'kind' => 'grand_total', 'rate' => null, 'value' => '1439.15', 'chapter_number' => null, 'source_location' => 'ЛСР!F41'],
+    ];
+    $payload['estimates'][0]['total_amount'] = '1439.15';
+
+    $structured = $contract->validateStructure(CanonicalJson::encode($payload), $schema);
+    $verification = $contract->verifyEstimate($structured['estimates'][0]);
+    expect($verification->diagnostics)->toBe([])
+        ->and($verification->status->value)->toBe('valid');
+
+    // Полный 4-уровневый прогон НИКОГДА не пропускает ВОР и Уровень 2 (подтверждаем через verifyEstimate):
+    $vorBroken = validV2AttachedPayload(
+        passportOverrides: ['estimate_type' => 'vor', 'tax_regime' => 'vat_exempt_no_compensation', 'vat_rate' => null, 'input_vat_compensation_amount' => null, 'rows_expected' => 1],
+        rowOverrides: ['quantity' => '10.000', 'is_deductible' => false, 'unit_price_curr' => null, 'total_price_curr' => null, 'vor_formula' => '2+3', 'equipment_costs' => ['transport_cost' => '0', 'zsr_cost' => '0'], 'modifiers' => [], 'resources' => []],
+    );
+    $vorBroken['estimates'][0]['totals'] = [];
+    $vorBroken['estimates'][0]['total_amount'] = null;
+    $vorRes = $contract->verifyEstimate($vorBroken['estimates'][0]);
+    expect($vorRes->hasCode('vor_formula_mismatch'))->toBeTrue();
+
+    // KS-3 прокидывает non_additive_with_estimates в structuredValidationNotes():
+    $ks3Payload = validV2AttachedPayload(
+        estimateOverrides: ['total_amount' => '1000.00', 'totals' => [
+            ['node_id' => 't1', 'parent_id' => null, 'label' => 'Итого без НДС', 'kind' => 'subtotal_no_vat', 'rate' => null, 'value' => '1000.00', 'chapter_number' => null, 'source_location' => 'КС3!F5'],
+        ]],
+        passportOverrides: ['estimate_type' => 'ks3', 'tax_regime' => 'vat_exempt_no_compensation', 'vat_rate' => null, 'input_vat_compensation_amount' => null, 'rows_expected' => 1],
+        rowOverrides: ['quantity' => null, 'is_deductible' => false, 'unit_price_curr' => null, 'total_price_curr' => '1000.00', 'vor_formula' => null, 'equipment_costs' => ['transport_cost' => '0', 'zsr_cost' => '0'], 'modifiers' => [], 'resources' => [], 'ks3_amounts' => ['since_start' => '2500.00', 'since_year_start' => '1500.00', 'reporting_period' => '1000.00']],
+    );
+    $ks3Res = $contract->verifyEstimate($ks3Payload['estimates'][0]);
+    expect($ks3Res->structuredValidationNotes()['non_additive_with_estimates'] ?? null)->toBeTrue();
 });

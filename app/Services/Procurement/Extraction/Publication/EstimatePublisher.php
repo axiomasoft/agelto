@@ -8,9 +8,11 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Execution\PublicationCompleted;
 use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
+use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
 use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisDocumentResultRepository;
@@ -18,6 +20,7 @@ use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
+use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
@@ -28,6 +31,7 @@ use App\Services\Procurement\Extraction\Tracks\NativeEstimateTrack;
 use App\Services\Procurement\Process\Infrastructure\PayloadReader;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -40,11 +44,17 @@ final readonly class EstimatePublisher
 {
     private const string NATIVE_STAGE_GROUP = 'native_estimate_publication';
 
-    public function __construct(private AnalysisRepository $analyses, private AnalysisPlanRepository $plans,
-        private ChunkRepository $chunks, private ChunkStitcher $stitcher, private AnalysisDocumentResultRepository $documents,
+    public function __construct(
+        private AnalysisRepository $analyses,
+        private AnalysisPlanRepository $plans,
+        private ChunkRepository $chunks,
+        private ChunkStitcher $stitcher,
+        private AnalysisDocumentResultRepository $documents,
         private ?NativeEstimateTrack $nativeTrack = null,
         private ?HybridExcelTrack $hybridTrack = null,
-        private ?AnalysisRequestRepository $requests = null) {}
+        private ?AnalysisRequestRepository $requests = null,
+        private ?VerificationContextBuilder $contextBuilder = null,
+    ) {}
 
     /** @return non-empty-list<StitchedEstimate> */
     public function estimates(PublicationInput $input): array
@@ -124,9 +134,32 @@ final readonly class EstimatePublisher
 
             return;
         }
+        $analysisTrack = $this->analysisTrack($run);
+        $contextBuilder = $this->resolveContextBuilder();
         if ($this->documents->effectiveInputMode($run) !== AnalysisInputMode::AttachedDocumentDialogue) {
+            [$reaskAttempts, $reaskReason] = $this->stitchedRepairMetadata($run);
             foreach ($this->estimates($input) as $estimate) {
-                yield CanonicalEstimateDocument::fromStitched($estimate, $procurement, $platform);
+                $passport = $estimate->passport ?? [];
+                $subtype = is_string($passport['estimate_subtype'] ?? null) ? $passport['estimate_subtype'] : null;
+                $estType = is_string($passport['estimate_type'] ?? null)
+                    ? (EstimateType::tryFrom($passport['estimate_type']) ?? VerifiableEstimate::estimateTypeFromSubtype($passport['estimate_type']))
+                    : VerifiableEstimate::estimateTypeFromSubtype($subtype);
+                $periodStart = is_string($passport['period_start'] ?? null) ? $passport['period_start'] : null;
+                $verificationContext = $contextBuilder->buildForDocumentVersion(
+                    documentVersionId: $run->documentVersionId,
+                    arithmetic: $run->recipe->arithmetic,
+                    currentEstimateType: $estType,
+                    currentPeriodStart: $periodStart,
+                );
+                yield CanonicalEstimateDocument::fromStitched(
+                    estimate: $estimate,
+                    procurementId: $procurement,
+                    platformId: $platform,
+                    analysisTrack: $analysisTrack,
+                    reaskAttempts: $reaskAttempts,
+                    reaskReason: $reaskReason,
+                    verificationContext: $verificationContext,
+                );
             }
 
             return;
@@ -134,12 +167,40 @@ final readonly class EstimatePublisher
         $document = $this->documents->get($run);
         /** @var AttachedResult $payload The immutable v1 result was validated before finalization. */
         $payload = CanonicalJson::decodeAssocObject($document->string('canonical_payload'));
+        $rawSummary = $document->nullableString('validation_summary');
+        $summary = is_string($rawSummary) ? json_decode($rawSummary, true) : null;
+        [$persistedAttempts, $persistedReason] = $this->stitchedRepairMetadata($run);
+        $reaskAttempts = is_array($summary) && is_int($summary['reask_attempts'] ?? null) ? $summary['reask_attempts'] : $persistedAttempts;
+        $reaskReason = is_array($summary) && is_string($summary['reask_reason'] ?? null) ? $summary['reask_reason'] : $persistedReason;
         $source = ['source_blob_sha256' => $document->string('source_hash'),
             'remote_job_id' => $document->string('remote_job_id'), 'output_hash' => $document->string('output_hash')];
         $sliceProvenance = $this->sliceProvenanceFromSummary($document->nullableString('validation_summary'));
 
         foreach ($payload['estimates'] as $estimate) {
-            yield CanonicalEstimateDocument::fromAttached($run, $estimate, $source, $procurement, $platform, $sliceProvenance);
+            $passport = $estimate['passport'] ?? null;
+            $rawType = is_array($passport) ? ($passport['estimate_type'] ?? null) : null;
+            $estType = is_string($rawType)
+                ? (EstimateType::tryFrom($rawType) ?? VerifiableEstimate::estimateTypeFromSubtype($rawType))
+                : null;
+            $periodStart = is_array($passport) && is_string($passport['period_start'] ?? null) ? $passport['period_start'] : null;
+            $verificationContext = $contextBuilder->buildForDocumentVersion(
+                documentVersionId: $run->documentVersionId,
+                arithmetic: $run->recipe->arithmetic,
+                currentEstimateType: $estType,
+                currentPeriodStart: $periodStart,
+            );
+            yield CanonicalEstimateDocument::fromAttached(
+                run: $run,
+                estimate: $estimate,
+                source: $source,
+                procurement: $procurement,
+                platform: $platform,
+                sliceProvenance: $sliceProvenance,
+                analysisTrack: $analysisTrack,
+                reaskAttempts: $reaskAttempts,
+                reaskReason: $reaskReason,
+                verificationContext: $verificationContext,
+            );
         }
     }
 
@@ -334,9 +395,52 @@ final readonly class EstimatePublisher
 
     private function isTrack1Native(AnalysisRunSnapshot $run): bool
     {
+        return $this->analysisTrack($run) === ComplexityGuard::TRACK_1_NATIVE;
+    }
+
+    private function analysisTrack(AnalysisRunSnapshot $run): ?string
+    {
         $row = LedgerRow::one('SELECT analysis_track FROM prc_analysis_runs WHERE id = ?', [$run->id->value]);
 
-        return $row?->nullableString('analysis_track') === ComplexityGuard::TRACK_1_NATIVE;
+        return $row?->nullableString('analysis_track');
+    }
+
+    /** @return array{0: int, 1: ?string} */
+    private function stitchedRepairMetadata(AnalysisRunSnapshot $run): array
+    {
+        $requestsRepo = $this->resolveRequests();
+        $state = $requestsRepo?->runRepairState($run->id);
+        if ($state !== null) {
+            return [$state['attempts'], $state['reason']];
+        }
+
+        $docAttempts = $requestsRepo?->documentRepairAttempts($run->documentVersionId) ?? 0;
+
+        return [$docAttempts, null];
+    }
+
+    private function resolveRequests(): ?AnalysisRequestRepository
+    {
+        if ($this->requests !== null) {
+            return $this->requests;
+        }
+        try {
+            return Container::getInstance()->make(AnalysisRequestRepository::class);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function resolveContextBuilder(): VerificationContextBuilder
+    {
+        if ($this->contextBuilder !== null) {
+            return $this->contextBuilder;
+        }
+        try {
+            return Container::getInstance()->make(VerificationContextBuilder::class);
+        } catch (\Throwable) {
+            return new VerificationContextBuilder;
+        }
     }
 
     private function isTrack2aHybrid(AnalysisRunSnapshot $run): bool

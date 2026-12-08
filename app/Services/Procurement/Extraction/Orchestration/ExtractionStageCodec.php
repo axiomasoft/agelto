@@ -35,15 +35,19 @@ final class ExtractionStageCodec implements StagePayloadCodec
     public function encodeCheckpoint(StageCheckpoint $checkpoint): VersionedPayload
     {
         if ($checkpoint instanceof AttachedDocumentUpload) {
-            if ($checkpoint->sliceIndex === null && $checkpoint->sliceBytes === null && $checkpoint->uploadedHash === null) {
+            $hasSlice = ! ($checkpoint->sliceIndex === null && $checkpoint->sliceBytes === null && $checkpoint->uploadedHash === null);
+            $hasReask = ! ($checkpoint->reaskCount === 0
+                && $checkpoint->previousJobId === null
+                && $checkpoint->pendingCanonicalJson === null
+                && $checkpoint->pendingRepairPayload === null);
+
+            if (! $hasSlice && ! $hasReask) {
                 return new VersionedPayload(CanonicalJson::encode([
                     'file_id' => $checkpoint->fileId->value, 'source_hash' => $checkpoint->sourceHash->hex,
                 ]), 2);
             }
 
-            return new VersionedPayload(CanonicalJson::encode([
-                'file_id' => $checkpoint->fileId->value,
-                'source_hash' => $checkpoint->sourceHash->hex,
+            $sliceFields = $hasSlice ? [
                 'slice_index' => $checkpoint->sliceIndex,
                 'target_start_page' => $checkpoint->targetStartPage,
                 'target_end_page' => $checkpoint->targetEndPage,
@@ -53,10 +57,49 @@ final class ExtractionStageCodec implements StagePayloadCodec
                 'slice_bytes' => $checkpoint->sliceBytes,
                 'uploaded_hash' => $checkpoint->uploadedHash?->hex,
                 ...($checkpoint->estimateOrdinal !== null ? ['estimate_ordinal' => $checkpoint->estimateOrdinal] : []),
-            ]), 2);
+            ] : [];
+
+            if (! $hasReask) {
+                return new VersionedPayload(CanonicalJson::encode([
+                    'file_id' => $checkpoint->fileId->value,
+                    'source_hash' => $checkpoint->sourceHash->hex,
+                    ...$sliceFields,
+                ]), 2);
+            }
+
+            return new VersionedPayload(CanonicalJson::encode([
+                'file_id' => $checkpoint->fileId->value,
+                'source_hash' => $checkpoint->sourceHash->hex,
+                ...$sliceFields,
+                'reask_count' => $checkpoint->reaskCount,
+                'primary_cost_usd' => $checkpoint->primaryCostUsd,
+                'cumulative_reask_cost_usd' => $checkpoint->cumulativeReaskCostUsd,
+                'previous_job_id' => $checkpoint->previousJobId,
+                'pending_canonical_json' => $checkpoint->pendingCanonicalJson,
+                'pending_repair_payload' => $checkpoint->pendingRepairPayload,
+            ]), 3);
         }
         if (! $checkpoint instanceof ExtractionProgress) {
             throw new \InvalidArgumentException('Unexpected extraction checkpoint.');
+        }
+
+        $hasRepair = ! ($checkpoint->repairAttempts === 0
+            && $checkpoint->repairReason === null
+            && $checkpoint->repairPayload === null
+            && $checkpoint->pendingFallbackChunkJson === null);
+
+        if (! $hasRepair) {
+            $payload = [
+                'progress' => $checkpoint->checkpoint === null ? null : json_decode($checkpoint->checkpoint->json(), flags: JSON_THROW_ON_ERROR),
+                'depths' => (object) $checkpoint->depths,
+                'reasks' => (object) $checkpoint->reasks,
+                'blocked' => $checkpoint->blocked?->value,
+            ];
+            if ($checkpoint->geminiContinuation !== null) {
+                $payload['gemini_continuation'] = $checkpoint->geminiContinuation;
+            }
+
+            return new VersionedPayload(CanonicalJson::encode($payload), 1);
         }
 
         $payload = [
@@ -64,12 +107,18 @@ final class ExtractionStageCodec implements StagePayloadCodec
             'depths' => (object) $checkpoint->depths,
             'reasks' => (object) $checkpoint->reasks,
             'blocked' => $checkpoint->blocked?->value,
+            'repair_attempts' => $checkpoint->repairAttempts,
+            'primary_cost_usd' => $checkpoint->primaryCostUsd,
+            'cumulative_repair_cost_usd' => $checkpoint->cumulativeRepairCostUsd,
+            'repair_reason' => $checkpoint->repairReason,
+            'repair_payload' => $checkpoint->repairPayload,
+            'pending_fallback_chunk_json' => $checkpoint->pendingFallbackChunkJson,
         ];
         if ($checkpoint->geminiContinuation !== null) {
             $payload['gemini_continuation'] = $checkpoint->geminiContinuation;
         }
 
-        return new VersionedPayload(CanonicalJson::encode($payload), 1);
+        return new VersionedPayload(CanonicalJson::encode($payload), 4);
     }
 
     public function decodeCheckpoint(VersionedPayload $payload): StageCheckpoint
@@ -99,6 +148,75 @@ final class ExtractionStageCodec implements StagePayloadCodec
                 sliceBytes: $r->isNull('slice_bytes') ? null : $r->integer('slice_bytes'),
                 uploadedHash: $r->isNull('uploaded_hash') ? null : new ContentHash($r->string('uploaded_hash')),
                 estimateOrdinal: property_exists($r->object, 'estimate_ordinal') ? $r->integer('estimate_ordinal') : null,
+            );
+        }
+        if ($payload->schemaVersion === 3 && $payload->json !== null) {
+            $r = PayloadReader::json($payload->json);
+            $hasSlice = property_exists($r->object, 'slice_index');
+            $r->keys([
+                'file_id', 'source_hash',
+                ...($hasSlice ? [
+                    'slice_index', 'target_start_page', 'target_end_page',
+                    'slice_start_page', 'slice_end_page', 'context_lead_pages', 'slice_bytes', 'uploaded_hash',
+                    ...(property_exists($r->object, 'estimate_ordinal') ? ['estimate_ordinal'] : []),
+                ] : []),
+                'reask_count', 'primary_cost_usd', 'cumulative_reask_cost_usd', 'previous_job_id', 'pending_canonical_json', 'pending_repair_payload',
+            ]);
+            $rawRepair = $r->object->pending_repair_payload;
+            /** @var array<string, mixed>|null $repairPayload */
+            $repairPayload = $rawRepair === null ? null : json_decode(CanonicalJson::encode($rawRepair), true, flags: JSON_THROW_ON_ERROR);
+
+            return new AttachedDocumentUpload(
+                fileId: new ProcessUuid($r->string('file_id')),
+                sourceHash: new ContentHash($r->string('source_hash')),
+                sliceIndex: $hasSlice ? $r->integer('slice_index') : null,
+                targetStartPage: $hasSlice ? $r->integer('target_start_page') : null,
+                targetEndPage: $hasSlice ? $r->integer('target_end_page') : null,
+                sliceStartPage: $hasSlice ? $r->integer('slice_start_page') : null,
+                sliceEndPage: $hasSlice ? $r->integer('slice_end_page') : null,
+                contextLeadPages: $hasSlice ? $r->integer('context_lead_pages') : null,
+                sliceBytes: $hasSlice && ! $r->isNull('slice_bytes') ? $r->integer('slice_bytes') : null,
+                uploadedHash: $hasSlice && ! $r->isNull('uploaded_hash') ? new ContentHash($r->string('uploaded_hash')) : null,
+                estimateOrdinal: $hasSlice && property_exists($r->object, 'estimate_ordinal') ? $r->integer('estimate_ordinal') : null,
+                reaskCount: $r->integer('reask_count'),
+                primaryCostUsd: $r->string('primary_cost_usd'),
+                cumulativeReaskCostUsd: $r->string('cumulative_reask_cost_usd'),
+                previousJobId: is_string($r->object->previous_job_id) ? $r->object->previous_job_id : null,
+                pendingCanonicalJson: is_string($r->object->pending_canonical_json) ? $r->object->pending_canonical_json : null,
+                pendingRepairPayload: $repairPayload,
+            );
+        }
+        if ($payload->schemaVersion === 4 && $payload->json !== null) {
+            $r = PayloadReader::json($payload->json);
+            $r->keys([
+                'progress', 'depths', 'reasks', 'blocked',
+                'repair_attempts', 'primary_cost_usd', 'cumulative_repair_cost_usd', 'repair_reason', 'repair_payload', 'pending_fallback_chunk_json',
+                ...(property_exists($r->object, 'gemini_continuation') ? ['gemini_continuation'] : []),
+            ]);
+            $progress = $r->object->progress;
+            $blocked = $r->object->blocked;
+            if ($blocked !== null && ! is_string($blocked)) {
+                throw new \InvalidArgumentException('Invalid extraction blocked reason.');
+            }
+            $rawRepair = $r->object->repair_payload;
+            /** @var array<string, mixed>|null $repairPayload */
+            $repairPayload = $rawRepair === null ? null : json_decode(CanonicalJson::encode($rawRepair), true, flags: JSON_THROW_ON_ERROR);
+            $continuation = property_exists($r->object, 'gemini_continuation')
+                ? $this->decodeGeminiContinuation($r->object->gemini_continuation)
+                : null;
+
+            return new ExtractionProgress(
+                checkpoint: $progress === null ? null : ExtractionCheckpoint::restore(CanonicalJson::encode($progress)),
+                depths: $this->ordinals($r->object('depths')),
+                reasks: $this->ordinals($r->object('reasks')),
+                blocked: $blocked === null ? null : BlockedReason::from($blocked),
+                geminiContinuation: $continuation,
+                repairAttempts: $r->integer('repair_attempts'),
+                primaryCostUsd: $r->string('primary_cost_usd'),
+                cumulativeRepairCostUsd: $r->string('cumulative_repair_cost_usd'),
+                repairReason: is_string($r->object->repair_reason) ? $r->object->repair_reason : null,
+                repairPayload: $repairPayload,
+                pendingFallbackChunkJson: is_string($r->object->pending_fallback_chunk_json) ? $r->object->pending_fallback_chunk_json : null,
             );
         }
         if ($payload->schemaVersion !== 1 || $payload->json === null) {
@@ -172,10 +290,23 @@ final class ExtractionStageCodec implements StagePayloadCodec
     public function encodeResult(ValidatedStageResult $result): VersionedPayload
     {
         if ($result instanceof DocumentExtractionCompleted) {
+            if ($result->reaskAttempts === 0 && $result->reaskReason === null) {
+                return new VersionedPayload(CanonicalJson::encode([
+                    'physical_call_id' => $result->physicalCallId->value, 'remote_job_id' => $result->remoteJobId->value,
+                    'source_hash' => $result->sourceHash->hex, 'output_hash' => $result->outputHash->hex, 'canonical_json' => $result->canonicalJson,
+                ]), 2);
+            }
+
             return new VersionedPayload(CanonicalJson::encode([
-                'physical_call_id' => $result->physicalCallId->value, 'remote_job_id' => $result->remoteJobId->value,
-                'source_hash' => $result->sourceHash->hex, 'output_hash' => $result->outputHash->hex, 'canonical_json' => $result->canonicalJson,
-            ]), 2);
+                'physical_call_id' => $result->physicalCallId->value,
+                'remote_job_id' => $result->remoteJobId->value,
+                'source_hash' => $result->sourceHash->hex,
+                'output_hash' => $result->outputHash->hex,
+                'canonical_json' => $result->canonicalJson,
+                'reask_attempts' => $result->reaskAttempts,
+                'reask_reason' => $result->reaskReason,
+                'cumulative_reask_cost_usd' => $result->cumulativeReaskCostUsd,
+            ]), 3);
         }
         if (! $result instanceof ExtractionCompleted) {
             throw new \InvalidArgumentException('Unexpected extraction result.');
@@ -192,6 +323,21 @@ final class ExtractionStageCodec implements StagePayloadCodec
 
             return new DocumentExtractionCompleted(new ProcessUuid($r->string('physical_call_id')), new ProcessUuid($r->string('remote_job_id')),
                 new ContentHash($r->string('source_hash')), new ContentHash($r->string('output_hash')), $r->string('canonical_json'));
+        }
+        if ($payload->schemaVersion === 3 && $payload->json !== null) {
+            $r = PayloadReader::json($payload->json);
+            $r->keys(['physical_call_id', 'remote_job_id', 'source_hash', 'output_hash', 'canonical_json', 'reask_attempts', 'reask_reason', 'cumulative_reask_cost_usd']);
+
+            return new DocumentExtractionCompleted(
+                physicalCallId: new ProcessUuid($r->string('physical_call_id')),
+                remoteJobId: new ProcessUuid($r->string('remote_job_id')),
+                sourceHash: new ContentHash($r->string('source_hash')),
+                outputHash: new ContentHash($r->string('output_hash')),
+                canonicalJson: $r->string('canonical_json'),
+                reaskAttempts: $r->integer('reask_attempts'),
+                reaskReason: is_string($r->object->reask_reason) ? $r->object->reask_reason : null,
+                cumulativeReaskCostUsd: $r->string('cumulative_reask_cost_usd'),
+            );
         }
         if ($payload->schemaVersion !== 1 || $payload->json === null) {
             throw new \InvalidArgumentException('Unsupported extraction result codec.');

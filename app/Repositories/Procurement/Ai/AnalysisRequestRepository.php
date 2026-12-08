@@ -55,6 +55,12 @@ final class AnalysisRequestRepository
 
     private const int MAX_FILE_POLLS = 10;
 
+    private const string RUN_REPAIR_STATE_GROUP = 'llm_run_repair_state';
+
+    private const string DOC_REPAIR_STATE_GROUP = 'llm_doc_repair_state';
+
+    private const string BUDGET_FRACTION = '0.35';
+
     public function __construct(private readonly ProcessPayloadCodec $codec) {}
 
     public function linkLocked(ExecutionLease $lease, ProcessUuid $run, AuthorizedProviderOperation $operation, ProcessUuid $linkId): void
@@ -932,6 +938,351 @@ final class AnalysisRequestRepository
         } catch (\JsonException) {
             return null;
         }
+    }
+
+    /**
+     * Settled cumulative cost (USD, scale 8) for primary (non-repair) calls of a document version.
+     * Returns null when no priced primary call has settled yet.
+     */
+    public function settledPrimaryCostUsd(int $documentVersionId): ?string
+    {
+        if (! Schema::hasTable('llm_provider_calls')
+            || ! Schema::hasTable('prc_analysis_llm_requests')
+            || ! Schema::hasTable('prc_analysis_runs')) {
+            return null;
+        }
+
+        $repairCallIds = $this->docRepairState($documentVersionId)['physical_call_ids'];
+        /** @var list<\stdClass> $rows */
+        $rows = DB::select(
+            'SELECT DISTINCT c.physical_call_id::text AS physical_call_id,
+                    COALESCE(c.cost_actual, b.settled_amount)::text AS settled_cost
+             FROM llm_provider_calls c
+             JOIN prc_analysis_llm_requests l ON l.physical_call_id = c.physical_call_id
+             JOIN prc_analysis_runs r ON r.id = l.analysis_run_id
+             LEFT JOIN llm_budget_reservations b ON b.operation_id = c.physical_call_id
+             WHERE r.document_version_id = ?
+               AND (c.cost_actual IS NOT NULL OR b.settled_amount IS NOT NULL)',
+            [$documentVersionId],
+        );
+
+        $sum = '0.00000000';
+        $counted = 0;
+        foreach ($rows as $row) {
+            $callId = is_string($row->physical_call_id ?? null) ? $row->physical_call_id : '';
+            if (in_array($callId, $repairCallIds, true)) {
+                continue;
+            }
+            $settledCost = is_string($row->settled_cost ?? null) && is_numeric($row->settled_cost)
+                ? $row->settled_cost
+                : null;
+            if ($settledCost === null) {
+                continue;
+            }
+            $sum = bcadd($sum, $settledCost, 8);
+            $counted++;
+        }
+
+        return $counted > 0 ? $sum : null;
+    }
+
+    /** @return numeric-string */
+    public function cumulativeRepairCostUsd(int $documentVersionId): string
+    {
+        $state = $this->docRepairState($documentVersionId);
+        $sum = '0.00000000';
+        $resolvedIds = [];
+
+        if ($state['physical_call_ids'] !== []
+            && Schema::hasTable('llm_provider_calls')) {
+            $placeholders = implode(',', array_fill(0, count($state['physical_call_ids']), '?'));
+            /** @var list<\stdClass> $rows */
+            $rows = DB::select(
+                "SELECT c.physical_call_id::text AS physical_call_id,
+                        COALESCE(c.cost_actual, b.settled_amount, b.upper_bound)::text AS cost
+                 FROM llm_provider_calls c
+                 LEFT JOIN llm_budget_reservations b ON b.operation_id = c.physical_call_id
+                 WHERE c.physical_call_id::text IN ({$placeholders})",
+                $state['physical_call_ids'],
+            );
+            foreach ($rows as $row) {
+                $callId = is_string($row->physical_call_id ?? null) ? $row->physical_call_id : '';
+                if ($callId !== '') {
+                    $resolvedIds[$callId] = true;
+                }
+                if (is_string($row->cost ?? null) && is_numeric($row->cost)) {
+                    $sum = bcadd($sum, $row->cost, 8);
+                }
+            }
+        }
+
+        if ($resolvedIds === []) {
+            return $state['reserved_cost_usd'];
+        }
+
+        // Add any pre-reserved amounts whose physical calls are not yet in the ledger.
+        $unresolvedCost = $state['reserved_by_key_cost_usd'];
+
+        return bccomp($sum, $unresolvedCost, 8) >= 0 ? $sum : $unresolvedCost;
+    }
+
+    public function documentRepairAttempts(int $documentVersionId): int
+    {
+        return $this->docRepairState($documentVersionId)['attempts'];
+    }
+
+    /**
+     * Atomically checks document-level max-1 repair limit and 35% budget allowance, and reserves
+     * before dispatching to the provider ledger. Idempotent for an identical `$repairKey`.
+     *
+     * @return array{allowed: bool, reason: string, attempts: int, cumulative_cost_usd: string}
+     */
+    public function authorizeAndReserveRepair(
+        int $documentVersionId,
+        string $repairKey,
+        ?string $primaryCostUsd,
+        ?string $repairUpperBoundUsd,
+        int $maxReasks = 1,
+        ?string $physicalCallId = null,
+    ): array {
+        if (! Schema::hasTable('prc_settings')) {
+            return [
+                'allowed' => false,
+                'reason' => 'budget_pricing_unavailable',
+                'attempts' => 0,
+                'cumulative_cost_usd' => '0.00000000',
+            ];
+        }
+
+        $runner = function () use ($documentVersionId, $repairKey, $primaryCostUsd, $repairUpperBoundUsd, $maxReasks, $physicalCallId): array {
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                DB::statement('SELECT pg_advisory_xact_lock(?)', [7_100_000_000 + $documentVersionId]);
+            }
+
+            $state = $this->docRepairState($documentVersionId);
+            $effectiveLimit = min(1, max(0, $maxReasks));
+            $cumulative = $this->cumulativeRepairCostUsd($documentVersionId);
+
+            if ($repairKey !== '' && in_array($repairKey, $state['reserved_keys'], true)) {
+                if ($physicalCallId !== null && $physicalCallId !== '' && ! in_array($physicalCallId, $state['physical_call_ids'], true)) {
+                    $state['physical_call_ids'][] = $physicalCallId;
+                    $this->persistDocRepairState($documentVersionId, $state);
+                }
+
+                return [
+                    'allowed' => true,
+                    'reason' => 'reask_approved',
+                    'attempts' => $state['attempts'],
+                    'cumulative_cost_usd' => $cumulative,
+                ];
+            }
+
+            if ($state['attempts'] >= $effectiveLimit) {
+                $state['last_reason'] = 'reask_exhausted';
+                $this->persistDocRepairState($documentVersionId, $state);
+
+                return [
+                    'allowed' => false,
+                    'reason' => 'reask_exhausted',
+                    'attempts' => $state['attempts'],
+                    'cumulative_cost_usd' => $cumulative,
+                ];
+            }
+
+            if ($primaryCostUsd === null || $repairUpperBoundUsd === null
+                || ! is_numeric($primaryCostUsd) || ! is_numeric($repairUpperBoundUsd)
+                || bccomp($primaryCostUsd, '0', 8) < 0 || bccomp($repairUpperBoundUsd, '0', 8) < 0
+                || (bccomp($primaryCostUsd, '0', 8) === 0 && bccomp($repairUpperBoundUsd, '0', 8) === 0)) {
+                $state['last_reason'] = 'budget_pricing_unavailable';
+                $this->persistDocRepairState($documentVersionId, $state);
+
+                return [
+                    'allowed' => false,
+                    'reason' => 'budget_pricing_unavailable',
+                    'attempts' => $state['attempts'],
+                    'cumulative_cost_usd' => $cumulative,
+                ];
+            }
+
+            $allowance = bcmul($primaryCostUsd, self::BUDGET_FRACTION, 8);
+            $projected = bcadd($cumulative, $repairUpperBoundUsd, 8);
+            if (bccomp($projected, $allowance, 8) > 0) {
+                $state['last_reason'] = 'budget_cap_exceeded';
+                $this->persistDocRepairState($documentVersionId, $state);
+
+                return [
+                    'allowed' => false,
+                    'reason' => 'budget_cap_exceeded',
+                    'attempts' => $state['attempts'],
+                    'cumulative_cost_usd' => $cumulative,
+                ];
+            }
+
+            $state['attempts']++;
+            $state['reserved_cost_usd'] = $projected;
+            $state['reserved_by_key_cost_usd'] = $projected;
+            $state['last_reason'] = 'reask_approved';
+            if ($repairKey !== '') {
+                $state['reserved_keys'][] = $repairKey;
+            }
+            if ($physicalCallId !== null && $physicalCallId !== '' && ! in_array($physicalCallId, $state['physical_call_ids'], true)) {
+                $state['physical_call_ids'][] = $physicalCallId;
+            }
+            $this->persistDocRepairState($documentVersionId, $state);
+
+            return [
+                'allowed' => true,
+                'reason' => 'reask_approved',
+                'attempts' => $state['attempts'],
+                'cumulative_cost_usd' => $projected,
+            ];
+        };
+
+        return DB::transactionLevel() > 0 ? $runner() : DB::transaction($runner);
+    }
+
+    public function recordRepairPhysicalCall(int $documentVersionId, string $physicalCallId): void
+    {
+        if ($physicalCallId === '' || ! Schema::hasTable('prc_settings')) {
+            return;
+        }
+        $state = $this->docRepairState($documentVersionId);
+        if (! in_array($physicalCallId, $state['physical_call_ids'], true)) {
+            $state['physical_call_ids'][] = $physicalCallId;
+            $this->persistDocRepairState($documentVersionId, $state);
+        }
+    }
+
+    public function recordRunRepairState(ProcessUuid $runId, int $attempts, ?string $reason): void
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $now = now();
+        $payload = json_encode([
+            'attempts' => max(0, $attempts),
+            'reason' => $reason,
+            'updated_at' => $now->toIso8601String(),
+        ], JSON_THROW_ON_ERROR);
+
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::RUN_REPAIR_STATE_GROUP, 'name' => $runId->value],
+            ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
+        );
+    }
+
+    /** @return ?array{attempts: int, reason: ?string} */
+    public function runRepairState(ProcessUuid $runId): ?array
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::RUN_REPAIR_STATE_GROUP)
+            ->where('name', $runId->value)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $rawAttempts = $decoded['attempts'] ?? 0;
+
+        return [
+            'attempts' => max(0, is_int($rawAttempts) || is_numeric($rawAttempts) ? (int) $rawAttempts : 0),
+            'reason' => is_string($decoded['reason'] ?? null) && $decoded['reason'] !== '' ? $decoded['reason'] : null,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     attempts: int,
+     *     reserved_cost_usd: numeric-string,
+     *     reserved_by_key_cost_usd: numeric-string,
+     *     last_reason: ?string,
+     *     reserved_keys: list<string>,
+     *     physical_call_ids: list<string>
+     * }
+     */
+    private function docRepairState(int $documentVersionId): array
+    {
+        $empty = [
+            'attempts' => 0,
+            'reserved_cost_usd' => '0.00000000',
+            'reserved_by_key_cost_usd' => '0.00000000',
+            'last_reason' => null,
+            'reserved_keys' => [],
+            'physical_call_ids' => [],
+        ];
+
+        if (! Schema::hasTable('prc_settings')) {
+            return $empty;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::DOC_REPAIR_STATE_GROUP)
+            ->where('name', (string) $documentVersionId)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return $empty;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)) {
+            return $empty;
+        }
+
+        $rawReserved = $decoded['reserved_cost_usd'] ?? null;
+        $reservedCost = is_string($rawReserved) && is_numeric($rawReserved)
+            ? bcadd($rawReserved, '0', 8)
+            : '0.00000000';
+        $rawByKey = $decoded['reserved_by_key_cost_usd'] ?? null;
+        $byKeyCost = is_string($rawByKey) && is_numeric($rawByKey)
+            ? bcadd($rawByKey, '0', 8)
+            : $reservedCost;
+        $rawAttempts = $decoded['attempts'] ?? 0;
+
+        return [
+            'attempts' => max(0, is_int($rawAttempts) || is_numeric($rawAttempts) ? (int) $rawAttempts : 0),
+            'reserved_cost_usd' => $reservedCost,
+            'reserved_by_key_cost_usd' => $byKeyCost,
+            'last_reason' => is_string($decoded['last_reason'] ?? null) && $decoded['last_reason'] !== '' ? $decoded['last_reason'] : null,
+            'reserved_keys' => array_values(array_filter(
+                array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : '', is_array($decoded['reserved_keys'] ?? null) ? $decoded['reserved_keys'] : []),
+                static fn (string $v): bool => $v !== '',
+            )),
+            'physical_call_ids' => array_values(array_filter(
+                array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : '', is_array($decoded['physical_call_ids'] ?? null) ? $decoded['physical_call_ids'] : []),
+                static fn (string $v): bool => $v !== '',
+            )),
+        ];
+    }
+
+    /**
+     * @param  array{
+     *     attempts: int,
+     *     reserved_cost_usd: string,
+     *     reserved_by_key_cost_usd: string,
+     *     last_reason: ?string,
+     *     reserved_keys: list<string>,
+     *     physical_call_ids: list<string>
+     * }  $state
+     */
+    private function persistDocRepairState(int $documentVersionId, array $state): void
+    {
+        $now = now();
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::DOC_REPAIR_STATE_GROUP, 'name' => (string) $documentVersionId],
+            ['locked' => false, 'payload' => json_encode($state, JSON_THROW_ON_ERROR), 'created_at' => $now, 'updated_at' => $now],
+        );
     }
 
     private function link(LedgerRow $row): AnalysisRequestLink

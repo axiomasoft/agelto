@@ -17,6 +17,9 @@ final readonly class DocumentExtractionCompleted implements ValidatedStageResult
         public ContentHash $sourceHash,
         public ContentHash $outputHash,
         public string $canonicalJson,
+        public int $reaskAttempts = 0,
+        public ?string $reaskReason = null,
+        public string $cumulativeReaskCostUsd = '0.00000000',
     ) {}
 
     public function stage(): StageCode

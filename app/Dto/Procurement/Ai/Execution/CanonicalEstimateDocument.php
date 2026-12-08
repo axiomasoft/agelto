@@ -9,11 +9,16 @@ use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
 use App\Dto\Procurement\Ai\Output\FlatTotalNode;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
+use App\Dto\Procurement\Ai\Verification\ReaskBudgetContext;
+use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
+use App\Dto\Procurement\Ai\Verification\VerificationContext;
+use App\Dto\Procurement\Ai\Verification\VerificationResult;
 use App\Dto\Procurement\Analyzers\Estimate\RowAttributes;
 use App\Dto\Procurement\Analyzers\Estimate\RowModifier;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateTarget;
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Enums\Procurement\Estimate\ModifierKind;
 use App\Enums\Procurement\Estimate\ResourceType;
 use App\Enums\Procurement\Estimate\RowType;
@@ -23,6 +28,8 @@ use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Analyzers\Estimate\Core\EstimateAttributes;
 use App\Services\Procurement\Analyzers\Estimate\Core\UnitNormalizer;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
+use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 
 /**
  * Normalized records with source positions; database identities are assigned by EstimateWriter.
@@ -42,8 +49,16 @@ final readonly class CanonicalEstimateDocument
      */
     public function __construct(public array $header, public array $sections, public array $subsections, public array $workTypes, public array $items, public array $resources, public array $totals) {}
 
-    public static function fromStitched(StitchedEstimate $estimate, ?int $procurementId, ?int $platformId): self
-    {
+    public static function fromStitched(
+        StitchedEstimate $estimate,
+        ?int $procurementId,
+        ?int $platformId,
+        ?string $analysisTrack = null,
+        ?int $reaskAttempts = null,
+        ?string $reaskReason = null,
+        ?VerificationResult $verificationResult = null,
+        ?VerificationContext $verificationContext = null,
+    ): self {
         $run = $estimate->plan->run;
         $chunks = [];
         foreach ([...array_values($estimate->rowChunks), ...array_values($estimate->totalChunks)] as $ids) {
@@ -77,6 +92,29 @@ final readonly class CanonicalEstimateDocument
         ], static fn (mixed $value): bool => $value !== null);
         $passportJson = $passportData === [] ? null : CanonicalJson::encode($passportData);
 
+        if ($verificationResult === null) {
+            $verifiable = VerifiableEstimate::fromStitched(
+                estimate: $estimate,
+                passportOverrides: $passportData,
+                totalAmount: $totalAmount,
+                analysisTrack: $analysisTrack,
+            );
+            $arithmeticCtx = $verificationContext ?? new VerificationContext(
+                overrideLineToleranceRub: $run->recipe->arithmetic?->roundingTolerance,
+                overrideCoefficientToleranceRub: $run->recipe->arithmetic?->coefficientTolerance,
+            );
+            $verificationResult = (new EstimateArithmeticVerifier)->verify($verifiable, $arithmeticCtx);
+        }
+
+        [$validationStatus, $validationNotes] = self::resolvePublicationValidation(
+            verificationResult: $verificationResult,
+            analysisTrack: $analysisTrack,
+            reaskAttempts: $reaskAttempts,
+            reaskReason: $reaskReason,
+            deterministicNative: true,
+            includeCoverageNote: false,
+        );
+
         $header = [
             'uuid' => ProcessUuid::derived('published-estimate:'.$run->id->value.':'.$estimate->plan->estimateOrdinal)->value,
             'analysis_id' => null, 'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
@@ -92,7 +130,8 @@ final readonly class CanonicalEstimateDocument
             'rows_expected' => $estimate->plan->required instanceof RowRange
                 ? $estimate->plan->required->end - $estimate->plan->required->start : null,
             'rows_extracted' => count(array_filter($estimate->rows, static fn ($row): bool => $row->row->row_type === RowType::Item)),
-            'validation_status' => 'valid',
+            'validation_status' => $validationStatus,
+            'validation_notes' => $validationNotes,
             ...self::provenance($estimate, array_values($chunks), null),
         ];
         $sectionPosition = $subsectionPosition = null;
@@ -166,8 +205,19 @@ final readonly class CanonicalEstimateDocument
      *     total_provenance?: array<int|string, array<int|string, int>>
      * }  $sliceProvenance
      */
-    public static function fromAttached(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform, array $sliceProvenance = []): self
-    {
+    public static function fromAttached(
+        AnalysisRunSnapshot $run,
+        array $estimate,
+        array $source,
+        ?int $procurement,
+        ?int $platform,
+        array $sliceProvenance = [],
+        ?string $analysisTrack = null,
+        ?int $reaskAttempts = null,
+        ?string $reaskReason = null,
+        ?VerificationResult $verificationResult = null,
+        ?VerificationContext $verificationContext = null,
+    ): self {
         return self::mapEstimateArray(
             run: $run,
             estimate: $estimate,
@@ -176,6 +226,11 @@ final readonly class CanonicalEstimateDocument
             platform: $platform,
             deterministicNative: false,
             sliceProvenance: $sliceProvenance,
+            analysisTrack: $analysisTrack,
+            reaskAttempts: $reaskAttempts,
+            reaskReason: $reaskReason,
+            verificationResult: $verificationResult,
+            verificationContext: $verificationContext,
         );
     }
 
@@ -183,8 +238,14 @@ final readonly class CanonicalEstimateDocument
      * @param  AttachedEstimate  $estimate
      * @param  array<string, mixed>  $source
      */
-    public static function fromNative(AnalysisRunSnapshot $run, array $estimate, array $source, ?int $procurement, ?int $platform): self
-    {
+    public static function fromNative(
+        AnalysisRunSnapshot $run,
+        array $estimate,
+        array $source,
+        ?int $procurement,
+        ?int $platform,
+        ?VerificationResult $verificationResult = null,
+    ): self {
         return self::mapEstimateArray(
             run: $run,
             estimate: $estimate,
@@ -192,6 +253,10 @@ final readonly class CanonicalEstimateDocument
             procurement: $procurement,
             platform: $platform,
             deterministicNative: true,
+            analysisTrack: 'track_1_native',
+            reaskAttempts: 0,
+            reaskReason: null,
+            verificationResult: $verificationResult,
         );
     }
 
@@ -228,6 +293,11 @@ final readonly class CanonicalEstimateDocument
         ?int $platform,
         bool $deterministicNative,
         array $sliceProvenance = [],
+        ?string $analysisTrack = null,
+        ?int $reaskAttempts = null,
+        ?string $reaskReason = null,
+        ?VerificationResult $verificationResult = null,
+        ?VerificationContext $verificationContext = null,
     ): self {
         /** @var array<string, string> $resourceSourceLocations */
         $resourceSourceLocations = [];
@@ -433,6 +503,27 @@ final readonly class CanonicalEstimateDocument
                 'rows_expected' => $passport['rows_expected'],
             ], static fn (mixed $value): bool => $value !== null));
         }
+        if ($verificationResult === null) {
+            $arithmeticCtx = $verificationContext ?? new VerificationContext(
+                overrideLineToleranceRub: $run->recipe->arithmetic?->roundingTolerance,
+                overrideCoefficientToleranceRub: $run->recipe->arithmetic?->coefficientTolerance,
+            );
+            $verificationResult = (new EstimateArithmeticVerifier)->verifyAttached(
+                $estimate,
+                $arithmeticCtx,
+                $analysisTrack ?? ($deterministicNative ? 'track_1_native' : null),
+            );
+        }
+
+        [$validationStatus, $validationNotes] = self::resolvePublicationValidation(
+            verificationResult: $verificationResult,
+            analysisTrack: $analysisTrack ?? ($deterministicNative ? 'track_1_native' : null),
+            reaskAttempts: $reaskAttempts,
+            reaskReason: $reaskReason,
+            deterministicNative: $deterministicNative,
+            includeCoverageNote: ! $deterministicNative,
+        );
+
         $header = [
             'uuid' => ProcessUuid::derived('published-estimate:'.$run->id->value.':'.$estimate['ordinal'])->value,
             'analysis_id' => null, 'analysis_run_id' => $run->id->value, 'document_version_id' => $run->documentVersionId,
@@ -456,12 +547,81 @@ final readonly class CanonicalEstimateDocument
             'source_page_start' => $estimate['source_page_start'] ?? null, 'source_page_end' => $estimate['source_page_end'] ?? null,
             'rows_expected' => $deterministicNative ? ($passport['rows_expected'] ?? count($items)) : null,
             'rows_extracted' => count($items),
-            'validation_status' => $deterministicNative ? 'valid' : 'valid_unverified_coverage',
-            'validation_notes' => $deterministicNative ? null : CanonicalJson::encode([AttachedEstimateContract::COVERAGE_NOTE]),
-            ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null, $sliceReceipts !== [] ? null : null),
+            'validation_status' => $validationStatus,
+            'validation_notes' => $validationNotes,
+            ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null),
         ];
 
         return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals);
+    }
+
+    /**
+     * Evaluates terminal ReaskPolicy outcome for publication (never discarding unresolved estimates).
+     *
+     * @return array{0: string, 1: string|null}
+     */
+    private static function resolvePublicationValidation(
+        VerificationResult $verificationResult,
+        ?string $analysisTrack,
+        ?int $reaskAttempts,
+        ?string $reaskReason,
+        bool $deterministicNative,
+        bool $includeCoverageNote,
+    ): array {
+        $hasDiscrepancy = $verificationResult->hasMonetaryDiscrepancy();
+        $isNonAdditiveKs3 = ($verificationResult->metadata['non_additive_with_estimates'] ?? false) === true;
+
+        if ($hasDiscrepancy) {
+            $effectiveAttempts = $reaskAttempts ?? 0;
+            $decision = (new ReaskPolicy)->decide(
+                $verificationResult,
+                new ReaskBudgetContext(
+                    reaskCount: $effectiveAttempts,
+                    primaryCostUsd: null,
+                    reaskEstimatedCostUsd: null,
+                    analysisTrack: $analysisTrack,
+                ),
+            );
+            $status = ($decision->terminalStatus ?? EstimateValidationStatus::ArithmeticDiscrepancyFlagged)->value;
+            $notes = $decision->structuredValidationNotes ?? $verificationResult->structuredValidationNotes(
+                reaskReason: $reaskReason ?? $decision->reason,
+                reaskAttempts: $effectiveAttempts,
+            );
+            if ($reaskReason !== null) {
+                $notes['reask_reason'] = $reaskReason;
+            }
+            $notes['reask_attempts'] = $effectiveAttempts;
+            $notes['status'] = $status;
+            if ($includeCoverageNote) {
+                $notes['coverage_note'] = AttachedEstimateContract::COVERAGE_NOTE;
+            }
+
+            return [$status, CanonicalJson::encode($notes)];
+        }
+
+        if ($verificationResult->status !== EstimateValidationStatus::Valid) {
+            $notes = $verificationResult->structuredValidationNotes($reaskReason, $reaskAttempts);
+            if ($includeCoverageNote) {
+                $notes['coverage_note'] = AttachedEstimateContract::COVERAGE_NOTE;
+            }
+
+            return [$verificationResult->status->value, CanonicalJson::encode($notes)];
+        }
+
+        $status = $deterministicNative ? 'valid' : 'valid_unverified_coverage';
+        if ($verificationResult->diagnostics !== [] || $isNonAdditiveKs3 || $reaskAttempts > 0 || $reaskReason !== null) {
+            $notes = $verificationResult->structuredValidationNotes($reaskReason, $reaskAttempts);
+            if ($includeCoverageNote) {
+                $notes['coverage_note'] = AttachedEstimateContract::COVERAGE_NOTE;
+            }
+
+            return [$status, CanonicalJson::encode($notes)];
+        }
+
+        return [
+            $status,
+            $includeCoverageNote ? CanonicalJson::encode([AttachedEstimateContract::COVERAGE_NOTE]) : null,
+        ];
     }
 
     /**

@@ -280,7 +280,7 @@ final readonly class NativeEstimateTrack
         $result = ['estimates' => [$estimate]];
 
         try {
-            return $this->contract->validate(CanonicalJson::encode($result), $this->schema(), null);
+            return $this->contract->validateStructure(CanonicalJson::encode($result), $this->schema());
         } catch (\Throwable $failure) {
             throw new NativeParseException('contract_validation_failed', 'Native estimate failed canonical contract validation: '.$failure->getMessage(), $failure);
         }

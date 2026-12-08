@@ -24,6 +24,36 @@ final class AnchoredEstimateRow extends Data
         public int $page_index,
         #[Description('содержимое строки сметы.')]
         public EstimateRow $row,
+        #[Description('фонд оплаты труда (ФОТ) по строке в текущих ценах (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $fot_curr = null,
+        #[Description('базовая ставка НР в % (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $nr_rate_base = null,
+        #[Description('коэффициент к ставке НР (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $nr_coeff = null,
+        #[Description('применённая ставка НР в % (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $nr_rate_applied = null,
+        #[Description('сумма НР по строке (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $nr_amount = null,
+        #[Description('номер пункта таблицы НР 812/пр.')]
+        #[SchemaConstraints(['minimum' => 1])]
+        public ?int $nr_table_item = null,
+        #[Description('базовая ставка СП в % (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $sp_rate_base = null,
+        #[Description('коэффициент к ставке СП (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $sp_coeff = null,
+        #[Description('применённая ставка СП в % (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $sp_rate_applied = null,
+        #[Description('сумма СП по строке (decimal-строка).')]
+        #[SchemaConstraints(['pattern' => MoneyDecimal::PATTERN, 'maxLength' => 80])]
+        public ?string $sp_amount = null,
     ) {}
 
     public function isLineItem(): bool

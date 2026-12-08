@@ -17,15 +17,21 @@ use App\Dto\Procurement\Ai\Output\QuantityDecimal;
 use App\Dto\Procurement\Ai\Planning\AnalysisWindowPlan;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
+use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Schema\CanonicalJson;
+use Illuminate\Support\Facades\Schema;
 
 /** Deterministic merge: read-only overlap context and split boundary reconciliation by (source_position_number, source_anchor). */
 final class ChunkStitcher
 {
-    /** @param list<ValidatedChunk> $chunks */
-    public function stitch(AnalysisWindowPlan $plan, array $chunks): StitchedEstimate
+    /**
+     * @param  list<ValidatedChunk>  $chunks
+     * @param  array<string, mixed>|null  $passportOverride
+     */
+    public function stitch(AnalysisWindowPlan $plan, array $chunks, ?array $passportOverride = null): StitchedEstimate
     {
         if ($chunks === [] || count($chunks) > 4096) {
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
@@ -184,6 +190,7 @@ final class ChunkStitcher
             estimateOrdinal: $plan->estimateOrdinal,
             sourceAnchors: $anchors,
             blankPages: $plan->run->source->blankPages ?? [],
+            checkPositionTotals: false,
             arithmetic: $plan->run->recipe->arithmetic,
             allowEmptySubslice: false,
             validateTotalParents: true,
@@ -199,6 +206,14 @@ final class ChunkStitcher
             throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
 
+        $mergedOverride = $passportOverride ?? [];
+        if ($mergedPassport !== []) {
+            $mergedOverride = [...$mergedPassport, ...$mergedOverride];
+        }
+        $passport = $this->resolveStitchedPassport($plan, $mergedOverride === [] ? null : $mergedOverride);
+        $resolvedEstimateNumber = $estimateNumber
+            ?? (is_string($passport['document_number'] ?? null) && $passport['document_number'] !== '' ? $passport['document_number'] : null);
+
         return new StitchedEstimate(
             plan: $plan,
             rows: $ordered,
@@ -206,9 +221,67 @@ final class ChunkStitcher
             rowChunks: $rowChunks,
             totalChunks: $totalChunks,
             reconciledBoundaries: array_keys($reconciled),
-            estimateNumber: $estimateNumber,
-            passport: $mergedPassport === [] ? null : $mergedPassport,
+            estimateNumber: $resolvedEstimateNumber,
+            passport: $passport,
         );
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $passportOverride
+     * @return array<string, mixed>|null
+     */
+    private function resolveStitchedPassport(AnalysisWindowPlan $plan, ?array $passportOverride): ?array
+    {
+        $passport = $passportOverride ?? [];
+
+        try {
+            if (Schema::hasTable('prc_analysis_runs')) {
+                $row = LedgerRow::one(
+                    'SELECT screening_result::text AS screening_result, analysis_track FROM prc_analysis_runs WHERE id = ?',
+                    [$plan->run->id->value],
+                );
+                if ($row !== null) {
+                    $rawScreening = $row->nullableString('screening_result');
+                    if (is_string($rawScreening) && $rawScreening !== '') {
+                        $decoded = json_decode($rawScreening, true);
+                        if (is_array($decoded)) {
+                            $subtype = $decoded['estimate_subtype'] ?? null;
+                            if (is_string($subtype) && $subtype !== '' && ! is_string($passport['estimate_subtype'] ?? null)) {
+                                $passport['estimate_subtype'] = $subtype;
+                            }
+                            if (is_string($decoded['document_type'] ?? null) && ! is_string($passport['document_type'] ?? null)) {
+                                $passport['document_type'] = $decoded['document_type'];
+                            }
+                        }
+                    }
+                    if (! is_string($passport['analysis_track'] ?? null) && ($track = $row->nullableString('analysis_track')) !== null) {
+                        $passport['analysis_track'] = $track;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Pure unit tests without database connection proceed with explicit override only.
+        }
+
+        $subtype = is_string($passport['estimate_subtype'] ?? null) && $passport['estimate_subtype'] !== ''
+            ? $passport['estimate_subtype']
+            : null;
+        if ($subtype !== null) {
+            if (! is_string($passport['estimate_type'] ?? null) || $passport['estimate_type'] === '') {
+                $inferredType = VerifiableEstimate::estimateTypeFromSubtype($subtype);
+                if ($inferredType !== null) {
+                    $passport['estimate_type'] = $inferredType->value;
+                }
+            }
+            if (! is_string($passport['calc_method'] ?? null) || $passport['calc_method'] === '') {
+                $inferredMethod = VerifiableEstimate::calcMethodFromSubtype($subtype);
+                if ($inferredMethod !== null) {
+                    $passport['calc_method'] = $inferredMethod->value;
+                }
+            }
+        }
+
+        return $passport !== [] ? $passport : null;
     }
 
     private function canReconcileBoundaryRow(AnchoredEstimateRow $existing, AnchoredEstimateRow $incoming): bool
@@ -289,6 +362,16 @@ final class ChunkStitcher
             source_anchor: $existing->source_anchor,
             page_index: $existing->page_index,
             row: $merged,
+            fot_curr: $incoming->fot_curr ?? $existing->fot_curr,
+            nr_rate_base: $incoming->nr_rate_base ?? $existing->nr_rate_base,
+            nr_coeff: $incoming->nr_coeff ?? $existing->nr_coeff,
+            nr_rate_applied: $incoming->nr_rate_applied ?? $existing->nr_rate_applied,
+            nr_amount: $incoming->nr_amount ?? $existing->nr_amount,
+            nr_table_item: $incoming->nr_table_item ?? $existing->nr_table_item,
+            sp_rate_base: $incoming->sp_rate_base ?? $existing->sp_rate_base,
+            sp_coeff: $incoming->sp_coeff ?? $existing->sp_coeff,
+            sp_rate_applied: $incoming->sp_rate_applied ?? $existing->sp_rate_applied,
+            sp_amount: $incoming->sp_amount ?? $existing->sp_amount,
         );
     }
 

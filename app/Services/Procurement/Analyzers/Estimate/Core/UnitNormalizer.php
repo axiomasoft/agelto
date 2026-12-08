@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Core;
 
+use App\Support\Numbers\UnitNormalizer as SharedUnitNormalizer;
+
 /**
  * Детерминированная нормализация `unit`: единица измерения контракта LLM остаётся ЦИТАТОЙ документа (SR-15 донора, вне контракта
  * не запрашивается у модели); база и множитель — производные, считает бэкенд. Тотальная функция:
@@ -11,24 +13,16 @@ namespace App\Services\Procurement\Analyzers\Estimate\Core;
  */
 final class UnitNormalizer
 {
-    private const string PATTERN = '/^(\d+(?:[.,]\d+)?)\s*(\S.*)$/u';
-
     /**
+     * `1 000 шт` → `['unit_base' => 'шт', 'unit_multiplier' => '1000']`;
      * `100 м2` → `['unit_base' => 'м2', 'unit_multiplier' => '100']`; множителя нет
-     * (`м3`) или разобрать не удалось (пустая строка, мусор) — `unit_base = $unit`,
+     * (`м3`) или разобрать не удалось (пустая строка, `<= 0`, мусор) — `unit_base = $unit`,
      * `unit_multiplier = '1'`.
      *
-     * @return array{unit_base: ?string, unit_multiplier: string}
+     * @return array{unit_base: ?string, unit_multiplier: numeric-string}
      */
     public static function normalize(?string $unit): array
     {
-        if ($unit !== null && preg_match(self::PATTERN, trim($unit), $matches) === 1) {
-            return [
-                'unit_base' => $matches[2],
-                'unit_multiplier' => str_replace(',', '.', $matches[1]),
-            ];
-        }
-
-        return ['unit_base' => $unit, 'unit_multiplier' => '1'];
+        return SharedUnitNormalizer::normalize($unit);
     }
 }

@@ -9,17 +9,22 @@ use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Dto\Llm\Requests\GenerationResponse;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
+use App\Dto\Llm\Requests\PromptSnapshot;
 use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Llm\Requests\StructuredResult;
 use App\Dto\Llm\Requests\StructuredTask;
+use App\Dto\Llm\Requests\TaskManifest;
+use App\Dto\Llm\Requests\TaskSnapshot;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
+use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
+use App\Dto\Procurement\Ai\Extraction\StitchedEstimate;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
 use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
@@ -39,6 +44,10 @@ use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
+use App\Dto\Procurement\Ai\Verification\ReaskBudgetContext;
+use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
+use App\Dto\Procurement\Ai\Verification\VerifiableEstimate;
+use App\Dto\Procurement\Ai\Verification\VerificationContext;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
@@ -69,6 +78,8 @@ use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\StoragePhase;
+use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Estimate\TotalKind;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
@@ -113,11 +124,14 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Orchestration\CatalogProfileBuilder;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
+use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
+use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
+use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageRegistry;
@@ -128,6 +142,7 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningPolicy;
 use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
+use App\Support\Numbers\EstimateBcMath;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -166,6 +181,9 @@ final class ParseEstimateCommand extends Command
         private readonly CanonicalSchemaValidator $schemaValidator,
         private readonly ProviderSchemaCompiler $schemaCompiler,
         private readonly EvalMetrics $evalMetrics,
+        private readonly EstimateArithmeticVerifier $arithmeticVerifier = new EstimateArithmeticVerifier,
+        private readonly ChunkStitcher $chunkStitcher = new ChunkStitcher,
+        private readonly ReaskPolicy $reaskPolicy = new ReaskPolicy,
     ) {
         parent::__construct();
     }
@@ -364,13 +382,13 @@ final class ParseEstimateCommand extends Command
         ?string $defaultGoldPath,
     ): int {
         $capRaw = $this->optionNullableString('cap');
-        if ($capRaw === null || ! is_numeric($capRaw) || (float) $capRaw <= 0.0) {
+        $capParsed = $capRaw !== null ? EstimateBcMath::parse($capRaw) : null;
+        if ($capParsed === null || bccomp($capParsed, '0', 8) <= 0) {
             $this->error('Режим --live требует явного положительного --cap=<USD>.');
 
             return self::FAILURE;
         }
-        /** @var numeric-string $capUsd */
-        $capUsd = number_format((float) $capRaw, 8, '.', '');
+        $capUsd = bcadd($capParsed, '0', 8);
 
         $profileOption = $this->optionNullableString('profile');
 
@@ -453,10 +471,11 @@ final class ParseEstimateCommand extends Command
         $openLease = null;
 
         try {
-            /** @var numeric-string $totalCost */
             $totalCost = '0.00000000';
+            $primaryExtractCost = '0.00000000';
             $usageTotals = ['uncached_input' => 0, 'cached_input' => 0, 'output' => 0, 'thinking' => 0];
             $extractedEstimates = [];
+            $extractedRanges = [];
 
             $wholeRange = new PageRange(0, $manifest->pageCount);
             $screeningLease = $this->admitAndClaimCliWork($screeningWorkId, StageCode::Screening, $run, 'screening', $connection->pricing->upperBound);
@@ -621,6 +640,9 @@ final class ParseEstimateCommand extends Command
             });
 
             $stitcher = app(ChunkStitcher::class);
+            $screeningMetadata = ! $screeningData instanceof LegacyScreeningResult && $screeningData->estimate_subtype !== null
+                ? ['estimate_subtype' => $screeningData->estimate_subtype->value]
+                : [];
             foreach ($planEntries as ['plan' => $windowPlan, 'work_ids' => $workIds]) {
                 foreach ($windowPlan->windows as $window) {
                     $windowWorkId = $workIds[$window->id->value];
@@ -660,6 +682,8 @@ final class ParseEstimateCommand extends Command
                         return self::FAILURE;
                     }
                     $totalCost = bcadd($totalCost, $windowOutcome['settled_cost'], 8);
+                    $primaryExtractCost = bcadd($primaryExtractCost, $windowOutcome['settled_cost'], 8);
+                    $extractedRanges[] = $windowRange;
                     $validation = $windowOutcome['validation'];
                     $validationData = $validation?->data;
                     if (! $validationData instanceof ExtractionOutput
@@ -740,7 +764,35 @@ final class ParseEstimateCommand extends Command
                 ];
             }
 
-            return $this->emitLiveSuccess($sourcePath, $format, $connection, $usageTotals, $totalCost, $extractedEstimates, $defaultGoldPath);
+            $verificationSummary = $extractedEstimates !== []
+                ? $this->verifyExtractedChunks(
+                    chunks: $extractedEstimates,
+                    passportMetadata: $screeningMetadata,
+                    manifest: $manifest,
+                    windowRanges: $extractedRanges,
+                    recipe: $recipe,
+                    primaryCostUsd: $primaryExtractCost,
+                    reaskCount: 0,
+                    cumulativeReaskCostUsd: '0.00000000',
+                    reaskEstimatedCostUsd: $connection->pricing->upperBound,
+                )
+                : null;
+
+            if ($verificationSummary !== null
+                && is_array($verificationSummary['reask_decision'] ?? null)
+                && ($verificationSummary['reask_decision']['should_reask'] ?? false) === true) {
+                /** @var list<array<string, mixed>> $repairTargets */
+                $repairTargets = is_array($verificationSummary['reask_decision']['targets'] ?? null)
+                    ? array_values(array_filter($verificationSummary['reask_decision']['targets'], 'is_array'))
+                    : [];
+                $verificationSummary['repair_target_range'] = $this->resolveRepairRange($repairTargets, $extractedRanges)->fields();
+                $terminalReason = bccomp(bcadd($totalCost, $connection->pricing->upperBound, 8), $capUsd, 8) > 0
+                    ? 'live_cap_exceeded'
+                    : 'cli_post_stitch_repair_deferred';
+                $verificationSummary = $this->finalizeTerminalCliSummary($verificationSummary, 0, '0.00000000', $terminalReason);
+            }
+
+            return $this->emitLiveSuccess($sourcePath, $format, $connection, $usageTotals, $totalCost, $extractedEstimates, $defaultGoldPath, $verificationSummary);
         } finally {
             $this->cleanupOutstandingCliWork($finalizer, $openLease, $trackedWorkIds);
         }
@@ -749,6 +801,7 @@ final class ParseEstimateCommand extends Command
     /**
      * @param  array{uncached_input: int, cached_input: int, output: int, thinking: int}  $usageTotals
      * @param  list<array<string, mixed>>  $extractedEstimates
+     * @param  array<string, mixed>|null  $verificationSummary
      */
     private function emitLiveSuccess(
         string $sourcePath,
@@ -758,6 +811,7 @@ final class ParseEstimateCommand extends Command
         string $totalCost,
         array $extractedEstimates,
         ?string $defaultGoldPath,
+        ?array $verificationSummary = null,
     ): int {
         $goldPath = $this->optionNullableString('gold') ?? $defaultGoldPath;
         $evalDiff = null;
@@ -777,6 +831,7 @@ final class ParseEstimateCommand extends Command
             'usage' => $usageTotals,
             'settled_cost_usd' => $totalCost,
             'estimates' => $extractedEstimates,
+            'verification' => $verificationSummary,
             'eval_diff' => $evalDiff,
         ];
 
@@ -789,6 +844,11 @@ final class ParseEstimateCommand extends Command
         $this->info("estimate:parse [live] — settled {$totalCost} USD");
         $this->line('Tokens: uncached='.$usageTotals['uncached_input'].', cached='.$usageTotals['cached_input'].', output='.$usageTotals['output'].', thinking='.$usageTotals['thinking']);
         $this->line('Extracted estimates: '.count($extractedEstimates));
+        if ($verificationSummary !== null) {
+            $vStatus = is_string($verificationSummary['status'] ?? null) ? $verificationSummary['status'] : 'unknown';
+            $vDiags = is_array($verificationSummary['diagnostics'] ?? null) ? count($verificationSummary['diagnostics']) : 0;
+            $this->line("Arithmetic verification: {$vStatus} (diagnostics={$vDiags})");
+        }
         if ($evalDiff !== null) {
             $this->line('EvalMetrics F1: '.$evalDiff['overall']['f1'].' (row_coverage='.$evalDiff['row_coverage'].')');
         }
@@ -896,8 +956,7 @@ final class ParseEstimateCommand extends Command
             $usageTotals['thinking'] += $usage->thinking;
         }
         $settled = DB::table('llm_budget_reservations')->where('id', $operation->reservationId)->value('settled_amount');
-        /** @var numeric-string $settledCost */
-        $settledCost = is_string($settled) && is_numeric($settled) ? number_format((float) $settled, 8, '.', '') : '0.00000000';
+        $settledCost = is_string($settled) && is_numeric($settled) ? bcadd($settled, '0', 8) : '0.00000000';
 
         $decoded = $this->executor->decodeGeneration($receipt);
         $validation = $this->validateLiveOutput($validator, $purpose, $run->recipe, $range, $manifest, $decoded, $window);
@@ -958,6 +1017,37 @@ final class ParseEstimateCommand extends Command
 
             return $validator->validate(
                 WindowExtractionTask::for($window, $range),
+                $decoded->modelJson,
+                $decoded->finishReason,
+                unexpectedContent: $decoded->unexpectedContent,
+            );
+        }
+        if ($purpose === TaskPurpose::Repair) {
+            if ($window !== null) {
+                return $validator->validate(
+                    WindowExtractionTask::forRepair($window, $range),
+                    $decoded->modelJson,
+                    $decoded->finishReason,
+                    unexpectedContent: $decoded->unexpectedContent,
+                );
+            }
+
+            return $validator->validate(
+                new StructuredTask(
+                    PageExtractionOutput::class,
+                    $snapshot->prompt,
+                    TaskPurpose::Repair,
+                    new ExtractionSemanticValidator(
+                        expected: $range,
+                        estimateOrdinal: 1,
+                        sourceAnchors: $manifest->anchorsFor($range),
+                        blankPages: $manifest->blankPages,
+                        checkPositionTotals: false,
+                        arithmetic: $recipe->arithmetic ?? ExtractionSemanticValidator::configuredArithmetic(),
+                        allowEmptySubslice: ! ($range->start === 0 && $range->end === $manifest->pageCount),
+                        validateTotalParents: $range->start === 0 && $range->end === $manifest->pageCount,
+                    ),
+                ),
                 $decoded->modelJson,
                 $decoded->finishReason,
                 unexpectedContent: $decoded->unexpectedContent,
@@ -1441,6 +1531,449 @@ final class ParseEstimateCommand extends Command
             AuthHeaderScheme::XGoogApiKey => 'x-goog-api-key: ***',
             AuthHeaderScheme::XApiKey => 'x-api-key: ***',
         };
+    }
+
+    /**
+     * Сшивает перекрывающиеся окна через `ChunkStitcher`, маппит все типизированные поля
+     * в `VerifiableEstimate` / `VerifiableRow`, запускает 4-уровневый `EstimateArithmeticVerifier`
+     * и возвращает решение `ReaskPolicy`.
+     *
+     * @param  list<array<string, mixed>>  $chunks
+     * @param  array<string, mixed>|null  $passportMetadata
+     * @param  list<PageRange>|null  $windowRanges
+     * @return array<string, mixed>
+     */
+    private function verifyExtractedChunks(
+        array $chunks,
+        ?array $passportMetadata = null,
+        ?PageSourceManifest $manifest = null,
+        ?array $windowRanges = null,
+        ?AnalysisRecipe $recipe = null,
+        string $primaryCostUsd = '0.00000000',
+        int $reaskCount = 0,
+        string $cumulativeReaskCostUsd = '0.00000000',
+        ?string $reaskEstimatedCostUsd = null,
+        ?string $analysisTrack = null,
+    ): array {
+        [$anchoredRows, $totalNodes, $mergedPassport, $totalAmount, $currency, $estimateNumber] = $this->stitchChunksForVerification(
+            chunks: $chunks,
+            manifest: $manifest,
+            windowRanges: $windowRanges,
+            recipe: $recipe,
+            passportMetadata: $passportMetadata,
+        );
+
+        $effectivePassport = array_merge($mergedPassport, $passportMetadata ?? []);
+        $resolvedTotalAmount = $totalAmount ?? (is_string($effectivePassport['total_amount'] ?? null) ? $effectivePassport['total_amount'] : null);
+
+        $estimate = VerifiableEstimate::fromAnchored(
+            anchoredRows: $anchoredRows,
+            totalNodes: $totalNodes,
+            passportInput: $effectivePassport,
+            totalAmount: $resolvedTotalAmount,
+            ordinal: 1,
+            currency: $currency,
+            estimateNumber: $estimateNumber,
+            analysisTrack: $analysisTrack,
+        );
+
+        $policy = $recipe?->arithmetic;
+        $ctx = $policy !== null
+            ? new VerificationContext(
+                overrideLineToleranceRub: $policy->roundingTolerance,
+                overrideCoefficientToleranceRub: $policy->coefficientTolerance,
+            )
+            : new VerificationContext;
+
+        $result = $this->arithmeticVerifier->verify($estimate, $ctx);
+        $nextCost = $reaskEstimatedCostUsd ?? $this->estimateLiveRepairCostUsd($primaryCostUsd, count($result->repairTargets), count($estimate->rows));
+        $decision = $this->reaskPolicy->decide($result, new ReaskBudgetContext(
+            reaskCount: $reaskCount,
+            primaryCostUsd: $primaryCostUsd,
+            reaskEstimatedCostUsd: $nextCost,
+            cumulativeReaskCostUsd: $cumulativeReaskCostUsd,
+            analysisTrack: $analysisTrack,
+        ));
+
+        $notes = $decision->structuredValidationNotes ?? $result->structuredValidationNotes(
+            reaskReason: $decision->reason,
+            reaskAttempts: $reaskCount,
+        );
+        if ($decision->terminalStatus !== null) {
+            $notes['status'] = $decision->terminalStatus->value;
+        }
+        $notes['rows_count'] = count($estimate->rows);
+        $notes['reask_decision'] = [
+            'should_reask' => $decision->shouldReask,
+            'reason' => $decision->reason,
+            'purpose' => $decision->purpose,
+            'prompt_step' => $decision->promptStep,
+            'escalation_model' => $decision->escalationModel,
+            'escalation_effort' => $decision->escalationEffort,
+            'targets' => array_map(static fn ($t): array => $t->toArray(), $decision->targets),
+            'repair_payload' => $decision->repairPayload,
+        ];
+
+        return $notes;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $chunks
+     * @param  list<PageRange>|null  $windowRanges
+     * @param  array<string, mixed>|null  $passportMetadata
+     * @return array{0: list<AnchoredEstimateRow>, 1: list<FlatTotalNode>, 2: array<string, mixed>, 3: ?string, 4: string, 5: ?string}
+     */
+    private function stitchChunksForVerification(
+        array $chunks,
+        ?PageSourceManifest $manifest,
+        ?array $windowRanges,
+        ?AnalysisRecipe $recipe,
+        ?array $passportMetadata = null,
+    ): array {
+        $normalized = [];
+        $inferredRanges = [];
+        $allAnchors = [];
+        $mergedPassport = [];
+        $totalAmount = null;
+        $currency = $recipe !== null ? $recipe->currency : 'RUB';
+        $estimateNumber = null;
+
+        foreach ($chunks as $idx => $chunk) {
+            if (is_array($chunk['passport'] ?? null)) {
+                /** @var array<string, mixed> $chunkPassport */
+                $chunkPassport = $chunk['passport'];
+                $mergedPassport = array_merge($mergedPassport, array_filter($chunkPassport, static fn (mixed $v): bool => $v !== null));
+            }
+            if (is_string($chunk['total_amount'] ?? null)) {
+                $totalAmount = $chunk['total_amount'];
+            }
+            if (is_string($chunk['currency'] ?? null) && $chunk['currency'] !== '') {
+                $currency = $chunk['currency'];
+            }
+            if (is_string($chunk['estimate_number'] ?? null) && $chunk['estimate_number'] !== '') {
+                $estimateNumber = $chunk['estimate_number'];
+            }
+
+            $rawRows = is_array($chunk['rows'] ?? null) ? $chunk['rows'] : [];
+            $normRows = [];
+            $rowPages = [];
+            foreach ($rawRows as $rPos => $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+                $isAnchored = is_array($entry['row'] ?? null);
+                /** @var array<string, mixed> $rowData */
+                $rowData = $isAnchored ? $entry['row'] : $entry;
+                $pageIdx = is_int($entry['page_index'] ?? null) ? $entry['page_index'] : $idx;
+                $lineInPage = $rPos + 1;
+                $rowIndex = is_int($rowData['row_index'] ?? null) ? $rowData['row_index'] : ($pageIdx * 100000 + $lineInPage);
+                $rowData['row_index'] = $rowIndex;
+                $anchor = is_string($entry['source_anchor'] ?? null) && $entry['source_anchor'] !== ''
+                    ? $entry['source_anchor']
+                    : 'page:'.$pageIdx.':line:'.($rowIndex - $pageIdx * 100000 > 0 ? $rowIndex - $pageIdx * 100000 : $lineInPage);
+                $rowData['source_location'] = is_string($rowData['source_location'] ?? null) && $rowData['source_location'] !== ''
+                    ? $rowData['source_location']
+                    : $anchor;
+                $estimateOrd = is_int($entry['estimate_ordinal'] ?? null) ? $entry['estimate_ordinal'] : 1;
+
+                $normEntry = [
+                    'estimate_ordinal' => $estimateOrd,
+                    'page_index' => $pageIdx,
+                    'source_anchor' => $anchor,
+                    'row' => $rowData,
+                ];
+                foreach (['fot_curr', 'nr_rate_base', 'nr_coeff', 'nr_rate_applied', 'nr_amount', 'nr_table_item', 'sp_rate_base', 'sp_coeff', 'sp_rate_applied', 'sp_amount'] as $optField) {
+                    if (array_key_exists($optField, $entry) && $entry[$optField] !== null) {
+                        $normEntry[$optField] = $entry[$optField];
+                    }
+                }
+                $normRows[] = $normEntry;
+                $rowPages[] = $pageIdx;
+                $allAnchors[$anchor] = $pageIdx;
+            }
+
+            $rawTotals = is_array($chunk['totals'] ?? null) ? $chunk['totals'] : [];
+            $normTotals = [];
+            $defaultTotalPage = $rowPages !== [] ? max($rowPages) : $idx;
+            foreach ($rawTotals as $tPos => $node) {
+                if (! is_array($node)) {
+                    continue;
+                }
+                $nodeId = is_string($node['node_id'] ?? null) && $node['node_id'] !== '' ? $node['node_id'] : 't-'.$tPos;
+                $totalAnchor = is_string($node['source_anchor'] ?? null) && $node['source_anchor'] !== ''
+                    ? $node['source_anchor']
+                    : 't-'.$defaultTotalPage.'-'.$nodeId;
+                $totalPage = is_int($node['page_index'] ?? null) ? $node['page_index'] : $defaultTotalPage;
+                $allAnchors[$totalAnchor] = $totalPage;
+                $normTotals[] = array_merge($node, [
+                    'node_id' => $nodeId,
+                    'estimate_ordinal' => is_int($node['estimate_ordinal'] ?? null) ? $node['estimate_ordinal'] : 1,
+                    'page_index' => $totalPage,
+                    'source_anchor' => $totalAnchor,
+                    'kind' => is_string($node['kind'] ?? null) ? $node['kind'] : TotalKind::Other->value,
+                ]);
+            }
+
+            $range = $windowRanges[$idx] ?? null;
+            if (! $range instanceof PageRange) {
+                $covered = is_array($chunk['covered_pages'] ?? null) ? array_values(array_filter($chunk['covered_pages'], 'is_int')) : [];
+                $pages = $covered !== [] ? $covered : ($rowPages !== [] ? $rowPages : [$idx]);
+                $minP = min($pages);
+                $maxP = max($pages);
+                $range = new PageRange($minP, max($minP + 1, $maxP + 1));
+            }
+            $coveredPages = is_array($chunk['covered_pages'] ?? null) && $chunk['covered_pages'] !== []
+                ? array_values(array_filter($chunk['covered_pages'], 'is_int'))
+                : range($range->start, $range->end - 1);
+
+            $inferredRanges[] = $range;
+            $normalized[] = [
+                'rows' => $normRows,
+                'totals' => $normTotals,
+                'covered_pages' => $coveredPages,
+            ];
+        }
+
+        if ($normalized === []) {
+            return [[], [], $mergedPassport, $totalAmount, $currency, $estimateNumber];
+        }
+
+        $stitched = $this->tryStitchViaChunkStitcher($normalized, $inferredRanges, $allAnchors, $manifest, $recipe, $passportMetadata);
+        if ($stitched !== null) {
+            return [$stitched->rows, $stitched->totals, array_merge($mergedPassport, $stitched->passport ?? []), $totalAmount, $currency, $estimateNumber];
+        }
+
+        // Fallback structural deduplication for ad-hoc test slices whose ranges do not form a contiguous AnalysisWindowPlan.
+        $dedupRows = [];
+        $seenRowIndices = [];
+        $dedupTotals = [];
+        foreach ($normalized as $chunkData) {
+            $output = PageExtractionOutput::from($chunkData);
+            foreach ($output->rows as $row) {
+                if (! isset($dedupRows[$row->source_anchor]) && ! isset($seenRowIndices[$row->row->row_index])) {
+                    $dedupRows[$row->source_anchor] = $row;
+                    $seenRowIndices[$row->row->row_index] = true;
+                }
+            }
+            foreach ($output->totals as $node) {
+                $dedupTotals[$node->node_id] ??= $node;
+            }
+        }
+        $orderedRows = array_values($dedupRows);
+        usort($orderedRows, static fn (AnchoredEstimateRow $a, AnchoredEstimateRow $b): int => $a->row->row_index <=> $b->row->row_index);
+
+        return [$orderedRows, array_values($dedupTotals), $mergedPassport, $totalAmount, $currency, $estimateNumber];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $normalized
+     * @param  list<PageRange>  $ranges
+     * @param  array<string, int>  $allAnchors
+     * @param  array<string, mixed>|null  $passportMetadata
+     */
+    private function tryStitchViaChunkStitcher(
+        array $normalized,
+        array $ranges,
+        array $allAnchors,
+        ?PageSourceManifest $manifest,
+        ?AnalysisRecipe $recipe,
+        ?array $passportMetadata = null,
+    ): ?StitchedEstimate {
+        if ($ranges === []) {
+            return null;
+        }
+        try {
+            $spans = [];
+            $ends = [];
+            foreach ($ranges as $r) {
+                $spans[] = max(1, $r->end - $r->start);
+                $ends[] = $r->end;
+            }
+            $span = max($spans);
+            $overlap = count($ranges) >= 2 ? max(0, $ranges[0]->end - $ranges[1]->start) : 0;
+            $requiredStart = $ranges[0]->start;
+            $requiredEnd = max(1, max($ends));
+            $required = new PageRange($requiredStart, $requiredEnd);
+
+            $repHash = $manifest !== null ? $manifest->representationHash : ContentHash::of('cli-verify-rep');
+            if ($manifest !== null) {
+                $effectiveManifest = $manifest;
+            } else {
+                $manifestAnchors = $allAnchors;
+                for ($p = 0; $p < $requiredEnd; $p++) {
+                    $manifestAnchors['page:'.$p] = $p;
+                }
+                $effectiveManifest = new PageSourceManifest(
+                    representationHash: $repHash,
+                    pageCount: $requiredEnd,
+                    anchors: $manifestAnchors,
+                    blankPages: [],
+                );
+            }
+            $coverage = new CoverageStrategy(windowSpan: $span, overlap: min($overlap, max(0, $span - 1)));
+            $effectiveRecipe = $recipe ?? $this->syntheticVerificationRecipe($coverage);
+            $runId = ProcessUuid::derived('cli-verify-run');
+            $run = new AnalysisRunSnapshot(
+                id: $runId,
+                documentVersionId: 1,
+                representationId: 1,
+                representationHash: $repHash,
+                recipe: $effectiveRecipe,
+                generation: 1,
+                expectedDocumentHeadGeneration: 1,
+                expectedAnalysisGeneration: 1,
+                requestedReason: 'cli_verify',
+                source: $effectiveManifest,
+            );
+
+            $windows = [];
+            $validatedChunks = [];
+            foreach ($normalized as $i => $chunkData) {
+                $range = $ranges[$i];
+                $window = new AnalysisWindowSnapshot(
+                    id: ProcessUuid::derived('cli-verify-window:'.$i),
+                    run: $run,
+                    windowKey: 'w'.$i,
+                    range: $range,
+                    estimateOrdinal: 1,
+                    sourceAnchors: $effectiveManifest->anchorsFor($range),
+                );
+                $windows[] = $window;
+                $output = PageExtractionOutput::from($chunkData);
+                $encoded = CanonicalJson::encode($output->toArray());
+                $validatedChunks[] = new ValidatedChunk(
+                    id: ProcessUuid::derived('cli-verify-chunk:'.$i),
+                    window: $window,
+                    range: $range,
+                    outputOrdinal: 0,
+                    outputRef: new ArtifactRef('local', 'cli-chunk-'.$i, ContentHash::of($encoded)),
+                    result: new StructuredResult(StructuredDisposition::Accepted, $output),
+                );
+            }
+
+            $plan = new AnalysisWindowPlan($run, 1, $required, $windows);
+
+            return $this->chunkStitcher->stitch($plan, $validatedChunks, $passportMetadata);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function syntheticVerificationRecipe(CoverageStrategy $coverage): AnalysisRecipe
+    {
+        $prompt = new PromptSnapshot('cli verify', 1);
+        $schema = (new StructuredTask(
+            PageExtractionOutput::class,
+            $prompt,
+            TaskPurpose::Rows,
+            new ExtractionSemanticValidator(new PageRange(0, 1), 1, []),
+        ))->schema;
+
+        return new AnalysisRecipe(
+            preparationHash: ContentHash::of('cli-verify-prep'),
+            analyzerVersion: 'estimate-pages/1',
+            tasks: new TaskManifest([
+                new TaskSnapshot(TaskPurpose::Rows, $prompt, $schema),
+            ]),
+            llm: new PinnedLlmContext('openai', 'default', 'v1', 'gpt-6.2-sol', 'default', [], []),
+            coverage: $coverage,
+            currency: 'RUB',
+            locale: 'ru-RU',
+            arithmetic: new ExtractionArithmeticPolicy('0.01', '0.01'),
+        );
+    }
+
+    /**
+     * Finalizes the CLI decision summary on every non-reverification exit path
+     * so `should_reask` is never left stale `true`.
+     *
+     * @param  array<string, mixed>  $summary
+     * @return array<string, mixed>
+     */
+    private function finalizeTerminalCliSummary(
+        array $summary,
+        int $reaskAttempts,
+        string $cumulativeRepairCost,
+        string $reason,
+    ): array {
+        $summary['status'] = EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value;
+        $summary['reask_attempts'] = $reaskAttempts;
+        $summary['reask_reason'] = $reason;
+        $summary['cumulative_reask_cost_usd'] = bcadd(EstimateBcMath::parse($cumulativeRepairCost) ?? '0', '0', 8);
+        $decision = is_array($summary['reask_decision'] ?? null) ? $summary['reask_decision'] : [];
+        $decision['should_reask'] = false;
+        $decision['reason'] = $reason;
+        $summary['reask_decision'] = $decision;
+
+        return $summary;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $targets
+     * @param  list<PageRange>  $extractedRanges
+     */
+    private function resolveRepairRange(array $targets, array $extractedRanges): PageRange
+    {
+        $first = $targets[0] ?? null;
+        if (is_array($first)) {
+            $zeroBased = SectionRepairTarget::resolveZeroBasedPageRange($first);
+            if ($zeroBased !== null) {
+                foreach ($extractedRanges as $range) {
+                    if ($zeroBased->start >= $range->start && $zeroBased->end <= $range->end) {
+                        return $range;
+                    }
+                }
+                foreach ($extractedRanges as $range) {
+                    if ($zeroBased->start < $range->end && $zeroBased->end > $range->start) {
+                        return $range;
+                    }
+                }
+
+                return $zeroBased;
+            }
+        }
+
+        return $extractedRanges[0] ?? new PageRange(0, 1);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $extractedEstimates
+     * @param  list<PageRange>  $extractedRanges
+     * @param  array<string, mixed>  $repairedChunk
+     * @return list<array<string, mixed>>
+     *
+     * @phpstan-ignore method.unused
+     */
+    private function applyRepairedChunk(array $extractedEstimates, array $extractedRanges, PageRange $targetRange, array $repairedChunk): array
+    {
+        foreach ($extractedRanges as $idx => $range) {
+            if ($range == $targetRange) {
+                $extractedEstimates[$idx] = $repairedChunk;
+
+                return $extractedEstimates;
+            }
+        }
+        $extractedEstimates[] = $repairedChunk;
+
+        return $extractedEstimates;
+    }
+
+    /** @return numeric-string */
+    private function estimateLiveRepairCostUsd(string $primaryCostUsd, int $targetCount, int $totalRows): string
+    {
+        $parsedPrimary = EstimateBcMath::parse($primaryCostUsd);
+        if ($parsedPrimary === null || bccomp($parsedPrimary, '0', 8) <= 0 || $targetCount <= 0) {
+            return '0.00000000';
+        }
+        $denominator = max(4, $totalRows);
+        $numStr = (string) min($denominator, $targetCount);
+        $denStr = (string) $denominator;
+        $ratio = EstimateBcMath::div($numStr, $denStr, 8);
+        if (bccomp($ratio, '0.25000000', 8) > 0) {
+            $ratio = '0.25000000';
+        }
+
+        return EstimateBcMath::mul($parsedPrimary, $ratio, 8);
     }
 
     private function optionString(string $key, string $default): string

@@ -61,7 +61,9 @@ final readonly class AnalysisRecipeFactory
             new ExtractionSemanticValidator(new PageRange(0, 1), 1, ['page:0' => 0]));
         $columnMapper = new StructuredTask(ColumnMapperOutput::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:column_mapper'), ColumnMapperOutput::class), TaskPurpose::ColumnMapper,
             new ColumnMapperSemanticValidator);
-        $manifest = new TaskManifest(array_map(static fn (StructuredTask $task): TaskSnapshot => new TaskSnapshot($task->purpose, $task->prompt, $task->schema), [$screening, $discovery, $rows, $columnMapper]));
+        $repair = new StructuredTask(PageExtractionOutputV2::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:repair'), PageExtractionOutputV2::class), TaskPurpose::Repair,
+            new ExtractionSemanticValidator(new PageRange(0, 1), 1, ['page:0' => 0]));
+        $manifest = new TaskManifest(array_map(static fn (StructuredTask $task): TaskSnapshot => new TaskSnapshot($task->purpose, $task->prompt, $task->schema), [$screening, $discovery, $rows, $columnMapper, $repair]));
         foreach ($manifest->tasks as $task) {
             (new ProviderSchemaCompiler)->compile($task->schema);
         }

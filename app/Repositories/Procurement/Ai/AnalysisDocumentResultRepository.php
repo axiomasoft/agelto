@@ -59,7 +59,12 @@ final readonly class AnalysisDocumentResultRepository
                 sourceHashHex: $result->sourceHash->hex,
                 outputHashHex: $result->outputHash->hex,
                 canonicalJson: $result->canonicalJson,
-                validationSummary: ['notes' => [AttachedEstimateContract::COVERAGE_NOTE]],
+                validationSummary: array_filter([
+                    'notes' => [AttachedEstimateContract::COVERAGE_NOTE],
+                    'reask_attempts' => $result->reaskAttempts,
+                    'reask_reason' => $result->reaskReason,
+                    'cumulative_reask_cost_usd' => $result->cumulativeReaskCostUsd,
+                ], static fn (mixed $v): bool => $v !== null),
             );
             if ($inserted !== 1) {
                 throw new PublicationBlocked(BlockedReason::ChunkConflict);
@@ -139,12 +144,15 @@ final readonly class AnalysisDocumentResultRepository
             sourceHashHex: $result->sourceHash->hex,
             outputHashHex: $mergedOutputHash,
             canonicalJson: $merged['canonical_json'],
-            validationSummary: [
+            validationSummary: array_filter([
                 'notes' => [AttachedEstimateContract::COVERAGE_NOTE],
                 'slice_receipts' => $merged['slice_receipts'],
                 'row_provenance' => $merged['row_provenance'],
                 'total_provenance' => $merged['total_provenance'],
-            ],
+                'reask_attempts' => $result->reaskAttempts,
+                'reask_reason' => $result->reaskReason,
+                'cumulative_reask_cost_usd' => $result->cumulativeReaskCostUsd,
+            ], static fn (mixed $v): bool => $v !== null),
         );
         if ($inserted !== 1) {
             throw new PublicationBlocked(BlockedReason::ChunkConflict);

@@ -6,16 +6,17 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
+use App\Dto\Procurement\Ai\Verification\VerificationContext;
+use App\Dto\Procurement\Ai\Verification\VerificationResult;
 use App\Enums\Llm\PromptStep;
 use App\Enums\Procurement\Ai\AiDocumentType;
-use App\Enums\Procurement\Estimate\TotalKind;
 use App\Models\Llm\Prompt;
 use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\Contracts\PromptScopeRegistry;
 use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\CanonicalSchemaValidator;
-use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
+use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\File;
 
@@ -47,6 +48,9 @@ use Illuminate\Support\Facades\File;
  *     unit_price_base?: ?string, unit_price_curr?: ?string,
  *     index_code?: ?string, index_value?: ?string,
  *     total_price_base?: ?string, total_price_curr?: ?string,
+ *     fot_curr?: ?string,
+ *     nr_rate_base?: ?string, nr_coeff?: ?string, nr_rate_applied?: ?string, nr_amount?: ?string, nr_table_item?: int|float|null,
+ *     sp_rate_base?: ?string, sp_coeff?: ?string, sp_rate_applied?: ?string, sp_amount?: ?string,
  *     source_position_number?: ?string, work_type_name?: ?string,
  *     vor_formula?: ?string, quantity_formula?: ?string, vor_project_link?: ?string,
  *     equipment_costs?: ?AttachedEquipmentCosts, modifiers?: list<AttachedModifier>,
@@ -156,7 +160,11 @@ final class AttachedEstimateContract
         return trim($stepPrompt->content);
     }
 
-    /** @return AttachedResult */
+    /**
+     * @return AttachedResult
+     *
+     * @throws \InvalidArgumentException
+     */
     public function validate(
         string $raw,
         CanonicalSchema $schema,
@@ -169,6 +177,24 @@ final class AttachedEstimateContract
         $decoded = CanonicalJson::decodeAssocObject($raw);
 
         return $this->validateDecodedPayload($decoded, $arithmetic, validateWholeEstimateTotals: $validateWholeEstimateTotals);
+    }
+
+    /**
+     * Validates schema, storable strings, ranges, decimal precisions (including 421/пр 7 digits),
+     * and totals tree WITHOUT rejecting on arithmetic discrepancies (used when ReaskPolicy handles repairs).
+     *
+     * @return AttachedResult
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function validateStructure(string $raw, CanonicalSchema $schema): array
+    {
+        if (! ($this->validator ?? self::sharedValidator())->validate($raw, $schema, CanonicalSchemaValidator::ATTACHED_MAX_BYTES)->valid()) {
+            throw new \InvalidArgumentException('Структура ответа не соответствует схеме сметы.');
+        }
+        $decoded = CanonicalJson::decodeAssocObject($raw);
+
+        return $this->validateDecodedPayload($decoded, validateArithmetic: false);
     }
 
     /**
@@ -203,6 +229,7 @@ final class AttachedEstimateContract
         ?ExtractionArithmeticPolicy $arithmetic = null,
         array $anomalousRowLocations = [],
         bool $validateWholeEstimateTotals = true,
+        bool $validateArithmetic = true,
     ): array {
         $this->assertStorableStrings($decoded);
         if (! isset($decoded['estimates']) || ! is_array($decoded['estimates']) || $decoded['estimates'] === []) {
@@ -248,20 +275,28 @@ final class AttachedEstimateContract
                     throw new \InvalidArgumentException('Некорректная строка сметы.');
                 }
                 $previous = $index;
-                $this->decimal($row['quantity'] ?? null, 6);
+                $this->decimal($row['quantity'] ?? null, 7);
                 foreach (['unit_price_base', 'unit_price_curr'] as $field) {
                     $this->decimal($row[$field] ?? null, 6);
                 }
-                foreach (['total_price_base', 'total_price_curr'] as $field) {
+                foreach (['total_price_base', 'total_price_curr',
+                    'fot_curr', 'nr_rate_base', 'nr_rate_applied', 'nr_amount',
+                    'sp_rate_base', 'sp_rate_applied', 'sp_amount'] as $field) {
                     $this->decimal($row[$field] ?? null, 2);
                 }
-                $this->decimal($row['index_value'] ?? null, 6);
+                foreach (['nr_coeff', 'sp_coeff'] as $coeffField) {
+                    $this->decimal($row[$coeffField] ?? null, 7);
+                }
+                if (isset($row['nr_table_item']) && (! is_int($row['nr_table_item']) || $row['nr_table_item'] < 1)) {
+                    throw new \InvalidArgumentException('Некорректный пункт таблицы НР.');
+                }
+                $this->decimal($row['index_value'] ?? null, 7);
                 if (isset($row['equipment_costs'])) {
                     $this->decimal($row['equipment_costs']['transport_cost'], 4);
                     $this->decimal($row['equipment_costs']['zsr_cost'], 4);
                 }
                 foreach ($row['modifiers'] ?? [] as $modifier) {
-                    $this->decimal($modifier['value'], 6);
+                    $this->decimal($modifier['value'], 7);
                 }
                 if (isset($row['ks3_amounts'])) {
                     $this->decimal($row['ks3_amounts']['since_start'], 2);
@@ -282,21 +317,23 @@ final class AttachedEstimateContract
                     if (trim($resource['name']) === '') {
                         throw new \InvalidArgumentException('Пустое имя ресурса.');
                     }
-                    $this->decimal($resource['quantity'] ?? null, 6);
+                    $this->decimal($resource['quantity'] ?? null, 7);
                     $this->decimal($resource['price_base'] ?? null, 2);
                     $this->decimal($resource['price_curr'] ?? null, 2);
-                    $this->decimal($resource['index_value'] ?? null, 6);
+                    $this->decimal($resource['index_value'] ?? null, 7);
                     $this->decimal($resource['transport_cost'] ?? null, 4);
                     $this->decimal($resource['zsr_cost'] ?? null, 4);
                 }
             }
             $this->validateTotals($estimate['totals']);
-            $this->validateArithmetic(
-                $estimate,
-                $arithmetic !== null ? $arithmetic->roundingTolerance : '0.00',
-                $anomalousRowLocations,
-                validateWholeEstimateTotals: $validateWholeEstimateTotals,
-            );
+            if ($validateArithmetic) {
+                $this->validateArithmetic(
+                    $estimate,
+                    $arithmetic,
+                    $anomalousRowLocations,
+                    validateWholeEstimateTotals: $validateWholeEstimateTotals,
+                );
+            }
         }
         unset($estimate);
 
@@ -309,9 +346,28 @@ final class AttachedEstimateContract
         $this->validateTotals($estimate['totals']);
         $this->validateArithmetic(
             $estimate,
-            $arithmetic !== null ? $arithmetic->roundingTolerance : '0.00',
+            $arithmetic,
             validateWholeEstimateTotals: true,
         );
+    }
+
+    /**
+     * @param  AttachedEstimate  $estimate
+     */
+    public function verifyEstimate(
+        array $estimate,
+        ?ExtractionArithmeticPolicy $arithmetic = null,
+        ?VerificationContext $context = null,
+        ?string $analysisTrack = null,
+    ): VerificationResult {
+        $ctx = $context ?? ($arithmetic !== null
+            ? new VerificationContext(
+                overrideLineToleranceRub: $arithmetic->roundingTolerance,
+                overrideCoefficientToleranceRub: $arithmetic->coefficientTolerance,
+            )
+            : new VerificationContext);
+
+        return (new EstimateArithmeticVerifier)->verifyAttached($estimate, $ctx, $analysisTrack);
     }
 
     /** @param AttachedPassport $passport */
@@ -359,90 +415,63 @@ final class AttachedEstimateContract
     }
 
     /**
+     * Делегирует полную 4-уровневую арифметическую проверку единому `EstimateArithmeticVerifier::verifyAttached()`.
+     * Никогда не пропускает ВОР и Уровни 2–4.
+     *
      * @param  AttachedEstimate  $estimate
-     * @param  numeric-string  $tolerance
      * @param  list<string>  $anomalousRowLocations
      */
     private function validateArithmetic(
         array $estimate,
-        string $tolerance,
+        ?ExtractionArithmeticPolicy $arithmetic,
         array $anomalousRowLocations = [],
         bool $validateWholeEstimateTotals = true,
     ): void {
+        $result = $this->verifyEstimate($estimate, $arithmetic);
+
         $anomalousLookup = $anomalousRowLocations === [] ? [] : array_flip($anomalousRowLocations);
-        $sum = '0.00';
-        $hasItems = false;
-        $complete = true;
-        foreach ($estimate['rows'] as $row) {
-            if ($row['row_type'] !== 'item') {
-                continue;
-            }
-            $hasItems = true;
-            $isFlaggedAnomaly = isset($anomalousLookup[$row['source_location']]);
-            $quantity = $row['quantity'] ?? null;
-            $modifierProduct = null;
-            foreach ($row['modifiers'] ?? [] as $modifier) {
-                if (is_numeric($modifier['value'])) {
-                    $modifierProduct = $modifierProduct === null
-                        ? $modifier['value']
-                        : bcmul($modifierProduct, $modifier['value'], 6);
+        $anomalousRowIndexes = [];
+        if ($anomalousLookup !== []) {
+            foreach ($estimate['rows'] as $row) {
+                if (isset($anomalousLookup[$row['source_location']]) && is_int($row['row_index'])) {
+                    $anomalousRowIndexes[$row['row_index']] = true;
                 }
-            }
-            if (! $isFlaggedAnomaly) {
-                foreach (['base', 'curr'] as $level) {
-                    $price = $row['unit_price_'.$level] ?? null;
-                    $total = $row['total_price_'.$level] ?? null;
-                    if (is_numeric($quantity) && is_numeric($price) && is_numeric($total)) {
-                        $directProduct = ExtractionSemanticValidator::multiply($quantity, $price);
-                        $matchesDirect = ExtractionSemanticValidator::withinTolerance($directProduct, $total, $tolerance);
-                        $matchesWithModifiers = $modifierProduct !== null
-                            && ExtractionSemanticValidator::withinTolerance(
-                                ExtractionSemanticValidator::multiply($directProduct, $modifierProduct),
-                                $total,
-                                $tolerance,
-                            );
-                        if (! $matchesDirect && ! $matchesWithModifiers) {
-                            throw new \InvalidArgumentException('Сумма позиции не соответствует количеству и цене.');
-                        }
-                    }
-                }
-            }
-            $current = $row['total_price_curr'] ?? null;
-            if (is_numeric($current)) {
-                $sum = bcadd($sum, ExtractionSemanticValidator::roundHalfUp($current, 2), 2);
-            } else {
-                $complete = false;
             }
         }
 
-        if (! $validateWholeEstimateTotals) {
+        $relevantErrors = [];
+        foreach ($result->diagnostics as $diag) {
+            if ($diag->severity !== 'error') {
+                continue;
+            }
+            if (! $validateWholeEstimateTotals && $diag->level > 1) {
+                continue;
+            }
+            if ($diag->rowIndex !== null && isset($anomalousRowIndexes[$diag->rowIndex])) {
+                continue;
+            }
+            $relevantErrors[] = $diag;
+        }
+
+        if ($relevantErrors === [] && (! $validateWholeEstimateTotals || $result->repairTargets === [])) {
             return;
         }
 
-        $roots = array_filter($estimate['totals'], static fn (array $node): bool => $node['parent_id'] === null);
-        $estimateTotal = $estimate['total_amount'] ?? null;
-        foreach ($roots as $root) {
-            $label = mb_strtolower(trim($root['label']));
-            $value = $root['value'];
-            $rawKind = $root['kind'] ?? null;
-            $kind = is_string($rawKind) ? TotalKind::tryFrom($rawKind) : null;
+        foreach ($relevantErrors as $diag) {
+            if ($diag->code === 'row_arithmetic_mismatch' || $diag->code === 'equipment_total_mismatch') {
+                throw new \InvalidArgumentException('Сумма позиции не соответствует количеству и цене.');
+            }
+        }
 
-            $positions = in_array($label, ['итого по позициям', 'сумма позиций'], true);
-            if ($kind !== null) {
-                $grand = in_array($kind, [TotalKind::GrandTotal, TotalKind::Total], true);
-            } else {
-                $grand = in_array($label, ['итого по смете', 'всего по смете'], true)
-                    || (count($roots) === 1 && in_array($label, ['итого', 'всего'], true));
-            }
-            if (is_numeric($value) && $positions && $hasItems && $complete
-                && ! ExtractionSemanticValidator::withinTolerance($sum, $value, $tolerance)) {
-                throw new \InvalidArgumentException('Итог по позициям не соответствует сумме позиций.');
-            }
-            if (is_numeric($value) && $grand && is_numeric($estimateTotal)
-                && ! ExtractionSemanticValidator::withinTolerance($estimateTotal, $value, $tolerance)) {
+        foreach ($relevantErrors as $diag) {
+            if ($diag->code === 'grand_total_mismatch') {
                 throw new \InvalidArgumentException('Итог сметы не соответствует итоговому узлу.');
             }
         }
+
+        $firstError = $relevantErrors[0] ?? null;
+
+        throw new \InvalidArgumentException($firstError !== null ? $firstError->message : 'Нарушена арифметика сметы.');
     }
 
     /** @param list<AttachedTotal> $totals */
@@ -476,7 +505,7 @@ final class AttachedEstimateContract
         }
     }
 
-    /** @param 2|4|6 $scale */
+    /** @param 2|4|6|7 $scale */
     private function decimal(?string $value, int $scale): void
     {
         if ($value === null) {

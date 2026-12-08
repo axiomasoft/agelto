@@ -9,11 +9,16 @@ use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Output\AnchoredEstimateRow;
 use App\Dto\Procurement\Ai\Output\DiscoveredPage;
 use App\Dto\Procurement\Ai\Output\FlatTotalNode;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
+use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutputV2;
+use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
+use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
@@ -21,6 +26,7 @@ use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Network\ResponseKind;
@@ -33,9 +39,11 @@ use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Providers\OpenAiResponsesClient;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
+use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
+use App\Support\Numbers\EstimateBcMath;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\Artisan;
@@ -556,7 +564,7 @@ test('estimate:parse --live проходит AnalysisProviderSendGate до settl
     }
 });
 
-test('estimate:parse --live отклоняет финальный итог, расходящийся с суммой позиций ранних окон', function (): void {
+test('estimate:parse --live фиксирует grand_total_mismatch, когда финальный итог расходится с суммой позиций ранних окон', function (): void {
     ['server' => $server, 'pdfPath' => $pdfPath] = setupLiveCliOpenAiFixture('999.00');
 
     try {
@@ -569,10 +577,14 @@ test('estimate:parse --live отклоняет финальный итог, ра
             '--json' => true,
         ]);
         $output = Artisan::output();
+        $decoded = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
 
-        expect($exitCode)->toBe(1, $output)
-            ->and($output)->toContain('Целостность сметы #1 не подтверждена')
-            ->and($output)->toContain('semantic_review_required')
+        expect($exitCode)->toBe(0, $output)
+            ->and($decoded['verification']['status'] ?? null)->toBe('arithmetic_discrepancy_flagged')
+            ->and($decoded['verification']['diagnostic_codes'] ?? [])->toContain('grand_total_mismatch')
+            ->and($decoded['verification']['delta'] ?? null)->toBe('699.00')
+            ->and($decoded['verification']['reask_reason'] ?? null)->toBe('discrepancy_ratio_exceeded')
+            ->and($decoded['verification']['reask_decision']['should_reask'] ?? null)->toBeFalse()
             ->and($server->receipts())->toHaveCount(4);
     } finally {
         $server->stop();
@@ -635,4 +647,299 @@ test('estimate:parse --live отклоняет превышение CLI --cap н
         $server->stop();
         @unlink($pdfPath);
     }
+});
+
+test('ParseEstimateCommand::verifyExtractedChunks сшивает перекрывающиеся окна через ChunkStitcher, маппит все поля и запускает ReaskPolicy', function (): void {
+    $command = app(ParseEstimateCommand::class);
+    $method = new ReflectionMethod(ParseEstimateCommand::class, 'verifyExtractedChunks');
+
+    // Окно 0 ([0..2]) и окно 1 ([1..3]) разделяют общую страницу 1 (row_index=100001).
+    // Без ChunkStitcher позиция на странице 1 задвоилась бы (500 + 500 + 500 + 300 = 1800 != 1300)!
+    $chunk0 = [
+        'rows' => [
+            [
+                'estimate_ordinal' => 1,
+                'page_index' => 0,
+                'source_anchor' => 'page:0:line:1',
+                'row' => [
+                    'row_index' => 1,
+                    'row_type' => 'item',
+                    'name' => 'Позиция 1 (стр. 0)',
+                    'unit' => 'шт',
+                    'quantity' => '1',
+                    'unit_price_curr' => '500.00',
+                    'total_price_curr' => '500.00',
+                    'attributes' => [
+                        'is_deductible' => false,
+                        'modifiers' => [['name' => 'К=1.00', 'code' => 'К=1.00', 'value' => '1.00', 'kind' => 'correction']],
+                    ],
+                ],
+            ],
+            [
+                'estimate_ordinal' => 1,
+                'page_index' => 1,
+                'source_anchor' => 'page:1:line:1',
+                'row' => [
+                    'row_index' => 100001,
+                    'row_type' => 'item',
+                    'name' => 'Общая позиция на overlap-странице 1',
+                    'unit' => 'шт',
+                    'quantity' => '1',
+                    'unit_price_curr' => '500.00',
+                    'total_price_curr' => '500.00',
+                    'attributes' => [
+                        'equipment_transport_cost' => '0.00',
+                        'equipment_zsr_cost' => '0.00',
+                    ],
+                ],
+            ],
+        ],
+        'totals' => [],
+        'covered_pages' => [0, 1],
+    ];
+
+    $chunk1 = [
+        'rows' => [
+            [
+                'estimate_ordinal' => 1,
+                'page_index' => 1,
+                'source_anchor' => 'page:1:line:1',
+                'row' => [
+                    'row_index' => 100001,
+                    'row_type' => 'item',
+                    'name' => 'Общая позиция на overlap-странице 1',
+                    'unit' => 'шт',
+                    'quantity' => '1',
+                    'unit_price_curr' => '500.00',
+                    'total_price_curr' => '500.00',
+                    'attributes' => [
+                        'equipment_transport_cost' => '0.00',
+                        'equipment_zsr_cost' => '0.00',
+                    ],
+                ],
+            ],
+            [
+                'estimate_ordinal' => 1,
+                'page_index' => 2,
+                'source_anchor' => 'page:2:line:1',
+                'row' => [
+                    'row_index' => 200001,
+                    'row_type' => 'item',
+                    'name' => 'Позиция 3 (стр. 2)',
+                    'unit' => 'шт',
+                    'quantity' => '1',
+                    'unit_price_curr' => '300.00',
+                    'total_price_curr' => '300.00',
+                ],
+            ],
+        ],
+        'totals' => [
+            [
+                'node_id' => 't_grand',
+                'parent_id' => null,
+                'label' => 'Всего по смете',
+                'kind' => 'grand_total',
+                'rate' => null,
+                'value' => '1300.00',
+                'chapter_number' => null,
+                'estimate_ordinal' => 1,
+                'page_index' => 2,
+                'source_anchor' => 'page:2:line:2',
+            ],
+        ],
+        'covered_pages' => [1, 2],
+    ];
+
+    $manifest = new PageSourceManifest(
+        ContentHash::of('cli-stitch-test'),
+        3,
+        [
+            'page:0' => 0,
+            'page:1' => 1,
+            'page:2' => 2,
+            'page:0:line:1' => 0,
+            'page:1:line:1' => 1,
+            'page:2:line:1' => 2,
+            'page:2:line:2' => 2,
+        ],
+        [],
+    );
+
+    $stitchedResult = $method->invoke(
+        $command,
+        [$chunk0, $chunk1],
+        ['estimate_type' => 'local_estimate', 'tax_regime' => 'vat_exempt_no_compensation', 'unit_scale_rub' => 1],
+        $manifest,
+        [new PageRange(0, 2), new PageRange(1, 3)],
+        null,
+        '1.00',
+    );
+    expect($stitchedResult['status'])->toBe('valid')
+        ->and($stitchedResult['rows_count'])->toBe(3)
+        ->and($stitchedResult['reask_decision']['should_reask'])->toBeFalse();
+
+    // Проверка передачи VOR / KS-3 / ReaskPolicy: КС-3 с нарушением баланса col6=300 vs footer=350 (<= 35%) активирует ReaskPolicy!
+    $ks3Chunk = [
+        'passport' => [
+            'estimate_type' => 'ks3',
+            'tax_regime' => 'vat_exempt_no_compensation',
+            'frsn_date' => '2026-10-20',
+            'unit_scale_rub' => 1,
+        ],
+        'total_amount' => '350.00',
+        'rows' => [
+            [
+                'estimate_ordinal' => 1,
+                'page_index' => 0,
+                'source_anchor' => 'page:0:line:1',
+                'row' => [
+                    'row_index' => 1,
+                    'row_type' => 'item',
+                    'name' => 'Позиция КС-3',
+                    'attributes' => [
+                        'amount_since_start' => '1000.00',
+                        'amount_since_year_start' => '700.00',
+                        'amount_reporting_period' => '300.00',
+                    ],
+                ],
+            ],
+        ],
+        'totals' => [
+            [
+                'node_id' => 't1',
+                'parent_id' => null,
+                'label' => 'Итого без НДС',
+                'kind' => 'subtotal_no_vat',
+                'rate' => null,
+                'value' => '350.00',
+                'chapter_number' => null,
+                'estimate_ordinal' => 1,
+                'page_index' => 0,
+                'source_anchor' => 'page:0:line:2',
+            ],
+        ],
+        'covered_pages' => [0],
+    ];
+    $ks3Notes = $method->invoke($command, [$ks3Chunk], null, null, null, null, '1.00', 0, '0.00000000', '0.10000000');
+    expect($ks3Notes['non_additive_with_estimates'] ?? null)->toBeTrue()
+        ->and($ks3Notes['diagnostic_codes'])->toContain('ks3_period_balance_violation')
+        ->and($ks3Notes['reask_decision']['should_reask'])->toBeTrue()
+        ->and($ks3Notes['reask_decision']['prompt_step'])->toBe('extraction:repair');
+});
+
+test('ParseEstimateCommand сохраняет точную BCMath шкалу --cap, заменяет только целевое окно 2 и финализирует summary на всех аварийных выходах', function (): void {
+    // 1. Точный BCMath парсинг --cap=99999999.12345678 без потери знаков через float:
+    $exactCap = '99999999.12345678';
+    $parsedCap = EstimateBcMath::parse($exactCap);
+    expect($parsedCap)->toBe('99999999.12345678')
+        ->and(bcadd($parsedCap, '0', 8))->toBe('99999999.12345678');
+
+    // 2. Конвертация 1-based PageRange -> 0-based строго 1 раз и точечная замена только окна 2:
+    $command = app(ParseEstimateCommand::class);
+    $resolveRange = (new ReflectionClass($command))->getMethod('resolveRepairRange');
+    $resolveRange->setAccessible(true);
+    $applyRepaired = (new ReflectionClass($command))->getMethod('applyRepairedChunk');
+    $applyRepaired->setAccessible(true);
+
+    $window1 = new PageRange(0, 2);
+    $window2 = new PageRange(2, 4);
+    $targetInWindow2 = (new SectionRepairTarget(
+        sectionId: 'Раздел 2',
+        pageRange: '3-4',
+        missingPositionNumbers: [],
+        declaredSubtotal: '200.00',
+        computedSubtotal: '150.00',
+        delta: '-50.00',
+        estimateOrdinal: 1,
+        sectionIdentity: 'estimate:1:Раздел 2',
+        pageStart: 3,
+        pageEnd: 4,
+    ))->toArray();
+
+    $selectedRange = $resolveRange->invoke($command, [$targetInWindow2], [$window1, $window2]);
+    expect($selectedRange)->toEqual($window2);
+
+    $updatedChunks = $applyRepaired->invoke(
+        $command,
+        [['rows' => [['name' => 'window-1-untouched']]], ['rows' => [['name' => 'window-2-broken']]]],
+        [$window1, $window2],
+        $selectedRange,
+        ['rows' => [['name' => 'window-2-repaired']]],
+    );
+    expect($updatedChunks[0]['rows'][0]['name'])->toBe('window-1-untouched')
+        ->and($updatedChunks[1]['rows'][0]['name'])->toBe('window-2-repaired');
+
+    // 3. Финализация CLI summary на аварийных выходах (cap / send denied / failed receipt / invalid repair response):
+    $finalizeSummary = (new ReflectionClass($command))->getMethod('finalizeTerminalCliSummary');
+    $finalizeSummary->setAccessible(true);
+    $initialStaleSummary = [
+        'status' => 'arithmetic_discrepancy_flagged',
+        'reask_attempts' => 0,
+        'reask_reason' => 'repair_target_approved',
+        'reask_decision' => [
+            'should_reask' => true,
+            'reason' => 'repair_target_approved',
+        ],
+    ];
+    foreach (['live_cap_exceeded', 'repair_send_denied', 'repair_receipt_failed', 'repair_response_invalid'] as $idx => $reason) {
+        $finalized = $finalizeSummary->invoke($command, $initialStaleSummary, $idx, '0.05000000', $reason);
+        expect($finalized['status'])->toBe('arithmetic_discrepancy_flagged')
+            ->and($finalized['reask_attempts'])->toBe($idx)
+            ->and($finalized['reask_reason'])->toBe($reason)
+            ->and($finalized['cumulative_reask_cost_usd'])->toBe('0.05000000')
+            ->and($finalized['reask_decision']['should_reask'])->toBeFalse()
+            ->and($finalized['reask_decision']['reason'])->toBe($reason);
+    }
+
+    // 4. Строка с ошибочной арифметикой при валидной структуре НЕ падает как InvalidSemantics,
+    //    проходит semantic validator и доходит до ReaskPolicy / flagged status:
+    $verifyChunks = (new ReflectionClass($command))->getMethod('verifyExtractedChunks');
+    $verifyChunks->setAccessible(true);
+    $badArithChunk = [
+        'rows' => [[
+            'estimate_ordinal' => 1,
+            'page_index' => 0,
+            'source_anchor' => 'page:0:line:1',
+            'row' => [
+                'row_index' => 1,
+                'row_type' => 'item',
+                'name' => 'Позиция с неверной суммой',
+                'unit' => 'шт',
+                'quantity' => '2',
+                'unit_price_curr' => '500.00',
+                'total_price_curr' => '900.00', // 2 * 500 = 1000 != 900
+                'source_location' => 'page:0:line:1',
+            ],
+        ]],
+        'totals' => [
+            ['node_id' => 't1', 'parent_id' => null, 'label' => 'Всего', 'kind' => 'grand_total', 'rate' => null, 'value' => '1000.00', 'chapter_number' => null, 'source_anchor' => 'page:0:line:2', 'page_index' => 0, 'estimate_ordinal' => 1],
+        ],
+        'covered_pages' => [0],
+    ];
+    $semValidator = new ExtractionSemanticValidator(
+        expected: new PageRange(0, 1),
+        estimateOrdinal: 1,
+        sourceAnchors: ['page:0:line:1' => 0, 'page:0:line:2' => 0],
+        checkPositionTotals: true,
+        arithmetic: new ExtractionArithmeticPolicy('0.01', '0.01'),
+    );
+    $pageOut = PageExtractionOutput::from($badArithChunk);
+    expect($semValidator->errors($pageOut))->toBe([])
+        ->and($semValidator->warnings($pageOut))->toContain('totals_arithmetic');
+
+    $afterRepairExhausted = $verifyChunks->invoke(
+        $command,
+        [$badArithChunk],
+        ['tax_regime' => 'vat_exempt_no_compensation', 'unit_scale_rub' => 1],
+        null,
+        [new PageRange(0, 1)],
+        null,
+        '1.00',
+        1,
+        '0.10000000',
+        '0.10000000',
+    );
+    expect($afterRepairExhausted['status'])->toBe('arithmetic_discrepancy_flagged')
+        ->and($afterRepairExhausted['reask_reason'])->toBe('reask_exhausted')
+        ->and($afterRepairExhausted['reask_decision']['should_reask'])->toBeFalse();
 });

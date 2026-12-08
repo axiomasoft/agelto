@@ -61,9 +61,22 @@ final readonly class AnalysisWindowSnapshot
             'range' => $range->fields(), 'representation_hash' => $this->run->representationHash->hex]));
     }
 
-    public function subrangeInputHash(RowRange|PageRange $range, TaskPurpose $purpose = TaskPurpose::Rows): ContentHash
-    {
-        return new ContentHash(CanonicalJson::hash(['version' => 2, 'task_purpose' => $purpose->value, 'window_input_hash' => $this->inputHash->hex,
-            'range' => $range->fields(), 'subrange_key' => $this->subrangeKey($range)->hex]));
+    public function subrangeInputHash(
+        RowRange|PageRange $range,
+        TaskPurpose $purpose = TaskPurpose::Rows,
+        ?string $targetIdentity = null,
+    ): ContentHash {
+        $payload = [
+            'version' => 2,
+            'task_purpose' => $purpose->value,
+            'window_input_hash' => $this->inputHash->hex,
+            'range' => $range->fields(),
+            'subrange_key' => $this->subrangeKey($range)->hex,
+        ];
+        if ($targetIdentity !== null && $targetIdentity !== '') {
+            $payload['target_identity'] = $targetIdentity;
+        }
+
+        return new ContentHash(CanonicalJson::hash($payload));
     }
 }
