@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Document\Download\DocumentReference;
 use App\Dto\Procurement\Document\Download\SourceDocumentKey;
 use App\Dto\Procurement\Network\Http\SafeUrl;
@@ -35,6 +36,7 @@ use App\Models\Procurement\Procurement;
 use App\Models\User;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Services\Procurement\Document\DocumentFeeder;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -42,6 +44,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\ProcessCore\AiUiFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\PageRuntimeFixtures;
@@ -153,6 +156,8 @@ test('повторный разбор из карточки результата
         preferred: true,
     );
 
+    $this->app->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
+
     procurementDocumentViewer(OperatorRole::class);
     Livewire::test(ViewAnalysis::class, ['record' => $accepted->id])
         ->callAction('rerun')
@@ -162,6 +167,36 @@ test('повторный разбор из карточки результата
         ->and(app(ManualDocumentAnalysis::class)->reconcile())->toBe(1);
     $new = AnalysisRun::query()->where('supersedes_run_id', $initialRun->id)->sole();
     expect(data_get($new->recipe_json, 'llm.model'))->toBe('default-model');
+});
+
+test('«Перезапустить разбор» выбирает модель через маршрутизацию, а не через профиль из окружения', function (): void {
+    [, $initialRun, $accepted] = AiUiFixtures::accepted();
+    $procurement = Procurement::factory()->create();
+    $accepted->documentVersion->document->update(['procurement_id' => $procurement->id, 'platform_id' => $procurement->platform_id]);
+    $routed = new PinnedLlmContext('gemini', 'routed-account', 'v1beta', 'routed-model', 'route/1', [], []);
+    $profile = new RequestProfile('fixture.routed', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    app(AnalysisProviderConnections::class)->register(
+        new AnalysisProviderConnection($routed, 'https://fixture.test', FinancialFixtures::pricing(), '', $profile, 'fixture-secret'),
+        name: 'routed',
+    );
+    $this->app->instance(AnalysisTargetSelector::class, new readonly class($routed) implements AnalysisTargetSelector
+    {
+        public function __construct(private PinnedLlmContext $context) {}
+
+        public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            return $this->context;
+        }
+    });
+
+    procurementDocumentViewer(OperatorRole::class);
+    Livewire::test(ViewAnalysis::class, ['record' => $accepted->id])
+        ->callAction('rerun')
+        ->assertNotified('Повторный разбор поставлен в очередь');
+
+    expect(app(ManualDocumentAnalysis::class)->reconcile())->toBe(1);
+    $new = AnalysisRun::query()->where('supersedes_run_id', $initialRun->id)->sole();
+    expect(data_get($new->recipe_json, 'llm.model'))->toBe('routed-model');
 });
 
 test('повторный анализ документа сохраняет старый результат и закрепляет новую модель', function (): void {

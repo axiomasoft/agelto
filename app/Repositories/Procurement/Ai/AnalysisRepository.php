@@ -46,8 +46,14 @@ final class AnalysisRepository
         return $this->preparedCandidates($versionId)[0] ?? null;
     }
 
+    /** Same snapshot as preparedCandidate(), but also for a version that already has an analysis run. */
+    public function rerunCandidate(int $versionId): ?PreparedAnalysisCandidate
+    {
+        return $this->preparedCandidates($versionId, includeAnalyzed: true)[0] ?? null;
+    }
+
     /** @return list<PreparedAnalysisCandidate> */
-    private function preparedCandidates(?int $versionId = null): array
+    private function preparedCandidates(?int $versionId = null, bool $includeAnalyzed = false): array
     {
         $scorer = $this->priorityScorer ?? app(DocumentPriorityScorer::class);
         [$highTokens, $lowTokens] = $scorer->priorityTokens();
@@ -57,6 +63,7 @@ final class AnalysisRepository
         $dedupFilter = $versionId === null
             ? "AND d.status <> 'deduplicated_sibling' AND d.deduplicated_by_document_id IS NULL"
             : '';
+        $analyzedFilter = $includeAnalyzed ? '' : 'AND v.current_analysis_run_id IS NULL';
         $versionFilter = $versionId === null
             ? "AND NOT EXISTS (SELECT 1 FROM prc_process_runs p WHERE p.discovery_outcome='collecting'
                 AND p.cancel_requested_at IS NULL AND p.trigger_key LIKE (? || d.id::text || ':%'))"
@@ -84,7 +91,7 @@ final class AnalysisRepository
                 JOIN prc_document_versions v ON v.id=d.current_version_id
                 JOIN prc_document_blobs b ON b.id=v.blob_id
                 JOIN prc_document_representations r ON r.document_version_id=v.id
-                WHERE d.removed_at IS NULL AND v.current_analysis_run_id IS NULL AND r.range_key='complete' AND r.kind IN ('structured_xml','text_grid','text')
+                WHERE d.removed_at IS NULL {$analyzedFilter} AND r.range_key='complete' AND r.kind IN ('structured_xml','text_grid','text')
                   AND r.coverage_manifest_schema_version=1
                   AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete')='boolean' THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
                   AND r.id=(SELECT s.id FROM prc_document_representations s WHERE s.document_version_id=v.id AND s.range_key='complete' AND s.kind IN ('structured_xml','text_grid','text') AND s.coverage_manifest_schema_version=1 AND CASE WHEN jsonb_typeof(s.coverage_manifest->'complete')='boolean' THEN (s.coverage_manifest->>'complete')::boolean ELSE false END ORDER BY CASE s.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, s.id DESC LIMIT 1)

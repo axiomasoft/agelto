@@ -40,6 +40,7 @@ use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use Illuminate\Database\Eloquent\Factories\Sequence;
@@ -48,6 +49,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
@@ -184,6 +186,8 @@ test('перезапуск анализа открывает список с с�
     ), preferred: true);
 
     Storage::disk($version->disk)->put($version->storage_path, 'fixture-content');
+
+    $this->app->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
 
     Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
         ->assertSuccessful()
