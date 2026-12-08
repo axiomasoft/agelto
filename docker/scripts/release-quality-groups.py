@@ -18,7 +18,14 @@ GROUPS = {
     'selected': [f'selected-serial-{i}' for i in range(1, 4)],
 }
 SHARDS = {f'coverage-{i}': [f'coverage-{i}'] for i in range(1, 5)}
-WRITABLE_GROUPS = {**GROUPS, **SHARDS}
+# Every sample is collected by its own job, so each one carries its own proof. Only the
+# unsharded coverage group is a merge of the four shards and keeps one proof for the whole group.
+SAMPLES = {sample: [sample] for group, samples in GROUPS.items() if group != 'coverage' for sample in samples}
+WRITABLE_GROUPS = {'coverage': GROUPS['coverage'], **SAMPLES, **SHARDS}
+
+
+def units(group):
+    return [group] if group == 'coverage' else GROUPS[group]
 
 
 def sha256(path):
@@ -63,45 +70,53 @@ def verify(directory, output, head, root, require_coverage_shards=False):
     runtime_inputs = root / 'tests/Fixtures/ProcessCore/runtime-inputs.json'
     baseline = (json.loads(runtime_inputs.read_text())['repositories'],
                 sha256(root / 'tests/Fixtures/ProcessCore/manifest.json'), sha256(runtime_inputs))
-    for group, samples in GROUPS.items():
-        group_dir = directory / f'release-quality-group-{head}-{group}'
-        proof = json.loads((group_dir / f'provenance-{group}.json').read_text())
-        if proof.get('format') != 'release-quality-group/v1' or proof.get('group') != group or proof.get('candidate') != head or proof.get('samples') != samples:
-            raise ValueError(f'{group} has invalid candidate or sample provenance')
-        identity = (proof['dependencies'], proof['manifest_sha256'], proof['runtime_inputs_sha256'])
-        if identity != baseline:
-            raise ValueError(f'{group} has different dependencies or fixtures')
-        validate_samples(group, group_dir)
-        if group == 'coverage':
-            shards = proof.get('coverage_shards')
-            if shards is None and require_coverage_shards:
-                raise ValueError('coverage shard provenance missing')
-            if shards is not None:
-                if not isinstance(shards, list) or [item.get('group') for item in shards] != list(SHARDS):
-                    raise ValueError('coverage shard provenance is incomplete')
-                duration = 0
-                for item in shards:
-                    name = item['group']
-                    shard = directory / f'release-quality-group-{head}-{name}'
-                    validate_samples(name, shard)
-                    files = {'junit_sha256': shard / f'{name}.xml', 'coverage_sha256': shard / f'{name}.php',
-                             'duration_sha256': shard / f'{name}.milliseconds',
-                             'provenance_sha256': shard / f'provenance-{name}.json'}
-                    if any(item.get(key) != sha256(path) for key, path in files.items()):
-                        raise ValueError(f'{name} evidence does not match merged provenance')
-                    duration += int((shard / f'{name}.milliseconds').read_text().strip())
-                if duration != int((group_dir / 'coverage.milliseconds').read_text().strip()):
-                    raise ValueError('coverage shard durations do not sum to the sample time')
+    for group in GROUPS:
+        for unit in units(group):
+            unit_dir = directory / f'release-quality-group-{head}-{unit}'
+            proof = json.loads((unit_dir / f'provenance-{unit}.json').read_text())
+            if (proof.get('format') != 'release-quality-group/v1' or proof.get('group') != unit
+                    or proof.get('candidate') != head or proof.get('samples') != WRITABLE_GROUPS[unit]):
+                raise ValueError(f'{unit} has invalid candidate or sample provenance')
+            identity = (proof['dependencies'], proof['manifest_sha256'], proof['runtime_inputs_sha256'])
+            if identity != baseline:
+                raise ValueError(f'{unit} has different dependencies or fixtures')
+            validate_samples(unit, unit_dir)
+            if unit == 'coverage':
+                verify_coverage_shards(proof, unit_dir, directory, head, require_coverage_shards)
     output.mkdir(parents=True, exist_ok=False)
-    for group, samples in GROUPS.items():
-        group_dir = directory / f'release-quality-group-{head}-{group}'
-        names = [f'provenance-{group}.json']
-        for sample in samples:
-            names.extend((f'{sample}.xml', f'{sample}.milliseconds', f'{sample}.txt'))
-        if group == 'coverage':
-            names.append('coverage-clover.xml')
-        for name in names:
-            shutil.copyfile(group_dir / name, output / name)
+    for group in GROUPS:
+        for unit in units(group):
+            unit_dir = directory / f'release-quality-group-{head}-{unit}'
+            names = [f'provenance-{unit}.json']
+            for sample in WRITABLE_GROUPS[unit]:
+                names.extend((f'{sample}.xml', f'{sample}.milliseconds', f'{sample}.txt'))
+            if unit == 'coverage':
+                names.append('coverage-clover.xml')
+            for name in names:
+                shutil.copyfile(unit_dir / name, output / name)
+
+
+def verify_coverage_shards(proof, group_dir, directory, head, required):
+    shards = proof.get('coverage_shards')
+    if shards is None and required:
+        raise ValueError('coverage shard provenance missing')
+    if shards is None:
+        return
+    if not isinstance(shards, list) or [item.get('group') for item in shards] != list(SHARDS):
+        raise ValueError('coverage shard provenance is incomplete')
+    duration = 0
+    for item in shards:
+        name = item['group']
+        shard = directory / f'release-quality-group-{head}-{name}'
+        validate_samples(name, shard)
+        files = {'junit_sha256': shard / f'{name}.xml', 'coverage_sha256': shard / f'{name}.php',
+                 'duration_sha256': shard / f'{name}.milliseconds',
+                 'provenance_sha256': shard / f'provenance-{name}.json'}
+        if any(item.get(key) != sha256(path) for key, path in files.items()):
+            raise ValueError(f'{name} evidence does not match merged provenance')
+        duration += int((shard / f'{name}.milliseconds').read_text().strip())
+    if duration != int((group_dir / 'coverage.milliseconds').read_text().strip()):
+        raise ValueError('coverage shard durations do not sum to the sample time')
 
 
 def main():

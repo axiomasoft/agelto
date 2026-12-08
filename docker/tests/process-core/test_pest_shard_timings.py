@@ -1,0 +1,56 @@
+import importlib.util
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+import tempfile
+import unittest
+
+
+MODULE_PATH = Path(__file__).resolve().parents[2] / 'scripts/pest-shard-timings.py'
+SPEC = importlib.util.spec_from_file_location('pest_shard_timings', MODULE_PATH)
+timings = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(timings)
+
+
+def junit(directory: Path, name: str, cases: list[tuple[str, str]]) -> Path:
+    path = directory / name
+    body = ''.join(f'<testcase classname="{cls}" name="case" time="{seconds}"/>' for cls, seconds in cases)
+    path.write_text(f'<testsuites><testsuite>{body}</testsuite></testsuites>')
+    return path
+
+
+class PestShardTimingsTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+
+    def test_junit_class_names_become_the_names_pest_lists(self):
+        report = junit(self.directory, 'one.xml', [('Tests.Feature.FooTest', '1.5'), ('P.Tests.Unit.BarTest', '2')])
+        self.assertEqual(timings.class_timings([report]), {'Tests\\Feature\\FooTest': 1.5, 'Tests\\Unit\\BarTest': 2.0})
+
+    def test_cases_of_one_class_add_up_and_the_slowest_report_wins(self):
+        first = junit(self.directory, 'a.xml', [('Tests.FooTest', '1'), ('Tests.FooTest', '2')])
+        second = junit(self.directory, 'b.xml', [('Tests.FooTest', '2.5'), ('Tests.BarTest', '1')])
+        self.assertEqual(timings.class_timings([first, second]), {'Tests\\BarTest': 1.0, 'Tests\\FooTest': 3.0})
+
+    def test_a_case_without_a_class_or_an_empty_report_is_an_error(self):
+        nameless = self.directory / 'nameless.xml'
+        nameless.write_text('<testsuites><testcase name="x" time="1"/></testsuites>')
+        with self.assertRaisesRegex(ValueError, 'without a class name'):
+            timings.class_timings([nameless])
+        empty = self.directory / 'empty.xml'
+        empty.write_text('<testsuites/>')
+        with self.assertRaisesRegex(ValueError, 'no test cases'):
+            timings.class_timings([empty])
+
+    def test_the_file_has_the_layout_pest_reads(self):
+        content = json.loads(timings.shards_file({'Tests\\B': 1.0, 'Tests\\A': 2.0},
+                                                 datetime(2026, 12, 8, tzinfo=timezone.utc)))
+        self.assertEqual(content['timings'], {'Tests\\B': 1.0, 'Tests\\A': 2.0})
+        self.assertRegex(content['checksum'], r'^[0-9a-f]{32}$')
+        self.assertEqual(content['updated_at'], '2026-12-08T00:00:00+00:00')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -25,18 +25,18 @@ class ReleaseQualityGroupsTest(unittest.TestCase):
         (fixtures / 'runtime-inputs.json').write_text(json.dumps({'repositories': self.dependencies}))
         (fixtures / 'manifest.json').write_text('{}')
         self.head = 'a' * 40
-        for group, samples in groups.GROUPS.items():
-            group_dir = self.evidence / f'release-quality-group-{self.head}-{group}'
+        for unit, samples in {key: groups.WRITABLE_GROUPS[key] for group in groups.GROUPS for key in groups.units(group)}.items():
+            group_dir = self.evidence / f'release-quality-group-{self.head}-{unit}'
             group_dir.mkdir()
             for sample in samples:
                 (group_dir / f'{sample}.milliseconds').write_text('100')
                 (group_dir / f'{sample}.xml').write_text('<testsuites><testcase name="ok" assertions="1"/></testsuites>')
                 (group_dir / f'{sample}.txt').write_text('passed')
-            proof = {'format': 'release-quality-group/v1', 'group': group, 'candidate': self.head,
+            proof = {'format': 'release-quality-group/v1', 'group': unit, 'candidate': self.head,
                      'samples': samples, 'dependencies': self.dependencies,
                      'manifest_sha256': groups.sha256(fixtures / 'manifest.json'),
                      'runtime_inputs_sha256': groups.sha256(fixtures / 'runtime-inputs.json')}
-            (group_dir / f'provenance-{group}.json').write_text(json.dumps(proof))
+            (group_dir / f'provenance-{unit}.json').write_text(json.dumps(proof))
         (self.evidence / f'release-quality-group-{self.head}-coverage/coverage-clover.xml').write_text('<coverage/>')
         self.output = self.root / 'output'
 
@@ -45,13 +45,13 @@ class ReleaseQualityGroupsTest(unittest.TestCase):
         self.assertTrue((self.output / 'serial-1.xml').is_file())
         with self.assertRaises(FileNotFoundError):
             groups.verify(self.evidence, self.root / 'wrong', 'b' * 40, self.root)
-        (self.evidence / f'release-quality-group-{self.head}-selected/provenance-selected.json').unlink()
+        (self.evidence / f'release-quality-group-{self.head}-selected-serial-2/provenance-selected-serial-2.json').unlink()
         with self.assertRaises(FileNotFoundError):
             groups.verify(self.evidence, self.root / 'missing', self.head, self.root)
 
     def test_different_fixtures_and_nonpassing_sample_fail_closed(self):
-        group_dir = self.evidence / f'release-quality-group-{self.head}-random'
-        proof_path = group_dir / 'provenance-random.json'
+        group_dir = self.evidence / f'release-quality-group-{self.head}-random-104729'
+        proof_path = group_dir / 'provenance-random-104729.json'
         proof = json.loads(proof_path.read_text())
         proof['manifest_sha256'] = 'wrong'
         proof_path.write_text(json.dumps(proof))
@@ -70,14 +70,14 @@ class ReleaseQualityGroupsTest(unittest.TestCase):
             groups.verify(self.evidence, self.output, self.head, self.root)
 
     def test_group_cannot_override_another_groups_sample(self):
-        wrong_group = self.evidence / f'release-quality-group-{self.head}-random'
+        wrong_group = self.evidence / f'release-quality-group-{self.head}-random-104729'
         (wrong_group / 'serial-1.xml').write_text('<testsuites><testcase><failure/></testcase></testsuites>')
         groups.verify(self.evidence, self.output, self.head, self.root)
         result = (self.output / 'serial-1.xml').read_text()
         self.assertNotIn('<failure', result)
 
     def test_a_group_cannot_claim_another_candidate(self):
-        proof_path = self.evidence / f'release-quality-group-{self.head}-serial/provenance-serial.json'
+        proof_path = self.evidence / f'release-quality-group-{self.head}-serial-3/provenance-serial-3.json'
         proof = json.loads(proof_path.read_text())
         proof['candidate'] = 'b' * 40
         proof_path.write_text(json.dumps(proof))
