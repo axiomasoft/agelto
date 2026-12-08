@@ -23314,6 +23314,38 @@
             },
             "reason": "The health-check on/off switch (process.diagnostics.enabled) and the scheduled crawler:health-check command no longer exist; process:diagnose runs only when called and is passive. The successor tests only set the dead key or looked for the removed command, so they were deleted instead of kept as vacuous replacements.",
             "contract": "P3.17 final UI/schema/config cutover (before a394eac): process:diagnose is explicit and passive"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Crawler/ProxyLeaseTest.php",
+                "name": "httpOptions percent-кодирует логин и пароль с спецсимволами userinfo (@ : /)"
+            },
+            "reason": "ProxyLease belonged to the pre-Proxyma resolver and nothing in production builds it; the Proxyma package owns route leases.",
+            "contract": "Dead-code cleanup: ProxyLease removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Crawler/ProxyLeaseTest.php",
+                "name": "httpOptions использует rawurlencode, а не urlencode (пробел кодируется %20, не +)"
+            },
+            "reason": "ProxyLease belonged to the pre-Proxyma resolver and nothing in production builds it; the Proxyma package owns route leases.",
+            "contract": "Dead-code cleanup: ProxyLease removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Crawler/ProxyLeaseTest.php",
+                "name": "httpOptions без кредов (username=null) не несёт userinfo"
+            },
+            "reason": "ProxyLease belonged to the pre-Proxyma resolver and nothing in production builds it; the Proxyma package owns route leases.",
+            "contract": "Dead-code cleanup: ProxyLease removed"
+        },
+        {
+            "source": {
+                "file": "tests/Unit/Crawler/ProxyLeaseTest.php",
+                "name": "direct-лиза даёт пустые httpOptions"
+            },
+            "reason": "ProxyLease belonged to the pre-Proxyma resolver and nothing in production builds it; the Proxyma package owns route leases.",
+            "contract": "Dead-code cleanup: ProxyLease removed"
         }
     ]
 }

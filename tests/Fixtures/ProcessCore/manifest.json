@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "2e496fae32996969e9c2d92cdb9869ed3499d6d35195e4d41b625757142ab61b",
+            "sha256": "0e88dfa9df3e656d256a017ad20ef0a6695fa70fc9131d5cda186407b5447247",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -4323,15 +4323,6 @@
                 "невалидные class-string maps отклоняются до runtime resolution",
                 "нетипизированные capability maps отклоняются при сборке registry",
                 "две несовместимые площадки выбирают собственные mapper parser baseline и размер блока в одном контейнере"
-            ]
-        },
-        {
-            "path": "tests/Unit/Crawler/ProxyLeaseTest.php",
-            "scenarios": [
-                "httpOptions percent-кодирует логин и пароль с спецсимволами userinfo (@ : /)",
-                "httpOptions использует rawurlencode, а не urlencode (пробел кодируется %20, не +)",
-                "httpOptions без кредов (username=null) не несёт userinfo",
-                "direct-лиза даёт пустые httpOptions"
             ]
         },
         {
@@ -8774,6 +8765,12 @@
             "retired_in": "polish/test-suite relevance audit",
             "reason": "Fault HTTP server of the legacy crawler benchmark (scripts/benchmark-crawler.php), which imported removed models (Fetch, Run, SourceIncident) and could no longer run; no test starts it.",
             "historical_sha256": "22c642f1413e48070aadde545e42310b1835c1b8ce12b4775ffa161a17439815"
+        },
+        {
+            "path": "tests/Unit/Crawler/ProxyLeaseTest.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "ProxyLease and its test: the pre-Proxyma resolver DTO had no production caller.",
+            "historical_sha256": "841ea71cf94ca943818d58739342ba785ebd6cb58d88ee3b9618a17f1402cf14"
         }
     ],
     "contract_references": [
