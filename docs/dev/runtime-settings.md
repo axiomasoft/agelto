@@ -152,7 +152,7 @@ sequenceDiagram
 | `line_rounding_tolerance_pct` | Допуск строки, доля | 0.001 | 0…0.05 | `EstimateArithmeticVerifier` |
 | `section_tolerance_pct` | Допуск раздела, доля | 0.0005 | 0…0.05 | `EstimateArithmeticVerifier` |
 | `legacy_whole_ruble_mode` | Архивные сметы с округлением до рубля (допуск 1,00 ₽) | выкл | вкл/выкл | `EstimateArithmeticVerifier` |
-| `max_reasks_per_document` | Переспросов на документ (фактический предел — не больше 1: `min(значение, 1)`) | 2 | 0…5 | `ReaskPolicy` |
+| `max_reasks_per_document` | Переспросов на документ: 0 — не переспрашивать, 1 — один переспрос | 1 | 0…1 | `ReaskPolicy` |
 | `reask_budget_cap_ratio` | Потолок стоимости переспросов от первичного разбора | 0.35 | 0…1.0 | `ReaskPolicy` |
 
 ### Скачивание и архивы
