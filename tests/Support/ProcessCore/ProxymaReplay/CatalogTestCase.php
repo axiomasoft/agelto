@@ -137,7 +137,7 @@ trait NativePackageReplay
                 return;
             }
             try {
-                $pdo = new \PDO('pgsql:host='.$configuration['host'].';port='.$configuration['port'].';dbname='.$configuration['database'],
+                $pdo = new PDO('pgsql:host='.$configuration['host'].';port='.$configuration['port'].';dbname='.$configuration['database'],
                     (string) $configuration['username'], (string) $configuration['password']);
                 $pdo->exec('DROP SCHEMA IF EXISTS '.$schema.' CASCADE');
             } catch (\Throwable) {
