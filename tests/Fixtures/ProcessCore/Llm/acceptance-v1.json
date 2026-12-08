@@ -558,7 +558,7 @@
         },
         {
             "path": "tests/Fixtures/Llm/step-json-schemas.json",
-            "sha256": "6740b72e9303622ec4fd5706a02e520846525f29ccb17044ac10a2b20765104c"
+            "sha256": "3980ea645c01439c6c8fc703e5da7a2b62f901a45a16b979fdb55bef9ccdeb7b"
         },
         {
             "path": "tests/Fixtures/ProcessCore/Llm/assets-v1.json",
