@@ -4,65 +4,88 @@ type: reference
 status: living
 ---
 
-# Process schema: baseline, ownership и staged target
+# Process schema: инвентарь схемы базы данных
 
-P1.1 фиксирует полный inventory; он не создаёт Process tables, handlers, очереди или runtime flags.
-Исходный baseline P1.1: 81 project migration, 75 root tables, 939 columns. P1.6 устанавливает
-свои 19 carriers и subject head/cycle columns: 83 migrations, 94 root tables, 1181 columns
-(`current_item` = P1.6; раздел «Передача P1.6 → P1.7–P1.12» ниже). Partition children
-наследуют contract родителя и остаются в полном install catalog, а не дублируются в таблицах ниже.
-Vendor/framework tables включены с собственным владельцем; extension-owned views не являются app tables.
+Справочник схемы Process Core и связанных таблиц: какие таблицы есть, кто ими владеет, как долго
+хранятся данные и какие ограничения действуют. Устройство ядра, писатели и жизненный цикл работ —
+в [Process core](process-core.md).
 
-Owning source — tests/Support/ProcessCore/schema-inventory.json. Документ содержит все его таблицы,
-колонки, types/nullability/defaults, реальные FK, CHECK/UNIQUE/index, owners и retention. Изменение
-исходника требует обновить полный блок через php tests/Support/ProcessCore/verify-schema.php --render;
-проверка сравнивает весь блок, а не заголовки. Нормативные core/permit declarations взяты из
-execution#s04 и implementation-blueprint#bp-ddl-core/#bp-ddl-network; domain carriers — из
-platform-transport#s06, documents-ai#s01/#s04–s10 и observability#s08. Это inventory для будущих
-owning baseline edits, не команда исполнять приведённый DDL раньше cutover.
+## Как читать и обновлять
 
-В inventory записан каталог чистой установки, исходный запуск и SHA-256 схемы и входных
-файлов. `core-test-install` дважды пересоздаёт `agelto_test` вместе со схемой partman.
-Проверка сравнивает реальные корневые таблицы, колонки, типы, nullable, FK, CHECK, UNIQUE,
-индексы и отсутствие PostgreSQL ENUM-типов. Она также сверяет схемы и начальные строки двух установок.
+- Источник инвентаря — `tests/Support/ProcessCore/schema-inventory.json`. Блок между метками
+  `schema-inventory:begin` и `schema-inventory:end` генерируется из него и содержит все таблицы,
+  колонки, типы, nullable, значения по умолчанию, FK, CHECK, UNIQUE, индексы, владельцев и правила хранения.
+- Изменили исходник — обновите блок: `php tests/Support/ProcessCore/verify-schema.php --render`.
+  Проверка сравнивает весь блок, а не заголовки. Руками блок не правят.
+- Инвентарь описывает каталог чистой установки: `core-test-install` дважды пересоздаёт `agelto_test`
+  вместе со схемой partman, а проверка сверяет корневые таблицы, колонки, типы, FK, CHECK, UNIQUE,
+  индексы и отсутствие PostgreSQL ENUM-типов, а также схемы и начальные строки двух установок.
+- Дочерние партиции наследуют контракт родителя и входят в полный каталог установки, но в таблицах
+  ниже не повторяются. Таблицы vendor и фреймворка включены со своим владельцем; представления,
+  принадлежащие расширениям, таблицами приложения не считаются.
 
-D27: WorkState содержит ровно ready/admitted/running/deferred/blocked/succeeded/failed_item/cancelled/
-superseded. Partial — outcome, а recovered/stale/duplicate_delivery — события. CASCADE разрешён
-только prc_process_reservations.admission_group_id и prc_network_permit_scopes.permit_id; budget,
-demand, attempt, work, request/history FK сохраняют RESTRICT/NO ACTION. Существующие business FK
-ниже показаны как есть; их прежний CASCADE не означает разрешения CASCADE в новом ledger.
+## Общие правила схемы
 
-StageCode содержит все восемь стадий. SchemaSupportedStages — отдельный supported subset с
-конкретным owner FK, HandlerActivation — отдельное разрешение real/fixture handler. До P1.6
-subset пуст; P1.6 не получает version/analysis owner tuples. Внутри canonical core CREATE уже
-описаны nullable future owner columns; их FK добавляет только владелец реальных subjects. Эти
-NULL columns не разрешают unsupported work. При расширении owning item синхронно обновляет
-stage CHECK work/intents/reservations/handler_holds, owner tuple CHECK, manifest и registry.
-До появления app registry здесь проверяется документный contract; boot/DB CHECK↔registry assertions
-вводятся владельцами типов и ledger. Наличие FK никогда не активирует платный handler.
+**Состояния работы.** `WorkState` содержит ровно `ready`, `admitted`, `running`, `deferred`, `blocked`,
+`succeeded`, `failed_item`, `cancelled`, `superseded`. `partial` — исход, а `recovered`, `stale` и
+`duplicate_delivery` — события.
 
-SubjectLockSnapshot загружается explicit SELECT/JOIN до transaction. Полный subject set берётся
-FOR UPDATE и сортируется по table key и actual PK (существующие bigint, новые UUID), после чего
-повторно проверяются immutable links, heads, recipe и analysis generation. Нельзя достраивать
-ancestors из bare WorkItem или брать более ранний lock после work. Общий prefix:
-control SHARE → handler eligibility SHARE → sorted lanes/storage UPDATE → sorted subjects UPDATE →
-work UPDATE → financial/request authorities. Heartbeat — единственный work-only CAS. Финальный
-DB-only commit допускает истёкший, ещё не отозванный lease; новый send/checkpoint/heartbeat — нет.
+**Удаление по связи.** `ON DELETE CASCADE` разрешён только для `prc_process_reservations.admission_group_id`
+и `prc_network_permit_scopes.permit_id`. FK бюджета, спроса, попыток, работ, запросов и истории
+сохраняют `RESTRICT`/`NO ACTION`.
 
-Таблицы текущего baseline, не затронутые target changes/legacy lifecycle, сохраняют приведённые
-поля и ограничения. Для AI P3.8/P3.9 additive carriers используют typed QueryBuilder repositories;
-старые AnalysisRun/LlmCall FQCN и bindings остаются до единого P3.13 swap. prc_ai_analyses сохраняет
-result/review/correction identity и downstream FK; точный surviving consumer map проверяет owning
-AI package до swap. В final baseline P3.17 отсутствуют prc_source_incidents, prc_fetches и
-prc_operation_logs; source circuits удалены P2.18. Journal/sidebar читают только Process ledger.
+**Стадии и владельцы.** `StageCode` содержит все восемь стадий, и все они поддерживаются схемой и
+имеют активные обработчики (таблица «Schema support and handler activation» ниже). У каждой стадии
+свой владелец работы: блок обхода, закупка, документ, версия документа, окно анализа или прогон
+анализа (таблица «Concrete subjects and ancestors»). `SchemaSupportedStages` повторяет CHECK стадии
+и кортеж владельца; неподдерживаемая стадия отвергается до INSERT. Наличие FK само по себе платный
+обработчик не активирует: его разрешает отдельная запись полномочий обработчика.
 
-Retention defaults — проектные, а не нормативные сроки. Cleanup не следует автоматически из
-terminal run. Deletion/ref acquisition gate, generation fencing, verified cleanup и original-period
-financial settlement обязательны. В release admission group нет implicit release storage/paid reserve.
+**Порядок блокировок.** `SubjectLockSnapshot` загружается явным SELECT/JOIN до транзакции. Полный набор
+субъектов берётся `FOR UPDATE` и сортируется по ключу таблицы и фактическому PK (bigint или UUID),
+после чего повторно проверяются неизменяемые связи, головы, рецепт и поколение анализа. Достраивать
+предков из одного `WorkItem` или брать более раннюю блокировку после работы нельзя. Общий префикс:
 
-Узкие проверки без DB: php tests/Support/ProcessCore/verify-schema.php и
-python3 -B -m unittest discover -s docker/tests/process-core -p test_schema_inventory.py -v.
-Они доказывают inventory/guard, не real concurrency или работу будущих handlers.
+```text
+control SHARE → handler eligibility SHARE → sorted lanes/storage UPDATE → sorted subjects UPDATE
+→ work UPDATE → financial/request authorities
+```
+
+Heartbeat — единственный CAS только по работе. Финальный commit без внешних вызовов допускает
+истёкший, но ещё не отозванный lease; новый send, checkpoint или heartbeat — нет.
+
+**Восстановление.** Прогресс стадии и закреплённый план провайдера сохраняются вместе в
+`WorkCheckpointEnvelope`. Для `provider_result_unknown` нужна точная связь логической и физической
+операции и отдельный `provider_recovery_due_at`; обычный `due_at` остаётся NULL.
+
+**Хранение.** Сроки хранения в инвентаре — проектные значения. Очистка не следует автоматически из
+завершения запуска: нужны шлюз удаления и получения ссылок, ограждение поколений, проверенная очистка
+и расчёт в исходном периоде. Освобождение группы допуска не освобождает неявно хранилище или платный резерв.
+
+**Владелец исходящей операции.** Цель и операция могут принадлежать площадке (`platform_id`) или
+провайдеру (`provider_key`, формат `[a-z][a-z0-9_.:-]{0,95}`); CHECK требует ровно одного из двух.
+Ключи целей площадок и провайдеров имеют отдельные уникальные пары; ключ цели провайдера имеет вид
+`provider:<provider_key>:<endpoint_key>`. `prc_control_scopes.scope_kind` включает `provider`
+(`system → provider:<key>`), `prc_network_demands.traffic_class` — тоже.
+
+## Проверки
+
+| Что проверяется | Чем |
+|:--|:--|
+| Девять `WorkState` и восемь `StageCode` совпадают с CHECK в БД | `tests/Unit/ProcessCore/SchemaContractTest.php` |
+| Владельцы субъектов по стадиям: `SubjectKind`, колонка владельца, тип и FK | тот же тест |
+| Восемь вариантов входа, каноническое кодирование, идентичность работы, пять вариантов исхода | `ProcessCodecTest` |
+| Конверт восстановления: сочетания режима, назначения и квитанции, отказ при чужом хеше входа | `CheckpointCodecTest` |
+| Дрейф DDL, FK и каталога | `test_schema_inventory.py` |
+
+Узкие проверки без БД:
+
+```bash
+php tests/Support/ProcessCore/verify-schema.php
+python3 -B -m unittest discover -s docker/tests/process-core -p test_schema_inventory.py -v
+```
+
+Они подтверждают инвентарь и защиту схемы, но не реальную конкурентность и не работу обработчиков.
 
 <!-- schema-inventory:begin -->
 ## Versioned inventory
@@ -7063,79 +7086,3 @@ Indexes:
 - `users_pkey`: `CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)`
 
 <!-- schema-inventory:end -->
-
-## Передача P1.4 → P1.6–P1.12
-
-Inventory выше остаётся декларацией целевой схемы, подготовленной P1.1. P1.4 сверяет её с PHP-контрактами P1.2 и изолированным стендом P1.3. Новых migrations, Process tables, admission, handlers или production consumers этот пункт не включает. Существующие consumers работают до своего owning cutover.
-
-### Что уже проверяется
-
-| Контракт | Assertions текущего среза |
-|---|---|
-| Девять `WorkState` | `SchemaContractTest` сравнивает PHP enum, inventory conventions и значения SQL CHECK; `partial`, `recovered`, `stale`, `duplicate_delivery` не принимаются как состояния work. |
-| Восемь `StageCode` | Тот же тест сверяет полный enum с inventory. CHECK четырёх stage-bearing carriers P1.6 допускают только listing/detail/status_refresh/download; production activation пуста. |
-| Реальные subject owners | Для каждой стадии проверяются `SubjectKind`, owner column, bigint/UUID и owning FK stage. Для extraction owner — `analysis_window_id`; `ExtractionWindowInput` хранит analysis run + window key, разрешение реального window принадлежит будущему resolver. |
-| Input/outcome codecs | `ProcessCodecTest` проверяет восемь input variants, canonical encoding/work identity, пять outcome variants и отказы при неверных schema/version/keys/types. Это pure contracts, без DB claim/finalize. |
-| Recovery carrier | `CheckpointCodecTest` проверяет envelope v1, сочетания mode/purpose/receipt, сохранение pinned plan при progress checkpoint и отказ при чужом input hash. Наличие typed receipt reference не доказывает проверку object bytes или финансовое settlement. |
-| Architecture и inventory | T44 содержит отрицательные source fixtures; `test_schema_inventory.py` — отрицательные случаи DDL/FK/staging/catalog drift. Generated inventory обновляется только из его owning JSON. |
-| Isolated reset | Identity проверяется до destructive operation; readiness — после migrations. Полный reset пересоздаёт только guarded test DB вместе с pg_partman metadata. Два install, сравнение schema/seed/catalog и network egress denial проверяет conductor отдельными acceptance commands. |
-
-`tests/Unit/ProcessCore/SchemaContractTest.php` связывает inventory с исполняемыми PHP enums и subject types. Сам inventory и его generated section не являются доказательством наличия новых таблиц. Неактивные будущие stages в codec не дают разрешения запускать handler.
-
-### Обязательный вход следующей группы
-
-| Пункт | Граница работы |
-|---|---|
-| P1.6 | Создать initial Process baseline в dependency order с реальными crawl subjects/FK, initial четырьмя schema-supported stages, handler holds/incidents, daemon heartbeats и полями provider recovery/fault policy. Добавить subject generation/cycle columns в owning baseline migrations. Проверить два isolated clean install. |
-| P1.7–P1.8 | Реализовать зарегистрированные codec/subject/handler seams и fenced primitives. Полный lock prefix, immutable input и exact admission membership проверяются на настоящем PostgreSQL. |
-| P1.9 | Отдельный независимый review своего assigned scope; наличие этого handoff не заменяет review. |
-| P1.10 | Подключить scalar-only queue delivery, outbox и daemons с fixture handlers. Redis остаётся доставкой; DB — authority. |
-| P1.11 | Доказать recovery, stale owner denial и отдельный periodic blocked-provider scan на реальной DB с fixture resolver. |
-| P1.12 | Выполнить owning acceptance группы, сохранив candidate-bound evidence; legacy domain callers переключаются позже своими owning пунктами. |
-
-При переносе inventory в migrations сохраняются все positive schema-version CHECK и nullable JSON/version pairs, CHECK owner tuple, девять состояний, due/lease/claim/provider-recovery constraints и partial indexes. Future owner columns не получают FK на ещё не созданную таблицу: document version FK добавляется P3.1, analysis window/run FK — P3.8. `ON DELETE CASCADE` ограничен двумя composition-child исключениями, перечисленными выше.
-
-Recovery использует только `WorkCheckpointEnvelope`: stage progress и pinned provider plan сохраняются совместно. `provider_result_unknown` требует exact logical/physical linkage и отдельного `provider_recovery_due_at`; обычный `due_at` остаётся NULL. Будущий reconcile tick обслуживает blocked category каждые 5 s, batch ≤50, без новой queue delivery; отсутствие receipt переносит reconciliation на DBnow+30 s и не разрешает новый send. P1 использует fixture resolver, реальная provider mapping принадлежит P3.8–P3.14.
-
-Следующая группа также обязана проверить per-work handler fault limit отдельно от общего version-scoped hold: третий programming fault блокирует work без item failure, четвёртая delivery не вызывает handler/send. Pure enum/codec assertions не доказывают эти races, atomic journal/outbox, lease fencing, контроль паузы или устойчивость к Redis loss. T03/T06/T08/T09/T15/T22/T24/T25/T31 получают runtime assertions в owning execution/concurrency suites; будущие targets остаются `suite_not_implemented` до появления своих assertions.
-
-Для передачи нужны actual candidate HEAD/dirty digest, hashes product inputs/fixtures и результаты V1–V6 conductor. P1.4 не переносит green из предыдущего пункта. Полная existing no-TIA regression остаётся обязательной до cutover; этот документ не является заявлением о её выполнении.
-
-## Передача P1.6 → P1.7–P1.12
-
-P1.6 устанавливает 19 Process carriers в dependency order bp-ddl-core (control/handler authority,
-lanes, runs, incidents, реальные crawl subjects, intents до work FK, attempts, groups/members,
-run links, transitions, outbox, daemon heartbeats, request/observation facts) и initial
-head/cycle authority в исходных CREATE `prc_procurements`/`prc_documents`. Inventory помечает их
-installed (`current_item` P1.6); network, projection, documents и AI carriers остаются будущими.
-Writers, models и проверяемые DB инварианты описаны в [Process core](process-core.md).
-
-`SchemaSupportedStages` повторяет stage CHECK и owner tuple; тест сверяет его с реальным
-`pg_get_constraintdef`. Unsupported stage отвергается до INSERT. Partial indexes due/lease/claim/
-fairness/provider recovery и handler fault budget присутствуют с точными predicates. Runtime
-primitives, admission, recovery и consumers ещё не активны: P1.7–P1.11 используют этот baseline без
-повторного DDL, а изменения schema остаются правкой исходных baseline files с двумя clean install.
-
-
-## P2.6 provider ownership amendment (partial candidate)
-
-The clean baseline now declares the owner-authorized provider branch below. The full P2.6
-consumer/schema cutover and its two isolated installs remain unaccepted; this note is not an
-installed-schema or activation claim. Earlier schema snapshots above predate this amendment.
-
-- `prc_source_targets.platform_id` is nullable and keeps its real platform FK. New nullable
-  `provider_key` is validated by `[a-z][a-z0-9_.:-]{0,95}`. An exclusive CHECK requires exactly
-  one of platform_id/provider_key. Platform and provider target keys have separate unique pairs;
-  provider target keys carry `provider:<provider_key>:<endpoint_key>`.
-- `prc_outbound_operations.provider_key` is nullable, grammar-checked, and cannot coexist with
-  platform_id. A provider operation must bind its exact provider control and system ancestor.
-  Target/owner mismatch is rejected by the common network authority. No ProcessWork or financial
-  identity is fabricated for a legacy provider request.
-- `prc_control_scopes.scope_kind` includes `provider`, with `system → provider:<key>` topology.
-  `prc_network_demands.traffic_class` includes `provider`; demand purpose remains ordinary/probe/diagnostic.
-- Origin identity, shared budgets, existing TAT/send_tat/not_before debt and overrides remain
-  independent of the provider/platform owner branch. A sync only retires its own catalog.
-
-`ProviderOwnershipTest` exercises the real PostgreSQL CHECK/unique failures and canonical
-provider controls. Full schema/reset manifests and all remaining old binding/health removals
-are still required on the completed P2.6 candidate.
