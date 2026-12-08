@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Process\Governance\DaemonKind;
 use App\Services\Procurement\Process\Daemons\DaemonPolicy;
+use App\Services\Procurement\Process\Daemons\FeederDaemon;
+use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
+use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\Yaml\Yaml;
 
 pest()->group('delivery-and-daemon-lifecycle');
@@ -106,3 +110,16 @@ test('dev и prod разрешают четыре core daemon services на об
     ]],
     'production' => ['docker-compose.prod.yml', 'agelto/app:daemon-contract', 'unless-stopped', ['app_storage:/var/www/html/storage']],
 ]);
+
+test('daemons из контейнера получают ProcessAuthoritySync и сами материализуют baseline authority', function (): void {
+    foreach ([ReconcileDaemon::class, FeederDaemon::class] as $class) {
+        $daemon = app($class);
+        $sync = (new ReflectionProperty($daemon, 'authoritySync'))->getValue($daemon);
+
+        expect($sync)->toBeInstanceOf(ProcessAuthoritySync::class);
+    }
+
+    app(ReconcileDaemon::class)->tick();
+
+    expect(DB::table('prc_control_scopes')->where('scope_key', 'system')->exists())->toBeTrue();
+});

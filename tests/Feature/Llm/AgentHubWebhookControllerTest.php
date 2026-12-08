@@ -21,6 +21,7 @@ use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinancialFixtures;
@@ -439,9 +440,16 @@ test('targeted feeder_wake с work_id допускает пробуждённу�
     );
 
     // Ограничиваем lane до 1 слота, чтобы конкурирующая работа забрала бы слот без targeted wake.
-    DB::table('prc_process_lanes')
-        ->whereIn('lane_key', ['analysis', 'analysis.screening'])
-        ->update(['max_outstanding' => 1, 'max_running' => 1, 'low_watermark' => 0, 'refill_max' => 1]);
+    // Baseline sync демона применяет сохранённые настройки concurrency поверх config, поэтому
+    // без них он оставляет ровно этот лимит.
+    $limits = ['max_outstanding' => 1, 'max_running' => 1, 'low_watermark' => 0, 'refill_max' => 1];
+    $lanes = config('process.lanes');
+    foreach (['analysis', 'analysis.screening'] as $laneKey) {
+        $lanes[$laneKey] = array_replace($lanes[$laneKey], $limits);
+    }
+    config(['process.lanes' => $lanes]);
+    DB::table('prc_settings')->where('group', PipelineConcurrencySettings::group())->delete();
+    DB::table('prc_process_lanes')->whereIn('lane_key', ['analysis', 'analysis.screening'])->update($limits);
 
     $body = json_encode([
         'event_id' => ProcessUuid::random()->value,

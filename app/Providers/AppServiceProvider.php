@@ -81,6 +81,7 @@ use App\Services\Procurement\Platform\Contracts\TabularSummaryMapper;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
+use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
@@ -215,6 +216,9 @@ class AppServiceProvider extends ServiceProvider
         $this->app->rebinding(StageRegistry::class, function (): void {
             $this->app->forgetInstance(WorkFeeder::class);
         });
+        // The container skips an unbound optional dependency and uses its null default, so the daemons
+        // would never run their baseline sync and the reconciler's invariant scan would fail forever.
+        $this->app->bind(ProcessAuthoritySync::class);
         $this->app->afterResolving(FeederDaemon::class,
             static function (FeederDaemon $daemon): void {
                 $daemon->registerProducer(app(DocumentFeeder::class));
