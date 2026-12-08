@@ -46,6 +46,11 @@ GSFX_FIXTURE = "tests/Fixtures/ProcessCore/synthetic-estimate.gsfx"
 # suite only when SHARD is set.
 SHARDED_SUITES = {"shard": {"total": 4}, "faults": {"total": 2, "required": False}}
 FAULTS_GROUP = "faults"
+# One release-quality sample or coverage shard per CI job; docker/scripts/release-quality-groups.py
+# binds them to the candidate.
+RELEASE_SAMPLE_GROUPS = ({"profile", "coverage"} | {f"coverage-{i}" for i in range(1, 5)}
+                         | {f"serial-{i}" for i in range(1, 6)} | {f"selected-serial-{i}" for i in range(1, 4)}
+                         | {f"random-{seed}" for seed in (104729, 130363, 155921)})
 SUITE_PATHS = {"ai": ["tests/Feature/ProcessCore/Llm", "tests/Feature/Llm/GeminiBillingAndReceiptPolicyTest.php",
                      "tests/Feature/Procurement/Ai/HoldoutAndReviewIntegrityTest.php",
                      "tests/Feature/Procurement/Ai/ExtractionAndCacheCleanupTest.php"], "documents": ["tests/Feature/ProcessCore/Documents", "tests/Integration/ProcessCore/Concurrency/StorageCapacityTest.php", "tests/Integration/ProcessCore/Concurrency/DocumentStorageTest.php", "tests/Feature/Procurement/Prepare", "tests/Feature/Procurement/Document/S3CrashRecoveryTest.php", "tests/Feature/Document/DocumentDownloaderTest.php"], "acquisition": ["tests/Feature/ProcessCore/Acquisition", "tests/Unit/Architecture/AcquisitionIdentityOwnershipTest.php"], "execution": ["tests/Feature/ProcessCore/Execution", "tests/Integration/ProcessCore/Concurrency"],
@@ -969,8 +974,7 @@ def quality(folder):
 
 def release_group(sample):
     group = os.environ.get("PROCESS_CORE_RELEASE_GROUP", "") if sample else "all"
-    require(group in ({"serial", "profile", "coverage", "coverage-1", "coverage-2", "coverage-3", "coverage-4", "random", "selected"} if sample else {"all"}),
-            "unknown release quality sample group")
+    require(group in (RELEASE_SAMPLE_GROUPS if sample else {"all"}), "unknown release quality sample group")
     return group
 
 

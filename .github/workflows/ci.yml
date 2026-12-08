@@ -9,6 +9,12 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 'full = release evidence (all samples, coverage, load); routine = the pull request path with every area enabled'
+        type: choice
+        options: [full, routine]
+        default: full
 
 permissions:
   contents: read
@@ -23,7 +29,8 @@ env:
 
 jobs:
   # Path-aware routing: decides which expensive jobs a change actually needs. Scheduled,
-  # manual and release runs always take the full path.
+  # manual and release runs enable every area; the release evidence jobs run for scheduled,
+  # release and full manual runs, the routine jobs for pull requests, pushes and routine manual runs.
   changes:
     name: Detect changed areas
     runs-on: ubuntu-26.04
@@ -36,6 +43,8 @@ jobs:
       docs: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.docs == 'true' }}
       browser: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.browser == 'true' }}
       image: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.image == 'true' }}
+      routine: ${{ steps.full.outputs.routine }}
+      release: ${{ steps.full.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,10 +54,29 @@ jobs:
       - id: full
         env:
           EVENT: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope }}
         run: |
           case "$EVENT" in
-            pull_request|push) echo 'all=false' >> "$GITHUB_OUTPUT" ;;
-            *) echo 'all=true' >> "$GITHUB_OUTPUT" ;;
+            pull_request|push)
+              echo 'all=false' >> "$GITHUB_OUTPUT"
+              echo 'routine=true' >> "$GITHUB_OUTPUT"
+              echo 'release=false' >> "$GITHUB_OUTPUT"
+              ;;
+            workflow_dispatch)
+              echo 'all=true' >> "$GITHUB_OUTPUT"
+              if [ "$SCOPE" = routine ]; then
+                echo 'routine=true' >> "$GITHUB_OUTPUT"
+                echo 'release=false' >> "$GITHUB_OUTPUT"
+              else
+                echo 'routine=false' >> "$GITHUB_OUTPUT"
+                echo 'release=true' >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+            *)
+              echo 'all=true' >> "$GITHUB_OUTPUT"
+              echo 'routine=false' >> "$GITHUB_OUTPUT"
+              echo 'release=true' >> "$GITHUB_OUTPUT"
+              ;;
           esac
       - id: filter
         if: steps.full.outputs.all != 'true'
@@ -175,7 +203,7 @@ jobs:
   quality:
     name: Quality and static analysis
     needs: [changes, preflight]
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: needs.changes.outputs.routine == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
@@ -200,7 +228,7 @@ jobs:
   tests:
     name: PHP tests (${{ matrix.shard }}/4)
     needs: [changes, preflight]
-    if: (github.event_name == 'pull_request' || github.event_name == 'push') && needs.changes.outputs.php == 'true'
+    if: needs.changes.outputs.routine == 'true' && needs.changes.outputs.php == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
@@ -230,29 +258,44 @@ jobs:
           retention-days: 14
 
   release-samples:
-    name: Release quality samples (${{ matrix.group }})
-    needs: preflight
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    name: Release quality sample (${{ matrix.sample }})
+    needs: [changes, preflight]
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
+      # One job per sample: the five serial and three selected repetitions and the three
+      # random orders are independent full runs, so they no longer queue behind each other.
       matrix:
-        group: [serial, profile, random, selected]
+        sample:
+          - profile
+          - serial-1
+          - serial-2
+          - serial-3
+          - serial-4
+          - serial-5
+          - selected-serial-1
+          - selected-serial-2
+          - selected-serial-3
+          - random-104729
+          - random-130363
+          - random-155921
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-core-test
-      - name: Collect full no-TIA samples for this group
+      - name: Collect this full no-TIA sample
         env:
-          PROCESS_CORE_RELEASE_GROUP: ${{ matrix.group }}
+          PROCESS_CORE_RELEASE_GROUP: ${{ matrix.sample }}
         run: make core-test-release-sample
-      - name: Check this group's time budget immediately
-        if: matrix.group == 'serial' || matrix.group == 'profile'
+      # The serial budget is judged on the median of five samples in release-quality.
+      - name: Check the profile time budget immediately
+        if: matrix.sample == 'profile'
         shell: bash
         env:
-          RELEASE_GROUP: ${{ matrix.group }}
+          RELEASE_GROUP: ${{ matrix.sample }}
         run: |
           python3 - <<'PY'
           import os, subprocess
@@ -263,10 +306,10 @@ jobs:
               raise SystemExit(f'Expected one {group} proof, found {len(proofs)}')
           subprocess.run(['python3', 'docker/scripts/check-sample-budget.py', group, 'tests/performance-budget.json', str(proofs[0].parent)], check=True)
           PY
-      - name: Stage this group's evidence
+      - name: Stage this sample's evidence
         shell: bash
         env:
-          RELEASE_GROUP: ${{ matrix.group }}
+          RELEASE_GROUP: ${{ matrix.sample }}
         run: |
           python3 - <<'PY'
           import os, shutil
@@ -280,22 +323,22 @@ jobs:
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-quality-group-${{ github.sha }}-${{ matrix.group }}
+          name: release-quality-group-${{ github.sha }}-${{ matrix.sample }}
           path: ci-artifacts/release-quality-group/
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: release-quality-failure-${{ github.sha }}-${{ matrix.group }}
+          name: release-quality-failure-${{ github.sha }}-${{ matrix.sample }}
           path: storage/app/testing/process-core/reports/
           if-no-files-found: warn
           retention-days: 14
 
   coverage-shards:
     name: Coverage shard (${{ matrix.shard }}/4)
-    needs: preflight
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    needs: [changes, preflight]
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     strategy:
@@ -341,8 +384,8 @@ jobs:
 
   coverage-merge:
     name: Merge coverage and check floors
-    needs: [preflight, coverage-shards]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    needs: [changes, preflight, coverage-shards]
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -378,8 +421,8 @@ jobs:
 
   release-quality:
     name: Release quality and coverage evidence
-    needs: [preflight, release-samples, coverage-merge]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    needs: [changes, preflight, release-samples, coverage-merge]
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -436,8 +479,8 @@ jobs:
 
   load:
     name: Process Core load suite (width ${{ matrix.width }})
-    needs: preflight
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    needs: [changes, preflight]
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
@@ -610,6 +653,7 @@ jobs:
       - name: Evaluate needed jobs
         env:
           RESULTS: ${{ toJSON(needs) }}
+          RELEASE: ${{ needs.changes.outputs.release }}
         run: |
           python3 - <<'PY'
           import json, os, sys
@@ -617,7 +661,7 @@ jobs:
           for name, result in sorted(results.items()):
               print(f"{name}: {result}")
           required = {"changes"}
-          if os.environ["GITHUB_EVENT_NAME"] in {"schedule", "workflow_dispatch", "release"}:
+          if os.environ["RELEASE"] == "true":
               required.update({"preflight", "release-samples", "coverage-shards", "coverage-merge", "release-quality", "faults", "load", "e2e", "build-security"})
           bad = {name for name, result in results.items() if result not in ("success", "skipped")}
           bad.update(name for name in required if results.get(name) != "success")
