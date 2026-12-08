@@ -41,8 +41,8 @@ run_test() {
 
     local php=(php -d memory_limit=1G)
     if [[ "$name" == coverage || "$name" == coverage-[1-4] ]]; then
-        # Coverage retains per-test execution data for the full corpus and also needs
-        # bootstrap/proxyma in scope. Exclude dependency and runtime trees explicitly.
+        # Coverage retains per-test execution data for the full corpus.
+        # Exclude dependency and runtime trees explicitly.
         php+=(-d memory_limit=2G -d pcov.enabled=1 -d "pcov.directory=$app_root" \
               -d 'pcov.exclude=~(vendor|storage|node_modules)~')
     fi

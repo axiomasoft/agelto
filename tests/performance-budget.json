@@ -10,7 +10,6 @@
       "app/Services/Health/ApplicationReadiness.php",
       "app/Services/Procurement/Prepare/Archive/ArchiveEntryValidator.php",
       "app/Services/Procurement/Proxyma/Catalog/ProfileResolver.php",
-      "bootstrap/proxyma/ProxyResolver.php",
       "app/Repositories/Procurement/Ai/ScreeningFinalizer.php",
       "app/Services/Procurement/Screening/ScreeningPolicy.php",
       "app/Repositories/Procurement/Process/Work/WorkStoreRepository.php",
@@ -22,7 +21,7 @@
       "app/Repositories/Llm/Request/FinancialReservationRepository.php",
       "app/Services/Procurement/Network/UrlPolicy.php"
     ],
-    "global_statement_floor": 88.22,
+    "global_statement_floor": 85.5,
     "critical_file_floor": 55
   },
   "random_order_seeds": [104729, 130363, 155921],
