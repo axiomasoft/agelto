@@ -4,128 +4,79 @@ type: reference
 status: living
 ---
 
-# Entity Lifecycle Map — кто создаёт, кто мутирует, что есть повтор
+# Жизненный цикл сущностей
 
-Канонический справочник жизненного цикла пяти сущностей домена `Procurement`: кто пишет запись
-первым, кто мутирует «голову», кто только дописывает immutable-дочерние записи, и — главное — чёткая
-граница между **повтором**, **новой ревизией закупки** и **новой версией документа**. Путаница
-«ревизия ⇄ версия документа» — валидная находка внешнего аудита (Phase Context `plans/archive/DOMLANG/phases/P8.md`):
-это две независимые оси дедупликации, которые читаются как одна.
+Кто создаёт запись, кто меняет «голову», кто только дописывает неизменяемые дочерние записи и где проходит граница
+между **повтором**, **новой ревизией закупки** и **новой версией документа**. Это две независимые оси
+дедупликации, которые легко принять за одну: `snapshot_hash` (карточка закупки) и `content_hash` (байты файла).
+Совпадение одного хеша ничего не говорит о другом. Переходы `DocumentStatus` — в [осях состояния](state-machines.md),
+соответствие OCDS — в [ocds-mapping.md](ocds-mapping.md) и [ADR 0007](adr/0007-ocds-as-exchange-layer.md).
 
-Статус-переходы `DocumentStatus` здесь не пересказываются — см. Д1
-(`document-pipeline.md`). Соответствие OCDS (`prc_events` ≈ `releases` и т.д.) здесь не
-пересказывается — см. [`ocds-mapping.md`](ocds-mapping.md) и [ADR-0007](adr/0007-ocds-as-exchange-layer.md).
+## 1. Кто пишет
 
-## 1. Таблица писателей
-
-| Сущность | Таблица | Создатель (первый write) | Мутатор / append |
+| Сущность | Таблица | Первая запись | Изменение |
 |:--|:--|:--|:--|
-| `Procurement` | `prc_procurements` | `ProcurementStoreRepository::storeProcurement()` (`app/Repositories/Procurement/ProcurementStoreRepository.php:16`) — первый обход закупки листингом | `updateProcurementHead()` (`:50`, каждая обнаруженная ревизия), `markDetailFetched()` (`:95`), `markDetailFailed()` (`:110`), `touchLastSeen()` (`:86`) |
-| `ProcurementRevision` | `prc_revisions` | `storeRevision()` (`ProcurementStoreRepository.php:123`) | **immutable append** — новых записей не мутируют; дедуп по `snapshot_hash`, `revision_number` инкрементируется на каждой новой ревизии |
-| `ProcurementEvent` | `prc_events` | `storeEvent()` (`ProcurementStoreRepository.php:161`); read-guard от дублей — `hasEvent()` (`:147`) | **immutable append-only журнал** — `ProcurementEvent`-модель (`app/Models/Procurement/ProcurementEvent.php`) не декларирует update-путь; единственный писатель — `storeEvent()` (чистый `create()`, ADR-0007) |
-| `Document` | `prc_documents` | `DocumentStoreRepository::create()` (`app/Repositories/Procurement/DocumentStoreRepository.php:35`), вызывается из `DocumentIndexer` со статусом `DocumentStatus::Discovered` (`app/Services/Procurement/DocumentIndexer.php:71`) | `update()` (`DocumentStoreRepository.php:43`) — статус документа далее ведёт guarded pipeline-FSM, см. Д1 (`document-pipeline.md`), здесь не пересказывается |
-| `DocumentVersion` | `prc_document_versions` | `createVersion()` (`DocumentStoreRepository.php:81`), вызывается из `DocumentDownloader::download()` (`app/Services/Procurement/DocumentDownloader.php:59`) | **immutable, content-addressed** — дедуп по `content_hash`, `unique(document_id, content_hash)`; `updateVersion()` в репозитории существует, но `DocumentDownloader` его не вызывает — новый контент всегда идёт через `createVersion()`, не через мутацию существующей строки |
+| Закупка | `prc_procurements` | `ProcurementStoreRepository::storeProcurement()` при первом обнаружении в листинге | `updateProcurementHead()` на каждой новой ревизии, `recordObservation()`, `touchLastSeen()`, `markSucceeded()` |
+| Ревизия закупки | `prc_revisions` | `storeRevision()` | неизменяемая: только добавление; дедупликация по `snapshot_hash`, `revision_number` растёт на каждой новой |
+| Событие | `prc_events` | `storeEvent()` (`hasEvent()` защищает от дублей) | журнал только для добавления, партиции по `occurred_at` |
+| Документ | `prc_documents` | `DocumentCatalogRepository::upsertReference()` со статусом `discovered` | `reconcile()` помечает связи удалёнными; статус и голову меняют публикация версии, подготовка и дедупликация |
+| Версия документа | `prc_document_versions` | `DocumentVersionRepository::observeLocked()` / `observeBlobLocked()` | неизменяемая, содержимое адресуется хешем; голова документа сменяется CAS по `head_generation` |
 
-Список platform attachments сверяется с `prc_documents` только при `DocumentsSnapshot=complete`.
-`incomplete` и `failed` не дают права помечать записи удалёнными. Archive child определяется
-явной связью `prc_document_versions.parent_version_id`, поэтому не может быть удалён как
-отсутствующее вложение карточки.
+Список вложений платформы сверяется с `prc_documents` только при `DocumentsSnapshot=complete`; `incomplete` и `failed`
+не дают права помечать записи удалёнными. Дочерний документ архива определяется связью
+`prc_document_versions.parent_version_id`, поэтому не может быть удалён как отсутствующее вложение карточки.
 
-`prc_eis_details`, `prc_financing`, `prc_items` и `prc_procurement_parties` — одна current
-projection вкладки common-info. `CommonInfoSnapshot=complete` обновляет их одной transaction;
-`incomplete` и `failed` не меняют ни одну из этих поверхностей. Items сверяются по
-`(procurement_id, position_number)`, стороны — по `(procurement_id, organization_id, role)` после
-organization resolution; отсутствующий customer обнуляет denormalized `customer_org_id`.
+`prc_eis_details`, `prc_financing`, `prc_items` и `prc_procurement_parties` — одна текущая проекция вкладки
+«Общие сведения». `CommonInfoSnapshot=complete` обновляет их одной транзакцией; `incomplete` и `failed` не меняют
+ничего. Позиции сверяются по `(procurement_id, position_number)`, стороны — по `(procurement_id, organization_id, role)`
+после разрешения организации; отсутствующий заказчик обнуляет денормализованный `customer_org_id`.
 
-`PipelineRecoveryReconciler` — единственный владелец AI retry и lost-continuation recovery:
-он выбирает только active `DocumentVersion` + незавершённый `AnalysisRun`, атомарно claim-ит
-`pending`/retryable `running` analysis с наступившим backoff и ставит следующий job. Очередь не
-является источником истины. `Prepared` продолжает только screening при включённом флаге, а
-`Screened` — extraction только при сохранённом `decision.extract` с
-`extraction_dispatched=true`; retain/review/ignore и permanent failures не диспатчатся.
+Повторное чтение и анализ после сбоя ведёт Process Core: потерянная доставка и истёкшая аренда восстанавливаются по
+журналу, а не по статусу документа ([восстановление](process-core.md#восстановление)).
 
-## 2. Повтор / новая ревизия закупки / новая версия документа
+## 2. Повтор, новая ревизия закупки, новая версия документа
 
-Две оси дедупликации **независимы** — `snapshot_hash` (карточка закупки) ⟂ `content_hash` (файл
-документа). Совпадение одного хэша ничего не говорит о другом.
+### 2.1 Новая версия документа
 
-### 2.1 Новая версия документа — `DocumentDownloader::download()`
+- Критерий: изменились **байты файла**. Совпал `content_hash` — новая версия не создаётся, при повторной проверке
+  обновляется только срок следующей проверки. Новый хеш создаёт версию (A→B→A — три версии на двух блобах), увеличивает
+  `head_generation`, ставит документу статус `downloaded` и пишет событие `DocumentAdded` (первая версия) или
+  `DocumentReplaced`.
+- Повторная проверка: после скачивания `next_revalidation_due_at` задаётся через `documents.download.revalidation_seconds` (30 суток
+  по умолчанию); `DocumentFeeder` берёт просроченные документы пачкой до 50 и создаёт намерение повторного
+  скачивания. Публичной гарантии неизменности байтов по одному `uid` у площадки нет, поэтому проверка обязательна.
 
-`verified:✅` — `app/Services/Procurement/DocumentDownloader.php:35-80` (docblock-инвариант `:18-24`).
+### 2.2 Новая ревизия закупки
 
-- Критерий: изменились **байты файла**. `$hash = hash('sha256', $content)` (`:49`).
-- Совпал `content_hash` (`findVersionByHash()`) → новая запись не создаётся; при revalidation
-  обновляется время последнего подтверждения bytes, а текущий pipeline status сохраняется.
-- Новый хэш → `createVersion()` (`:59-68`) + `prc_documents.status = Downloaded` (`:70`) + событие:
-  - `ProcurementEventType::DocumentAdded` — если это первая версия документа (`$isFirstVersion`,
-    `countVersions() === 0`, `:57`);
-  - `ProcurementEventType::DocumentReplaced` — если версия не первая.
-  - Оба случая пишутся одним вызовом `storeEvent()` (`:72-77`), тернарник по `$isFirstVersion`.
+- Критерий: изменились **метаданные карточки** (снимок листинга или детализации). Дедупликация — по `snapshot_hash`:
+  новый хеш создаёт `ProcurementRevision` (добавление, не изменение).
+- Голову закупки синхронно обновляет `updateProcurementHead()` (`current_revision_id`, `revision_count`).
+- Запись происходит под блокировками субъекта в завершающей транзакции стадии (`ProcurementIngestProcessor::ingestLocked`),
+  поэтому два исполнителя не создают одинаковую логическую ревизию и не затирают голову.
+- Первое наблюдение всегда добавляет `Discovered` и канонический `StatusChanged` с первым распознанным статусом; для
+  терминального статуса временная шкала показывает «терминальный при обнаружении» и нулевую наблюдённую длительность.
 
-Повторный production-вызов обеспечивает `DocumentRevalidationSelector`: revision-trigger
-диспатчится после индексации карточки, а low-rate страховка каждые шесть часов выбирает ограниченную
-пачку давно не проверявшихся версий. `RevalidateDocumentJob` использует общий lease/error block и
-тот же `DocumentDownloader`; removal, future backoff и permanent failure остаются гейтами.
-Owner-authorized P4.1 дал `insufficient_evidence` из-за трёх последовательных timeout ЕИС, поэтому
-D8 исполнен fail-closed: revalidation обязательна, а публичной гарантии immutable bytes при одном
-`uid` по-прежнему нет.
+### 2.3 Повтор
 
-### 2.2 Новая ревизия закупки — `storeRevision()` / `updateProcurementHead()`
+- Совпал `snapshot_hash` закупки — ревизия не создаётся; единственное действие — `touchLastSeen()`, которое обновляет
+  только `last_seen_at`.
+- Совпал `content_hash` документа — версия и событие не создаются.
 
-- Критерий: изменились **метаданные карточки закупки** (снапшот листинга/detail-слоя).
-- Дедуп — по `snapshot_hash` в `storeRevision()` (`ProcurementStoreRepository.php:123-145`): новый
-  снапшот с отличным хэшем создаёт новую `ProcurementRevision` (append, не мутация).
-- Голова закупки (`prc_procurements`) синхронизируется отдельным вызовом
-  `updateProcurementHead()` (`:50-84`) — принимает уже созданную `$revision`, обновляет
-  `current_revision_id`, `current_revision_detected_at`, `revision_count`.
-- `ProcurementIngestProcessor` захватывает PostgreSQL advisory lock по `(registry_id,
-  registry_number)` до чтения текущей головы. Номер новой ревизии и запись головы выводятся уже под
-  этой блокировкой, поэтому два worker-а не создают одинаковый logical revision или last-writer-wins
-  head.
-- Первое наблюдение всегда добавляет `Discovered` **и** канонический `StatusChanged` с первым
-  распознанным статусом. Для terminal статуса это не выдуманный переход: timeline показывает
-  terminal-at-discovery и нулевую наблюдённую длительность, а не «идёт».
+## 3. Неизменяемые сущности
 
-### 2.3 Повтор (ни то ни другое)
+- `prc_revisions` — только добавление, дедупликация по `snapshot_hash`.
+- `prc_events` — журнал только для добавления, партиции по `occurred_at` ([ADR 0007](adr/0007-ocds-as-exchange-layer.md)).
+- `prc_document_versions` — содержимое по хешу; байты и диск на месте не меняются ([хранилище документов](process-core.md#хранилище-документов)).
 
-- Совпал хэш снапшота закупки → новая `ProcurementRevision` не создаётся.
-- Единственное действие на «увидели снова» без изменений — `touchLastSeen()`
-  (`ProcurementStoreRepository.php:86-89`): обновляет только `last_seen_at`, не трогает ревизии,
-  статус или события.
-- Аналогично для документа: совпал `content_hash` → `download()` возвращает существующую версию
-  без записи (§2.1), новое событие не создаётся.
+## 4. Разрешение организации: участник без ИНН и ОГРН
 
-## 3. Immutable-сущности
-
-Явно помечены как append-only/content-addressed, мутация существующей записи в обычном потоке
-кода отсутствует:
-
-- `prc_revisions` (`ProcurementRevision`) — append по `storeRevision()`, дедуп `snapshot_hash`.
-- `prc_events` (`ProcurementEvent`) — append-only журнал, партиционирован по `occurred_at`
-  (ADR-0007); единственный писатель — `storeEvent()`.
-- `prc_document_versions` (`DocumentVersion`) — content-addressed, дедуп `content_hash`
-  (`unique(document_id, content_hash)`); `DocumentDownloader` пишет только через `createVersion()`.
-
-## 4. Резолв организации: коллизия при неименованном участнике
-
-`SupplierResultsProcessor` резолвит участников закупки в `org_organizations` через
-`OrganizationResolver`. Первый прогон резолвил участников **без ИНН/ОГРН по голому имени**: при
-двух и более безымянных участниках `OrganizationResolver` схлопывал разных юрлиц в одну
-`org_organizations`, поскольку recovery `OrganizationStoreRepository::create()` после
-`UniqueConstraintViolationException` возвращал первую найденную запись.
-
-Участник без надёжного идентификатора (ИНН/ОГРН) вообще не резолвится в организацию:
-`organization=null`, `prc_bids.organization_id=null`. Его естественный ключ upsert использует
-`participant_ordinal`; победитель всегда резолвится через `OrganizationResolver` и получает роль
-`winner`. При изменении `SupplierResultsProcessor` или `OrganizationResolver` не резолвьте по
-имени без ИНН/ОГРН — это воспроизводит коллизию.
+`SupplierResultsProcessor` разрешает участников закупки в `org_organizations` через `OrganizationResolver`. Участник без
+надёжного идентификатора (ИНН или ОГРН) не разрешается вовсе: `prc_bids.organization_id = NULL`, а естественным ключом
+записи служит `participant_ordinal`. Разрешение по одному названию склеило бы разных юрлиц в одну организацию.
+Победитель разрешается всегда и получает роль `winner`; анонимный `award` сохраняет ранг, а повторный разбор не стирает
+позднее обогащение.
 
 ## Смежное
 
-- [`ocds-mapping.md`](ocds-mapping.md) — соответствие `prc_procurements`/`prc_revisions`/`prc_events`
-  секциям OCDS (`compiledRelease`/`versionedRelease`/`releases`) — не пересказывается здесь.
-- [`adr/0007-ocds-as-exchange-layer.md`](adr/0007-ocds-as-exchange-layer.md) — принцип изоморфизма
-  `prc_events` ≈ OCDS `releases`.
-- [`document-pipeline.md`](document-pipeline.md) — Д1, guarded pipeline-FSM `DocumentStatus`
-  (`Discovered → … → Downloaded → …`), статус-переходы документа не дублируются здесь.
-- [`state-machines.md`](state-machines.md) — все пять осей состояния домена одним документом (P8.1).
+- [ocds-mapping.md](ocds-mapping.md), [ADR 0007](adr/0007-ocds-as-exchange-layer.md) — OCDS как слой обмена.
+- [document-pipeline.md](document-pipeline.md) — путь документа, [state-machines.md](state-machines.md) — оси состояния.
