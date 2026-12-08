@@ -168,6 +168,11 @@ class Http(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
         self.wfile.flush()
+        if self.path == "/truncated":
+            # Close the socket now instead of after the handler returns: on a loaded runner the gap can exceed the
+            # client's 200 ms read timeout, and curl then reports a timeout instead of the truncation being tested.
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.connection.close()
 
     do_HEAD = do_GET
     do_POST = do_GET
