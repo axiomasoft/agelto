@@ -8,6 +8,8 @@ use App\Actions\Procurement\Estimate\TogglePipelineAutomationAction;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
+use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
@@ -46,6 +48,7 @@ use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DocumentRevalidator;
 use App\Services\Procurement\Document\PreparePolicy;
 use App\Services\Procurement\Estimate\EstimatePipelineTelemetryService;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
@@ -62,6 +65,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\AiUiFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
@@ -243,12 +247,50 @@ test('EstimatePipelineControlPage переключает настройки ав
         'validation_status' => EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
     ]);
 
+    // Routing needs a complete prepared representation of the current version.
+    $domainId = ProcessUuid::random()->value;
+    $blobId = ProcessUuid::random()->value;
+    $repHash = ContentHash::of('pipeline-retry-toggle-rep');
+    DB::statement(
+        'INSERT INTO prc_storage_domains (id, domain_key, capacity_bytes, high_watermark_bytes, accounted_durable_bytes, policy_version)
+         VALUES (?::uuid, ?, 1048576, 900000, 128, 1)',
+        [$domainId, 'pipeline-retry-toggle-domain'],
+    );
+    DB::statement(
+        "INSERT INTO prc_document_blobs (id, storage_domain_id, content_hash, disk, object_key, size_bytes, verified_at)
+         VALUES (?::uuid, ?::uuid, decode(?, 'hex'), 'local', 'pipeline-retry-toggle.txt', 128, clock_timestamp())",
+        [$blobId, $domainId, $repHash->hex],
+    );
+    DB::statement(
+        "INSERT INTO prc_document_representations
+            (document_version_id, kind, blob_id, preparation_recipe_hash, content_hash, range_key, tool_version,
+             coverage_manifest, coverage_manifest_schema_version, storage_path, disk, size_bytes, mime, generated_at, created_at, updated_at)
+         VALUES (?, 'text', ?::uuid, decode(?, 'hex'), decode(?, 'hex'), 'complete', 'fixture/1', '{\"complete\": true}'::jsonb, 1,
+                 'pipeline-retry-toggle.txt', 'local', 128, 'text/plain', clock_timestamp(), clock_timestamp(), clock_timestamp())",
+        [$version->id, $blobId, AiFixtures::recipe()->preparationHash->hex, $repHash->hex],
+    );
+
     $context = new PinnedLlmContext('gemini', 'default-account', 'v1beta', 'gemini-4-neon', 'route/1', [], []);
     $profile = new RequestProfile('fixture.default', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     app(AnalysisProviderConnections::class)->register(
         new AnalysisProviderConnection($context, 'https://fixture.test', FinancialFixtures::pricing(), '', $profile, 'fixture-secret'),
         preferred: true,
     );
+    // Retry routes like the automatic pipeline; the routing double returns the registered fixture target.
+    $this->app->instance(AnalysisTargetSelector::class, new readonly class($context) implements AnalysisTargetSelector
+    {
+        public function __construct(private PinnedLlmContext $context) {}
+
+        public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            return $this->context;
+        }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+        {
+            return $this->context;
+        }
+    });
 
     $component = Livewire::test(EstimatePipelineControlPage::class)
         ->call('setAutoDownload', ! $initialDownload)
@@ -1266,4 +1308,67 @@ test('RetryPipelineFailuresAction фиксирует выборку до вып�
     $batch2 = app(RetryPipelineFailuresAction::class)->execute($operator, $bulkCmd2, 'Batch 2');
     expect($batch2['retried_work_items'])->toBe(1)
         ->and(DB::table('prc_process_work')->where('work_identity->manual_retry->retry_of_work_id', $leftOutWorkId)->count())->toBe(1);
+});
+
+test('RetryPipelineFailuresAction перезапускает расхождения через маршрутизацию, а не через профиль окружения', function (): void {
+    [, $publishedRun] = AiUiFixtures::accepted(documentType: 'estimate', cardinality: 'single');
+    $operator = User::factory()->create();
+    $operator->assignRole(OperatorRole::class);
+    actingAs($operator);
+
+    $version = DocumentVersion::query()->findOrFail($publishedRun->document_version_id);
+    $document = Document::query()->findOrFail($version->document_id);
+    $procurement = Procurement::factory()->create();
+    $document->update([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'current_version_id' => $version->id,
+    ]);
+    DB::table('prc_platforms')->where('id', $procurement->platform_id)->update(['is_public' => true]);
+    DB::table('prc_document_versions')->where('id', $version->id)->update(['published_analysis_run_id' => $publishedRun->id]);
+    Estimate::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'document_version_id' => $version->id,
+        'analysis_id' => null,
+        'analysis_run_id' => $publishedRun->id,
+        'validation_status' => EstimateValidationStatus::ArithmeticDiscrepancyFlagged->value,
+    ]);
+    // The published run's follow-up work is still queued; retry skips versions with an active run.
+    DB::table('prc_process_work')
+        ->whereIn('state', ['ready', 'admitted', 'running', 'deferred', 'blocked'])
+        ->update(['state' => 'succeeded']);
+
+    $envProfile = new PinnedLlmContext('gemini', 'default-account', 'v1beta', 'env-model', 'route/1', [], []);
+    $routed = new PinnedLlmContext('gemini', 'routed-account', 'v1beta', 'routed-model', 'route/1', [], []);
+    $profile = new RequestProfile('fixture.default', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+    app(AnalysisProviderConnections::class)->register(
+        new AnalysisProviderConnection($envProfile, 'https://fixture.test', FinancialFixtures::pricing(), '', $profile, 'fixture-secret'),
+        preferred: true,
+    );
+    $this->app->instance(AnalysisTargetSelector::class, new readonly class($routed) implements AnalysisTargetSelector
+    {
+        public function __construct(private PinnedLlmContext $context) {}
+
+        public function selectForDocument(PreparedAnalysisCandidate $candidate): PinnedLlmContext
+        {
+            return $this->context;
+        }
+
+        public function selectForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+        {
+            return $this->context;
+        }
+    });
+
+    $result = app(RetryPipelineFailuresAction::class)->execute($operator, ProcessUuid::random(), 'Повтор расхождений');
+
+    expect($result['requeued_discrepancy_estimates'])->toBe(1);
+    $models = DB::table('prc_process_runs')
+        ->where('id', '!=', (string) $publishedRun->id)
+        ->pluck('configuration_snapshot')
+        ->map(static fn (mixed $snapshot): mixed => is_string($snapshot) ? json_decode($snapshot, true) : null)
+        ->all();
+    expect(json_encode($models))->toContain('routed-model')
+        ->and(json_encode($models))->not->toContain('env-model');
 });

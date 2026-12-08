@@ -32,9 +32,7 @@ final class LlmPresentation
             'prompt:critic' => 'Проверка инструкций',
             'extraction:global' => 'Общие правила извлечения',
             'extraction:discovery' => 'Поиск структуры сметы',
-            'extraction:passport' => 'Паспорт сметы',
             'extraction:rows' => 'Позиции сметы',
-            'extraction:totals' => 'Итоги сметы',
             default => $step->value,
         };
     }

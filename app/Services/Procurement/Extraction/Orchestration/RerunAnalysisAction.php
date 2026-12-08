@@ -6,6 +6,7 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\ReanalysisSource;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
@@ -23,12 +24,13 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
+use App\Exceptions\Llm\OperationDenied;
 use App\Models\Procurement\Ai\Analysis;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Str;
 
@@ -36,7 +38,7 @@ use Illuminate\Support\Str;
 final readonly class RerunAnalysisAction
 {
     public function __construct(
-        private AnalysisProviderConnections $connections,
+        private AnalysisTargetSelector $selector,
         private AnalysisRecipeFactory $recipes,
         private AnalysisRepository $analyses,
         private WorkStoreRepository $works,
@@ -45,18 +47,49 @@ final readonly class RerunAnalysisAction
         private ?IntentRepository $intents = null,
     ) {}
 
+    /**
+     * Reruns on the target the routing policies choose now, like a fresh automatic analysis.
+     * Callers that already pinned a context pass it to runFromRun() instead.
+     */
     public function run(Analysis $analysis, ?ProcessUuid $commandId = null, ?int $actorId = null): WorkId
     {
         $previousRunId = new ProcessUuid(
             $analysis->analysis_run_id ?? throw new \InvalidArgumentException('An accepted canonical run is required.'),
         );
 
-        return $this->runFromRun($previousRunId, commandId: $commandId, actorId: $actorId);
+        return $this->runFromRun(
+            $previousRunId,
+            context: $this->routedContextForVersion($analysis->document_version_id),
+            commandId: $commandId,
+            actorId: $actorId,
+        );
+    }
+
+    /**
+     * Target chosen by the routing policies (AnalysisTargetSelector) for a version that may
+     * already have an analysis run. Shared by the analysis view rerun, the fixture rerun,
+     * the pipeline retry and the CLI default.
+     *
+     * @throws \InvalidArgumentException when the version has no prepared representation
+     * @throws OperationDenied when every route is exhausted
+     */
+    public function routedContextForVersion(int $documentVersionId): PinnedLlmContext
+    {
+        $candidate = $this->analyses->rerunCandidate($documentVersionId)
+            ?? throw new \InvalidArgumentException('Для повторного анализа нужно подготовленное представление документа.');
+
+        return $this->selector->selectForDocument($candidate);
+    }
+
+    /** Same routing for a prepared text without a stored representation (CLI dry-run). */
+    public function routedContextForLocalInput(LocalAnalysisInput $input): PinnedLlmContext
+    {
+        return $this->selector->selectForLocalInput($input);
     }
 
     public function runFromRun(
         ProcessUuid $previousRunId,
-        ?PinnedLlmContext $context = null,
+        PinnedLlmContext $context,
         ?ProcessUuid $commandId = null,
         ?int $actorId = null,
         bool $requestQueued = false,
@@ -70,35 +103,34 @@ final readonly class RerunAnalysisAction
         $commandId ??= new ProcessUuid((string) Str::uuid());
         $runId = ProcessUuid::derived('analysis-command:'.$commandId->value);
         $workId = new WorkId(ProcessUuid::derived('analysis-command-work:'.$commandId->value));
-        $resolvedContext = $context ?? $this->connections->preferred()->context;
-        $rawInputMode = $resolvedContext->options['input_mode'] ?? null;
+        $rawInputMode = $context->options['input_mode'] ?? null;
         $attached = is_string($rawInputMode)
             && $rawInputMode === AnalysisInputMode::AttachedDocumentDialogue->value
-            && $resolvedContext->provider === 'agenthub';
+            && $context->provider === 'agenthub';
         $inputMode = $attached
             ? AnalysisInputMode::AttachedDocumentDialogue
             : AnalysisInputMode::WindowedStructured;
 
         if ($attached && (
-            ! is_string($resolvedContext->options['attached_schema'] ?? null)
-            || ! is_string($resolvedContext->options['attached_system'] ?? null)
-            || ! is_string($resolvedContext->options['attached_user'] ?? null)
+            ! is_string($context->options['attached_schema'] ?? null)
+            || ! is_string($context->options['attached_system'] ?? null)
+            || ! is_string($context->options['attached_user'] ?? null)
         )) {
-            $resolvedContext = new PinnedLlmContext(
-                $resolvedContext->provider,
-                $resolvedContext->account,
-                $resolvedContext->apiVersion,
-                $resolvedContext->model,
-                $resolvedContext->routePolicyVersion,
-                array_merge($resolvedContext->options, AttachedEstimateContract::snapshot()),
-                $resolvedContext->thinking,
-                $resolvedContext->catalogAccountId,
+            $context = new PinnedLlmContext(
+                $context->provider,
+                $context->account,
+                $context->apiVersion,
+                $context->model,
+                $context->routePolicyVersion,
+                array_merge($context->options, AttachedEstimateContract::snapshot()),
+                $context->thinking,
+                $context->catalogAccountId,
             );
         }
 
         $recipe = $this->recipes->make(
             preparation: $preparationHash,
-            context: $resolvedContext,
+            context: $context,
             coverage: $previousRun->recipe->coverage,
             analyzerVersion: $attached ? 'attached-estimate/1' : 'estimate-pages/1',
         );

@@ -2,7 +2,7 @@
   "code": "estimate_passport_fields",
   "document_type": "estimate",
   "kind": "prompt_aliases",
-  "applies_to_steps": ["extraction:passport", "extraction:column_mapper", "extraction:attached_full"],
+  "applies_to_steps": ["extraction:column_mapper", "extraction:attached_full"],
   "title": "Реквизиты паспорта сметы, акта КС-2/КС-3 и ВОР (421/пр 2026)",
   "sort_order": 20,
   "entries": [

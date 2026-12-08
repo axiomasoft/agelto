@@ -19,6 +19,7 @@ use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
@@ -122,6 +123,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Orchestration\CatalogProfileBuilder;
+use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
@@ -232,9 +234,11 @@ final class ParseEstimateCommand extends Command
             return $this->runDryRun(
                 format: $resolved['format'],
                 sourcePath: $resolved['path'],
+                rawText: $prepared['raw'],
                 anchoredText: $prepared['anchored'],
                 preparationHash: $prepared['hash'],
                 manifest: $manifest,
+                coverageSpec: $prepared['coverage'],
                 coverage: $coverage,
                 windows: $windows,
                 stage: $stage,
@@ -261,9 +265,11 @@ final class ParseEstimateCommand extends Command
     private function runDryRun(
         string $format,
         string $sourcePath,
+        string $rawText,
         string $anchoredText,
         ContentHash $preparationHash,
         PageSourceManifest $manifest,
+        RepresentationCoverage $coverageSpec,
         CoverageStrategy $coverage,
         array $windows,
         string $stage,
@@ -271,7 +277,7 @@ final class ParseEstimateCommand extends Command
         $profileOption = $this->optionNullableString('profile');
 
         try {
-            $target = $this->resolveDryRunProfile($profileOption);
+            $target = $this->resolveDryRunProfile($profileOption, $this->localAnalysisInput($manifest, $coverageSpec, $rawText));
         } catch (\Throwable $failure) {
             $this->error('Не удалось разрешить LLM-профиль для --dry-run: '.$failure->getMessage());
 
@@ -393,7 +399,7 @@ final class ParseEstimateCommand extends Command
         $profileOption = $this->optionNullableString('profile');
 
         try {
-            $connection = $this->resolveActiveConnection($profileOption);
+            $connection = $this->resolveActiveConnection($profileOption, $this->localAnalysisInput($manifest, $coverageSpec, $rawText));
         } catch (\Throwable $failure) {
             $this->error('Нет активного provisioned-подключения: '.$failure->getMessage());
 
@@ -1414,21 +1420,17 @@ final class ParseEstimateCommand extends Command
     /**
      * @return array{context: PinnedLlmContext, pricing: PricingSnapshot, origin: string}
      */
-    private function resolveDryRunProfile(?string $profileName): array
+    private function resolveDryRunProfile(?string $profileName, LocalAnalysisInput $input): array
     {
         $connections = app(AnalysisProviderConnections::class);
         if ($profileName === null) {
-            try {
-                $preferred = $connections->preferred();
+            $routed = $connections->for(app(RerunAnalysisAction::class)->routedContextForLocalInput($input));
 
-                return ['context' => $preferred->context, 'pricing' => $preferred->pricing, 'origin' => $preferred->origin];
-            } catch (OperationDenied) {
-                // Fall back to config('llm.analysis_profile') or unified DB catalog below.
-            }
+            return ['context' => $routed->context, 'pricing' => $routed->pricing, 'origin' => $routed->origin];
         }
 
         $configConnections = app(AnalysisConfiguration::class)->connections;
-        $selectedName = $profileName ?? (is_string(config('llm.analysis_profile')) && config('llm.analysis_profile') !== '' ? config('llm.analysis_profile') : 'openai');
+        $selectedName = $profileName;
         if (isset($configConnections[$selectedName])) {
             $conn = $configConnections[$selectedName];
 
@@ -1447,7 +1449,7 @@ final class ParseEstimateCommand extends Command
         ];
     }
 
-    private function resolveActiveConnection(?string $profileName): AnalysisProviderConnection
+    private function resolveActiveConnection(?string $profileName, LocalAnalysisInput $input): AnalysisProviderConnection
     {
         $registry = app(AnalysisProviderConnections::class);
 
@@ -1492,7 +1494,21 @@ final class ParseEstimateCommand extends Command
             return $registry->for($connection->context);
         }
 
-        return $registry->preferred();
+        return $registry->for(app(RerunAnalysisAction::class)->routedContextForLocalInput($input));
+    }
+
+    /**
+     * Metrics for routing a CLI source the same way admission routes a stored representation:
+     * the CLI stores its prepared text as a complete RepresentationKind::Text representation.
+     */
+    private function localAnalysisInput(PageSourceManifest $manifest, RepresentationCoverage $coverageSpec, string $rawText): LocalAnalysisInput
+    {
+        return new LocalAnalysisInput(
+            kind: RepresentationKind::Text,
+            pageCount: $manifest->pageCount,
+            sizeBytes: strlen($rawText),
+            coverageManifestJson: $coverageSpec->json(),
+        );
     }
 
     /**

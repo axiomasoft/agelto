@@ -909,6 +909,13 @@
             "action": "create",
             "owner_item": "P3.5",
             "reason": "Create prc_archive_entry_reservations table for atomic recursive archive entry/byte reservation across concurrent siblings."
+        },
+        {
+            "path": "database/migrations/2026_12_08_100008_drop_removed_steps_from_parsing_dictionaries.php",
+            "sha256": "0c4d89cafa642dba989873d16a8f898831550d51c9f17d5d8fd8deb93628ec48",
+            "action": "alter",
+            "owner_item": "Parsing dictionaries cleanup",
+            "reason": "Убрать удалённые шаги extraction:passport и extraction:totals из applies_to_steps сохранённых словарей llm_parsing_dictionaries (схема не меняется)."
         }
     ],
     "baseline": {
