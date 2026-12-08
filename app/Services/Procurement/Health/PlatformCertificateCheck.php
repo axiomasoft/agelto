@@ -17,7 +17,6 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -270,11 +269,9 @@ final readonly class PlatformCertificateCheck
         }
         if ($platformId !== null) {
             try {
-                if (Schema::hasTable('prc_platforms')) {
-                    $code = DB::table('prc_platforms')->where('id', $platformId)->value('code');
-                    if (is_string($code) && $code !== '') {
-                        return $code;
-                    }
+                $code = DB::table('prc_platforms')->where('id', $platformId)->value('code');
+                if (is_string($code) && $code !== '') {
+                    return $code;
                 }
             } catch (QueryException) {
                 // Fall back to configuration lookup.
@@ -298,9 +295,6 @@ final readonly class PlatformCertificateCheck
     private function lookupPlatformId(string $platformCode): ?int
     {
         try {
-            if (! Schema::hasTable('prc_platforms')) {
-                return null;
-            }
             $id = DB::table('prc_platforms')->where('code', $platformCode)->value('id');
 
             return is_int($id) ? $id : null;
@@ -317,9 +311,6 @@ final readonly class PlatformCertificateCheck
         }
 
         try {
-            if (! Schema::hasTable('prc_source_targets')) {
-                return [null, null];
-            }
             $origin = CanonicalOrigin::fromUrl($candidateUrl)->value();
             $rows = DB::table('prc_source_targets')
                 ->where('capability', 'diagnostic')
@@ -511,11 +502,9 @@ final readonly class PlatformCertificateCheck
 
         if ($resolvedWarn === null || $resolvedCritical === null) {
             try {
-                if (Schema::hasTable('prc_settings')) {
-                    $settings = app(AlertingAndDiagnosticsSettings::class);
-                    $resolvedWarn ??= $settings->ca_cert_expiry_warn_days;
-                    $resolvedCritical ??= $settings->ca_cert_expiry_critical_days;
-                }
+                $settings = app(AlertingAndDiagnosticsSettings::class);
+                $resolvedWarn ??= $settings->ca_cert_expiry_warn_days;
+                $resolvedCritical ??= $settings->ca_cert_expiry_critical_days;
             } catch (MissingSettings|QueryException) {
                 // Fall back to baseline thresholds when settings table is not initialized.
             }

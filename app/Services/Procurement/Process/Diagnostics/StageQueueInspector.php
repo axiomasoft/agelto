@@ -11,7 +11,6 @@ use App\Services\Procurement\Process\Execution\StageQueueMap;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Laravel\Horizon\Contracts\SupervisorRepository;
 use LogicException;
 
@@ -45,10 +44,6 @@ final readonly class StageQueueInspector
      */
     public function stageQueueCoverage(): array
     {
-        if (! Schema::hasTable('prc_process_work')) {
-            return [];
-        }
-
         $supervisors = $this->activeSupervisors();
         $report = $this->inspectStageQueues();
         $findings = [];
@@ -80,10 +75,6 @@ final readonly class StageQueueInspector
     /** @return StageQueueReport */
     public function inspectStageQueues(): array
     {
-        if (! Schema::hasTable('prc_process_work')) {
-            return [];
-        }
-
         $routes = $this->queueMap->routes();
         $supervisors = $this->activeSupervisors();
         $pausedScopeSet = $this->pausedControlScopes();
@@ -279,10 +270,6 @@ final readonly class StageQueueInspector
      */
     private function pausedControlScopes(): array
     {
-        if (! Schema::hasTable('prc_control_scopes')) {
-            return [];
-        }
-
         $scopes = [];
         foreach (DB::table('prc_control_scopes')->where('desired_mode', 'paused')->pluck('scope_key') as $key) {
             if (is_string($key) && $key !== '') {
@@ -298,10 +285,6 @@ final readonly class StageQueueInspector
      */
     private function heldHandlerStages(): array
     {
-        if (! Schema::hasTable('prc_process_handler_holds')) {
-            return [];
-        }
-
         $held = [];
         foreach (DB::table('prc_process_handler_holds')->where('state', 'held')->get(['stage', 'handler_version']) as $row) {
             $stageKey = is_string($row->stage ?? null) ? $row->stage : '';
@@ -353,10 +336,6 @@ final readonly class StageQueueInspector
 
     private function hasRecentStageCompletion(string $stage, int $minutes): bool
     {
-        if (! Schema::hasTable('prc_process_transitions')) {
-            return false;
-        }
-
         return DB::table('prc_process_transitions as t')
             ->join('prc_process_work as w', 'w.id', '=', 't.work_id')
             ->where('t.entity_kind', 'work')

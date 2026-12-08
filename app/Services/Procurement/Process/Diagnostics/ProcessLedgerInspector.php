@@ -11,7 +11,6 @@ use App\Services\Procurement\Process\Daemons\DaemonPolicy;
 use App\Services\Procurement\Process\Daemons\DaemonReadiness;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 final readonly class ProcessLedgerInspector
 {
@@ -24,10 +23,6 @@ final readonly class ProcessLedgerInspector
     /** @return array<string, string> */
     public function openIncidents(): array
     {
-        if (! Schema::hasTable('prc_process_incidents')) {
-            return [];
-        }
-
         $count = DB::table('prc_process_incidents')->where('state', 'open')->count();
 
         if ($count === 0) {
@@ -57,10 +52,6 @@ final readonly class ProcessLedgerInspector
     /** @return array<string, string> */
     public function blockedWork(): array
     {
-        if (! Schema::hasTable('prc_process_work')) {
-            return [];
-        }
-
         $count = DB::table('prc_process_work')
             ->where('state', 'blocked')
             ->whereRaw("reason_code IS DISTINCT FROM 'paused'")
@@ -94,10 +85,6 @@ final readonly class ProcessLedgerInspector
     /** @return array<string, string> */
     public function staleOutbox(): array
     {
-        if (! Schema::hasTable('prc_process_outbox')) {
-            return [];
-        }
-
         $count = DB::table('prc_process_outbox')
             ->whereNull('published_at')
             ->whereRaw("available_at < clock_timestamp() - interval '15 minutes'")
@@ -113,10 +100,6 @@ final readonly class ProcessLedgerInspector
     /** @return array<string, string> */
     public function handlerHolds(): array
     {
-        if (! Schema::hasTable('prc_process_handler_holds')) {
-            return [];
-        }
-
         $active = [];
         foreach (DB::table('prc_process_handler_holds')->where('state', 'held')->orderBy('stage')->get(['stage', 'handler_version']) as $row) {
             $stageKey = is_string($row->stage ?? null) ? $row->stage : '';
@@ -146,7 +129,7 @@ final readonly class ProcessLedgerInspector
     /** @return array<string, string> */
     public function daemonHealth(): array
     {
-        if (! Schema::hasTable('prc_process_daemon_heartbeats') || $this->daemons === null) {
+        if ($this->daemons === null) {
             return [];
         }
 
