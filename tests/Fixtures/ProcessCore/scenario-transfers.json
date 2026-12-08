@@ -23346,6 +23346,54 @@
             },
             "reason": "ProxyLease belonged to the pre-Proxyma resolver and nothing in production builds it; the Proxyma package owns route leases.",
             "contract": "Dead-code cleanup: ProxyLease removed"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Health/CardAnchorProbeTest.php",
+                "name": "зонд считает совпадения якорей и заполненные ключевые поля"
+            },
+            "reason": "CardAnchorProbe had no production caller (no job, handler or command invokes it) and no document describes it; layout drift is reported through LoggingDriftCollector.",
+            "contract": "Dead-code cleanup: CardAnchorProbe removed"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Health/CardAnchorProbeTest.php",
+                "name": "удалённый критический якорь фиксируется в исходе"
+            },
+            "reason": "CardAnchorProbe had no production caller (no job, handler or command invokes it) and no document describes it; layout drift is reported through LoggingDriftCollector.",
+            "contract": "Dead-code cleanup: CardAnchorProbe removed"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Health/CardAnchorProbeTest.php",
+                "name": "зонд отличает существующие якоря от пустого результата парсера"
+            },
+            "reason": "CardAnchorProbe had no production caller (no job, handler or command invokes it) and no document describes it; layout drift is reported through LoggingDriftCollector.",
+            "contract": "Dead-code cleanup: CardAnchorProbe removed"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Health/CardAnchorProbeTest.php",
+                "name": "неснятая вкладка получает честный статус"
+            },
+            "reason": "CardAnchorProbe had no production caller (no job, handler or command invokes it) and no document describes it; layout drift is reported through LoggingDriftCollector.",
+            "contract": "Dead-code cleanup: CardAnchorProbe removed"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Health/CardAnchorProbeTest.php",
+                "name": "известно сломанная вкладка остаётся отдельным статусом"
+            },
+            "reason": "CardAnchorProbe had no production caller (no job, handler or command invokes it) and no document describes it; layout drift is reported through LoggingDriftCollector.",
+            "contract": "Dead-code cleanup: CardAnchorProbe removed"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Health/CardAnchorProbeTest.php",
+                "name": "ошибка селектора не роняет зонд"
+            },
+            "reason": "CardAnchorProbe had no production caller (no job, handler or command invokes it) and no document describes it; layout drift is reported through LoggingDriftCollector.",
+            "contract": "Dead-code cleanup: CardAnchorProbe removed"
         }
     ]
 }

@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "0e88dfa9df3e656d256a017ad20ef0a6695fa70fc9131d5cda186407b5447247",
+            "sha256": "04fb52507b70b4e477c0c39007e15d5a9383a89ddeaaab295b5eb85c552213bd",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -2441,17 +2441,6 @@
                     "accepted_change_decision": "D45",
                     "change_reason": "D45 P1.10 supplemental mandatory ApplicationReadiness daemon integration: isolated active-daemon heartbeat fixtures and appended readiness assertions; preserve all three original scenario names, seven legacy check semantics/redaction and original SHA provenance."
                 }
-            ]
-        },
-        {
-            "path": "tests/Feature/Health/CardAnchorProbeTest.php",
-            "scenarios": [
-                "зонд считает совпадения якорей и заполненные ключевые поля",
-                "удалённый критический якорь фиксируется в исходе",
-                "зонд отличает существующие якоря от пустого результата парсера",
-                "неснятая вкладка получает честный статус",
-                "известно сломанная вкладка остаётся отдельным статусом",
-                "ошибка селектора не роняет зонд"
             ]
         },
         {
@@ -8771,6 +8760,12 @@
             "retired_in": "polish/test-suite relevance audit",
             "reason": "ProxyLease and its test: the pre-Proxyma resolver DTO had no production caller.",
             "historical_sha256": "841ea71cf94ca943818d58739342ba785ebd6cb58d88ee3b9618a17f1402cf14"
+        },
+        {
+            "path": "tests/Feature/Health/CardAnchorProbeTest.php",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "CardAnchorProbe and its test: no production caller, drift is reported through LoggingDriftCollector.",
+            "historical_sha256": "ad6bd2d5482086ba6cc0de856f81d1cd9adadc7c56b6e5b663ac5e59f931ca98"
         }
     ],
     "contract_references": [
