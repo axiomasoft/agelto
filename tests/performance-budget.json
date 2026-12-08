@@ -21,7 +21,7 @@
       "app/Repositories/Llm/Request/FinancialReservationRepository.php",
       "app/Services/Procurement/Network/UrlPolicy.php"
     ],
-    "global_statement_floor": 85.5,
+    "global_statement_floor": 85.8,
     "critical_file_floor": 55
   },
   "random_order_seeds": [104729, 130363, 155921],

@@ -18,7 +18,7 @@ def ratio(covered: int, total: int, label: str) -> float:
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--clover', type=Path, required=True)
-parser.add_argument('--global-min', type=float, default=float(os.environ.get('COVERAGE_GLOBAL_MIN', '85.5')))
+parser.add_argument('--global-min', type=float, default=float(os.environ.get('COVERAGE_GLOBAL_MIN', '85.8')))
 parser.add_argument('--critical-min', type=float, default=float(os.environ.get('COVERAGE_CRITICAL_MIN', '55')))
 parser.add_argument('--critical-file', action='append', default=[])
 arguments = parser.parse_args()
