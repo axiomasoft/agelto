@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Platforms\Eis;
 
 use App\Contracts\Procurement\Platform\PlatformUiExtension;
+use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Platforms\Eis\EisProcedureType;
 use App\Models\Platforms\Eis\EisDetails;
 use App\Models\Procurement\Platform\Registry;
@@ -13,6 +14,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use InvalidArgumentException;
 
 final readonly class EisUiExtension implements PlatformUiExtension
 {
@@ -40,6 +42,63 @@ final readonly class EisUiExtension implements PlatformUiExtension
             EisProcedureType::CapitalRepairAuction => 'Электронный аукцион на капитальный ремонт',
             EisProcedureType::PreliminarySelection => 'Предварительный отбор подрядчиков',
             null => null,
+        };
+    }
+
+    public function procurementExternalCardUrl(Procurement $procurement): ?string
+    {
+        $identity = $procurement->source_identity_value;
+        if ($identity === '') {
+            return null;
+        }
+
+        $settings = $procurement->registry?->settings;
+        if (is_array($settings)) {
+            $procedureKey = self::resolveProcedureKey($procurement, $settings);
+            $cardTemplates = $settings['card_url_templates'] ?? null;
+            $procedureTemplates = $procedureKey !== null && is_array($cardTemplates)
+                ? ($cardTemplates[$procedureKey] ?? null)
+                : null;
+            $template = is_array($procedureTemplates) ? ($procedureTemplates['common-info'] ?? null) : null;
+
+            if (is_string($template) && str_contains($template, '{regNumber}')) {
+                $candidate = str_replace('{regNumber}', rawurlencode($identity), $template);
+
+                try {
+                    new SafeUrl($candidate);
+
+                    return $candidate;
+                } catch (InvalidArgumentException) {
+                    return null;
+                }
+            }
+        }
+
+        return 'https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString='.rawurlencode($identity);
+    }
+
+    /** @param array<string, mixed> $settings */
+    private static function resolveProcedureKey(Procurement $record, array $settings): ?string
+    {
+        $urlTypes = $settings['procedure_url_types'] ?? null;
+        if (is_array($urlTypes) && is_string($record->procedure_type_raw) && $record->procedure_type_raw !== '') {
+            $mapped = $urlTypes[$record->procedure_type_raw] ?? null;
+            if (is_string($mapped) && $mapped !== '') {
+                return $mapped;
+            }
+        }
+
+        return match (EisProcedureType::tryFrom($record->procedure_type ?? '')) {
+            EisProcedureType::ElectronicAuction => 'ea20',
+            EisProcedureType::OpenCompetition,
+            EisProcedureType::LimitedParticipationCompetition,
+            EisProcedureType::TwoStageCompetition => 'ok20',
+            EisProcedureType::QuotationRequest,
+            EisProcedureType::ProposalRequest => 'zk20',
+            EisProcedureType::CapitalRepairAuction => 'ea615',
+            EisProcedureType::Part12Article93Purchase => 'ezt20',
+            EisProcedureType::PreliminarySelection => 'po615',
+            default => null,
         };
     }
 

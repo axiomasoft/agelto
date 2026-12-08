@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\Storage;
 use Tests\Support\Platforms\Eis\EisDetailFixtures;
 use Tests\Support\ProcessCore\AcquisitionProfileFixtures;
 use Tests\Support\ProcessCore\DetailFixtures;
+use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\AcquisitionWireFixture;
 use Tests\Support\ProcessCore\Http\PermitFixtures;
@@ -43,7 +44,6 @@ use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\PackageNetworkFacts;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
-use Tests\Support\ProcessCore\ProxymaFixtures;
 
 beforeEach(function (): void {
     PermitFixtures::clean();
@@ -58,6 +58,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     $this->wire->stop();
     PermitFixtures::clean();
+    ExecutionFixtures::truncateLedger();
     RawArtifact::query()->whereNotIn('id', $this->rawBefore)->delete();
     $platform = $this->fixture->registry->platform;
     if ($this->registryBefore === null) {
@@ -200,9 +201,9 @@ test('actual Process detail identity rejection persists matching assessed bytes 
     } finally {
         // This wire test commits fixture rows; remove only its own purchase after ledger cleanup.
         PermitFixtures::clean();
+        ExecutionFixtures::truncateLedger();
         DB::table('prc_events')->where('procurement_id', $f['p']->id)->delete();
         DB::table('prc_revisions')->where('procurement_id', $f['p']->id)->delete();
-        DB::table('prc_detail_snapshots')->where('procurement_id', $f['p']->id)->delete();
         $f['p']->delete();
         $profile->delete();
     }
@@ -242,9 +243,9 @@ test('actual rejection evidence storage failure after HTTP success is a dependen
     } finally {
         // This wire test commits fixture rows; remove only its own purchase after ledger cleanup.
         PermitFixtures::clean();
+        ExecutionFixtures::truncateLedger();
         DB::table('prc_events')->where('procurement_id', $f['p']->id)->delete();
         DB::table('prc_revisions')->where('procurement_id', $f['p']->id)->delete();
-        DB::table('prc_detail_snapshots')->where('procurement_id', $f['p']->id)->delete();
         $f['p']->delete();
         $profile->delete();
     }

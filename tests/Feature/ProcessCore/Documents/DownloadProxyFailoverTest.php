@@ -7,7 +7,7 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
-use Proxyma\Infrastructure\Database\PackageSchema;
+use Proxyma\Configuration\ProxymaOptions;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\DownloadFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -34,24 +34,14 @@ test('download переключает недоступный proxy на разр
     $this->wire->respond('/document', "%PDF-1.4\n1 0 obj <</Type /Catalog>> endobj\n%%EOF\n");
     $f = new DownloadFixtures($this->wire, tls: true);
     config()->set('proxyma.private_proxies', ['127.0.0.1' => ['127.0.0.1']]);
+    app()->forgetInstance(ProxymaOptions::class);
     ProxymaCallerFixtures::install($this->wire, routeStrategy: 'least_recent_authorized');
-    $first = ProxymaCallerFixtures::addProxy('127.0.0.1', 1);
+    $first = ProxymaCallerFixtures::addProxy('127.0.0.1', 1, routeId: '00000000-0000-4000-8000-000000000011');
     $routes = [$first];
+    $bad = $first;
     if ($alternate) {
-        $second = ProxymaCallerFixtures::addProxy('127.0.0.1', $this->wire->ports['proxy']);
-        if (strcmp($first, $second) > 0) {
-            $tables = PackageSchema::tables();
-            $firstEndpoint = DB::table($tables['routes'])->where('id', $first)->soleValue('endpoint_id');
-            $secondEndpoint = DB::table($tables['routes'])->where('id', $second)->soleValue('endpoint_id');
-            DB::table($tables['endpoints'])->where('id', $firstEndpoint)->update(['port' => $this->wire->ports['proxy']]);
-            DB::table($tables['endpoints'])->where('id', $secondEndpoint)->update(['port' => 1]);
-            $bad = $second;
-        } else {
-            $bad = $first;
-        }
+        $second = ProxymaCallerFixtures::addProxy('127.0.0.1', $this->wire->ports['proxy'], routeId: '00000000-0000-4000-8000-000000000012');
         $routes[] = $second;
-    } else {
-        $bad = $first;
     }
     ProxymaCallerFixtures::upsertProfile(
         config()->string('outbound.routing.default_profile'),

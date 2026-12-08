@@ -191,15 +191,15 @@ final class ProcessDiagnoseCommand extends Command
         if (Schema::hasTable($tables['attempts'])) {
             $load = DB::selectOne("
                 SELECT
-                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '5 minutes') AS req_5m,
-                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '5 minutes' AND http_status = 403) AS http_403_5m,
-                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '5 minutes' AND http_status = 429) AS http_429_5m,
-                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '60 minutes') AS req_60m,
-                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '60 minutes' AND http_status = 403) AS http_403_60m,
-                    COUNT(*) FILTER (WHERE finished_at >= clock_timestamp() - interval '60 minutes' AND http_status = 429) AS http_429_60m
+                    COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '5 minutes') AS req_5m,
+                    COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '5 minutes' AND (result_summary->>'status')::integer = 403) AS http_403_5m,
+                    COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '5 minutes' AND (result_summary->>'status')::integer = 429) AS http_429_5m,
+                    COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes') AS req_60m,
+                    COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes' AND (result_summary->>'status')::integer = 403) AS http_403_60m,
+                    COUNT(*) FILTER (WHERE completed_at >= clock_timestamp() - interval '60 minutes' AND (result_summary->>'status')::integer = 429) AS http_429_60m
                 FROM {$tables['attempts']}
                 WHERE tenant_key = 'system'
-                  AND finished_at >= clock_timestamp() - interval '60 minutes'
+                  AND completed_at >= clock_timestamp() - interval '60 minutes'
             ");
             if (is_object($load)) {
                 $toInt = static fn (mixed $v): int => is_numeric($v) ? (int) $v : 0;

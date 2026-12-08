@@ -435,7 +435,7 @@ test('AnalysisRepresentation::source() и создание screening work раб
 
 test('все 4 стратегии пробрасывают LeaseLost, ToolUnavailable, ToolCleanupUnconfirmed и ArtifactUnavailable без перевода документа в unprocessable', function (string $strategyKind, string $exceptionClass): void {
     $tools = FakePrepareTools::instance();
-    $dir = storage_path('app/testing/fencing-'.bin2hex(random_bytes(4)));
+    $dir = sys_get_temp_dir().'/fencing-'.bin2hex(random_bytes(4));
     mkdir($dir, 0700, true);
 
     try {

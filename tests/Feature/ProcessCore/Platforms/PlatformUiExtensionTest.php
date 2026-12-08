@@ -36,6 +36,11 @@ final class ExampleUiExtension implements PlatformUiExtension
         return null;
     }
 
+    public function procurementExternalCardUrl(Procurement $procurement): ?string
+    {
+        return null;
+    }
+
     public function procurementInfolistSections(Procurement $procurement): array
     {
         return [Section::make('Fixture procurement')];

@@ -275,6 +275,7 @@ final readonly class DesktopDownloadTaskRepository
      *     outcome: 'ok'|'not_found'|'forbidden'|'conflict',
      *     work_id?: string,
      *     document_id?: int,
+     *     platform_code?: ?string,
      *     max_bytes?: int,
      *     expected_filename?: ?string
      * }
@@ -282,11 +283,14 @@ final readonly class DesktopDownloadTaskRepository
     public function checkUploadOwnership(string $taskId, string $workstationId, string $profileName, int $leaseAttempt): array
     {
         $task = LedgerRow::one(
-            'SELECT id, work_id, document_id, expected_filename, max_bytes, status, attempts,
-                    assigned_workstation_id, assigned_profile_name,
-                    (lease_until IS NOT NULL AND lease_until > clock_timestamp()) AS lease_active
-             FROM prc_desktop_download_tasks
-             WHERE id = ?',
+            'SELECT t.id, t.work_id, t.document_id, t.expected_filename, t.max_bytes, t.status, t.attempts,
+                    t.assigned_workstation_id, t.assigned_profile_name,
+                    (t.lease_until IS NOT NULL AND t.lease_until > clock_timestamp()) AS lease_active,
+                    pl.code AS platform_code
+             FROM prc_desktop_download_tasks t
+             LEFT JOIN prc_documents d ON d.id = t.document_id
+             LEFT JOIN prc_platforms pl ON pl.id = d.platform_id
+             WHERE t.id = ?',
             [$taskId],
         );
 
@@ -299,6 +303,7 @@ final readonly class DesktopDownloadTaskRepository
             'outcome' => 'ok',
             'work_id' => $task->string('work_id'),
             'document_id' => $task->int('document_id'),
+            'platform_code' => $task->nullableString('platform_code'),
             'max_bytes' => $task->int('max_bytes'),
             'expected_filename' => $task->nullableString('expected_filename'),
         ];

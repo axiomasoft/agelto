@@ -11,10 +11,13 @@ use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Procurement\Document\ArtifactUnavailable;
+use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\Local\LocalFilesystemAdapter;
 
@@ -28,13 +31,17 @@ final readonly class PrepareWorkspace
 
     private WorkspaceLockPool $locks;
 
+    private ProcessTransaction $transactions;
+
     public function __construct(
         private StorageCapacityRepository $capacity,
         private ArtifactGarbageCollector $gc,
         private ProcessPolicy $policy,
         ?WorkspaceLockPool $locks = null,
+        ?ProcessTransaction $transactions = null,
     ) {
         $this->locks = $locks ?? new WorkspaceLockPool;
+        $this->transactions = $transactions ?? new ProcessTransaction;
     }
 
     public function open(StorageReservationRequest $reservation): string
@@ -212,24 +219,30 @@ final readonly class PrepareWorkspace
 
             return;
         }
-        if (! $disk->makeDirectory(dirname($reservation->objectKey()))) {
-            throw new ArtifactUnavailable('Local writer directory unavailable.');
-        }
         $path = $disk->path($reservation->objectKey());
         $lockPath = $path.'.lock';
         $ownerPath = $path.'.owner';
-        $this->locks->acquire($lockPath);
         $wroteOwner = false;
         try {
-            $row = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])
-                ?? throw new \LogicException('Missing reservation.');
-            $this->capacity->assertIdentity($reservation, $row);
-            if ($row->string('status') !== 'reserved') {
-                throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
-            }
-            $this->writeFileOwner($reservation, $ownerPath);
-            $wroteOwner = true;
-            $this->capacity->beginWrite($reservation);
+            $this->transactions->run(function () use ($reservation, $disk, $lockPath, $ownerPath, &$wroteOwner): void {
+                DB::selectOne(
+                    'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
+                    [ArtifactGcRepository::reservationClaimLockKey($reservation)],
+                );
+                $row = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])
+                    ?? throw new \LogicException('Missing reservation.');
+                $this->capacity->assertIdentity($reservation, $row);
+                if ($row->string('status') !== 'reserved') {
+                    throw new \LogicException('Upload already claimed; verify or reconcile instead of overwriting.');
+                }
+                if (! $disk->makeDirectory(dirname($reservation->objectKey()))) {
+                    throw new ArtifactUnavailable('Local writer directory unavailable.');
+                }
+                $this->locks->acquire($lockPath);
+                $this->writeFileOwner($reservation, $ownerPath);
+                $wroteOwner = true;
+                $this->capacity->beginWrite($reservation);
+            });
         } catch (\Throwable $failure) {
             if ($wroteOwner && is_file($ownerPath)) {
                 $status = LedgerRow::one('SELECT status FROM prc_storage_reservations WHERE id=?', [$reservation->id->value])?->string('status');
@@ -284,6 +297,49 @@ final readonly class PrepareWorkspace
             @unlink($ownerPath);
         }
         $this->locks->release($path.'.lock');
+    }
+
+    /** Clean up a failed local file-spool initialization only when this caller exclusively holds the lock. */
+    public function cleanupUnclaimedFileWrite(StorageReservationRequest $reservation): bool
+    {
+        $disk = Storage::disk($reservation->disk);
+        if (! $disk->getAdapter() instanceof LocalFilesystemAdapter) {
+            return false;
+        }
+        $path = $disk->path($reservation->objectKey());
+        $lockPath = $path.'.lock';
+        $parent = dirname($path);
+        clearstatcache(true, $parent);
+        if (! is_dir($parent)) {
+            if ($this->gc->beginReservedCleanup($reservation, static function () use ($parent): bool {
+                clearstatcache(true, $parent);
+
+                return ! is_dir($parent);
+            })) {
+                return $this->gc->cleanup($reservation);
+            }
+            clearstatcache(true, $parent);
+            if (! is_dir($parent)) {
+                return false;
+            }
+        }
+        if (WorkspaceLockHandle::isLocked($lockPath)) {
+            return false;
+        }
+        try {
+            $lock = WorkspaceLockHandle::acquire($lockPath);
+        } catch (ArtifactUnavailable) {
+            return false;
+        }
+        try {
+            if (! $this->gc->beginReservedCleanup($reservation)) {
+                return false;
+            }
+        } finally {
+            $lock->release(unlink: false);
+        }
+
+        return $this->gc->cleanup($reservation);
     }
 
     public function cleanupStoppedFile(StorageReservationRequest $reservation): bool

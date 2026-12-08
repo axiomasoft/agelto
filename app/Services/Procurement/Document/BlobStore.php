@@ -82,8 +82,12 @@ final readonly class BlobStore
                 if ($temporaryWriterRecorded) {
                     $this->workspace->clearFileWriter($temporary);
                 }
-                if ($cleanupTemporary && $temporaryWriterRecorded) {
-                    $this->gc->cleanup($temporary);
+                if ($cleanupTemporary) {
+                    if ($temporaryWriterRecorded) {
+                        $this->gc->cleanup($temporary);
+                    } else {
+                        $this->workspace->cleanupUnclaimedFileWrite($temporary);
+                    }
                 }
             }
         }

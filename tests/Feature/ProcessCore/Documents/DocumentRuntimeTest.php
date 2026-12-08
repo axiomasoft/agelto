@@ -40,6 +40,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Execution\WorkRunner;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
+use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -117,6 +118,7 @@ test('registered runtime проводит reference download prepare через 
         ProxymaCallerFixtures::install($wire);
         app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $wire->policy()]));
         app()->forgetInstance(StageRegistry::class);
+        app()->forgetInstance(WorkFeeder::class);
         expect(app(StageRegistry::class)->handlerVersion(StageCode::Download))->toBe(DocumentRuntime::VERSION);
         $this->artisan('process:sync-documents')->assertSuccessful();
         $this->artisan('process:sync-documents')->assertSuccessful();
@@ -152,6 +154,7 @@ test('registered runtime проводит reference download prepare через 
         $screening = new WorkId(LedgerFixtures::uuid());
         $analysis = AiFixtures::pinScreening($representation->id);
         app()->instance(StageRegistry::class, new StageRegistry);
+        app()->forgetInstance(WorkFeeder::class);
         ExecutionFixtures::authority([StageCode::Screening]);
         app(StageRegistry::class)->bindHandler(stage: StageCode::Screening,
             handler: new PreparedFixtureAnalysisHandler("[page:1]\ncontent 1\n"));
@@ -201,7 +204,9 @@ test('анализ скачивает исходник, восстанавлив
         ProxymaCallerFixtures::install($wire);
         app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $wire->policy()]));
         app()->forgetInstance(StageRegistry::class);
+        app()->forgetInstance(WorkFeeder::class);
         $this->artisan('process:sync-documents')->assertSuccessful();
+        app(PromptSeeder::class)->run();
         $procurement = Procurement::factory()->create(['platform_id' => $registry->platform_id, 'registry_id' => $registry->id]);
         $ref = new DocumentReference(new SourceIdentity(new PlatformCode('eis'), new SourceIdentifierType($procurement->source_identity_type),
             new SourceIdentifierValue($procurement->source_identity_value)), 'fixture', 'fixture.pdf', $wire->url('/document'), new SourceDocumentKey('fixture:document', 1));
@@ -302,6 +307,7 @@ test('runtime download открывает canary probe когда target health 
             ->and(DB::table('pxm_route_target_health')->pluck('state')->unique()->all())->toBe(['unknown']);
         app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $wire->policy()]));
         app()->forgetInstance(StageRegistry::class);
+        app()->forgetInstance(WorkFeeder::class);
         $this->artisan('process:sync-documents')->assertSuccessful();
         $procurement = Procurement::factory()->create(['platform_id' => $registry->platform_id, 'registry_id' => $registry->id]);
         $ref = new DocumentReference(new SourceIdentity(new PlatformCode('eis'), new SourceIdentifierType($procurement->source_identity_type),
@@ -331,6 +337,7 @@ test('runtime download использует имя файла и расшире�
         ProxymaCallerFixtures::install($wire);
         app()->instance(RuntimeDownloadHandler::class, app()->makeWith(RuntimeDownloadHandler::class, ['urls' => $wire->policy()]));
         app()->forgetInstance(StageRegistry::class);
+        app()->forgetInstance(WorkFeeder::class);
         $this->artisan('process:sync-documents')->assertSuccessful();
         $procurement = Procurement::factory()->create(['platform_id' => $registry->platform_id, 'registry_id' => $registry->id]);
         $ref = new DocumentReference(new SourceIdentity(new PlatformCode('eis'), new SourceIdentifierType($procurement->source_identity_type),

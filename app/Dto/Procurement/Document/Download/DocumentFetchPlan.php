@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dto\Procurement\Document\Download;
 
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
+use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\ResponseKind;
@@ -19,6 +20,7 @@ final readonly class DocumentFetchPlan
         public ?ContentHash $expectedHash = null,
         public ?int $expectedBytes = null,
         public ?string $refererUrl = null,
+        public ?PlatformCode $platform = null,
     ) {
         if ($filename === '' || strlen($filename) > 1024 || ($expectedBytes !== null && $expectedBytes < 1)
             || $request->method !== 'GET' || $request->idempotency !== IdempotencyClass::ReadOnly

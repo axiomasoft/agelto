@@ -99,6 +99,12 @@ final class PlatformBootValidator
         if ($definition->uiExtension !== null) {
             $this->implementation($definition->uiExtension, 'App\\Contracts\\Procurement\\Platform\\PlatformUiExtension', $path.'.uiExtension');
         }
+        if ($definition->documentRefererResolver !== null) {
+            $this->implementation($definition->documentRefererResolver, 'App\\Services\\Procurement\\Platform\\Contracts\\DocumentRefererResolver', $path.'.documentRefererResolver');
+        }
+        if ($definition->challengeDetector !== null) {
+            $this->implementation($definition->challengeDetector, 'App\\Services\\Procurement\\Platform\\Contracts\\PlatformChallengeDetector', $path.'.challengeDetector');
+        }
     }
 
     /**

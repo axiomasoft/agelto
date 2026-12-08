@@ -57,6 +57,7 @@ beforeEach(function (): void {
     DocumentStorageFixtures::reset();
     app()->instance(PdfPreparationTools::class, new StubPdfTools(count: 2));
     app()->forgetInstance(StageRegistry::class);
+    app()->forgetInstance(WorkFeeder::class);
     $this->artisan('process:sync-documents')->assertSuccessful();
 });
 
@@ -132,6 +133,7 @@ test('подготовленные bytes двух площадок и manual п�
         ->and(app(StageRegistry::class)->handlerVersion(StageCode::Screening))->toBe(AnalysisRuntime::VERSION);
 
     app()->instance(StageRegistry::class, new StageRegistry);
+    app()->forgetInstance(WorkFeeder::class);
     ExecutionFixtures::authority([StageCode::Screening]);
     DB::statement('CREATE TEMP TABLE p36_fixture_publications(work_id uuid PRIMARY KEY,version_id bigint NOT NULL,disk text NOT NULL,object_key text NOT NULL,content_hash text NOT NULL)');
     $this->beforeApplicationDestroyed(fn () => DB::statement('DROP TABLE IF EXISTS p36_fixture_publications'));

@@ -90,6 +90,8 @@ final readonly class EisDefinition implements PlatformDefinitionProvider
             acquisitionProfile: new AcquisitionProfileDescriptor(
                 EisSearchFilter::class, Listing\EisProfilePreparer::class, 'ОКПД2.'),
             stageRouteProfiles: $this->policy->stageRouteProfiles,
+            documentRefererResolver: Card\EisCardCatalog::class,
+            challengeDetector: Validators\EisChallengeDetector::class,
         );
     }
 }

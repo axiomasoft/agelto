@@ -20,8 +20,8 @@ use App\Models\Procurement\Parsing\ParsingRuleVersion;
 use App\Repositories\Procurement\Parsing\ParsingRuleReadRepository;
 use App\Repositories\Procurement\Parsing\ParsingRuleStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Procurement\Parsing\Validation\ParsingRuleValidator;
+use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use Illuminate\Support\Facades\DB;
 
@@ -37,6 +37,7 @@ final class ParsingRuleAutoHealer
         private readonly ParsingRuleStoreRepository $storeRepository,
         private readonly CandidateDiscovery $discovery,
         private readonly FallbackPromotion $promotion,
+        private readonly ?PlatformChallengeResolver $challenges = null,
     ) {}
 
     /**
@@ -108,7 +109,10 @@ final class ParsingRuleAutoHealer
             return null;
         }
 
-        if (EisDefaultParsingRules::isAnubisHtml($brokenSample) || EisDefaultParsingRules::isTransientErrorHtml($brokenSample)) {
+        $platformCode = LedgerRow::one('SELECT code FROM prc_platforms WHERE id = ?', [$ruleSet->platform_id])?->nullableString('code');
+        $platform = $platformCode !== null && $platformCode !== '' ? new PlatformCode($platformCode) : null;
+        $challenges = $this->challenges ?? app(PlatformChallengeResolver::class);
+        if ($challenges->isChallengeHtml($brokenSample, $platform) || $challenges->isTransientErrorHtml($brokenSample, $platform)) {
             return null;
         }
 

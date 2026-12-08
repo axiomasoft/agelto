@@ -80,6 +80,7 @@ use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Execution\StageRegistry;
+use App\Services\Procurement\Process\Execution\WorkFeeder;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use App\Services\Procurement\Process\Policy\ValidateSavingSettings;
@@ -206,6 +207,9 @@ class AppServiceProvider extends ServiceProvider
         $this->app->afterResolving(StageRegistry::class, function (StageRegistry $registry): void {
             $this->app->make(DocumentRuntime::class)->register($registry);
             $this->app->make(AnalysisRuntime::class)->register($registry);
+        });
+        $this->app->rebinding(StageRegistry::class, function (): void {
+            $this->app->forgetInstance(WorkFeeder::class);
         });
         $this->app->afterResolving(FeederDaemon::class,
             static function (FeederDaemon $daemon): void {

@@ -6,9 +6,10 @@ namespace App\Services\Platforms\Eis\Card;
 
 use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Enums\Platforms\Eis\EisProcedureType;
+use App\Services\Procurement\Platform\Contracts\DocumentRefererResolver;
 
 /** Pure adapter route catalog, shared by bootstrap and deterministic reference seeds. */
-final readonly class EisCardCatalog
+final readonly class EisCardCatalog implements DocumentRefererResolver
 {
     public function routes(): EisCardRoutes
     {
@@ -98,6 +99,11 @@ final readonly class EisCardCatalog
         }
 
         return 'https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString='.$encoded;
+    }
+
+    public function defaultRefererUrl(): string
+    {
+        return 'https://zakupki.gov.ru/';
     }
 
     private function cardUrl(string $type, string $tab): string

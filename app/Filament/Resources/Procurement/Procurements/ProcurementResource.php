@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Procurements;
 
 use App\Dto\Procurement\Network\Http\SafeUrl;
-use App\Enums\Platforms\Eis\EisProcedureType;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Filament\Resources\Procurement\Procurements\Pages\ListProcurements;
 use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
@@ -15,6 +14,8 @@ use App\Filament\Resources\Procurement\Procurements\RelationManagers\RevisionsRe
 use App\Filament\Resources\Procurement\Procurements\Schemas\ProcurementInfolist;
 use App\Filament\Resources\Procurement\Procurements\Tables\ProcurementsTable;
 use App\Models\Procurement\Procurement;
+use App\Services\Procurement\Platform\PlatformRegistry;
+use App\Services\Procurement\Platform\PlatformUiResolver;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -114,61 +115,18 @@ class ProcurementResource extends Resource
             }
         }
 
-        $identity = $record->source_identity_value;
-        if (! is_string($identity) || $identity === '') {
+        $code = $record->registry?->platform?->getAttribute('code');
+        if (! is_string($code) || $code === '') {
             return null;
         }
 
-        $settings = $record->registry?->settings;
-        if (is_array($settings)) {
-            $procedureKey = self::resolveEisProcedureKey($record, $settings);
-            $template = $procedureKey === null
-                ? null
-                : ($settings['card_url_templates'][$procedureKey]['common-info'] ?? null);
-
-            if (is_string($template) && str_contains($template, '{regNumber}')) {
-                $candidate = str_replace('{regNumber}', rawurlencode($identity), $template);
-
-                try {
-                    new SafeUrl($candidate);
-
-                    return $candidate;
-                } catch (InvalidArgumentException) {
-                    return null;
-                }
+        foreach (app(PlatformRegistry::class)->all() as $definition) {
+            if ($definition->code->value === $code) {
+                return app(PlatformUiResolver::class)->resolve($definition->code)?->procurementExternalCardUrl($record);
             }
-        }
-
-        if ($record->registry?->platform?->code === 'eis') {
-            return 'https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString='.rawurlencode($identity);
         }
 
         return null;
-    }
-
-    /** @param array<string, mixed> $settings */
-    private static function resolveEisProcedureKey(Procurement $record, array $settings): ?string
-    {
-        $urlTypes = $settings['procedure_url_types'] ?? null;
-        if (is_array($urlTypes) && is_string($record->procedure_type_raw) && $record->procedure_type_raw !== '') {
-            $mapped = $urlTypes[$record->procedure_type_raw] ?? null;
-            if (is_string($mapped) && $mapped !== '') {
-                return $mapped;
-            }
-        }
-
-        return match (EisProcedureType::tryFrom($record->procedure_type ?? '')) {
-            EisProcedureType::ElectronicAuction => 'ea20',
-            EisProcedureType::OpenCompetition,
-            EisProcedureType::LimitedParticipationCompetition,
-            EisProcedureType::TwoStageCompetition => 'ok20',
-            EisProcedureType::QuotationRequest,
-            EisProcedureType::ProposalRequest => 'zk20',
-            EisProcedureType::CapitalRepairAuction => 'ea615',
-            EisProcedureType::Part12Article93Purchase => 'ezt20',
-            EisProcedureType::PreliminarySelection => 'po615',
-            default => null,
-        };
     }
 
     public static function getPages(): array

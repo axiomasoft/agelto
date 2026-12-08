@@ -33,6 +33,15 @@ function entryProfile(AcquisitionKind $kind = AcquisitionKind::Fresh): Crawler
 {
     $day = AcquisitionProfileFixtures::sourceDay();
     $route = ListingStoreRepository::id('entry-route')->value;
+    DB::table('pxm_route_profiles')->insertOrIgnore([
+        'id' => $route,
+        'tenant_key' => 'system',
+        'profile_key' => 'entry-route',
+        'strategy_key' => 'uniform_random',
+        'revision' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
     $profile = EisCrawlerFactory::new()->create(['listing_kind' => $kind, 'route_profile_id' => $route,
         'filter' => new EisSearchFilter(okpd2Codes: ['43'], publishedFrom: $day, publishedTo: $day),
         'schedule' => '* * * * *']);

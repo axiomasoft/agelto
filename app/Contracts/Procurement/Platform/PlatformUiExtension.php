@@ -14,6 +14,8 @@ interface PlatformUiExtension
 
     public function procurementProcedureLabel(Procurement $procurement): ?string;
 
+    public function procurementExternalCardUrl(Procurement $procurement): ?string;
+
     /** @return list<Component> */
     public function procurementInfolistSections(Procurement $procurement): array;
 }

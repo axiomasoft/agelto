@@ -38,6 +38,8 @@ final readonly class PlatformDefinition
         public ?string $uiExtension = null,
         public ?AcquisitionProfileDescriptor $acquisitionProfile = null,
         public array $stageRouteProfiles = [],
+        public ?string $documentRefererResolver = null,
+        public ?string $challengeDetector = null,
     ) {}
 
     public function stageRouteProfileKey(StageCode $stage): ?string

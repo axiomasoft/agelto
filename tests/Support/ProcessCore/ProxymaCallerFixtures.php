@@ -29,7 +29,9 @@ use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Application\Execution\ProxyResolver;
 use Proxyma\Application\Execution\WireSealer;
 use Proxyma\Application\Extensions\DefinitionRegistry;
+use Proxyma\Application\Extensions\ExtensionConfiguration;
 use Proxyma\Application\Policy\PolicyResolver;
+use Proxyma\Application\Policy\SettingRegistry;
 use Proxyma\Application\Routing\RouteSelector;
 use Proxyma\Contracts\Admission\WorkBudget;
 use Proxyma\Contracts\Authorization\Authorizer;
@@ -194,13 +196,13 @@ final class ProxymaCallerFixtures implements ExtensionProvider
         self::install($wire, emissionIntervalUs: 20_000, maxInflight: 2);
     }
 
-    public static function addProxy(string $host, int $port, ?string $routeKey = null, ?string $egressId = null, bool $enabled = true): string
+    public static function addProxy(string $host, int $port, ?string $routeKey = null, ?string $egressId = null, bool $enabled = true, ?string $routeId = null): string
     {
         $tenant = P\TenantKey::system();
         $actor = fn () => new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'isolated proxy fixture', 0, Uuid::random()->value);
         $catalog = app(CatalogCommands::class);
         $endpoint = Uuid::random();
-        $route = Uuid::random();
+        $route = $routeId !== null ? new Uuid($routeId) : Uuid::random();
         $catalog->upsertEndpoint(new C\UpsertEndpointCommand($endpoint, $tenant, C\ProxyProtocol::Http, $host, $port, null, $actor()));
         $catalog->upsertRoute(new C\UpsertRouteCommand($route, $tenant, $routeKey ?? 'proxy:'.$host.':'.$port.':'.substr($route->value, 0, 8),
             C\RouteKind::Proxy, $endpoint, $enabled, C\EgressIdentity::explicit($egressId ?? 'proxy:'.$host.':'.$port), null, false, $actor()));
@@ -216,7 +218,11 @@ final class ProxymaCallerFixtures implements ExtensionProvider
     {
         $tenant = P\TenantKey::system();
         $id = $profileId !== null ? new Uuid($profileId) : Uuid::random();
-        $actor = new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'isolated profile fixture', 0, Uuid::random()->value);
+        $expectedRevision = (int) (DB::table(PackageSchema::tables()['route_profiles'])
+            ->where('tenant_key', $tenant->value)
+            ->where('id', $id->value)
+            ->value('revision') ?? 0);
+        $actor = new C\CatalogMutationActor(new C\ActorRef('worker', 'fixture-caller'), 'isolated profile fixture', $expectedRevision, Uuid::random()->value);
         app(CatalogCommands::class)->upsertProfile(new C\UpsertRouteProfileCommand($id, $tenant, $profileKey,
             array_map(static fn (string $routeId): Uuid => new Uuid($routeId), $routeIds), $strategy, $actor));
         DB::table(PackageSchema::tables()['profile_health'])->where('profile_id', $id->value)->update(['state' => 'closed']);
@@ -237,8 +243,8 @@ final class ProxymaCallerFixtures implements ExtensionProvider
         config(['proxyma.wire.digest_key' => 'fixture-only-caller-hmac-key-32-bytes', 'proxyma.policy.project_defaults' => [
             'route.allow_direct' => true, 'retry.max_attempts' => 5, 'http.max_redirects' => 3]]);
         app()->scoped(DefinitionRegistry::class, function (): DefinitionRegistry {
-            $registry = new DefinitionRegistry(app(\Proxyma\Application\Policy\SettingRegistry::class));
-            $configuration = app(\Proxyma\Application\Extensions\ExtensionConfiguration::class);
+            $registry = new DefinitionRegistry(app(SettingRegistry::class));
+            $configuration = app(ExtensionConfiguration::class);
             $config = config('proxyma.extensions', []);
             $configuration->register($registry, is_array($config) ? $config : []);
             (new self)->register($registry);

@@ -28,6 +28,7 @@ use App\Services\Procurement\Document\DocumentStorageReconciler;
 use App\Services\Procurement\Document\DownloadHandler;
 use App\Services\Procurement\Document\PrepareWorkspace;
 use App\Services\Procurement\Document\StoredDocumentWriter;
+use App\Services\Procurement\Document\WorkspaceLockHandle;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -39,6 +40,7 @@ use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemAdapter as FlysystemAdapter;
 use League\Flysystem\UnableToCreateDirectory;
 use Psr\Http\Message\RequestInterface;
+use Symfony\Component\Process\Process as SymfonyProcess;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\DownloadFixtures;
@@ -220,6 +222,191 @@ test('сбой маркера временного файла освобожда
 
     expect(crashRecoveryStatus($temporary))->toBe('cleaned')
         ->and(crashRecoveryStatus($output))->toBe('reserved');
+});
+
+test('конкурентный инициализатор спула при удержанной блокировке не переводит чужой reserved-резерв в cleaning', function (): void {
+    $output = DocumentStorageFixtures::reservation(DocumentStorageFixtures::domain(), 1024);
+    $temporary = DocumentStorageFixtures::reservation(DocumentStorageFixtures::domain(), 1024, disk: 'p31_tmp');
+    $disk = Storage::disk($temporary->disk);
+    $lockPath = $disk->path($temporary->objectKey()).'.lock';
+    @mkdir(dirname($lockPath), 0700, true);
+    $readyFile = $lockPath.'.ready';
+    @unlink($readyFile);
+
+    $script = <<<'PHP'
+        [$lockPath, $readyFile] = [$argv[1], $argv[2]];
+        $fh = fopen($lockPath, 'c+');
+        if (! is_resource($fh) || ! flock($fh, LOCK_EX | LOCK_NB)) {
+            fwrite(STDERR, 'failed to lock spool');
+            exit(1);
+        }
+        file_put_contents($readyFile, 'locked');
+        sleep(20);
+        PHP;
+
+    $proc = new SymfonyProcess([PHP_BINARY, '-r', $script, $lockPath, $readyFile]);
+    $proc->start();
+    try {
+        $deadline = microtime(true) + 5.0;
+        while (! is_file($readyFile) && microtime(true) < $deadline) {
+            usleep(20_000);
+        }
+        expect(is_file($readyFile))->toBeTrue();
+        @unlink($readyFile);
+
+        $stream = fopen('php://memory', 'w+b');
+        fwrite($stream, 'contender');
+        rewind($stream);
+        try {
+            expect(fn () => app(BlobStore::class)->put($output, $stream, $temporary))
+                ->toThrow(ArtifactUnavailable::class, 'Workspace lock is already held by an active writer.');
+        } finally {
+            fclose($stream);
+        }
+
+        expect(crashRecoveryStatus($temporary))->toBe('reserved')
+            ->and(crashRecoveryStatus($output))->toBe('reserved')
+            ->and(WorkspaceLockHandle::isLocked($lockPath))->toBeTrue();
+    } finally {
+        if ($proc->isRunning()) {
+            $proc->signal(SIGKILL);
+            $proc->wait();
+        }
+        @unlink($readyFile);
+        @unlink($lockPath);
+    }
+});
+
+test('очистка спула после наблюдения отсутствующего родителя не переводит резерв в cleaning, пока конкурентный инициализатор берёт блокировку', function (): void {
+    $temporary = DocumentStorageFixtures::reservation(DocumentStorageFixtures::domain(), 1024, disk: 'p31_tmp');
+    $disk = Storage::disk($temporary->disk);
+    $diskRoot = $disk->path('');
+    $objectPath = $disk->path($temporary->objectKey());
+    $parentDir = dirname($objectPath);
+    $lockPath = $objectPath.'.lock';
+    $barrierDir = $disk->path('barriers-'.$temporary->id->value);
+    @mkdir($barrierDir, 0700, true);
+    $observedMissingParent = $barrierDir.'/observed-missing-parent';
+    $initializerLocked = $barrierDir.'/initializer-locked';
+    $cleanupFinished = $barrierDir.'/cleanup-finished';
+    expect(is_dir($parentDir))->toBeFalse();
+
+    $replacements = [
+        '__RESERVATION__' => var_export(serialize($temporary), return: true),
+        '__ROOT__' => var_export($diskRoot, return: true),
+        '__OBSERVED__' => var_export($observedMissingParent, return: true),
+        '__LOCKED__' => var_export($initializerLocked, return: true),
+        '__DONE__' => var_export($cleanupFinished, return: true),
+    ];
+
+    $cleanupWorker = strtr(<<<'PHP'
+        $reservation = unserialize(__RESERVATION__);
+        \Illuminate\Support\Facades\Storage::set(
+            $reservation->disk,
+            \Illuminate\Support\Facades\Storage::build(['driver' => 'local', 'root' => __ROOT__, 'throw' => true]),
+        );
+        $paused = false;
+        \Illuminate\Support\Facades\DB::connection()->beforeExecuting(static function (string $query) use (&$paused): void {
+            if ($paused || ! str_contains($query, 'pg_advisory_xact_lock')) {
+                return;
+            }
+            $paused = true;
+            file_put_contents(__OBSERVED__, 'observed');
+            $deadline = microtime(true) + 5.0;
+            while (! is_file(__LOCKED__) && microtime(true) < $deadline) {
+                usleep(10_000);
+            }
+            if (! is_file(__LOCKED__)) {
+                throw new \RuntimeException('Initializer did not acquire spool lock before deadline.');
+            }
+        });
+
+        try {
+            $cleaned = app(\App\Services\Procurement\Document\PrepareWorkspace::class)->cleanupUnclaimedFileWrite($reservation);
+        } finally {
+            file_put_contents(__DONE__, 'done');
+        }
+
+        return ['cleaned' => $cleaned, 'paused' => $paused];
+        PHP, $replacements);
+
+    $initializerWorker = strtr(<<<'PHP'
+        $reservation = unserialize(__RESERVATION__);
+        \Illuminate\Support\Facades\Storage::set(
+            $reservation->disk,
+            \Illuminate\Support\Facades\Storage::build(['driver' => 'local', 'root' => __ROOT__, 'throw' => true]),
+        );
+        $deadline = microtime(true) + 5.0;
+        while (! is_file(__OBSERVED__) && microtime(true) < $deadline) {
+            usleep(10_000);
+        }
+        if (! is_file(__OBSERVED__)) {
+            throw new \RuntimeException('Cleanup worker did not observe missing parent.');
+        }
+
+        $paused = false;
+        $cleanupObservedWaiting = false;
+        \Illuminate\Support\Facades\DB::connection()->beforeExecuting(static function (string $query) use (&$paused, &$cleanupObservedWaiting): void {
+            if ($paused || ! str_contains($query, "status='writing'")) {
+                return;
+            }
+            $paused = true;
+            file_put_contents(__LOCKED__, 'locked');
+            $waitDeadline = microtime(true) + 1.5;
+            while (microtime(true) < $waitDeadline) {
+                $waiting = \Illuminate\Support\Facades\DB::selectOne(
+                    "SELECT 1 AS waiting FROM pg_stat_activity
+                     WHERE datname = current_database()
+                       AND pid <> pg_backend_pid()
+                       AND wait_event_type = 'Lock'
+                       AND wait_event = 'advisory'
+                       AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                );
+                if ($waiting !== null) {
+                    $cleanupObservedWaiting = true;
+                    break;
+                }
+                usleep(10_000);
+            }
+        });
+
+        $workspace = app(\App\Services\Procurement\Document\PrepareWorkspace::class);
+        $workspace->beginFileWrite($reservation);
+
+        $doneDeadline = microtime(true) + 5.0;
+        while (! is_file(__DONE__) && microtime(true) < $doneDeadline) {
+            usleep(10_000);
+        }
+
+        return [
+            'paused' => $paused,
+            'cleanup_blocked_on_claim_lock' => $cleanupObservedWaiting,
+        ];
+        PHP, $replacements);
+
+    try {
+        $results = ConcurrentTransactions::concurrently([
+            'cleanup' => $cleanupWorker,
+            'initializer' => $initializerWorker,
+        ]);
+
+        expect($results['cleanup']['paused'])->toBeTrue()
+            ->and($results['cleanup']['cleaned'])->toBeFalse()
+            ->and($results['initializer']['paused'])->toBeTrue()
+            ->and($results['initializer']['cleanup_blocked_on_claim_lock'])->toBeTrue()
+            ->and(crashRecoveryStatus($temporary))->toBe('writing')
+            ->and(is_dir($parentDir))->toBeTrue()
+            ->and(is_file($objectPath.'.owner'))->toBeTrue()
+            ->and(is_file($lockPath))->toBeTrue();
+    } finally {
+        foreach ([$observedMissingParent, $initializerLocked, $cleanupFinished, $objectPath.'.owner', $lockPath] as $file) {
+            if (is_file($file)) {
+                @unlink($file);
+            }
+        }
+        @rmdir($barrierDir);
+        @rmdir($parentDir);
+    }
 });
 
 test('запись большого объекта S3 укладывается в один HTTP-запрос даже при ответе 503', function (): void {

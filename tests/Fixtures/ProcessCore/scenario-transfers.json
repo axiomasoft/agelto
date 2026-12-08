@@ -4540,44 +4540,32 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "до переключения package каталог закрыт и duplicate UI удалён"
+                    "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionRuntimeTest.php",
+                    "name": "изменение привязки маршрута между блоками меняет маршрут следующего запроса с обновлённым курсором with data set \"dataset \"registry\"\""
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "после переключения профиль меняется только package командой с audit и empty deny"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "expected revision конфликт не меняет каталог, audit, membership или budget"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay точный membership не даёт implicit direct и скрывает credentials"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "rotation, disable и retirement меняют только собственные revisions и сохраняют ссылки"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay устаревшая membership форма и неизвестный маршрут не дают частичной записи"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "queries и membership не принимают чужой tenant, shared flag не даёт wildcard доступ"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay без ProxyPermission закрыты navigation URL и прямой action"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "использует только точный tenant и membership даже при retry с чужим route"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "forged actor tenant и чужая revision не изменяют профиль"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "запрещает пустой профиль и direct без явного разрешения"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "generation fence отвергает старую и отсутствующую generation даже при верной revision"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "embedded settings сохраняют только patch и отвергают stale generation без изменения scheduling"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay credentials остаются write-only и правка узла не изменяет здоровье"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "устаревшая добавка на прокси читается как metadata и не увеличивает origin quota"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "не расширяет общую origin quota и группирует неизвестные выходы по pool"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/AdapterContractBindingTest.php",
@@ -4594,44 +4582,32 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "до переключения package каталог закрыт и duplicate UI удалён"
+                    "file": "tests/Feature/ProcessCore/Acquisition/AcquisitionRuntimeTest.php",
+                    "name": "изменение привязки маршрута между блоками меняет маршрут следующего запроса с обновлённым курсором with data set \"dataset \"platform\"\""
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "после переключения профиль меняется только package командой с audit и empty deny"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "expected revision конфликт не меняет каталог, audit, membership или budget"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay точный membership не даёт implicit direct и скрывает credentials"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "rotation, disable и retirement меняют только собственные revisions и сохраняют ссылки"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay устаревшая membership форма и неизвестный маршрут не дают частичной записи"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "queries и membership не принимают чужой tenant, shared flag не даёт wildcard доступ"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay без ProxyPermission закрыты navigation URL и прямой action"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "использует только точный tenant и membership даже при retry с чужим route"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "forged actor tenant и чужая revision не изменяют профиль"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "запрещает пустой профиль и direct без явного разрешения"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "generation fence отвергает старую и отсутствующую generation даже при верной revision"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "embedded settings сохраняют только patch и отвергают stale generation без изменения scheduling"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay credentials остаются write-only и правка узла не изменяет здоровье"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "устаревшая добавка на прокси читается как metadata и не увеличивает origin quota"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "не расширяет общую origin quota и группирует неизвестные выходы по pool"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/AdapterContractBindingTest.php",
@@ -6289,7 +6265,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php",
-                    "name": "package path не даёт OpenAI caller присвоить provider без financial owner"
+                    "name": "package path не даёт unconfigured provider получить сетевой транспорт без owning gate"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php",
@@ -6301,7 +6277,7 @@
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ProxymaCallerParityTest.php",
-                    "name": "объявленный package probe восстанавливает due target без записи legacy health"
+                    "name": "объявленный package probe восстанавливает due target"
                 }
             ],
             "reason": "Removed CsvSourceMethod is replaced by the typed EIS source and common transport. Strict logical CSV records, full-content digests, explicit route membership, current default profiles, TLS trust, bounded resource limits, physical request identities and duration receipts remain checked. Database registry routing/country guesses and isAvailable are replaced by registered config-only capabilities. Parsing is not blindly retried inline: a later explicit validation can recover; transient 503 physical retry retains the same egress and permit accounting.",
@@ -6612,44 +6588,28 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "до переключения package каталог закрыт и duplicate UI удалён"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "expected revision конфликт не меняет каталог, audit, membership или budget"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "после переключения профиль меняется только package командой с audit и empty deny"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "rotation, disable и retirement меняют только собственные revisions и сохраняют ссылки"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay точный membership не даёт implicit direct и скрывает credentials"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "queries и membership не принимают чужой tenant, shared flag не даёт wildcard доступ"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay устаревшая membership форма и неизвестный маршрут не дают частичной записи"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "использует только точный tenant и membership даже при retry с чужим route"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay без ProxyPermission закрыты navigation URL и прямой action"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "запрещает пустой профиль и direct без явного разрешения"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "forged actor tenant и чужая revision не изменяют профиль"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "generation fence отвергает старую и отсутствующую generation даже при верной revision"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "embedded settings сохраняют только patch и отвергают stale generation без изменения scheduling"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay credentials остаются write-only и правка узла не изменяет здоровье"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "устаревшая добавка на прокси читается как metadata и не увеличивает origin quota"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "не расширяет общую origin quota и группирует неизвестные выходы по pool"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
@@ -6800,44 +6760,28 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "до переключения package каталог закрыт и duplicate UI удалён"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "expected revision конфликт не меняет каталог, audit, membership или budget"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "после переключения профиль меняется только package командой с audit и empty deny"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "rotation, disable и retirement меняют только собственные revisions и сохраняют ссылки"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay точный membership не даёт implicit direct и скрывает credentials"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "queries и membership не принимают чужой tenant, shared flag не даёт wildcard доступ"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay устаревшая membership форма и неизвестный маршрут не дают частичной записи"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "использует только точный tenant и membership даже при retry с чужим route"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay без ProxyPermission закрыты navigation URL и прямой action"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "запрещает пустой профиль и direct без явного разрешения"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "forged actor tenant и чужая revision не изменяют профиль"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "generation fence отвергает старую и отсутствующую generation даже при верной revision"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "embedded settings сохраняют только patch и отвергают stale generation без изменения scheduling"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay credentials остаются write-only и правка узла не изменяет здоровье"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "устаревшая добавка на прокси читается как metadata и не увеличивает origin quota"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "не расширяет общую origin quota и группирует неизвестные выходы по pool"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayHealthProjectionTest.php",
@@ -7356,44 +7300,28 @@
                     "name": "EIS unrecognized card stays bounded incomplete and preserves canonical documents"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "до переключения package каталог закрыт и duplicate UI удалён"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "expected revision конфликт не меняет каталог, audit, membership или budget"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "после переключения профиль меняется только package командой с audit и empty deny"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "rotation, disable и retirement меняют только собственные revisions и сохраняют ссылки"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay точный membership не даёт implicit direct и скрывает credentials"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "queries и membership не принимают чужой tenant, shared flag не даёт wildcard доступ"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay устаревшая membership форма и неизвестный маршрут не дают частичной записи"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "использует только точный tenant и membership даже при retry с чужим route"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay без ProxyPermission закрыты navigation URL и прямой action"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "запрещает пустой профиль и direct без явного разрешения"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "forged actor tenant и чужая revision не изменяют профиль"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "generation fence отвергает старую и отсутствующую generation даже при верной revision"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "embedded settings сохраняют только patch и отвергают stale generation без изменения scheduling"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay credentials остаются write-only и правка узла не изменяет здоровье"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "устаревшая добавка на прокси читается как metadata и не увеличивает origin quota"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "не расширяет общую origin quota и группирует неизвестные выходы по pool"
                 },
                 {
                     "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
@@ -7947,7 +7875,7 @@
             "replacements": [
                 {
                     "file": "tests/Feature/Crawler/EisCsvUrlBuilderTest.php",
-                    "name": "EIS query pins declared sort field and always scans partition in ascending order"
+                    "name": "EIS query pins declared sort field and propagates sortAscending into sortDirection"
                 }
             ],
             "reason": "P2.18 replaces the monolithic URL builder with typed profile preparation and pure per-day request planning. Scoped classifier resolution, stages, morphology, inclusive row/price bounds, sort field and required columns remain covered. Unbounded/descending scans and optional removal of required columns are retired by the partition contract; unsupported fz223 now fails before HTTP.",
@@ -7961,7 +7889,7 @@
             "replacements": [
                 {
                     "file": "tests/Feature/Crawler/EisCsvUrlBuilderTest.php",
-                    "name": "EIS query pins declared sort field and always scans partition in ascending order"
+                    "name": "EIS query pins declared sort field and propagates sortAscending into sortDirection"
                 }
             ],
             "reason": "P2.18 replaces the monolithic URL builder with typed profile preparation and pure per-day request planning. Scoped classifier resolution, stages, morphology, inclusive row/price bounds, sort field and required columns remain covered. Unbounded/descending scans and optional removal of required columns are retired by the partition contract; unsupported fz223 now fails before HTTP.",
@@ -7975,7 +7903,7 @@
             "replacements": [
                 {
                     "file": "tests/Feature/Crawler/EisCsvUrlBuilderTest.php",
-                    "name": "EIS query pins declared sort field and always scans partition in ascending order"
+                    "name": "EIS query pins declared sort field and propagates sortAscending into sortDirection"
                 }
             ],
             "reason": "P2.18 replaces the monolithic URL builder with typed profile preparation and pure per-day request planning. Scoped classifier resolution, stages, morphology, inclusive row/price bounds, sort field and required columns remain covered. Unbounded/descending scans and optional removal of required columns are retired by the partition contract; unsupported fz223 now fails before HTTP.",
@@ -7989,7 +7917,7 @@
             "replacements": [
                 {
                     "file": "tests/Feature/Crawler/EisCsvUrlBuilderTest.php",
-                    "name": "EIS query pins declared sort field and always scans partition in ascending order"
+                    "name": "EIS query pins declared sort field and propagates sortAscending into sortDirection"
                 }
             ],
             "reason": "P2.18 replaces the monolithic URL builder with typed profile preparation and pure per-day request planning. Scoped classifier resolution, stages, morphology, inclusive row/price bounds, sort field and required columns remain covered. Unbounded/descending scans and optional removal of required columns are retired by the partition contract; unsupported fz223 now fails before HTTP.",
@@ -8562,44 +8490,28 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "до переключения package каталог закрыт и duplicate UI удалён"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "expected revision конфликт не меняет каталог, audit, membership или budget"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "после переключения профиль меняется только package командой с audit и empty deny"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "rotation, disable и retirement меняют только собственные revisions и сохраняют ссылки"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay точный membership не даёт implicit direct и скрывает credentials"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayCatalogCommandTest.php",
+                    "name": "queries и membership не принимают чужой tenant, shared flag не даёт wildcard доступ"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay устаревшая membership форма и неизвестный маршрут не дают частичной записи"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "использует только точный tenant и membership даже при retry с чужим route"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay без ProxyPermission закрыты navigation URL и прямой action"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "запрещает пустой профиль и direct без явного разрешения"
                 },
                 {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "forged actor tenant и чужая revision не изменяют профиль"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "generation fence отвергает старую и отсутствующую generation даже при верной revision"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "embedded settings сохраняют только patch и отвергают stale generation без изменения scheduling"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "replay credentials остаются write-only и правка узла не изменяет здоровье"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/ProxymaUiAuthorityTest.php",
-                    "name": "устаревшая добавка на прокси читается как metadata и не увеличивает origin quota"
+                    "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
+                    "name": "не расширяет общую origin quota и группирует неизвестные выходы по pool"
                 },
                 {
                     "file": "tests/Feature/Crawler/FreshRunProcessorTest.php",

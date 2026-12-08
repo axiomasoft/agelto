@@ -22,9 +22,18 @@ use App\Dto\Procurement\Network\Http\ResponseEnvelope;
 use App\Dto\Procurement\Network\Http\TransferBudget;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
+use App\Dto\Procurement\Platform\Capabilities\UnsupportedCapability;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Dto\Procurement\Platform\Definition\EndpointCatalog;
+use App\Dto\Procurement\Platform\Definition\EndpointDefinition;
+use App\Dto\Procurement\Platform\Definition\PlatformDefinition;
+use App\Dto\Procurement\Platform\Definition\RegistryDefinition;
+use App\Dto\Procurement\Platform\Definition\RegistryDefinitions;
+use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinitions;
+use App\Dto\Procurement\Platform\Diagnostics\DiagnosticChecks;
+use App\Dto\Procurement\Platform\Identity\AdapterVersion;
 use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierType;
 use App\Dto\Procurement\Platform\Identity\SourceIdentifierValue;
@@ -68,8 +77,11 @@ use App\Services\Procurement\Document\DownloadStageCodec;
 use App\Services\Procurement\Document\RuntimeDownloadHandler;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
+use App\Services\Procurement\Platform\Contracts\DocumentRefererResolver;
+use App\Services\Procurement\Platform\Contracts\PlatformDefinitionProvider;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\ExecutorPlatformOutbound;
+use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\StageRegistry;
@@ -78,6 +90,7 @@ use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Execution\WorkRunner;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
+use Illuminate\Config\Repository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Proxyma\Application\Execution\WireSealer;
@@ -1278,4 +1291,177 @@ test('CatalogDocumentAccess выводит канонический URL карт
     $fallbackPlan = app(CatalogDocumentAccess::class)->resolve($input, $context);
     expect($fallbackPlan)->toBeInstanceOf(DocumentFetchPlan::class)
         ->and($fallbackPlan->refererUrl)->toBe('https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=0123456789012345678');
+});
+
+test('DownloadHandler отправляет Referer от EIS-резолвера и полностью опускает Referer для не-EIS площадки при null от резолвера', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    $profile300 = TransportFixtures::profile(['response_kind' => 'binary', 'max_text_bytes' => null, 'charset_default' => null, 'total_seconds' => 300]);
+
+    $nullRefererResolverClass = new class implements DocumentRefererResolver
+    {
+        public function canonicalCardUrl(string $regNumber, ?string $procedureType = null, ?string $procedureTypeRaw = null, string $tab = 'common-info'): ?string
+        {
+            return null;
+        }
+
+        public function defaultRefererUrl(): ?string
+        {
+            return null;
+        }
+    };
+    app()->instance($nullRefererResolverClass::class, $nullRefererResolverClass);
+
+    $otherDocUrl = $this->wire->url('/other-doc', host: 'second.test')->reveal();
+    $otherDefinition = new class(new Repository(['test' => ['other_doc_url' => $otherDocUrl, 'other_referer_resolver' => $nullRefererResolverClass::class, 'other_profile' => $profile300]])) implements PlatformDefinitionProvider
+    {
+        public function __construct(private Illuminate\Contracts\Config\Repository $config) {}
+
+        public function definition(): PlatformDefinition
+        {
+            $pending = new UnsupportedCapability('Other platform test.');
+            /** @var RequestProfile $profile */
+            $profile = $this->config->get('test.other_profile');
+            $docUrl = (string) $this->config->get('test.other_doc_url');
+            $resolverClass = (string) $this->config->get('test.other_referer_resolver');
+            $endpoint = new EndpointDefinition('document', 'other.document', $docUrl, $profile);
+
+            return new PlatformDefinition(
+                code: new PlatformCode('other'),
+                version: new AdapterVersion('1'),
+                registries: new RegistryDefinitions([new RegistryDefinition('main', new SourceIdentifierType('opaque:other'))]),
+                endpoints: new EndpointCatalog([$endpoint]),
+                listing: $pending,
+                detail: $pending,
+                status: $pending,
+                documents: $pending,
+                checks: new DiagnosticChecks([]),
+                sourceTargets: new SourceTargetDefinitions('other', [
+                    new SourceTargetDefinition('other.document', 'download', CanonicalOrigin::fromUrl($docUrl), [$profile]),
+                ]),
+                partitioning: $pending,
+                documentRefererResolver: $resolverClass,
+            );
+        }
+    };
+
+    $config = new Repository([
+        ...config()->all(),
+        'test' => [
+            'other_doc_url' => $otherDocUrl,
+            'other_referer_resolver' => $nullRefererResolverClass::class,
+            'other_profile' => $profile300,
+        ],
+    ]);
+    $config->set('platforms.definitions', [
+        'eis' => EisDefinition::class,
+        'other' => $otherDefinition::class,
+    ]);
+    $registry = new PlatformRegistry($config);
+    app()->instance(PlatformRegistry::class, $registry);
+
+    $eisPlatform = Platform::query()->firstOrCreate(['code' => 'eis'], ['name' => 'ЕИС', 'status' => 'active']);
+    $eisRegistry = Registry::query()->firstOrCreate(['platform_id' => $eisPlatform->id, 'code' => 'fz44'], ['name' => '44-ФЗ', 'settings' => []]);
+    $eisDocUrl = $this->wire->url('/eis-doc', host: 'second.test')->reveal();
+    app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions('eis', [
+        new SourceTargetDefinition('document', 'download', CanonicalOrigin::fromUrl($eisDocUrl), [$profile300]),
+    ]));
+
+    $otherPlatform = Platform::query()->firstOrCreate(['code' => 'other'], ['name' => 'Other', 'status' => 'active']);
+    $otherRegistry = Registry::query()->firstOrCreate(['platform_id' => $otherPlatform->id, 'code' => 'main'], ['name' => 'Main', 'settings' => []]);
+    $otherDocUrl = $this->wire->url('/other-doc', host: 'second.test')->reveal();
+    app(SourceCatalogSync::class)->sync(new SourceTargetDefinitions('other', [
+        new SourceTargetDefinition('other.document', 'download', CanonicalOrigin::fromUrl($otherDocUrl), [$profile300]),
+    ]));
+
+    $runOutgoingHeaders = function (Platform $platform, Registry $registry, string $docUrl, ?string $identityValue, string $tag): array {
+        $procurementId = null;
+        if ($identityValue !== null) {
+            $procurement = Procurement::factory()->create([
+                'platform_id' => $platform->id,
+                'registry_id' => $registry->id,
+                'source_identity_type' => $platform->code === 'eis' ? 'registry:44fz' : 'opaque:other',
+                'source_identity_value' => $identityValue,
+                'detail_url' => null,
+            ]);
+            $procurementId = $procurement->id;
+        }
+        $doc = Document::factory()->create([
+            'procurement_id' => $procurementId,
+            'platform_id' => $platform->id,
+            'source_url' => null,
+            'source_document_key' => 'document:referer-headers-'.$tag.'-'.bin2hex(random_bytes(4)),
+            'source_key_version' => 1,
+            'access_schema_version' => 1,
+            'access_descriptor_version' => 1,
+            'reference_observed_at' => now(),
+            'access_descriptor' => json_encode(['url' => $docUrl, 'expires_at' => null], JSON_THROW_ON_ERROR),
+        ]);
+        $intent = LedgerFixtures::uuid();
+        $accessHash = LedgerFixtures::hash('access-headers-'.$tag);
+        $work = new WorkId(LedgerFixtures::uuid());
+        DB::transaction(function () use ($doc, $platform, $intent, $accessHash, $work): void {
+            app(WorkStoreRepository::class)->storeIntent(
+                $intent,
+                ContentHash::of('document-acquisition:'.$doc->id.':1'),
+                StageCode::Download,
+                new SubjectKey(SubjectKind::Document, $doc->id),
+                LedgerFixtures::hash('semantic'),
+                $accessHash,
+                1,
+                1,
+                IntentState::Active,
+            );
+            app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+                id: $work,
+                input: new DownloadInput($doc->id, $intent, 1, $accessHash),
+                inputRevision: 1,
+                intentId: $intent,
+                cohortKey: 'platform:'.$platform->code,
+                platformId: $platform->id,
+                originRunId: null,
+                priority: 100,
+                eventId: LedgerFixtures::uuid(),
+                projectionMessageId: LedgerFixtures::uuid(),
+            ));
+        });
+        ExecutionFixtures::ensureWorkScopes(StageCode::Download, 'platform:'.$platform->code);
+        $lease = FinalizeFixtures::running($work);
+        $context = app(ExecutionContextFactory::class)->open($lease);
+        $input = new DownloadInput($doc->id, $intent, 1, $accessHash);
+
+        $capturedPayload = null;
+        $pdf = "%PDF-1.4\n%%EOF\n";
+        $transfer = Storage::fake('transfer');
+        $transfer->put('body-'.$tag, $pdf);
+        $body = new BinaryBodyArtifact(new ArtifactRef('transfer', 'body-'.$tag, ContentHash::of($pdf)), strlen($pdf));
+        $outbound = Mockery::mock(PlatformOutbound::class);
+        $outbound->shouldReceive('execute')->once()->andReturnUsing(
+            function (OutboundRequestPlan $req, ExecutionContext $ctx, HttpRequestPayload $payload) use (&$capturedPayload, $body, $pdf): TransportSucceeded {
+                $capturedPayload = $payload;
+
+                return new TransportSucceeded(new ResponseEnvelope(
+                    status: 200,
+                    headers: ['content-type' => ['application/pdf']],
+                    body: $body,
+                    wireBytes: strlen($pdf),
+                    decodedBytes: strlen($pdf),
+                ));
+            },
+        );
+
+        $handler = app()->makeWith(DownloadHandler::class, [
+            'access' => app(CatalogDocumentAccess::class),
+            'outbound' => $outbound,
+        ]);
+        $outcome = $handler->execute($input, $context);
+        expect($outcome)->toBeInstanceOf(StageSucceeded::class);
+
+        return $capturedPayload->headers;
+    };
+
+    $eisDefaultHeaders = $runOutgoingHeaders($eisPlatform, $eisRegistry, $eisDocUrl, null, 'eis-default');
+    expect($eisDefaultHeaders['referer'] ?? null)->toBe('https://zakupki.gov.ru/');
+
+    $otherHeaders = $runOutgoingHeaders($otherPlatform, $otherRegistry, $otherDocUrl, 'OTHER-42', 'other-null');
+    expect(array_key_exists('referer', $otherHeaders))->toBeFalse();
 });

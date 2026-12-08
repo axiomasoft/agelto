@@ -228,7 +228,7 @@ test('factory открывает context по timing policy stage; lease обя�
     app()->instance(ProcessClock::class, contextClock());
 
     expect(app(ExecutionContextFactory::class)->open(contextLease())->remainingSlice()->milliseconds)->toBe(90_000)
-        ->and(app(ExecutionContextFactory::class)->open(contextLease(StageCode::Download))->remainingSlice()->milliseconds)->toBe(300_000)
+        ->and(app(ExecutionContextFactory::class)->open(contextLease(StageCode::Download))->remainingSlice()->milliseconds)->toBe(340_000)
         ->and(fn () => new ExecutionContext(contextLease(), contextKeeper(), contextClock(), Duration::seconds(90), Duration::seconds(60), Duration::seconds(15), Duration::seconds(15), Duration::seconds(30)))
         ->toThrow(InvalidArgumentException::class);
 });

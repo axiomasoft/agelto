@@ -26,6 +26,7 @@ use App\Enums\Procurement\Process\Core\ProcessRunState;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
+use App\Filament\Resources\Procurement\Process\ControlScopes\ControlScopeResource;
 use App\Filament\Resources\Procurement\Process\Runs\ProcessRunResource;
 use App\Guards\Admin\Roles\SuperAdminRole;
 use App\Models\Procurement\Crawler\Crawler;
@@ -373,12 +374,34 @@ test('final sidebar preserves a real acquisition run without legacy circuits or 
     $admin->assignRole(SuperAdminRole::class);
 
     $html = actingAs($admin)->get(ProcessRunResource::getUrl())->assertOk()->getContent();
+    $dom = new DOMDocument;
+    $previous = libxml_use_internal_errors(true);
+    try {
+        $dom->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+    } finally {
+        libxml_use_internal_errors($previous);
+    }
+    $xpath = new DOMXPath($dom);
+    $sidebarLinks = [];
+    foreach ($xpath->query("//*[contains(concat(' ', normalize-space(@class), ' '), ' fi-sidebar ')]//a[@href]") ?: [] as $anchor) {
+        if ($anchor instanceof DOMElement) {
+            $sidebarLinks[] = [
+                'href' => $anchor->getAttribute('href'),
+                'text' => trim(preg_replace('/\s+/', ' ', $anchor->textContent) ?? ''),
+            ];
+        }
+    }
+    $runsHref = ProcessRunResource::getUrl();
+    $pausesHref = ControlScopeResource::getUrl();
+    $hasRunsNavLink = array_any($sidebarLinks, static fn (array $link): bool => $link['href'] === $runsHref && str_contains($link['text'], 'Запуски'));
+    $hasPausesNavLink = array_any($sidebarLinks, static fn (array $link): bool => $link['href'] === $pausesHref && str_contains($link['text'], 'Паузы обработки'));
 
     expect(Schema::hasTable('prc_source_circuits'))->toBeFalse()
         ->and(collect(Route::getRoutes()->getRoutesByName())->keys()->filter(fn (string $name): bool => str_contains($name, 'source-circuits'))->all())->toBe([])
         ->and($html)->not->toContain('source-incidents')
-        ->and($html)->toContain('Процессы: запуски')
-        ->and($html)->toContain('Процессы: управление')
+        ->and($hasRunsNavLink)->toBeTrue()
+        ->and($hasPausesNavLink)->toBeTrue()
         ->and($html)->not->toContain('source-circuits')
         ->and(DB::table('prc_process_runs')->where('id', $run->value)->exists())->toBeTrue();
 });

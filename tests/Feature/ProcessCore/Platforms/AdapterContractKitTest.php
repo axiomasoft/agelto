@@ -92,8 +92,16 @@ test('настоящая parser mutation без overflow guard нарушает 
     $mutant = str_replace('final readonly class EisListingSource', 'final readonly class ContractOverflowMutant', $source, $renames);
     $mutant = str_replace('if ($count > $this->policy->blockSize)', 'if (false)', $mutant, $mutations);
     expect([$renames, $mutations])->toBe([1, 1]);
-    // Isolated in-memory class; the product source and working tree are never mutated.
-    eval(substr($mutant, strlen('<?php')));
+    $tempFile = tempnam(sys_get_temp_dir(), 'eis_overflow_mutant_');
+    expect($tempFile)->toBeString();
+    $mutantPath = $tempFile.'.php';
+    expect(rename($tempFile, $mutantPath))->toBeTrue();
+    try {
+        expect(file_put_contents($mutantPath, $mutant))->not->toBeFalse();
+        require_once $mutantPath;
+    } finally {
+        @unlink($mutantPath);
+    }
     $class = 'App\\Services\\Platforms\\Eis\\ContractOverflowMutant';
     $adapter = new $class(new EisPolicy(config()), new RecordingOutbound, ContractFixtures::id());
     $case = array_values(array_filter(EisContractManifest::manifest()->cases, fn (ContractCase $case): bool => $case->key() === 'listing.overflow'))[0];

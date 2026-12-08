@@ -21,6 +21,7 @@ use App\Dto\Procurement\Network\Http\ResponseEnvelope;
 use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
+use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Inputs\WorkInput;
@@ -44,10 +45,10 @@ use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Repositories\Procurement\Document\DownloadStorageRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
+use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -73,7 +74,8 @@ final readonly class DownloadHandler implements StageHandler
     public function __construct(private DocumentAccessResolver $access, private PlatformOutbound $outbound,
         private DownloadStorageRepository $storage, private DocumentVersionRepository $versions,
         private BlobStore $blobs, private ArtifactGarbageCollector $gc, private FetchOutcomeBridge $bridge,
-        private DownloadPolicy $policy, private ProcessClock $clock) {}
+        private DownloadPolicy $policy, private ProcessClock $clock,
+        private ?PlatformChallengeResolver $challenges = null) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
     {
@@ -201,14 +203,15 @@ final readonly class DownloadHandler implements StageHandler
                 $response = $outcome->response;
                 $sessionCookies = $this->mergeSessionCookies($sessionCookies, $response);
                 $setCookies = implode("\n", $response->headers['set-cookie'] ?? []);
+                $platform = $this->resolvePlanPlatform($input, $plan);
 
-                if (EisDefaultParsingRules::isAnubisResponse('', $setCookies !== '' ? $setCookies : null)) {
+                if ($this->challengeResolver()->isChallengeResponse('', $setCookies !== '' ? $setCookies : null, $platform)) {
                     return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
                 }
 
                 if ($response->status === 403 && $binary->bytes > 0) {
                     $peek = $this->peekHead($binary, 16384);
-                    if (EisDefaultParsingRules::isAnubisResponse($peek, $setCookies !== '' ? $setCookies : null)) {
+                    if ($this->challengeResolver()->isChallengeResponse($peek, $setCookies !== '' ? $setCookies : null, $platform)) {
                         return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
                     }
                 }
@@ -394,9 +397,11 @@ final readonly class DownloadHandler implements StageHandler
     {
         $headers = [
             'user-agent' => config()->string('outbound.http.user_agent'),
-            'referer' => $plan->refererUrl ?? 'https://zakupki.gov.ru/',
             'accept' => '*/*',
         ];
+        if ($plan->refererUrl !== null && $plan->refererUrl !== '') {
+            $headers['referer'] = $plan->refererUrl;
+        }
         if ($rangeOffset !== null && $rangeOffset > 0) {
             $headers['range'] = 'bytes='.$rangeOffset.'-';
             if ($rangeEtag !== null && $rangeEtag !== '') {
@@ -781,12 +786,13 @@ final readonly class DownloadHandler implements StageHandler
             return $this->defer(DeferralReason::StorageUnavailable);
         }
 
+        $platform = $this->resolvePlanPlatform($input, $plan);
         $mime = MimeDetector::of($prefix);
         if (
             in_array($mime, ['text/html', 'application/xhtml+xml'], true)
             || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix) === 1
-            || EisDefaultParsingRules::isAnubisHtml($prefix)
-            || EisDefaultParsingRules::isTransientErrorHtml($prefix)
+            || $this->challengeResolver()->isChallengeHtml($prefix, $platform)
+            || $this->challengeResolver()->isTransientErrorHtml($prefix, $platform)
         ) {
             return $this->rejectUploadedDesktopTask(
                 $input,
@@ -929,15 +935,16 @@ final readonly class DownloadHandler implements StageHandler
     ): ?StageOutcome {
         $partial = $outcome->partialResponse;
         $partialStatus = $partial?->status;
+        $platform = $this->resolvePlanPlatform($input, $plan);
         if ($partial !== null && $partial->body instanceof BinaryBodyArtifact) {
             $partialBinary = $partial->body;
             $binary = $partialBinary;
             $sessionCookies = $this->mergeSessionCookies($sessionCookies, $partial);
             $setCookies = implode("\n", $partial->headers['set-cookie'] ?? []);
 
-            if (EisDefaultParsingRules::isAnubisResponse('', $setCookies !== '' ? $setCookies : null)
+            if ($this->challengeResolver()->isChallengeResponse('', $setCookies !== '' ? $setCookies : null, $platform)
                 || ($partial->status === 403 && $partialBinary->bytes > 0
-                    && EisDefaultParsingRules::isAnubisResponse($this->peekHead($partialBinary, 16384), $setCookies !== '' ? $setCookies : null))) {
+                    && $this->challengeResolver()->isChallengeResponse($this->peekHead($partialBinary, 16384), $setCookies !== '' ? $setCookies : null, $platform))) {
                 return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
             }
 
@@ -1027,7 +1034,7 @@ final readonly class DownloadHandler implements StageHandler
             $binary = null;
         }
 
-        if ($outcome->finalResponse !== null && EisDefaultParsingRules::isAnubisHtml($outcome->finalResponse->body->utf8)) {
+        if ($outcome->finalResponse !== null && $this->challengeResolver()->isChallengeHtml($outcome->finalResponse->body->utf8, $platform)) {
             return $this->handleAnubis($input, $plan, $progress, $execution, $settings);
         }
 
@@ -1458,11 +1465,12 @@ final readonly class DownloadHandler implements StageHandler
             throw new ArtifactUnavailable('Downloaded stream cannot be rewound.');
         }
         $mime = MimeDetector::of($prefix);
+        $platform = $this->resolvePlanPlatform($input, $plan);
         if (in_array($mime, ['text/html', 'application/xhtml+xml'], true) || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix)) {
-            if (EisDefaultParsingRules::isAnubisResponse($prefix, $setCookies)) {
+            if ($this->challengeResolver()->isChallengeResponse($prefix, $setCookies, $platform)) {
                 return [$this->handleAnubis($input, $plan, $progress, $execution, $settings), $prefix];
             }
-            if (EisDefaultParsingRules::isTransientErrorHtml($prefix)) {
+            if ($this->challengeResolver()->isTransientErrorHtml($prefix, $platform)) {
                 ProcessLog::deliveryWarning('download_deferred', [
                     'stage' => 'download',
                     'reason' => 'waf_or_transient_html_rejected',
@@ -1579,6 +1587,27 @@ final readonly class DownloadHandler implements StageHandler
     private function defer(DeferralReason $reason): StageDeferred
     {
         return new StageDeferred($reason, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
+    }
+
+    private function challengeResolver(): PlatformChallengeResolver
+    {
+        return $this->challenges ?? app(PlatformChallengeResolver::class);
+    }
+
+    private function resolvePlanPlatform(DownloadInput $input, DocumentFetchPlan $plan): ?PlatformCode
+    {
+        if ($plan->platform !== null) {
+            return $plan->platform;
+        }
+        if (! Schema::hasTable('prc_documents') || ! Schema::hasTable('prc_platforms')) {
+            return null;
+        }
+        $code = LedgerRow::one(
+            'SELECT pl.code FROM prc_documents d JOIN prc_platforms pl ON pl.id = d.platform_id WHERE d.id = ?',
+            [$input->documentId],
+        )?->nullableString('code');
+
+        return $code !== null && $code !== '' ? new PlatformCode($code) : null;
     }
 
     /** @return array{transportMode: string, maxHttpFailures: int, anubisImmediate: bool, routeProfileKey: string} */

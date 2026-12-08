@@ -12,7 +12,6 @@ use App\Services\Procurement\Prepare\DocumentFormatRegistry;
 use App\Services\Procurement\Prepare\Strategies\SpreadsheetStrategy;
 use App\Services\Procurement\Prepare\Strategies\WordStrategy;
 use App\Support\Files\PipelineTemporaryFile;
-use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ProcessCore\FakePrepareTools;
 use Tests\Support\ProcessCore\StoredDocumentFixtures;
@@ -160,13 +159,16 @@ test('два документа одного исходного хеша сох�
         ->where('document_version_id', $secondVersion->id)
         ->where('kind', RepresentationKind::Pdf)
         ->firstOrFail();
-    $basePath = 'documents/'.substr($sourceHash, 0, 2)."/{$sourceHash}.prepared.pdf";
 
     expect($firstRepresentation->storage_path)
-        ->toBe(preparedRepresentationPath(path: $basePath, content: $pdfs[0]))
+        ->toStartWith('documents/uploads/')
+        ->toEndWith('/object')
         ->not->toBe($secondRepresentation->storage_path)
         ->and($secondRepresentation->storage_path)
-        ->toBe(preparedRepresentationPath(path: $basePath, content: $pdfs[1]))
+        ->toStartWith('documents/uploads/')
+        ->toEndWith('/object')
+        ->and($firstRepresentation->content_hash)->toBe(hash('sha256', $pdfs[0]))
+        ->and($secondRepresentation->content_hash)->toBe(hash('sha256', $pdfs[1]))
         ->and($disk->get($firstRepresentation->storage_path))->toBe($pdfs[0])
         ->and($disk->get($secondRepresentation->storage_path))->toBe($pdfs[1]);
 });
@@ -185,23 +187,15 @@ test('ошибка object storage после Word-конверсии остаё�
         'content_hash' => $sourceHash,
         'size_bytes' => strlen($source),
     ]);
-    $disk = Mockery::mock(Filesystem::class);
-    $disk->shouldReceive('files')->once()->with('documents/'.substr($sourceHash, 0, 2))->andReturn([]);
-    $disk->shouldReceive('readStream')->once()->with($sourcePath)->andReturnUsing(static function () use ($source) {
-        $stream = fopen('php://temp', 'w+b');
-        assert(is_resource($stream));
-        fwrite($stream, $source);
-        rewind($stream);
-
-        return $stream;
-    });
-    $disk->shouldReceive('writeStream')->once()->with(
-        Mockery::pattern('/\.staging\./'),
-        Mockery::on(static fn (mixed $stream): bool => is_resource($stream)
-            && stream_get_contents($stream) === '%PDF-fake'),
-    )
+    $fakeDisk = Storage::fake($diskName);
+    $fakeDisk->put($sourcePath, $source);
+    $disk = Mockery::mock($fakeDisk)->makePartial();
+    $disk->shouldReceive('put')
+        ->once()
+        ->withArgs(static fn (string $key, mixed $contents): bool => str_starts_with($key, 'documents/uploads/')
+            && is_resource($contents)
+            && stream_get_contents($contents) === '%PDF-fake')
         ->andThrow(new RuntimeException('disk unavailable'));
-    $disk->shouldReceive('exists')->once()->with(Mockery::pattern('/\.staging\./'))->andReturnFalse();
     Storage::set($diskName, $disk);
 
     expect(fn () => app(WordStrategy::class)->process($document, $version))
@@ -333,23 +327,15 @@ test('ошибка object storage после LibreOffice-фолбэка табл
         'content_hash' => $sourceHash,
         'size_bytes' => strlen($source),
     ]);
-    $disk = Mockery::mock(Filesystem::class);
-    $disk->shouldReceive('files')->once()->with('documents/'.substr($sourceHash, 0, 2))->andReturn([]);
-    $disk->shouldReceive('readStream')->once()->with($sourcePath)->andReturnUsing(static function () use ($source) {
-        $stream = fopen('php://temp', 'w+b');
-        assert(is_resource($stream));
-        fwrite($stream, $source);
-        rewind($stream);
-
-        return $stream;
-    });
-    $disk->shouldReceive('writeStream')->once()->with(
-        Mockery::pattern('/\.staging\./'),
-        Mockery::on(static fn (mixed $stream): bool => is_resource($stream)
-            && stream_get_contents($stream) === '%PDF-fake'),
-    )
+    $fakeDisk = Storage::fake($diskName);
+    $fakeDisk->put($sourcePath, $source);
+    $disk = Mockery::mock($fakeDisk)->makePartial();
+    $disk->shouldReceive('put')
+        ->once()
+        ->withArgs(static fn (string $key, mixed $contents): bool => str_starts_with($key, 'documents/uploads/')
+            && is_resource($contents)
+            && stream_get_contents($contents) === '%PDF-fake')
         ->andThrow(new RuntimeException('disk unavailable'));
-    $disk->shouldReceive('exists')->once()->with(Mockery::pattern('/\.staging\./'))->andReturnFalse();
     Storage::set($diskName, $disk);
 
     expect(fn () => app(SpreadsheetStrategy::class)->process($document, $version))
@@ -358,11 +344,3 @@ test('ошибка object storage после LibreOffice-фолбэка табл
     expect($document->refresh()->status)->toBe(DocumentStatus::Downloaded)
         ->and(DocumentRepresentation::query()->where('document_version_id', $version->id)->count())->toBe(0);
 });
-
-function preparedRepresentationPath(string $path, string $content): string
-{
-    $extension = pathinfo($path, PATHINFO_EXTENSION);
-    $stem = substr($path, 0, -strlen($extension) - 1);
-
-    return "{$stem}.".hash('sha256', $content).".{$extension}";
-}

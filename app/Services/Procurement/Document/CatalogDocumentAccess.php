@@ -9,6 +9,7 @@ use App\Dto\Procurement\Document\Download\DocumentFetchPlan;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\DownloadInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -17,14 +18,18 @@ use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Platforms\Eis\Card\EisCardCatalog;
 use App\Services\Procurement\Platform\Contracts\DocumentAccessResolver;
+use App\Services\Procurement\Platform\Contracts\DocumentRefererResolver;
+use App\Services\Procurement\Platform\PlatformRegistry;
 use Illuminate\Support\Str;
 
 /** Pure HTTP descriptor resolution; a signed-reference adapter may replace this narrow port. */
 final readonly class CatalogDocumentAccess implements DocumentAccessResolver
 {
-    public function __construct(private SourceCatalogRepository $catalog) {}
+    public function __construct(
+        private SourceCatalogRepository $catalog,
+        private ?PlatformRegistry $platforms = null,
+    ) {}
 
     public function resolve(DownloadInput $input, ExecutionContext $execution, bool $refresh = false): DocumentFetchPlan|FetchBlocked
     {
@@ -76,6 +81,7 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
         }
         $profile = RequestProfile::fromArray($profiles[0]);
 
+        $platformCode = $row->nullableString('platform_code');
         $refererUrl = $row->nullableString('procurement_detail_url');
         if ($refererUrl !== null) {
             $refererUrl = trim($refererUrl);
@@ -83,15 +89,13 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
                 $refererUrl = null;
             }
         }
-        if ($refererUrl === null && $row->nullableString('platform_code') === 'eis') {
-            $regNumber = $row->nullableString('procurement_identity_value');
-            if ($regNumber !== null && trim($regNumber) !== '') {
-                $refererUrl = (new EisCardCatalog)->canonicalCardUrl(
-                    trim($regNumber),
-                    $row->nullableString('procurement_procedure_type'),
-                    $row->nullableString('procurement_procedure_type_raw'),
-                );
-            }
+        if ($refererUrl === null) {
+            $refererUrl = $this->resolvePlatformRefererUrl(
+                platformCode: $platformCode,
+                identityValue: $row->nullableString('procurement_identity_value'),
+                procedureType: $row->nullableString('procurement_procedure_type'),
+                procedureTypeRaw: $row->nullableString('procurement_procedure_type_raw'),
+            );
         }
 
         return new DocumentFetchPlan(
@@ -106,6 +110,37 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
             ),
             $row->string('title'),
             refererUrl: $refererUrl,
+            platform: $platformCode !== null && $platformCode !== '' ? new PlatformCode($platformCode) : null,
         );
+    }
+
+    private function resolvePlatformRefererUrl(
+        ?string $platformCode,
+        ?string $identityValue,
+        ?string $procedureType,
+        ?string $procedureTypeRaw,
+    ): ?string {
+        if ($platformCode === null) {
+            return null;
+        }
+        $registry = $this->platforms ?? app(PlatformRegistry::class);
+        foreach ($registry->all() as $definition) {
+            if ($definition->code->value !== $platformCode || $definition->documentRefererResolver === null) {
+                continue;
+            }
+            $resolver = app($definition->documentRefererResolver);
+            if (! $resolver instanceof DocumentRefererResolver) {
+                throw new \LogicException('Invalid document referer resolver for platform: '.$platformCode);
+            }
+
+            $trimmedIdentity = $identityValue !== null ? trim($identityValue) : '';
+            if ($trimmedIdentity === '') {
+                return $resolver->defaultRefererUrl();
+            }
+
+            return $resolver->canonicalCardUrl($trimmedIdentity, $procedureType, $procedureTypeRaw);
+        }
+
+        return null;
     }
 }

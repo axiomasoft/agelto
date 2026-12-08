@@ -116,6 +116,34 @@ final readonly class ArtifactGcRepository
         });
     }
 
+    public static function reservationClaimLockKey(StorageReservationRequest $request): string
+    {
+        return 'storage_reservation_claim:'.$request->id->value;
+    }
+
+    /** @param  (\Closure(): bool)|null  $canCleanup */
+    public function beginReservedCleanup(StorageReservationRequest $request, ?\Closure $canCleanup = null): bool
+    {
+        return $this->transactions->run(function () use ($request, $canCleanup): bool {
+            DB::selectOne(
+                'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
+                [self::reservationClaimLockKey($request)],
+            );
+            if ($canCleanup !== null && ! $canCleanup()) {
+                return false;
+            }
+            $this->capacity->lockDomains([$request->domainId]);
+            $row = LedgerRow::one('SELECT * FROM prc_storage_reservations WHERE id=? FOR UPDATE', [$request->id->value]) ?? throw new \LogicException('Missing reservation.');
+            $this->capacity->assertIdentity($request, $row);
+            if ($row->string('status') !== 'reserved' || $this->checkpointed($row)) {
+                return false;
+            }
+            DB::update("UPDATE prc_storage_reservations SET status='cleaning' WHERE id=?", [$request->id->value]);
+
+            return true;
+        });
+    }
+
     public function finishCleanup(StorageReservationRequest $request): void
     {
         $this->transactions->run(function () use ($request): void {

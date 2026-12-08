@@ -22,7 +22,7 @@ use Tests\Support\Platforms\Contract\RecordingOutbound;
 
 test('registered profile preparation pins scope price sort route and bounded archive continuation', function (): void {
     $route = ListingStoreRepository::id('profile-route')->value;
-    DB::table('pxm_route_profiles')->insert(['id' => $route, 'tenant_key' => 'system', 'profile_key' => 'profile-test', 'strategy' => 'uniform_random', 'revision' => 1, 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('pxm_route_profiles')->insert(['id' => $route, 'tenant_key' => 'system', 'profile_key' => 'profile-test', 'strategy_key' => 'uniform_random', 'revision' => 1, 'created_at' => now(), 'updated_at' => now()]);
     $profile = EisCrawlerFactory::new()->create(['route_profile_id' => $route, 'filter' => new EisSearchFilter(
         stageCompleted: true, priceFrom: 12, priceTo: 750, searchString: 'ремонт', morphology: true,
         okpd2Codes: ['43'], sortField: ListingSortField::Published)]);

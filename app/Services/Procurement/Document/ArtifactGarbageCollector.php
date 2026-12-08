@@ -64,6 +64,14 @@ final readonly class ArtifactGarbageCollector
         return $this->artifacts->finishDeletion($deletion);
     }
 
+    /** @param  (\Closure(): bool)|null  $canCleanup */
+    public function beginReservedCleanup(StorageReservationRequest $reservation, ?\Closure $canCleanup = null): bool
+    {
+        TransactionGuard::forbidActive('Artifact deletion');
+
+        return $this->artifacts->beginReservedCleanup($reservation, $canCleanup);
+    }
+
     /**
      * Running/uncertain writer and transferred original are never cleaned via reservation expiry.
      *

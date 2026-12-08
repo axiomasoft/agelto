@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Procurement;
 
 use App\Dto\Procurement\Document\Storage\StoredBlobUpload;
+use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use App\Services\Platforms\Eis\EisDefaultParsingRules;
 use App\Services\Procurement\Document\ArtifactGarbageCollector;
 use App\Services\Procurement\Document\BlobStore;
 use App\Services\Procurement\Document\DocumentExtensionDetector;
+use App\Services\Procurement\Platform\PlatformChallengeResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService;
 use App\Services\Storage\FileLocationResolver;
@@ -46,6 +47,7 @@ final readonly class DesktopDownloadController
         private BlobStore $blobs,
         private ArtifactGarbageCollector $gc,
         private FileLocationResolver $locations,
+        private ?PlatformChallengeResolver $challenges = null,
     ) {}
 
     public function next(Request $request): Response|JsonResponse
@@ -265,7 +267,9 @@ final readonly class DesktopDownloadController
             }
 
             $detectedMime = MimeDetector::of($prefix);
-            if ($this->isDisallowedHtmlOrAnubis($detectedMime, $prefix)) {
+            $rawPlatform = $preCheck['platform_code'] ?? null;
+            $platform = is_string($rawPlatform) && $rawPlatform !== '' ? new PlatformCode($rawPlatform) : null;
+            if ($this->isDisallowedHtmlOrAnubis($detectedMime, $prefix, $platform)) {
                 return $this->jsonError('HTML or Anubis challenge payload rejected.', 422, 'anubis_or_html_payload');
             }
 
@@ -377,7 +381,7 @@ final readonly class DesktopDownloadController
         };
     }
 
-    private function isDisallowedHtmlOrAnubis(string $detectedMime, string $prefix): bool
+    private function isDisallowedHtmlOrAnubis(string $detectedMime, string $prefix, ?PlatformCode $platform = null): bool
     {
         if (in_array($detectedMime, ['text/html', 'application/xhtml+xml'], true)) {
             return true;
@@ -386,8 +390,10 @@ final readonly class DesktopDownloadController
             return true;
         }
 
-        return EisDefaultParsingRules::isAnubisHtml($prefix)
-            || EisDefaultParsingRules::isTransientErrorHtml($prefix);
+        $challenges = $this->challenges ?? app(PlatformChallengeResolver::class);
+
+        return $challenges->isChallengeHtml($prefix, $platform)
+            || $challenges->isTransientErrorHtml($prefix, $platform);
     }
 
     private function jsonError(string $message, int $status, ?string $code = null): JsonResponse
