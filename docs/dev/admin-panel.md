@@ -81,8 +81,7 @@ Enum, которые Filament получает напрямую, реализу�
 `ResourceGate::check()` замыкает `Gate::before` по карте `FilamentDiscovery::subjects()`: для
 большинства ресурсов решает грубое право на ресурс из `AdminGuardPanelProvider::discoverPermissionEnums()`.
 Роли — `Analyst`, `Operator`, `SuperAdmin` (`app/Guards/Admin/Roles/`); права страниц —
-`ProcessControlPermission::*PageView`. Подписи пакета переопределяются в
-`config/azguard-filament.php` → `labels`.
+`ProcessControlPermission::*PageView`.
 
 **Исключение — `PromptResource`.** `azguard-filament.exclude.resources` исключает его из
 каталога плагина, поэтому `Gate::before` ничего не решает, а политика
