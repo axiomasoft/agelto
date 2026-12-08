@@ -120,3 +120,30 @@ test('runtime по-прежнему требует полный timeout плюс
         ->and($context->canStart(Duration::seconds(205 + 20)))->toBeTrue()
         ->and($context->canStart(Duration::seconds(206 + 20)))->toBeFalse();
 });
+
+test('endpoint profiles keep bounded defaults and a per-endpoint override stays on its endpoint', function (): void {
+    config(['platforms.eis.endpoints.card.profile.total_seconds' => 20]);
+    $endpoints = (new EisPolicy(config()))->endpoints;
+    $listing = $endpoints->get('listing')->profile;
+
+    expect($listing->attempts)->toBe(3)->and($listing->delaysMs)->toBe([200, 600])
+        ->and($listing->connectSeconds)->toBe(5)->and($listing->totalSeconds)->toBe(90)
+        ->and($endpoints->get('card')->profile->totalSeconds)->toBe(20);
+});
+
+test('configured retry attempts and delays win, including an explicit zero delay', function (): void {
+    config(['platforms.eis.endpoints.listing.profile.attempts' => 2,
+        'platforms.eis.endpoints.listing.profile.delays_ms' => [0]]);
+    $profile = (new EisPolicy(config()))->endpoints->get('listing')->profile;
+
+    expect($profile->attempts)->toBe(2)->and($profile->delaysMs)->toBe([0])
+        ->and($profile->toArray()['delays_ms'])->toBe([0])->and($profile->totalSeconds)->toBe(90);
+});
+
+test('a missing endpoint retry key fails closed instead of falling back to a default', function (): void {
+    $profile = config('platforms.eis.endpoints.listing.profile');
+    unset($profile['attempts']);
+    config(['platforms.eis.endpoints.listing.profile' => $profile]);
+
+    expect(fn () => new EisPolicy(config()))->toThrow(InvalidPlatformDefinition::class, 'requires exactly the declared keys');
+});

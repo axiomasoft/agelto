@@ -52,8 +52,8 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Unit/Crawler/CrawlSettingsResolverTest.php",
-                    "name": "endpoint policy overrides legacy acquisition retry settings"
+                    "file": "tests/Feature/ProcessCore/Platforms/EisPolicyTest.php",
+                    "name": "configured retry attempts and delays win, including an explicit zero delay"
                 }
             ],
             "reason": "P2.18 removes unused legacy acquisition settings inheritance: typed endpoint policies own retry/timeout defaults; zero delays remain explicit and detail producer keeps its bounded allocation.",
@@ -66,8 +66,8 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Unit/Crawler/CrawlSettingsResolverTest.php",
-                    "name": "listing and detail use independently configured typed endpoint policies"
+                    "file": "tests/Feature/ProcessCore/Platforms/EisPolicyTest.php",
+                    "name": "endpoint profiles keep bounded defaults and a per-endpoint override stays on its endpoint"
                 }
             ],
             "reason": "P2.18 removes unused legacy acquisition settings inheritance: typed endpoint policies own retry/timeout defaults; zero delays remain explicit and detail producer keeps its bounded allocation.",
@@ -80,8 +80,8 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Unit/Crawler/CrawlSettingsResolverTest.php",
-                    "name": "acquisition endpoint defaults retain bounded attempts delay and timeout"
+                    "file": "tests/Feature/ProcessCore/Platforms/EisPolicyTest.php",
+                    "name": "endpoint profiles keep bounded defaults and a per-endpoint override stays on its endpoint"
                 }
             ],
             "reason": "P2.18 removes unused legacy acquisition settings inheritance: typed endpoint policies own retry/timeout defaults; zero delays remain explicit and detail producer keeps its bounded allocation.",
@@ -94,8 +94,8 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Unit/Crawler/CrawlSettingsResolverTest.php",
-                    "name": "explicit zero retry delay survives typed endpoint policy without fallback"
+                    "file": "tests/Feature/ProcessCore/Platforms/EisPolicyTest.php",
+                    "name": "configured retry attempts and delays win, including an explicit zero delay"
                 }
             ],
             "reason": "P2.18 removes unused legacy acquisition settings inheritance: typed endpoint policies own retry/timeout defaults; zero delays remain explicit and detail producer keeps its bounded allocation.",
@@ -108,8 +108,8 @@
             },
             "replacements": [
                 {
-                    "file": "tests/Unit/Crawler/CrawlSettingsResolverTest.php",
-                    "name": "missing endpoint retry policy fails closed instead of reviving legacy defaults"
+                    "file": "tests/Feature/ProcessCore/Platforms/EisPolicyTest.php",
+                    "name": "a missing endpoint retry key fails closed instead of falling back to a default"
                 },
                 {
                     "file": "tests/Feature/Crawler/DetailDispatcherTest.php",
