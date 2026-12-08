@@ -48,7 +48,6 @@ use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Prepare\Tools\PdfPreparationTools;
 use App\Support\Numbers\EstimateBcMath;
-use ArrayObject;
 use Database\Seeders\LlmCatalogSeeder;
 use Database\Seeders\PromptSeeder;
 use Illuminate\Support\Facades\Artisan;
