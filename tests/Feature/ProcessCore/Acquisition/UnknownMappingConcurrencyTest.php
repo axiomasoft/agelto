@@ -36,7 +36,7 @@ try {
             // Both exact SELECTs have completed before either INSERT is allowed.
             $reached = true;
             touch($directory.'/'.$name);
-            $deadline = hrtime(true) + 10_000_000_000;
+            $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
             while (!is_file($directory.'/a') || !is_file($directory.'/b')) {
                 if (hrtime(true) > $deadline) {
                     throw new \RuntimeException('Unknown mapping barrier timed out.');

@@ -167,7 +167,7 @@ test('Proxyma медленный transfer прерывается heartbeat по�
     $context = 'new \\App\Dto\Procurement\Process\Execution\ExecutionContext($lease,app(\\App\\Services\\Procurement\\Process\\Contracts\\LeaseKeeper::class),app(\\App\\Services\\Procurement\\Process\\Contracts\\ProcessClock::class),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(60),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(390),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(1),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(5),\\App\Dto\Procurement\Process\Primitives\Duration::seconds(5))';
     $send = str_replace('$profile,$server);', '$profile,$server,'.$context.');', $send);
     $receiptPath = var_export($this->server->root.'/requests.jsonl', true);
-    $revoke = $p->worker('$until=hrtime(true)+10000000000;while(!is_file('.$receiptPath.')){if(hrtime(true)>$until){throw new \\RuntimeException("transfer did not start");}usleep(10000);}return ["revoked"=>\\Tests\\Support\\ProcessCore\\FinalizeFixtures::revoke($lease->workId,true)];');
+    $revoke = $p->worker('$until=hrtime(true)+\\Tests\\Support\\Barrier::nanoseconds();while(!is_file('.$receiptPath.')){if(hrtime(true)>$until){throw new \\RuntimeException("transfer did not start");}usleep(10000);}return ["revoked"=>\\Tests\\Support\\ProcessCore\\FinalizeFixtures::revoke($lease->workId,true)];');
     $results = ConcurrentTransactions::concurrently(['send' => $send, 'revoke' => $revoke]);
     $summary = json_decode(DB::table('pxm_attempts')->sole()->result_summary, true);
     expect($results['revoke']['revoked'])->toBeTrue()

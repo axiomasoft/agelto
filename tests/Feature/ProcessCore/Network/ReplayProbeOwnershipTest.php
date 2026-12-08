@@ -28,6 +28,7 @@ use Proxyma\Tests\Support\QuotaFixtures;
 use Proxyma\Tests\Support\RecoveryFixtures;
 use Proxyma\Tests\Support\ReservationFixtures;
 use Symfony\Component\Process\Process;
+use Tests\Support\Barrier;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
 foreach (['CatalogTestCase', 'SelectionFixtures', 'DemandFixtures', 'ReservationFixtures', 'ClaimFixtures', 'QuotaFixtures', 'RecoveryFixtures', 'HealthFixtures'] as $file) {
@@ -69,7 +70,7 @@ function probeContender($test, array $intent, string $label): Process
 
 function probeAwaitLock($test, Process $worker, string $label): void
 {
-    $until = hrtime(true) + 6000000000;
+    $until = hrtime(true) + Barrier::nanoseconds();
     do {
         $first = explode("\n", trim($worker->getOutput()))[0];
         if ($first !== '') {

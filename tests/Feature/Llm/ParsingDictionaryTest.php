@@ -346,7 +346,7 @@ test('2-worker race: медленный cache-miss читателя не пер�
 
             $slowReader = <<<'PHP'
                 $redis = \Illuminate\Support\Facades\Cache::store('redis');
-                $deadline = hrtime(true) + 10_000_000_000;
+                $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
                 while (! $redis->get('p42:race:editor_armed')) {
                     if (hrtime(true) > $deadline) {
                         throw new \RuntimeException('Timed out waiting for editor arm.');
@@ -398,7 +398,7 @@ test('2-worker race: медленный cache-miss читателя не пер�
                 try {
                     $redis->put('p42:race:editor_armed', 1, 30);
 
-                    $deadline = hrtime(true) + 10_000_000_000;
+                    $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
                     while (! $redis->get('p42:race:reader_paused')) {
                         if (hrtime(true) > $deadline) {
                             throw new \RuntimeException('Timed out waiting for slow reader pause.');

@@ -13,6 +13,7 @@ use App\Services\Procurement\Process\Projection\ProjectionRetention;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\ProcessCore\Observability\ProjectionFixtures as Fixture;
+use Tests\Support\Barrier;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -125,7 +126,7 @@ function projConcPauseBeforeSnapshot(): string
         $connection->beforeExecuting(function (string $sql) use (&$stateLocks, $connection): void {
             if (str_contains($sql, 'FROM prc_process_projection_states') && str_contains($sql, 'FOR UPDATE') && ++$stateLocks === 2) {
                 $connection->selectOne('SELECT pg_advisory_lock(?)', [818004]);
-                $deadline = hrtime(true) + 10_000_000_000;
+                $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
                 while ((int) $connection->selectOne('SELECT CASE WHEN pg_try_advisory_lock(?) THEN 1 ELSE 0 END AS acquired', [818002])->acquired !== 1) {
                     if (hrtime(true) > $deadline) {
                         throw new \RuntimeException('Rebuild snapshot release timed out.');
@@ -144,7 +145,7 @@ function projConcPauseBeforeSnapshot(): string
 function projConcRebuildWhilePaused(): string
 {
     return <<<'PHP'
-        $deadline = hrtime(true) + 10_000_000_000;
+        $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
         while ((int) \Illuminate\Support\Facades\DB::selectOne("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = 818004 AND granted")->n < 1) {
             if (hrtime(true) > $deadline) {
                 throw new \RuntimeException('Rebuild snapshot barrier timed out.');
@@ -164,7 +165,7 @@ function projConcRebuildWhilePaused(): string
 function projConcProducerDuringSnapshot(string $workId): string
 {
     return str_replace('__WORK__', $workId, <<<'PHP'
-        $deadline = hrtime(true) + 10_000_000_000;
+        $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
         while ((int) \Illuminate\Support\Facades\DB::selectOne("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event = 'PgSleep'")->n < 1) {
             if (hrtime(true) > $deadline) {
                 throw new \RuntimeException('Process barrier timed out.');
@@ -254,7 +255,7 @@ test('два конкурирующих rebuild: ровно один token и о
             'first' => projConcPauseBeforeSnapshot(),
             'second' => projConcRebuildWhilePaused(),
         ], afterRelease: function () use (&$barrierHeld): void {
-            $deadline = hrtime(true) + 10_000_000_000;
+            $deadline = hrtime(true) + Barrier::nanoseconds();
             while ((int) DB::selectOne("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = 818003 AND granted")->n < 1) {
                 if (hrtime(true) > $deadline) {
                     throw new RuntimeException('Competing rebuild barrier timed out.');
@@ -405,7 +406,7 @@ function projConcSelfKill(string $marker, string $phase): string
         } else {
             exec('kill -9 '.getmypid());
         }
-        $until = hrtime(true) + 10_000_000_000;
+        $until = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
         while (hrtime(true) < $until) {
             usleep(10_000);
         }
@@ -460,7 +461,7 @@ function projConcLateProducerCode(string $workId): string
                 new \App\Dto\Procurement\Process\Primitives\WorkId(new \App\Dto\Procurement\Process\Primitives\ProcessUuid('__WORK__')), 'running', null, 'admitted',
             );
             \Illuminate\Support\Facades\DB::selectOne('SELECT pg_advisory_lock(?)', [$fx::SIGNAL]);
-            $deadline = hrtime(true) + 10_000_000_000;
+            $deadline = hrtime(true) + \Tests\Support\Barrier::nanoseconds();
             while ((int) \Illuminate\Support\Facades\DB::selectOne("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND wait_event = 'advisory'")->n < 1) {
                 if (hrtime(true) > $deadline) {
                     throw new \RuntimeException('Process barrier timed out.');

@@ -8,6 +8,7 @@ use Proxyma\Tests\Support\QuotaFixtures;
 use Proxyma\Tests\Support\RecoveryFixtures;
 use Proxyma\Tests\Support\ReservationFixtures;
 use Symfony\Component\Process\Process;
+use Tests\Support\Barrier;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
 foreach (['CatalogTestCase', 'SelectionFixtures', 'DemandFixtures', 'ReservationFixtures', 'ClaimFixtures', 'QuotaFixtures', 'RecoveryFixtures'] as $file) {
@@ -51,7 +52,7 @@ function healthWorker($test, array $prepared, string $label, string $action = 'c
 
 function healthAwait($test, Process $worker, string $label, string $table): void
 {
-    $until = hrtime(true) + 6000000000;
+    $until = hrtime(true) + Barrier::nanoseconds();
     $blocked = false;
     do {
         $q = $test->observer->prepare("SELECT query FROM pg_stat_activity WHERE application_name=? AND wait_event_type='Lock'");

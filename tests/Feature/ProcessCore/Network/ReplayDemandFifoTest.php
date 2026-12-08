@@ -7,6 +7,7 @@ use Proxyma\Domain\Execution\DemandState;
 use Proxyma\Domain\Execution\DemandTicket;
 use Proxyma\Tests\Support\DemandFixtures;
 use Symfony\Component\Process\Process;
+use Tests\Support\Barrier;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
 require_once dirname(__DIR__, 3).'/Support/ProcessCore/ProxymaReplay/CatalogTestCase.php';
@@ -35,7 +36,7 @@ function releaseDemandWorkers($test, array $workers, ?Closure $beforeRelease = n
         foreach ($workers as $worker) {
             $worker->start();
         }
-        $deadline = hrtime(true) + 6_000_000_000;
+        $deadline = hrtime(true) + Barrier::nanoseconds();
         do {
             $q = $test->demandObserver->prepare("SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE ? AND wait_event_type = 'Lock'");
             $q->execute(['proxyma-p32-'.$test->fixtureSchemaForDemandWorker.'-%']);

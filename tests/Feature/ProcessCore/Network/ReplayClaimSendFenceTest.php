@@ -9,6 +9,7 @@ use Proxyma\Tests\Support\ClaimFixtures;
 use Proxyma\Tests\Support\DemandFixtures;
 use Proxyma\Tests\Support\ReservationFixtures;
 use Symfony\Component\Process\Process;
+use Tests\Support\Barrier;
 use Tests\Support\ProcessCore\ProxymaReplay\NativePackageReplay;
 
 require_once dirname(__DIR__, 3).'/Support/ProcessCore/ProxymaReplay/CatalogTestCase.php';
@@ -50,7 +51,7 @@ function claimWorker($test, array $prepared, string $label, bool $casGate = fals
 
 function awaitClaimBlock($test, int $count): void
 {
-    $until = hrtime(true) + 6_000_000_000;
+    $until = hrtime(true) + Barrier::nanoseconds();
     do {
         $q = $test->observer->prepare("SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE ? AND wait_event_type='Lock'");
         $q->execute(['proxyma-p34-'.$test->workerSchema.'-%']);
