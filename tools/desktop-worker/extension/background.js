@@ -92,11 +92,16 @@ function sanitizeReplyForPopup(reply) {
 }
 
 function statusRequestPayload() {
+    const extensionVersion =
+        typeof chrome !== 'undefined' && typeof chrome.runtime?.getManifest === 'function'
+            ? chrome.runtime.getManifest()?.version ?? null
+            : null;
     return {
         method: 'status',
         hasActiveProxy: activeProxy !== null,
         appliedGeneration,
         activeProxyPort: activeProxy ? activeProxy.port : null,
+        extensionVersion,
     };
 }
 

@@ -8,7 +8,7 @@
 - **Единый Rust-демон (`agelto-desktop-worker daemon`)** с динамической синхронизацией прокси из Proxyma в именованные профили Яндекс Браузера и локальными прозрачными HTTP/HTTPS CONNECT-прокси (`127.0.0.1:0` с поддержкой `tokio-rustls` для `https` upstream);
 - **Двухконтурный MV3 Download-Bridge** для резервного скачивания вложений ЕИС (до `256 MiB`) без двойного S3 PUT:
   - **Control Plane:** постоянный порт `connectNative('ru.agelto.desktop')` (`< 1 MiB`), одноразовый 256-bit Bearer-токен хранится **строго в RAM** (`daemon`/`ingest.rs`, никогда не пишется в SQLite или на диск) и передаётся по `sync.sock` (`0600`, `SO_PEERCRED`);
-  - **Data Plane Tier-1 (основной):** локальный эфемерный HTTP/1.1 ingest-сервер (`src/ingest.rs`, `127.0.0.1:0`) принимает потоковые `4 MiB` `PUT`-чанки от `extension/offscreen.js` (с временным `Referer` через `declarativeNetRequest`, ручной валидацией редиректов до 3 хопов и Probe-and-Adapt `Range`), проверяя на каждом запросе точный `Host: 127.0.0.1:<port>`, точный `Origin: chrome-extension://decojboedmjojiohafogfjiginklijdh`, `Sec-Fetch-Site` (`none`/`same-origin`), `Authorization: Bearer` через `subtle::ConstantTimeEq`, потолок размера (`413`) и **8 KiB Anubis/HTML guard (`422`)** до записи `.part` (`0600`) и потоковой загрузки в `POST /api/desktop/v1/downloads/{task}/upload`;
+  - **Data Plane Tier-1 (основной):** локальный эфемерный HTTP/1.1 ingest-сервер (`src/ingest.rs`, `127.0.0.1:0`) принимает потоковые `4 MiB` `PUT`-чанки от `extension/offscreen.js` (с временным `Referer` через `declarativeNetRequest`, ручной валидацией редиректов до 3 хопов и Probe-and-Adapt `Range`), проверяя на каждом запросе точный `Host: 127.0.0.1:<port>`, точный `Origin: chrome-extension://dppclpdomednagohpngppiegpldkpofa`, `Sec-Fetch-Site` (`none`/`same-origin`), `Authorization: Bearer` через `subtle::ConstantTimeEq`, потолок размера (`413`) и **8 KiB Anubis/HTML guard (`422`)** до записи `.part` (`0600`) и потоковой загрузки в `POST /api/desktop/v1/downloads/{task}/upload`;
   - **Data Plane Tier-2 (fallback):** `chrome.downloads.download()` в изолированный `<profile_root>/downloads/agelto-jobs/<job_id>.bin` (`0700`) с контролем карантина Яндекс Protect, проверкой containment через `canonicalize()`, 8 KiB Anubis guard и `SHA-256`;
 - **Офлайн-импорт сохранённого HTML** (`import-card`) встроенным Rust-парсером (`src/html_card.rs`, без PHP-подпроцесса).
 
@@ -55,10 +55,28 @@ target/release/agelto-desktop-worker queue-card 340fa329-e394-4537-85ac-c4d60181
    php artisan desktop:workstation bind --workstation=<UUID> --profile=eis-1 --route=<ROUTE_UUID>
    php artisan desktop:workstation unbind --workstation=<UUID> --profile=eis-1
    ```
-2. **Запуск локального Rust-демона на рабочей станции** (токен передаётся **только** через переменную окружения, не в `argv`; правило `<-loopback>` в `--bypass` строго запрещено):
+2. **Запуск локального Rust-демона на рабочей станции** (рекомендуется через `systemd --user`, чтобы демон и профили браузера жили независимо от терминала и AI-агента; токен передаётся **только** через переменную окружения, не в `argv`; правило `<-loopback>` в `--bypass` строго запрещено):
    ```sh
+   # Автономный user-сервис (без sudo):
+   ./tools/desktop-worker/packaging/install-systemd-user.sh \
+     --server https://agelto.example \
+     --token "<TOKEN>" \
+     --max-open-profiles 10 \
+     --enable
+
+   # Или вручную для отладки:
    AGELTO_SYNC_URL=https://agelto.example AGELTO_SYNC_TOKEN=<TOKEN> \
-     target/release/agelto-desktop-worker daemon --interval-ms 3000
+     target/release/agelto-desktop-worker daemon --interval-ms 2000 --max-open-profiles 10
+   ```
+   **Управление профилями браузера через `daemon` (отвязано от терминала/агента, гарантированный синглтон 1 окно на профиль):**
+   ```sh
+   target/release/agelto-desktop-worker profile-start eis-1      # или --all
+   target/release/agelto-desktop-worker profile-stop eis-1       # или --all
+   target/release/agelto-desktop-worker profiles                 # running, pid, startedAt, connected
+   # Либо удалённо из PHP/админки через серверный флаг desired_running:
+   php artisan desktop:workstation start-profiles --workstation=<UUID> [--profile=eis-1]
+   php artisan desktop:workstation stop-profiles --workstation=<UUID> [--profile=eis-1]
+   php artisan desktop:workstation release-profiles --workstation=<UUID>
    ```
 3. **Инварианты безопасности и отказоустойчивости**:
    - **Fail-closed повсеместно**: управляемый профиль невозможно открыть через `profile-open` без активного локального прокси в демоне; при удалении/отключении/нездоровье маршрута или HTTP 401 от сервера расширение переводится в `blocked` (`127.0.0.1:1`) без прямого выхода.
@@ -67,10 +85,35 @@ target/release/agelto-desktop-worker queue-card 340fa329-e394-4537-85ac-c4d60181
    - **8 KiB Anubis/HTML guard**: HTML-страницы ошибок и Anubis PoW отклоняются в `offscreen.js` (с открытием вкладки для прохождения проверки) и повторно в `src/ingest.rs` / Tier-2 до загрузки в Agelto.
    - **Немаршрутизируемые capture-события** записываются в `deadletter.jsonl` (`0600`) вместо тихой потери.
 
-## Автоматическая установка расширения после перезапуска (managed policy)
+## Автоматическая установка расширения и развёртывание новой рабочей станции
 
-1. Упакуйте расширение в подписанный `.crx` командой `/usr/bin/yandex-browser --pack-extension=tools/desktop-worker/extension --pack-extension-key=/secure/agelto-extension.pem` и разместите `.crx` + `updates.xml` (генератор: `packaging/generate-updates-xml.sh`).
-2. Установите системную политику: `sudo tools/desktop-worker/packaging/install-yandex-policy.sh --update-url https://.../updates.xml`.
+Чтобы расширение Agelto автоматически устанавливалось и оставалось **всегда включённым** во всех текущих и новых профилях Яндекс Браузера (без ручного нажатия «Включить» после перезапуска), выполните **один раз на рабочую станцию**:
+
+1. **Сборка подписанного `.crx` и `updates.xml`** (требуется приватный ключ `.pem`, соответствующий ID `dppclpdomednagohpngppiegpldkpofa`, хранится вне git, например `~/.config/agelto/agelto-extension.pem`):
+   ```sh
+   ./tools/desktop-worker/packaging/pack-extension.sh \
+     --key ~/.config/agelto/agelto-extension.pem \
+     --base-url https://agelto.example/desktop-extension \
+     --out-dir public/desktop-extension
+   ```
+   Для локального dev-стенда (`127.0.0.1:8080`) укажите `--base-url http://127.0.0.1:8080/desktop-extension`.
+2. **Разовая установка системной managed-политики Яндекс Браузера** (один раз на машину, действует сразу на все текущие и будущие профили):
+   ```sh
+   sudo ./tools/desktop-worker/packaging/install-yandex-policy.sh \
+     --update-url https://agelto.example/desktop-extension/updates.xml
+   ```
+   Политика записывается в `/etc/opt/yandex/browser/policies/managed/agelto-extension.json` (`0644`) и дополнительно фиксирует `NativeMessagingAllowlist`, `WebRtcIPHandling=disable_non_proxied_udp`, `QuicAllowed=false`, `DnsOverHttpsMode=off`.
+   При последующем добавлении новых профилей или обновлении версии `.crx`/`updates.xml` повторно запускать `sudo` не требуется.
+3. **Проверка готовности всей рабочей станции (health check)**:
+   ```sh
+   tools/desktop-worker/target/release/agelto-desktop-worker doctor
+   ```
+   Команда `doctor` проверяет:
+   - режим `PARSER_BROWSER_MODE=real` и наличие бинарника Яндекс Браузера;
+   - наличие, права чтения, валидность JSON и совпадение `EXT_ID` в `/etc/opt/yandex/browser/policies/managed/agelto-extension.json` (`checks.managed_policy_installed`, `checks.managed_policy_valid`, `checks.managed_policy_issues`);
+   - целостность Native Messaging хостов и прав для каждого профиля (`checks.profile_native_hosts_ok`);
+   - работу `daemon`, синхронизацию прокси и подключение расширений по каждому профилю.
+4. **Обратная связь, если политика не установлена:** при запуске `daemon` и `profile-open` выводится явное предупреждение `[WARN]` в `stderr`, а в popup самого расширения отображается предупреждение `⚠ Политика браузера не установлена (после перезапуска расширение может отключиться).`
 
 `profiles` возвращает имя, признак действующего соединения (`connected`) и время последнего обращения (`lastSeen`) в Unix-секундах. Каталоги профилей находятся рядом с БД в `jobs.profiles/<имя>/data`.
 

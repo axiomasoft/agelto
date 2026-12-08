@@ -577,7 +577,7 @@ fn install_yandex_policy_устанавливает_жёсткую_полити�
     let policy: Value = serde_json::from_slice(&policy_bytes).unwrap();
     assert_eq!(
         policy["ExtensionInstallForcelist"],
-        json!(["decojboedmjojiohafogfjiginklijdh;https://internal.example/agelto/updates.xml"])
+        json!(["dppclpdomednagohpngppiegpldkpofa;https://internal.example/agelto/updates.xml"])
     );
     assert_eq!(policy["NativeMessagingBlocklist"], json!(["*"]));
     assert_eq!(
@@ -993,7 +993,7 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     }
 
     // Connect native-host as MV3 extension for `alpha` and ACK proxy applied
-    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let origin = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
     let mut host = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
             .arg("--db")
@@ -1075,7 +1075,7 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     let req0 = format!(
         "PUT {base_path}/chunks/0 HTTP/1.1\r\n\
          Host: 127.0.0.1:{ingest_port}\r\n\
-         Origin: chrome-extension://decojboedmjojiohafogfjiginklijdh\r\n\
+         Origin: chrome-extension://dppclpdomednagohpngppiegpldkpofa\r\n\
          Sec-Fetch-Site: none\r\n\
          Authorization: Bearer {bearer}\r\n\
          Content-Type: application/octet-stream\r\n\
@@ -1107,7 +1107,7 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     let req1 = format!(
         "PUT {base_path}/chunks/1 HTTP/1.1\r\n\
          Host: 127.0.0.1:{ingest_port}\r\n\
-         Origin: chrome-extension://decojboedmjojiohafogfjiginklijdh\r\n\
+         Origin: chrome-extension://dppclpdomednagohpngppiegpldkpofa\r\n\
          Sec-Fetch-Site: none\r\n\
          Authorization: Bearer {bearer}\r\n\
          Content-Type: application/octet-stream\r\n\
@@ -1130,7 +1130,7 @@ fn dual_plane_mv3_download_bridge_tier1_4mib_chunked_и_tier2_fallback_с_anubis
     let reqc = format!(
         "POST {base_path}/commit HTTP/1.1\r\n\
          Host: 127.0.0.1:{ingest_port}\r\n\
-         Origin: chrome-extension://decojboedmjojiohafogfjiginklijdh\r\n\
+         Origin: chrome-extension://dppclpdomednagohpngppiegpldkpofa\r\n\
          Sec-Fetch-Site: none\r\n\
          Authorization: Bearer {bearer}\r\n\
          Content-Type: application/json\r\n\

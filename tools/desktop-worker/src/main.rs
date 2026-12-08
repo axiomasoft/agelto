@@ -37,11 +37,23 @@ enum Command {
     ProfileCreate {
         name: String,
     },
-    /// Open the dedicated profile in the regular desktop browser.
+    /// Open the dedicated profile in the regular desktop browser (foreground, interactive).
     ProfileOpen {
         name: String,
         #[arg(long, default_value = "/usr/bin/yandex-browser")]
         browser: PathBuf,
+    },
+    /// Start a managed browser profile via the running daemon (detached, idempotent singleton).
+    ProfileStart {
+        name: Option<String>,
+        #[arg(long, default_value_t = false)]
+        all: bool,
+    },
+    /// Stop a managed browser profile via the running daemon.
+    ProfileStop {
+        name: Option<String>,
+        #[arg(long, default_value_t = false)]
+        all: bool,
     },
     /// Report which registered profiles have a live extension connection.
     Profiles,
@@ -79,6 +91,10 @@ enum Command {
         socket: Option<PathBuf>,
         #[arg(long, default_value_t = false)]
         once: bool,
+        #[arg(long, default_value = "/usr/bin/yandex-browser")]
+        browser: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        max_open_profiles: usize,
     },
     /// Import a common-info HTML file saved by the operator.
     ImportCard {
@@ -339,6 +355,8 @@ async fn main() -> Result<()> {
         allow_insecure_http,
         socket,
         once,
+        browser,
+        max_open_profiles,
     } = cli.command
     {
         let server_url = server
@@ -356,6 +374,8 @@ async fn main() -> Result<()> {
             allow_insecure_http,
             socket_path: socket,
             once,
+            browser,
+            max_open_profiles,
         })
         .await;
     }
@@ -388,7 +408,19 @@ async fn main() -> Result<()> {
     }
     let result = match cli.command {
         Command::ProfileCreate { name } => profiles::create(&mut db, &path, &name).await?,
-        Command::Profiles => profiles::list(&mut db).await?,
+        Command::Profiles => profiles::list(&mut db, &path).await?,
+        Command::ProfileStart { name, all } => {
+            if let Some(ref n) = name {
+                profiles::registered(&mut db, n).await?;
+            }
+            profiles::request_profile_start(&path, name.as_deref(), all)?
+        }
+        Command::ProfileStop { name, all } => {
+            if let Some(ref n) = name {
+                profiles::registered(&mut db, n).await?;
+            }
+            profiles::request_profile_stop(&path, name.as_deref(), all)?
+        }
         Command::ProxyDesired => profiles::set_proxy_desired(&mut db, input()?).await?,
         Command::ProxyDesiredSync => profiles::set_proxy_desired_sync(&mut db, input()?).await?,
         Command::ProxyStatus => profiles::proxy_status(&mut db).await?,

@@ -16,11 +16,11 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class DesktopWorkstationCommand extends Command
 {
     protected $signature = 'desktop:workstation
-        {action : register|bind|unbind|status|disable|enable|rotate-token}
+        {action : register|bind|unbind|status|disable|enable|rotate-token|start-profiles|stop-profiles|release-profiles}
         {--name= : Workstation name (for register)}
         {--route-profile= : Proxyma route profile key for dynamic auto-sync, e.g. stage-detail (for register)}
-        {--workstation= : Workstation UUID (for bind/unbind/status/disable/enable/rotate-token)}
-        {--profile= : Local browser profile name (for bind/unbind)}
+        {--workstation= : Workstation UUID (for bind/unbind/status/disable/enable/rotate-token/start-profiles/stop-profiles/release-profiles)}
+        {--profile= : Local browser profile name (for bind/unbind/start-profiles/stop-profiles/release-profiles)}
         {--platform=default : Platform code for this binding (for bind)}
         {--metadata= : Optional JSON object with custom platform/profile metadata (for bind)}
         {--route= : Proxyma route UUID (for bind)}';
@@ -40,7 +40,10 @@ final class DesktopWorkstationCommand extends Command
                 'disable' => $this->handleDisable($sync),
                 'enable' => $this->handleEnable($sync),
                 'rotate-token' => $this->handleRotateToken($sync),
-                default => $this->failWith("Unsupported action: {$action}. Allowed: register, bind, unbind, status, disable, enable, rotate-token.", self::INVALID),
+                'start-profiles' => $this->handleDesiredRunning($sync, true, 'start-profiles'),
+                'stop-profiles' => $this->handleDesiredRunning($sync, false, 'stop-profiles'),
+                'release-profiles' => $this->handleDesiredRunning($sync, null, 'release-profiles'),
+                default => $this->failWith("Unsupported action: {$action}. Allowed: register, bind, unbind, status, disable, enable, rotate-token, start-profiles, stop-profiles, release-profiles.", self::INVALID),
             };
         } catch (\InvalidArgumentException|\JsonException $e) {
             return $this->failWith($e->getMessage(), self::INVALID);
@@ -196,6 +199,21 @@ final class DesktopWorkstationCommand extends Command
 
         $rotated = $sync->rotateWorkstationToken($workstationId);
         $this->line(json_encode($rotated, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        return self::SUCCESS;
+    }
+
+    private function handleDesiredRunning(DesktopWorkstationSyncService $sync, ?bool $desiredRunning, string $action): int
+    {
+        $workstationId = $this->requireWorkstationUuid($action);
+        if ($workstationId === null) {
+            return self::INVALID;
+        }
+
+        $profileOption = $this->option('profile');
+        $profile = is_string($profileOption) && trim($profileOption) !== '' ? trim($profileOption) : null;
+        $result = $sync->setProfilesDesiredRunning($workstationId, $desiredRunning, $profile);
+        $this->line(json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
         return self::SUCCESS;
     }

@@ -162,7 +162,7 @@ fn замена_сессии_и_аварийный_обрыв_корректно
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("jobs.sqlite");
     ok(run(&db, &["profile-create", "p1"], ""));
-    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let origin = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
     let spawn_host = || {
         Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
             .arg("--db")
@@ -307,7 +307,7 @@ fn устаревший_proxy_ack_игнорируется_а_ошибка_пр�
     .to_string();
     ok(run(&db, &["proxy-desired"], &desired));
 
-    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let origin = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
     let mut host = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
         .arg("--db")
         .arg(&db)
@@ -453,7 +453,7 @@ fn proxy_ack_отклоняет_устаревшую_ревизию_по_r_e_c_�
     .to_string();
     ok(run(&db, &["proxy-desired"], &desired));
 
-    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let origin = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
     let mut host = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
         .arg("--db")
         .arg(&db)
@@ -539,7 +539,7 @@ fn doctor_не_выдаёт_ложный_ready_при_рассинхроне_п�
         .to_string(),
     ));
 
-    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let origin = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
     // Apply alpha then close it.
     let mut host_a = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
         .arg("--db")
@@ -622,7 +622,7 @@ fn proxy_ack_отзыва_сходится_при_совпадении_с_desire
         .to_string(),
     ));
 
-    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let origin = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
     let mut host = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
         .arg("--db")
         .arg(&db)
@@ -717,7 +717,7 @@ fn dw1_транзиентный_sync_agent_unavailable_не_создаёт_ве�
         .to_string(),
     ));
 
-    let origin = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+    let origin = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
     let mut host = Command::new(env!("CARGO_BIN_EXE_agelto-desktop-worker"))
         .arg("--db")
         .arg(&db)

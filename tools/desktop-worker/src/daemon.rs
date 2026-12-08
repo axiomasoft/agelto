@@ -45,6 +45,8 @@ pub struct DaemonOptions {
     pub allow_insecure_http: bool,
     pub socket_path: Option<PathBuf>,
     pub once: bool,
+    pub browser: PathBuf,
+    pub max_open_profiles: usize,
 }
 
 #[derive(Clone)]
@@ -140,6 +142,9 @@ struct DaemonRuntime {
     upload_heartbeat_interval: Duration,
     db_tx: mpsc::UnboundedSender<DownloadTaskDbUpdate>,
     lease_seq: AtomicU64,
+    browser: PathBuf,
+    max_open_profiles: usize,
+    profile_ops_lock: tokio::sync::Mutex<()>,
 }
 
 impl DaemonRuntime {
@@ -606,6 +611,14 @@ async fn handle_unix_client(stream: UnixStream, expected_uid: u32, runtime: Arc<
                 })
             } else if let Some(evt) = req.get("download_event") {
                 handle_download_event(Arc::clone(&runtime), evt.clone()).await
+            } else if let Some(profile) = req["profile_start"].as_str() {
+                handle_profile_start(Arc::clone(&runtime), Some(profile.to_string()), false).await
+            } else if req["profile_start_all"].as_bool() == Some(true) {
+                handle_profile_start(Arc::clone(&runtime), None, true).await
+            } else if let Some(profile) = req["profile_stop"].as_str() {
+                handle_profile_stop(Arc::clone(&runtime), Some(profile.to_string()), false).await
+            } else if req["profile_stop_all"].as_bool() == Some(true) {
+                handle_profile_stop(Arc::clone(&runtime), None, true).await
             } else {
                 Value::Null
             }
@@ -617,6 +630,121 @@ async fn handle_unix_client(stream: UnixStream, expected_uid: u32, runtime: Arc<
     payload.push(b'\n');
     let _ = tokio::time::timeout(SOCK_WRITE_TIMEOUT, write_half.write_all(&payload)).await;
     let _ = write_half.shutdown().await;
+}
+
+async fn handle_profile_start(
+    runtime: Arc<DaemonRuntime>,
+    single: Option<String>,
+    all: bool,
+) -> Value {
+    let _op_guard = runtime.profile_ops_lock.lock().await;
+    let targets: Vec<(String, Option<LocalProxyInfo>)> = {
+        let guard = runtime.shared.read().await;
+        if all {
+            let mut names: Vec<String> = guard
+                .local_ports
+                .iter()
+                .filter(|(_, info)| info.mode == "proxy")
+                .map(|(k, _)| k.clone())
+                .collect();
+            names.sort();
+            names
+                .into_iter()
+                .map(|n| {
+                    let info = guard.local_ports.get(&n).cloned();
+                    (n, info)
+                })
+                .collect()
+        } else if let Some(name) = single {
+            let info = guard.local_ports.get(&name).cloned();
+            vec![(name, info)]
+        } else {
+            Vec::new()
+        }
+    };
+
+    let mut results = Vec::new();
+    for (name, info) in targets {
+        let db_path = runtime.db_path.clone();
+        let browser = runtime.browser.clone();
+        let max_open = runtime.max_open_profiles;
+        let managed = info.is_some();
+        let local_proxy = match info {
+            Some(ref p) if p.mode == "proxy" => Ok(Some(p.port)),
+            Some(ref p) => Err(format!("профиль '{name}' заблокирован (mode={})", p.mode)),
+            None => Ok(None),
+        };
+        let res = tokio::task::spawn_blocking(move || {
+            profiles::spawn_detached_profile(
+                &db_path,
+                &name,
+                &browser,
+                managed,
+                local_proxy,
+                max_open,
+            )
+        })
+        .await;
+        match res {
+            Ok(Ok(val)) => results.push(val),
+            Ok(Err(err)) => results.push(json!({"status": "error", "error": err.to_string()})),
+            Err(err) => results.push(json!({"status": "error", "error": err.to_string()})),
+        }
+    }
+
+    if all {
+        json!({"results": results})
+    } else {
+        results.into_iter().next().unwrap_or(Value::Null)
+    }
+}
+
+async fn handle_profile_stop(
+    runtime: Arc<DaemonRuntime>,
+    single: Option<String>,
+    all: bool,
+) -> Value {
+    let _op_guard = runtime.profile_ops_lock.lock().await;
+    let targets: Vec<String> = if all {
+        let mut names: HashSet<String> = {
+            let guard = runtime.shared.read().await;
+            guard.local_ports.keys().cloned().collect()
+        };
+        let base = runtime.db_path.with_extension("profiles");
+        if let Ok(entries) = fs::read_dir(&base) {
+            for entry in entries.flatten() {
+                if let Some(n) = entry.file_name().to_str() {
+                    names.insert(n.to_string());
+                }
+            }
+        }
+        let mut sorted: Vec<String> = names.into_iter().collect();
+        sorted.sort();
+        sorted
+    } else if let Some(name) = single {
+        vec![name]
+    } else {
+        Vec::new()
+    };
+
+    let mut results = Vec::new();
+    for name in targets {
+        let db_path = runtime.db_path.clone();
+        let res =
+            tokio::task::spawn_blocking(move || profiles::stop_profile_process(&db_path, &name))
+                .await;
+        match res {
+            Ok(Ok(val)) => results.push(val),
+            Ok(Err(err)) => results.push(json!({"status": "error", "error": err.to_string()})),
+            Err(err) => results.push(json!({"status": "error", "error": err.to_string()})),
+        }
+    }
+
+    if all {
+        json!({"results": results})
+    } else {
+        results.into_iter().next().unwrap_or(Value::Null)
+    }
 }
 
 async fn send_download_heartbeat(
@@ -2106,7 +2234,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
         .map(str::to_string);
     let incoming_profiles = cfg["profiles"].as_array().cloned().unwrap_or_default();
 
-    let existing_list = profiles::list(state.db).await?;
+    let existing_list = profiles::list(state.db, &state.runtime.db_path).await?;
     if let Some(arr) = existing_list.as_array() {
         for p in arr {
             if let Some(name) = p["name"].as_str() {
@@ -2285,10 +2413,45 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
         guard.local_ports = next_local_ports;
     }
 
+    // Reconcile server-driven desired_running state (if provided by server/admin panel)
+    for item in &incoming_profiles {
+        let Some(profile_name) = item["profile"].as_str() else {
+            continue;
+        };
+        let Some(desired_running) = item["desired_running"].as_bool() else {
+            continue;
+        };
+        if desired_running {
+            if item["mode"].as_str() == Some("proxy")
+                && profiles::detect_running_browser(&state.runtime.db_path, profile_name).is_none()
+            {
+                let res = handle_profile_start(
+                    Arc::clone(state.runtime),
+                    Some(profile_name.to_string()),
+                    false,
+                )
+                .await;
+                if res["status"].as_str() == Some("error") {
+                    eprintln!(
+                        "[daemon][WARN] desired_running=true start failed for {profile_name}: {}",
+                        res["error"].as_str().unwrap_or("unknown")
+                    );
+                }
+            }
+        } else if profiles::detect_running_browser(&state.runtime.db_path, profile_name).is_some() {
+            let _ = handle_profile_stop(
+                Arc::clone(state.runtime),
+                Some(profile_name.to_string()),
+                false,
+            )
+            .await;
+        }
+    }
+
     flush_auth_failures(state.db, state.auth_rx, state.sent_acks).await;
 
     // 2. Push unacknowledged proxy apply states back to server
-    let profile_states = profiles::list(state.db).await?;
+    let profile_states = profiles::list(state.db, &state.runtime.db_path).await?;
     let mut connected_map: HashMap<String, bool> = HashMap::new();
     if let Some(arr) = profile_states.as_array() {
         for p in arr {
@@ -2870,6 +3033,9 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
 
     // DW-5: hold flock for process lifetime; NEVER unlink `sync.lock` before flock release!
     let _lock = acquire_sync_lock(&lock_path)?;
+    if let Some(policy_warn) = crate::profiles::inspect_default_managed_policy().warning_summary() {
+        eprintln!("[daemon][WARN] {policy_warn}");
+    }
     let mut db = connect_db(opts.db_path.clone()).await?;
 
     let control_client = reqwest::Client::builder()
@@ -2899,6 +3065,9 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
         upload_heartbeat_interval: DEFAULT_UPLOAD_HEARTBEAT_INTERVAL,
         db_tx,
         lease_seq: AtomicU64::new(1),
+        browser: opts.browser.clone(),
+        max_open_profiles: opts.max_open_profiles.max(1),
+        profile_ops_lock: tokio::sync::Mutex::new(()),
     });
 
     let sock_cancel = CancellationToken::new();
@@ -3214,6 +3383,9 @@ mod tests {
             upload_heartbeat_interval: upload_hb_interval,
             db_tx,
             lease_seq: AtomicU64::new(1),
+            browser: PathBuf::from("/usr/bin/yandex-browser"),
+            max_open_profiles: 10,
+            profile_ops_lock: tokio::sync::Mutex::new(()),
         });
         (rt, db_rx)
     }
