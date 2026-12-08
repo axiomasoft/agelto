@@ -54,7 +54,10 @@ test('stalled tool и TERM resistant descendants ограничены hard deadl
 });
 
 test('lease loss прерывает tool и подтверждает cleanup до возврата typed исключения', function (): void {
-    expect(fn () => (new BoundedToolProcess)->run(['python3', base_path('tests/Support/ProcessCore/tool-tree.py'), $this->dir], $this->dir, ToolContext::make(true), hrtime(true) / 1e9 + 20))->toThrow(LeaseLost::class);
+    // The lease is lost only once the tool has written its pids: on a loaded host the supervisor can be stopped
+    // before python started, and then there is no process whose cleanup the test could check.
+    $started = fn (): bool => str_contains((string) @file_get_contents($this->dir.'/pids'), ' ');
+    expect(fn () => (new BoundedToolProcess)->run(['python3', base_path('tests/Support/ProcessCore/tool-tree.py'), $this->dir], $this->dir, ToolContext::make($started), hrtime(true) / 1e9 + 20))->toThrow(LeaseLost::class);
     expect(glob($this->dir.'/*.active'))->toBe([]);
     foreach (explode(' ', file_get_contents($this->dir.'/pids')) as $pid) {
         expect(posix_kill((int) $pid, 0))->toBeFalse();

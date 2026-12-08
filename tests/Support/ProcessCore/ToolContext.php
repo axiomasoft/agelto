@@ -18,7 +18,8 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
 
 final class ToolContext
 {
-    public static function make(bool $lose = false): ExecutionContext
+    /** @param bool|\Closure(): bool $lose lease loss now (true) or from the first heartbeat after the closure returns true */
+    public static function make(bool|\Closure $lose = false): ExecutionContext
     {
         $clock = new class implements ProcessClock
         {
@@ -39,11 +40,13 @@ final class ToolContext
         };
         $keeper = new class($lose) implements LeaseKeeper
         {
-            public function __construct(private bool $lose) {}
+            public function __construct(private bool|\Closure $lose) {}
 
             public function heartbeat(ExecutionLease $lease): LeaseRenewal
             {
-                return $this->lose ? LeaseRenewal::lost() : LeaseRenewal::renewed(new DbInstant(new \DateTimeImmutable('+360 seconds')));
+                $lost = $this->lose instanceof \Closure ? ($this->lose)() : $this->lose;
+
+                return $lost ? LeaseRenewal::lost() : LeaseRenewal::renewed(new DbInstant(new \DateTimeImmutable('+360 seconds')));
             }
 
             public function checkpoint(ExecutionLease $lease, StageCheckpoint $checkpoint, int $expectedSeq): CheckpointResult
