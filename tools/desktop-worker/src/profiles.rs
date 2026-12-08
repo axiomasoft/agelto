@@ -15,8 +15,27 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const EXTENSION_ID: &str = "dppclpdomednagohpngppiegpldkpofa";
 const ORIGIN: &str = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
 const HOST: &str = "ru.agelto.desktop";
+const FALLBACK_EXTENSION_VERSION: &str = "1.2.0";
 pub const DEFAULT_MANAGED_POLICY_PATH: &str =
     "/etc/opt/yandex/browser/policies/managed/agelto-extension.json";
+
+pub fn expected_extension_version() -> String {
+    let manifest_path = crate::resolve_asset("extension/manifest.json");
+    if let Ok(raw) = fs::read_to_string(&manifest_path)
+        && let Ok(val) = serde_json::from_str::<Value>(&raw)
+        && let Some(ver) = val["version"].as_str()
+        && !ver.trim().is_empty()
+    {
+        return ver.trim().to_string();
+    }
+    FALLBACK_EXTENSION_VERSION.to_string()
+}
+
+async fn ensure_extension_version_column(db: &mut SqliteConnection) {
+    let _ = sqlx::query("ALTER TABLE desktop_profiles ADD COLUMN extension_version TEXT")
+        .execute(&mut *db)
+        .await;
+}
 
 #[derive(Debug, Clone)]
 pub struct ManagedPolicyCheck {
@@ -744,8 +763,10 @@ pub async fn is_connected(db: &mut SqliteConnection, name: &str) -> Result<bool>
 }
 
 pub async fn list(db: &mut SqliteConnection, db_path: &Path) -> Result<Value> {
+    ensure_extension_version_column(db).await;
+    let expected_ver = expected_extension_version();
     let rows = sqlx::query(
-        "SELECT name, session, seen, unixepoch() AS now FROM desktop_profiles ORDER BY name",
+        "SELECT name, session, seen, extension_version, unixepoch() AS now FROM desktop_profiles ORDER BY name",
     )
     .fetch_all(db)
     .await?;
@@ -754,8 +775,10 @@ pub async fn list(db: &mut SqliteConnection, db_path: &Path) -> Result<Value> {
         let name: String = row.try_get("name")?;
         let session = row.try_get::<Option<&str>, _>("session")?;
         let seen = row.try_get::<Option<i64>, _>("seen")?;
+        let ext_ver = row.try_get::<Option<String>, _>("extension_version")?;
         let now = row.try_get::<i64, _>("now")?;
         let proc_info = detect_running_browser(db_path, &name);
+        let up_to_date = ext_ver.as_deref().map(|v| v == expected_ver);
         items.push(json!({
             "name": name,
             "connected": session_alive(session, seen, now),
@@ -763,6 +786,9 @@ pub async fn list(db: &mut SqliteConnection, db_path: &Path) -> Result<Value> {
             "running": proc_info.is_some(),
             "pid": proc_info.as_ref().map(|p| p.pid),
             "startedAt": proc_info.as_ref().and_then(|p| p.started_at),
+            "extensionVersion": ext_ver,
+            "expectedExtensionVersion": expected_ver,
+            "extensionUpToDate": up_to_date,
         }));
     }
     Ok(json!(items))
@@ -1240,6 +1266,19 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
             ))
         })
         .collect();
+    let expected_ext_version = expected_extension_version();
+    let mut extension_versions_ok = true;
+    for p in &profile_items {
+        let name = p["name"].as_str().unwrap_or("unknown");
+        if let Some(actual) = p["extensionVersion"].as_str()
+            && actual != expected_ext_version
+        {
+            extension_versions_ok = false;
+            warnings.push(format!(
+                "профиль '{name}': устаревшая версия расширения (установлена v{actual}, ожидается v{expected_ext_version}); обновите расширение на chrome://extensions/ или пересоберите .crx"
+            ));
+        }
+    }
     let connected_profiles = connected_map.values().filter(|v| **v).count();
     let mut native_host_issues = Vec::new();
     for name in connected_map.keys() {
@@ -1333,6 +1372,8 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
             "managed_policy_installed": policy_ok,
             "managed_policy_valid": policy_valid,
             "managed_policy_issues": policy.issues,
+            "expected_extension_version": expected_ext_version,
+            "extension_versions_ok": extension_versions_ok,
             "profile_native_hosts_ok": profile_native_hosts_ok,
             "sync_agent_running": sync_agent_ok,
             "maintenance_hold": maintenance_work.is_some(),
@@ -1619,6 +1660,21 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
             let allow_download_job = allow_work && hold["work"].is_null() && work.is_null();
             let (download_job, cleanup_download_ids) =
                 fetch_download_poll_from_daemon(path, name, allow_download_job);
+            let expected_ver = expected_extension_version();
+            let reported_ver = msg["extensionVersion"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if let Some(ref ver) = reported_ver {
+                ensure_extension_version_column(db).await;
+                let _ = sqlx::query("UPDATE desktop_profiles SET extension_version=? WHERE name=?")
+                    .bind(ver)
+                    .bind(name)
+                    .execute(&mut *db)
+                    .await;
+            }
+            let ver_up_to_date = reported_ver.as_deref().map(|v| v == expected_ver);
             let policy = inspect_default_managed_policy();
             Ok(json!({
                 "profile": name,
@@ -1632,6 +1688,11 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                     "ok": policy.valid,
                     "installed": policy.installed,
                     "warning": policy.warning_summary(),
+                },
+                "extensionVersionCheck": {
+                    "expected": expected_ver,
+                    "actual": reported_ver,
+                    "upToDate": ver_up_to_date,
                 }
             }))
         }

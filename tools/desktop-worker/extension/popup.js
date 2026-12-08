@@ -39,12 +39,16 @@ async function refresh() {
         state.managedPolicy && state.managedPolicy.ok === false
             ? ' ⚠ Политика браузера не установлена (после перезапуска расширение может отключиться).'
             : '';
+    const versionNote =
+        state.extensionVersionCheck && state.extensionVersionCheck.upToDate === false
+            ? ` ⚠ Устаревшая версия расширения (v${state.extensionVersionCheck.actual || '?'}, требуется v${state.extensionVersionCheck.expected}). Обновите расширение.`
+            : '';
     status.textContent = 'Профиль ' + state.profile + '. ' +
         (state.maintenance
             ? 'ЕИС на обслуживании.'
             : work
                 ? 'Задание получено.'
-                : 'Нет ожидающих заданий.') + proxyNote + policyNote;
+                : 'Нет ожидающих заданий.') + proxyNote + policyNote + versionNote;
     open.hidden = !work;
     capture.disabled = !work;
     if (work && typeof work.url === 'string' && work.url.startsWith('https://zakupki.gov.ru/')) {

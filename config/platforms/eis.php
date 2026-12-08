@@ -49,14 +49,12 @@ return [
     'document_access_resolver' => CatalogDocumentAccess::class,
     'source_timezone' => env('EIS_SOURCE_TIMEZONE', 'Europe/Moscow'),
     'budgets' => [
-        // Агрегатный лимит origin https://zakupki.gov.ru:443 при пуле >= 3 RU egress IP Proxyma:
-        // допускает 4 параллельных скачивания + 2 слота на listing/detail.
-        'origin_budget' => ['rate_per_minute' => 180, 'burst' => 6, 'max_inflight' => 6],
-        // Лимит одного маршрута Proxyma к ЕИС (<= 2 параллельных скачивания на маршрут).
-        'route_origin_budget' => ['rate_per_minute' => 60, 'burst' => 3, 'max_inflight' => 2],
-        // Лимит одного внешнего RU IP (egress_id): строго <= 2 одновременных потока на IP
-        // (ниже эмпирического порога Varnish 3 потока/IP и <= 1 req/s при пороге 4-5 req/s).
-        'egress_origin_budget' => ['rate_per_minute' => 60, 'burst' => 3, 'max_inflight' => 2],
+        // Агрегатный лимит origin https://zakupki.gov.ru:443 (под пул из 5 прокси по 10 req/min).
+        'origin_budget' => ['rate_per_minute' => 50, 'burst' => 5, 'max_inflight' => 5],
+        // Лимит одного маршрута (прокси) к ЕИС: 10 обращений в минуту.
+        'route_origin_budget' => ['rate_per_minute' => 10, 'burst' => 2, 'max_inflight' => 1],
+        // Лимит одного внешнего RU IP (egress_id): 10 обращений в минуту, <= 1 одновременный запрос на IP.
+        'egress_origin_budget' => ['rate_per_minute' => 10, 'burst' => 2, 'max_inflight' => 1],
     ],
     'stage_route_profiles' => [
         'listing' => env('EIS_LISTING_ROUTE_PROFILE', 'eis-listing'),

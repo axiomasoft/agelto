@@ -64,7 +64,6 @@ final class EisCrawlerProxySeeder extends Seeder
         $tenant = TenantKey::system();
         $catalog = app(CatalogCommands::class);
         $origin = CanonicalOrigin::fromUrl(config()->string('platforms.eis.endpoints.listing.url'));
-        $egress = EgressIdentity::conservativePool('eis-socks');
         $routes = [];
         $entries = $this->loadProxyEntries();
         $actor = static fn (string $key, int $revision = 0): CatalogMutationActor => new CatalogMutationActor(
@@ -75,6 +74,10 @@ final class EisCrawlerProxySeeder extends Seeder
             $routeName = $entry['browser_profile'] !== null
                 ? 'eis.'.$entry['browser_profile']
                 : 'eis.'.$route->value;
+            $egressKey = $entry['browser_profile'] !== null
+                ? 'eis-socks:'.$entry['browser_profile']
+                : 'eis-socks:'.$route->value;
+            $egress = EgressIdentity::conservativePool($egressKey);
             $catalog->upsertEndpoint(new UpsertEndpointCommand($endpoint, $tenant, $entry['protocol'],
                 $entry['host'], $entry['port'], null, $actor('endpoint:'.$endpoint->value)));
             app(RotateCredentials::class)->handle($endpoint, $tenant, $entry['user'], $entry['pass'],
@@ -116,7 +119,7 @@ final class EisCrawlerProxySeeder extends Seeder
         foreach (['listing', 'detail'] as $stage) {
             $key = config()->string('platforms.eis.stage_route_profiles.'.$stage);
             app(BindingCommands::class)->bindPolicy(new BindSubjectPolicyCommand($subject, self::id('profile:'.$key),
-                'eis.archive', $actor('binding:'.$subject->id.':'.$stage, 1), 'agelto.acquisition', $stage));
+                'eis.archive', $actor('binding:'.$subject->id.':'.$stage, 0), 'agelto.acquisition', $stage));
         }
     }
 
