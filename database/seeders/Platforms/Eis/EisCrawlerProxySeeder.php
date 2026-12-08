@@ -146,8 +146,11 @@ final class EisCrawlerProxySeeder extends Seeder
     }
 
     /**
-     * Разбирает JSON-манифест прокси (`{"proxies": [{"url": "...", "enabled": true}]}`)
-     * с поддержкой протоколов `http`, `https` и `socks5`.
+     * Разбирает JSON-манифест прокси.
+     *
+     * Поддерживаются два формата элемента в `"proxies"`:
+     * - структурированный: `{"protocol": "socks5", "host": "...", "port": 9999, "username": "...", "password": "...", "enabled": true}`;
+     * - универсальный URL: `{"url": "socks5://user:pass@host:port", "enabled": true}` или строка `"socks5://..."`.
      *
      * @return array<string, array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string}>
      */
@@ -166,42 +169,25 @@ final class EisCrawlerProxySeeder extends Seeder
         $entries = [];
         foreach ($decoded['proxies'] as $item) {
             if (is_string($item)) {
-                $url = $item;
+                $parsed = self::parseProxyUrl($item);
             } elseif (is_array($item)) {
                 if (($item['enabled'] ?? true) === false) {
                     continue;
                 }
-                if (! is_string($item['url'] ?? null)) {
-                    throw new \RuntimeException('Each proxy entry must contain a string "url".');
+                if (array_key_exists('url', $item)) {
+                    if (! is_string($item['url'])) {
+                        throw new \RuntimeException('Proxy "url" must be a string.');
+                    }
+                    $parsed = self::parseProxyUrl($item['url']);
+                } else {
+                    $parsed = self::parseStructuredProxyEntry($item);
                 }
-                $url = $item['url'];
             } else {
                 throw new \RuntimeException('Invalid proxy entry format in JSON.');
             }
 
-            $p = parse_url(trim($url));
-            $scheme = is_array($p) ? strtolower((string) ($p['scheme'] ?? '')) : '';
-            $protocol = match ($scheme) {
-                'http' => ProxyProtocol::Http,
-                'https' => ProxyProtocol::Https,
-                'socks5' => ProxyProtocol::Socks5,
-                default => null,
-            };
-
-            if (! is_array($p) || $protocol === null || ! isset($p['host'], $p['port'], $p['user'], $p['pass'])
-                || $p['host'] === '' || $p['user'] === '' || $p['pass'] === ''
-                || isset($p['path']) || isset($p['query']) || isset($p['fragment'])) {
-                throw new \RuntimeException('Expected authenticated HTTP/HTTPS/SOCKS5 proxy endpoints.');
-            }
-
-            $key = $scheme.'://'.strtolower($p['host']).':'.$p['port'];
-            $entries[$key] = [
-                'protocol' => $protocol,
-                'host' => $p['host'],
-                'port' => $p['port'],
-                'user' => rawurldecode($p['user']),
-                'pass' => rawurldecode($p['pass']),
-            ];
+            $key = $parsed['protocol']->value.'://'.strtolower($parsed['host']).':'.$parsed['port'];
+            $entries[$key] = $parsed;
         }
 
         if ($entries === []) {
@@ -211,5 +197,66 @@ final class EisCrawlerProxySeeder extends Seeder
         ksort($entries);
 
         return $entries;
+    }
+
+    /**
+     * @return array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string}
+     */
+    private static function parseProxyUrl(string $url): array
+    {
+        $p = parse_url(trim($url));
+        $scheme = is_array($p) ? strtolower((string) ($p['scheme'] ?? '')) : '';
+        $protocol = self::resolveProtocol($scheme);
+
+        if (! is_array($p) || $protocol === null || ! isset($p['host'], $p['port'], $p['user'], $p['pass'])
+            || $p['host'] === '' || $p['user'] === '' || $p['pass'] === ''
+            || isset($p['path']) || isset($p['query']) || isset($p['fragment'])) {
+            throw new \RuntimeException('Expected authenticated HTTP/HTTPS/SOCKS5 proxy endpoints.');
+        }
+
+        return [
+            'protocol' => $protocol,
+            'host' => $p['host'],
+            'port' => $p['port'],
+            'user' => rawurldecode($p['user']),
+            'pass' => rawurldecode($p['pass']),
+        ];
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $item
+     * @return array{protocol: ProxyProtocol, host: string, port: int, user: string, pass: string}
+     */
+    private static function parseStructuredProxyEntry(array $item): array
+    {
+        $rawProtocol = is_string($item['protocol'] ?? null) ? strtolower(trim($item['protocol'])) : '';
+        $protocol = self::resolveProtocol($rawProtocol);
+        $host = is_string($item['host'] ?? null) ? trim($item['host']) : '';
+        $rawPort = $item['port'] ?? null;
+        $port = is_int($rawPort) ? $rawPort : (is_string($rawPort) && ctype_digit($rawPort) ? (int) $rawPort : 0);
+        $user = is_string($item['username'] ?? null) ? $item['username'] : '';
+        $pass = is_string($item['password'] ?? null) ? $item['password'] : '';
+
+        if ($protocol === null || $host === '' || $port < 1 || $port > 65535 || $user === '' || $pass === '') {
+            throw new \RuntimeException('Expected structured proxy entry with protocol (http/https/socks5), host, port, username, and password.');
+        }
+
+        return [
+            'protocol' => $protocol,
+            'host' => $host,
+            'port' => $port,
+            'user' => $user,
+            'pass' => $pass,
+        ];
+    }
+
+    private static function resolveProtocol(string $scheme): ?ProxyProtocol
+    {
+        return match ($scheme) {
+            'http' => ProxyProtocol::Http,
+            'https' => ProxyProtocol::Https,
+            'socks5' => ProxyProtocol::Socks5,
+            default => null,
+        };
     }
 }

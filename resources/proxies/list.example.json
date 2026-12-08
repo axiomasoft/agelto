@@ -1,7 +1,11 @@
 {
     "proxies": [
         {
-            "url": "socks5://user:password@192.0.2.10:9999",
+            "protocol": "socks5",
+            "host": "192.0.2.10",
+            "port": 9999,
+            "username": "user",
+            "password": "password",
             "enabled": true
         }
     ]
