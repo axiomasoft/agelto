@@ -79,6 +79,8 @@ use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\PageRuntimeFixtures;
 use Tests\Support\ProcessCore\PublicationRuntimeFixtures;
 
+// Do not try to speed this file up: profiled at ~65 s, of which ~9 s is real HTTP to the local wire fixture,
+// ~14 s is 117k DB queries of the real pipeline and ~10 s is baseline restore; no single hot spot is left.
 pest()->group('analysis-execution', 'provider-and-worker-recovery', 'structured-extraction-contract');
 
 /** @return array{AnalysisRunSnapshot, WorkId, ExecutionTarget} */

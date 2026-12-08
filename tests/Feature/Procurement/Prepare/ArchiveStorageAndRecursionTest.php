@@ -134,6 +134,8 @@ use Tests\Support\ProcessCore\PrepareFixtures;
 use Tests\Support\ProcessCore\StubPdfTools;
 use Tests\Support\ProcessCore\ToolContext;
 
+// Do not try to speed this file up: its slow tests run the real Python supervisor with flock and SIGKILL
+// (~25 s of real process time); mocking them would stop covering the crash-recovery contract.
 pest()->group('document-processing', 'document-storage-and-references');
 
 beforeEach(function (): void {
