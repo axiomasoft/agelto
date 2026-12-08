@@ -406,10 +406,16 @@ final readonly class ReceiptStore
         return [$value['status'], $rawBody, $headers ?? []];
     }
 
+    /** An explicitly injected binary takes precedence over the extension. */
+    private function usesZstdExtension(): bool
+    {
+        return $this->zstdBinary === null && self::hasZstdExtension();
+    }
+
     private function canCompressZstd(): bool
     {
         return $this->zstdCompressor !== null
-            || self::hasZstdExtension()
+            || $this->usesZstdExtension()
             || self::resolveZstdBinary($this->zstdBinary) !== null;
     }
 
@@ -418,7 +424,7 @@ final readonly class ReceiptStore
         if ($contentEncoding === 'zstd') {
             if ($this->zstdCompressor !== null) {
                 $compressed = ($this->zstdCompressor)($jsonBytes);
-            } elseif (self::hasZstdExtension()) {
+            } elseif ($this->usesZstdExtension()) {
                 $compressed = zstd_compress($jsonBytes);
             } elseif (($binary = self::resolveZstdBinary($this->zstdBinary)) !== null) {
                 $compressed = $this->runZstdProcess($binary, ['-q', '-c', '-'], $jsonBytes, $this->maxEnvelopeBytes);
@@ -480,7 +486,7 @@ final readonly class ReceiptStore
             return $decoded;
         }
 
-        if (extension_loaded('zstd')) {
+        if ($this->usesZstdExtension()) {
             $zstdInit = self::resolveExtensionCallable('zstd_uncompress_init');
             $zstdAdd = self::resolveExtensionCallable('zstd_uncompress_add');
             if ($zstdInit !== null && $zstdAdd !== null) {
