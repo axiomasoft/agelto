@@ -483,6 +483,10 @@
         "Tests\\Integration\\ProcessCore\\Documents\\SiloStorageTest": 0.07,
         "Tests\\Integration\\ProcessCore\\E2e\\HorizonPipelineTest": 17.388,
         "Tests\\Integration\\ProcessCore\\E2e\\MultiProcessPipelineE2eTest": 4.484,
+        "Tests\\Integration\\ProcessCore\\Faults\\HorizonCrashContinuationTest": 37.595,
+        "Tests\\Integration\\ProcessCore\\Faults\\HorizonCrashFinalizeTest": 118.052,
+        "Tests\\Integration\\ProcessCore\\Faults\\HorizonCrashSendTest": 118.822,
+        "Tests\\Integration\\ProcessCore\\Faults\\HorizonCrashTest": 108.346,
         "Tests\\Unit\\Architecture\\AcquisitionIdentityOwnershipTest": 1.528,
         "Tests\\Unit\\Architecture\\AiCutoverTest": 1.365,
         "Tests\\Unit\\Architecture\\ConsoleCommandLazyLoadingTest": 0.966,
@@ -598,6 +602,6 @@
         "Tests\\Unit\\Telemetry\\ObservabilityHardeningTest": 1.421,
         "Tests\\Unit\\Telemetry\\SecretRedactorTest": 0.118
     },
-    "checksum": "19c447574bb18fb6abc3ca85bd690bb2",
+    "checksum": "fd23caa70be8650c75c83b927e488fbc",
     "updated_at": "2026-12-08T14:22:44+00:00"
 }

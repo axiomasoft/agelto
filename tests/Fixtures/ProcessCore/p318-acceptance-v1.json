@@ -31,11 +31,17 @@
   "crash_tests": {
     "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php": [
       "before-claim",
-      "after-lease",
+      "after-lease"
+    ],
+    "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php": [
       "before-send",
-      "sent-intent-before-wire",
+      "sent-intent-before-wire"
+    ],
+    "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php": [
       "after-bytes",
-      "finalize-before-commit",
+      "finalize-before-commit"
+    ],
+    "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php": [
       "mid-range-checkpoint",
       "commit-before-ack",
       "SIGTERM"

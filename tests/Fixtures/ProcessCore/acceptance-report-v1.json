@@ -681,6 +681,21 @@
         "file": "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php",
         "group": "delivery-and-daemon-lifecycle",
         "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php",
+        "group": "delivery-and-daemon-lifecycle",
+        "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php",
+        "group": "delivery-and-daemon-lifecycle",
+        "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php",
+        "group": "delivery-and-daemon-lifecycle",
+        "target": "core-test-regression"
       }
     ],
     "T09": [
@@ -771,6 +786,21 @@
       },
       {
         "file": "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php",
+        "group": "claim-recovery-and-invariants",
+        "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php",
+        "group": "claim-recovery-and-invariants",
+        "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php",
+        "group": "claim-recovery-and-invariants",
+        "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php",
         "group": "claim-recovery-and-invariants",
         "target": "core-test-regression"
       },
@@ -1128,6 +1158,21 @@
       },
       {
         "file": "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php",
+        "group": "provider-and-worker-recovery",
+        "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php",
+        "group": "provider-and-worker-recovery",
+        "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php",
+        "group": "provider-and-worker-recovery",
+        "target": "core-test-regression"
+      },
+      {
+        "file": "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php",
         "group": "provider-and-worker-recovery",
         "target": "core-test-regression"
       },
@@ -3265,8 +3310,20 @@
       "names_sha256": "a93cbd736561ab10dfc102e2371d926c07fa4ccb6b9dade7e3ad77208dd149af"
     },
     "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php": {
-      "count": 9,
-      "names_sha256": "63d15bd6710d9177d6544ff849febba4d7fa8fcbad997144ede042b7f5535ecc"
+      "count": 2,
+      "names_sha256": "343127c9bba24ce23a7c3cff2ed31b4e7db851b6d900dc361ddbe766e067915a"
+    },
+    "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php": {
+      "count": 2,
+      "names_sha256": "94ef6bd76b77690a7c718b9db52c6bf21b142e8d91ae4015fb9a7776aa2fca6f"
+    },
+    "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php": {
+      "count": 2,
+      "names_sha256": "184d55ed6a8b97b8f1b5f7a2f67f8ec98d83b7b7cc34862aba8b6aee7076c3d3"
+    },
+    "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php": {
+      "count": 3,
+      "names_sha256": "2f5ad6b493071efd09df4d7b34b201e270331213ff062bee9414b3507dfd693e"
     },
     "tests/Integration/ProcessCore/Faults/DatabaseDisconnectTest.php": {
       "count": 1,
@@ -3514,8 +3571,20 @@
         "names_sha256": "a93cbd736561ab10dfc102e2371d926c07fa4ccb6b9dade7e3ad77208dd149af"
       },
       "tests/Integration/ProcessCore/Faults/HorizonCrashTest.php": {
-        "count": 9,
-        "names_sha256": "63d15bd6710d9177d6544ff849febba4d7fa8fcbad997144ede042b7f5535ecc"
+        "count": 2,
+        "names_sha256": "343127c9bba24ce23a7c3cff2ed31b4e7db851b6d900dc361ddbe766e067915a"
+      },
+      "tests/Integration/ProcessCore/Faults/HorizonCrashSendTest.php": {
+        "count": 2,
+        "names_sha256": "94ef6bd76b77690a7c718b9db52c6bf21b142e8d91ae4015fb9a7776aa2fca6f"
+      },
+      "tests/Integration/ProcessCore/Faults/HorizonCrashFinalizeTest.php": {
+        "count": 2,
+        "names_sha256": "184d55ed6a8b97b8f1b5f7a2f67f8ec98d83b7b7cc34862aba8b6aee7076c3d3"
+      },
+      "tests/Integration/ProcessCore/Faults/HorizonCrashContinuationTest.php": {
+        "count": 3,
+        "names_sha256": "2f5ad6b493071efd09df4d7b34b201e270331213ff062bee9414b3507dfd693e"
       },
       "tests/Integration/ProcessCore/Faults/DatabaseDisconnectTest.php": {
         "count": 1,

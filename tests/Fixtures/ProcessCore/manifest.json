@@ -32,7 +32,7 @@
                 "T46",
                 "T48"
             ],
-            "sha256": "6c1247939143837d5837a362f9f35c3e3006feb7a0363aa560769d5920854153",
+            "sha256": "e3559e780bd23b465130f41dfbc38d9981aca81060c32cc55a2250c4af3d89e4",
             "original_path": "tests/Fixtures/ProcessCore/acceptance-report-v1.json",
             "original_sha256": "e9cc93686f6b58cbbc5d2df8902d916ac16abb7e844edd878ad2baaff7c1c5f7",
             "current_change_reason": "Semantic test naming and current reference refresh; historical provenance retained.",
@@ -61,7 +61,7 @@
                 "T22",
                 "T34"
             ],
-            "sha256": "d743589b8f3ae05d1551bd2c0002e9ab0aa850833f11884d94c4c2f98c445728",
+            "sha256": "966346691c4101a2807fadd9bc4a1a5d5c3713095648f29b8df7f7a8f3c74c4f",
             "original_path": "tests/Fixtures/ProcessCore/p318-acceptance-v1.json",
             "original_sha256": "df0d7c221bf913b7a756eac939263a7c8c2bcb1059507b7993de73a85531fef8",
             "current_change_reason": "Semantic test naming and current reference refresh; historical provenance retained."
