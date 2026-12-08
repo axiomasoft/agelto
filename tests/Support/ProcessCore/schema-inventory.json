@@ -884,7 +884,7 @@
         },
         {
             "path": "database/migrations/2026_12_08_100000_add_webhook_event_ids_to_llm_async_operations.php",
-            "sha256": "3d7a6d7b4296fca9a646cd12946e354f03e850b9e67f8ab18ac7587ab4e81658",
+            "sha256": "7be8fbcf510d2ee22b57b53efa88de537fa8f842eab58e410aeabab42d50f372",
             "action": "alter",
             "owner_item": "P2.3",
             "reason": "Add durable webhook_event_ids jsonb deduplication column to llm_async_operations seeded from last_webhook_event_id."
