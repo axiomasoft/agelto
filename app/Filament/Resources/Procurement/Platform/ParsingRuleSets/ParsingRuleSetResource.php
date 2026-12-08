@@ -12,6 +12,7 @@ use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\RelationManagers
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Schemas\ParsingRuleSetForm;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Schemas\ParsingRuleSetInfolist;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Tables\ParsingRuleSetsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Parsing\ParsingRuleSet;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -32,7 +33,7 @@ class ParsingRuleSetResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedAdjustmentsHorizontal;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Площадки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Platforms;
 
     protected static ?int $navigationSort = 50;
 

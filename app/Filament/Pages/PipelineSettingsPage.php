@@ -6,6 +6,7 @@ namespace App\Filament\Pages;
 
 use App\Actions\Admin\SavePipelineSettingsAction;
 use App\Enums\Telemetry\LogChannel;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\LlmModel;
 use App\Settings\EstimateParsingSettings;
 use AzGuard\Filament\Concerns\AuthorizesPage;
@@ -42,7 +43,7 @@ final class PipelineSettingsPage extends Page
 
     protected static ?string $slug = 'pipeline-settings';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Система';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::System;
 
     protected static ?int $navigationSort = 10;
 

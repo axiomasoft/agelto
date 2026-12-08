@@ -12,6 +12,7 @@ use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\RelationManagers\E
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Schemas\ParsingDictionaryForm;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Schemas\ParsingDictionaryInfolist;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Tables\ParsingDictionariesTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\ParsingDictionary;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -32,9 +33,9 @@ class ParsingDictionaryResource extends Resource
 
     protected static ?string $model = ParsingDictionary::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiPrompts;
 
-    protected static ?int $navigationSort = 45;
+    protected static ?int $navigationSort = 30;
 
     protected static ?string $navigationLabel = 'Словари парсинга';
 

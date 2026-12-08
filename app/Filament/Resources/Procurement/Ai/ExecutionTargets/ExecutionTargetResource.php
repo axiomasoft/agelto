@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\ExecutionTargets;
 
 use App\Filament\Resources\Procurement\Ai\ExecutionTargets\Pages\ListExecutionTargets;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\ExecutionTarget;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use Filament\Actions\EditAction;
@@ -23,11 +24,11 @@ final class ExecutionTargetResource extends Resource
 
     protected static ?string $model = ExecutionTarget::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiConnections;
 
     protected static ?string $navigationLabel = 'Доступные агенты';
 
-    protected static ?int $navigationSort = 60;
+    protected static ?int $navigationSort = 40;
 
     protected static ?string $pluralModelLabel = 'Цели AgentHub';
 

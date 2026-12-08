@@ -12,6 +12,7 @@ use App\Filament\Resources\Procurement\Ai\LlmAccounts\RelationManagers\QuotaSnap
 use App\Filament\Resources\Procurement\Ai\LlmAccounts\Schemas\LlmAccountForm;
 use App\Filament\Resources\Procurement\Ai\LlmAccounts\Schemas\LlmAccountInfolist;
 use App\Filament\Resources\Procurement\Ai\LlmAccounts\Tables\LlmAccountsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\LlmAccount;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -32,11 +33,11 @@ class LlmAccountResource extends Resource
 
     protected static ?string $model = LlmAccount::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiConnections;
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 30;
 
-    protected static ?string $navigationLabel = 'Аккаунты и квоты ИИ';
+    protected static ?string $navigationLabel = 'Аккаунты и квоты';
 
     protected static ?string $modelLabel = 'аккаунт ИИ';
 

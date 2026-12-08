@@ -11,6 +11,7 @@ use App\Filament\Resources\Procurement\Ai\Prompts\Pages\ViewPrompt;
 use App\Filament\Resources\Procurement\Ai\Prompts\Schemas\PromptForm;
 use App\Filament\Resources\Procurement\Ai\Prompts\Schemas\PromptInfolist;
 use App\Filament\Resources\Procurement\Ai\Prompts\Tables\PromptsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\Prompt;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -33,9 +34,9 @@ class PromptResource extends Resource
 
     protected static ?string $model = Prompt::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Настройка ИИ';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiPrompts;
 
-    protected static ?int $navigationSort = 30;
+    protected static ?int $navigationSort = 10;
 
     protected static ?string $navigationLabel = 'Инструкции';
 

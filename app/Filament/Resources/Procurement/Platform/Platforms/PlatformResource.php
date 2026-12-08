@@ -9,6 +9,7 @@ use App\Filament\Resources\Procurement\Platform\Platforms\Pages\EditPlatform;
 use App\Filament\Resources\Procurement\Platform\Platforms\Pages\ListPlatforms;
 use App\Filament\Resources\Procurement\Platform\Platforms\Schemas\PlatformForm;
 use App\Filament\Resources\Procurement\Platform\Platforms\Tables\PlatformsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Platform\Platform;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -25,7 +26,7 @@ class PlatformResource extends Resource
 
     protected static ?string $model = Platform::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Площадки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Platforms;
 
     protected static ?int $navigationSort = 10;
 

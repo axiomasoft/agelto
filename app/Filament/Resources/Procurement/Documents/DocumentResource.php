@@ -12,6 +12,7 @@ use App\Filament\Resources\Procurement\Documents\RelationManagers\AnalysisHistor
 use App\Filament\Resources\Procurement\Documents\RelationManagers\ChildDocumentsRelationManager;
 use App\Filament\Resources\Procurement\Documents\Schemas\DocumentInfolist;
 use App\Filament\Resources\Procurement\Documents\Tables\DocumentsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Document\Document;
 use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
@@ -37,7 +38,7 @@ final class DocumentResource extends Resource implements HasOwnerVisibilityQuery
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedDocumentDuplicate;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Закупки';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Procurements;
 
     protected static ?int $navigationSort = 15;
 

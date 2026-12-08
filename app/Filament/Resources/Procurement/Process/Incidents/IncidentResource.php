@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Process\Incidents;
 
 use App\Filament\Resources\Procurement\Process\Incidents\Pages\ListIncidents;
 use App\Filament\Resources\Procurement\Process\Incidents\Tables\IncidentsTable;
+use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Process\Incident;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -27,7 +28,7 @@ final class IncidentResource extends Resource
 
     protected static ?string $model = Incident::class;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Сбор и обработка';
+    protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::Processing;
 
     protected static ?int $navigationSort = 40;
 
