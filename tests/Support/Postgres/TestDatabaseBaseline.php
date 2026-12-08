@@ -29,12 +29,14 @@ final class TestDatabaseBaseline
      * @param  list<string>  $tables  every ordinary table of the schema
      * @param  array<string, list<string>>  $seeded  COPY text rows per table, parents before children
      * @param  array<string, array{value: int, called: bool}>  $sequences
+     * @param  array<string, string>  $digests  content digest per seeded table
      */
     private function __construct(
         private readonly string $fingerprint,
         private readonly array $tables,
         private readonly array $seeded,
         private readonly array $sequences,
+        private readonly array $digests,
     ) {}
 
     public static function capture(Connection $connection): void
@@ -64,7 +66,24 @@ final class TestDatabaseBaseline
             $seeded[$table] = array_values($rows);
         }
 
-        self::$baselines[self::key($connection)] = new self(self::fingerprint($connection), $tables, $seeded, self::sequences($connection));
+        self::$baselines[self::key($connection)] = new self(self::fingerprint($connection), $tables, $seeded, self::sequences($connection),
+            self::digests($connection, array_keys($seeded)));
+    }
+
+    /**
+     * True when the database still holds exactly the captured migrated rows. A test whose child
+     * processes or autocommit statements wrote rows while the wrapping transaction stayed open is
+     * never flagged by Laravel, so the next test of the worker would inherit those rows.
+     */
+    public static function isPristine(Connection $connection): bool
+    {
+        $baseline = self::$baselines[self::key($connection)] ?? null;
+        if ($baseline === null) {
+            return true;
+        }
+
+        return array_diff(self::nonEmpty($connection, $baseline->tables), array_keys($baseline->seeded)) === []
+            && self::digests($connection, array_keys($baseline->seeded)) === $baseline->digests;
     }
 
     /** Returns false when no baseline matches the current schema; the caller migrates instead. */
@@ -100,6 +119,22 @@ final class TestDatabaseBaseline
         });
 
         return true;
+    }
+
+    /**
+     * @param  list<string>  $tables
+     * @return array<string, string>
+     */
+    private static function digests(Connection $connection, array $tables): array
+    {
+        $digests = [];
+        foreach ($tables as $table) {
+            $digests[$table] = (string) $connection->scalar(
+                'SELECT md5(coalesce(string_agg(t::text, \'\' ORDER BY t::text), \'\')) FROM '.self::quote($table).' t'
+            );
+        }
+
+        return $digests;
     }
 
     private static function pdo(Connection $connection): ?Pgsql

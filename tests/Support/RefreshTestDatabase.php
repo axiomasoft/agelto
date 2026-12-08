@@ -27,6 +27,9 @@ trait RefreshTestDatabase
 
     protected function refreshTestDatabase(): void
     {
+        if (RefreshDatabaseState::$migrated && ! $this->databaseIsPristine()) {
+            RefreshDatabaseState::$migrated = false;
+        }
         if (! RefreshDatabaseState::$migrated && $this->restoreDatabaseBaselines()) {
             RefreshDatabaseState::$migrated = true;
         }
@@ -44,6 +47,17 @@ trait RefreshTestDatabase
                 RefreshDatabaseState::$migrated = false;
             });
         }
+    }
+
+    private function databaseIsPristine(): bool
+    {
+        foreach ($this->transactedConnections() as $connection) {
+            if (! TestDatabaseBaseline::isPristine($connection)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function restoreDatabaseBaselines(): bool

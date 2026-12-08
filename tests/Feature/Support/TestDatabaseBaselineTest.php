@@ -46,3 +46,17 @@ test('после отказа baseline следующий тест работа�
     expect(DB::getSchemaBuilder()->hasTable('baseline_drift_probe'))->toBeFalse()
         ->and(DB::table('prc_settings')->count())->toBeGreaterThan(0);
 });
+
+test('isPristine замечает строки, записанные без закрытия обёртки, и изменение seeded строк', function () {
+    $row = DB::table('prc_settings')->orderBy('id')->first();
+    expect(TestDatabaseBaseline::isPristine(DB::connection()))->toBeTrue();
+
+    DB::table('cache')->insert(['key' => 'pristine-probe', 'value' => 'inside wrapper', 'expiration' => 1]);
+    expect(TestDatabaseBaseline::isPristine(DB::connection()))->toBeFalse();
+
+    DB::table('cache')->delete();
+    expect(TestDatabaseBaseline::isPristine(DB::connection()))->toBeTrue();
+
+    DB::table('prc_settings')->where('id', $row->id)->update(['payload' => '"changed"']);
+    expect(TestDatabaseBaseline::isPristine(DB::connection()))->toBeFalse();
+});
