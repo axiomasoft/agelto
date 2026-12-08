@@ -278,7 +278,7 @@
         {
             "provenance": "versioned AgentHub wire contract v2",
             "runtime": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json",
-            "sha256": "e926892c2ab1216dcc371d5755888a7a9b74eaa943d000c368809684b2e989ac",
+            "sha256": "f4f03c4c6212f29178df96d2b510aa77a6a548b1f8ef1b6d4398a1827b9e0531",
             "source": "resources/ai/schemas/agelto_attached_estimate_result.v2.schema.json"
         },
         {
@@ -290,7 +290,7 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/estimates/ai/prompts/extraction-column-mapper/0-extraction-column-mapper.md",
-            "sha256": "9a968638cf4c39bc81c976ad31191196863507570a415ebf3a15c88933e30ebc",
+            "sha256": "dd2b12a7b7c435d042eb4e6415925defeac5044e4da8b7f22113c2dd92aa6bb9",
             "source": "resources/estimates/ai/prompts/extraction-column-mapper/0-extraction-column-mapper.md"
         },
         {
