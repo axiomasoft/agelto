@@ -860,6 +860,21 @@ def bounded_pest(folder, name, command, log_path, options=()):
     return result
 
 
+def pest_passes(name, parallel, selected):
+    """The Pest invocations of one suite as (file label, selection, parallel workers).
+
+    Parallel workers each get their own database, but Integration tests drive OS processes against the
+    serial database and wipe it, so under workers they follow in a serial pass of their own.
+    """
+    if name == "shard" and parallel is not None:
+        return [("", [FAST_TESTSUITES], parallel), ("-integration", ["--testsuite=Integration"], None)]
+    if selected is not None:
+        return [("", selected, parallel)]
+    selection = (["--testsuite=Unit"] if name == "unit" else [REGRESSION_TESTSUITES] if name == "regression"
+                 else [FAST_TESTSUITES] if name == "fast" else SUITE_PATHS.get(name, []))
+    return [("", selection, parallel)]
+
+
 def suite(folder, name):
     verify_composer_install()
     selected = [single_test_path()] if name == "file" else None
@@ -877,27 +892,12 @@ def suite(folder, name):
     if name == "unit":
         fixture_proof(folder)
     prepare_runtime()
-    junit = f"storage/app/testing/process-core/{folder.name}-{name}.xml"
     # Keep the isolated runner bounded cleanly without inheriting a low 256 MiB CLI limit.
-    command = ["php", "-d", "memory_limit=1G"]
+    base = ["php", "-d", "memory_limit=1G"]
     if name == "tia":
         # Pest restarts with just pcov.directory unless it already matches the project root.
-        command += ["-d", "pcov.enabled=1", "-d", "pcov.directory=/var/www/html",
-                    "-d", "pcov.exclude=~(vendor|storage|node_modules)~"]
-    command += ["./vendor/bin/pest", "--compact", "--log-junit=" + junit]
-    if parallel is not None:
-        command += ["--parallel", f"--processes={parallel}"]
-    command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
-    if name == "shard":
-        # Fault tests kill real worker processes, so they never share a rig with parallel
-        # workers. The faults job runs them on its own rig.
-        command += ["--exclude-group=" + FAULTS_GROUP]
-    if shard is not None:
-        command += ["--ci", "--shard=" + shard]
-    command += selected if selected is not None else (["--testsuite=Unit"] if name == "unit"
-                                                      else [REGRESSION_TESTSUITES] if name == "regression"
-                                                      else [FAST_TESTSUITES] if name == "fast"
-                                                      else SUITE_PATHS.get(name, []))
+        base += ["-d", "pcov.enabled=1", "-d", "pcov.directory=/var/www/html",
+                 "-d", "pcov.exclude=~(vendor|storage|node_modules)~"]
     options = []
     if name == "tia":
         tia_home = prepare_tia(folder)
@@ -910,21 +910,38 @@ def suite(folder, name):
                    "PROCESS_CORE_EVIDENCE_PATH=/var/www/html/storage/app/testing/process-core/" + folder.name + "-load.json"]
     elif small_load:
         options = ["-e", "PROCESS_CORE_EVIDENCE_PATH=/var/www/html/storage/app/testing/process-core/" + folder.name + "-load.json"]
-    result = bounded_pest(folder, name, command, folder / (name + ".log"), options)
-    junit_file = folder / "junit.xml"
-    copied = compose("cp", f"app:/var/www/html/{junit}", str(junit_file), check=False)
-    require(copied.returncode == 0 and junit_file.is_file() and junit_file.stat().st_size > 0,
-            f"{name} produced no JUnit report (Pest exit {result.returncode}); see {name}.log")
-    tree = ET.parse(junit_file)
-    cases = [{"class": c.get("classname"), "name": c.get("name"), "file": c.get("file"),
-              "status": "failed" if c.find("failure") is not None or c.find("error") is not None
-              else "skipped" if c.find("skipped") is not None else "passed"}
-             for c in tree.iter("testcase")]
+    results = []
+    trees = []
+    cases = []
+    for label, selection, workers in pest_passes(name, parallel, selected):
+        junit = f"storage/app/testing/process-core/{folder.name}-{name}{label}.xml"
+        command = [*base, "./vendor/bin/pest", "--compact", "--log-junit=" + junit]
+        if workers is not None:
+            command += ["--parallel", f"--processes={workers}"]
+        command += ["--tia", "--fresh", "--ci"] if name == "tia" else ["--no-tia"]
+        if name == "shard":
+            # Fault tests kill real worker processes, so they never share a rig with parallel
+            # workers. The faults job runs them on its own rig.
+            command += ["--exclude-group=" + FAULTS_GROUP]
+        if shard is not None:
+            command += ["--ci", "--shard=" + shard]
+        command += selection
+        results.append(bounded_pest(folder, name, command, folder / (name + label + ".log"), options))
+        junit_file = folder / f"junit{label}.xml"
+        copied = compose("cp", f"app:/var/www/html/{junit}", str(junit_file), check=False)
+        require(copied.returncode == 0 and junit_file.is_file() and junit_file.stat().st_size > 0,
+                f"{name} produced no JUnit report (Pest exit {results[-1].returncode}); see {name}{label}.log")
+        trees.append(ET.parse(junit_file))
+        cases += [{"class": c.get("classname"), "name": c.get("name"), "file": c.get("file"),
+                   "status": "failed" if c.find("failure") is not None or c.find("error") is not None
+                   else "skipped" if c.find("skipped") is not None else "passed"}
+                  for c in trees[-1].iter("testcase")]
+    result = next((item for item in results if item.returncode != 0), results[-1])
     write_json(folder / "executed-scenarios.json", cases)
     require(cases and any(c["status"] == "passed" for c in cases), "empty test selection")
     require(result.returncode == 0, f"{name} failed; see {folder}")
     require(all(c["status"] == "passed" for c in cases), "baseline contains failed/skipped scenarios")
-    require(sum(int(c.get("assertions", "0")) for c in tree.iter("testcase")) > 0,
+    require(sum(int(c.get("assertions", "0")) for tree in trees for c in tree.iter("testcase")) > 0,
             "suite executed no assertions")
     if name == "tia":
         export_tia(folder, tia_home)

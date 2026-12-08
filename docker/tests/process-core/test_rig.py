@@ -136,23 +136,35 @@ class RigGuardsTest(unittest.TestCase):
                 if args[0] == "cp":
                     suite = rig.ET.Element("testsuite")
                     rig.ET.SubElement(suite, "testcase", name="case", assertions="1")
-                    rig.ET.ElementTree(suite).write(folder / "junit.xml")
+                    rig.ET.ElementTree(suite).write(args[2])
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
             compose.side_effect = execute
             rig.suite(folder, name)
-            return next(command for command in commands if command[0] == "exec")
+            return [command for command in commands if command[0] == "exec"]
+
+    def run_suite_command(self, name, environment):
+        (command,) = self.run_suite_commands(name, environment)
+        return command
 
     def test_шард_исключает_падения_и_работает_параллельно(self):
-        pest = self.run_suite_commands("shard", {"SHARD": "2/4", "CORE_TEST_PARALLEL": "4"})
-        for argument in ("--shard=2/4", "--exclude-group=faults", "--parallel", "--processes=4"):
+        pest, _ = self.run_suite_commands("shard", {"SHARD": "2/4", "CORE_TEST_PARALLEL": "4"})
+        for argument in ("--shard=2/4", "--exclude-group=faults", "--parallel", "--processes=4", "--testsuite=Unit,Feature"):
             self.assertIn(argument, pest)
 
+    def test_integration_шарда_идёт_отдельным_последовательным_проходом(self):
+        # Integration tests wipe the serial database and spawn OS processes, so workers must not share them.
+        _, integration = self.run_suite_commands("shard", {"SHARD": "3/4", "CORE_TEST_PARALLEL": "4"})
+        for argument in ("--shard=3/4", "--exclude-group=faults", "--testsuite=Integration"):
+            self.assertIn(argument, integration)
+        self.assertNotIn("--parallel", integration)
+        self.assertEqual(self.run_suite_command("shard", {"SHARD": "3/4", "CORE_TEST_PARALLEL": ""}).count("--parallel"), 0)
+
     def test_набор_падений_выполняет_все_свои_файлы_и_делится_только_по_запросу(self):
-        whole = self.run_suite_commands("faults", {"SHARD": ""})
+        whole = self.run_suite_command("faults", {"SHARD": ""})
         self.assertFalse([argument for argument in whole if argument.startswith(("--shard", "--exclude-group"))])
         self.assertEqual(list(whole[-len(rig.SUITE_PATHS["faults"]):]), rig.SUITE_PATHS["faults"])
-        half = self.run_suite_commands("faults", {"SHARD": "1/2"})
+        half = self.run_suite_command("faults", {"SHARD": "1/2"})
         self.assertIn("--shard=1/2", half)
         self.assertNotIn("--parallel", half)
         self.assertEqual(list(half[-len(rig.SUITE_PATHS["faults"]):]), rig.SUITE_PATHS["faults"])
