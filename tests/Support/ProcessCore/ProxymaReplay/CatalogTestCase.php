@@ -66,7 +66,11 @@ trait NativePackageReplay
         }
         $this->replayOriginalConnection = DB::getDefaultConnection();
         $configuration = DB::connection()->getConfig();
-        $this->fixtureSchema = self::$migratedReplaySchema ??= 'pxm_t_'.bin2hex(random_bytes(8));
+        if (self::$migratedReplaySchema === null) {
+            self::$migratedReplaySchema = 'pxm_t_'.bin2hex(random_bytes(8));
+            self::dropReplaySchemaAtShutdown(self::$migratedReplaySchema, $configuration);
+        }
+        $this->fixtureSchema = self::$migratedReplaySchema;
         DB::statement('CREATE SCHEMA IF NOT EXISTS '.$this->fixtureSchema);
         $configuration['search_path'] = $this->fixtureSchema;
         config(['database.connections.proxyma_replay' => $configuration, 'proxyma.connection' => 'proxyma_replay',
@@ -118,6 +122,28 @@ trait NativePackageReplay
             putenv("{$key}={$value}");
             $_ENV[$key] = $_SERVER[$key] = $value;
         }
+    }
+
+    /**
+     * The replay schema lives for the whole process (it is migrated once). Without this every
+     * process left a pxm_t_* schema behind in the test database, one per run.
+     *
+     * @param  array<string, mixed>  $configuration
+     */
+    private static function dropReplaySchemaAtShutdown(string $schema, array $configuration): void
+    {
+        register_shutdown_function(static function () use ($schema, $configuration): void {
+            if (preg_match('/^pxm_t_[a-f0-9]{16}$/D', $schema) !== 1 || ! str_starts_with((string) $configuration['database'], 'agelto_test')) {
+                return;
+            }
+            try {
+                $pdo = new \PDO('pgsql:host='.$configuration['host'].';port='.$configuration['port'].';dbname='.$configuration['database'],
+                    (string) $configuration['username'], (string) $configuration['password']);
+                $pdo->exec('DROP SCHEMA IF EXISTS '.$schema.' CASCADE');
+            } catch (\Throwable) {
+                // Best effort: a failed cleanup must not fail the run.
+            }
+        });
     }
 
     private function consumerMigrationPath(): string
