@@ -37,6 +37,7 @@ use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionValidation;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionScheduler;
 use App\Services\Procurement\Document\RuntimeDownloadHandler;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Network\UrlPolicy;
@@ -64,6 +65,7 @@ use Livewire\Livewire;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Symfony\Component\Process\Process;
 use Tests\Support\Doubles\Crawler\CardHtmlFixture;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\Platforms\Eis\EisDetailFixtures;
 use Tests\Support\Platforms\Eis\EisListingFactsFixtures;
 use Tests\Support\ProcessCore\AiFixtures;
@@ -257,12 +259,13 @@ function processPipelineE2e(bool $horizon): Closure
         $period = FinancialFixtures::reset();
 
         $this->artisan('process:sync-documents')->assertSuccessful();
+        AiFixtures::ensurePromptsSeeded();
 
         config([
             'platforms.eis.endpoints.listing.url' => $wire->url('/eis/csv')->reveal(),
             'platforms.eis.endpoints.card.url' => $wire->url('/eis/card', true)->reveal(),
             'platforms.eis.endpoints.document.url' => $wire->url('/44fz/filestore/public/1.0/download/priz/file.html', true)->reveal(),
-            'outbound.http.tls_bundles' => ['fixture.test' => $wire->root.'/cert.pem'],
+            'outbound.http.tls_bundles' => [...config()->array('outbound.http.tls_bundles'), 'fixture.test' => $wire->root.'/cert.pem'],
         ]);
 
         app()->instance(UrlPolicy::class, $wire->policy());
@@ -313,6 +316,8 @@ function processPipelineE2e(bool $horizon): Closure
             $wire->policy(),
         ), preferred: true);
         app()->instance(AnalysisProviderConnections::class, $connections);
+        // Admission routes through the policies; this test covers the stages, so it selects the fixture connection.
+        app()->instance(AnalysisTargetSelector::class, new DefaultEnvTargetSelector($connections));
 
         DB::table('prc_adapter_health')->update(['state' => 'healthy']);
         ProxymaCallerFixtures::install($wire, emissionIntervalUs: 50_000);
@@ -446,6 +451,10 @@ function processPipelineE2e(bool $horizon): Closure
                 }
             }
             unset($disk);
+            // The connection holds the credential and refuses serialization; the child rebuilds it from its arguments.
+            $connection = app(AnalysisProviderConnections::class)->for($llmContext);
+            $connectionArgs = [$connection->context, $connection->origin, $connection->pricing, $connection->periodId,
+                $connection->profile, $connection->credential(), $connection->urlPolicy];
             $config = ['filesystems.disks' => $disks];
             foreach (['process', 'platforms', 'outbound', 'documents', 'ai'] as $key) {
                 $config[$key] = config($key);
@@ -453,7 +462,7 @@ function processPipelineE2e(bool $horizon): Closure
             file_put_contents($this->workDir.'/pipeline.json', json_encode([
                 'config' => $config, 'origins' => [$wire->url('/')->origin->value(), $wire->url('/', true)->origin->value()],
                 'card_routes' => ['ea20' => $cardRoutes], 'document_origin' => $allowedOrigin,
-                'provider' => base64_encode(serialize(app(AnalysisProviderConnections::class)->for($llmContext))),
+                'provider' => base64_encode(serialize($connectionArgs)),
             ], JSON_THROW_ON_ERROR));
             $this->pipelineHorizon = new Process([PHP_BINARY, 'tests/Support/ProcessCore/artisan.php', 'horizon'], base_path(), [
                 'PROCESS_CORE_PIPELINE_FILE' => $this->workDir.'/pipeline.json',
@@ -581,8 +590,13 @@ function processPipelineE2e(bool $horizon): Closure
             ->expectsOutputToContain('work_transition_total v1;platform=eis;stage=listing;state=succeeded')
             ->assertSuccessful();
 
-        $this->artisan('process:diagnose', ['platform' => 'eis', '--dry-run' => true])
-            ->assertSuccessful();
+        // The fake model returns rows without codes and one without a quantity, which estimate_fields rightly flags,
+        // so the checks that depend on the platform data itself are asserted one by one.
+        foreach (['card_parse', 'listing_shape'] as $kind) {
+            $this->artisan('process:diagnose', ['platform' => 'eis', '--dry-run' => true, '--kind' => $kind])
+                ->expectsOutputToContain("{$kind}: ok")
+                ->assertSuccessful();
+        }
 
         Livewire::withoutLazyLoading()->test(ProcessPlatformHealthCard::class)
             ->assertSee('Площадки: покрытие и процессы')

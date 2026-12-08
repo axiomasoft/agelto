@@ -16,6 +16,7 @@ use App\Services\Llm\Providers\GeminiWireCodec;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionValidation;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;
 use App\Services\Procurement\Document\RuntimeDownloadHandler;
+use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Platform\Contracts\DocumentUrlPolicy;
@@ -26,6 +27,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Horizon\SupervisorCommandString;
 use Laravel\Horizon\WorkerCommandString;
+use Tests\Support\Doubles\DefaultEnvTargetSelector;
 
 /** Rebuild the exact existing local EIS/OCR/fake-Gemini workflow in real Horizon children. */
 final class PipelineHorizonRuntime
@@ -67,13 +69,15 @@ final class PipelineHorizonRuntime
             catalog: $app->make(SourceCatalogRepository::class),
             urls: $policy,
         ));
-        $connection = unserialize(base64_decode($spec['provider']), ['allowed_classes' => true]);
-        if (! $connection instanceof AnalysisProviderConnection) {
+        $connectionArgs = unserialize(base64_decode($spec['provider']), ['allowed_classes' => true]);
+        if (! is_array($connectionArgs) || ! array_is_list($connectionArgs)) {
             throw new \LogicException('Invalid isolated provider fixture.');
         }
+        $connection = new AnalysisProviderConnection(...$connectionArgs);
         $connections = new AnalysisProviderConnections;
         $connections->register($connection, preferred: true);
         app()->instance(AnalysisProviderConnections::class, $connections);
+        app()->instance(AnalysisTargetSelector::class, new DefaultEnvTargetSelector($connections));
         app(ReceiptPolicies::class)->register('fixture-provider', new GeminiAssetReceiptPolicy);
         app(ProviderCodecs::class)->register('fixture-provider', new GeminiWireCodec);
         app()->forgetInstance(StageRegistry::class);
