@@ -41,6 +41,7 @@ use Proxyma\Infrastructure\Database\DatabaseCatalogQueries;
 use Proxyma\Infrastructure\Database\DemandRepository;
 use Proxyma\Infrastructure\Database\PermitRepository;
 use Proxyma\Tests\Support\FixtureWorkBudget;
+use Tests\Support\ProcessCore\ProxymaReplay\ReplayDatabase;
 
 require dirname(__DIR__, 4).'/vendor/autoload.php';
 require __DIR__.'/DemandFixtures.php';
@@ -51,17 +52,18 @@ if (preg_match('/^pxm_t_[a-f0-9]{16}$/D', $schema) !== 1 || ! in_array($payload[
     || ! in_array($payload['label'], ['one', 'two'], true)) {
     throw new RuntimeException('Invalid reservation worker fixture.');
 }
-if (getenv('PROCESS_CORE_TEST') !== '1' || ! str_ends_with((string) getenv('PROXYMA_REPLAY_DSN'), ';dbname=agelto_test')) {
+$database = getenv('PROCESS_CORE_TEST') === '1' ? ReplayDatabase::fromDsn((string) getenv('PROXYMA_REPLAY_DSN')) : null;
+if ($database === null) {
     throw new RuntimeException('Worker requires canonical isolated replay DSN.');
 }
 $pdo = new PDO(getenv('PROXYMA_REPLAY_DSN'), getenv('PROXYMA_REPLAY_USER'), getenv('PROXYMA_REPLAY_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-if ($pdo->query('SELECT current_database()')->fetchColumn() !== 'agelto_test') {
+if ($pdo->query('SELECT current_database()')->fetchColumn() !== $database) {
     throw new RuntimeException('Worker database identity mismatch.');
 }
 $pdo->exec('SET search_path TO '.$schema);
 $pdo->exec("SET statement_timeout = '8s'");
 $pdo->prepare("SELECT set_config('application_name', ?, false)")->execute(['proxyma-p33-'.$schema.'-'.$payload['label']]);
-$db = new PostgresConnection($pdo, 'agelto_test', '', ['driver' => 'pgsql', 'name' => 'worker']);
+$db = new PostgresConnection($pdo, $database, '', ['driver' => 'pgsql', 'name' => 'worker']);
 $db->setTransactionManager($manager = new DatabaseTransactionsManager);
 $scope = new ConnectionScope($db, $manager);
 $transactions = new TransactionCoordinator($scope);

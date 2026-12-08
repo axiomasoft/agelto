@@ -21,7 +21,7 @@ final class WireServer
     public function __construct()
     {
         if (getenv('PROCESS_CORE_TEST') !== '1' || ! app()->environment('testing')
-            || DB::selectOne('SELECT current_database() AS db')->db !== 'agelto_test') {
+            || ! ReplayDatabase::isIsolated((string) DB::selectOne('SELECT current_database() AS db')->db)) {
             throw new RuntimeException('Wire replay requires the isolated agelto_test rig.');
         }
         $this->root = sys_get_temp_dir().'/proxyma-wire-'.bin2hex(random_bytes(8));

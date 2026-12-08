@@ -8,6 +8,7 @@ use Illuminate\Database\Connection;
 use PDO;
 use RuntimeException;
 use Symfony\Component\Process\Process;
+use Tests\Support\ProcessCore\ProxymaReplay\ReplayDatabase;
 
 /** Test-only processes and real PG barriers; trace never contains bindings or wire material. */
 final class ConcurrentWorkers
@@ -47,11 +48,12 @@ final class ConcurrentWorkers
 
     private function pdo(): PDO
     {
-        if (getenv('PROCESS_CORE_TEST') !== '1' || ! str_ends_with((string) getenv('PROXYMA_REPLAY_DSN'), ';dbname=agelto_test')) {
+        $database = getenv('PROCESS_CORE_TEST') === '1' ? ReplayDatabase::fromDsn((string) getenv('PROXYMA_REPLAY_DSN')) : null;
+        if ($database === null) {
             throw new RuntimeException('Authority workers require the isolated agelto_test replay.');
         }
         $pdo = new PDO(getenv('PROXYMA_REPLAY_DSN'), getenv('PROXYMA_REPLAY_USER'), getenv('PROXYMA_REPLAY_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        if ($pdo->query('SELECT current_database()')->fetchColumn() !== 'agelto_test') {
+        if ($pdo->query('SELECT current_database()')->fetchColumn() !== $database) {
             throw new RuntimeException('Unexpected authority worker database.');
         }
         $pdo->exec('SET search_path TO '.$this->schema.',pg_catalog');
