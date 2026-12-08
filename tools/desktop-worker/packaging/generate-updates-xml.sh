@@ -6,7 +6,7 @@ set -euo pipefail
 #   /usr/bin/yandex-browser --pack-extension=/path/to/tools/desktop-worker/extension \
 #     --pack-extension-key=/secure/path/agelto-extension.pem
 
-EXT_ID="decojboedmjojiohafogfjiginklijdh"
+EXT_ID="dppclpdomednagohpngppiegpldkpofa"
 VERSION="${1:-1.1.0}"
 CRX_URL="${2:-}"
 

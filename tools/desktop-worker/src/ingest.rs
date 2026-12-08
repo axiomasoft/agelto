@@ -17,7 +17,7 @@ use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-pub const EXPECTED_EXTENSION_ORIGIN: &str = "chrome-extension://decojboedmjojiohafogfjiginklijdh";
+pub const EXPECTED_EXTENSION_ORIGIN: &str = "chrome-extension://dppclpdomednagohpngppiegpldkpofa";
 pub const MAX_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 pub const ANUBIS_PREFIX_BYTES: usize = 8 * 1024;
 

@@ -9,7 +9,7 @@ set -euo pipefail
 #   sudo ./install-yandex-policy.sh --update-url https://internal.example/agelto/updates.xml
 #   ./install-yandex-policy.sh --update-url http://127.0.0.1:8787/updates.xml --policy-dir /tmp/test-policy
 
-EXT_ID="decojboedmjojiohafogfjiginklijdh"
+EXT_ID="dppclpdomednagohpngppiegpldkpofa"
 UPDATE_URL=""
 POLICY_DIR="/etc/opt/yandex/browser/policies/managed"
 

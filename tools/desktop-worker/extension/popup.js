@@ -35,12 +35,16 @@ async function refresh() {
     const state = await request({method:'status'});
     work = state.work;
     const proxyNote = formatProxyNote(state.proxy);
+    const policyNote =
+        state.managedPolicy && state.managedPolicy.ok === false
+            ? ' ⚠ Политика браузера не установлена (после перезапуска расширение может отключиться).'
+            : '';
     status.textContent = 'Профиль ' + state.profile + '. ' +
         (state.maintenance
             ? 'ЕИС на обслуживании.'
             : work
                 ? 'Задание получено.'
-                : 'Нет ожидающих заданий.') + proxyNote;
+                : 'Нет ожидающих заданий.') + proxyNote + policyNote;
     open.hidden = !work;
     capture.disabled = !work;
     if (work && typeof work.url === 'string' && work.url.startsWith('https://zakupki.gov.ru/')) {

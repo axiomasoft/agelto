@@ -12,8 +12,178 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const ORIGIN: &str = "chrome-extension://decojboedmjojiohafogfjiginklijdh/";
+pub const EXTENSION_ID: &str = "dppclpdomednagohpngppiegpldkpofa";
+const ORIGIN: &str = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
 const HOST: &str = "ru.agelto.desktop";
+pub const DEFAULT_MANAGED_POLICY_PATH: &str =
+    "/etc/opt/yandex/browser/policies/managed/agelto-extension.json";
+
+#[derive(Debug, Clone)]
+pub struct ManagedPolicyCheck {
+    pub path: PathBuf,
+    pub installed: bool,
+    pub valid: bool,
+    pub issues: Vec<String>,
+}
+
+impl ManagedPolicyCheck {
+    pub fn warning_summary(&self) -> Option<String> {
+        if self.valid {
+            None
+        } else if !self.installed {
+            Some(format!(
+                "Не установлена managed-политика расширения ({}); после перезапуска браузера потребуется ручное включение расширения. Установите один раз на станцию: sudo tools/desktop-worker/packaging/install-yandex-policy.sh --update-url <URL_К_UPDATES_XML>",
+                self.path.display()
+            ))
+        } else {
+            Some(format!(
+                "Managed-политика расширения ({}) некорректна: {}. Переустановите: sudo tools/desktop-worker/packaging/install-yandex-policy.sh --update-url <URL_К_UPDATES_XML>",
+                self.path.display(),
+                self.issues.join("; ")
+            ))
+        }
+    }
+}
+
+pub fn inspect_managed_policy(policy_path: &Path) -> ManagedPolicyCheck {
+    let mut issues = Vec::new();
+    if !policy_path.is_file() {
+        return ManagedPolicyCheck {
+            path: policy_path.to_path_buf(),
+            installed: false,
+            valid: false,
+            issues: vec![format!(
+                "файл политики не найден ({})",
+                policy_path.display()
+            )],
+        };
+    }
+
+    let raw = match fs::read_to_string(policy_path) {
+        Ok(content) => content,
+        Err(err) => {
+            return ManagedPolicyCheck {
+                path: policy_path.to_path_buf(),
+                installed: true,
+                valid: false,
+                issues: vec![format!(
+                    "нет прав на чтение файла политики {} ({err}); ожидаются права 0644",
+                    policy_path.display()
+                )],
+            };
+        }
+    };
+
+    let parsed: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(err) => {
+            return ManagedPolicyCheck {
+                path: policy_path.to_path_buf(),
+                installed: true,
+                valid: false,
+                issues: vec![format!("невалидный JSON политики ({err})")],
+            };
+        }
+    };
+
+    let expected_prefix = format!("{EXTENSION_ID};");
+    let has_forcelist = parsed["ExtensionInstallForcelist"]
+        .as_array()
+        .is_some_and(|arr| {
+            arr.iter().filter_map(Value::as_str).any(|entry| {
+                entry.starts_with(&expected_prefix) && entry.len() > expected_prefix.len()
+            })
+        });
+    if !has_forcelist {
+        issues.push(format!(
+            "в ExtensionInstallForcelist отсутствует актуальный ID расширения {EXTENSION_ID}"
+        ));
+    }
+
+    let has_native_allow = parsed["NativeMessagingAllowlist"]
+        .as_array()
+        .is_some_and(|arr| arr.iter().filter_map(Value::as_str).any(|v| v == HOST));
+    if !has_native_allow {
+        issues.push(format!(
+            "в NativeMessagingAllowlist отсутствует хост '{HOST}'"
+        ));
+    }
+
+    if parsed["WebRtcIPHandling"].as_str() != Some("disable_non_proxied_udp") {
+        issues.push("WebRtcIPHandling должен быть 'disable_non_proxied_udp'".to_string());
+    }
+    if parsed["QuicAllowed"].as_bool() != Some(false) {
+        issues.push("QuicAllowed должен быть false".to_string());
+    }
+    if parsed["DnsOverHttpsMode"].as_str() != Some("off") {
+        issues.push("DnsOverHttpsMode должен быть 'off'".to_string());
+    }
+
+    ManagedPolicyCheck {
+        path: policy_path.to_path_buf(),
+        installed: true,
+        valid: issues.is_empty(),
+        issues,
+    }
+}
+
+pub fn inspect_default_managed_policy() -> ManagedPolicyCheck {
+    inspect_managed_policy(Path::new(DEFAULT_MANAGED_POLICY_PATH))
+}
+
+fn inspect_profile_native_host(db_path: &Path, name: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let root = profile_root(db_path, name);
+    let launcher = root.join("native-host");
+    match fs::metadata(&launcher) {
+        Ok(meta) => {
+            if meta.permissions().mode() & 0o100 == 0 {
+                problems.push(format!(
+                    "профиль '{name}': {} не имеет права на исполнение (+x); пересоздайте через `profile-create {name}`",
+                    launcher.display()
+                ));
+            }
+        }
+        Err(_) => {
+            problems.push(format!(
+                "профиль '{name}': отсутствует {}; выполните `profile-create {name}`",
+                launcher.display()
+            ));
+        }
+    }
+
+    let host_manifest = root
+        .join("data/NativeMessagingHosts")
+        .join(format!("{HOST}.json"));
+    match fs::read_to_string(&host_manifest) {
+        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(v) => {
+                let origin_ok = v["allowed_origins"]
+                    .as_array()
+                    .is_some_and(|arr| arr.iter().filter_map(Value::as_str).any(|o| o == ORIGIN));
+                if !origin_ok {
+                    problems.push(format!(
+                        "профиль '{name}': в {} отсутствует актуальный origin {ORIGIN}; выполните `profile-create {name}`",
+                        host_manifest.display()
+                    ));
+                }
+            }
+            Err(err) => {
+                problems.push(format!(
+                    "профиль '{name}': повреждён {} ({err}); выполните `profile-create {name}`",
+                    host_manifest.display()
+                ));
+            }
+        },
+        Err(_) => {
+            problems.push(format!(
+                "профиль '{name}': отсутствует {}; выполните `profile-create {name}`",
+                host_manifest.display()
+            ));
+        }
+    }
+    problems
+}
 
 fn process_is_live(pid: &str) -> bool {
     let stat_path = Path::new("/proc").join(pid).join("stat");
@@ -306,6 +476,10 @@ pub fn build_launch_args(
 
 pub fn launch(db: &Path, name: &str, browser: &Path, managed: bool) -> Result<()> {
     ensure_profile_download_preferences(db, name)?;
+    let policy = inspect_default_managed_policy();
+    if let Some(warn) = policy.warning_summary() {
+        eprintln!("[WARN] {warn}");
+    }
     let root = profile_root(db, name);
     let args = build_launch_args(db, name, managed, fetch_local_proxy_port(db, name))?;
     let mut cmd = Command::new(browser);
@@ -774,10 +948,10 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
         ));
     }
 
-    let policy_path = Path::new("/etc/opt/yandex/browser/policies/managed/agelto-extension.json");
-    let policy_ok = policy_path.is_file();
-    if !policy_ok {
-        let msg = "Не установлена managed-политика расширения (/etc/opt/yandex/browser/policies/managed/agelto-extension.json); после перезапуска браузера потребуется ручное включение распакованного расширения.".to_string();
+    let policy = inspect_default_managed_policy();
+    let policy_ok = policy.installed;
+    let policy_valid = policy.valid;
+    if let Some(msg) = policy.warning_summary() {
         warnings.push(msg);
     }
 
@@ -811,6 +985,14 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
         })
         .collect();
     let connected_profiles = connected_map.values().filter(|v| **v).count();
+    let mut native_host_issues = Vec::new();
+    for name in connected_map.keys() {
+        native_host_issues.extend(inspect_profile_native_host(db_path, name));
+    }
+    let profile_native_hosts_ok = native_host_issues.is_empty();
+    for msg in &native_host_issues {
+        issues.push(msg.clone());
+    }
     if total_profiles == 0 {
         issues.push(
             "Не создан ни один профиль браузера (выполните синхронизацию с сервером или profile-create).".to_string(),
@@ -883,6 +1065,7 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
     let ready = browser_mode == "real"
         && browser_ok
         && sync_agent_ok
+        && profile_native_hosts_ok
         && ready_profiles > 0
         && maintenance_work.is_none();
     Ok(json!({
@@ -892,6 +1075,9 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
             "browser_mode_real": browser_mode == "real",
             "browser_installed": browser_ok,
             "managed_policy_installed": policy_ok,
+            "managed_policy_valid": policy_valid,
+            "managed_policy_issues": policy.issues,
+            "profile_native_hosts_ok": profile_native_hosts_ok,
             "sync_agent_running": sync_agent_ok,
             "maintenance_hold": maintenance_work.is_some(),
             "maintenance_work": maintenance_work,
@@ -1176,6 +1362,7 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
             let allow_download_job = allow_work && hold["work"].is_null() && work.is_null();
             let (download_job, cleanup_download_ids) =
                 fetch_download_poll_from_daemon(path, name, allow_download_job);
+            let policy = inspect_default_managed_policy();
             Ok(json!({
                 "profile": name,
                 "work": work,
@@ -1183,7 +1370,12 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                 "cleanupDownloadIds": cleanup_download_ids,
                 "maintenance": !hold["work"].is_null(),
                 "proxy": proxy_info,
-                "desiredProxy": desired_proxy
+                "desiredProxy": desired_proxy,
+                "managedPolicy": {
+                    "ok": policy.valid,
+                    "installed": policy.installed,
+                    "warning": policy.warning_summary(),
+                }
             }))
         }
         Some("proxy_ack") => {
@@ -1533,5 +1725,53 @@ mod tests {
         assert!(ensure_profile_download_preferences(&db, "pxm-2").is_err());
         assert_eq!(fs::read(&prefs_path).unwrap(), valid_bytes);
         assert!(!is_profile_tier2_download_dir_effective(&db, "pxm-2"));
+    }
+
+    #[test]
+    fn inspect_managed_policy_validates_missing_invalid_and_valid_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy_path = dir.path().join("agelto-extension.json");
+
+        let missing = inspect_managed_policy(&policy_path);
+        assert!(!missing.installed);
+        assert!(!missing.valid);
+        assert!(missing.warning_summary().is_some());
+
+        fs::write(&policy_path, "{invalid json").unwrap();
+        let broken = inspect_managed_policy(&policy_path);
+        assert!(broken.installed);
+        assert!(!broken.valid);
+        assert!(broken.issues.iter().any(|i| i.contains("невалидный JSON")));
+
+        let wrong_id = json!({
+            "ExtensionInstallForcelist": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;https://example.com/updates.xml"],
+            "NativeMessagingAllowlist": [HOST],
+            "WebRtcIPHandling": "disable_non_proxied_udp",
+            "QuicAllowed": false,
+            "DnsOverHttpsMode": "off"
+        });
+        fs::write(&policy_path, serde_json::to_vec_pretty(&wrong_id).unwrap()).unwrap();
+        let mismatch = inspect_managed_policy(&policy_path);
+        assert!(mismatch.installed);
+        assert!(!mismatch.valid);
+        assert!(mismatch.issues.iter().any(|i| i.contains(EXTENSION_ID)));
+
+        let valid_policy = json!({
+            "ExtensionInstallForcelist": [format!("{EXTENSION_ID};https://example.com/updates.xml")],
+            "NativeMessagingAllowlist": [HOST],
+            "WebRtcIPHandling": "disable_non_proxied_udp",
+            "QuicAllowed": false,
+            "DnsOverHttpsMode": "off"
+        });
+        fs::write(
+            &policy_path,
+            serde_json::to_vec_pretty(&valid_policy).unwrap(),
+        )
+        .unwrap();
+        let ok = inspect_managed_policy(&policy_path);
+        assert!(ok.installed);
+        assert!(ok.valid);
+        assert!(ok.issues.is_empty());
+        assert!(ok.warning_summary().is_none());
     }
 }

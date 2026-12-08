@@ -11,6 +11,7 @@ Thumbs.db
 /public/js
 /public/fonts
 /public/vendor
+/public/desktop-extension/
 /storage/*.key
 /storage/pail
 /resources/js/actions

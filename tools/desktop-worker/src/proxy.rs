@@ -402,7 +402,10 @@ async fn handle_client(
     }
 
     let scheme_lower = config.scheme.to_ascii_lowercase();
-    if !matches!(scheme_lower.as_str(), "http" | "https" | "socks5" | "socks5h") {
+    if !matches!(
+        scheme_lower.as_str(),
+        "http" | "https" | "socks5" | "socks5h"
+    ) {
         write_simple_response(&mut client, "HTTP/1.1 502 Bad Gateway", "").await;
         return;
     }
@@ -780,7 +783,8 @@ async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
             if u_bytes.len() > 255 || p_bytes.len() > 255 {
                 return Err(Socks5HandshakeError::AuthRejected);
             }
-            let mut auth_req = Zeroizing::new(Vec::with_capacity(3 + u_bytes.len() + p_bytes.len()));
+            let mut auth_req =
+                Zeroizing::new(Vec::with_capacity(3 + u_bytes.len() + p_bytes.len()));
             auth_req.push(0x01);
             auth_req.push(u_bytes.len() as u8);
             auth_req.extend_from_slice(u_bytes);

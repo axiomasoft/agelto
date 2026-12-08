@@ -14,7 +14,7 @@ const temp = await mkdtemp(path.join(tmpdir(), 'agelto-profiles-'));
 const db = path.join(temp,'jobs.sqlite');
 const binary = path.join(root,'target/release/agelto-desktop-worker');
 const cli = (...args) => JSON.parse(execFileSync(binary,['--db',db,...args],{encoding:'utf8'}));
-const id = 'decojboedmjojiohafogfjiginklijdh';
+const id = 'dppclpdomednagohpngppiegpldkpofa';
 const browsers = [];
 try {
     const profiles = ['first','second','third','fourth','fifth'].map(name => cli('profile-create',name));

@@ -2870,6 +2870,9 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
 
     // DW-5: hold flock for process lifetime; NEVER unlink `sync.lock` before flock release!
     let _lock = acquire_sync_lock(&lock_path)?;
+    if let Some(policy_warn) = crate::profiles::inspect_default_managed_policy().warning_summary() {
+        eprintln!("[daemon][WARN] {policy_warn}");
+    }
     let mut db = connect_db(opts.db_path.clone()).await?;
 
     let control_client = reqwest::Client::builder()
