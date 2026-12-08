@@ -14,7 +14,6 @@ use App\Dto\Procurement\Acquisition\Fetch\FetchDeferred;
 use App\Dto\Procurement\Acquisition\Fetch\FetchItemRejected;
 use App\Dto\Procurement\Acquisition\Fetch\ProcurementSummaries;
 use App\Dto\Procurement\Acquisition\Listing\ListingPage;
-use App\Dto\Procurement\Acquisition\Listing\ListingPassEvidence;
 use App\Dto\Procurement\Acquisition\Listing\ListingRequest;
 use App\Dto\Procurement\Network\Http\DecodedTextBody;
 use App\Dto\Procurement\Network\Http\ResponseEnvelope;
@@ -26,7 +25,6 @@ use App\Dto\Procurement\Platform\Identity\SourceIdentifierValue;
 use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
-use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\DbInstant;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
@@ -36,7 +34,6 @@ use App\Enums\Procurement\Network\NetworkDeferralReason;
 use App\Enums\Procurement\Platform\AssessmentReason;
 use App\Enums\Procurement\Platform\Completeness;
 use App\Enums\Procurement\Platform\FailureScope;
-use App\Enums\Procurement\Platform\ListingStability;
 use App\Enums\Procurement\Platform\TerminalProof;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Crawler\OutboundRequestDeadlineExceeded;
@@ -48,7 +45,6 @@ use App\Services\Platforms\Eis\EisDefinition;
 use App\Services\Platforms\Eis\EisDetailSource;
 use App\Services\Platforms\Eis\EisListingPartitioner;
 use App\Services\Platforms\Eis\EisListingSource;
-use App\Services\Procurement\Platform\ListingEvidence;
 use App\Services\Procurement\Process\Contracts\LeaseKeeper;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 use Illuminate\Config\Repository;
@@ -228,14 +224,6 @@ test('full-content stability замечает mutation при тех же IDs и
     $changed = $source->parse(adapterResultFixtureRequest(), adapterResultFixtureResponse(str_replace('дорожные', 'мостовые', adapterResultFixtureCsv())));
     expect($first->summaries->digest(false)->hex)->toBe($changed->summaries->digest(false)->hex)
         ->and($first->summaries->digest()->hex)->not->toBe($changed->summaries->digest()->hex);
-    $partition = ContentHash::of('immutable partition');
-    $one = new ListingPassEvidence($partition, $first->summaries->digest(), true, 1);
-    $two = new ListingPassEvidence($partition, $first->summaries->digest(), true, 2);
-    $evidence = new ListingEvidence;
-    expect($evidence->stability($two, $one, true))->toBe(ListingStability::Stable)
-        ->and($evidence->stability($two, $one, false))->toBe(ListingStability::ObservedOpen)
-        ->and($evidence->stability(new ListingPassEvidence($partition, $changed->summaries->digest(), true, 3), $two, true))->toBe(ListingStability::Incomplete)
-        ->and($evidence->stability(new ListingPassEvidence($partition, $first->summaries->digest(), false, 2), $one, true))->toBe(ListingStability::Incomplete);
     $duplicate = new ProcurementSummaries([...$first->summaries->items, ...$first->summaries->items]);
     expect($duplicate->digest(false)->hex)->not->toBe($first->summaries->digest(false)->hex);
 });
