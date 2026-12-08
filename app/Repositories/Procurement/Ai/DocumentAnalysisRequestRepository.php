@@ -21,7 +21,7 @@ final readonly class DocumentAnalysisRequestRepository
 
     public function __construct(private RunStoreRepository $runs) {}
 
-    public function enqueueLocked(int $documentId, ProcessUuid $commandId, PinnedLlmContext $context, int $actorId): void
+    public function enqueueLocked(int $documentId, ProcessUuid $commandId, PinnedLlmContext $context, int $actorId, bool $forceFresh = false): void
     {
         CallerTransaction::require('Manual document analysis request');
         $document = LedgerRow::one('SELECT id, current_version_id, source_document_key FROM prc_documents WHERE id=? AND removed_at IS NULL FOR UPDATE', [$documentId]);
@@ -30,12 +30,16 @@ final readonly class DocumentAnalysisRequestRepository
         }
         $id = ProcessUuid::derived('analysis-command:'.$commandId->value);
         $trigger = self::prefix($documentId).$commandId->value;
-        $configuration = CanonicalJson::encode([
+        $payload = [
             'pipeline' => 'document_analysis',
             'document_id' => $documentId,
             'command_id' => $commandId->value,
             'llm' => $context->json,
-        ]);
+        ];
+        if ($forceFresh) {
+            $payload['force_fresh'] = true;
+        }
+        $configuration = CanonicalJson::encode($payload);
         $existing = LedgerRow::one('SELECT trigger_key, requested_by, configuration_snapshot::text AS configuration FROM prc_process_runs WHERE id=?', [$id->value]);
         if ($existing !== null) {
             if ($existing->nullableString('trigger_key') !== $trigger || $existing->nullableInt('requested_by') !== $actorId
@@ -57,6 +61,7 @@ final readonly class DocumentAnalysisRequestRepository
     {
         return LedgerRow::all("SELECT r.id, r.requested_by, d.id AS document_id, d.current_version_id, d.head_generation,
                 r.configuration_snapshot->>'command_id' AS command_id, r.configuration_snapshot->>'llm' AS llm,
+                COALESCE((r.configuration_snapshot->>'force_fresh')::boolean, false) AS force_fresh,
                 b.disk, b.object_key
             FROM prc_process_runs r
             JOIN prc_documents d ON d.id=CASE WHEN r.trigger_key LIKE ? THEN (r.configuration_snapshot->>'document_id')::bigint END

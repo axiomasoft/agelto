@@ -12,6 +12,7 @@ use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Filament\Pages\Dashboard;
+use App\Filament\Pages\EstimatePipelineControlPage;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Pages\PipelineSettingsPage;
 use App\Filament\Pages\PromptCompositionPage;
@@ -174,6 +175,7 @@ test('навигация и все страницы админки рендер�
     // Verify guest is redirected to login on protected admin routes.
     $this->get('/admin')->assertRedirect('/admin/login');
     $this->get(ControlScopeResource::getUrl())->assertRedirect('/admin/login');
+    $this->get(EstimatePipelineControlPage::getUrl())->assertRedirect('/admin/login');
 
     // Verify role-based access across Analyst, Operator, and SuperAdmin.
     $analyst = User::factory()->create();
@@ -192,6 +194,7 @@ test('навигация и все страницы админки рендер�
     actingAs($analyst)->get(LlmAccountResource::getUrl())->assertForbidden();
     actingAs($analyst)->get(LlmRoutingPolicyResource::getUrl())->assertForbidden();
     actingAs($analyst)->get(PipelineSettingsPage::getUrl())->assertForbidden();
+    actingAs($analyst)->get(EstimatePipelineControlPage::getUrl())->assertForbidden();
     actingAs($analyst)->get('/admin/azguard-roles')->assertNotFound();
 
     actingAs($operator)->get('/admin')->assertOk();
@@ -201,9 +204,11 @@ test('навигация и все страницы админки рендер�
     actingAs($operator)->get(LlmAccountResource::getUrl())->assertOk();
     actingAs($operator)->get(LlmRoutingPolicyResource::getUrl())->assertOk();
     actingAs($operator)->get(PipelineSettingsPage::getUrl())->assertOk();
+    actingAs($operator)->get(EstimatePipelineControlPage::getUrl())->assertOk();
     actingAs($operator)->get('/admin/azguard-roles')->assertNotFound();
 
     actingAs($admin)->get('/admin')->assertOk();
+    actingAs($admin)->get(EstimatePipelineControlPage::getUrl())->assertOk();
     actingAs($admin)->get('/admin/azguard-roles')->assertNotFound();
 
     expect(Schema::hasTable('prc_source_incidents'))->toBeFalse();
@@ -228,6 +233,7 @@ test('навигация и все страницы админки рендер�
     foreach ([
         Dashboard::getUrl(),
         PipelineSettingsPage::getUrl(),
+        EstimatePipelineControlPage::getUrl(),
         PromptCompositionPage::getUrl(),
         FinalPromptPage::getUrl(['run' => $analysisRun->id]),
         ProcurementResource::getUrl('view', ['record' => $procurement]),

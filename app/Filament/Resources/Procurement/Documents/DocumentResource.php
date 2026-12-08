@@ -8,6 +8,7 @@ use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Filament\Resources\Procurement\Documents\Pages\ListDocuments;
 use App\Filament\Resources\Procurement\Documents\Pages\ViewDocument;
 use App\Filament\Resources\Procurement\Documents\RelationManagers\AnalysisHistoryRelationManager;
+use App\Filament\Resources\Procurement\Documents\RelationManagers\ChildDocumentsRelationManager;
 use App\Filament\Resources\Procurement\Documents\Schemas\DocumentInfolist;
 use App\Filament\Resources\Procurement\Documents\Tables\DocumentsTable;
 use App\Models\Procurement\Document\Document;
@@ -62,8 +63,8 @@ final class DocumentResource extends Resource
         /** @var Builder<Document> $documents */
         $documents = $query;
         $documents->procurementCatalog()
-            ->with(['procurement.registry.platform', 'platform', 'currentVersion.currentAnalysisRun', 'latestVersion'])
-            ->withCount('estimates');
+            ->with(['procurement.registry.platform', 'platform', 'parentDocument', 'deduplicatedByDocument', 'currentVersion.currentAnalysisRun', 'latestVersion'])
+            ->withCount(['estimates', 'childDocuments']);
 
         return $query;
     }
@@ -78,7 +79,10 @@ final class DocumentResource extends Resource
 
     public static function getRelations(): array
     {
-        return [AnalysisHistoryRelationManager::class];
+        return [
+            ChildDocumentsRelationManager::class,
+            AnalysisHistoryRelationManager::class,
+        ];
     }
 
     public static function downloadColumn(): TextColumn

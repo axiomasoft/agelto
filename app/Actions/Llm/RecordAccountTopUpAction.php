@@ -6,6 +6,7 @@ namespace App\Actions\Llm;
 
 use App\Dto\Llm\Requests\CostMath;
 use App\Dto\Llm\Requests\FinancialAmount;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Models\Llm\LlmAccount;
 use App\Services\Llm\Billing\AccountSpendWindowReader;
 use App\Services\Llm\Contracts\LlmAlertNotifier;
@@ -50,15 +51,21 @@ final readonly class RecordAccountTopUpAction
             throw new InvalidArgumentException('Top-up actor and reason are required.');
         }
 
-        $normalizedSubmissionId = $submissionId !== null ? trim($submissionId) : null;
-        if ($normalizedSubmissionId !== null && ($normalizedSubmissionId === '' || ! Str::isUuid($normalizedSubmissionId))) {
-            throw new InvalidArgumentException('Top-up submission_id must be a valid UUID.');
+        $normalizedSubmissionId = null;
+        if ($submissionId !== null) {
+            $normalizedSubmissionId = trim($submissionId);
+            if ($normalizedSubmissionId === '') {
+                throw new InvalidArgumentException('Top-up submission_id must be non-empty.');
+            }
         }
+        $actionId = $normalizedSubmissionId !== null
+            ? ProcessUuid::derived('credit-top-up:'.$normalizedSubmissionId)->value
+            : (string) Str::uuid7();
 
         $spendReader = $this->spendReader;
 
         /** @var array{account: LlmAccount, unpausedLabels: list<string>, groupId: ?string, duplicate: bool} $result */
-        $result = DB::transaction(static function () use ($accountId, $amountMicros, $actor, $reason, $spendReader, $normalizedSubmissionId): array {
+        $result = DB::transaction(static function () use ($accountId, $amountMicros, $actor, $reason, $spendReader, $normalizedSubmissionId, $actionId): array {
             $groupId = LlmAccount::query()->whereKey($accountId)->value('billing_group_id');
             if (is_string($groupId) && $groupId !== '') {
                 /** @var Collection<int, LlmAccount> $lockedGroup */
@@ -74,19 +81,24 @@ final readonly class RecordAccountTopUpAction
                 $account = LlmAccount::query()->lockForUpdate()->findOrFail($accountId);
                 $lockedGroup = new Collection([$account]);
             }
-            LlmAccount::assertAllowedBillingTier($account->billing_tier);
 
             if ($normalizedSubmissionId !== null) {
-                $existingAction = DB::table('llm_financial_actions')->where('id', $normalizedSubmissionId)->first();
+                $existingAction = DB::table('llm_financial_actions')
+                    ->where('id', $actionId)
+                    ->first(['action', 'details']);
                 if ($existingAction !== null) {
-                    $details = is_string($existingAction->details ?? null)
-                        ? json_decode($existingAction->details, true)
+                    $decodedDetails = is_string($existingAction->details)
+                        ? json_decode($existingAction->details, true, flags: JSON_THROW_ON_ERROR)
                         : null;
-                    if ($existingAction->action !== 'credit_top_up'
-                        || ! is_array($details)
-                        || ($details['llm_account_id'] ?? null) !== $account->id
-                        || ($details['amount_micros'] ?? null) !== $amountMicros) {
-                        throw new InvalidArgumentException('Top-up submission_id conflicts with an existing financial action.');
+                    $recordedMicros = is_array($decodedDetails) ? ($decodedDetails['amount_micros'] ?? null) : null;
+                    if (
+                        $existingAction->action !== 'credit_top_up'
+                        || ! is_array($decodedDetails)
+                        || ($decodedDetails['llm_account_id'] ?? null) !== $account->id
+                        || ! is_int($recordedMicros)
+                        || $recordedMicros !== $amountMicros
+                    ) {
+                        throw new InvalidArgumentException('Conflicting duplicate top-up submission_id.');
                     }
 
                     return [
@@ -97,6 +109,8 @@ final readonly class RecordAccountTopUpAction
                     ];
                 }
             }
+
+            LlmAccount::assertAllowedBillingTier($account->billing_tier);
 
             $previousDeposited = (string) ($account->credit_deposited_micros ?? 0);
             $newDeposited = bcadd($previousDeposited, (string) $amountMicros, 0);
@@ -229,8 +243,6 @@ final readonly class RecordAccountTopUpAction
                 [$account->budget_account_id, 'USD', $actor, $reason],
             );
 
-            $actionId = $normalizedSubmissionId ?? (string) Str::uuid7();
-
             DB::insert(
                 "INSERT INTO llm_financial_actions (id, account_id, currency, action, actor, reason, details, details_schema_version)
                  VALUES (?, ?, 'USD', 'credit_top_up', ?, ?, ?::jsonb, 1)",
@@ -240,7 +252,7 @@ final readonly class RecordAccountTopUpAction
                     $actor,
                     $reason,
                     CanonicalJson::encode([
-                        'submission_id' => $actionId,
+                        'submission_id' => $normalizedSubmissionId,
                         'llm_account_id' => $account->id,
                         'billing_group_id' => $groupId,
                         'amount_micros' => $amountMicros,

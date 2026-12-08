@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Filament\Pages\Dashboard;
+use App\Filament\Pages\EstimatePipelineControlPage;
 use App\Filament\Pages\PipelineSettingsPage;
 use App\Filament\Pages\PromptCompositionPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
@@ -107,5 +108,8 @@ test('фиксирует точный порядок групп и application p
         ->and(PromptCompositionPage::getNavigationSort())->toBe(40)
         ->and(PipelineSettingsPage::getNavigationGroup())->toBe('Система')
         ->and(PipelineSettingsPage::getNavigationLabel())->toBe('Настройки пайплайна')
-        ->and(PipelineSettingsPage::getNavigationSort())->toBe(10);
+        ->and(PipelineSettingsPage::getNavigationSort())->toBe(10)
+        ->and(EstimatePipelineControlPage::getNavigationGroup())->toBe('Сбор и обработка')
+        ->and(EstimatePipelineControlPage::getNavigationLabel())->toBe('Управление парсингом смет')
+        ->and(EstimatePipelineControlPage::getNavigationSort())->toBe(15);
 });

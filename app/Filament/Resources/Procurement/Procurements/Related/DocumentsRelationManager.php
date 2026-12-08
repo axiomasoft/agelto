@@ -42,7 +42,7 @@ final class DocumentsRelationManager extends RelationManager
         return $table
             ->modifyQueryUsing(static function (Builder $query): Builder {
                 /** @var Builder<Document> $query */
-                return $query->procurementCatalog()->with(['latestVersion', 'currentVersion.currentAnalysisRun']);
+                return $query->procurementCatalog()->with(['parentDocument', 'deduplicatedByDocument', 'latestVersion', 'currentVersion.currentAnalysisRun']);
             })
             ->recordTitleAttribute('title')
             ->columns([
@@ -50,6 +50,9 @@ final class DocumentsRelationManager extends RelationManager
                     ->label('Название документа')
                     ->searchable()
                     ->wrap()
+                    ->description(fn (Document $record): ?string => $record->parentDocument !== null
+                        ? 'Из архива (ур. '.$record->archive_depth.'): '.$record->parentDocument->title
+                        : null)
                     ->placeholder('Без названия'),
                 TextColumn::make('extension')
                     ->label('Формат')
@@ -70,6 +73,27 @@ final class DocumentsRelationManager extends RelationManager
                     ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))
                     ->placeholder('—')
                     ->badge(),
+                TextColumn::make('currentVersion.currentAnalysisRun.analysis_track')
+                    ->label('Трек')
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => AdminPresentation::analysisTrackLabel($state))
+                    ->color(fn (?string $state): string => AdminPresentation::analysisTrackColor($state))
+                    ->placeholder('—')
+                    ->toggleable(),
+                TextColumn::make('dedup_reuse_status')
+                    ->label('Дедуп / Reuse')
+                    ->badge()
+                    ->state(static function (Document $record): ?string {
+                        if ($record->deduplicated_by_document_id !== null) {
+                            return 'Дубль #'.$record->deduplicated_by_document_id;
+                        }
+                        $reusedFrom = $record->currentVersion?->currentAnalysisRun?->getAttribute('reused_from_run_id');
+
+                        return is_string($reusedFrom) && $reusedFrom !== '' ? 'Reuse анализа' : null;
+                    })
+                    ->color(static fn (Document $record): string => $record->deduplicated_by_document_id !== null ? 'gray' : 'info')
+                    ->placeholder('—')
+                    ->toggleable(),
                 TextColumn::make('latestVersion.filename')
                     ->label('Имя скачанного файла')
                     ->wrap()

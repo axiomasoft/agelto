@@ -178,15 +178,34 @@ final class Estimate extends Model
     {
         return $query->whereHas('documentVersion', static fn (Builder $versions): Builder => $versions
             ->whereRaw('(prc_document_versions.published_analysis_run_id=prc_estimates.analysis_run_id
-                OR (prc_document_versions.published_analysis_run_id IS NULL AND prc_estimates.analysis_run_id IS NULL AND prc_estimates.analysis_id IS NOT NULL))'));
+                OR (prc_document_versions.published_analysis_run_id IS NULL
+                    AND prc_estimates.analysis_run_id IS NULL
+                    AND prc_estimates.analysis_id IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1 FROM prc_ai_analyses a
+                        WHERE a.id = prc_estimates.analysis_id
+                          AND a.superseded_at IS NULL
+                          AND a.is_shadow = false
+                    )))'));
     }
 
     /** @return Attribute<bool, never> */
     protected function isPrimary(): Attribute
     {
-        return Attribute::make(get: fn (): bool => $this->documentVersion !== null
-            && $this->documentVersion->published_analysis_run_id === $this->analysis_run_id
-            && ($this->analysis_run_id !== null || $this->analysis_id !== null));
+        return Attribute::make(get: function (): bool {
+            if ($this->documentVersion === null) {
+                return false;
+            }
+            if ($this->analysis_run_id !== null) {
+                return $this->documentVersion->published_analysis_run_id === $this->analysis_run_id;
+            }
+
+            return $this->documentVersion->published_analysis_run_id === null
+                && $this->analysis_id !== null
+                && $this->analysis !== null
+                && $this->analysis->superseded_at === null
+                && ! $this->analysis->is_shadow;
+        });
     }
 
     /**

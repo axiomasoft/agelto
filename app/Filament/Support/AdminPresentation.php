@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
+use App\Enums\Llm\ComplexityTier;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisStatus;
@@ -17,6 +18,7 @@ use App\Enums\Procurement\Ai\ScreeningDecisionReason;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Health\PlatformCheckKind;
 use App\Enums\Procurement\Health\PlatformCheckVerdict;
 use App\Enums\Procurement\Parsing\AutoHealMode;
@@ -290,6 +292,22 @@ final class AdminPresentation
             'invalid' => 'Есть существенные ошибки',
             'arithmetic_discrepancy_flagged' => 'Расхождение арифметики',
         ],
+        ComplexityTier::class => [
+            'low' => 'Низкая',
+            'medium' => 'Средняя',
+            'high' => 'Высокая',
+            'triage' => 'Первичная',
+            'any' => 'Любая',
+        ],
+        TaxRegime::class => [
+            'osno_vat_22' => 'ОСНО, НДС 22%',
+            'transitional_vat_20' => 'ОСНО (переходный), НДС 20%',
+            'reduced_vat_10' => 'Льготная ставка НДС 10%',
+            'usn_no_vat_compensation' => 'УСН (компенсация входного НДС)',
+            'usn_vat_5' => 'УСН, НДС 5%',
+            'usn_vat_7' => 'УСН, НДС 7%',
+            'vat_exempt_no_compensation' => 'Без НДС (без компенсации)',
+        ],
     ];
 
     /** @var array<class-string<BackedEnum>, array<string, string>> */
@@ -356,7 +374,49 @@ final class AdminPresentation
             'completed_with_issues' => 'warning',
             'cancelled' => 'gray',
         ],
+        ComplexityTier::class => [
+            'low' => 'success',
+            'medium' => 'warning',
+            'high' => 'danger',
+            'triage' => 'info',
+            'any' => 'gray',
+        ],
+        TaxRegime::class => [
+            'osno_vat_22' => 'info',
+            'transitional_vat_20' => 'gray',
+            'reduced_vat_10' => 'success',
+            'usn_no_vat_compensation' => 'warning',
+            'usn_vat_5' => 'primary',
+            'usn_vat_7' => 'primary',
+            'vat_exempt_no_compensation' => 'gray',
+        ],
     ];
+
+    public static function analysisTrackLabel(?string $track): string
+    {
+        return match ($track) {
+            'track_1_native' => 'Track 1 · Нативный XML/GSFX ($0)',
+            'track_2a_hybrid_excel' => 'Track 2a · Гибридный Excel',
+            'track_2a_smeta_ru_structured' => 'Track 2a · Smeta.ru Excel',
+            'track_2b_excel_llm' => 'Track 2b · Excel LLM',
+            'track_3_llm' => 'Track 3 · LLM',
+            'non_estimate' => 'Не смета',
+            null, '' => '—',
+            default => $track,
+        };
+    }
+
+    public static function analysisTrackColor(?string $track): string
+    {
+        return match ($track) {
+            'track_1_native' => 'success',
+            'track_2a_hybrid_excel', 'track_2a_smeta_ru_structured' => 'info',
+            'track_2b_excel_llm' => 'warning',
+            'track_3_llm' => 'primary',
+            'non_estimate' => 'gray',
+            default => 'gray',
+        };
+    }
 
     public static function workReason(string $reason): string
     {

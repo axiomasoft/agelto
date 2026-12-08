@@ -92,9 +92,10 @@ final readonly class PublicationRepository implements StagePublicationPreparatio
         // The default screening work is created with the run under the same version lock.
         if (LedgerRow::one("SELECT p.id FROM prc_analysis_promotions p WHERE p.document_version_id=?
             AND p.reason NOT IN ('auto_initial_publish','auto_publish')
-            AND p.occurred_at >= coalesce((SELECT min(w.created_at) FROM prc_process_work w WHERE w.stage='screening'
-                AND w.document_version_id=p.document_version_id AND w.input_revision=?), '-infinity'::timestamptz) LIMIT 1",
-            [$versionId, $run->int('expected_analysis_generation')]) !== null) {
+            AND p.occurred_at >= coalesce((SELECT min(w.created_at) FROM prc_process_work w
+                WHERE (w.stage='screening' AND w.document_version_id=p.document_version_id AND w.input_revision=?)
+                   OR (w.stage='extraction' AND w.analysis_run_id=?)), '-infinity'::timestamptz) LIMIT 1",
+            [$versionId, $run->int('expected_analysis_generation'), $run->string('id')]) !== null) {
             return;
         }
         $previous = $run->nullableString('published_analysis_run_id');

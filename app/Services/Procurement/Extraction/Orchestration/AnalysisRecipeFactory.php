@@ -72,9 +72,10 @@ final readonly class AnalysisRecipeFactory
     }
 
     public function make(ContentHash $preparation, PinnedLlmContext $context, CoverageStrategy $coverage,
-        string $currency = 'RUB', string $locale = 'ru-RU', ?ScreeningPolicySnapshot $screening = null): AnalysisRecipe
+        string $currency = 'RUB', string $locale = 'ru-RU', ?ScreeningPolicySnapshot $screening = null,
+        string $analyzerVersion = 'estimate-pages/1'): AnalysisRecipe
     {
-        return new AnalysisRecipe($preparation, 'estimate-pages/1', $this->manifest(), $context, $coverage, $currency, $locale,
+        return new AnalysisRecipe($preparation, $analyzerVersion, $this->manifest(), $context, $coverage, $currency, $locale,
             $screening ?? new ScreeningPolicySnapshot, ExtractionSemanticValidator::configuredArithmetic());
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Documents\Schemas;
 
+use App\Enums\Llm\ComplexityTier;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
@@ -29,6 +30,20 @@ final class DocumentInfolist
                 TextEntry::make('platform.name')->label('Площадка получения файла'),
                 TextEntry::make('removed_at')->label('Удалён на площадке')->dateTime()->placeholder('—')
                     ->visible(fn (Document $record): bool => $record->removed_at !== null),
+                TextEntry::make('parentDocument.title')->label('Родительский архив')
+                    ->url(fn (Document $record): ?string => $record->parentDocument !== null && DocumentResource::canView($record->parentDocument)
+                        ? DocumentResource::getUrl('view', ['record' => $record->parentDocument]) : null)
+                    ->color('primary')
+                    ->visible(fn (Document $record): bool => $record->parent_document_id !== null),
+                TextEntry::make('archive_depth')->label('Глубина вложенности')->numeric()
+                    ->visible(fn (Document $record): bool => $record->archive_depth > 0),
+                TextEntry::make('deduplicatedByDocument.title')->label('Дубликат документа')
+                    ->url(fn (Document $record): ?string => $record->deduplicatedByDocument !== null && DocumentResource::canView($record->deduplicatedByDocument)
+                        ? DocumentResource::getUrl('view', ['record' => $record->deduplicatedByDocument]) : null)
+                    ->color('warning')
+                    ->visible(fn (Document $record): bool => $record->deduplicated_by_document_id !== null),
+                TextEntry::make('deduplication_reason')->label('Причина дедупликации')
+                    ->visible(fn (Document $record): bool => filled($record->deduplication_reason)),
             ]),
             Section::make('Файл и обработка')->columns(3)->columnSpanFull()->schema([
                 TextEntry::make('extension')->label('Формат файла')->badge()
@@ -49,6 +64,18 @@ final class DocumentInfolist
                 TextEntry::make('currentVersion.currentAnalysisRun.screening_disposition')->label('Решение по документу')->badge()
                     ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
                     ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))
+                    ->placeholder('—'),
+                TextEntry::make('currentVersion.currentAnalysisRun.complexity_tier')->label('Сложность')->badge()
+                    ->formatStateUsing(AdminPresentation::formatter(ComplexityTier::class))
+                    ->color(AdminPresentation::colorFormatter(ComplexityTier::class))
+                    ->placeholder('—'),
+                TextEntry::make('currentVersion.currentAnalysisRun.analysis_track')->label('Трек анализа')->badge()
+                    ->formatStateUsing(fn (?string $state): string => AdminPresentation::analysisTrackLabel($state))
+                    ->color(fn (?string $state): string => AdminPresentation::analysisTrackColor($state))
+                    ->placeholder('—'),
+                TextEntry::make('currentVersion.currentAnalysisRun.reused_from_run_id')->label('Reuse анализа (исходный прогон)')->badge()
+                    ->color('info')
+                    ->copyable()
                     ->placeholder('—'),
                 TextEntry::make('estimates_count')->label('Сметы в истории анализов')->numeric(),
                 TextEntry::make('filename')->label('Сохранённая копия в Agelto')

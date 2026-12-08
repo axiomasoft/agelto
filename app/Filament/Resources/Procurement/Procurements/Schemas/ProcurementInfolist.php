@@ -6,11 +6,14 @@ namespace App\Filament\Resources\Procurement\Procurements\Schemas;
 
 use App\Contracts\Procurement\Platform\PlatformUiExtension;
 use App\Dto\Procurement\History\ProcurementDurations;
+use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\ProcurementStatus;
+use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Procurement;
+use App\Services\Procurement\Estimate\ProcurementEstimateSummaryService;
 use App\Services\Procurement\History\ProcurementTimelineBuilder;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Platform\PlatformUiResolver;
@@ -21,6 +24,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use WeakMap;
 
 class ProcurementInfolist
@@ -59,12 +63,17 @@ class ProcurementInfolist
                             TextEntry::make('customer.full_name')
                                 ->label('Заказчик')
                                 ->state(function (Procurement $record): ?string {
-                                    $customerName = $record->customer?->full_name;
+                                    $customerName = $record->customer?->getAttribute('full_name');
                                     if (is_string($customerName) && $customerName !== '') {
                                         return $customerName;
                                     }
 
-                                    $attrName = $record->attributes?->get('customer_name');
+                                    $attributes = $record->getAttribute('attributes');
+                                    $attrName = match (true) {
+                                        $attributes instanceof Collection => $attributes->get('customer_name'),
+                                        is_array($attributes) => $attributes['customer_name'] ?? null,
+                                        default => null,
+                                    };
 
                                     return is_string($attrName) && $attrName !== '' ? $attrName : null;
                                 })
@@ -88,6 +97,128 @@ class ProcurementInfolist
                             TextEntry::make('bidding_starts_at')->label('Начало подачи заявок')->dateTime()->placeholder('—'),
                             TextEntry::make('bidding_ends_at')->label('Окончание подачи заявок')->dateTime()->placeholder('—'),
                             TextEntry::make('summary_at')->label('Подведение итогов')->dateTime()->placeholder('—'),
+                        ]),
+                    Section::make('Сводка по сметам (425-ФЗ и дедупликация)')
+                        ->columns(3)
+                        ->columnSpanFull()
+                        ->visible(fn (): bool => EstimateResource::canViewAny())
+                        ->schema([
+                            TextEntry::make('estimates_canonical_total')
+                                ->label('Итого по сметам')
+                                ->state(function (Procurement $record): ?string {
+                                    $summary = self::estimateSummary($record);
+                                    $totals = $summary['canonical_totals_by_currency'];
+                                    $incomplete = $summary['incomplete_currencies'];
+                                    if ($totals === [] && $incomplete === []) {
+                                        return null;
+                                    }
+                                    $incompleteSet = array_flip($incomplete);
+                                    $parts = [];
+                                    foreach ($totals as $currency => $amount) {
+                                        $formatted = ProcurementEstimateSummaryService::formatMoney($amount, $currency);
+                                        if ($formatted !== null) {
+                                            $parts[] = isset($incompleteSet[$currency]) ? $formatted.' (неполный)' : $formatted;
+                                        }
+                                    }
+                                    foreach ($incomplete as $currency) {
+                                        if (! isset($totals[$currency])) {
+                                            $currencyLabel = $currency === ProcurementEstimateSummaryService::UNKNOWN_CURRENCY
+                                                ? '(валюта не указана)'
+                                                : $currency;
+                                            $parts[] = $currencyLabel.': неполный (сумма неизвестна)';
+                                        }
+                                    }
+
+                                    return $parts === [] ? null : implode(' · ', $parts);
+                                })
+                                ->placeholder('—')
+                                ->helperText('Только основные недедуплицированные сметы (без ВОР и КС-3), по валютам'),
+                            TextEntry::make('estimates_nmck_variance')
+                                ->label('Отклонение от НМЦК ЕИС')
+                                ->badge()
+                                ->state(function (Procurement $record): ?string {
+                                    $summary = self::estimateSummary($record);
+                                    $varianceAmount = $summary['variance_amount'];
+                                    $variancePercent = $summary['variance_percent'];
+                                    if ($varianceAmount === null || $variancePercent === null || ! is_numeric($varianceAmount)) {
+                                        return null;
+                                    }
+                                    $sign = bccomp($varianceAmount, '0.00', 2) > 0 ? '+' : '';
+                                    $amountLabel = ProcurementEstimateSummaryService::formatMoney(
+                                        $varianceAmount,
+                                        $summary['currency'],
+                                    );
+
+                                    return sprintf('%s%s (%s%s%%)', $sign, $amountLabel ?? $varianceAmount, $sign, $variancePercent);
+                                })
+                                ->color(function (Procurement $record): string {
+                                    $variance = self::estimateSummary($record)['variance_amount'];
+                                    if ($variance === null || ! is_numeric($variance)) {
+                                        return 'gray';
+                                    }
+                                    $cmp = bccomp($variance, '0.00', 2);
+
+                                    return $cmp > 0 ? 'danger' : ($cmp < 0 ? 'success' : 'gray');
+                                })
+                                ->helperText(function (Procurement $record): ?string {
+                                    $summary = self::estimateSummary($record);
+                                    if (in_array($summary['currency'], $summary['incomplete_currencies'], true)) {
+                                        return 'Отклонение скрыто: итого по валюте '.$summary['currency'].' неполное (есть сметы без суммы)';
+                                    }
+
+                                    return count($summary['canonical_totals_by_currency']) > 1
+                                        ? 'Сравнение только по сопоставимой валюте НМЦК ('.$summary['currency'].')'
+                                        : null;
+                                })
+                                ->placeholder('—'),
+                            TextEntry::make('estimates_discrepancy_count')
+                                ->label('Расхождения арифметики')
+                                ->badge()
+                                ->state(fn (Procurement $record): int => self::estimateSummary($record)['discrepancy_flagged_count'])
+                                ->color(fn (Procurement $record): string => self::estimateSummary($record)['discrepancy_flagged_count'] > 0 ? 'danger' : 'success'),
+                            TextEntry::make('estimates_tax_regimes')
+                                ->label('Налоговые режимы (425-ФЗ)')
+                                ->badge()
+                                ->state(fn (Procurement $record): array => array_map(
+                                    static fn (TaxRegime $regime): string => AdminPresentation::label(TaxRegime::class, $regime),
+                                    self::estimateSummary($record)['tax_regimes'],
+                                ))
+                                ->placeholder('—'),
+                            TextEntry::make('estimates_scope_counts')
+                                ->label('Состав агрегата смет')
+                                ->state(function (Procurement $record): string {
+                                    $s = self::estimateSummary($record);
+
+                                    return sprintf(
+                                        'Учтено: %d · Исключено дублей: %d · ВОР: %d · КС-3: %d',
+                                        $s['included_count'],
+                                        $s['excluded_duplicate_count'],
+                                        $s['excluded_vor_count'],
+                                        $s['excluded_ks3_count'],
+                                    );
+                                }),
+                            TextEntry::make('documents_track_dedup')
+                                ->label('Треки и дедупликация документов')
+                                ->badge()
+                                ->state(function (Procurement $record): array {
+                                    $s = self::estimateSummary($record);
+                                    $badges = [];
+                                    foreach ($s['track_counts'] as $track => $count) {
+                                        $badges[] = AdminPresentation::analysisTrackLabel($track).': '.$count;
+                                    }
+                                    if ($s['dedup_documents_count'] > 0) {
+                                        $badges[] = 'Дедуп документов: '.$s['dedup_documents_count'];
+                                    }
+                                    if ($s['prepare_reused_documents_count'] > 0) {
+                                        $badges[] = 'Reuse подготовки: '.$s['prepare_reused_documents_count'];
+                                    }
+                                    if ($s['analysis_reused_documents_count'] > 0) {
+                                        $badges[] = 'Reuse анализа: '.$s['analysis_reused_documents_count'];
+                                    }
+
+                                    return $badges;
+                                })
+                                ->placeholder('—'),
                         ]),
                     Section::make('Карточка на площадке')
                         ->columns(3)
@@ -174,6 +305,81 @@ class ProcurementInfolist
                         ]),
                 ];
             });
+    }
+
+    /**
+     * @return array{
+     *     canonical_total: ?string,
+     *     canonical_totals_by_currency: array<string, string>,
+     *     incomplete_currencies: list<string>,
+     *     comparable_currency_total: ?string,
+     *     currency: string,
+     *     initial_price: ?string,
+     *     variance_amount: ?string,
+     *     variance_percent: ?string,
+     *     included_count: int,
+     *     excluded_duplicate_count: int,
+     *     excluded_vor_count: int,
+     *     excluded_ks3_count: int,
+     *     discrepancy_flagged_count: int,
+     *     tax_regimes: list<TaxRegime>,
+     *     track_counts: array<string, int>,
+     *     dedup_documents_count: int,
+     *     reused_documents_count: int,
+     *     prepare_reused_documents_count: int,
+     *     analysis_reused_documents_count: int,
+     *     estimates: list<array{
+     *         id: int,
+     *         title: string,
+     *         estimate_number: ?string,
+     *         document_title: ?string,
+     *         total_amount: ?string,
+     *         currency: string,
+     *         validation_status: string,
+     *         tax_regime: ?string,
+     *         included_in_total: bool,
+     *         exclusion_reason: ?string,
+     *     }>,
+     * }
+     */
+    private static function estimateSummary(Procurement $record): array
+    {
+        /** @var WeakMap<Procurement, array{
+         *     canonical_total: ?string,
+         *     canonical_totals_by_currency: array<string, string>,
+         *     incomplete_currencies: list<string>,
+         *     comparable_currency_total: ?string,
+         *     currency: string,
+         *     initial_price: ?string,
+         *     variance_amount: ?string,
+         *     variance_percent: ?string,
+         *     included_count: int,
+         *     excluded_duplicate_count: int,
+         *     excluded_vor_count: int,
+         *     excluded_ks3_count: int,
+         *     discrepancy_flagged_count: int,
+         *     tax_regimes: list<TaxRegime>,
+         *     track_counts: array<string, int>,
+         *     dedup_documents_count: int,
+         *     reused_documents_count: int,
+         *     prepare_reused_documents_count: int,
+         *     analysis_reused_documents_count: int,
+         *     estimates: list<array{
+         *         id: int,
+         *         title: string,
+         *         estimate_number: ?string,
+         *         document_title: ?string,
+         *         total_amount: ?string,
+         *         currency: string,
+         *         validation_status: string,
+         *         tax_regime: ?string,
+         *         included_in_total: bool,
+         *         exclusion_reason: ?string,
+         *     }>,
+         * }> $summaries */
+        static $summaries = new WeakMap;
+
+        return $summaries[$record] ??= app(ProcurementEstimateSummaryService::class)->summarize($record);
     }
 
     private static function durations(Procurement $record): ProcurementDurations

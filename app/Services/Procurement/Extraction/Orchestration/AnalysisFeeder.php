@@ -10,12 +10,14 @@ use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Execution\WorkIdentity;
+use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
 use App\Dto\Procurement\Process\Primitives\VersionedPayload;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Process\Core\AccountingRole;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
@@ -39,8 +41,11 @@ use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Settings\PipelineConcurrencySettings;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 /** Independent prepared backlog. No acquisition/source-health predicate, admission or provider call. */
 final readonly class AnalysisFeeder implements ReconcileCategory
@@ -66,6 +71,10 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
     public function reconcile(?\Closure $heartbeat = null): int
     {
+        if (! $this->autoAnalysisEnabled()) {
+            return 0;
+        }
+
         $deduplicator = $this->deduplicator ?? app(ProcurementSiblingDeduplicator::class);
         $deduplicator->restoreStaleSuppressions();
 
@@ -119,11 +128,13 @@ final readonly class AnalysisFeeder implements ReconcileCategory
                 continue;
             }
             if (! $hasFile) {
-                $this->transactions->run(fn (): bool => $this->documents->ensureAnalysisDownloadLocked(
-                    $candidate->documentId,
-                    ProcessUuid::derived('analysis-download-recovery:'.$candidate->documentVersionId),
-                    $candidate->documentHeadGeneration,
-                ));
+                if ($this->autoDownloadEnabled()) {
+                    $this->transactions->run(fn (): bool => $this->documents->ensureAnalysisDownloadLocked(
+                        $candidate->documentId,
+                        ProcessUuid::derived('analysis-download-recovery:'.$candidate->documentVersionId),
+                        $candidate->documentHeadGeneration,
+                    ));
+                }
 
                 continue;
             }
@@ -137,6 +148,24 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         }
 
         return $created;
+    }
+
+    private function autoAnalysisEnabled(): bool
+    {
+        try {
+            return app(PipelineConcurrencySettings::class)->auto_analysis_enabled;
+        } catch (MissingSettings|QueryException) {
+            return true;
+        }
+    }
+
+    private function autoDownloadEnabled(): bool
+    {
+        try {
+            return app(PipelineConcurrencySettings::class)->auto_download_enabled;
+        } catch (MissingSettings|QueryException) {
+            return true;
+        }
     }
 
     public function launchPrepared(int $versionId, PinnedLlmContext $context, int $actorId, ProcessUuid $requestId, bool $forceFresh = false): void
@@ -163,10 +192,36 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
     private function planRun(PreparedAnalysisCandidate $candidate, PinnedLlmContext $context, string $reason = 'prepared_backlog'): AnalysisRunSnapshot
     {
+        $rawInputMode = $context->options['input_mode'] ?? null;
+        $attached = is_string($rawInputMode)
+            && $rawInputMode === AnalysisInputMode::AttachedDocumentDialogue->value
+            && $context->provider === 'agenthub';
+        $inputMode = $attached
+            ? AnalysisInputMode::AttachedDocumentDialogue
+            : AnalysisInputMode::WindowedStructured;
+
+        if ($attached && (
+            ! is_string($context->options['attached_schema'] ?? null)
+            || ! is_string($context->options['attached_system'] ?? null)
+            || ! is_string($context->options['attached_user'] ?? null)
+        )) {
+            $context = new PinnedLlmContext(
+                $context->provider,
+                $context->account,
+                $context->apiVersion,
+                $context->model,
+                $context->routePolicyVersion,
+                array_merge($context->options, AttachedEstimateContract::snapshot()),
+                $context->thinking,
+                $context->catalogAccountId,
+            );
+        }
+
         $recipe = $this->recipes->make(
             preparation: $candidate->preparationHash,
             context: $context,
             coverage: new CoverageStrategy(windowSpan: 8, overlap: 1),
+            analyzerVersion: $attached ? 'attached-estimate/1' : 'estimate-pages/1',
         );
 
         return new AnalysisRunSnapshot(
@@ -179,33 +234,36 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             expectedDocumentHeadGeneration: $candidate->documentHeadGeneration,
             expectedAnalysisGeneration: $candidate->analysisGeneration + 1,
             requestedReason: $reason,
+            inputMode: $inputMode,
         );
     }
 
     private function activate(PreparedAnalysisCandidate $candidate, AnalysisRunSnapshot $run, ?int $actorId = null, ?ProcessUuid $requestId = null, int $priority = 100): int
     {
-        $input = new ScreeningInput(
-            documentVersionId: $run->documentVersionId,
-            representationHash: $run->representationHash,
-            screeningRecipeHash: $run->recipe->hash,
-        );
+        $input = $run->inputMode === AnalysisInputMode::AttachedDocumentDialogue
+            ? new DocumentExtractionInput(analysisRunId: $run->id, recipeHash: $run->recipe->hash)
+            : new ScreeningInput(
+                documentVersionId: $run->documentVersionId,
+                representationHash: $run->representationHash,
+                screeningRecipeHash: $run->recipe->hash,
+            );
         $key = (new WorkIdentity($input))->key();
 
         return $this->transactions->run(function () use ($candidate, $run, $input, $key, $actorId, $requestId, $priority): int {
             if (! $this->analyses->startPreparedRunLocked(documentId: $candidate->documentId, run: $run, manual: $requestId !== null)) {
                 return 0;
             }
-            $this->publishScreeningWork(candidate: $candidate, run: $run, input: $input, key: $key, actorId: $actorId, requestId: $requestId, priority: $priority);
+            $this->publishInitialWork(candidate: $candidate, run: $run, input: $input, key: $key, actorId: $actorId, requestId: $requestId, priority: $priority);
 
             return 1;
         });
     }
 
-    /** The analysis run, intent, work, journal and discovery closure commit together. */
-    private function publishScreeningWork(
+    /** The analysis run, intent (for screening), work, journal and discovery closure commit together. */
+    private function publishInitialWork(
         PreparedAnalysisCandidate $candidate,
         AnalysisRunSnapshot $run,
-        ScreeningInput $input,
+        ScreeningInput|DocumentExtractionInput $input,
         ContentHash $key,
         ?int $actorId,
         ?ProcessUuid $requestId,
@@ -214,18 +272,22 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         $subject = new SubjectKey(kind: SubjectKind::DocumentVersion, id: $run->documentVersionId);
         // Staging intents never acquired a handler or performed a provider effect.
         $this->intents->retirePendingLocked(stage: StageCode::Screening, subject: $subject);
-        $intentId = ProcessUuid::derived('analysis-intent:'.$key->hex);
-        $this->works->storeIntent(
-            id: $intentId,
-            intentKey: $key,
-            stage: StageCode::Screening,
-            subject: $subject,
-            semanticPolicyHash: $run->recipe->hash,
-            accessPolicyHash: $run->representationHash,
-            cycleSeq: 1,
-            expectedHeadGeneration: $run->expectedDocumentHeadGeneration,
-            state: IntentState::Active,
-        );
+
+        $intentId = null;
+        if ($input instanceof ScreeningInput) {
+            $intentId = ProcessUuid::derived('analysis-intent:'.$key->hex);
+            $this->works->storeIntent(
+                id: $intentId,
+                intentKey: $key,
+                stage: StageCode::Screening,
+                subject: $subject,
+                semanticPolicyHash: $run->recipe->hash,
+                accessPolicyHash: $run->representationHash,
+                cycleSeq: 1,
+                expectedHeadGeneration: $run->expectedDocumentHeadGeneration,
+                state: IntentState::Active,
+            );
+        }
 
         $processRunId = $requestId ?? ProcessUuid::derived('analysis-process:'.$key->hex);
         if ($requestId === null) {

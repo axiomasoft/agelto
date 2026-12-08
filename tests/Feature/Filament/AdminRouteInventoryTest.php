@@ -56,6 +56,7 @@ function committedAdminRouteInventory(): array
 function declaredAdminRouteExtensions(): array
 {
     $routes = [
+        ['estimate-pipeline-control', 'filament.admin.pages.estimate-pipeline-control', 'App\Filament\Pages\EstimatePipelineControlPage'],
         ['pipeline-settings', 'filament.admin.pages.pipeline-settings', 'App\Filament\Pages\PipelineSettingsPage'],
         ['procurement/documents', 'filament.admin.resources.procurement.documents.index', 'App\Filament\Resources\Procurement\Documents\Pages\ListDocuments'],
         ['procurement/documents/{record}', 'filament.admin.resources.procurement.documents.view', 'App\Filament\Resources\Procurement\Documents\Pages\ViewDocument'],
@@ -131,7 +132,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(79)
+        ->toHaveCount(80)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

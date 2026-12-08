@@ -4,18 +4,36 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Estimates\Tables;
 
+use App\Actions\Procurement\Estimate\BulkMarkEstimatesReviewedAction;
+use App\Actions\Procurement\Estimate\BulkReanalyzeEstimatesAction;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
+use App\Enums\Procurement\Estimate\TaxRegime;
+use App\Exceptions\Llm\OperationDenied;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminDateFilter;
 use App\Filament\Support\AdminPresentation;
+use App\Filament\Support\AnalysisTargetFields;
+use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Models\User;
+use Filament\Actions\BulkAction;
+use Filament\Actions\BulkActionGroup;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 class EstimatesTable
 {
@@ -72,6 +90,18 @@ class EstimatesTable
                     ->color(fn (string $state): string => AdminPresentation::color(EstimateValidationStatus::class, $state))
                     ->badge()
                     ->sortable(),
+                TextColumn::make('tax_regime')
+                    ->label('Налоговый режим')
+                    ->badge()
+                    ->formatStateUsing(fn (TaxRegime|string $state): string => AdminPresentation::label(TaxRegime::class, $state))
+                    ->color(fn (TaxRegime|string $state): string => AdminPresentation::color(TaxRegime::class, $state))
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('verified_at')
+                    ->label('Подтверждена оператором')
+                    ->dateTime()
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
                 // Агрегат withCount из getEloquentQuery() сохраняет постоянное число запросов списка.
                 TextColumn::make('marked_items_count')
                     ->label('Позиции с замечаниями')
@@ -101,9 +131,86 @@ class EstimatesTable
                         }
                     }),
             ])
-            // Read-only: только просмотр.
+            // Read-only: только просмотр и операторские bulk-действия.
             ->recordActions([
                 ViewAction::make(),
+            ])
+            ->toolbarActions([
+                BulkActionGroup::make([
+                    BulkAction::make('bulkReanalyze')
+                        ->label('Перепарсить другим тиром/моделью')
+                        ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
+                        ->deselectRecordsAfterCompletion()
+                        ->schema([
+                            Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),
+                            ...AnalysisTargetFields::modelEffortModeFields(required: true, includeTierSelector: true),
+                            Toggle::make('force_fresh')
+                                ->label('Принудительная переэкстракция (force re-extraction)')
+                                ->default(true),
+                        ])
+                        ->action(function (Collection $records, array $data): void {
+                            $actor = Auth::user();
+                            abort_unless($actor instanceof User && $actor->hasPermission(AnalysisPermission::Create, panelId: 'admin'), 403);
+                            $command = $data['command'] ?? null;
+                            try {
+                                if (! is_string($command) || ! Str::isUuid($command)) {
+                                    throw new InvalidArgumentException('Некорректный идентификатор команды.');
+                                }
+                                $context = AnalysisTargetFields::resolveContext($data);
+                                /** @var Collection<int, Estimate> $records */
+                                $result = app(BulkReanalyzeEstimatesAction::class)->execute(
+                                    actor: $actor,
+                                    estimates: $records,
+                                    commandId: new ProcessUuid($command),
+                                    context: $context,
+                                    forceFresh: (bool) ($data['force_fresh'] ?? true),
+                                );
+                                Notification::make()
+                                    ->title(sprintf('Повторный разбор поставлен в очередь: %d (пропущено: %d)', $result['queued'], $result['skipped']))
+                                    ->success()
+                                    ->send();
+                            } catch (AuthorizationException) {
+                                abort(403);
+                            } catch (InvalidArgumentException $error) {
+                                Notification::make()->title($error->getMessage())->warning()->send();
+                            } catch (OperationDenied) {
+                                Notification::make()->title('Выбранная модель сейчас недоступна для анализа.')->warning()->send();
+                            }
+                        }),
+                    BulkAction::make('bulkMarkReviewed')
+                        ->label('Подтвердить после ручной проверки')
+                        ->color('success')
+                        ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Update, panelId: 'admin') ?? false)
+                        ->requiresConfirmation()
+                        ->deselectRecordsAfterCompletion()
+                        ->schema([
+                            Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),
+                        ])
+                        ->action(function (Collection $records, array $data): void {
+                            $actor = Auth::user();
+                            abort_unless($actor instanceof User && $actor->hasPermission(AnalysisPermission::Update, panelId: 'admin'), 403);
+                            $command = $data['command'] ?? null;
+                            try {
+                                if (! is_string($command) || ! Str::isUuid($command)) {
+                                    throw new InvalidArgumentException('Некорректный идентификатор команды.');
+                                }
+                                /** @var Collection<int, Estimate> $records */
+                                $result = app(BulkMarkEstimatesReviewedAction::class)->execute(
+                                    actor: $actor,
+                                    estimates: $records,
+                                    commandId: new ProcessUuid($command),
+                                );
+                                Notification::make()
+                                    ->title(sprintf('Подтверждено смет: %d (уже проверено/пропущено: %d)', $result['reviewed'], $result['skipped']))
+                                    ->success()
+                                    ->send();
+                            } catch (AuthorizationException) {
+                                abort(403);
+                            } catch (InvalidArgumentException $error) {
+                                Notification::make()->title($error->getMessage())->warning()->send();
+                            }
+                        }),
+                ]),
             ]);
     }
 }

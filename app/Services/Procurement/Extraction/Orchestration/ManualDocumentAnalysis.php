@@ -35,9 +35,9 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         private ProcessTransaction $transactions,
     ) {}
 
-    public function request(int $documentId, ProcessUuid $commandId, PinnedLlmContext $context, int $actorId): void
+    public function request(int $documentId, ProcessUuid $commandId, PinnedLlmContext $context, int $actorId, bool $forceFresh = false): void
     {
-        $this->transactions->run(fn () => $this->requests->enqueueLocked($documentId, $commandId, $context, $actorId));
+        $this->transactions->run(fn () => $this->requests->enqueueLocked($documentId, $commandId, $context, $actorId, $forceFresh));
     }
 
     public function requestRerun(Analysis $analysis, PinnedLlmContext $context, int $actorId): void
@@ -106,6 +106,8 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
             }
             if ($versionId === null || ! $hasFile) {
                 if ($this->documents->ensureAnalysisDownloadLocked($documentId, $id, $head->int('head_generation'))) {
+                    $this->documents->activateLocked($documentId);
+
                     return false;
                 }
                 $this->fail($id, 'document_download_unavailable');
@@ -134,9 +136,10 @@ final readonly class ManualDocumentAnalysis implements ReconcileCategory
         }
         $context = PinnedLlmContext::restore($request->string('llm'));
         $actor = $request->int('requested_by');
+        $forceFresh = $request->bool('force_fresh');
         try {
             if ($previousRun === null) {
-                $this->firstAnalysis->launchPrepared($versionId, $context, $actor, requestId: $id);
+                $this->firstAnalysis->launchPrepared($versionId, $context, $actor, requestId: $id, forceFresh: $forceFresh);
             } else {
                 $this->reruns->runFromRun(new ProcessUuid($previousRun), $context,
                     commandId: new ProcessUuid($request->string('command_id')), actorId: $actor, requestQueued: true);

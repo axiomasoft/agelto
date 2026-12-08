@@ -276,7 +276,7 @@ final class AnalysisRepository
             'SELECT document_id,analysis_generation,current_analysis_run_id FROM prc_document_versions WHERE id=? FOR UPDATE',
             [$previousRun->documentVersionId],
         ) ?? throw new \InvalidArgumentException('Missing source version.');
-        $previousRunRow = LedgerRow::one('SELECT id, reused_from_run_id FROM prc_analysis_runs WHERE id=? FOR UPDATE', [$previousRun->id->value]);
+        $previousRunRow = LedgerRow::one('SELECT id, reused_from_run_id, input_mode FROM prc_analysis_runs WHERE id=? FOR UPDATE', [$previousRun->id->value]);
         if ($version->int('document_id') !== $documentId) {
             throw new \InvalidArgumentException('Reanalysis source ancestry changed.');
         }
@@ -305,11 +305,22 @@ final class AnalysisRepository
                 AND w.input_revision=?",
             [$previousRun->documentVersionId, $previousRun->expectedAnalysisGeneration],
         );
-        $isReusedRun = $previousRunRow->nullableString('reused_from_run_id') !== null;
-        if ($screening === null && ! $isReusedRun) {
-            throw new \InvalidArgumentException('Missing original screening work.');
+        $screeningWorkId = $screening !== null ? new WorkId(new ProcessUuid($screening->string('id'))) : null;
+        if ($screeningWorkId === null) {
+            $isReuseOrAttached = $previousRunRow->nullableString('reused_from_run_id') !== null
+                || $previousRunRow->nullableString('input_mode') === AnalysisInputMode::AttachedDocumentDialogue->value;
+            if (! $isReuseOrAttached) {
+                throw new \InvalidArgumentException('Missing original screening work.');
+            }
+            $priorScreening = LedgerRow::one(
+                "SELECT w.id FROM prc_process_work w WHERE w.stage='screening' AND w.document_version_id=?
+                 ORDER BY w.created_at DESC, w.id DESC LIMIT 1",
+                [$previousRun->documentVersionId],
+            );
+            if ($priorScreening !== null) {
+                $screeningWorkId = new WorkId(new ProcessUuid($priorScreening->string('id')));
+            }
         }
-        $screeningWorkId = $screening === null ? null : new WorkId(new ProcessUuid($screening->string('id')));
         if ($this->hasUnfinishedAnalysisWork(runId: $previousRun->id, screeningWorkId: $screeningWorkId)) {
             throw new \InvalidArgumentException('Finish or explicitly cancel the current analysis work first.');
         }
@@ -352,6 +363,30 @@ final class AnalysisRepository
              AND (w.id=? OR w.analysis_run_id=? OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=?)) LIMIT 1",
             [$screeningWorkId->value->value, $runId->value, $runId->value],
         ) !== null;
+    }
+
+    /** @return array{representation_id: int, representation_hash: ContentHash, preparation_hash: ContentHash}|null */
+    public function currentPreparedRepresentation(int $versionId): ?array
+    {
+        $row = LedgerRow::one(
+            "SELECT r.id AS representation_id, encode(r.content_hash, 'hex') AS hash, encode(r.preparation_recipe_hash, 'hex') AS preparation_hash
+             FROM prc_document_representations r
+             WHERE r.document_version_id = ?
+               AND r.range_key = 'complete'
+               AND r.kind IN ('structured_xml', 'text_grid', 'text')
+               AND r.coverage_manifest_schema_version = 1
+               AND CASE WHEN jsonb_typeof(r.coverage_manifest->'complete') = 'boolean'
+                        THEN (r.coverage_manifest->>'complete')::boolean ELSE false END
+             ORDER BY CASE r.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, r.id DESC
+             LIMIT 1",
+            [$versionId],
+        );
+
+        return $row === null ? null : [
+            'representation_id' => $row->int('representation_id'),
+            'representation_hash' => new ContentHash($row->string('hash')),
+            'preparation_hash' => new ContentHash($row->string('preparation_hash')),
+        ];
     }
 
     public function sealSourceLocked(AnalysisRunSnapshot $run, PageSourceManifest $source): void

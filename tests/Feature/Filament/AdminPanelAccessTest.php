@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Actions\Admin\ResetAdminPasswordAction;
 use App\Filament\Pages\Dashboard;
+use App\Filament\Pages\EstimatePipelineControlPage;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Pages\PipelineSettingsPage;
 use App\Filament\Resources\Procurement\Ai\LlmAccounts\LlmAccountResource;
@@ -117,19 +118,24 @@ test('Dashboard, FinalPromptPage и LlmSpendChartWidget авторизуются
     expect(Dashboard::canAccess())->toBeFalse()
         ->and(FinalPromptPage::canAccess())->toBeFalse()
         ->and(PipelineSettingsPage::canAccess())->toBeFalse()
+        ->and(EstimatePipelineControlPage::canAccess())->toBeFalse()
         ->and(LlmSpendChartWidget::canView())->toBeFalse();
 
     actingAs($analyst);
     expect(Dashboard::canAccess())->toBeTrue()
         ->and(FinalPromptPage::canAccess())->toBeTrue()
         ->and(PipelineSettingsPage::canAccess())->toBeFalse()
+        ->and(EstimatePipelineControlPage::canAccess())->toBeFalse()
         ->and(LlmSpendChartWidget::canView())->toBeTrue();
+    $this->get('/admin/estimate-pipeline-control')->assertForbidden();
 
     actingAs($operator);
     expect(Dashboard::canAccess())->toBeTrue()
         ->and(FinalPromptPage::canAccess())->toBeTrue()
         ->and(PipelineSettingsPage::canAccess())->toBeTrue()
+        ->and(EstimatePipelineControlPage::canAccess())->toBeTrue()
         ->and(LlmSpendChartWidget::canView())->toBeTrue();
+    $this->get('/admin/estimate-pipeline-control')->assertOk();
 });
 
 test('view-only ресурсы Run и Procurement не имеют create/edit страниц', function () {
