@@ -55,13 +55,24 @@ sys.exit(1 if name == 'serial-2' else 0)
             env = dict(os.environ, PATH=f'{binaries}:{os.environ["PATH"]}',
                        FAKE_CONTAINER_ROOT=str(container), COMPOSE_PROJECT_NAME='agelto_core_test',
                        ENV_FILE='rig.env', RELEASE_QUALITY_EVIDENCE_DIR=str(evidence))
-            result = subprocess.run(['bash', str(script), 'serial'], env=env, capture_output=True, text=True)
+            result = subprocess.run(['bash', str(script), 'all'], env=env, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('sample output: serial-2', result.stderr)
             self.assertIn('serial-1', (evidence / 'serial-1.xml').read_text())
             self.assertIn('serial-2', (evidence / 'serial-2.xml').read_text())
             self.assertTrue((evidence / 'serial-1.milliseconds').is_file())
-            self.assertFalse((evidence / 'provenance-serial.json').exists())
+            self.assertFalse((evidence / 'provenance-serial-2.json').exists())
+
+    def test_одна_выборка_запускает_только_себя_и_неизвестные_группы_отклоняются(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script = root / 'repo/docker/scripts/collect-release-quality-evidence.sh'
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(SCRIPT, script)
+            for group in ('serial', 'random', 'selected', 'serial-6', 'random-1'):
+                result = subprocess.run(['bash', str(script), group], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 64, group)
+                self.assertIn('Unknown release-quality group', result.stderr)
 
 
 if __name__ == '__main__':

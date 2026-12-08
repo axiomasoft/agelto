@@ -9,10 +9,14 @@ env_file=${ENV_FILE:-.env}
 
 [[ $# -le 1 ]] || { echo 'Expected at most one release-quality group' >&2; exit 64; }
 group=${1:-all}
+# Besides `all` (every sample in one process, for local use) a group is exactly one sample or,
+# for coverage, one shard: CI runs each in its own job.
 case "$group" in
-    all|serial|profile|coverage|coverage-[1-4]|random|selected) ;;
+    all|profile|coverage|coverage-[1-4]|serial-[1-5]|selected-serial-[1-3]|random-104729|random-130363|random-155921) ;;
     *) echo "Unknown release-quality group: $group" >&2; exit 64 ;;
 esac
+
+wanted() { [[ "$group" == all || "$group" == "$1" ]]; }
 
 cd "$root_dir"
 rm -rf "$evidence_dir"
@@ -74,27 +78,25 @@ PYTHON
 
 "${app[@]}" sh -ec 'rm -rf storage/app/release-quality && mkdir -p storage/app/release-quality'
 
-if [[ "$group" == all || "$group" == serial ]]; then
-    for run in 1 2 3 4 5; do run_test "serial-$run"; done
-fi
-if [[ "$group" == all || "$group" == profile ]]; then
+for run in 1 2 3 4 5; do
+    if wanted "serial-$run"; then run_test "serial-$run"; fi
+done
+if wanted profile; then
     run_test profile --profile
 fi
-if [[ "$group" == all || "$group" == coverage ]]; then
+if wanted coverage; then
     run_test coverage --coverage-clover=storage/app/release-quality/coverage-clover.xml
 fi
 if [[ "$group" == coverage-[1-4] ]]; then
     shard=${group#coverage-}
     run_test "$group" "--shard=$shard/4" "--coverage-php=storage/app/release-quality/$group.php"
 fi
-if [[ "$group" == all || "$group" == random ]]; then
-    for seed in 104729 130363 155921; do
-        run_test "random-$seed" --order-by=random --random-order-seed="$seed"
-    done
-fi
-if [[ "$group" == all || "$group" == selected ]]; then
-    for run in 1 2 3; do run_test "selected-serial-$run"; done
-fi
+for seed in 104729 130363 155921; do
+    if wanted "random-$seed"; then run_test "random-$seed" --order-by=random --random-order-seed="$seed"; fi
+done
+for run in 1 2 3; do
+    if wanted "selected-serial-$run"; then run_test "selected-serial-$run"; fi
+done
 
 "${compose[@]}" cp "app:$app_root/storage/app/release-quality/." "$evidence_dir/"
 if [[ "$group" == all ]]; then
