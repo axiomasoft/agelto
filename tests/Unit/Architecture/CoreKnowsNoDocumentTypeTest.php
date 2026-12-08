@@ -60,7 +60,7 @@ test('периметр ядра собран правилом вычитания
 
     // Счётчик — канарейка периметра ядра: любой добавленный или удалённый файл ядра
     // меняет число и требует осознанно обновить его здесь вместе с причиной в коммите.
-    expect($classes)->toHaveCount(190)
+    expect($classes)->toHaveCount(191)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')
         ->and(array_column($classes, 'class'))->toContain('App\Models\Llm\LlmModel', 'App\Models\Llm\LlmRoutingPolicy', 'App\Repositories\Llm\Catalog\LlmAccountRepository')

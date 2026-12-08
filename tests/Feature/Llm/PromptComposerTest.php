@@ -10,6 +10,7 @@ use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
 use App\Models\Llm\Prompt;
+use App\Models\Procurement\Ai\Correction;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Repositories\Llm\PromptReadRepository;
 use App\Services\Llm\PromptComposer;
@@ -231,4 +232,62 @@ test('compose() с candidatePrompt отклоняет несовместимый
         ->toThrow(InvalidArgumentException::class)
         ->and(fn () => promptComposer()->compose(EstimatePromptStep::ExtractionRows, candidatePrompt: $wrongScope))
         ->toThrow(InvalidArgumentException::class);
+});
+
+test('compose() включает переиспользуемые коррекции оператора для типа документа и меняет rules_hash', function (): void {
+    Prompt::factory()->create([
+        'key' => 'base-rule',
+        'step' => CorePromptStep::Global->value,
+        'content' => 'Базовое правило',
+        'priority' => 0,
+        'version' => 1,
+    ]);
+
+    $withoutCorrections = promptComposer()->compose(EstimatePromptStep::ExtractionRows);
+
+    Correction::factory()->create([
+        'document_type' => AiDocumentType::Estimate->value,
+        'field_path' => 'estimates[0].total_amount',
+        'content' => 'Неверная сумма без НДС',
+        'hint' => null,
+        'is_reusable' => true,
+    ]);
+    Correction::factory()->create([
+        'document_type' => AiDocumentType::Estimate->value,
+        'field_path' => null,
+        'content' => 'Исходное замечание',
+        'hint' => 'Всегда различай базисные и текущие цены',
+        'is_reusable' => true,
+    ]);
+    Correction::factory()->create([
+        'document_type' => AiDocumentType::Estimate->value,
+        'field_path' => 'estimates[0].number',
+        'content' => 'Разовая коррекция не должна попадать в промт',
+        'hint' => null,
+        'is_reusable' => false,
+    ]);
+    Correction::factory()->create([
+        'document_type' => 'other_doc_type',
+        'field_path' => null,
+        'content' => 'Чужой тип документа',
+        'hint' => null,
+        'is_reusable' => true,
+    ]);
+
+    $withCorrections = promptComposer()->compose(EstimatePromptStep::ExtractionRows);
+
+    expect($withCorrections->systemPart)
+        ->toContain("Базовое правило\n\n---\n\nУточнения оператора по предыдущим разборам.")
+        ->toContain('- [estimates[0].total_amount] Неверная сумма без НДС')
+        ->toContain('- Всегда различай базисные и текущие цены')
+        ->not->toContain('Разовая коррекция не должна попадать в промт')
+        ->not->toContain('Чужой тип документа')
+        ->and($withCorrections->rulesHash)->not->toBe($withoutCorrections->rulesHash);
+
+    $excluded = promptComposer()->compose(EstimatePromptStep::ExtractionRows, includeCorrections: false);
+    expect($excluded->systemPart)->toBe($withoutCorrections->systemPart)
+        ->and($excluded->rulesHash)->toBe($withoutCorrections->rulesHash);
+
+    $screening = promptComposer()->compose(CorePromptStep::ScreeningClassify);
+    expect($screening->systemPart)->not->toContain('Уточнения оператора по предыдущим разборам.');
 });

@@ -10,6 +10,7 @@ use App\Enums\Llm\PromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\Prompt;
 use App\Repositories\Llm\PromptReadRepository;
+use App\Services\Llm\Contracts\ReusableCorrectionProvider;
 use App\Services\Llm\Schema\PromptContextGenerator;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
@@ -25,6 +26,7 @@ final readonly class PromptComposer
     public function __construct(
         private PromptReadRepository $prompts,
         private PromptContextGenerator $schemas,
+        private ?ReusableCorrectionProvider $corrections = null,
     ) {}
 
     /**
@@ -38,6 +40,7 @@ final readonly class PromptComposer
         ?Collection $resolvedPrompts = null,
         ?Prompt $candidatePrompt = null,
         ?ParsingDictionary $candidateDictionary = null,
+        bool $includeCorrections = true,
     ): ComposedPrompt {
         $chain = $step->compositionChain();
         $scope = $step->documentTypeScope();
@@ -72,6 +75,14 @@ final readonly class PromptComposer
         $dictionaryBlock = $includeDictionaries ? $this->schemas->generateForStep($step, $candidateDictionary) : '';
         if ($dictionaryBlock !== '') {
             $parts[] = $dictionaryBlock;
+        }
+
+        if ($includeCorrections && $this->corrections !== null && $scope->key() !== DocumentTypeScope::Any->value) {
+            $hints = $this->corrections->hintsForDocumentType($scope->key());
+            if ($hints !== []) {
+                $correctionLines = array_map(static fn (string $hint): string => "- {$hint}", $hints);
+                $parts[] = "Уточнения оператора по предыдущим разборам.\n".implode("\n", $correctionLines);
+            }
         }
 
         $systemPart = implode("\n\n---\n\n", $parts);
