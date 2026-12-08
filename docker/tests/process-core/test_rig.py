@@ -905,6 +905,32 @@ with rig.project_lock():
         with self.assertRaisesRegex(rig.GuardError, "chain or cycle"):
             rig.compare_scenarios([source, target], [target], [], [transfer, chained])
 
+    def test_retirement_accounts_a_removed_scenario_only_with_reason_and_while_absent(self):
+        source = {"file": "tests/Unit/OldTest.php", "name": "legacy cutover screen", "status": "passed"}
+        retirement = {"source": {"file": source["file"], "name": source["name"]},
+                      "reason": "The legacy cutover screen and its only test were removed.",
+                      "contract": "abc1234 Remove legacy cutover"}
+        proof = rig.compare_scenarios([source], [], [], [], [retirement])
+        self.assertEqual(proof["preserved_cases"], 1)
+        self.assertEqual(proof["missing"], [])
+        self.assertEqual(proof["retired"], [{"file": source["file"], "name": source["name"], "count": 1}])
+        with self.assertRaisesRegex(rig.GuardError, "still executed"):
+            rig.compare_scenarios([source], [source], [], [], [retirement])
+        target = {"file": "tests/Unit/NewTest.php", "name": "successor", "status": "passed"}
+        transfer = {"source": retirement["source"], "replacements": [{"file": target["file"], "name": target["name"]}],
+                    "reason": "successor", "contract": "contract"}
+        for retirements in [[retirement, retirement], [{**retirement, "reason": " "}], [{**retirement, "extra": 1}],
+                            [{**retirement, "source": {"file": source["file"], "name": "unknown source"}}]]:
+            with self.subTest(retirements=retirements), self.assertRaises(rig.GuardError):
+                rig.compare_scenarios([source], [], [], [], retirements)
+        with self.assertRaisesRegex(rig.GuardError, "transferred scenario retirement"):
+            rig.compare_scenarios([source], [target], [], [transfer], [retirement])
+        other = {"file": "tests/Unit/OtherTest.php", "name": "other", "status": "passed"}
+        into_retired = {**transfer, "source": {"file": other["file"], "name": other["name"]},
+                        "replacements": [retirement["source"]]}
+        with self.assertRaisesRegex(rig.GuardError, "retired scenario"):
+            rig.compare_scenarios([source, other], [], [], [into_retired], [retirement])
+
     def test_scenario_proof_records_missing_case_before_failing(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(rig, "ROOT", Path(temp)):
             fixtures = Path(temp) / "tests/Fixtures/ProcessCore"

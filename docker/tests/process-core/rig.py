@@ -655,8 +655,8 @@ def env_proof(folder):
                                              "raw_socket_egress": denial, "fixture_http": True})
 
 
-def compare_scenarios(before, after, moves, transfers=()):
-    """Require every original case or all its explicitly recorded replacements."""
+def compare_scenarios(before, after, moves, transfers=(), retirements=()):
+    """Require every original case, all its explicitly recorded replacements or its recorded retirement."""
     require(before and all(c.get("status") == "passed" for c in before),
             "original executed scenarios must be nonempty and passed")
     paths = {move["old"]: move["new"] for move in moves}
@@ -692,10 +692,27 @@ def compare_scenarios(before, after, moves, transfers=()):
         if all(observed[target] == 1 and identities[target] == 1 for target in targets):
             transferred.append(transfer)
 
+    retired = set()
+    for retirement in retirements:
+        require(isinstance(retirement, dict) and set(retirement) == {"source", "reason", "contract"},
+                "invalid scenario retirement fields")
+        source = key(retirement["source"])
+        require(source in expected and source not in sources and source not in retired,
+                "unknown, duplicate or transferred scenario retirement source")
+        require(isinstance(retirement["reason"], str) and retirement["reason"].strip()
+                and isinstance(retirement["contract"], str) and retirement["contract"].strip(),
+                "scenario retirement requires its reason and contract")
+        # A retired scenario no longer exists; one that still runs keeps its own accounting.
+        require(identities[source] == 0, "retired scenario is still executed")
+        retired.add(source)
+
     require(not any(key(case) in sources for transfer in transfers for case in transfer["replacements"]),
             "scenario transfers cannot chain or cycle")
+    require(not any(key(case) in retired for transfer in transfers for case in transfer["replacements"]),
+            "scenario transfers cannot target a retired scenario")
     transferred_counts = Counter(key(transfer["source"]) for transfer in transferred)
-    covered = (expected & observed) | transferred_counts
+    retired_counts = Counter({source: expected[source] for source in retired})
+    covered = (expected & observed) | transferred_counts | retired_counts
 
     def entries(counter):
         return [{"file": path, "name": name, "count": count}
@@ -703,6 +720,7 @@ def compare_scenarios(before, after, moves, transfers=()):
 
     return {"original_executed_cases": len(before), "after_executed_cases": len(after),
             "preserved_cases": sum(covered.values()), "transferred": transferred,
+            "retired": entries(retired_counts),
             "missing": entries(expected - covered), "new": entries(observed - expected),
             "duplicates": entries(Counter({k: v for k, v in identities.items() if v > 1})),
             "nonpassing": [case for case in after if case.get("status") != "passed"]}
@@ -720,14 +738,17 @@ def scenario_proof(folder, cases):
             "original executed scenario provenance/hash mismatch")
     transfer_path = ROOT / "tests/Fixtures/ProcessCore/scenario-transfers.json"
     transfers = []
+    retirements = []
     if transfer_path.exists():
         transfer_document = json.loads(transfer_path.read_text())
-        require(transfer_document.get("format") == "process-core-scenario-transfers/v1"
+        require(transfer_document.get("format") == "process-core-scenario-transfers/v2"
                 and transfer_document.get("before_cases_sha256") == provenance["cases_sha256"],
                 "scenario transfer format/baseline mismatch")
         transfers = transfer_document["transfers"]
-        require(isinstance(transfers, list), "scenario transfers must be a list")
-    comparison = compare_scenarios(original["cases"], cases, moves["moves"], transfers)
+        retirements = transfer_document["retirements"]
+        require(isinstance(transfers, list) and isinstance(retirements, list),
+                "scenario transfers and retirements must be lists")
+    comparison = compare_scenarios(original["cases"], cases, moves["moves"], transfers, retirements)
     if transfer_path.exists():
         comparison["transfer_fixture_sha256"] = hashlib.sha256(transfer_path.read_bytes()).hexdigest()
     comparison["before_evidence"] = provenance
