@@ -200,7 +200,7 @@
         {
             "provenance": "tracked readonly prompt canon; runtime writes target a disposable volume",
             "runtime": "resources/ai/prompts/README.md",
-            "sha256": "96f365adbc5f156c391572ca90e57c51981ef300945066cb63080d1a3475ffcd",
+            "sha256": "e9497c9c7aa8aa7de4305983bbab61b53710200951fd300284411810c537a71e",
             "source": "resources/ai/prompts/README.md"
         },
         {
