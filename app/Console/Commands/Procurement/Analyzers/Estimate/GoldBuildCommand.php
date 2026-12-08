@@ -10,6 +10,7 @@ use App\Services\Procurement\Fixture\FixtureManifestReader;
 use App\Services\Procurement\Fixture\FixtureManifestWriter;
 use App\Services\Procurement\Gold\GoldCorpusBuilder;
 use App\Services\Procurement\Gold\ScreeningGoldBuilder;
+use App\Support\Runtime\MemoryLimit;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -47,13 +48,12 @@ final class GoldBuildCommand extends Command
         // Книги реального корпуса (десятки листов, MERGE_HEAVY) исчерпывают дефолтный лимит
         // PHP-CLI на PhpSpreadsheet::load — тот же приём, что `SpreadsheetStrategy`
         // применяет к дочернему процессу конвертации.
-        $originalLimit = ini_get('memory_limit');
-        ini_set('memory_limit', $this->configString('ai.prepare.xlsx_convert_memory_limit', default: '512M'));
+        $originalLimit = MemoryLimit::raiseTo($this->configString('ai.prepare.xlsx_convert_memory_limit', default: '512M'));
 
         try {
             return $this->build($fixtureStore, $manifestReader, $manifestWriter, $corpusBuilder, $screeningBuilder);
         } finally {
-            ini_set('memory_limit', $originalLimit);
+            MemoryLimit::restore($originalLimit);
         }
     }
 

@@ -9,6 +9,7 @@ use App\Repositories\Procurement\Ai\FixtureStoreRepository;
 use App\Services\Procurement\Fixture\GoldExampleImporter;
 use App\Services\Procurement\Fixture\WorkingCopyProvisioner;
 use App\Services\Procurement\Prepare\DocumentPreparer;
+use App\Support\Runtime\MemoryLimit;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -46,13 +47,12 @@ final class GoldImportCommand extends Command
         // `--prepare` прогоняет `SpreadsheetStrategy`/PhpSpreadsheet СИНХРОННО в этом же процессе
         // (не в дочернем, как `ConvertXlsxToPdfCommand`) — текстовая сетка на MERGE_HEAVY книгах
         // корпуса требует больше, чем дефолт xlsx-конвертации (диагностический импорт использовал 1024M).
-        $originalLimit = ini_get('memory_limit');
-        ini_set('memory_limit', $this->configString('ai.prepare.gold_import_memory_limit'));
+        $originalLimit = MemoryLimit::raiseTo($this->configString('ai.prepare.gold_import_memory_limit'));
 
         try {
             return $this->importGold();
         } finally {
-            ini_set('memory_limit', $originalLimit);
+            MemoryLimit::restore($originalLimit);
         }
     }
 
