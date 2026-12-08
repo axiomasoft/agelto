@@ -106,9 +106,11 @@ make prod:readiness ENV_FILE=.env.production IMAGE_TAG=<tag> COMPOSE_PROJECT_NAM
 
 ## Каноническая документация и Runbooks
 
-Вход в документацию — [`docs/index.md`](docs/index.md). Для менеджеров без кода —
-[`docs/managers/_index.md`](docs/managers/_index.md), для разработчиков —
-[`docs/dev/_index.md`](docs/dev/_index.md).
+Вход в документацию — [`docs/index.md`](docs/index.md). Документация на русском и разделена по аудитории:
+
+- менеджерам без кода — [`docs/managers/_index.md`](docs/managers/_index.md): что делает система, что видно в панели, как настроить;
+- операторам админ-панели — [`docs/operators/panel/_index.md`](docs/operators/panel/_index.md): руководство по панели по её меню и процессам, включая настройку ИИ (аккаунты → модели → политики маршрутизации);
+- разработчикам — [`docs/dev/_index.md`](docs/dev/_index.md); разбор документов от файла до сметы — [`docs/dev/parsing/_index.md`](docs/dev/parsing/_index.md), то же простым языком — [`docs/workflow/parsing/_index.md`](docs/workflow/parsing/_index.md).
 
 - **Процессы и надёжность:**
   - `docs/dev/processes.md` — все процессы в схемах: стадии, жизненный цикл работы, фоновые службы, правила разбора, задачи AgentHub
