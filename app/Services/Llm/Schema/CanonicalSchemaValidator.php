@@ -20,7 +20,8 @@ final class CanonicalSchemaValidator
 
     private const int MAX_CACHED_SCHEMAS = 128;
 
-    private const int REMOTE_VALIDATION_TIMEOUT_NS = 250_000_000;
+    /** Remote validation budget per started MiB of the permitted response size. */
+    private const int REMOTE_VALIDATION_NS_PER_MIB = 250_000_000;
 
     private const int LOCAL_VALIDATION_TIMEOUT_NS = 5_000_000_000;
 
@@ -39,8 +40,14 @@ final class CanonicalSchemaValidator
             raw: $raw,
             schema: $schema,
             maxBytes: $maxBytes,
-            maxDurationNs: self::REMOTE_VALIDATION_TIMEOUT_NS,
+            maxDurationNs: self::remoteValidationBudgetNs($maxBytes),
         );
+    }
+
+    /** The time budget grows with the permitted payload, so a valid response up to the size cap is not rejected as slow. */
+    private static function remoteValidationBudgetNs(int $maxBytes): int
+    {
+        return intdiv($maxBytes + self::DEFAULT_MAX_BYTES - 1, self::DEFAULT_MAX_BYTES) * self::REMOTE_VALIDATION_NS_PER_MIB;
     }
 
     /**
