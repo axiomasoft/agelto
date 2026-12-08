@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 function agentHubReceiptRawTerminalStatuses(): array
 {
     $schema = json_decode(
-        (string) file_get_contents(base_path('plan/examples/schemas/agenthub_terminal_receipt.v1.schema.json')),
+        (string) file_get_contents(base_path('tests/Fixtures/Llm/agenthub_terminal_receipt.v1.schema.json')),
         true,
         flags: JSON_THROW_ON_ERROR,
     );

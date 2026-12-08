@@ -132,3 +132,6 @@ project_context.txt
 
 # Локальные материалы аудитов и артефакты прогонов
 /audits/
+
+# Planning notes are kept outside the repository.
+/plan/
