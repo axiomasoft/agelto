@@ -81,9 +81,11 @@ for event in ('schedule', 'workflow_dispatch', 'release'):
         condition = re.search(r'^    if: (.*)$', jobs[name], re.M).group(1)
         assert f"github.event_name == '{event}'" in condition
         assert "'pull_request'" not in condition and "'push'" not in condition
-assert "if: github.event_name != 'pull_request'" in jobs['faults']
+assert "if: needs.changes.outputs.php == 'true'" in jobs['faults']
+assert 'shard: [1, 2]' in jobs['faults'] and 'SHARD: ${{ matrix.shard }}/2' in jobs['faults']
 assert 'shard: [1, 2, 3, 4]' in jobs['tests'] and 'max-parallel: 4' in jobs['tests']
 assert "SHARD: ${{ matrix.shard }}/4" in jobs['tests']
+assert 'CORE_TEST_PARALLEL: auto' in jobs['tests']
 assert 'ENV_FILE: .env.example' in ci and 'ENV_FILE: .env.example' in tia
 assert 'run: make bootstrap MODE=dev' not in ci + tia
 assert 'make core-test-tia' in tia and './.github/actions/setup-core-test' in tia

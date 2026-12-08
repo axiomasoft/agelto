@@ -213,8 +213,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-core-test
+      # Shards are time-balanced by tests/.pest/shards.json (see docs/dev/ci.md). Fault tests are
+      # not part of them: they kill real processes and run in the faults job instead.
       - name: Run one isolated no-TIA shard
         env:
+          CORE_TEST_PARALLEL: auto
           PROCESS_CORE_SUITE_TIMEOUT: 1500
           SHARD: ${{ matrix.shard }}/4
         run: make core-test-shard
@@ -401,12 +404,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Real-process fault tests (SIGKILL of workers, daemons and database connections). They need a
+  # rig of their own, so the shards skip them, and they run on every change to PHP code.
+  # Two time-balanced halves: HorizonCrashTest alone is half of the work.
   faults:
-    name: Process Core fault suite
+    name: Process Core fault suite (${{ matrix.shard }}/2)
     needs: [changes, preflight]
-    if: github.event_name != 'pull_request'
+    if: needs.changes.outputs.php == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -415,10 +425,11 @@ jobs:
       - run: make core-test-faults
         env:
           PROCESS_CORE_SUITE_TIMEOUT: 1800
+          SHARD: ${{ matrix.shard }}/2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: faults-${{ github.sha }}
+          name: faults-${{ matrix.shard }}-${{ github.sha }}
           path: storage/app/testing/process-core/reports/
           if-no-files-found: error
           retention-days: 14
