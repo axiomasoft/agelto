@@ -27,27 +27,23 @@ use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\Execution\ReceiptStore;
+use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryPolicy;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 
 /** Verify evidence outside locks and reconcile the original financial reservation under the process prefix. */
-final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, ProviderRecoveryResolver
+final readonly class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, ProviderRecoveryResolver
 {
-    /** @var array<string, VerifiedReceipt> Verified outside locks, used only by the immediately guarded transaction. */
-    private array $verified = [];
-
     public function __construct(
-        private readonly AnalysisRequestRepository $mapping,
-        private readonly RequestRepository $requests,
-        private readonly ReceiptStore $receipts,
-        private readonly AsyncOperationRepository $async = new AsyncOperationRepository,
+        private AnalysisRequestRepository $mapping,
+        private RequestRepository $requests,
+        private ReceiptStore $receipts,
+        private AsyncOperationRepository $async = new AsyncOperationRepository,
     ) {}
 
     public function inspect(WorkId $workId, ?ProviderRecoveryPlan $pinned): ?ProviderRecoveryPlan
     {
-        // One scan candidate at a time; do not accumulate raw bodies in a long-lived daemon.
-        $this->verified = [];
         $mapping = $this->mapping->active($workId);
         if ($mapping === null) {
             if ($pinned !== null) {
@@ -104,7 +100,6 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
         if (! $call->claimed || $call->outcome === 'not_sent') {
             $mode = ProviderRecoveryMode::KnownRetryEligible;
         } elseif ($receipt !== null) {
-            $this->verified[$call->authorization->physicalCallId] = $receipt;
             $mode = match ($receipt->assessment->outcome) {
                 ReceiptOutcome::Success => $call->purpose === OperationPurpose::Generate ? ProviderRecoveryMode::ResumeFromReceipt : ProviderRecoveryMode::ResumeProviderAsset,
                 ReceiptOutcome::NonbillableCacheMiss, ReceiptOutcome::NonbillableRetry => ProviderRecoveryMode::KnownRetryEligible,
@@ -115,10 +110,22 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
             $mode = ProviderRecoveryMode::ResumeAsyncOperation;
         }
         $ref = $receipt === null ? null : new ReceiptRef(new ProcessUuid($call->receiptId), $call->receiptDisk, $call->receiptUploadKey, new ContentHash($receipt->hash), 1);
-        $plan = new ProviderRecoveryPlan($mode, new ProcessUuid($call->authorization->logicalRequestId), new ProcessUuid($call->authorization->physicalCallId),
-            $purpose, $ref, $mapping->expectedWorkInputHash, $mapping->recipeHash, $call->authorization->requestEpoch);
+        $recoveryExpired = ($receipt === null || $receipt->assessment->outcome === ReceiptOutcome::Unknown)
+            && $async !== null
+            && $async->bool('recovery_expired');
 
-        return $plan;
+        return new ProviderRecoveryPlan(
+            mode: $mode,
+            logicalRequestId: new ProcessUuid($call->authorization->logicalRequestId),
+            physicalCallId: new ProcessUuid($call->authorization->physicalCallId),
+            purpose: $purpose,
+            receipt: $ref,
+            expectedInputHash: $mapping->expectedWorkInputHash,
+            recipeHash: $mapping->recipeHash,
+            requestEpoch: $call->authorization->requestEpoch,
+            verifiedReceipt: $receipt,
+            recoveryExpired: $recoveryExpired,
+        );
     }
 
     public function settleLocked(ProviderRecoveryPlan $plan): void
@@ -129,16 +136,18 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
             || $call->recipeHash !== $plan->recipeHash->hex || $mapping->expectedWorkInputHash->hex !== $plan->expectedInputHash->hex || self::purpose($call->purpose) !== $plan->purpose) {
             throw new \LogicException('Provider settlement identity drift.');
         }
-        $receipt = $this->verified[$call->authorization->physicalCallId] ?? null;
+        $receipt = $this->matchedReceipt($plan, $call->authorization->physicalCallId);
         if ($receipt !== null) {
             if ($plan->receipt?->sha256->hex !== $receipt->hash || $plan->receipt->id->value !== $call->receiptId || $plan->receipt->schemaVersion !== 1
                 || $plan->receipt->disk !== $call->receiptDisk || $plan->receipt->key !== $call->receiptUploadKey) {
                 throw new \LogicException('Provider settlement receipt drift.');
             }
             $this->requests->acceptReceiptLocked($receipt);
-            if ($receipt->assessment->outcome === ReceiptOutcome::BilledError
-                && $this->mapping->active($mapping->workId)?->physicalCallId === $call->authorization->physicalCallId) {
-                $this->mapping->consumeLocked($mapping->workId, $call->authorization->physicalCallId);
+            if ($receipt->assessment->outcome === ReceiptOutcome::BilledError) {
+                app(SmartTargetResolver::class)->handleBilledErrorReceipt($receipt);
+                if ($this->mapping->active($mapping->workId)?->physicalCallId === $call->authorization->physicalCallId) {
+                    $this->mapping->consumeLocked($mapping->workId, $call->authorization->physicalCallId);
+                }
             }
         } elseif ($plan->mode === ProviderRecoveryMode::KnownRetryEligible && ! $call->claimed) {
             $this->requests->interruptLocked($call);
@@ -147,34 +156,54 @@ final class AnalysisProviderRecoveryResolver implements ProviderRecoveryPolicy, 
         }
     }
 
-    public function revokeUnclaimedLocked(WorkId $workId): void
+    public function revokeUnclaimedLocked(WorkId $workId, ?ProviderRecoveryPlan $finding = null): void
     {
         $mapping = $this->mapping->active($workId);
         if ($mapping === null) {
             return;
         }
         $call = $this->requests->lock($this->requests->get($mapping->physicalCallId));
-        $receipt = $this->verified[$call->authorization->physicalCallId] ?? null;
+        $receipt = $this->matchedReceipt($finding, $call->authorization->physicalCallId);
         if ($receipt !== null) {
             $this->requests->acceptReceiptLocked($receipt);
-            if ($receipt->assessment->outcome === ReceiptOutcome::BilledError
-                && $this->mapping->active($mapping->workId)?->physicalCallId === $call->authorization->physicalCallId) {
-                $this->mapping->consumeLocked($mapping->workId, $call->authorization->physicalCallId);
+            if ($receipt->assessment->outcome === ReceiptOutcome::BilledError) {
+                app(SmartTargetResolver::class)->handleBilledErrorReceipt($receipt);
+                if ($this->mapping->active($mapping->workId)?->physicalCallId === $call->authorization->physicalCallId) {
+                    $this->mapping->consumeLocked($mapping->workId, $call->authorization->physicalCallId);
+                }
             }
-        } else {
-            $this->requests->interruptLocked($call);
+
+            return;
         }
+        if ($call->receiptHash !== null) {
+            return;
+        }
+        $this->requests->interruptLocked($call);
     }
 
     public function terminalReason(ProviderRecoveryPlan $plan): ?BlockedReason
     {
-        $receipt = $this->verified[$plan->physicalCallId->value] ?? null;
+        $receipt = $this->matchedReceipt($plan, $plan->physicalCallId->value);
         if ($receipt?->assessment->outcome !== ReceiptOutcome::BilledError) {
             return null;
         }
 
         return $receipt->call->context->provider === 'agenthub'
             ? app(AgentHubAsyncGeneration::class)->knownFailureReason($receipt) : BlockedReason::PolicyReview;
+    }
+
+    private function matchedReceipt(?ProviderRecoveryPlan $plan, string $physicalCallId): ?VerifiedReceipt
+    {
+        $receipt = $plan?->verifiedReceipt;
+        if ($receipt === null) {
+            return null;
+        }
+        if ($plan->physicalCallId->value !== $physicalCallId
+            || $receipt->call->authorization->physicalCallId !== $physicalCallId) {
+            return null;
+        }
+
+        return $receipt;
     }
 
     private static function purpose(OperationPurpose $purpose): ProviderOperationPurpose

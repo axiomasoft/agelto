@@ -124,7 +124,7 @@ test('подтверждённый receipt передаётся на settlement 
             $this->settled[] = $plan;
         }
 
-        public function revokeUnclaimedLocked(WorkId $workId): void {}
+        public function revokeUnclaimedLocked(WorkId $workId, ?ProviderRecoveryPlan $finding = null): void {}
 
         public function terminalReason(ProviderRecoveryPlan $plan): ?BlockedReason
         {

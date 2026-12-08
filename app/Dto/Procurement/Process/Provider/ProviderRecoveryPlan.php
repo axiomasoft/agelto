@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Procurement\Process\Provider;
 
+use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\ProcessValue;
@@ -22,6 +23,8 @@ final readonly class ProviderRecoveryPlan
         public ContentHash $recipeHash,
         public int $requestEpoch,
         public int $planVersion = 1,
+        public ?VerifiedReceipt $verifiedReceipt = null,
+        public bool $recoveryExpired = false,
     ) {
         ProcessValue::positive($requestEpoch);
         if ($planVersion !== 1) {

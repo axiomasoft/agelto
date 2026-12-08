@@ -9,13 +9,17 @@ use App\Dto\Llm\Requests\FinancialAmount;
 use App\Dto\Llm\Requests\ProviderCall;
 use App\Dto\Llm\Requests\UnknownOperationPolicy;
 use App\Exceptions\Llm\OperationDenied;
+use App\Services\Llm\Billing\AccountSpendWindowReader;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Llm\Settings\SafeLlmSettings;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Ramsey\Uuid\Uuid;
 
 final class FinancialReservationRepository
 {
+    public function __construct(private readonly ?SafeLlmSettings $settings = null) {}
+
     /** Pre-read only. Authorization revalidates this period under the account/period locks. */
     public function currentPeriod(string $account, string $currency): string
     {
@@ -109,11 +113,21 @@ final class FinancialReservationRepository
         self::requireTransaction();
         $newExposure = FinancialAmount::normalize($newExposure);
         $bindings = [$account->string('account_id'), $account->string('currency')];
-        $unknown = ProviderRow::one("SELECT count(DISTINCT q.logical_request_id) AS count FROM llm_provider_requests q
+        $unknownExposure = ProviderRow::one("SELECT COALESCE(sum(r.upper_bound),0) AS amount FROM llm_provider_requests q
             JOIN llm_provider_calls c ON c.logical_request_id=q.logical_request_id
             JOIN llm_budget_reservations r ON r.id=c.reservation_id JOIN llm_budget_periods p ON p.id=r.period_id
-            WHERE p.account_id=? AND p.currency=? AND r.state='reserved' AND q.state IN ('unknown','abandoned_unknown')", $bindings)?->int('count') ?? 0;
-        if (bccomp($newExposure, '0', 8) > 0 && $unknown >= $account->int('unknown_count_threshold')) {
+            WHERE p.account_id=? AND p.currency=? AND r.state='reserved' AND q.state IN ('unknown','abandoned_unknown')", $bindings)?->decimal('amount') ?? '0';
+        $budgetSettings = ($this->settings ?? new SafeLlmSettings)->budget();
+        $unknownExposureCap = FinancialAmount::normalize($budgetSettings['unknown_exposure_cap_usd']);
+        $unknownExposureUsd = AccountSpendWindowReader::normalizeAmountToUsd(
+            $unknownExposure,
+            $account->string('currency'),
+            $budgetSettings['usd_to_rub_rate'],
+        );
+        if (bccomp($newExposure, '0', 8) > 0
+            && $unknownExposureUsd !== null
+            && bccomp($unknownExposureUsd, '0', 8) > 0
+            && bccomp($unknownExposureUsd, $unknownExposureCap, 8) >= 0) {
             throw new OperationDenied('account_unknown_hold');
         }
         $exposure = ProviderRow::one("SELECT COALESCE(sum(r.upper_bound),0) AS amount FROM llm_budget_reservations r

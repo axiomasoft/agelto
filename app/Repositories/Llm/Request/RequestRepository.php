@@ -466,7 +466,7 @@ final readonly class RequestRepository
         }
     }
 
-    public function interruptLocked(ProviderCall $expected): void
+    public function interruptLocked(ProviderCall $expected, bool $provedNotSent = false): void
     {
         $call = $this->lock($expected);
         $currentEpoch = ProviderRow::one('SELECT request_epoch FROM llm_provider_requests WHERE logical_request_id=?', [$call->authorization->logicalRequestId])?->int('request_epoch');
@@ -476,9 +476,14 @@ final readonly class RequestRepository
         if (! in_array($call->requestState, ['sending', 'unknown'], true) || $call->receiptHash !== null) {
             return;
         }
-        if (! $call->claimed) {
+        if (! $call->claimed || $provedNotSent) {
             $this->finance->settleLocked($call, '0');
-            DB::update("UPDATE llm_provider_calls SET receipt_state='not_sent',outcome='not_sent',cost_actual=0,usage_status='known',charge_evidence='unclaimed_authorization_revoked' WHERE physical_call_id=?", [$call->authorization->physicalCallId]);
+            $receiptState = $call->claimed ? 'pre_send_not_sent' : 'not_sent';
+            $evidence = $call->claimed ? 'pre_send_failure_proved_not_sent' : 'unclaimed_authorization_revoked';
+            DB::update(
+                "UPDATE llm_provider_calls SET receipt_state=?,outcome='not_sent',cost_actual=0,usage_status='known',charge_evidence=? WHERE physical_call_id=?",
+                [$receiptState, $evidence, $call->authorization->physicalCallId],
+            );
             DB::update("UPDATE llm_provider_requests SET state='failed_known',request_epoch=request_epoch+1 WHERE logical_request_id=?", [$call->authorization->logicalRequestId]);
         } else {
             DB::update("UPDATE llm_provider_calls SET receipt_state='unknown',outcome='unknown' WHERE physical_call_id=?", [$call->authorization->physicalCallId]);
@@ -523,12 +528,14 @@ final readonly class RequestRepository
             $unknown || ($assessment->usage->unknown ?? true) ? 'unknown' : 'known',
             $usageJson, $usageSchemaVersion, $assessment->resolvedModelVersion, $assessment->finishReason, $call->authorization->physicalCallId,
         ]);
-        $state = match ($assessment->outcome) {
-            ReceiptOutcome::Success => 'completed',
-            ReceiptOutcome::NonbillableCacheMiss, ReceiptOutcome::NonbillableRetry, ReceiptOutcome::BilledError => 'failed_known',
-            ReceiptOutcome::Unknown => $call->requestState === 'abandoned_unknown' ? 'abandoned_unknown' : 'unknown',
-        };
-        DB::update('UPDATE llm_provider_requests SET state=? WHERE logical_request_id=?', [$state, $call->authorization->logicalRequestId]);
+        if ($call->requestState !== 'abandoned_unknown') {
+            $state = match ($assessment->outcome) {
+                ReceiptOutcome::Success => 'completed',
+                ReceiptOutcome::NonbillableCacheMiss, ReceiptOutcome::NonbillableRetry, ReceiptOutcome::BilledError => 'failed_known',
+                ReceiptOutcome::Unknown => 'unknown',
+            };
+            DB::update('UPDATE llm_provider_requests SET state=? WHERE logical_request_id=?', [$state, $call->authorization->logicalRequestId]);
+        }
     }
 
     private function actualCost(ProviderCall $call, ProviderUsage $usage): string
@@ -587,7 +594,9 @@ final readonly class RequestRepository
 
                 return new RequestIdentity($existing->string('recipe_hex'), $existing->string('input_hex'), OperationPurpose::from($existing->string('purpose')), $existing->int('semantic_reask_ordinal'), $existing->string('replay_intent_id'));
             }
-            if ($call->receiptHash !== null || ! in_array($call->requestState, ['unknown', 'abandoned_unknown'], true)) {
+            $hasResolvedReceipt = $call->receiptHash !== null
+                && $call->recordedAssessment?->outcome !== ReceiptOutcome::Unknown;
+            if ($hasResolvedReceipt || ! in_array($call->requestState, ['unknown', 'abandoned_unknown'], true)) {
                 throw new OperationDenied('replay_requires_unresolved_missing_receipt');
             }
             $old = ProviderRow::one('SELECT semantic_reask_ordinal,consumer_correlation_id,max_physical_attempts FROM llm_provider_requests WHERE logical_request_id=?', [$call->authorization->logicalRequestId])

@@ -7,6 +7,7 @@ namespace App\Console\Commands\Procurement\Ai;
 use App\Dto\Llm\Reporting\UsageRow;
 use App\Services\Llm\LlmSpendReporter;
 use App\Services\Llm\ReportMoney;
+use App\Services\Llm\Settings\SafeLlmSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -21,8 +22,10 @@ final class CostReportCommand extends Command
 {
     private string $currency = 'USD';
 
-    public function __construct(private readonly LlmSpendReporter $reporter)
-    {
+    public function __construct(
+        private readonly LlmSpendReporter $reporter,
+        private readonly ?SafeLlmSettings $settings = null,
+    ) {
         parent::__construct();
     }
 
@@ -49,14 +52,10 @@ final class CostReportCommand extends Command
             return self::SUCCESS;
         }
 
-        $rubPerUsd = config('ai.cost_report.rub_per_usd');
-
-        if ($currency === 'USD' && ! is_float($rubPerUsd) && ! is_int($rubPerUsd)) {
-            throw new \UnexpectedValueException('ai.cost_report.rub_per_usd must be numeric.');
-        }
+        $rubPerUsd = ($this->settings ?? app(SafeLlmSettings::class))->budget()['usd_to_rub_rate'];
 
         $this->table(
-            ['provider', 'model', 'purpose', 'calls', 'prompt_tokens', 'cached_tokens', 'completion_tokens', 'cost '.$currency, 'unknown usage/charge', 'reserved '.$currency],
+            ['provider', 'model', 'purpose', 'calls', 'prompt_tokens', 'cached_tokens', 'cache_write_tokens', 'completion_tokens', 'thinking_tokens', 'cost '.$currency, 'unknown usage/charge', 'reserved '.$currency],
             $report->rows->map(fn ($row): array => [
                 $row->provider,
                 $row->model,
@@ -64,7 +63,9 @@ final class CostReportCommand extends Command
                 $row->calls,
                 $row->promptTokens,
                 $row->cachedTokens,
+                $row->cacheWrite30mTokens + $row->cacheWrite12hTokens,
                 $row->completionTokens,
+                $row->thinkingTokens,
                 $this->formatAmount($row->costMicros),
                 $row->unknownCalls,
                 $this->formatAmount($row->reservedMicros),
@@ -72,8 +73,8 @@ final class CostReportCommand extends Command
         );
 
         $this->line(sprintf('Учтено за %d дн.: %s', $days, $this->formatAmount($report->totalCostMicros)));
-        if ($currency === 'USD' && (is_int($rubPerUsd) || is_float($rubPerUsd))) {
-            $this->line(sprintf('%s по курсу %.2f ₽/$, config(ai.cost_report.rub_per_usd)',
+        if ($currency === 'USD') {
+            $this->line(sprintf('%s по курсу %.2f ₽/$ (BudgetAndLimitsSettings)',
                 $this->formatRub($report->totalCostMicros, $rubPerUsd), $rubPerUsd));
         }
         $this->line('Экономия кэша: цена сравнения не зафиксирована.');

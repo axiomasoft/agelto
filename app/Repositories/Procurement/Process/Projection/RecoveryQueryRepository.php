@@ -96,7 +96,15 @@ final readonly class RecoveryQueryRepository
     public function cancelledProvider(int $limit, ?array &$cursor = null): array
     {
         return $this->selectWorkIds(
-            where: "state IN ('cancelled', 'superseded') AND checkpoint->'provider_recovery_plan'->>'variant' = 'provider'",
+            where: "state IN ('cancelled', 'superseded')
+                AND checkpoint->'provider_recovery_plan'->>'variant' = 'provider'
+                AND updated_at <= clock_timestamp()
+                AND NOT EXISTS (
+                    SELECT 1 FROM llm_async_operations op
+                    WHERE op.physical_call_id::text = checkpoint->'provider_recovery_plan'->>'physical_call_id'
+                      AND op.last_error_code = 'recovery_ttl_expired'
+                      AND op.next_poll_at > clock_timestamp()
+                )",
             sortColumn: 'updated_at',
             bindings: [],
             limit: $limit,

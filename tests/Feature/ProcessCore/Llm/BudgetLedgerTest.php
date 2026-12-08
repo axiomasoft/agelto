@@ -12,6 +12,7 @@ use App\Repositories\Llm\Request\RequestRepository;
 use App\Services\Llm\BillingReconciler;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\RequestLedger;
+use App\Settings\BudgetAndLimitsSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -24,7 +25,17 @@ pest()->group('provider-financial-ledger', 'analysis-execution');
 
 beforeEach(function (): void {
     $this->period = FinancialFixtures::reset();
+    $budget = app(BudgetAndLimitsSettings::class);
+    $budget->unknown_exposure_cap_usd = '5.00';
+    $budget->save();
 });
+
+function setUnknownExposureCap(string $usd): void
+{
+    $budget = app(BudgetAndLimitsSettings::class);
+    $budget->unknown_exposure_cap_usd = $usd;
+    $budget->save();
+}
 
 test('два реальных PG contenders max-cost reserve не превышают cap и отказ откатывает intent', function (): void {
     DB::table('llm_budget_periods')->where('id', $this->period)->update(['cap' => '0.01000000']);
@@ -45,6 +56,7 @@ test('два реальных PG contenders max-cost reserve не превыша
 });
 
 test('multiple in-flight unknown превышают trigger count но сохраняют все резервы и останавливают готовую authorization', function (): void {
+    setUnknownExposureCap('0.0070');
     $requests = app(RequestRepository::class);
     $operations = [];
     for ($n = 0; $n < 3; $n++) {
@@ -87,12 +99,14 @@ test('configured threshold использует >= и hard exposure включа
     expect(FinancialFixtures::claim($b))->toBeTrue();
     DB::transaction(fn () => $requests->interruptLocked($requests->get($b->physicalCallId)));
     $finance->configureAccount('fixture-account', 'USD', 2, null, 'fixture-operator', 'remove hard cap, retain count boundary');
+    setUnknownExposureCap('0.0140');
     expect(fn () => DB::transaction(fn () => $requests->authorize(FinancialFixtures::genericPlan('at-threshold'), LedgerFixtures::uuid()->value, 1, $this->period)))
         ->toThrow(OperationDenied::class, 'account_unknown_hold')
         ->and(DB::table('llm_financial_actions')->where('action', 'policy_change')->count())->toBe(3);
 });
 
 test('rollover не стирает old exposure а late receipt settles только original period', function (): void {
+    setUnknownExposureCap('0.0070');
     $requests = app(RequestRepository::class);
     $operation = DB::transaction(fn () => $requests->authorize(FinancialFixtures::genericPlan('rollover'), LedgerFixtures::uuid()->value, 1, $this->period));
     FinancialFixtures::claim($operation);
@@ -155,6 +169,7 @@ test('pinned pricing неизвестная устаревшая или недо
 });
 
 test('cache create unknown не разрешает fallback generate с новой identity без accounted budget', function (): void {
+    setUnknownExposureCap('0.0070');
     $requests = app(RequestRepository::class);
     $cachePlan = FinancialFixtures::genericPlan('cache-fallback', OperationPurpose::CacheCreate);
     $generationPlan = FinancialFixtures::genericPlan('cache-fallback', OperationPurpose::Generate);
@@ -294,10 +309,11 @@ test('индексы допуска к отправке присутствуют
         $this->period,
     )))->toThrow(OperationDenied::class, 'account_exposure_hold');
 
-    // Переводим существующий резерв в unknown (теперь 2 unknown >= threshold 2) и проверяем блокировку по count threshold.
+    // Переводим существующий резерв в unknown (суммарный unknown exposure = 2 * 0.00709600 = 0.01419200 >= 0.0140) и проверяем блокировку по scoped unknown_exposure_cap_usd.
     FinancialFixtures::claim($reservedOp);
     DB::transaction(fn () => $requests->interruptLocked($requests->get($reservedOp->physicalCallId)));
     $finance->configureAccount('fixture-account', 'USD', 2, '1.00000000', 'fixture-operator', 'raise cap to isolate unknown threshold');
+    setUnknownExposureCap('0.0140');
 
     expect(fn () => DB::transaction(fn () => $requests->authorize(
         FinancialFixtures::genericPlan('corpus-primary-unknown-threshold'),

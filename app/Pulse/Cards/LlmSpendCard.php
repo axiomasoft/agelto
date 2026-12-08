@@ -7,6 +7,8 @@ namespace App\Pulse\Cards;
 use App\Dto\Llm\Reporting\UsageQuery;
 use App\Dto\Llm\Reporting\UsageRow;
 use App\Services\Llm\Contracts\UsageSource;
+use App\Services\Llm\Settings\SafeLlmSettings;
+use App\Settings\BudgetAndLimitsSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
@@ -16,7 +18,7 @@ use Livewire\Attributes\Lazy;
 /**
  * Pulse-карточка токенов и стоимости за последние 24 часа с группировкой по `purpose`.
  * Читает {@see UsageSource} и показывает подпись источника. Пересчёт в рубли использует
- * `config('ai.cost_report.rub_per_usd')`, как и `LlmSpendReporter`.
+ * {@see BudgetAndLimitsSettings::$usd_to_rub_rate} через {@see SafeLlmSettings}.
  */
 #[Lazy]
 final class LlmSpendCard extends Card
@@ -47,10 +49,6 @@ final class LlmSpendCard extends Card
 
     private function rubPerUsd(): float
     {
-        $configured = config('ai.cost_report.rub_per_usd');
-
-        return is_int($configured) || is_float($configured) || is_string($configured)
-            ? (float) $configured
-            : 0.0;
+        return app(SafeLlmSettings::class)->budget()['usd_to_rub_rate'];
     }
 }

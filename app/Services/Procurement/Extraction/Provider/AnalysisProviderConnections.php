@@ -8,6 +8,7 @@ use App\Dto\Llm\AgentHub\AgentHubPricing;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Procurement\Network\ResponseKind;
@@ -85,7 +86,7 @@ final class AnalysisProviderConnections
                 throw new OperationDenied('provider_configuration_hold');
             }
             $connection = AgentHubConnection::configured($id);
-            if ($connection->account !== $context->account || ($context->options['origin'] ?? $connection->origin) !== $connection->origin) {
+            if ($connection->account !== $context->account || ! self::sameOrigin($context->options['origin'] ?? null, $connection->origin)) {
                 throw new OperationDenied('provider_configuration_hold');
             }
             try {
@@ -277,5 +278,26 @@ final class AnalysisProviderConnections
         $urlPolicy = $this->urlPolicies[rtrim($origin, '/')] ?? null;
 
         return new AnalysisProviderConnection($context, $origin, $pricing, '', $profile, $secret, $urlPolicy);
+    }
+
+    private static function sameOrigin(mixed $pinnedOrigin, string $configuredOrigin): bool
+    {
+        if ($pinnedOrigin === null) {
+            return true;
+        }
+        if (! is_string($pinnedOrigin) || $pinnedOrigin === '') {
+            return false;
+        }
+        $normalized = rtrim($pinnedOrigin, '/');
+        $parts = parse_url($normalized);
+        if (! is_array($parts) || array_diff_key($parts, array_flip(['scheme', 'host', 'port'])) !== []) {
+            return false;
+        }
+
+        try {
+            return CanonicalOrigin::fromUrl($normalized)->equals(CanonicalOrigin::fromUrl($configuredOrigin));
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
     }
 }

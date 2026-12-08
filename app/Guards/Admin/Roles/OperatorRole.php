@@ -13,6 +13,9 @@ use App\Guards\Admin\Permissions\EstimatePermission;
 use App\Guards\Admin\Permissions\ExecutionTargetPermission;
 use App\Guards\Admin\Permissions\FixturePermission;
 use App\Guards\Admin\Permissions\IncidentPermission;
+use App\Guards\Admin\Permissions\LlmAccountPermission;
+use App\Guards\Admin\Permissions\LlmModelPermission;
+use App\Guards\Admin\Permissions\LlmRoutingPolicyPermission;
 use App\Guards\Admin\Permissions\OperationLogPermission;
 use App\Guards\Admin\Permissions\ParsingDictionaryPermission;
 use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
@@ -66,6 +69,9 @@ final class OperatorRole extends BaseRole
             ...$this->crud(CrawlerPermission::class),
             ...$this->crud(ProxyPermission::class),
             ...$this->crud(ProviderPermission::class),
+            ...$this->crud(LlmModelPermission::class),
+            ...$this->crud(LlmAccountPermission::class),
+            ...$this->crud(LlmRoutingPolicyPermission::class),
             ExecutionTargetPermission::ViewAny,
             ExecutionTargetPermission::View,
             ExecutionTargetPermission::Update,
@@ -136,6 +142,7 @@ final class OperatorRole extends BaseRole
             ProcessControlPermission::DashboardPageView,
             ProcessControlPermission::FinalPromptPageView,
             ProcessControlPermission::NetworkRouteProfilesPageView,
+            ProcessControlPermission::PipelineSettingsPageView,
             ProcessControlPermission::PromptCompositionPageView,
             ProcessControlPermission::LlmSpendChartWidgetView,
         ];

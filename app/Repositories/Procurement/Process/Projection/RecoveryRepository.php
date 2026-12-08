@@ -40,6 +40,12 @@ final readonly class RecoveryRepository
 {
     private const int PROVIDER_RECOVERY_SECONDS = 30;
 
+    /**
+     * `prc_process_work_provider_recovery_due_check` requires a non-null due timestamp
+     * whenever state='blocked' AND reason_code='provider_result_unknown'; defer 24h to stop 30s wake loops.
+     */
+    private const int EXPIRED_PROVIDER_RECOVERY_SECONDS = 86_400;
+
     private const int FAULT_WINDOW_MINUTES = 5;
 
     private const int FAULT_HOLD_DISTINCT_INPUTS = 3;
@@ -146,7 +152,7 @@ final readonly class RecoveryRepository
         }
         $missingResolution = $pinned instanceof ProviderRecoveryPlan && $finding === null;
         $plan = $finding ?? ($pinned instanceof ProviderRecoveryPlan ? $pinned : null);
-        $resolver->revokeUnclaimedLocked($snapshot->workId);
+        $resolver->revokeUnclaimedLocked($snapshot->workId, $finding);
         $stage = $snapshot->handler->stage;
         $parentLaneKey = $this->policy->parentLane($stage);
         if (($plan !== null && $plan->expectedInputHash->hex !== $snapshot->inputHash->hex)
@@ -431,7 +437,10 @@ final readonly class RecoveryRepository
             return RecoveryOutcome::Skipped;
         }
         if ($finding === null || ! $this->settleProviderFinding($pinned, $finding, $terminal, $resolver)) {
-            $this->rescheduleProvider($snapshot->workId);
+            $this->rescheduleProvider(
+                $snapshot->workId,
+                $finding?->recoveryExpired === true ? self::EXPIRED_PROVIDER_RECOVERY_SECONDS : self::PROVIDER_RECOVERY_SECONDS,
+            );
 
             return RecoveryOutcome::Skipped;
         }
@@ -483,10 +492,25 @@ final readonly class RecoveryRepository
         if (! $pinned instanceof ProviderRecoveryPlan || $work->int('checkpoint_seq') !== $pinnedSeq) {
             return RecoveryOutcome::Skipped;
         }
+        $due = LedgerRow::one('SELECT updated_at <= clock_timestamp() AS due FROM prc_process_work WHERE id = ?', [$snapshot->workId->value->value]);
+        if ($due !== null && ! $due->bool('due')) {
+            return RecoveryOutcome::Skipped;
+        }
         if ($finding === null || $finding->mode === ProviderRecoveryMode::ResumeAsyncOperation
             || ! $this->settleProviderFinding($pinned, $finding, $terminal, $resolver)) {
-            DB::update('UPDATE prc_process_work SET updated_at = clock_timestamp() WHERE id = ? AND state = ?',
-                [$snapshot->workId->value->value, $work->string('state')]);
+            if ($finding?->recoveryExpired === true) {
+                DB::update(
+                    'UPDATE prc_process_work SET updated_at = clock_timestamp() + make_interval(secs => ?) WHERE id = ? AND state = ?',
+                    [self::EXPIRED_PROVIDER_RECOVERY_SECONDS, $snapshot->workId->value->value, $work->string('state')],
+                );
+                DB::update(
+                    "UPDATE llm_async_operations SET last_error_code = 'recovery_ttl_expired', next_poll_at = clock_timestamp() + make_interval(secs => ?), updated_at = clock_timestamp() WHERE physical_call_id = ?",
+                    [self::EXPIRED_PROVIDER_RECOVERY_SECONDS, $pinned->physicalCallId->value],
+                );
+            } else {
+                DB::update('UPDATE prc_process_work SET updated_at = clock_timestamp() WHERE id = ? AND state = ?',
+                    [$snapshot->workId->value->value, $work->string('state')]);
+            }
 
             return RecoveryOutcome::Skipped;
         }
@@ -559,13 +583,13 @@ final readonly class RecoveryRepository
         return true;
     }
 
-    private function rescheduleProvider(WorkId $workId): void
+    private function rescheduleProvider(WorkId $workId, int $seconds = self::PROVIDER_RECOVERY_SECONDS): void
     {
         CallerTransaction::require('Provider recovery reschedule');
         DB::update(
             "UPDATE prc_process_work SET provider_recovery_due_at = clock_timestamp() + make_interval(secs => ?), updated_at = clock_timestamp()
              WHERE id = ? AND state = 'blocked' AND reason_code = 'provider_result_unknown'",
-            [self::PROVIDER_RECOVERY_SECONDS, $workId->value->value],
+            [$seconds, $workId->value->value],
         );
     }
 

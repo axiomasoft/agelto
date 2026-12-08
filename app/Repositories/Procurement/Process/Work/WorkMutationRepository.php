@@ -107,6 +107,7 @@ final readonly class WorkMutationRepository
         ?int $actorId,
         ProviderRecoveryResolver $provider,
         array $ids,
+        ?ProviderRecoveryPlan $finding = null,
     ): WorkMutationResult|PrefixFailure {
         CallerTransaction::require('Work cancel');
         $reason = self::reason($reason);
@@ -122,8 +123,24 @@ final readonly class WorkMutationRepository
             return $refused;
         }
 
-        $provider->revokeUnclaimedLocked($snapshot->workId);
-        $this->applyCancelUpdate($snapshot, $prefix, WorkState::from($prefix->work->string('state')), $reason, $actorId, $ids);
+        $pinnedPlan = $this->works->lockedCheckpoint($prefix->work)?->providerRecoveryPlan;
+        $hadActiveLinkage = $pinnedPlan instanceof ProviderRecoveryPlan
+            && DB::table('prc_analysis_llm_requests')
+                ->where('work_id', $snapshot->workId->value->value)
+                ->where('physical_call_id', $pinnedPlan->physicalCallId->value)
+                ->where('recovery_active', true)
+                ->exists();
+
+        $provider->revokeUnclaimedLocked($snapshot->workId, $finding);
+
+        $linkageConsumed = $hadActiveLinkage
+            && ! DB::table('prc_analysis_llm_requests')
+                ->where('work_id', $snapshot->workId->value->value)
+                ->where('physical_call_id', $pinnedPlan->physicalCallId->value)
+                ->where('recovery_active', true)
+                ->exists();
+
+        $this->applyCancelUpdate($snapshot, $prefix, WorkState::from($prefix->work->string('state')), $reason, $actorId, $ids, $linkageConsumed);
 
         return new WorkMutationResult(WorkMutationStatus::Applied);
     }
@@ -168,24 +185,27 @@ final readonly class WorkMutationRepository
         string $reason,
         ?int $actorId,
         array $ids,
+        bool $clearPinnedPlan = false,
     ): void {
         $work = $prefix->work;
         $generation = $work->int('generation');
         // Любая pinned operation остаётся durable до settlement, включая cancel живого send:
         // claimed call может получить receipt уже после отзыва worker или его падения.
-        // Работа уходит из running/blocked selectors, но остаётся в cancelled-provider recovery.
+        // Работа уходит из running/blocked selectors, но остаётся в cancelled-provider recovery
+        // пока settlement (например, BilledError) не потребил активную связку.
         $plan = $this->works->lockedCheckpoint($work)?->providerRecoveryPlan;
-        $keepPlan = $plan instanceof ProviderRecoveryPlan;
+        $keepPlan = $plan instanceof ProviderRecoveryPlan && ! $clearPinnedPlan;
         $row = LedgerRow::one(
             "UPDATE prc_process_work
              SET state = 'cancelled', reason_code = 'cancelled', generation = generation + 1, owner_token = NULL, lease_until = NULL,
                  dispatch_claim_until = NULL, due_at = NULL, provider_recovery_due_at = NULL,
                  checkpoint = CASE WHEN ?::boolean THEN checkpoint ELSE NULL END,
                  checkpoint_schema_version = CASE WHEN ?::boolean THEN checkpoint_schema_version ELSE NULL END,
+                 checkpoint_seq = CASE WHEN ?::boolean OR checkpoint IS NULL THEN checkpoint_seq ELSE checkpoint_seq + 1 END,
                  transition_seq = transition_seq + 1, updated_at = clock_timestamp()
              WHERE id = ? AND generation = ? AND state IN ('ready', 'deferred', 'admitted', 'running', 'blocked')
              RETURNING generation, transition_seq",
-            [$keepPlan, $keepPlan, $snapshot->workId->value->value, $generation],
+            [$keepPlan, $keepPlan, $keepPlan, $snapshot->workId->value->value, $generation],
         ) ?? throw new \LogicException('Cancel fence did not match the locked work.');
         if ($state === WorkState::Running) {
             $closed = DB::update(

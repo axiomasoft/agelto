@@ -133,12 +133,16 @@ test('отмена running send сохраняет точную operation для
     app(CancelWork::class)->execute($work, 'operator cancels running send', ExecutionFixtures::work($work)->transition_seq);
     $checkpoint = json_decode(ExecutionFixtures::work($work)->checkpoint, true, flags: JSON_THROW_ON_ERROR);
     expect($checkpoint['provider_recovery_plan']['physical_call_id'])->toBe($operation->physicalCallId)
-        ->and(DB::table('llm_budget_reservations')->where('id', $operation->reservationId)->value('state'))->toBe('reserved');
+        ->and(DB::table('llm_budget_reservations')->where('id', $operation->reservationId)->value('state'))
+        ->toBe($receiptBeforeCancel ? 'settled' : 'reserved');
     if (! $receiptBeforeCancel) {
         app(ReceiptStore::class)->put(app(RequestRepository::class)->get($operation->physicalCallId), 200, FinancialFixtures::body());
+        // Only immutable bytes survived the worker: no synchronous capture/DB receipt acceptance.
+        expect(app(RequestRepository::class)->get($operation->physicalCallId)->receiptHash)->toBeNull();
+    } else {
+        // Out-of-transaction inspect() during CancelWork settled the existing receipt without interrupting it.
+        expect(app(RequestRepository::class)->get($operation->physicalCallId)->receiptHash)->not->toBeNull();
     }
-    // Only immutable bytes survived the worker: no synchronous capture/DB receipt acceptance.
-    expect(app(RequestRepository::class)->get($operation->physicalCallId)->receiptHash)->toBeNull();
     app()->forgetInstance(RecoveryReconciler::class);
     expect(financialRecoveryTick())->toBe(1)
         ->and(ExecutionFixtures::work($work)->state)->toBe('cancelled')

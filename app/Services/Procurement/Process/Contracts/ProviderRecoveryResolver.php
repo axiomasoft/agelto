@@ -42,5 +42,5 @@ interface ProviderRecoveryResolver
      * Под полным prefix: инвалидирует ещё не claimed send authorization отменяемой work. Уже
      * claimed physical send не отзывается — его receipt и settlement разрешены без публикации.
      */
-    public function revokeUnclaimedLocked(WorkId $workId): void;
+    public function revokeUnclaimedLocked(WorkId $workId, ?ProviderRecoveryPlan $finding = null): void;
 }

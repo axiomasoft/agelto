@@ -41,6 +41,8 @@ final class FixtureProviderRecoveryResolver implements ProviderRecoveryResolver
     /** Hook между pre-read и locked tx: моделирует cancel/pause, пришедшие после проверки receipt. */
     public ?\Closure $afterInspect = null;
 
+    private bool $inAfterInspect = false;
+
     /** Резолвер на время теста подключается к singleton reconciler процесса. */
     public static function install(): self
     {
@@ -62,8 +64,13 @@ final class FixtureProviderRecoveryResolver implements ProviderRecoveryResolver
             throw new DependencyUnavailable(Dependency::Storage);
         }
         $finding = $this->findings[$workId->value->value] ?? null;
-        if ($this->afterInspect !== null) {
-            ($this->afterInspect)($workId);
+        if ($this->afterInspect !== null && ! $this->inAfterInspect) {
+            $this->inAfterInspect = true;
+            try {
+                ($this->afterInspect)($workId);
+            } finally {
+                $this->inAfterInspect = false;
+            }
         }
 
         return $finding;
@@ -78,7 +85,7 @@ final class FixtureProviderRecoveryResolver implements ProviderRecoveryResolver
         }
     }
 
-    public function revokeUnclaimedLocked(WorkId $workId): void
+    public function revokeUnclaimedLocked(WorkId $workId, ?ProviderRecoveryPlan $finding = null): void
     {
         $this->revoked[] = $workId->value->value;
     }

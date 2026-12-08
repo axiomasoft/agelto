@@ -10,6 +10,8 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Governance\AuthorityGap;
 use App\Enums\Procurement\Process\Outcomes\PrefixFailure;
 use App\Enums\Procurement\Process\Outcomes\WorkMutationStatus;
+use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Exceptions\Procurement\Process\ProviderLinkageUnavailable;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Work\WorkMutationRepository;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
@@ -39,13 +41,20 @@ final readonly class CancelWork
         foreach (['event', 'projection', 'feed'] as $name) {
             $ids[$name] = new ProcessUuid(Str::lower((string) Str::uuid()));
         }
+        $provider = $this->recovery->providerResolver();
         for ($reload = 0; $reload < self::MAX_RELOADS; $reload++) {
             $snapshot = $this->authority->readRecoverySnapshot($workId, true);
             if ($snapshot instanceof AuthorityGap) {
                 return WorkMutationResult::refused($snapshot === AuthorityGap::WorkMissing ? WorkMutationStatus::NotFound : WorkMutationStatus::SnapshotChanged);
             }
+            $finding = null;
+            try {
+                $finding = $provider->inspect($workId, null);
+            } catch (DependencyUnavailable|ProviderLinkageUnavailable) {
+                $finding = null;
+            }
             $result = $this->transaction->run(fn (): WorkMutationResult|PrefixFailure => $this->mutations->cancelWork(
-                $snapshot, $reason, $expectedTransitionSeq, $actorId, $this->recovery->providerResolver(), $ids,
+                $snapshot, $reason, $expectedTransitionSeq, $actorId, $provider, $ids, $finding,
             ));
             if ($result instanceof WorkMutationResult) {
                 return $result;

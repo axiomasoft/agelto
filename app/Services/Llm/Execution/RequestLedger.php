@@ -9,6 +9,7 @@ use App\Dto\Llm\Requests\ProviderCall;
 use App\Dto\Llm\Requests\ProviderOperationIds;
 use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Enums\Llm\ReceiptOutcome;
 use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Llm\Request\RequestRepository;
 use Illuminate\Support\Facades\DB;
@@ -37,7 +38,8 @@ final readonly class RequestLedger
 
     public function replay(ProviderCall $original, string $commandId, string $actor, string $reason): RequestIdentity
     {
-        if ($this->receipts->inspect($original) !== null) {
+        $receipt = $this->receipts->inspect($original);
+        if ($receipt !== null && $receipt->assessment->outcome !== ReceiptOutcome::Unknown) {
             throw new OperationDenied('replay_requires_missing_receipt');
         }
 

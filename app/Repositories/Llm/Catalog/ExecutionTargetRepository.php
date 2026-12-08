@@ -41,16 +41,6 @@ use Illuminate\Support\Str;
  */
 final class ExecutionTargetRepository
 {
-    private const array VERIFIED_PAID_TIERS = ['paid_standard', 'prepay_paid', 'paid_prepay'];
-
-    private const array VERIFIED_SUBSCRIPTION_TIERS = [
-        'subscription_pro',
-        'subscription_plus',
-        'subscription_ultra',
-        'subscription_team',
-        'subscription_enterprise',
-    ];
-
     private const array SYNCABLE_ACCOUNT_STATUSES = ['active', 'auth_expired', 'disabled'];
 
     public function selectable(string $id): ExecutionTarget
@@ -403,11 +393,7 @@ final class ExecutionTargetRepository
 
     private static function isVerifiedTierForMode(string $billingMode, string $tier): bool
     {
-        return match ($billingMode) {
-            'subscription_quota' => in_array($tier, self::VERIFIED_SUBSCRIPTION_TIERS, true),
-            'metered_api' => in_array($tier, self::VERIFIED_PAID_TIERS, true),
-            default => false,
-        };
+        return LlmAccount::isVerifiedTierForMode($billingMode, $tier);
     }
 
     /**

@@ -138,14 +138,8 @@ final readonly class ScreeningHandler implements StageHandler
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['next_declared_provider_operation']));
             }
             $receipt = $this->generation->screeningReceipt($run, $progress->reaskOrdinal, $task, $execution);
-        } catch (AgentHubPending $pending) {
-            return $pending->outcome;
-        } catch (OutboundUnavailable $unavailable) {
-            return $this->sendPolicy->networkOutcome($unavailable->outcome);
-        } catch (AnalysisSendDenied $denied) {
-            return $this->sendPolicy->outcome($denied, $progress);
-        } catch (OperationDenied $denied) {
-            return $this->sendPolicy->deniedOutcome($denied, $progress);
+        } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+            return $this->sendPolicy->fromFailure($failure, $progress);
         } catch (DependencyUnavailable) {
             return new StageDeferred(DeferralReason::StorageUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } catch (\InvalidArgumentException) {

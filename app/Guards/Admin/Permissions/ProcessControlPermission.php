@@ -29,6 +29,7 @@ enum ProcessControlPermission: string
     case DashboardPageView = 'pages.dashboard';
     case FinalPromptPageView = 'pages.final-prompt';
     case NetworkRouteProfilesPageView = 'pages.network-route-profiles';
+    case PipelineSettingsPageView = 'pages.pipeline-settings';
     case PromptCompositionPageView = 'pages.prompt-composition';
     case AzGuardPanelsPageView = 'pages.azguard-panels';
     case AzGuardDoctorPageView = 'pages.azguard-doctor';

@@ -8,6 +8,7 @@ use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
+use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
 use App\Dto\Procurement\Network\Http\DecodedTextBody;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
@@ -16,7 +17,9 @@ use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Network\Outcome\TransportDeferred;
 use App\Dto\Procurement\Network\Outcome\TransportOutcome;
 use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -30,6 +33,7 @@ use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
 use App\Services\Llm\AgentHub\AgentHubConnection;
+use App\Services\Llm\LlmProviderFactory;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
@@ -72,9 +76,9 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport
     private function readOutsideWork(AgentHubConnection $connection, string $path, string $profileCode): Response
     {
         TransactionGuard::forbidActive('AgentHub service read');
-        $target = $this->targets->targetForCall(null, 'agenthub', 'provider', $connection->origin)
+        $target = $this->targets->targetForCall(null, 'agenthub', 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
             ?? throw new OperationDenied('provider_target_missing');
-        $profile = $this->registeredProfile($target->string('endpoint_policy'), $profileCode);
+        $profile = $this->registeredProfile($target->string('endpoint_policy'), self::profileCodeFor($connection, $profileCode));
         $url = new SafeUrl($connection->origin.$path);
         $plan = new OutboundRequestPlan(ProcessUuid::random(), new ProcessUuid($target->string('id')), 'GET', $url,
             $profile, TrafficClass::Diagnostic, IdempotencyClass::ReadOnly, sendLimit: 1);
@@ -121,12 +125,139 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport
 
     public static function profile(AgentHubConnection $connection): RequestProfile
     {
-        return self::makeProfile('agenthub.job', $connection->timeout, 8_388_608);
+        return self::makeProfile(self::profileCodeFor($connection, 'agenthub.job'), $connection->timeout, 8_388_608);
     }
 
     public static function catalogProfile(AgentHubConnection $connection): RequestProfile
     {
-        return self::makeProfile('agenthub.catalog', min($connection->timeout, 20), 1_048_576);
+        return self::makeProfile(self::profileCodeFor($connection, 'agenthub.catalog'), min($connection->timeout, 20), 1_048_576);
+    }
+
+    /**
+     * Canonical per-connection AgentHub source target definitions shared by both
+     * `platform:sync-catalog` and `process:sync-analysis`.
+     *
+     * @param  list<string>  $extraOrigins
+     */
+    public static function targetDefinitions(
+        LlmProviderFactory $factory,
+        string $providerKey = 'agenthub',
+        array $extraOrigins = [],
+    ): ProviderTargetDefinitions {
+        /** @var array<string, array{origin: string, job: RequestProfile, catalog: RequestProfile, extra: array<string, RequestProfile>}> $grouped */
+        $grouped = [];
+
+        foreach ($factory->agentHubConnections() as $connection) {
+            $origin = CanonicalOrigin::fromUrl($connection->origin)->value();
+            if (! isset($grouped[$origin])) {
+                $grouped[$origin] = [
+                    'origin' => $connection->origin,
+                    'job' => self::makeProfile('agenthub.job', $connection->timeout, 8_388_608),
+                    'catalog' => self::makeProfile('agenthub.catalog', min($connection->timeout, 20), 1_048_576),
+                    'extra' => [],
+                ];
+
+                continue;
+            }
+
+            $job = self::profile($connection);
+            if ($job->code !== 'agenthub.job' && $job != $grouped[$origin]['job']) {
+                $grouped[$origin]['extra'][$job->code] = $job;
+            }
+            $catalog = self::catalogProfile($connection);
+            if ($catalog->code !== 'agenthub.catalog' && $catalog != $grouped[$origin]['catalog']) {
+                $grouped[$origin]['extra'][$catalog->code] = $catalog;
+            }
+        }
+
+        /** @var array<string, SourceTargetDefinition> $targets */
+        $targets = [];
+        foreach ($grouped as $origin => $entry) {
+            $targets[$origin] = self::targetDefinition(
+                $providerKey,
+                $entry['origin'],
+                $entry['job'],
+                $entry['catalog'],
+                array_values($entry['extra']),
+            );
+        }
+
+        foreach ($extraOrigins as $url) {
+            $origin = CanonicalOrigin::fromUrl($url);
+            if (! isset($targets[$origin->value()])) {
+                $targets[$origin->value()] = self::targetDefinition(
+                    $providerKey,
+                    $url,
+                    self::makeProfile('agenthub.job', 60, 8_388_608),
+                    self::makeProfile('agenthub.catalog', 20, 1_048_576),
+                );
+            }
+        }
+
+        return new ProviderTargetDefinitions(new ProviderKey($providerKey), array_values($targets));
+    }
+
+    /**
+     * @param  list<RequestProfile>  $extraProfiles
+     */
+    public static function targetDefinition(
+        string $providerKey,
+        string $baseUrl,
+        RequestProfile $jobProfile,
+        RequestProfile $catalogProfile,
+        array $extraProfiles = [],
+    ): SourceTargetDefinition {
+        $origin = CanonicalOrigin::fromUrl($baseUrl);
+
+        return new SourceTargetDefinition(
+            'provider:'.$providerKey.':'.substr($origin->hash()->hex, 0, 16),
+            'provider',
+            $origin,
+            [
+                $jobProfile,
+                $catalogProfile,
+                ...$extraProfiles,
+                new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
+            ],
+            probeUrl: $origin->value().'/v1/catalog',
+        );
+    }
+
+    private static function profileCodeFor(AgentHubConnection $connection, string $baseCode): string
+    {
+        if (! function_exists('config')) {
+            return $baseCode;
+        }
+        $configured = config('llm.agenthub.connections', []);
+        if (! is_array($configured)) {
+            return $baseCode;
+        }
+
+        $first = null;
+        foreach (array_keys($configured) as $id) {
+            try {
+                $candidate = AgentHubConnection::configured((string) $id);
+            } catch (OperationDenied) {
+                continue;
+            }
+            if ($candidate->origin === $connection->origin) {
+                $first = $candidate;
+
+                break;
+            }
+        }
+
+        if ($first === null || $first->id === $connection->id) {
+            return $baseCode;
+        }
+
+        $sameTimeout = $baseCode === 'agenthub.catalog'
+            ? min($first->timeout, 20) === min($connection->timeout, 20)
+            : $first->timeout === $connection->timeout;
+
+        return $sameTimeout
+            ? $baseCode
+            : $baseCode.'.c_'.substr(hash('sha256', $connection->id), 0, 12);
     }
 
     private static function makeProfile(string $code, int $timeout, int $maxBytes): RequestProfile
@@ -135,17 +266,17 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport
             0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1);
     }
 
-    /** @return \Closure(string, string, ?string=, ?string=): Response */
+    /** @return \Closure(string, string, mixed=, ?string=, ?string=, ?int=): Response */
     public function forExecution(AgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run): \Closure
     {
         $gate = $this->gate($connection, $execution, $run);
 
-        return fn (string $method, string $path, ?string $body = null, ?string $type = null): Response => $this->request($connection, $gate, $method, $path, $body, $type);
+        return fn (string $method, string $path, mixed $body = null, ?string $type = null, ?string $bodySha256 = null, ?int $bodyLength = null): Response => $this->request($connection, $gate, $method, $path, $body, $type, $bodySha256, $bodyLength);
     }
 
     public function gate(AgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run): AnalysisProviderSendGate
     {
-        $target = $this->targets->targetForCall(null, 'agenthub', 'provider', $connection->origin)
+        $target = $this->targets->targetForCall(null, 'agenthub', 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
             ?? throw new OperationDenied('provider_target_missing');
 
         return app()->make(AnalysisProviderSendGate::class, [
@@ -156,15 +287,28 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport
     }
 
     private function request(AgentHubConnection $connection, AnalysisProviderSendGate $gate, string $method, string $path,
-        ?string $body = null, ?string $contentType = null): Response
+        mixed $body = null, ?string $contentType = null, ?string $bodySha256 = null, ?int $bodyLength = null): Response
     {
         TransactionGuard::forbidActive('AgentHub HTTP');
         $url = new SafeUrl($connection->origin.$path);
         $profile = self::profile($connection);
+        $bodyHash = null;
+        if (is_resource($body)) {
+            $hashHex = $bodySha256 ?? self::hashStream($body);
+            $bodyHash = new ContentHash($hashHex);
+        } elseif (is_string($body)) {
+            $bodyHash = new ContentHash($bodySha256 ?? hash('sha256', $body));
+        } elseif ($body !== null) {
+            throw new \InvalidArgumentException('AgentHub request body must be a string, stream resource, or null.');
+        }
         $plan = new OutboundRequestPlan(ProcessUuid::random(), $gate->target(), $method, $url, $profile,
             TrafficClass::Provider, $method === 'GET' ? IdempotencyClass::ReadOnly : IdempotencyClass::AmbiguousWrite,
-            $body === null ? null : new ContentHash(hash('sha256', $body)), 1);
-        $result = $gate->exchangeAgentHubService($plan, $this->profiles->profile(provider: true), $this->payload($connection, $body, $contentType));
+            $bodyHash, 1);
+        $result = $gate->exchangeAgentHubService(
+            $plan,
+            $this->profiles->profile(provider: true),
+            $this->payload($connection, $body, $contentType, $bodyHash?->hex, $bodyLength),
+        );
 
         return $this->response($result);
     }
@@ -182,19 +326,52 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport
         throw new OperationDenied('provider_unavailable');
     }
 
-    private function payload(AgentHubConnection $connection, ?string $body = null, ?string $type = null): HttpRequestPayload
+    private function payload(AgentHubConnection $connection, mixed $body = null, ?string $type = null, ?string $bodySha256 = null, ?int $bodyLength = null): HttpRequestPayload
     {
-        return new HttpRequestPayload(['Authorization' => 'Bearer '.$connection->credential(), 'Accept' => 'application/json',
-            ...($type === null ? [] : ['Content-Type' => $type])], $body);
+        $headers = ['Authorization' => 'Bearer '.$connection->credential(), 'Accept' => 'application/json',
+            ...($type === null ? [] : ['Content-Type' => $type])];
+
+        if (is_resource($body)) {
+            return new HttpRequestPayload($headers, bodyStream: $body, bodySha256: $bodySha256, bodyLength: $bodyLength);
+        }
+
+        return new HttpRequestPayload($headers, is_string($body) ? $body : null);
     }
 
     private function httpEvidence(OutboundUnavailable $failure): Response
     {
-        $evidence = $failure->outcome instanceof TransportDeferred ? $failure->outcome->finalResponse : null;
+        $evidence = $failure->outcome->finalResponse;
         if ($evidence === null) {
             throw $failure;
         }
 
         return new Response(new PsrResponse($evidence->status, [], $evidence->body->utf8));
+    }
+
+    /** @param resource $stream */
+    private static function hashStream(mixed $stream): string
+    {
+        if (! rewind($stream)) {
+            throw new \InvalidArgumentException('AgentHub request stream must be rewindable.');
+        }
+        $ctx = hash_init('sha256');
+        $bytes = 0;
+        while (! feof($stream)) {
+            $chunk = fread($stream, 65_536);
+            if ($chunk === false) {
+                throw new \InvalidArgumentException('Unable to read AgentHub request stream.');
+            }
+            if ($chunk === '') {
+                continue;
+            }
+            $bytes += strlen($chunk);
+            if ($bytes > HttpRequestPayload::MAX_STREAM_WIRE_BYTES) {
+                throw new \InvalidArgumentException('AgentHub request stream exceeds 51 MiB wire limit.');
+            }
+            hash_update($ctx, $chunk);
+        }
+        rewind($stream);
+
+        return hash_final($ctx);
     }
 }

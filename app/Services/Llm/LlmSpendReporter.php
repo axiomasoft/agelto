@@ -28,9 +28,21 @@ final readonly class LlmSpendReporter
         }
         /** @var Collection<int,LlmSpendRow> $rows */
         $rows = Collection::make($report->rows)->map(static fn (UsageRow $row): LlmSpendRow => new LlmSpendRow(
-            $row->provider ?? '', $row->model ?? '', $row->purpose ?? '', $row->calls, $row->promptTokens,
-            $row->cachedTokens, $row->completionTokens, $row->costMicros,
-            null, $row->unknownCalls, $row->reservedMicros));
+            provider: $row->provider ?? '',
+            model: $row->model ?? '',
+            purpose: $row->purpose ?? '',
+            calls: $row->calls,
+            promptTokens: $row->promptTokens,
+            cachedTokens: $row->cachedTokens,
+            completionTokens: $row->completionTokens,
+            costMicros: $row->costMicros,
+            savingsMicros: null,
+            unknownCalls: $row->unknownCalls,
+            reservedMicros: $row->reservedMicros,
+            thinkingTokens: $row->thinkingTokens,
+            cacheWrite30mTokens: $row->cacheWrite30mTokens,
+            cacheWrite12hTokens: $row->cacheWrite12hTokens,
+        ));
 
         // Current config prices cannot establish a historical counterfactual cache saving.
         return new LlmSpendReport($rows,

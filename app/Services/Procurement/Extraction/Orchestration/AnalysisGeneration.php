@@ -28,6 +28,7 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Enums\Llm\ComplexityTier;
 use App\Enums\Llm\OperationPurpose;
@@ -150,7 +151,7 @@ final readonly class AnalysisGeneration
         }
         $agentHub = $llmContext->provider === 'agenthub';
         $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash)
-            : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease);
+            : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease, purpose: $task->purpose);
         if ($receipt !== null) {
             return $receipt;
         }
@@ -235,33 +236,18 @@ final readonly class AnalysisGeneration
         $call = $this->requests->get($operation->physicalCallId);
         $receipt = $this->receipts->inspect($call);
         if ($receipt === null || $receipt->assessment->outcome !== ReceiptOutcome::Success) {
-            if ($receipt !== null) {
-                $headers = $executionResult instanceof ProviderTransportOutcome ? $executionResult->headers : [];
-                $this->handleFailureAndFailover(
-                    context: $llmContext,
-                    purpose: $task->purpose,
-                    run: $run,
-                    lease: $lease,
-                    call: $call,
-                    receipt: $receipt,
-                    headers: $headers,
-                );
-            }
-            if (in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
-                $control = $this->coordinator->pinKnownRetry(lease: $lease, operation: $operation);
-                if ($control !== null) {
-                    throw new OperationDenied($control);
-                }
-                if ($executionResult instanceof SendClaimResult) {
-                    throw new AnalysisSendDenied($executionResult);
-                }
-
-                throw new OperationDenied('provider_send_not_sent', retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
-            }
-            if ($receipt?->assessment->outcome === ReceiptOutcome::BilledError) {
-                throw new OperationDenied('provider_error_review');
-            }
-            throw new OperationDenied('provider_result_unknown');
+            $headers = $executionResult instanceof ProviderTransportOutcome ? $executionResult->headers : [];
+            $claimResult = $executionResult instanceof SendClaimResult ? $executionResult : null;
+            $this->handleNonSuccessReceipt(
+                llmContext: $llmContext,
+                purpose: $task->purpose,
+                run: $run,
+                lease: $lease,
+                call: $call,
+                receipt: $receipt,
+                claimResult: $claimResult,
+                headers: $headers,
+            );
         }
 
         $this->confirmSmartResolverLaunch($llmContext);
@@ -524,7 +510,67 @@ final readonly class AnalysisGeneration
             ->first();
     }
 
-    private function recoveredReceipt(AnalysisRunSnapshot $run, ContentHash $inputHash, ExecutionLease $lease): ?VerifiedReceipt
+    /**
+     * @param  array<string, string|list<string>>  $headers
+     */
+    private function handleNonSuccessReceipt(
+        PinnedLlmContext $llmContext,
+        TaskPurpose $purpose,
+        AnalysisRunSnapshot $run,
+        ExecutionLease $lease,
+        ProviderCall $call,
+        ?VerifiedReceipt $receipt,
+        ?SendClaimResult $claimResult,
+        array $headers,
+    ): never {
+        if ($receipt !== null) {
+            $this->handleFailureAndFailover(
+                context: $llmContext,
+                purpose: $purpose,
+                run: $run,
+                lease: $lease,
+                call: $call,
+                receipt: $receipt,
+                headers: $headers,
+            );
+        }
+        if (in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
+            $control = $this->coordinator->pinKnownRetry(lease: $lease, operation: $call->authorization);
+            if ($control !== null) {
+                throw new OperationDenied($control);
+            }
+            if ($claimResult !== null) {
+                throw new AnalysisSendDenied($claimResult);
+            }
+
+            throw new OperationDenied('provider_send_not_sent', retryAfterSeconds: $receipt?->assessment->retryAfterSeconds);
+        }
+        if ($receipt?->assessment->outcome === ReceiptOutcome::BilledError) {
+            app(SmartTargetResolver::class)->handleBilledErrorReceipt($receipt);
+
+            throw new OperationDenied('provider_error_review');
+        }
+
+        throw new OperationDenied('provider_result_unknown');
+    }
+
+    private function assertPinnedReceiptMatches(ProviderRecoveryPlan|NoProviderRecovery|null $pinned, ProviderCall $call, VerifiedReceipt $receipt): void
+    {
+        if (! $pinned instanceof ProviderRecoveryPlan) {
+            return;
+        }
+        if ($pinned->physicalCallId->value !== $call->authorization->physicalCallId
+            || $pinned->logicalRequestId->value !== $call->authorization->logicalRequestId
+            || $pinned->requestEpoch !== $call->authorization->requestEpoch
+            || $pinned->receipt?->sha256->hex !== $receipt->hash
+            || $pinned->receipt->id->value !== $call->receiptId
+            || $pinned->receipt->disk !== $call->receiptDisk
+            || $pinned->receipt->key !== $call->receiptUploadKey) {
+            throw new OperationDenied('pinned_receipt_drift');
+        }
+    }
+
+    private function recoveredReceipt(AnalysisRunSnapshot $run, ContentHash $inputHash, ExecutionLease $lease, TaskPurpose $purpose): ?VerifiedReceipt
     {
         $pinned = $lease->checkpoint?->providerRecoveryPlan;
         $mapping = $this->mapping->active($lease->workId);
@@ -542,14 +588,22 @@ final readonly class AnalysisGeneration
             }
             $receipt = $this->receipts->inspect($call);
             if ($receipt !== null && $receipt->assessment->outcome === ReceiptOutcome::Success) {
-                if ($pinned instanceof ProviderRecoveryPlan && ($pinned->physicalCallId->value !== $call->authorization->physicalCallId
-                    || $pinned->logicalRequestId->value !== $call->authorization->logicalRequestId || $pinned->requestEpoch !== $call->authorization->requestEpoch
-                    || $pinned->receipt?->sha256->hex !== $receipt->hash || $pinned->receipt->id->value !== $call->receiptId
-                    || $pinned->receipt->disk !== $call->receiptDisk || $pinned->receipt->key !== $call->receiptUploadKey)) {
-                    throw new OperationDenied('pinned_receipt_drift');
-                }
+                $this->assertPinnedReceiptMatches($pinned, $call, $receipt);
 
                 return $receipt;
+            }
+            if ($receipt !== null && $receipt->assessment->outcome === ReceiptOutcome::BilledError) {
+                $this->assertPinnedReceiptMatches($pinned, $call, $receipt);
+                $this->handleNonSuccessReceipt(
+                    llmContext: $expectedLlm,
+                    purpose: $purpose,
+                    run: $run,
+                    lease: $lease,
+                    call: $call,
+                    receipt: $receipt,
+                    claimResult: null,
+                    headers: [],
+                );
             }
             if ($call->claimed && ! in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
                 throw new OperationDenied('provider_result_unknown');

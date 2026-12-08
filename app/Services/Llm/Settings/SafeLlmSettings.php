@@ -30,6 +30,9 @@ final readonly class SafeLlmSettings
      *     account_cooldown_default_seconds: int,
      *     agenthub_enabled: bool,
      *     agenthub_webhooks_enabled: bool,
+     *     agenthub_poll_interval_seconds: int,
+     *     agenthub_max_wait_seconds: int,
+     *     agenthub_recovery_max_hours: int,
      *     enable_openai_prompt_caching: bool,
      *     openai_prompt_cache_ttl: string,
      *     openai_background_mode_tier: string,
@@ -51,6 +54,9 @@ final readonly class SafeLlmSettings
             'account_cooldown_default_seconds' => 180,
             'agenthub_enabled' => true,
             'agenthub_webhooks_enabled' => true,
+            'agenthub_poll_interval_seconds' => 5,
+            'agenthub_max_wait_seconds' => 900,
+            'agenthub_recovery_max_hours' => 24,
             'enable_openai_prompt_caching' => true,
             'openai_prompt_cache_ttl' => '30m',
             'openai_background_mode_tier' => 'standard',
@@ -76,6 +82,9 @@ final readonly class SafeLlmSettings
                 'account_cooldown_default_seconds' => $settings->account_cooldown_default_seconds,
                 'agenthub_enabled' => $settings->agenthub_enabled,
                 'agenthub_webhooks_enabled' => $settings->agenthub_webhooks_enabled,
+                'agenthub_poll_interval_seconds' => $settings->agenthub_poll_interval_seconds,
+                'agenthub_max_wait_seconds' => $settings->agenthub_max_wait_seconds,
+                'agenthub_recovery_max_hours' => $settings->agenthub_recovery_max_hours,
                 'enable_openai_prompt_caching' => $settings->enable_openai_prompt_caching,
                 'openai_prompt_cache_ttl' => $settings->openai_prompt_cache_ttl,
                 'openai_background_mode_tier' => $settings->openai_background_mode_tier,
@@ -101,11 +110,17 @@ final readonly class SafeLlmSettings
      *     low_balance_critical_usd: string,
      *     gemini_prepay_auto_pause_on_402: bool,
      *     openai_data_residency_multiplier: string,
+     *     usd_to_rub_rate: float,
      *     billing_reconcile_drift_warn_pct: float
      * }
      */
     public function budget(): array
     {
+        $configuredRate = function_exists('config') ? config('ai.cost_report.rub_per_usd', 90.0) : 90.0;
+        $defaultUsdToRub = is_int($configuredRate) || is_float($configuredRate) || is_numeric($configuredRate)
+            ? (float) $configuredRate
+            : 90.0;
+
         $defaults = [
             'global_daily_spend_cap_usd' => '50.00',
             'max_cost_per_document_usd' => '2.50',
@@ -114,6 +129,7 @@ final readonly class SafeLlmSettings
             'low_balance_critical_usd' => '5.00',
             'gemini_prepay_auto_pause_on_402' => true,
             'openai_data_residency_multiplier' => '1.0',
+            'usd_to_rub_rate' => $defaultUsdToRub,
             'billing_reconcile_drift_warn_pct' => 5.0,
         ];
 
@@ -131,6 +147,7 @@ final readonly class SafeLlmSettings
                 'low_balance_critical_usd' => $settings->low_balance_critical_usd,
                 'gemini_prepay_auto_pause_on_402' => $settings->gemini_prepay_auto_pause_on_402,
                 'openai_data_residency_multiplier' => $settings->openai_data_residency_multiplier,
+                'usd_to_rub_rate' => $settings->usd_to_rub_rate,
                 'billing_reconcile_drift_warn_pct' => $settings->billing_reconcile_drift_warn_pct,
             ];
         } catch (\Throwable $exception) {

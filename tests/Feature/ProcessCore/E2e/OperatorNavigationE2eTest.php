@@ -13,10 +13,15 @@ use App\Enums\Procurement\Process\Governance\OperatorCommandStatus;
 use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\FinalPromptPage;
+use App\Filament\Pages\PipelineSettingsPage;
 use App\Filament\Pages\PromptCompositionPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
+use App\Filament\Resources\Procurement\Ai\ExecutionTargets\ExecutionTargetResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
+use App\Filament\Resources\Procurement\Ai\LlmAccounts\LlmAccountResource;
+use App\Filament\Resources\Procurement\Ai\LlmModels\LlmModelResource;
+use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\LlmRoutingPolicyResource;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\ParsingDictionaryResource;
 use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
@@ -110,17 +115,19 @@ test('навигация и все страницы админки рендер�
     }
 
     $panel = Filament::getPanel('admin');
-    $groups = array_map(
+    $groups = array_values(array_map(
         static fn (NavigationGroup|string $group): ?string => $group instanceof NavigationGroup
             ? $group->getLabel()
             : $group,
         $panel->getNavigationGroups(),
-    );
+    ));
     expect($groups)->toBe([
         'Закупки',
         'Площадки',
         'Сбор и обработка',
         'Настройка ИИ',
+        'Прокси',
+        'Прокси · Диагностика',
         'Система',
     ]);
 
@@ -138,9 +145,13 @@ test('навигация и все страницы админки рендер�
         PlatformCheckResource::class => 'Площадки',
         ParsingRuleSetResource::class => 'Площадки',
         CrawlerResource::class => 'Сбор и обработка',
-        FixtureResource::class => 'Закупки',
-        DatasetExampleResource::class => 'Закупки',
+        FixtureResource::class => 'Настройка ИИ',
+        DatasetExampleResource::class => 'Настройка ИИ',
+        ExecutionTargetResource::class => 'Настройка ИИ',
         ProviderResource::class => 'Настройка ИИ',
+        LlmModelResource::class => 'Настройка ИИ',
+        LlmAccountResource::class => 'Настройка ИИ',
+        LlmRoutingPolicyResource::class => 'Настройка ИИ',
         PromptResource::class => 'Настройка ИИ',
         ParsingDictionaryResource::class => 'Настройка ИИ',
         PromptSuggestionResource::class => 'Настройка ИИ',
@@ -157,7 +168,7 @@ test('навигация и все страницы админки рендер�
     $proxymaPages = [Endpoints::class, Routes::class, RouteProfiles::class, BindingsPage::class,
         PolicyInspector::class, BudgetsPage::class, HealthPage::class, AttemptsPage::class, AuditPage::class];
     foreach ($proxymaPages as $pageClass) {
-        expect($panel->getPages())->not->toContain($pageClass);
+        expect($panel->getPages())->toContain($pageClass);
     }
 
     // Verify guest is redirected to login on protected admin routes.
@@ -177,11 +188,19 @@ test('навигация и все страницы админки рендер�
     actingAs($analyst)->get(ProcessRunResource::getUrl())->assertOk();
     actingAs($analyst)->get(ControlScopeResource::getUrl())->assertForbidden();
     actingAs($analyst)->get(WorkItemResource::getUrl())->assertForbidden();
+    actingAs($analyst)->get(LlmModelResource::getUrl())->assertForbidden();
+    actingAs($analyst)->get(LlmAccountResource::getUrl())->assertForbidden();
+    actingAs($analyst)->get(LlmRoutingPolicyResource::getUrl())->assertForbidden();
+    actingAs($analyst)->get(PipelineSettingsPage::getUrl())->assertForbidden();
     actingAs($analyst)->get('/admin/azguard-roles')->assertNotFound();
 
     actingAs($operator)->get('/admin')->assertOk();
     actingAs($operator)->get(ControlScopeResource::getUrl())->assertOk();
     actingAs($operator)->get(WorkItemResource::getUrl())->assertOk();
+    actingAs($operator)->get(LlmModelResource::getUrl())->assertOk();
+    actingAs($operator)->get(LlmAccountResource::getUrl())->assertOk();
+    actingAs($operator)->get(LlmRoutingPolicyResource::getUrl())->assertOk();
+    actingAs($operator)->get(PipelineSettingsPage::getUrl())->assertOk();
     actingAs($operator)->get('/admin/azguard-roles')->assertNotFound();
 
     actingAs($admin)->get('/admin')->assertOk();
@@ -204,10 +223,11 @@ test('навигация и все страницы админки рендер�
     foreach (array_keys($expectedResources) as $resourceClass) {
         $this->get($resourceClass::getUrl('index'))->assertOk();
     }
-    $this->get('/admin/proxyma/routes')->assertForbidden();
+    $this->get('/admin/proxyma/routes')->assertOk();
 
     foreach ([
         Dashboard::getUrl(),
+        PipelineSettingsPage::getUrl(),
         PromptCompositionPage::getUrl(),
         FinalPromptPage::getUrl(['run' => $analysisRun->id]),
         ProcurementResource::getUrl('view', ['record' => $procurement]),

@@ -16,6 +16,7 @@ use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Services\Llm\AgentHub\AgentHubConnection;
+use App\Services\Llm\LlmProviderFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
@@ -30,7 +31,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class SyncAnalysisCommand extends Command
 {
     public function handle(AnalysisConfiguration $config, ProcessAuthoritySync $authority,
-        FinancialReservationRepository $finance, SourceCatalogSync $catalog): int
+        FinancialReservationRepository $finance, SourceCatalogSync $catalog, LlmProviderFactory $providerFactory): int
     {
         $hubId = $this->option('agenthub');
         try {
@@ -84,15 +85,13 @@ final class SyncAnalysisCommand extends Command
             return self::INVALID;
         }
         $targets = [];
+        $providerDefinitions = null;
         if ($hub !== null) {
             $provider = 'agenthub';
             $account = $hub->account;
             $currency = 'USD';
             $origin = $hub->origin;
-            foreach (array_keys(config()->array('llm.agenthub.connections')) as $id) {
-                $configured = AgentHubConnection::configured((string) $id);
-                $targets[$configured->origin] = $this->target($provider, $configured->origin, AgentHubNetwork::profile($configured), '/v1/catalog', AgentHubNetwork::catalogProfile($configured));
-            }
+            $providerDefinitions = AgentHubNetwork::targetDefinitions($providerFactory, $provider);
         } else {
             $provider = $connection->context->provider;
             $account = $connection->context->account;
@@ -104,6 +103,7 @@ final class SyncAnalysisCommand extends Command
                     $targets[$target->origin->value()] = $target;
                 }
             }
+            $providerDefinitions = new ProviderTargetDefinitions(new ProviderKey($provider), array_values($targets));
         }
         Provider::query()->updateOrCreate(
             ['code' => $provider],
@@ -120,7 +120,7 @@ final class SyncAnalysisCommand extends Command
         foreach ([StageCode::Screening, StageCode::Extraction, StageCode::Publication] as $stage) {
             $authority->registerHandler($stage, AnalysisRuntime::VERSION);
         }
-        $catalog->syncProvider(new ProviderTargetDefinitions(new ProviderKey($provider), array_values($targets)));
+        $catalog->syncProvider($providerDefinitions);
         $this->info('Analysis authorities synchronized; budget period '.$period.'. Route membership remains explicitly provisioned.');
 
         return self::SUCCESS;

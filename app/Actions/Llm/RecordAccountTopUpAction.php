@@ -30,15 +30,15 @@ final readonly class RecordAccountTopUpAction
         private AccountSpendWindowReader $spendReader = new AccountSpendWindowReader,
     ) {}
 
-    public function executeUsd(string $accountId, string $amountUsd, string $actor, string $reason): LlmAccount
+    public function executeUsd(string $accountId, string $amountUsd, string $actor, string $reason, ?string $submissionId = null): LlmAccount
     {
         $normalized = FinancialAmount::normalize(trim($amountUsd));
         $micros = CostMath::usdStringToMicros($normalized);
 
-        return $this->execute($accountId, $micros, $actor, $reason);
+        return $this->execute($accountId, $micros, $actor, $reason, $submissionId);
     }
 
-    public function execute(string $accountId, int $amountMicros, string $actor, string $reason): LlmAccount
+    public function execute(string $accountId, int $amountMicros, string $actor, string $reason, ?string $submissionId = null): LlmAccount
     {
         if ($amountMicros <= 0) {
             throw new InvalidArgumentException('Top-up amount in microUSD must be positive.');
@@ -50,10 +50,15 @@ final readonly class RecordAccountTopUpAction
             throw new InvalidArgumentException('Top-up actor and reason are required.');
         }
 
+        $normalizedSubmissionId = $submissionId !== null ? trim($submissionId) : null;
+        if ($normalizedSubmissionId !== null && ($normalizedSubmissionId === '' || ! Str::isUuid($normalizedSubmissionId))) {
+            throw new InvalidArgumentException('Top-up submission_id must be a valid UUID.');
+        }
+
         $spendReader = $this->spendReader;
 
-        /** @var array{account: LlmAccount, unpausedLabels: list<string>, groupId: ?string} $result */
-        $result = DB::transaction(static function () use ($accountId, $amountMicros, $actor, $reason, $spendReader): array {
+        /** @var array{account: LlmAccount, unpausedLabels: list<string>, groupId: ?string, duplicate: bool} $result */
+        $result = DB::transaction(static function () use ($accountId, $amountMicros, $actor, $reason, $spendReader, $normalizedSubmissionId): array {
             $groupId = LlmAccount::query()->whereKey($accountId)->value('billing_group_id');
             if (is_string($groupId) && $groupId !== '') {
                 /** @var Collection<int, LlmAccount> $lockedGroup */
@@ -69,8 +74,29 @@ final readonly class RecordAccountTopUpAction
                 $account = LlmAccount::query()->lockForUpdate()->findOrFail($accountId);
                 $lockedGroup = new Collection([$account]);
             }
-
             LlmAccount::assertAllowedBillingTier($account->billing_tier);
+
+            if ($normalizedSubmissionId !== null) {
+                $existingAction = DB::table('llm_financial_actions')->where('id', $normalizedSubmissionId)->first();
+                if ($existingAction !== null) {
+                    $details = is_string($existingAction->details ?? null)
+                        ? json_decode($existingAction->details, true)
+                        : null;
+                    if ($existingAction->action !== 'credit_top_up'
+                        || ! is_array($details)
+                        || ($details['llm_account_id'] ?? null) !== $account->id
+                        || ($details['amount_micros'] ?? null) !== $amountMicros) {
+                        throw new InvalidArgumentException('Top-up submission_id conflicts with an existing financial action.');
+                    }
+
+                    return [
+                        'account' => $account,
+                        'unpausedLabels' => [],
+                        'groupId' => $account->billing_group_id,
+                        'duplicate' => true,
+                    ];
+                }
+            }
 
             $previousDeposited = (string) ($account->credit_deposited_micros ?? 0);
             $newDeposited = bcadd($previousDeposited, (string) $amountMicros, 0);
@@ -203,15 +229,18 @@ final readonly class RecordAccountTopUpAction
                 [$account->budget_account_id, 'USD', $actor, $reason],
             );
 
+            $actionId = $normalizedSubmissionId ?? (string) Str::uuid7();
+
             DB::insert(
                 "INSERT INTO llm_financial_actions (id, account_id, currency, action, actor, reason, details, details_schema_version)
                  VALUES (?, ?, 'USD', 'credit_top_up', ?, ?, ?::jsonb, 1)",
                 [
-                    (string) Str::uuid7(),
+                    $actionId,
                     $account->budget_account_id,
                     $actor,
                     $reason,
                     CanonicalJson::encode([
+                        'submission_id' => $actionId,
                         'llm_account_id' => $account->id,
                         'billing_group_id' => $groupId,
                         'amount_micros' => $amountMicros,
@@ -227,8 +256,13 @@ final readonly class RecordAccountTopUpAction
                 'account' => $account,
                 'unpausedLabels' => $unpausedLabels,
                 'groupId' => $groupId,
+                'duplicate' => false,
             ];
         });
+
+        if ($result['duplicate']) {
+            return $result['account'];
+        }
 
         $account = $result['account'];
         $unpausedLabels = $result['unpausedLabels'];

@@ -369,6 +369,15 @@ test('разбор вложения восстанавливает потеря�
         AgentHubFixtures::tickRemote($physical);
         $outcome = $extract($lease);
         expect(DB::table('llm_async_operations')->where('physical_call_id', $physical)->soleValue('terminal_receipt_body'))->not->toBeNull();
+        if ($case === 'digest') {
+            // Wave-3 #7: HTTP 200 /result с неверным хешем не записывает необратимый receipt(null), а откладывает повтор до 410 Gone.
+            expect($outcome)->toBeInstanceOf(StageDeferred::class)
+                ->and(DB::table('llm_provider_calls')->where('physical_call_id', $physical)->soleValue('receipt_state'))->toBe('pending');
+            $finish($lease, $outcome);
+            $lease = FinalizeFixtures::rerun($work);
+            AgentHubFixtures::tickRemote($physical);
+            $outcome = $extract($lease);
+        }
         $call = DB::table('llm_provider_calls')->where('physical_call_id', $physical)->sole();
         expect($call->receipt_state)->toBe('verified')
             ->and(Storage::disk($call->receipt_disk)->exists($call->receipt_key))->toBeTrue()
@@ -691,6 +700,15 @@ test('поздний COMPLETED закрывает исходный резерв 
 
         $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
         AgentHubFixtures::tickRemote($physical);
+        if ($invalidDigest) {
+            // Wave-3 #7: HTTP 200 /result с неверным хешем не фиксирует result => null; фиксируется только при HTTP 410 Gone.
+            expect($recovery->recoverBlockedProvider())->toBe(0)
+                ->and($calls->get($physical)->receiptHash)->toBeNull()
+                ->and($reservation->soleValue('state'))->toBe('reserved');
+            $wire->respond($resultPath, 'gone', 410);
+            $workRow->update(['provider_recovery_due_at' => DB::raw("clock_timestamp() - interval '1 second'")]);
+            AgentHubFixtures::tickRemote($physical);
+        }
         expect($recovery->recoverBlockedProvider())->toBe(1);
         $call = $calls->get($physical);
         $receipt = app(ReceiptStore::class)->inspect($call);
@@ -702,7 +720,7 @@ test('поздний COMPLETED закрывает исходный резерв 
             ->and($workRow->soleValue('reason_code'))->toBe($invalidDigest ? 'ai_response_invalid' : null)
             ->and($workRow->soleValue('provider_recovery_due_at'))->toBeNull()
             ->and($recovery->recoverBlockedProvider())->toBe(0)
-            ->and(array_column($wire->receipts(), 'path'))->toBe([...$paths, $receiptPath, $resultPath]);
+            ->and(array_column($wire->receipts(), 'path'))->toBe($invalidDigest ? [...$paths, $receiptPath, $resultPath, $resultPath] : [...$paths, $receiptPath, $resultPath]);
         if ($invalidDigest) {
             expect(Estimate::query()->where('analysis_run_id', $run->id->value)->count())->toBe(0)
                 ->and(DB::table('prc_analysis_llm_requests')->where('work_id', $work->value->value)->where('recovery_active', true)->count())->toBe(0)

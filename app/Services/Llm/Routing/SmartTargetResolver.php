@@ -9,12 +9,14 @@ use App\Dto\Llm\Requests\FinancialAmount;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\ProviderErrorClassification;
+use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Llm\Routing\AllTargetsExhausted;
 use App\Dto\Llm\Routing\FailoverExecutionFailure;
 use App\Dto\Llm\Routing\ResolvedExecutionTarget;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ProviderErrorKind;
+use App\Enums\Llm\ReceiptOutcome;
 use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmAccountQuotaSnapshot;
@@ -35,7 +37,9 @@ use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Settings\SafeLlmSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Policy- and FinOps-aware execution target selector with automatic failover,
@@ -310,6 +314,160 @@ final readonly class SmartTargetResolver
         }
 
         return $this->resolve($failoverRequest->withExcludedAccountId($account->id), $clock);
+    }
+
+    /**
+     * Idempotently applies account/billing-group status transitions from a verified
+     * `BilledError` receipt (both live capture and recovery settlement).
+     */
+    public function handleBilledErrorReceipt(VerifiedReceipt $receipt, ?CarbonImmutable $now = null): void
+    {
+        if ($receipt->assessment->outcome !== ReceiptOutcome::BilledError) {
+            return;
+        }
+
+        $context = $receipt->call->context;
+        $account = $this->resolveAccountForReceipt($receipt);
+        if ($account === null) {
+            return;
+        }
+
+        $clock = ($now ?? CarbonImmutable::now('UTC'))->utc();
+        $classification = $this->classifyError($context->provider, $receipt->status, $receipt->body, [], $clock);
+        $routingSettings = $this->settings->routing();
+        $budgetSettings = $this->settings->budget();
+
+        // Guard against stale recovery re-pausing an account/group only for balance failures after a post-claim top-up.
+        if ($classification->kind === ProviderErrorKind::BalanceExhausted
+            && $this->hasPostClaimTopUp($receipt->call->authorization->physicalCallId, $account, $classification->pauseBillingGroup)) {
+            return;
+        }
+
+        if ($classification->pauseBillingGroup && $budgetSettings['gemini_prepay_auto_pause_on_402']) {
+            $groupId = $account->billing_group_id;
+            $groupAlreadyPaused = $account->status === 'balance_exhausted'
+                && ($groupId === null || $groupId === ''
+                    || ! LlmAccount::query()
+                        ->where('billing_group_id', $groupId)
+                        ->where('status', '!=', 'balance_exhausted')
+                        ->exists());
+            if ($groupAlreadyPaused) {
+                return;
+            }
+        } elseif ($classification->kind === ProviderErrorKind::BalanceExhausted) {
+            if ($account->status === 'balance_exhausted') {
+                return;
+            }
+        } elseif ($classification->kind === ProviderErrorKind::SpendLimitExceeded) {
+            if ($account->status === 'spend_limit_exceeded') {
+                return;
+            }
+        } elseif ($classification->kind === ProviderErrorKind::DailyQuotaExhausted) {
+            if ($account->status === 'quota_exhausted') {
+                return;
+            }
+        } elseif ($classification->kind === ProviderErrorKind::AuthExpired) {
+            if ($account->status === 'auth_expired') {
+                return;
+            }
+        } elseif (in_array($classification->kind, [ProviderErrorKind::TransientRateLimit, ProviderErrorKind::ServiceUnavailable], true)) {
+            $cooldownSeconds = max(1, $classification->retryAfterSeconds ?? $routingSettings['account_cooldown_default_seconds']);
+            if ($account->cooldown_until !== null && $account->cooldown_until->gte($clock->addSeconds($cooldownSeconds))) {
+                return;
+            }
+        } else {
+            return;
+        }
+
+        $this->handleProviderFailure(
+            account: $account,
+            providerCode: $context->provider,
+            httpStatus: $receipt->status,
+            body: $receipt->body,
+            now: $clock,
+        );
+    }
+
+    private function resolveAccountForReceipt(VerifiedReceipt $receipt): ?LlmAccount
+    {
+        $context = $receipt->call->context;
+        $pinnedAccountId = $receipt->call->catalogAccountId ?? $context->catalogAccountId;
+        if (is_string($pinnedAccountId) && $pinnedAccountId !== '') {
+            if (! Str::isUuid($pinnedAccountId)) {
+                return null;
+            }
+            $account = LlmAccount::query()->with('provider')->find($pinnedAccountId);
+            if ($account === null) {
+                return null;
+            }
+            if ($account->provider->driver !== $context->provider && $account->provider->code !== $context->provider) {
+                return null;
+            }
+            if ($context->provider !== 'agenthub' && $account->budget_account_id !== $context->account) {
+                return null;
+            }
+
+            return $account;
+        }
+
+        $connectionId = $context->options['connection_id'] ?? null;
+        $remoteAccountId = $context->options['remote_account_id'] ?? null;
+
+        $query = LlmAccount::query()
+            ->with('provider')
+            ->where('budget_account_id', $context->account)
+            ->whereHas('provider', static function ($q) use ($context): void {
+                $q->where('driver', $context->provider)
+                    ->orWhere('code', $context->provider);
+            });
+
+        if (is_string($connectionId) && $connectionId !== '') {
+            $query->where('remote_connection_id', $connectionId);
+        }
+        if (is_string($remoteAccountId) && $remoteAccountId !== '') {
+            $query->where('remote_account_id', $remoteAccountId);
+        }
+
+        /** @var EloquentCollection<int, LlmAccount> $matches */
+        $matches = $query->orderBy('id')->limit(2)->get();
+
+        // Ambiguous legacy receipt without pinned catalogAccountId must never guess an arbitrary account.
+        return $matches->count() === 1 ? $matches->first() : null;
+    }
+
+    private function hasPostClaimTopUp(string $physicalCallId, LlmAccount $account, bool $checkBillingGroup): bool
+    {
+        $sendClaimedAt = DB::table('llm_provider_calls')
+            ->where('physical_call_id', $physicalCallId)
+            ->value('send_claimed_at');
+        if (! is_string($sendClaimedAt)) {
+            return false;
+        }
+
+        $groupId = $checkBillingGroup && $account->billing_group_id !== null && $account->billing_group_id !== ''
+            ? $account->billing_group_id
+            : null;
+
+        return DB::table('llm_financial_actions')
+            ->where('action', 'credit_top_up')
+            ->whereRaw('occurred_at > ?::timestamptz', [$sendClaimedAt])
+            ->where(static function (Builder $query) use ($account, $groupId): void {
+                $query->whereRaw("details->>'llm_account_id' = ?", [$account->id])
+                    ->orWhere(static function (Builder $legacy) use ($account): void {
+                        $legacy->whereRaw("details->>'llm_account_id' IS NULL")
+                            ->where('account_id', $account->budget_account_id);
+                    });
+
+                if ($groupId !== null) {
+                    $query->orWhereRaw("details->>'billing_group_id' = ?", [$groupId])
+                        ->orWhereIn('account_id', static function (Builder $sub) use ($groupId): void {
+                            $sub->select('budget_account_id')
+                                ->from('llm_accounts')
+                                ->where('billing_group_id', $groupId);
+                        });
+                }
+            })
+            ->exists();
     }
 
     /**

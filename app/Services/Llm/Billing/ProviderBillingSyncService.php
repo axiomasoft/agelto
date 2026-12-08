@@ -225,13 +225,35 @@ final readonly class ProviderBillingSyncService
             }
         }
 
-        $unknownExposure = $this->spendReader->totalUnknownExposureMicros();
-        if (bccomp($unknownExposure, $unknownExposureCapMicros, 0) >= 0) {
-            $this->alerts?->notifySpendGuardPaused(
-                dedupKey: 'unknown_exposure_cap_exceeded',
-                title: 'Превышен порог unknown-резервов LLM',
-                details: sprintf('Неурегулированные резервы (unknown) %s >= порога %s.', self::formatUsd($unknownExposure), self::formatUsd($unknownExposureCapMicros)),
+        $usdToRubRate = (float) $budgetSettings['usd_to_rub_rate'];
+        foreach ($this->spendReader->unknownExposureByAccountCurrency() as $exposure) {
+            $nativeAmount = bcdiv($exposure['amount_micros'], '1000000', 8);
+            $normalizedUsd = AccountSpendWindowReader::normalizeAmountToUsd(
+                $nativeAmount,
+                $exposure['currency'],
+                $usdToRubRate,
             );
+            if ($normalizedUsd === null) {
+                continue;
+            }
+            $normalizedUsdMicros = (string) CostMath::usdStringToMicros($normalizedUsd);
+            if (bccomp($normalizedUsdMicros, $unknownExposureCapMicros, 0) >= 0) {
+                $formattedExposure = $exposure['currency'] === 'USD'
+                    ? self::formatUsd($exposure['amount_micros'])
+                    : sprintf('%s %s (%s)', bcdiv($exposure['amount_micros'], '1000000', 2), $exposure['currency'], self::formatUsd($normalizedUsdMicros));
+
+                $this->alerts?->notifySpendGuardPaused(
+                    dedupKey: sprintf('unknown_exposure_cap_exceeded:%s:%s', $exposure['account_id'], $exposure['currency']),
+                    title: sprintf('Превышен порог unknown-резервов LLM (%s / %s)', $exposure['account_id'], $exposure['currency']),
+                    details: sprintf(
+                        'Неурегулированные резервы (unknown) для (%s, %s): %s >= порога %s.',
+                        $exposure['account_id'],
+                        $exposure['currency'],
+                        $formattedExposure,
+                        self::formatUsd($unknownExposureCapMicros),
+                    ),
+                );
+            }
         }
 
         return [

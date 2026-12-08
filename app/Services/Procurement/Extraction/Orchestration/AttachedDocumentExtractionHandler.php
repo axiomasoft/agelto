@@ -118,14 +118,8 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 $wire = $this->codec->compile($plan, $connection->origin, $system, $user, $schema->object(), $fileId);
                 $this->async->submit($run, $execution, $wire, $fileId, [[$filename, $blob->int('size_bytes'), $blob->string('blob_hash')]]);
             }
-        } catch (AgentHubPending $pending) {
-            return $pending->outcome;
-        } catch (AnalysisSendDenied $denied) {
-            return $this->sendPolicy->outcome($denied, $progress);
-        } catch (OutboundUnavailable $unavailable) {
-            return $this->sendPolicy->networkOutcome($unavailable->outcome);
-        } catch (OperationDenied $denied) {
-            return $this->sendPolicy->deniedOutcome($denied, $progress);
+        } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+            return $this->sendPolicy->fromFailure($failure, $progress);
         } catch (\InvalidArgumentException|\JsonException $failure) {
             ProcessLog::deliveryWarning('attached_extraction_recipe_invalid', [
                 'stage' => 'extraction',

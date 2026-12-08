@@ -90,6 +90,43 @@ final class LlmAccount extends Model
 {
     public const string BANNED_BILLING_TIER = 'free_noncommercial';
 
+    /** @var list<string> */
+    public const array VERIFIED_PAID_TIERS = [
+        'paid_standard',
+        'paid_prepay',
+        'prepay_paid',
+        'paid_tier_1',
+        'paid_tier_2',
+        'paid_tier_3',
+        'paid_enterprise',
+    ];
+
+    /** @var list<string> */
+    public const array VERIFIED_SUBSCRIPTION_TIERS = [
+        'subscription_pro',
+        'subscription_plus',
+        'subscription_ultra',
+        'subscription_team',
+        'subscription_enterprise',
+    ];
+
+    /** @var array<string, string> */
+    public const array BILLING_TIER_LABELS = [
+        'paid_standard' => 'Paid Standard',
+        'paid_prepay' => 'Paid Prepay',
+        'prepay_paid' => 'Prepay Paid',
+        'paid_tier_1' => 'Paid Tier 1',
+        'paid_tier_2' => 'Paid Tier 2',
+        'paid_tier_3' => 'Paid Tier 3',
+        'paid_enterprise' => 'Paid Enterprise',
+        'subscription_pro' => 'Subscription Pro',
+        'subscription_plus' => 'Subscription Plus',
+        'subscription_ultra' => 'Subscription Ultra',
+        'subscription_team' => 'Subscription Team',
+        'subscription_enterprise' => 'Subscription Enterprise',
+        'unknown_unverified' => 'Не подтверждён (исключён из авто-выбора)',
+    ];
+
     public const array BLOCKED_STATUSES = [
         'disabled',
         'auth_expired',
@@ -97,6 +134,15 @@ final class LlmAccount extends Model
         'quota_exhausted',
         'spend_limit_exceeded',
     ];
+
+    public static function isVerifiedTierForMode(string $billingMode, string $billingTier): bool
+    {
+        return match ($billingMode) {
+            'subscription_quota' => in_array($billingTier, self::VERIFIED_SUBSCRIPTION_TIERS, true),
+            'metered_api' => in_array($billingTier, self::VERIFIED_PAID_TIERS, true),
+            default => false,
+        };
+    }
 
     public static function assertAllowedBillingTier(string $billingTier): void
     {

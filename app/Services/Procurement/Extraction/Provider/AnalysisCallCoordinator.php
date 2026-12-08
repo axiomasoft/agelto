@@ -75,7 +75,7 @@ final readonly class AnalysisCallCoordinator
                 throw LeaseLost::forWork($lease->workId->value->value);
             }
             if ($this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
-                throw new OperationDenied('consumer_send_authority_revoked');
+                throw LeaseLost::forWork($lease->workId->value->value);
             }
             $call = $this->requests->lock($this->requests->get($operation->physicalCallId));
             $plan = $this->works->lockedCheckpoint($prefix->work)?->providerRecoveryPlan;
@@ -98,7 +98,7 @@ final readonly class AnalysisCallCoordinator
     {
         $snapshot = $this->authority->readAuthoritySnapshot($lease->workId);
         if (! $snapshot instanceof AuthoritySnapshot) {
-            throw new OperationDenied('consumer_authority_missing');
+            throw LeaseLost::forWork($lease->workId->value->value);
         }
 
         $ids = ProviderOperationIds::allocate();
@@ -106,13 +106,19 @@ final readonly class AnalysisCallCoordinator
 
         return $this->transactions->run(function () use ($lease, $runId, $plan, $periodId, $snapshot, $ids, $linkId, $wire, $afterAuthorize): AuthorizedProviderOperation {
             $prefix = $this->authority->lockPrefix($snapshot, skipLockedWork: false);
-            if (! $prefix instanceof LockedPrefix || ! $prefix->controlsEnabled || ! $prefix->handlerHealthy || ! $prefix->intentActive
+            if (! $prefix instanceof LockedPrefix || ! $prefix->intentActive
                 || $prefix->work->string('state') !== 'running' || $prefix->work->int('generation') !== $lease->generation
                 || $prefix->work->nullableString('owner_token') !== $lease->token->value || $prefix->work->bool('lease_expired')
                 || $snapshot->inputHash != $lease->inputHash || $snapshot->handler->handlerVersion !== $lease->handlerVersion
                 || ! $this->authority->exactMembership($snapshot, $prefix, 'running') || $prefix->group?->nullableString('attempt_id') !== $lease->attemptId->value
                 || $this->subjects->inputInvalidated($snapshot->input, $snapshot->inputRevision, $prefix->subjects)) {
-                throw new OperationDenied('consumer_send_authority_revoked');
+                throw LeaseLost::forWork($lease->workId->value->value);
+            }
+            if (! $prefix->controlsEnabled) {
+                throw new OperationDenied('paused');
+            }
+            if (! $prefix->handlerHealthy) {
+                throw new OperationDenied('handler_hold');
             }
             $run = $this->analyses->getRun($runId);
             try {

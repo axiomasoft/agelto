@@ -46,42 +46,46 @@ final readonly class AgentHubConnection
             throw new OperationDenied('provider_configuration_hold');
         }
 
-        $scheme = $parts['scheme'];
-        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
-        $canonical = $scheme.'://'.strtolower($parts['host']).':'.$port;
+        $scheme = strtolower($parts['scheme']);
+        $host = strtolower($parts['host']);
+        $port = $parts['port'] ?? null;
+        $isDefaultPort = ($scheme === 'https' && $port === 443) || ($scheme === 'http' && $port === 80);
+        $canonical = $scheme.'://'.$host.($port !== null && ! $isDefaultPort ? ':'.$port : '');
 
         $configuredPoll = self::positiveInteger($settings['poll_interval_seconds'] ?? 5);
-        ['webhooksEnabled' => $webhooksEnabled, 'pollInterval' => $pollInterval] = self::resolveRouting($configuredPoll);
+        $configuredMaxWait = self::positiveInteger($settings['max_wait_seconds'] ?? 540);
+        ['webhooksEnabled' => $webhooksEnabled, 'pollInterval' => $pollInterval, 'maxWait' => $maxWait] = self::resolveRouting($configuredPoll, $configuredMaxWait);
 
         return new self($id, $canonical, $account, $token,
             self::positiveInteger($settings['request_timeout_seconds'] ?? 60),
             $pollInterval,
-            self::positiveInteger($settings['max_wait_seconds'] ?? 540),
+            $maxWait,
             min(52_428_800, self::positiveInteger($settings['max_upload_bytes'] ?? 52_428_800)),
             $webhooksEnabled);
     }
 
-    /** @return array{webhooksEnabled: bool, pollInterval: int} */
-    private static function resolveRouting(int $configuredPoll): array
+    /** @return array{webhooksEnabled: bool, pollInterval: int, maxWait: int} */
+    private static function resolveRouting(int $configuredPoll, int $configuredMaxWait): array
     {
         if (! function_exists('app')) {
-            return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll];
+            return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll, 'maxWait' => $configuredMaxWait];
         }
 
         $container = app();
         if (! $container->bound(LlmRoutingSettings::class) && ! $container->bound('db')) {
-            return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll];
+            return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll, 'maxWait' => $configuredMaxWait];
         }
 
         try {
             $routing = $container->make(LlmRoutingSettings::class);
             $webhooksEnabled = $routing->agenthub_webhooks_enabled;
             $settingPoll = max(1, $routing->agenthub_poll_interval_seconds);
+            $settingMaxWait = max(1, $routing->agenthub_max_wait_seconds);
         } catch (\Throwable $exception) {
             if ($exception instanceof MissingSettings
                 || $exception instanceof QueryException
                 || $exception instanceof \PDOException) {
-                return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll];
+                return ['webhooksEnabled' => true, 'pollInterval' => $configuredPoll, 'maxWait' => $configuredMaxWait];
             }
 
             throw $exception;
@@ -92,6 +96,7 @@ final readonly class AgentHubConnection
             'pollInterval' => $webhooksEnabled
                 ? max($configuredPoll, $settingPoll)
                 : min($configuredPoll, $settingPoll),
+            'maxWait' => $settingMaxWait,
         ];
     }
 

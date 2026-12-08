@@ -56,10 +56,25 @@ function committedAdminRouteInventory(): array
 function declaredAdminRouteExtensions(): array
 {
     $routes = [
+        ['pipeline-settings', 'filament.admin.pages.pipeline-settings', 'App\Filament\Pages\PipelineSettingsPage'],
         ['procurement/documents', 'filament.admin.resources.procurement.documents.index', 'App\Filament\Resources\Procurement\Documents\Pages\ListDocuments'],
         ['procurement/documents/{record}', 'filament.admin.resources.procurement.documents.view', 'App\Filament\Resources\Procurement\Documents\Pages\ViewDocument'],
         ['procurement/documents/{document}/download', 'filament.admin.procurement.documents.download', 'App\Http\Controllers\Procurement\DownloadDocumentController'],
         ['procurement/ai/execution-targets', 'filament.admin.resources.procurement.ai.execution-targets.index', 'App\Filament\Resources\Procurement\Ai\ExecutionTargets\Pages\ListExecutionTargets'],
+        ['procurement/ai/llm-accounts', 'filament.admin.resources.procurement.ai.llm-accounts.index', 'App\Filament\Resources\Procurement\Ai\LlmAccounts\Pages\ListLlmAccounts'],
+        ['procurement/ai/llm-accounts/create', 'filament.admin.resources.procurement.ai.llm-accounts.create', 'App\Filament\Resources\Procurement\Ai\LlmAccounts\Pages\CreateLlmAccount'],
+        ['procurement/ai/llm-accounts/{record}', 'filament.admin.resources.procurement.ai.llm-accounts.view', 'App\Filament\Resources\Procurement\Ai\LlmAccounts\Pages\ViewLlmAccount'],
+        ['procurement/ai/llm-accounts/{record}/edit', 'filament.admin.resources.procurement.ai.llm-accounts.edit', 'App\Filament\Resources\Procurement\Ai\LlmAccounts\Pages\EditLlmAccount'],
+        ['procurement/ai/llm-models', 'filament.admin.resources.procurement.ai.llm-models.index', 'App\Filament\Resources\Procurement\Ai\LlmModels\Pages\ListLlmModels'],
+        ['procurement/ai/llm-models/create', 'filament.admin.resources.procurement.ai.llm-models.create', 'App\Filament\Resources\Procurement\Ai\LlmModels\Pages\CreateLlmModel'],
+        ['procurement/ai/llm-models/{record}/edit', 'filament.admin.resources.procurement.ai.llm-models.edit', 'App\Filament\Resources\Procurement\Ai\LlmModels\Pages\EditLlmModel'],
+        ['procurement/ai/llm-routing-policies', 'filament.admin.resources.procurement.ai.llm-routing-policies.index', 'App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\ListLlmRoutingPolicies'],
+        ['procurement/ai/llm-routing-policies/create', 'filament.admin.resources.procurement.ai.llm-routing-policies.create', 'App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\CreateLlmRoutingPolicy'],
+        ['procurement/ai/llm-routing-policies/{record}/edit', 'filament.admin.resources.procurement.ai.llm-routing-policies.edit', 'App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Pages\EditLlmRoutingPolicy'],
+        ['procurement/ai/parsing-dictionaries', 'filament.admin.resources.procurement.ai.parsing-dictionaries.index', 'App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ListParsingDictionaries'],
+        ['procurement/ai/parsing-dictionaries/create', 'filament.admin.resources.procurement.ai.parsing-dictionaries.create', 'App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\CreateParsingDictionary'],
+        ['procurement/ai/parsing-dictionaries/{record}', 'filament.admin.resources.procurement.ai.parsing-dictionaries.view', 'App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\ViewParsingDictionary'],
+        ['procurement/ai/parsing-dictionaries/{record}/edit', 'filament.admin.resources.procurement.ai.parsing-dictionaries.edit', 'App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Pages\EditParsingDictionary'],
         ['procurement/estimates/{record}/compare', 'filament.admin.resources.procurement.estimates.compare', 'App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage'],
         ['procurement/process/control-scopes', 'filament.admin.resources.procurement.process.control-scopes.index', 'App\Filament\Resources\Procurement\Process\ControlScopes\Pages\ListControlScopes'],
         ['procurement/process/incidents', 'filament.admin.resources.procurement.process.incidents.index', 'App\Filament\Resources\Procurement\Process\Incidents\Pages\ListIncidents'],
@@ -116,7 +131,7 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(64)
+        ->toHaveCount(79)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

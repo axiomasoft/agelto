@@ -432,7 +432,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
             return null;
         }
         $model = self::provenance($value['modelVersion'] ?? $value['model'] ?? null);
-        if ($purpose === OperationPurpose::Generate && array_key_exists('usageMetadata', $value)) {
+        if ($purpose === OperationPurpose::Generate && ($value['usageMetadata'] ?? null) !== null) {
             $usage = self::generationUsage($value['usageMetadata']);
 
             return $usage === null ? null : new ReceiptAssessment(
@@ -449,7 +449,7 @@ final readonly class GeminiAssetReceiptPolicy implements AssetRecoveryPolicy, He
             return self::nonbillable(ReceiptOutcome::NonbillableCacheMiss, $status);
         }
 
-        if (in_array($status, [400, 401, 403], true)) {
+        if (in_array($status, [400, 401, 403, 404], true)) {
             try {
                 LogChannel::Process->warning('llm.provider_client_rejected', [
                     'provider' => 'gemini',

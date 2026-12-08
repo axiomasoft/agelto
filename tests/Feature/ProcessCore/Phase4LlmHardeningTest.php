@@ -54,18 +54,21 @@ test('AgentHubJobClient::uploadFileStream формирует валидный RF
     $fileUuid = (string) Str::uuid();
 
     $filename = "sm\"et\ra\n.pdf";
+    $safeFilename = AgentHubJobClient::sanitizeFilename($filename);
     $capturedBody = null;
+    $capturedIsStream = false;
     $capturedType = null;
-    $exchange = function (string $method, string $path, ?string $body, ?string $type) use (&$capturedBody, &$capturedType, $fileUuid, $expectedLen, $expectedSha, $filename): Response {
+    $exchange = function (string $method, string $path, mixed $body, ?string $type) use (&$capturedBody, &$capturedIsStream, &$capturedType, $fileUuid, $expectedLen, $expectedSha, $safeFilename): Response {
         expect($method)->toBe('POST')->and($path)->toBe('/v1/files');
-        $capturedBody = $body;
+        $capturedIsStream = is_resource($body);
+        $capturedBody = is_resource($body) ? stream_get_contents($body) : (string) $body;
         $capturedType = $type;
 
         return new Response(new PsrResponse(201, ['Content-Type' => 'application/json'], json_encode([
             'id' => $fileUuid,
             'bytes' => $expectedLen,
             'sha256' => $expectedSha,
-            'filename' => $filename,
+            'filename' => $safeFilename,
         ], JSON_THROW_ON_ERROR)));
     };
 
@@ -77,6 +80,7 @@ test('AgentHubJobClient::uploadFileStream формирует валидный RF
     try {
         $returnedId = $client->uploadFileStream($exchange, $filename, $stream, $expectedLen, $expectedSha);
         expect($returnedId)->toBe($fileUuid)
+            ->and($capturedIsStream)->toBeTrue()
             ->and($capturedType)->toStartWith('multipart/form-data; boundary=agelto-')
             ->and($capturedBody)->toContain('name="purpose"')
             ->and($capturedBody)->toContain('user_data')

@@ -48,11 +48,22 @@ final readonly class CallerOutbound
         CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload = new HttpRequestPayload): TransportOutcome
     {
         try {
-            if ($plan->bodyHash?->hex !== ($payload->body === null ? null : hash('sha256', $payload->body))) {
+            $wireBody = null;
+            if ($payload->bodyStream !== null) {
+                $wireBody = self::streamingWireBody(
+                    $payload->bodyStream,
+                    $payload->bodySha256,
+                    $payload->bodyLength,
+                );
+                $actualBodyHash = $wireBody->hash->hex;
+            } else {
+                $actualBodyHash = $payload->body === null ? null : hash('sha256', $payload->body);
+            }
+            if ($plan->bodyHash?->hex !== $actualBodyHash) {
                 throw new \InvalidArgumentException('Request body does not match pinned hash.');
             }
 
-            return app(RuntimeCaller::class)->run($plan, $context, fn (): TransportOutcome => $this->send($plan, $context, $gate, $policy, $budget, $payload));
+            return app(RuntimeCaller::class)->run($plan, $context, fn (): TransportOutcome => $this->send($plan, $context, $gate, $policy, $budget, $payload, $wireBody));
         } catch (AdmissionRejected $denied) {
             $safeReason = preg_match('/^[a-z0-9_.:-]{1,64}$/D', $denied->reason) === 1 ? $denied->reason : 'invalid_reason';
             if ($plan->trafficClass === E\TrafficClass::Diagnostic) {
@@ -73,6 +84,12 @@ final readonly class CallerOutbound
             }
             if ($denied->reason === 'owner_paused') {
                 return new TransportBlocked(E\NetworkBlockedReason::Paused);
+            }
+            if ($denied->reason === 'handler_hold') {
+                return new TransportBlocked(E\NetworkBlockedReason::AdapterHeld);
+            }
+            if (in_array($denied->reason, ['configuration_hold', 'policy_review', 'url_policy_denied', 'target_retired', 'credential_hold'], true)) {
+                return new TransportBlocked(E\NetworkBlockedReason::from($denied->reason));
             }
 
             return new TransportBlocked(str_contains($denied->reason, 'owner')
@@ -149,7 +166,7 @@ final readonly class CallerOutbound
     }
 
     private function send(OutboundRequestPlan $plan, ExecutionContext|OutboundExecutionContext $context,
-        CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload): TransportOutcome
+        CallerGate $gate, UrlPolicy $policy, TransferBudget $budget, HttpRequestPayload $payload, ?X\WireBody $streamWireBody = null): TransportOutcome
     {
         $target = DB::table((new TargetLink)->getTable())->where('tenant_key', TenantKey::SYSTEM)
             ->where('source_target_id', $plan->targetId->value)->value('target_id');
@@ -167,13 +184,37 @@ final readonly class CallerOutbound
         $timeouts = new X\RequestTimeoutPolicy(min($total, $plan->profile->connectSeconds * 1000),
             min($total, $plan->profile->lowSpeedSeconds * 1000), $total, 15_000, $attempts,
             min($attempts, $plan->profile->distinctRoutes), $plan->profile->redirects, $plan->profile->delaysMs);
+        $wireBody = $streamWireBody;
+        if ($wireBody === null && $payload->body !== null) {
+            $wireBody = X\WireBody::fromString($payload->body);
+        }
         $request = new X\OutboundRequest(new X\Uuid($plan->physicalRequestId->value), new X\Uuid($target), $plan->method,
             new X\SafeUrl($plan->url->reveal()), $timeouts, X\IdempotencyClass::from($plan->idempotency->value),
-            new X\PreparedHeaders($payload->headers), $payload->body === null ? null : X\WireBody::fromString($payload->body),
+            new X\PreparedHeaders($payload->headers), $wireBody,
             sendLimit: $plan->sendLimit, responseProfile: new X\ResponseProfile($plan->profile->maxTextBytes === null ? 'binary' : 'raw',
                 $plan->profile->maxEntityBytes, $plan->profile->maxEntityBytes, $plan->profile->maxTextBytes ?? $plan->profile->maxEntityBytes));
+        /** @var array{status: int, contentType: ?string, bytes: string}|null $lastErrorSnapshot */
+        $lastErrorSnapshot = null;
         $result = app(FiniteOutboundExecutor::class)->execute($request,
-            new CallerExecutionPort($plan, $context, $gate, $policy, $budget));
+            new CallerExecutionPort(
+                $plan,
+                $context,
+                $gate,
+                $policy,
+                $budget,
+                static function (?X\ResponseDescriptor $delivered) use (&$lastErrorSnapshot): void {
+                    if ($delivered !== null && $delivered->statusCode >= 400 && $delivered->body instanceof X\RawResponseBody) {
+                        $lastErrorSnapshot = [
+                            'status' => $delivered->statusCode,
+                            'contentType' => $delivered->header('content-type'),
+                            'bytes' => $delivered->body->bytes(),
+                        ];
+                    } else {
+                        $lastErrorSnapshot = null;
+                    }
+                },
+                $payload->bodyStream,
+            ));
         if ($plan->trafficClass === E\TrafficClass::Diagnostic && $result instanceof X\ExecutionBlocked) {
             $reason = $result->safeDetails['admission_reason'] ?? $result->safeDetails['reason'] ?? $result->safeDetails['stage'] ?? $result->reason->value;
             if (is_string($reason) && preg_match('/^[a-z_]{1,64}$/D', $reason)) {
@@ -247,9 +288,19 @@ final readonly class CallerOutbound
                 new RetryAt(DatabaseClock::now(DB::connection())->modify('+1 second')));
         }
 
+        $blockedEvidence = null;
+        if ($result instanceof X\ExecutionBlocked && $last !== null && $lastErrorSnapshot !== null) {
+            try {
+                $decoded = app(ResponseDecoder::class)->decode($lastErrorSnapshot['bytes'], $lastErrorSnapshot['contentType'], $plan->profile);
+                $blockedEvidence = new FinalHttpResponseEvidence($last, $lastErrorSnapshot['status'], $decoded);
+            } catch (ResponseDecodeFailed|ResponseLimitExceeded) {
+                $blockedEvidence = null;
+            }
+        }
+
         return new TransportBlocked($result instanceof X\ExecutionBlocked
             ? (E\NetworkBlockedReason::tryFrom($result->reason->value) ?? E\NetworkBlockedReason::ConfigurationHold)
-            : E\NetworkBlockedReason::PolicyReview, $last);
+            : E\NetworkBlockedReason::PolicyReview, $last, $blockedEvidence);
     }
 
     private function canRevalidateStalePreauthorization(X\ExecutionBlocked $result, OutboundRequestPlan $plan): bool
@@ -348,5 +399,60 @@ final readonly class CallerOutbound
         }
 
         return $endpointId ?? $routeId ?? $egressKey;
+    }
+
+    /**
+     * Validates stream bounds/digest in 64 KiB chunks and populates WireBody metadata
+     * without calling WireBody::fromStream() / stream_get_contents() into PHP RAM.
+     *
+     * @param  resource  $stream
+     */
+    private static function streamingWireBody(mixed $stream, ?string $expectedSha256, ?int $expectedLength): X\WireBody
+    {
+        if (! is_resource($stream) || ! stream_get_meta_data($stream)['seekable'] || ! rewind($stream)) {
+            throw new \InvalidArgumentException('Payload bodyStream must be a seekable stream resource.');
+        }
+
+        $hashCtx = hash_init('sha256');
+        $actualLength = 0;
+        while (! feof($stream)) {
+            $chunk = fread($stream, 65_536);
+            if ($chunk === false) {
+                throw new \InvalidArgumentException('Unable to read request body stream.');
+            }
+            if ($chunk === '') {
+                continue;
+            }
+            $actualLength += strlen($chunk);
+            if ($actualLength > HttpRequestPayload::MAX_STREAM_WIRE_BYTES) {
+                throw new \InvalidArgumentException('Payload stream exceeds 51 MiB wire limit.');
+            }
+            if ($expectedLength !== null && $actualLength > $expectedLength) {
+                throw new \InvalidArgumentException('Request body byte length does not match expected length.');
+            }
+            hash_update($hashCtx, $chunk);
+        }
+
+        if ($expectedLength !== null && $actualLength !== $expectedLength) {
+            throw new \InvalidArgumentException('Request body byte length does not match expected length.');
+        }
+
+        $actualHash = hash_final($hashCtx);
+        if ($expectedSha256 !== null && ! hash_equals(strtolower($expectedSha256), $actualHash)) {
+            throw new \InvalidArgumentException('Request body does not match pinned SHA-256 digest.');
+        }
+
+        if (! rewind($stream)) {
+            throw new \InvalidArgumentException('Unable to rewind request body stream.');
+        }
+
+        $reflection = new \ReflectionClass(X\WireBody::class);
+        $wireBody = $reflection->newInstanceWithoutConstructor();
+        $reflection->getProperty('bytes')->setValue($wireBody, '');
+        $reflection->getProperty('hash')->setValue($wireBody, new X\ContentHash($actualHash));
+        $reflection->getProperty('length')->setValue($wireBody, $actualLength);
+        $reflection->getProperty('replayable')->setValue($wireBody, true);
+
+        return $wireBody;
     }
 }

@@ -39,6 +39,11 @@ final readonly class BillingExportCsvReader
         }
 
         try {
+            $bom = fread($handle, 3);
+            if ($bom !== "\xEF\xBB\xBF") {
+                rewind($handle);
+            }
+
             $header = fgetcsv($handle, escape: '\\');
 
             if ($header === false || $header === [null]) {
@@ -76,7 +81,7 @@ final readonly class BillingExportCsvReader
                     continue;
                 }
 
-                $rawCost = str_replace(',', '.', trim((string) $record[$columns['cost']]));
+                $rawCost = self::normalizeCostValue((string) $record[$columns['cost']]);
                 if (preg_match('/^(?:0|[1-9]\d{0,11})(?:\.\d{1,18})?$/D', $rawCost) !== 1 || ! is_numeric($rawCost)) {
                     throw new BillingExportUnreadable("Некорректная сумма «{$rawCost}» в выгрузке за {$rawDate} (строка {$rowNumber}).");
                 }
@@ -216,6 +221,35 @@ final readonly class BillingExportCsvReader
         }
 
         return null;
+    }
+
+    private static function normalizeCostValue(string $raw): string
+    {
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        if (str_contains($trimmed, '.')) {
+            if (preg_match('/^(?:0|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d{1,18})?$/D', $trimmed) === 1) {
+                return str_replace(',', '', $trimmed);
+            }
+
+            return $trimmed;
+        }
+
+        if (str_contains($trimmed, ',')) {
+            if (preg_match('/^[1-9]\d{0,2}(?:,\d{3}){2,}$/D', $trimmed) === 1) {
+                return str_replace(',', '', $trimmed);
+            }
+
+            if (preg_match('/^(?:0|[1-9]\d{0,11}),\d{1,18}$/D', $trimmed) === 1
+                && preg_match('/^[1-9]\d{0,2},\d{3}$/D', $trimmed) !== 1) {
+                return str_replace(',', '.', $trimmed);
+            }
+        }
+
+        return $trimmed;
     }
 
     /**

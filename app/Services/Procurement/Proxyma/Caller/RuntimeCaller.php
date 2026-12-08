@@ -70,7 +70,16 @@ final class RuntimeCaller
         $state = $this->transactions->run(function () use ($lease, $snapshot, $provider, $source, $allowPausedOwner): NetworkOwnerState {
             $state = $this->owners->lock($lease, $snapshot, $provider, $allowPausedOwner);
             if ($state instanceof TransportBlocked) {
-                throw new AdmissionRejected($state->reason === NetworkBlockedReason::Paused ? 'owner_paused' : 'owner_lost');
+                throw new AdmissionRejected(match ($state->reason) {
+                    NetworkBlockedReason::Paused => 'owner_paused',
+                    NetworkBlockedReason::AdapterHeld => 'handler_hold',
+                    NetworkBlockedReason::ConfigurationHold => 'configuration_hold',
+                    NetworkBlockedReason::PolicyReview => 'policy_review',
+                    NetworkBlockedReason::UrlPolicyDenied => 'url_policy_denied',
+                    NetworkBlockedReason::TargetRetired => 'target_retired',
+                    NetworkBlockedReason::CredentialHold => 'credential_hold',
+                    NetworkBlockedReason::OwnerLost => 'owner_lost',
+                });
             }
             if ($state->platformId !== $source->platform_id
                 || $state->providerKey?->value !== $source->provider_key) {

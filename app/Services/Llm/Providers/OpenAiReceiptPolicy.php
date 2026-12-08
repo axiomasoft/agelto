@@ -229,7 +229,7 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
         }
 
         if (in_array($httpStatus, [400, 401, 403, 404, 422], true)) {
-            if (($value['error'] ?? null) !== null && ! array_key_exists('usage', $value)) {
+            if (($value['error'] ?? null) !== null && ($value['usage'] ?? null) === null) {
                 $errorCode = is_array($value['error']) && is_string($value['error']['code'] ?? null)
                     ? $value['error']['code']
                     : null;

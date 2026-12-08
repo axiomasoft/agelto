@@ -3,11 +3,15 @@
 declare(strict_types=1);
 
 use App\Filament\Pages\Dashboard;
+use App\Filament\Pages\PipelineSettingsPage;
 use App\Filament\Pages\PromptCompositionPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
 use App\Filament\Resources\Procurement\Ai\ExecutionTargets\ExecutionTargetResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
+use App\Filament\Resources\Procurement\Ai\LlmAccounts\LlmAccountResource;
+use App\Filament\Resources\Procurement\Ai\LlmModels\LlmModelResource;
+use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\LlmRoutingPolicyResource;
 use App\Filament\Resources\Procurement\Ai\ParsingDictionaries\ParsingDictionaryResource;
 use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Ai\PromptSuggestions\PromptSuggestionResource;
@@ -53,6 +57,9 @@ test('назначает всем обнаруженным ресурсам ос
         DatasetExampleResource::class => ['Настройка ИИ', 'Эталонные ответы', 58],
         ExecutionTargetResource::class => ['Настройка ИИ', 'Доступные агенты', 60],
         ProviderResource::class => ['Настройка ИИ', 'Провайдеры ИИ', 10],
+        LlmModelResource::class => ['Настройка ИИ', 'Каталог моделей ИИ', 15],
+        LlmAccountResource::class => ['Настройка ИИ', 'Аккаунты и квоты ИИ', 20],
+        LlmRoutingPolicyResource::class => ['Настройка ИИ', 'Политики маршрутизации', 25],
         PromptResource::class => ['Настройка ИИ', 'Инструкции', 30],
         ParsingDictionaryResource::class => ['Настройка ИИ', 'Словари парсинга', 45],
         PromptSuggestionResource::class => ['Настройка ИИ', 'Правки инструкций', 50],
@@ -97,5 +104,8 @@ test('фиксирует точный порядок групп и application p
         ->and(Filament::getPanel('admin')->getPlugin('azguard')->hasEditor('roles'))->toBeFalse()
         ->and(PromptCompositionPage::getNavigationGroup())->toBe('Настройка ИИ')
         ->and(PromptCompositionPage::getNavigationLabel())->toBe('Сборка инструкции')
-        ->and(PromptCompositionPage::getNavigationSort())->toBe(40);
+        ->and(PromptCompositionPage::getNavigationSort())->toBe(40)
+        ->and(PipelineSettingsPage::getNavigationGroup())->toBe('Система')
+        ->and(PipelineSettingsPage::getNavigationLabel())->toBe('Настройки пайплайна')
+        ->and(PipelineSettingsPage::getNavigationSort())->toBe(10);
 });

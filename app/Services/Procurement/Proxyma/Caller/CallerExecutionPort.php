@@ -10,6 +10,7 @@ use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Dto\Procurement\Network\Http\TransferBudget;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -20,17 +21,24 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Models\Procurement\Proxyma\TargetLink;
+use App\Repositories\Llm\Async\AsyncOperationRepository;
+use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
+use App\Services\Procurement\Proxyma\Transport\StreamingCurlPhysicalTransport;
 use App\Support\Time\Monotonic;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Proxyma\Application\Admission\DemandQueue;
 use Proxyma\Application\Admission\OperationCommands;
 use Proxyma\Application\Admission\ReservationService;
 use Proxyma\Application\Execution\OutboundExecutor;
+use Proxyma\Application\Execution\WireSealer;
 use Proxyma\Application\Extensions\ExtensionRuntime;
 use Proxyma\Application\Health\ProbeCoordinator;
 use Proxyma\Application\Policy\PolicyResolver;
@@ -47,14 +55,21 @@ use Proxyma\Domain\Execution as X;
 use Proxyma\Domain\Policy\EffectivePolicy;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Domain\Routing\CandidateSnapshot;
+use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\DatabaseClock;
 use Proxyma\Infrastructure\Database\PackageSchema;
+use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 
 /** Process owner и target mapping для одного immutable physical operation. */
 final readonly class CallerExecutionPort implements FiniteExecutionPort
 {
+    /**
+     * @param  (\Closure(?X\ResponseDescriptor): void)|null  $onDeliveredResponse
+     * @param  resource|null  $bodyStream
+     */
     public function __construct(private OutboundRequestPlan $original, private ExecutionContext|OutboundExecutionContext $context,
-        private CallerGate $gate, private UrlPolicy $origins, private TransferBudget $budget) {}
+        private CallerGate $gate, private UrlPolicy $origins, private TransferBudget $budget,
+        private ?\Closure $onDeliveredResponse = null, private mixed $bodyStream = null) {}
 
     public function now(): \DateTimeImmutable
     {
@@ -120,9 +135,12 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $hubService = $source->provider_key === 'agenthub' && $source->capability === 'provider'
             && (($lease instanceof OutboundOperationHandle && $plan->method === 'GET' && $plan->bodyHash === null && $hubReadCaller !== null
                     && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', $hubReadCaller)->exists())
-                || ($lease instanceof ExecutionLease && $lease->stage === StageCode::Extraction
-                    && (($plan->method === 'GET' && preg_match('~^/v1/jobs/(?:by-idempotency/)?[a-f0-9-]{36}(?:/receipt|/result)?$~D', $path))
-                        || ($plan->method === 'POST' && ($path === '/v1/files' || preg_match('~^/v1/jobs/[a-f0-9-]{36}/cancel$~D', $path))))));
+                || ($lease instanceof ExecutionLease
+                    && (($lease->stage === StageCode::Extraction
+                            && (($plan->method === 'GET' && preg_match('~^/v1/jobs/(?:by-idempotency/)?[a-f0-9-]{36}(?:/receipt|/result)?$~D', $path))
+                                || ($plan->method === 'POST' && ($path === '/v1/files' || preg_match('~^/v1/jobs/[a-f0-9-]{36}/cancel$~D', $path)))))
+                        || ($lease->stage === StageCode::Screening
+                            && $this->isValidScreeningHubPoll($lease, $plan, $path)))));
         if ($source->provider_key !== null && ! $notification && ! $hubService
             && ! ($probe && in_array($plan->method, ['GET', 'HEAD'], true)
                 && DB::table('prc_outbound_operations')->where('id', $lease->id->value)->where('caller_code', 'network.probe')->exists())) {
@@ -195,17 +213,16 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             $this->prepareProbe(plan: $plan, context: $context, request: $request, operation: $operation,
                 profile: $profile, effective: $effective, route: $probeRoute);
         }
-        $transport = app()->makeWith(PhysicalTransport::class, ['maxResponseBytes' => $plan->profile->maxEntityBytes,
-            'directOnly' => $bindings->directOnly,
-            'cancelled' => static function () use ($context): bool {
-                try {
-                    $context->tick();
+        $cancelled = static function () use ($context): bool {
+            try {
+                $context->tick();
 
-                    return false;
-                } catch (OutboundOwnershipLost|ExecutionInterrupted) {
-                    return true;
-                }
-            }]);
+                return false;
+            } catch (OutboundOwnershipLost|ExecutionInterrupted) {
+                return true;
+            }
+        };
+        $transport = $this->resolveTransport($plan->profile->maxEntityBytes, $bindings->directOnly, $cancelled);
         $executorParams = [
             'policies' => new CallerPolicyResolver(app(PolicyResolver::class), $settings->panel),
             'transport' => $transport,
@@ -226,6 +243,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         if ($result instanceof X\PhysicalExecutionResult) {
             $this->budget->wire($result->result->wireBytes);
             $this->budget->entity($result->result->decodedBytes);
+            $this->onDeliveredResponse?->__invoke($result->result->response);
         }
 
         return $result;
@@ -347,5 +365,95 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         }
         $input = app(ReservationService::class)->prepare($wire, $operation, $selection, $effective, $work);
         app(ProbeCoordinator::class)->claim($input, min(300, $plan->profile->totalSeconds + 30));
+    }
+
+    /** @param  (\Closure(): bool)  $cancelled */
+    private function resolveTransport(int $maxResponseBytes, bool $directOnly, \Closure $cancelled): PhysicalTransport
+    {
+        return $this->wrapStreamingTransport(
+            app()->makeWith(PhysicalTransport::class, [
+                'maxResponseBytes' => $maxResponseBytes,
+                'directOnly' => $directOnly,
+                'cancelled' => $cancelled,
+            ]),
+            $maxResponseBytes,
+            $directOnly,
+            $cancelled,
+        );
+    }
+
+    /** @param  (\Closure(): bool)  $cancelled */
+    private function wrapStreamingTransport(PhysicalTransport $transport, int $maxResponseBytes, bool $directOnly, \Closure $cancelled): PhysicalTransport
+    {
+        if ($this->bodyStream !== null && $transport instanceof PhysicalHttpTransport) {
+            $logger = app()->bound('log') ? Log::channel('network') : null;
+
+            return new StreamingCurlPhysicalTransport(
+                app(ConnectionScope::class),
+                app(WireSealer::class),
+                $this->bodyStream,
+                $maxResponseBytes,
+                $cancelled,
+                $directOnly,
+                storage_path('app/private/proxyma-tmp'),
+                $logger,
+            );
+        }
+
+        return $transport;
+    }
+
+    private function isValidScreeningHubPoll(ExecutionLease $lease, OutboundRequestPlan $plan, string $path): bool
+    {
+        if ($plan->method !== 'GET' || $plan->bodyHash !== null) {
+            return false;
+        }
+        $uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+        if (preg_match("~^/v1/jobs/(?:by-idempotency/{$uuid}|{$uuid}(?:/receipt|/result)?)$~D", $path) !== 1) {
+            return false;
+        }
+
+        $activeWork = DB::table('prc_process_work')
+            ->where('id', $lease->workId->value->value)
+            ->where('state', 'running')
+            ->where('generation', $lease->generation)
+            ->where('owner_token', $lease->token->value)
+            ->exists();
+        if (! $activeWork) {
+            return false;
+        }
+
+        $mapping = app(AnalysisRequestRepository::class);
+        $link = $mapping->active($lease->workId);
+        if ($link === null || $link->expectedWorkInputHash != $lease->inputHash) {
+            return false;
+        }
+
+        $operation = app(AsyncOperationRepository::class)->get($link->physicalCallId);
+        if ($operation === null) {
+            return false;
+        }
+
+        try {
+            $run = app(AnalysisRepository::class)->getRun($link->analysisRunId);
+            $llm = $mapping->effectiveContext($run, $lease->workId);
+            if ($llm->provider !== 'agenthub'
+                || $operation->string('connection_id') !== ($llm->options['connection_id'] ?? null)) {
+                return false;
+            }
+            $connection = AgentHubConnection::configured($operation->string('connection_id'));
+            if (! $plan->url->origin->equals(CanonicalOrigin::fromUrl($connection->origin))) {
+                return false;
+            }
+        } catch (\Throwable) {
+            return false;
+        }
+
+        $job = $operation->nullableString('remote_job_id');
+        $allowedPaths = $job === null
+            ? ['/v1/jobs/by-idempotency/'.$link->physicalCallId]
+            : ['/v1/jobs/'.$job, '/v1/jobs/'.$job.'/receipt', '/v1/jobs/'.$job.'/result'];
+
+        return in_array($path, $allowedPaths, true);
     }
 }

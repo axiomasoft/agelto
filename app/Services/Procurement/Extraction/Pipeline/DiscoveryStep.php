@@ -56,18 +56,12 @@ final readonly class DiscoveryStep
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['discovery']));
             }
             $receipt = $this->generation->discoveryReceipt($run, $range, $ordinal, $task, $execution);
-        } catch (AgentHubPending $pending) {
-            return $pending->outcome;
-        } catch (OutboundUnavailable $unavailable) {
-            return $this->sendPolicy->networkOutcome($unavailable->outcome);
-        } catch (AnalysisSendDenied $denied) {
-            return $this->sendPolicy->outcome($denied, $progress);
-        } catch (OperationDenied $denied) {
-            if ($denied->getMessage() === 'context_length_exceeded') {
+        } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
+            if ($failure instanceof OperationDenied && $failure->getMessage() === 'context_length_exceeded') {
                 return $this->splitRangeOnContextOverflow($run, $progress, $checkpoint, $range, $key);
             }
 
-            return $this->sendPolicy->deniedOutcome($denied, $progress, 'discovery');
+            return $this->sendPolicy->fromFailure($failure, $progress, 'discovery');
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }

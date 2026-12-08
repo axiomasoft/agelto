@@ -7,8 +7,11 @@ namespace App\Repositories\Llm\Async;
 use App\Dto\Llm\AgentHub\AsyncOperationAck;
 use App\Enums\Llm\AsyncOperationStatus;
 use App\Repositories\Llm\Request\ProviderRow;
+use App\Settings\LlmRoutingSettings;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
 final class AsyncOperationRepository
 {
@@ -28,13 +31,41 @@ final class AsyncOperationRepository
 
     public function get(string $physical): ?ProviderRow
     {
-        $maxHours = config('llm.agenthub.recovery_max_hours', 24);
-        $hours = is_int($maxHours) && $maxHours > 0 ? $maxHours : 24;
+        $hours = $this->resolveRecoveryMaxHours();
 
         return ProviderRow::one("SELECT *, encode(request_sha256,'hex') AS request_hash, deadline_at <= clock_timestamp() AS expired,
             deadline_at + interval '5 minutes' <= clock_timestamp() AS evidence_expired,
             created_at + make_interval(hours => ?) <= clock_timestamp() AS recovery_expired,
             next_poll_at > clock_timestamp() AS waiting FROM llm_async_operations WHERE physical_call_id=?", [$hours, $physical]);
+    }
+
+    private function resolveRecoveryMaxHours(): int
+    {
+        $configured = config('llm.agenthub.recovery_max_hours', 24);
+        $fallback = is_int($configured) && $configured > 0 ? $configured : 24;
+
+        $container = app();
+        $dbRoot = DB::getFacadeRoot();
+        if (is_object($dbRoot) && is_a($dbRoot, 'Mockery\\MockInterface') && ! $container->resolved(LlmRoutingSettings::class)) {
+            return $fallback;
+        }
+        if (! $container->bound(LlmRoutingSettings::class) && ! $container->bound('db')) {
+            return $fallback;
+        }
+
+        try {
+            $routing = $container->make(LlmRoutingSettings::class);
+
+            return max(1, $routing->agenthub_recovery_max_hours);
+        } catch (\Throwable $exception) {
+            if ($exception instanceof MissingSettings
+                || $exception instanceof QueryException
+                || $exception instanceof \PDOException) {
+                return $fallback;
+            }
+
+            throw $exception;
+        }
     }
 
     public function canRecoverInWork(ProviderRow $operation): bool

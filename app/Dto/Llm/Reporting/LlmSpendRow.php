@@ -22,5 +22,8 @@ final readonly class LlmSpendRow
         public ?int $savingsMicros,
         public int $unknownCalls = 0,
         public int $reservedMicros = 0,
+        public int $thinkingTokens = 0,
+        public int $cacheWrite30mTokens = 0,
+        public int $cacheWrite12hTokens = 0,
     ) {}
 }

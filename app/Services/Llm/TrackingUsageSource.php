@@ -34,7 +34,12 @@ final readonly class TrackingUsageSource implements UsageSource
                 cachedTokens: $row['cached_tokens'],
                 completionTokens: $row['completion_tokens'],
                 costMicros: $row['cost_micros'],
-                unknownCalls: $row['unknown_calls'], reservedMicros: $row['reserved_micros'], currency: $query->currency,
+                unknownCalls: $row['unknown_calls'],
+                reservedMicros: $row['reserved_micros'],
+                currency: $query->currency,
+                thinkingTokens: $row['thinking_tokens'],
+                cacheWrite30mTokens: $row['cache_write_30m_tokens'],
+                cacheWrite12hTokens: $row['cache_write_12h_tokens'],
             ),
             $this->calls->usageByAxes(from: $query->from, to: $query->to, axes: $query->axes(), currency: $query->currency),
         );

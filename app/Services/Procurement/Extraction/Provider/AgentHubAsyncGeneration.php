@@ -13,6 +13,7 @@ use App\Dto\Llm\Routing\AllTargetsExhausted;
 use App\Dto\Llm\Routing\ResolvedExecutionTarget;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Network\Outcome\TransportBlocked;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -236,7 +237,12 @@ final readonly class AgentHubAsyncGeneration
                 throw new OperationDenied('provider_result_unknown');
             }
             $this->reschedule($operation, $hub, 200, ack: $ack);
-        } catch (OutboundUnavailable|\InvalidArgumentException|\JsonException) {
+        } catch (OutboundUnavailable $unavailable) {
+            if ($unavailable->outcome instanceof TransportBlocked) {
+                throw $unavailable;
+            }
+            $this->reschedule($operation, $hub, null, $receiptSaved ? 'result_unavailable' : 'remote_poll_unavailable');
+        } catch (\InvalidArgumentException|\JsonException) {
             $this->reschedule($operation, $hub, null, $receiptSaved ? 'result_unavailable' : 'remote_poll_unavailable');
         } catch (OperationDenied $denied) {
             if ($denied->getMessage() !== 'provider_unavailable') {
@@ -271,11 +277,18 @@ final readonly class AgentHubAsyncGeneration
                 $receiptSaved = true;
             }
             $output = $this->client->getResult($exchange, $job);
-            if (! in_array($output->status(), [200, 410], true)) {
-                $this->reschedule($operation, $hub, $output->status(), 'result_unavailable');
-            }
-            if ($output->status() === 200 && is_string($receipt['result_sha256'] ?? null)) {
-                $result = $this->codec->verifiedResult($output->body(), $job, $receipt['result_sha256']);
+            if ($output->status() === 410) {
+                $result = null;
+            } elseif ($output->status() === 200) {
+                $expectedSha = is_string($receipt['result_sha256'] ?? null) ? $receipt['result_sha256'] : null;
+                $result = $expectedSha !== null
+                    ? $this->codec->verifiedResult($output->body(), $job, $expectedSha)
+                    : null;
+                if ($result === null) {
+                    $this->reschedule($operation, $hub, 200, 'result_unavailable', exponentialBackoff: true);
+                }
+            } else {
+                $this->reschedule($operation, $hub, $output->status(), 'result_unavailable', exponentialBackoff: true);
             }
         }
 
@@ -294,20 +307,20 @@ final readonly class AgentHubAsyncGeneration
         $this->connections->for($call->context);
         $job = $operation->nullableString('remote_job_id');
         $raw = $operation->nullableString('terminal_receipt_body');
-        if ($raw === null) {
-            if ($operation->bool('recovery_expired')) {
-                if ($operation->nullableString('last_error_code') !== 'recovery_ttl_expired') {
-                    LogChannel::Process->warning('process.agenthub_recovery_ttl_expired', [
-                        'physical_call_id' => $physical,
-                        'connection_id' => $connectionId,
-                        'remote_job_id' => $job,
-                        'poll_attempts' => $operation->int('poll_attempts'),
-                    ]);
-                }
-                $this->operations->markRecoveryTtlExpired($physical);
-
-                return null;
+        if ($operation->bool('recovery_expired')) {
+            if ($operation->nullableString('last_error_code') !== 'recovery_ttl_expired') {
+                LogChannel::Process->warning('process.agenthub_recovery_ttl_expired', [
+                    'physical_call_id' => $physical,
+                    'connection_id' => $connectionId,
+                    'remote_job_id' => $job,
+                    'poll_attempts' => $operation->int('poll_attempts'),
+                ]);
             }
+            $this->operations->markRecoveryTtlExpired($physical);
+
+            return null;
+        }
+        if ($raw === null) {
             $backoffDelay = $this->jitteredDelay(
                 min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts'))))),
                 3600,
@@ -356,16 +369,27 @@ final readonly class AgentHubAsyncGeneration
 
                 return null;
             }
-            if (! $this->operations->scheduleFinancialPoll($physical, $this->jitteredDelay(max(30, $hub->pollInterval), 3600))) {
+            $resultBackoff = $this->jitteredDelay(
+                min(3600, max(30, $hub->pollInterval) * (1 << min(7, max(0, $operation->int('poll_attempts'))))),
+                3600,
+            );
+            if (! $this->operations->scheduleFinancialPoll($physical, $resultBackoff)) {
                 return null;
             }
             $exchange = $this->network->forFinancialRecovery($hub, $physical, $job, result: true);
             $output = $this->client->getResult($exchange, $job);
-            if (! in_array($output->status(), [200, 410], true)) {
+            if ($output->status() === 410) {
+                $result = null;
+            } elseif ($output->status() === 200) {
+                $expectedSha = is_string($receipt['result_sha256'] ?? null) ? $receipt['result_sha256'] : null;
+                $result = $expectedSha !== null
+                    ? $this->codec->verifiedResult($output->body(), $job, $expectedSha)
+                    : null;
+                if ($result === null) {
+                    return null;
+                }
+            } else {
                 return null;
-            }
-            if ($output->status() === 200 && is_string($receipt['result_sha256'] ?? null)) {
-                $result = $this->codec->verifiedResult($output->body(), $job, $receipt['result_sha256']);
             }
         }
 
@@ -449,13 +473,21 @@ final readonly class AgentHubAsyncGeneration
         return $this->operations->get($physical) ?? throw new OperationDenied('provider_result_unknown');
     }
 
-    private function reschedule(ProviderRow $operation, AgentHubConnection $hub, ?int $http, ?string $error = null, ?AsyncOperationAck $ack = null): never
-    {
+    private function reschedule(
+        ProviderRow $operation,
+        AgentHubConnection $hub,
+        ?int $http,
+        ?string $error = null,
+        ?AsyncOperationAck $ack = null,
+        bool $exponentialBackoff = false,
+    ): never {
         $physical = $operation->string('physical_call_id');
-        $delay = $this->jitteredDelay(
-            $hub->pollInterval * min(3, $operation->int('poll_attempts') + 1),
-            max(60, $hub->pollInterval * 3),
-        );
+        $attempts = max(0, $operation->int('poll_attempts'));
+        $baseDelay = $exponentialBackoff
+            ? min(3600, max(1, $hub->pollInterval) * (1 << min(6, $attempts)))
+            : $hub->pollInterval * min(3, $attempts + 1);
+        $maxDelay = $exponentialBackoff ? 3600 : max(60, $hub->pollInterval * 3);
+        $delay = $this->jitteredDelay($baseDelay, $maxDelay);
         $this->operations->observe($physical, $ack, $http, $delay, $error);
         $this->defer($this->operation($physical));
     }

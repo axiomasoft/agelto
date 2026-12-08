@@ -33,7 +33,6 @@ use Tests\Support\ProcessCore\FinalizeFixtures;
 use Tests\Support\ProcessCore\Http\WireFixture;
 use Tests\Support\ProcessCore\PackageNetworkFacts;
 use Tests\Support\ProcessCore\ProviderSendFixtures;
-use Tests\Support\ProcessCore\ProxymaFixtures;
 use Tests\Support\ProcessCore\ProxymaProviderFixtures;
 
 pest()->group('provider-and-worker-recovery', 'analysis-execution', 'provider-send-fencing');
@@ -120,8 +119,10 @@ test('Proxyma CONNECT 407 сохраняет credential hold и durable network 
         ->and(DB::table('pxm_route_health')->sole()->reason_code)->toBe('credential_hold:1')
         ->and(DB::table('pxm_observations')->where('classification', 'transport_failure')->sole()->receipt_id)->not->toBeNull()
         ->and(json_decode(DB::table('pxm_attempts')->sole()->result_summary, true)['failure'])->toBe('proxy_auth')
-        ->and(app(RequestRepository::class)->get($f->operation->physicalCallId)->requestState)->toBe('unknown')
-        ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('reserved');
+        ->and(app(RequestRepository::class)->get($f->operation->physicalCallId)->requestState)->toBe('failed_known')
+        ->and(DB::table('llm_provider_calls')->where('physical_call_id', $f->operation->physicalCallId)->soleValue('outcome'))->toBe('not_sent')
+        ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('settled')
+        ->and(DB::table('llm_budget_reservations')->sole()->settled_amount)->toBe('0.00000000');
     $gate->recordTransportOutcome($f->operation->physicalCallId, $outcome);
     expect(DB::table('pxm_budgets')->sum('inflight'))->toBe(0)
         ->and($gate->claimSend($f->operation, $f->wire)->transport)->toBeNull()
@@ -351,8 +352,10 @@ test('Proxyma недоверенный локальный TLS даёт typed unk
     expect($result->failure)->toBe(ProviderTransportFailure::Tls)
         ->and($this->server->receipts())->toBe([])
         ->and(DB::table('llm_provider_calls')->whereNotNull('send_claimed_at')->count())->toBe(1)
-        ->and(app(RequestRepository::class)->get($f->operation->physicalCallId)->requestState)->toBe('unknown')
-        ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('reserved')
+        ->and(app(RequestRepository::class)->get($f->operation->physicalCallId)->requestState)->toBe('failed_known')
+        ->and(DB::table('llm_provider_calls')->where('physical_call_id', $f->operation->physicalCallId)->soleValue('outcome'))->toBe('not_sent')
+        ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('settled')
+        ->and(DB::table('llm_budget_reservations')->sole()->settled_amount)->toBe('0.00000000')
         ->and(DB::table('pxm_permits')->sole()->state)->toBe('unknown_after_authorization')
         ->and(DB::table('pxm_permits')->sole()->lease_released_at)->not->toBeNull()
         ->and(DB::table('pxm_budgets')->sum('inflight'))->toBe(0)

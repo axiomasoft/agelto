@@ -5,6 +5,10 @@ declare(strict_types=1);
 use App\Actions\Admin\ResetAdminPasswordAction;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\FinalPromptPage;
+use App\Filament\Pages\PipelineSettingsPage;
+use App\Filament\Resources\Procurement\Ai\LlmAccounts\LlmAccountResource;
+use App\Filament\Resources\Procurement\Ai\LlmModels\LlmModelResource;
+use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\LlmRoutingPolicyResource;
 use App\Filament\Resources\Procurement\Ai\Prompts\PromptResource;
 use App\Filament\Resources\Procurement\Process\Runs\ProcessRunResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
@@ -36,6 +40,10 @@ test('оператор имеет CRUD на конфигурации, управ
 
     expect($operator->can('admin.platform.create'))->toBeTrue()
         ->and($operator->can('admin.provider.update'))->toBeTrue()
+        ->and($operator->can('admin.llm_model.create'))->toBeTrue()
+        ->and($operator->can('admin.llm_account.update'))->toBeTrue()
+        ->and($operator->can('admin.llm_routing_policy.delete'))->toBeTrue()
+        ->and($operator->can('admin.pages.pipeline-settings'))->toBeTrue()
         ->and($operator->can('admin.process_control.cancel_run'))->toBeTrue()
         // прогоны не создаёт/не удаляет, реестр закупок и роли — вне доступа
         ->and($operator->can('admin.process_run.create'))->toBeFalse()
@@ -75,15 +83,27 @@ test('прямые admin URL повторно проверяют роль, а н
     actingAs($analyst);
     $this->get('/admin/procurement/platform/platforms')->assertForbidden();
     $this->get('/admin/proxyma/routes')->assertForbidden();
+    $this->get(LlmModelResource::getUrl())->assertForbidden();
+    $this->get(LlmAccountResource::getUrl())->assertForbidden();
+    $this->get(LlmRoutingPolicyResource::getUrl())->assertForbidden();
+    $this->get(PipelineSettingsPage::getUrl())->assertForbidden();
 
     actingAs($operator);
     $this->get('/admin/azguard-roles')->assertNotFound();
     $this->get('/admin/proxyma/routes')->assertOk();
+    $this->get(LlmModelResource::getUrl())->assertOk();
+    $this->get(LlmAccountResource::getUrl())->assertOk();
+    $this->get(LlmRoutingPolicyResource::getUrl())->assertOk();
+    $this->get(PipelineSettingsPage::getUrl())->assertOk();
 
     actingAs($superAdmin);
     $this->get('/admin/procurement/platform/platforms')->assertOk();
     $this->get('/admin/azguard-roles')->assertNotFound();
     $this->get('/admin/proxyma/routes')->assertOk();
+    $this->get(LlmModelResource::getUrl())->assertOk();
+    $this->get(LlmAccountResource::getUrl())->assertOk();
+    $this->get(LlmRoutingPolicyResource::getUrl())->assertOk();
+    $this->get(PipelineSettingsPage::getUrl())->assertOk();
 });
 
 test('Dashboard, FinalPromptPage и LlmSpendChartWidget авторизуются через AzGuard для оператора и аналитика и закрыты без права', function () {
@@ -96,16 +116,19 @@ test('Dashboard, FinalPromptPage и LlmSpendChartWidget авторизуются
     actingAs($unprivileged);
     expect(Dashboard::canAccess())->toBeFalse()
         ->and(FinalPromptPage::canAccess())->toBeFalse()
+        ->and(PipelineSettingsPage::canAccess())->toBeFalse()
         ->and(LlmSpendChartWidget::canView())->toBeFalse();
 
     actingAs($analyst);
     expect(Dashboard::canAccess())->toBeTrue()
         ->and(FinalPromptPage::canAccess())->toBeTrue()
+        ->and(PipelineSettingsPage::canAccess())->toBeFalse()
         ->and(LlmSpendChartWidget::canView())->toBeTrue();
 
     actingAs($operator);
     expect(Dashboard::canAccess())->toBeTrue()
         ->and(FinalPromptPage::canAccess())->toBeTrue()
+        ->and(PipelineSettingsPage::canAccess())->toBeTrue()
         ->and(LlmSpendChartWidget::canView())->toBeTrue();
 });
 

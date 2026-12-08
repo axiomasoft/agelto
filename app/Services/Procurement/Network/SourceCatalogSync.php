@@ -20,6 +20,7 @@ use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\LlmProviderFactory;
+use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 
 /**
@@ -105,6 +106,11 @@ final readonly class SourceCatalogSync
         foreach ($this->providerFactory->networkOrigins() as $key => $urls) {
             if (isset($catalogs[$key])) {
                 throw new \InvalidArgumentException('Duplicate configured provider catalog: '.$key);
+            }
+            if ($key === 'agenthub') {
+                $catalogs[$key] = AgentHubNetwork::targetDefinitions($this->providerFactory, $key, $urls);
+
+                continue;
             }
             $origins = [];
             foreach ($urls as $url) {

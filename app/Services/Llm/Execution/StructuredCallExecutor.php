@@ -119,7 +119,12 @@ final readonly class StructuredCallExecutor
                 } catch (\Throwable) {
                 }
 
-                DB::transaction(fn () => $this->requests->interruptLocked($this->requests->get($operation->physicalCallId)));
+                $provedNotSent = $outcome->hasPositivePreSendProof();
+
+                DB::transaction(fn () => $this->requests->interruptLocked(
+                    $this->requests->get($operation->physicalCallId),
+                    provedNotSent: $provedNotSent,
+                ));
             }
         } finally {
             try {

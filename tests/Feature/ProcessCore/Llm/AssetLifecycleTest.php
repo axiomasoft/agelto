@@ -28,6 +28,7 @@ use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
 use App\Services\Llm\Providers\GeminiGenerateContentClient;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Process\Daemons\RecoveryReconciler;
+use App\Settings\BudgetAndLimitsSettings;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\Postgres\ConcurrentTransactions;
@@ -189,15 +190,16 @@ test('известный бесплатный cache404 допускает ров
         ->and(DB::table('llm_provider_requests')->count())->toBe(1);
 })->with(['успех uncached' => false, 'повторный miss не даёт третьего HTTP' => true]);
 
-test('cache404 без доказательства оплаты остаётся unknown и не посылает fallback', function (): void {
+test('cache404 без доказательства cache-miss классифицируется как BilledError ($0) и не посылает fallback', function (): void {
     $f = cachedAssetLifecycleFixture($this->server);
     $path = parse_url($f->wire->endpoint, PHP_URL_PATH);
     $this->server->respond($path, '{"error":{"code":404,"status":"NOT_FOUND"}}', 404, method: 'POST', replace: true);
     $result = app(StructuredCallExecutor::class)->execute($f->operation, $f->wire, $f->gate());
     expect($result->denial->value ?? null)->toBeNull()->and($result->failure->value ?? null)->toBeNull();
     expect($result->status)->toBe(404)
-        ->and(app(RequestRepository::class)->get($f->operation->physicalCallId)->requestState)->toBe('unknown')
-        ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('reserved')
+        ->and(app(RequestRepository::class)->get($f->operation->physicalCallId)->requestState)->toBe('failed_known')
+        ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('settled')
+        ->and(DB::table('llm_budget_reservations')->sole()->settled_amount)->toBe('0.00000000')
         ->and(fn () => app(AnalysisCallCoordinator::class)->authorize($f->lease, $f->run, $f->plan, $f->period, $f->wire))->toThrow(OperationDenied::class)
         ->and($this->server->receipts())->toHaveCount(1);
 });
@@ -221,7 +223,10 @@ test('cache/file put-before-ref восстанавливает asset purpose и 
         ->and($this->server->receipts())->toHaveCount(1);
 })->with([OperationPurpose::FileUpload, OperationPurpose::CacheCreate]);
 
-test('неопределённый remote create сохраняет reserve и блокирует второго создателя даже после lease и TTL', function (): void {
+test('неопределённый remote create сохраняет reserve и блокирует второго создателя при достижении unknown_exposure_cap_usd', function (): void {
+    $settings = app(BudgetAndLimitsSettings::class);
+    $settings->unknown_exposure_cap_usd = '0.0001';
+    $settings->save();
     $f = assetLifecycleFixture($this->server, OperationPurpose::CacheCreate);
     app(ProviderAssetManager::class)->claim($f->wire->assetKey, $f->operation->physicalCallId, $f->wire);
     expect($f->gate()->claimSend($f->operation, $f->wire)->transport)->not->toBeNull();

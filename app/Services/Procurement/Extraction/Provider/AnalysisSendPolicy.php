@@ -18,7 +18,9 @@ use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Llm\OperationDenied;
+use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
 
@@ -26,6 +28,19 @@ use App\Services\Procurement\Process\Contracts\ProcessClock;
 final readonly class AnalysisSendPolicy
 {
     public function __construct(private ProcessClock $clock) {}
+
+    public function fromFailure(
+        AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure,
+        StageCheckpoint $progress,
+        string $sliceMissingPart = 'slice_exhausted',
+    ): StageOutcome {
+        return match (true) {
+            $failure instanceof AgentHubPending => $failure->outcome,
+            $failure instanceof AnalysisSendDenied => $this->outcome($failure, $progress),
+            $failure instanceof OutboundUnavailable => $this->networkOutcome($failure->outcome),
+            $failure instanceof OperationDenied => $this->deniedOutcome($failure, $progress, $sliceMissingPart),
+        };
+    }
 
     public function outcome(AnalysisSendDenied $denied, StageCheckpoint $progress): StageOutcome
     {
@@ -53,10 +68,15 @@ final readonly class AnalysisSendPolicy
 
     public function deniedOutcome(OperationDenied $denied, StageCheckpoint $progress, string $sliceMissingPart = 'slice_exhausted'): StageOutcome
     {
+        if (in_array($denied->getMessage(), ['consumer_send_authority_revoked', 'consumer_authority_missing'], true)) {
+            throw new LeaseLost('Provider send ownership revoked: '.$denied->getMessage());
+        }
         $reason = match ($denied->getMessage()) {
             'provider_budget' => DeferralReason::ProviderBudget,
             'no_route', 'llm_all_routes_exhausted' => DeferralReason::NoRoute,
-            'provider_failover_retry', 'account_cooldown' => DeferralReason::TargetCooldown,
+            'rate_limit' => DeferralReason::RateLimit,
+            'provider_failover_retry', 'account_cooldown', 'target_cooldown' => DeferralReason::TargetCooldown,
+            'capacity_wait' => DeferralReason::CapacityWait,
             'provider_send_not_sent', 'provider_unavailable', 'provider_file_processing' => DeferralReason::ProviderUnavailable,
             'provider_upload_unavailable' => DeferralReason::ProviderUploadUnavailable,
             default => null,
@@ -92,11 +112,10 @@ final readonly class AnalysisSendPolicy
 
         return new StageBlocked(match ($outcome->reason) {
             NetworkBlockedReason::Paused => BlockedReason::Paused,
-            NetworkBlockedReason::AdapterHeld => BlockedReason::HandlerHold,
+            NetworkBlockedReason::AdapterHeld, NetworkBlockedReason::ConfigurationHold => BlockedReason::HandlerHold,
             NetworkBlockedReason::OwnerLost => throw new LeaseLost('Provider send ownership revoked.'),
             NetworkBlockedReason::PolicyReview, NetworkBlockedReason::UrlPolicyDenied => BlockedReason::PolicyReview,
-            NetworkBlockedReason::TargetRetired, NetworkBlockedReason::CredentialHold,
-            NetworkBlockedReason::ConfigurationHold => BlockedReason::InvalidRecipeConfiguration,
+            NetworkBlockedReason::TargetRetired, NetworkBlockedReason::CredentialHold => BlockedReason::InvalidRecipeConfiguration,
         });
     }
 }

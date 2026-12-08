@@ -25,5 +25,5 @@ final readonly class NoProviderOperations implements ProviderRecoveryResolver
         throw new \LogicException('No provider operation exists to settle.');
     }
 
-    public function revokeUnclaimedLocked(WorkId $workId): void {}
+    public function revokeUnclaimedLocked(WorkId $workId, ?ProviderRecoveryPlan $finding = null): void {}
 }

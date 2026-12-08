@@ -124,7 +124,8 @@ test('отказ Gemini сохраняет подтверждённый расх
         ->and($receipt->assessment->usage?->output)->toBe(0)
         ->and($requests->get($operation->physicalCallId)->recordedAssessment?->cost)->toBe('0.00110000')
         ->and($missingOutput->outcome)->toBe(ReceiptOutcome::Unknown)
-        ->and($generic404->outcome)->toBe(ReceiptOutcome::Unknown)
+        ->and($generic404->outcome)->toBe(ReceiptOutcome::BilledError)
+        ->and($generic404->cost)->toBe('0.00000000')
         ->and($billedError->outcome)->toBe(ReceiptOutcome::BilledError);
 });
 
@@ -147,7 +148,7 @@ test('квитанция с перерасходом сохраняется од
     DB::transaction(fn () => $requests->acceptReceiptLocked($receipt));
     $recorded = $requests->get($operation->physicalCallId);
     $details = DB::table('llm_financial_actions')->where('action', 'receipt_reconciliation')->soleValue('details');
-    expect($recorded->requestState)->toBe('completed')
+    expect($recorded->requestState)->toBe($conservative ? 'abandoned_unknown' : 'completed')
         ->and($recorded->receiptHash)->toBe($receipt->hash)
         ->and(app(ReceiptStore::class)->inspect($recorded)?->assessment->cost)->toBe('0.00903000')
         ->and(json_decode($details, true, flags: JSON_THROW_ON_ERROR))->toMatchArray([
@@ -186,7 +187,7 @@ test('отложенный вызов сохраняет обязательст�
 
     app(RequestLedger::class)->capture(call: $call, status: 200,
         body: '{"candidates":[],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20}}');
-    expect($requests->get($operation->physicalCallId)->requestState)->toBe('completed')
+    expect($requests->get($operation->physicalCallId)->requestState)->toBe('abandoned_unknown')
         ->and($report()->totalCostMicros)->toBe(1120)
         ->and(DB::table('llm_budget_periods')->soleValue('spent'))->toBe('0.00112000');
 });

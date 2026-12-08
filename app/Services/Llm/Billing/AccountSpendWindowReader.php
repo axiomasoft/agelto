@@ -132,6 +132,66 @@ final readonly class AccountSpendWindowReader
     }
 
     /**
+     * @return list<array{account_id: string, currency: string, amount_micros: numeric-string}>
+     */
+    public function unknownExposureByAccountCurrency(): array
+    {
+        $rows = DB::select(<<<'SQL'
+            SELECT p.account_id, p.currency, COALESCE(SUM(r.upper_bound), 0)::numeric(24,8) AS amount
+            FROM llm_provider_requests q
+            JOIN llm_provider_calls c ON c.logical_request_id = q.logical_request_id
+            JOIN llm_budget_reservations r ON r.id = c.reservation_id
+            JOIN llm_budget_periods p ON p.id = r.period_id
+            WHERE r.state = 'reserved'
+              AND q.state IN ('unknown', 'abandoned_unknown')
+            GROUP BY p.account_id, p.currency
+            ORDER BY p.account_id, p.currency
+        SQL);
+
+        $result = [];
+        foreach ($rows as $row) {
+            if (! is_object($row) || ! is_string($row->account_id ?? null) || ! is_string($row->currency ?? null)) {
+                continue;
+            }
+            $usd = isset($row->amount) && is_string($row->amount)
+                ? FinancialAmount::normalize($row->amount)
+                : '0.00000000';
+
+            $result[] = [
+                'account_id' => $row->account_id,
+                'currency' => $row->currency,
+                'amount_micros' => (string) CostMath::usdStringToMicros($usd),
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Converts a decimal amount in $currency to USD (8 decimal places) using $usdToRubRate
+     * for RUB, returning null when the currency has no configured FX rate.
+     *
+     * @param  numeric-string  $amount
+     * @return numeric-string|null
+     */
+    public static function normalizeAmountToUsd(string $amount, string $currency, float $usdToRubRate): ?string
+    {
+        $normalized = FinancialAmount::normalize($amount);
+        if ($currency === 'USD') {
+            return $normalized;
+        }
+        if ($currency === 'RUB' && is_finite($usdToRubRate) && $usdToRubRate > 0.0) {
+            $encoded = json_encode($usdToRubRate, JSON_PRESERVE_ZERO_FRACTION);
+            $rateStr = is_string($encoded) ? FinancialAmount::normalize($encoded) : '0.00000000';
+            if (bccomp($rateStr, '0', 8) > 0) {
+                return FinancialAmount::normalize(bcdiv($normalized, $rateStr, 8));
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @return numeric-string
      */
     public function totalUnknownExposureMicros(): string
