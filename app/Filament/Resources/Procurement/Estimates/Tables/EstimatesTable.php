@@ -39,6 +39,18 @@ class EstimatesTable
 {
     public static function configure(Table $table): Table
     {
+        $canViewProcurement = null;
+        $canOpenProcurement = static function () use (&$canViewProcurement): bool {
+            return $canViewProcurement ??= ProcurementResource::canViewAny()
+                && ProcurementResource::getAuthorizationResponse('view')->allowed();
+        };
+
+        $canViewAnalysis = null;
+        $canOpenAnalysis = static function () use (&$canViewAnalysis): bool {
+            return $canViewAnalysis ??= AnalysisResource::canViewAny()
+                && AnalysisResource::getAuthorizationResponse('view')->allowed();
+        };
+
         return $table
             ->columns([
                 TextColumn::make('title')
@@ -60,7 +72,8 @@ class EstimatesTable
                 TextColumn::make('procurement.title')
                     ->label('Закупка')
                     ->placeholder('-')
-                    ->url(fn (Estimate $record): ?string => $record->procurement?->registry?->platform?->is_public === true
+                    ->url(static fn (Estimate $record): ?string => $record->procurement?->registry?->platform?->is_public === true
+                        && $canOpenProcurement()
                         ? ProcurementResource::getUrl('view', ['record' => $record->procurement])
                         : null)
                     ->wrap()
@@ -82,7 +95,9 @@ class EstimatesTable
                     ->label('Результат анализа')
                     ->placeholder('-')
                     ->formatStateUsing(static fn (int $state): string => "Анализ #{$state}")
-                    ->url(fn (Estimate $record): ?string => $record->analysis === null ? null : AnalysisResource::getUrl('view', ['record' => $record->analysis]))
+                    ->url(static fn (Estimate $record): ?string => $record->analysis !== null && $canOpenAnalysis()
+                        ? AnalysisResource::getUrl('view', ['record' => $record->analysis])
+                        : null)
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('validation_status')
                     ->label('Проверка сметы')

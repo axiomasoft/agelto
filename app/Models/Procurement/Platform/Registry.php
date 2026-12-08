@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models\Procurement\Platform;
 
+use App\Support\Json\RawJsonArrayCast;
 use Database\Factories\Procurement\Platform\RegistryFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
@@ -40,8 +41,17 @@ final class Registry extends Model
     protected function casts(): array
     {
         return [
-            'settings' => 'array',
+            'settings' => RawJsonArrayCast::class,
         ];
+    }
+
+    public function originalIsEquivalent($key): bool
+    {
+        if ($key === 'settings') {
+            return ($this->attributes['settings'] ?? null) === ($this->original['settings'] ?? null);
+        }
+
+        return parent::originalIsEquivalent($key);
     }
 
     protected static function booted(): void

@@ -12,6 +12,7 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use Filament\Resources\Pages\ViewRecord;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
@@ -87,10 +88,27 @@ final class CompareEstimateRunsPage extends ViewRecord
         FROM (SELECT * FROM ranked WHERE analysis_run_id=?) l FULL JOIN (SELECT * FROM ranked WHERE analysis_run_id=?) r USING(match_key,occurrence)";
         $rows = DB::query()->fromRaw("({$sql}) AS comparison", [$version, $this->leftRun, $this->rightRun, $this->leftRun, $this->rightRun])
             ->orderBy('sort_key')->orderBy('occurrence')->simplePaginate(50);
-        $totals = DB::table('prc_estimate_totals as t')->join('prc_estimates as e', 'e.id', '=', 't.estimate_id')
-            ->where('e.document_version_id', $version)->whereIn('e.analysis_run_id', [$this->leftRun, $this->rightRun])
-            ->orderBy('e.ordinal')->orderBy('t.position')->get(['e.analysis_run_id', 'e.ordinal', 't.label', 't.amount', 'e.currency'])->groupBy('analysis_run_id');
+        $rawTotalsPage = $this->getPage('totalsPage');
+        $totalsPage = is_numeric($rawTotalsPage) ? max(1, (int) $rawTotalsPage) : 1;
 
-        return ['left' => $runs->get($this->leftRun), 'right' => $runs->get($this->rightRun), 'rows' => $rows, 'totals' => $totals];
+        /** @var Paginator<int, object> $totalsPaginator */
+        $totalsPaginator = DB::table('prc_estimate_totals as t')->join('prc_estimates as e', 'e.id', '=', 't.estimate_id')
+            ->where('e.document_version_id', $version)->whereIn('e.analysis_run_id', [$this->leftRun, $this->rightRun])
+            ->orderBy('e.ordinal')->orderBy('t.position')->orderBy('e.analysis_run_id')->orderBy('t.id')
+            ->simplePaginate(
+                perPage: 20,
+                columns: ['e.analysis_run_id', 'e.ordinal', 't.label', 't.amount', 'e.currency'],
+                pageName: 'totalsPage',
+                page: $totalsPage,
+            );
+        $totals = $totalsPaginator->getCollection()->groupBy('analysis_run_id');
+
+        return [
+            'left' => $runs->get($this->leftRun),
+            'right' => $runs->get($this->rightRun),
+            'rows' => $rows,
+            'totals' => $totals,
+            'totalsPaginator' => $totalsPaginator,
+        ];
     }
 }

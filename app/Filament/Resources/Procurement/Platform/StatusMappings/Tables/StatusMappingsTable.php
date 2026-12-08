@@ -6,7 +6,7 @@ namespace App\Filament\Resources\Procurement\Platform\StatusMappings\Tables;
 
 use App\Enums\Procurement\ProcurementStatus;
 use App\Enums\Procurement\StatusMappingApplicability;
-use App\Models\Procurement\Platform\Platform;
+use App\Filament\Support\AdminPresentation;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
@@ -45,7 +45,11 @@ final class StatusMappingsTable
             ->filters([
                 SelectFilter::make('platform')
                     ->label('Площадка')
-                    ->options(Platform::query()->pluck('name', 'id'))
+                    ->searchable()
+                    ->optionsLimit(50)
+                    ->options(static fn (): array => AdminPresentation::platformSelectOptions())
+                    ->getSearchResultsUsing(static fn (string $search): array => AdminPresentation::platformSelectOptions($search))
+                    ->getOptionLabelUsing(static fn (mixed $value): ?string => AdminPresentation::platformSelectLabel($value))
                     ->query(function (Builder $query, array $data): Builder {
                         $platformId = $data['value'] ?? null;
 
@@ -60,6 +64,8 @@ final class StatusMappingsTable
                     }),
                 SelectFilter::make('registry_id')
                     ->label('Реестр')
+                    ->searchable()
+                    ->optionsLimit(50)
                     ->relationship('registry', 'name'),
                 SelectFilter::make('applicability')
                     ->label('Где действует')

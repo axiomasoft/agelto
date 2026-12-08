@@ -95,7 +95,11 @@ final class LlmSpendChartWidget extends ChartWidget
             $data = [];
             foreach ($labels as $day) {
                 $row = $costByDay[$day] ?? null;
-                $data[] = round(($row === null ? 0 : $row->costMicros) / 1_000_000, 4);
+                $micros = $row === null ? 0 : $row->costMicros;
+                $roundedMicros = $micros >= 0
+                    ? bcadd((string) $micros, '50', 0)
+                    : bcsub((string) $micros, '50', 0);
+                $data[] = (float) bcdiv($roundedMicros, '1000000', 4);
             }
 
             $datasets[] = ['label' => $label, 'data' => $data];
@@ -115,7 +119,9 @@ final class LlmSpendChartWidget extends ChartWidget
     private function query(): UsageQuery
     {
         $to = CarbonImmutable::now();
-        $days = (int) ($this->filter ?? '30');
+        $days = in_array((int) ($this->filter ?? '30'), [7, 30, 90], true)
+            ? (int) ($this->filter ?? '30')
+            : 30;
 
         return new UsageQuery(
             from: $to->subDays($days),

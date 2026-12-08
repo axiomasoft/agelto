@@ -40,11 +40,13 @@ use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
@@ -181,13 +183,17 @@ test('перезапуск анализа открывает список с с�
         apiKey: 'fixture-only',
     ), preferred: true);
 
-    $view = Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
+    Storage::disk($version->disk)->put($version->storage_path, 'fixture-content');
+
+    Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
         ->assertSuccessful()
-        ->callAction('rerun');
+        ->callAction('rerun')
+        ->assertNotified('Повторный разбор поставлен в очередь');
+
+    expect(app(ManualDocumentAnalysis::class)->reconcile())->toBe(1);
     $newWork = WorkItem::query()->where('state', WorkState::Ready->value)->sole();
     $url = WorkItemResource::getUrl(name: 'index', parameters: ['search' => $newWork->id]);
 
-    $view->assertRedirect($url);
     $this->get($url)->assertOk();
     Livewire::withQueryParams(['search' => $newWork->id])
         ->test(ListWorkItems::class)

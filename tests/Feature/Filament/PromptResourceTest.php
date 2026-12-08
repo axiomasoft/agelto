@@ -10,7 +10,6 @@ use App\Models\User;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 beforeEach(function (): void {
 
@@ -31,10 +30,10 @@ test('список промтов показывает идентифициру�
 
     Livewire::test(ListPrompts::class)
         ->assertCanSeeTableRecords([$prompt])
-        ->assertSee('Тип документа')
-        ->assertSee('Ключ')
-        ->assertSee('Шаг')
-        ->assertSee('Канон');
+        ->assertSee('Для документов')
+        ->assertSee('Инструкция')
+        ->assertSee('Раздел анализа')
+        ->assertSee('Защищена от правок');
 });
 
 test('список промтов фильтруется по ключу шагу типу и признакам', function (): void {
@@ -95,7 +94,7 @@ test('карточка показывает полное тело и все ве
 
     Livewire::test(ViewPrompt::class, ['record' => $second->getKey()])
         ->assertSee('Полное новое тело промта')
-        ->assertSee('Все версии этого промта')
+        ->assertSee('История версий')
         ->assertSee('Версии той же пары')
         ->assertSee('Версия')
         ->assertSee('Канон');

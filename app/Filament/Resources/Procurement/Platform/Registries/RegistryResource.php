@@ -16,6 +16,8 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 class RegistryResource extends Resource
 {
@@ -45,6 +47,15 @@ class RegistryResource extends Resource
     public static function table(Table $table): Table
     {
         return RegistriesTable::configure($table);
+    }
+
+    /**
+     * @param  Builder<Model>  $query
+     * @return Builder<Model>
+     */
+    protected static function modifyEloquentQuery(Builder $query): Builder
+    {
+        return $query->with('platform');
     }
 
     public static function getRelations(): array

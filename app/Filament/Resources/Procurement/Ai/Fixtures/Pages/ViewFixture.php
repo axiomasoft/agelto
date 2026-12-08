@@ -16,11 +16,37 @@ use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Support\Components\Attributes\Exposed;
+use Filament\Support\Components\Attributes\Unexposed;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 
 class ViewFixture extends ViewRecord
 {
     protected static string $resource = FixtureResource::class;
+
+    private ?string $hydratedMountedActionName = null;
+
+    #[Unexposed]
+    public function hydrate(): void
+    {
+        parent::hydrate();
+
+        $this->hydratedMountedActionName = $this->resolveLastMountedActionName();
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     */
+    #[Exposed]
+    public function callMountedAction(array $arguments = []): mixed
+    {
+        if (($this->hydratedMountedActionName ?? $this->resolveLastMountedActionName()) === 'run') {
+            abort_unless($this->canRun(), 403);
+        }
+
+        return parent::callMountedAction($arguments);
+    }
 
     protected function getHeaderActions(): array
     {
@@ -46,11 +72,7 @@ class ViewFixture extends ViewRecord
             ->authorize(fn (): bool => $this->canRun())
             ->visible(fn (Fixture $record): bool => $this->canRun() && ! $this->hasActiveRun($record))
             ->action(function (Fixture $record): void {
-                if (! $this->canRun()) {
-                    Notification::make()->title('Недостаточно прав для запуска прогона')->danger()->send();
-
-                    return;
-                }
+                abort_unless($this->canRun(), 403);
 
                 try {
                     $userId = Auth::id();
@@ -72,6 +94,15 @@ class ViewFixture extends ViewRecord
     private function canRun(): bool
     {
         return Auth::user()?->hasPermission(AnalysisPermission::Create) ?? false;
+    }
+
+    private function resolveLastMountedActionName(): ?string
+    {
+        $mounted = Arr::last($this->mountedActions ?? []);
+
+        return is_array($mounted) && is_string($mounted['name'] ?? null)
+            ? $mounted['name']
+            : null;
     }
 
     private function hasActiveRun(Fixture $record): bool

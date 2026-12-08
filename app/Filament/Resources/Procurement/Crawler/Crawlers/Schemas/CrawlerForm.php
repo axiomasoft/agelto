@@ -76,7 +76,7 @@ final class CrawlerForm
             return [self::unavailablePlatformPlaceholder()];
         }
 
-        $registry = Registry::find($registryId);
+        $registry = Registry::query()->with('platform')->find((int) $registryId);
 
         if (! $registry instanceof Registry) {
             return [self::unavailablePlatformPlaceholder()];

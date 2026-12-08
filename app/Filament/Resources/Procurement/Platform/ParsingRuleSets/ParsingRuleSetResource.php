@@ -12,7 +12,6 @@ use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\RelationManagers
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Schemas\ParsingRuleSetForm;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Schemas\ParsingRuleSetInfolist;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\Tables\ParsingRuleSetsTable;
-use App\Guards\Admin\Permissions\ParsingRuleSetPermission;
 use App\Models\Procurement\Parsing\ParsingRuleSet;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -22,7 +21,6 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Auth;
 
 class ParsingRuleSetResource extends Resource
 {
@@ -66,21 +64,6 @@ class ParsingRuleSetResource extends Resource
     protected static function modifyEloquentQuery(Builder $query): Builder
     {
         return $query->with(['platform', 'activeVersion']);
-    }
-
-    public static function canViewAny(): bool
-    {
-        return Auth::user()?->hasPermission(ParsingRuleSetPermission::ViewAny) ?? false;
-    }
-
-    public static function canView(Model $record): bool
-    {
-        return Auth::user()?->hasPermission(ParsingRuleSetPermission::View) ?? false;
-    }
-
-    public static function canCreate(): bool
-    {
-        return Auth::user()?->hasPermission(ParsingRuleSetPermission::Create) ?? false;
     }
 
     public static function getRelations(): array

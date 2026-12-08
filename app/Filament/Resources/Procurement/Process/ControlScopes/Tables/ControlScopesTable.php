@@ -14,7 +14,6 @@ use App\Models\Procurement\Process\ControlScope;
 use App\Models\User;
 use App\Services\Procurement\Process\Diagnostics\ProcessOperatorCommands;
 use Filament\Actions\Action;
-use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Tables\Columns\TextColumn;
@@ -29,7 +28,11 @@ final class ControlScopesTable
         return $table->columns([
             TextColumn::make('scope_kind')->label('Область обработки')->formatStateUsing(AdminPresentation::formatter(ScopeKind::class)),
             TextColumn::make('scope_key')->label('Что управляется')
-                ->formatStateUsing(fn (string $state): string => AdminPresentation::scopeKeyLabel($state))
+                ->formatStateUsing(static function (string $state, TextColumn $column): string {
+                    AdminPresentation::preloadTablePlatformScopeKeys($column->getTable());
+
+                    return AdminPresentation::scopeKeyLabel($state);
+                })
                 ->tooltip(fn (?string $state): ?string => $state)
                 ->searchable()
                 ->sortable(),
@@ -40,7 +43,8 @@ final class ControlScopesTable
             TextColumn::make('changed_at')->label('Изменено')->dateTime()->placeholder('—')->sortable(),
             TextColumn::make('control_version')->label('Версия записи')->sortable()->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('changed_by')->label('Кто изменил')
-                ->formatStateUsing(fn (mixed $state): ?string => AdminPresentation::userName(is_numeric($state) ? (int) $state : null))
+                ->formatStateUsing(static fn (mixed $state, ControlScope $record): ?string => $record->changedBy->name
+                    ?? (is_numeric($state) ? "#{$state}" : null))
                 ->placeholder('—')
                 ->toggleable(isToggledHiddenByDefault: true),
         ])
@@ -53,16 +57,18 @@ final class ControlScopesTable
             ->recordActions([
                 self::command('pause', 'Пауза', 'danger', ProcessControlPermission::PauseScope, ControlMode::Enabled)
                     ->action(function (Action $action, ControlScope $record, array $data): void {
+                        $actor = self::authorizeActor(ProcessControlPermission::PauseScope);
                         $version = OperatorActionInput::confirmedVersion($action, 'pause', $record->id, $data);
                         self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->pauseScope(
-                            self::actor(), $record->scope_key, $version, OperatorActionInput::reason($data),
+                            $actor, $record->scope_key, $version, OperatorActionInput::reason($data),
                         )), 'Область поставлена на паузу');
                     }),
                 self::command('resume', 'Возобновить', 'success', ProcessControlPermission::ResumeScope, ControlMode::Paused)
                     ->action(function (Action $action, ControlScope $record, array $data): void {
+                        $actor = self::authorizeActor(ProcessControlPermission::ResumeScope);
                         $version = OperatorActionInput::confirmedVersion($action, 'resume', $record->id, $data);
                         self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->resumeScope(
-                            self::actor(), $record->scope_key, $version, OperatorActionInput::reason($data),
+                            $actor, $record->scope_key, $version, OperatorActionInput::reason($data),
                         )), 'Пауза области снята');
                     }),
             ])
@@ -75,13 +81,10 @@ final class ControlScopesTable
         return Action::make($name)
             ->label($label)
             ->color($color)
-            ->authorize(static fn (): bool => self::actor()->hasPermission($permission))
+            ->authorize(static fn (): bool => self::canPerform($permission))
             ->visible(static fn (ControlScope $record): bool => $record->desired_mode === $visibleWhen)
             ->schema([
-                // Scope имеет control_version; общий versionField читает transition_seq work/run.
-                Hidden::make(OperatorActionInput::FIELD)->required()->default(
-                    static fn (ControlScope $record): string => OperatorActionInput::issue($name, $record->id, (int) $record->control_version),
-                ),
+                OperatorActionInput::versionField($name, 'control_version'),
                 Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT),
             ])
             ->requiresConfirmation();
@@ -99,10 +102,18 @@ final class ControlScopesTable
         $notification->send();
     }
 
-    private static function actor(): User
+    private static function canPerform(ProcessControlPermission $permission): bool
     {
         $user = Auth::user();
 
-        return $user instanceof User ? $user : throw new \LogicException('Process control requires an authenticated admin user.');
+        return $user instanceof User && $user->hasPermission($permission, panelId: 'admin');
+    }
+
+    private static function authorizeActor(ProcessControlPermission $permission): User
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User && $user->hasPermission($permission, panelId: 'admin'), 403);
+
+        return $user;
     }
 }

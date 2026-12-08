@@ -6,9 +6,7 @@ namespace App\Filament\Resources\Procurement\OperationLogs;
 
 use App\Filament\Resources\Procurement\OperationLogs\Pages\ListOperationLogs;
 use App\Filament\Resources\Procurement\OperationLogs\Tables\OperationLogsTable;
-use App\Guards\Admin\Permissions\OperationLogPermission;
 use App\Models\Procurement\Process\Transition;
-use App\Models\User;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -44,20 +42,6 @@ final class OperationLogResource extends Resource
     public static function getPages(): array
     {
         return ['index' => ListOperationLogs::route('/')];
-    }
-
-    public static function canViewAny(): bool
-    {
-        $user = auth()->user();
-
-        return $user instanceof User && $user->hasPermission(OperationLogPermission::ViewAny);
-    }
-
-    public static function canView(Model $record): bool
-    {
-        $user = auth()->user();
-
-        return $user instanceof User && $user->hasPermission(OperationLogPermission::View);
     }
 
     public static function canCreate(): bool

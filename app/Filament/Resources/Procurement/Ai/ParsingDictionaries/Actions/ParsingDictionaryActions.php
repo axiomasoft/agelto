@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\ParsingDictionaries\Actions;
 
 use App\Filament\Resources\Procurement\Ai\Actions\GoldenEvalGateAction;
+use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Llm\ParsingDictionary;
 use App\Services\Llm\Schema\PromptContextGenerator;
 use Filament\Actions\Action;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Facades\Auth;
 
 /**
  * Повторно используемые Filament-действия для просмотра блока промпта и запуска Golden Eval Gate.
@@ -46,6 +48,8 @@ final class ParsingDictionaryActions
 
     public static function runGoldenEvalGate(): Action
     {
-        return GoldenEvalGateAction::make(defaultBackground: false);
+        return GoldenEvalGateAction::make(defaultBackground: false)
+            ->authorize(static fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
+            ->visible(static fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false);
     }
 }

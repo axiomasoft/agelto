@@ -34,7 +34,7 @@ class ViewProcurement extends ViewRecord
     {
         $title = $this->getRecordTitle();
         $text = $title instanceof Htmlable
-            ? $title->toHtml()
+            ? strip_tags($title->toHtml())
             : $title;
 
         return Str::limit($text, 60);

@@ -221,6 +221,15 @@ final class LlmAccount extends Model
             });
     }
 
+    /** @param Builder<self> $query */
+    public function scopeAgentHubSelectable(Builder $query): void
+    {
+        $query->selectable()
+            ->whereIn('execution_via', ['agenthub_cli', 'agenthub_api'])
+            ->whereRaw("remote_connection_id IS NOT NULL AND remote_connection_id <> ''")
+            ->whereRaw("remote_account_id IS NOT NULL AND remote_account_id::text <> ''");
+    }
+
     protected function casts(): array
     {
         return [

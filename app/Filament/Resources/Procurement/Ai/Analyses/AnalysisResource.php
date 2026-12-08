@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\Analyses;
 
+use App\Filament\Concerns\HasOwnerVisibilityQuery;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ListAnalyses;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ViewAnalysis;
 use App\Filament\Resources\Procurement\Ai\Analyses\RelationManagers\CorrectionsRelationManager;
 use App\Filament\Resources\Procurement\Ai\Analyses\Schemas\AnalysisInfolist;
 use App\Filament\Resources\Procurement\Ai\Analyses\Tables\AnalysesTable;
 use App\Models\Procurement\Ai\Analysis;
+use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -24,7 +26,7 @@ use Illuminate\Database\Eloquent\Model;
  * оператор ревизует (проверено/коррекция/re-run через action'ы `ViewAnalysis`), не редактирует
  * поля напрямую — create/edit-страниц нет (тот же канон, что `ProcurementResource`/`RunResource`).
  */
-class AnalysisResource extends Resource
+class AnalysisResource extends Resource implements HasOwnerVisibilityQuery
 {
     use AuthorizesResource;
 
@@ -68,6 +70,14 @@ class AnalysisResource extends Resource
         $analyses->publicPlatform()->with(['documentVersion.document.fixture', 'estimates.platform', 'reviewedBy']);
 
         return $query;
+    }
+
+    /**
+     * @return Builder<Analysis>
+     */
+    public static function ownerVisibilityQuery(): Builder
+    {
+        return FilamentGate::visible(static::class, Analysis::query()->publicPlatform());
     }
 
     public static function getRelations(): array

@@ -39,6 +39,12 @@ final class DocumentsRelationManager extends RelationManager
 
     public function table(Table $table): Table
     {
+        $canViewDocument = null;
+        $canOpenDocument = static function () use (&$canViewDocument): bool {
+            return $canViewDocument ??= DocumentResource::canViewAny()
+                && DocumentResource::getAuthorizationResponse('view')->allowed();
+        };
+
         return $table
             ->modifyQueryUsing(static function (Builder $query): Builder {
                 /** @var Builder<Document> $query */
@@ -100,7 +106,7 @@ final class DocumentsRelationManager extends RelationManager
                     ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
-            ->recordUrl(fn (Document $record): ?string => DocumentResource::canView($record)
+            ->recordUrl(static fn (Document $record): ?string => $canOpenDocument()
                 ? DocumentResource::getUrl('view', ['record' => $record]) : null)
             ->defaultSort('id', 'desc')
             ->emptyStateHeading('Документы пока не найдены')

@@ -55,6 +55,14 @@ class CreateFixture extends CreateRecord
                 ->send();
 
             throw new Halt;
+        } catch (\InvalidArgumentException $e) {
+            Notification::make()
+                ->title('Некорректный профиль эталона')
+                ->body($e->getMessage())
+                ->danger()
+                ->send();
+
+            throw new Halt;
         }
     }
 

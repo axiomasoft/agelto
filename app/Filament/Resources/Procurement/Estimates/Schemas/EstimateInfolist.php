@@ -17,6 +17,18 @@ class EstimateInfolist
 {
     public static function configure(Schema $schema): Schema
     {
+        $canViewProcurement = null;
+        $canOpenProcurement = static function () use (&$canViewProcurement): bool {
+            return $canViewProcurement ??= ProcurementResource::canViewAny()
+                && ProcurementResource::getAuthorizationResponse('view')->allowed();
+        };
+
+        $canViewAnalysis = null;
+        $canOpenAnalysis = static function () use (&$canViewAnalysis): bool {
+            return $canViewAnalysis ??= AnalysisResource::canViewAny()
+                && AnalysisResource::getAuthorizationResponse('view')->allowed();
+        };
+
         return $schema
             ->components([
                 Section::make('Сведения о смете')
@@ -34,7 +46,8 @@ class EstimateInfolist
                         TextEntry::make('procurement.title')
                             ->label('Закупка')
                             ->placeholder('-')
-                            ->url(fn (Estimate $record): ?string => $record->procurement?->registry?->platform?->is_public === true
+                            ->url(static fn (Estimate $record): ?string => $record->procurement?->registry?->platform?->is_public === true
+                                && $canOpenProcurement()
                                 ? ProcurementResource::getUrl('view', ['record' => $record->procurement])
                                 : null)
                             ->columnSpanFull(),
@@ -45,7 +58,9 @@ class EstimateInfolist
                         TextEntry::make('analysis.id')
                             ->label('Результат анализа')
                             ->placeholder('-')
-                            ->url(fn (Estimate $record): ?string => $record->analysis === null ? null : AnalysisResource::getUrl('view', ['record' => $record->analysis])),
+                            ->url(static fn (Estimate $record): ?string => $record->analysis !== null && $canOpenAnalysis()
+                                ? AnalysisResource::getUrl('view', ['record' => $record->analysis])
+                                : null),
                         TextEntry::make('validation_status')
                             ->label('Проверка сметы')->formatStateUsing(AdminPresentation::formatter(EstimateValidationStatus::class))
                             ->badge(),

@@ -52,30 +52,48 @@ final class WorkItemsTable
                 Action::make('cancel_work')
                     ->label('Отменить')
                     ->color('danger')
-                    ->authorize(static fn (): bool => self::actor()->hasPermission(ProcessControlPermission::CancelWork))
+                    ->authorize(static fn (): bool => self::canPerform(ProcessControlPermission::CancelWork))
                     ->visible(static fn (WorkItem $record): bool => ! in_array($record->state, [WorkState::Succeeded, WorkState::FailedItem, WorkState::Cancelled, WorkState::Superseded], true))
                     ->schema([OperatorActionInput::versionField('cancel_work'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
                     ->action(function (Action $action, WorkItem $record, array $data): void {
+                        $actor = self::authorizeActor(ProcessControlPermission::CancelWork);
                         $version = OperatorActionInput::confirmedVersion($action, 'cancel_work', $record->id, $data);
                         self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->cancelWork(
-                            self::actor(), new WorkId(new ProcessUuid($record->id)), $version, OperatorActionInput::reason($data),
+                            $actor, new WorkId(new ProcessUuid($record->id)), $version, OperatorActionInput::reason($data),
                         )), 'Работа отменена');
+                    }),
+                Action::make('retry_failed_item')
+                    ->label('Повторить задачу')
+                    ->color('warning')
+                    ->authorize(static fn (): bool => self::canPerform(ProcessControlPermission::RetryFailedItem))
+                    ->visible(static fn (WorkItem $record): bool => $record->state === WorkState::FailedItem)
+                    ->schema([OperatorActionInput::versionField('retry_failed_item'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
+                    ->requiresConfirmation()
+                    ->modalDescription('Создаётся новая попытка обработки объекта; завершённая работа сохраняется в истории.')
+                    ->action(function (Action $action, WorkItem $record, array $data): void {
+                        $actor = self::authorizeActor(ProcessControlPermission::RetryFailedItem);
+                        $version = OperatorActionInput::confirmedVersion($action, 'retry_failed_item', $record->id, $data);
+                        $commandId = new ProcessUuid(Uuid::uuid5(Uuid::NAMESPACE_URL, 'process-retry-failed:'.$record->id.':'.$version)->toString());
+                        self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->retryFailedItem(
+                            $actor, new WorkId(new ProcessUuid($record->id)), $version, $commandId, OperatorActionInput::reason($data),
+                        )), 'Создана новая работа');
                     }),
                 Action::make('retry_handler_fault')
                     ->label('Повторить после исправления')
                     ->color('warning')
-                    ->authorize(static fn (): bool => self::actor()->hasPermission(ProcessControlPermission::RetryHandlerFault))
+                    ->authorize(static fn (): bool => self::canPerform(ProcessControlPermission::RetryHandlerFault))
                     ->visible(static fn (WorkItem $record): bool => $record->state === WorkState::Blocked && $record->reason_code === self::FAULT_LIMIT)
                     ->schema([OperatorActionInput::versionField('retry_handler_fault'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
                     ->modalDescription('Создаётся новая работа со свежим бюджетом ошибок; прежняя заменяется, история сохраняется.')
                     ->action(function (Action $action, WorkItem $record, array $data): void {
+                        $actor = self::authorizeActor(ProcessControlPermission::RetryHandlerFault);
                         $version = OperatorActionInput::confirmedVersion($action, 'retry_handler_fault', $record->id, $data);
                         // Детерминированный commandId от подтверждённой версии: повторное нажатие по той же версии дедуплицируется.
                         $commandId = new ProcessUuid(Uuid::uuid5(Uuid::NAMESPACE_URL, 'process-retry:'.$record->id.':'.$version)->toString());
                         self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->retryHandlerFaultedWork(
-                            self::actor(), new WorkId(new ProcessUuid($record->id)), $version, $commandId, OperatorActionInput::reason($data),
+                            $actor, new WorkId(new ProcessUuid($record->id)), $version, $commandId, OperatorActionInput::reason($data),
                         )), 'Создана новая работа');
                     }),
             ])
@@ -108,10 +126,18 @@ final class WorkItemsTable
         $notification->send();
     }
 
-    private static function actor(): User
+    private static function canPerform(ProcessControlPermission $permission): bool
     {
         $user = Auth::user();
 
-        return $user instanceof User ? $user : throw new \LogicException('Process control requires an authenticated admin user.');
+        return $user instanceof User && $user->hasPermission($permission, panelId: 'admin');
+    }
+
+    private static function authorizeActor(ProcessControlPermission $permission): User
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User && $user->hasPermission($permission, panelId: 'admin'), 403);
+
+        return $user;
     }
 }

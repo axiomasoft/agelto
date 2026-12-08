@@ -42,6 +42,11 @@ final class PromptCompositionPage extends Page
 
     public string $step = 'global';
 
+    public function mount(): void
+    {
+        abort_unless(self::canAccess(), 403);
+    }
+
     public function getTitle(): string
     {
         return 'Сборка инструкции';
@@ -66,6 +71,7 @@ final class PromptCompositionPage extends Page
 
     public function updatedDocumentType(): void
     {
+        abort_unless(self::canAccess(), 403);
         $this->step = $this->defaultStepFor($this->selectedDocumentType());
     }
 

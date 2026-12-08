@@ -41,8 +41,8 @@ class ViewParsingRuleSet extends ViewRecord
         return Action::make('validate_json')
             ->label('Проверить JSON')
             ->color('gray')
-            ->authorize(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::View) ?? false)
-            ->visible(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::View) ?? false)
+            ->authorize(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::View, panelId: 'admin') ?? false)
+            ->visible(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::View, panelId: 'admin') ?? false)
             ->form([
                 Textarea::make('rules_json')
                     ->label('JSON правил для проверки')
@@ -59,6 +59,8 @@ class ViewParsingRuleSet extends ViewRecord
                     ->rows(14),
             ])
             ->action(function (ParsingRuleSet $record, array $data): void {
+                abort_unless(Auth::user()?->hasPermission(ParsingRuleSetPermission::View, panelId: 'admin') ?? false, 403);
+
                 $rawJson = is_string($data['rules_json'] ?? null) ? $data['rules_json'] : '';
 
                 try {

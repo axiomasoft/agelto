@@ -66,8 +66,11 @@
     <x-filament::section class="mt-6" heading="Граница этого экрана">
         <p class="text-sm text-gray-700 dark:text-gray-300">
             Здесь показана только часть правил, собранная сейчас без блока схем: этот блок добавляет место вызова,
-            поэтому экран не воспроизводит текст, реально ушедший в модель. Для сохранённого текста конкретного
-            вызова <a class="text-primary-600 underline" href="{{ \App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource::getUrl() }}">откройте анализ и «Финальный промт прогона»</a>.
+            поэтому экран не воспроизводит текст, реально ушедший в модель.
+            @if (\App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource::canViewAny())
+                Для сохранённого текста конкретного
+                вызова <a class="text-primary-600 underline" href="{{ \App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource::getUrl() }}">откройте анализ и «Финальный промт прогона»</a>.
+            @endif
         </p>
     </x-filament::section>
 </x-filament-panels::page>

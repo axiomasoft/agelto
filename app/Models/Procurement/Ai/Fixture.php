@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use InvalidArgumentException;
 use RuntimeException;
 
 /**
@@ -126,6 +127,99 @@ final class Fixture extends Model
         return GoldSource::from($this->profileRequiredString('gold_source'));
     }
 
+    public static function defaultFormForDocumentType(AiDocumentType $documentType): string
+    {
+        return match ($documentType) {
+            AiDocumentType::Estimate => 'EST',
+            AiDocumentType::TechSpec => 'TECHSPEC',
+            AiDocumentType::ContractDraft => 'CONTRACT',
+            AiDocumentType::Protocol => 'PROTOCOL',
+            AiDocumentType::Unknown => 'UNKNOWN',
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $typeProfile
+     * @return array{0: FixtureClass, 1: string}
+     */
+    public static function resolveCoordinates(
+        AiDocumentType $documentType,
+        AiDocumentType $ownerDocumentType,
+        array $typeProfile,
+        bool $strictForEstimate = true,
+    ): array {
+        $rawClass = $typeProfile['class'] ?? null;
+        $rawForm = $typeProfile['form'] ?? null;
+
+        $parsedClass = is_string($rawClass) ? FixtureClass::tryFrom($rawClass) : null;
+        $parsedForm = is_string($rawForm) && preg_match('/^[A-Z0-9]{2,10}$/', strtoupper($rawForm)) === 1
+            ? strtoupper($rawForm)
+            : null;
+
+        if ($parsedClass !== null && $parsedForm !== null) {
+            return [$parsedClass, $parsedForm];
+        }
+
+        if ($strictForEstimate && $documentType === AiDocumentType::Estimate && $ownerDocumentType === AiDocumentType::Estimate) {
+            throw new InvalidArgumentException('Профиль сметного эталона должен содержать корректные строковые поля class и form.');
+        }
+
+        return [
+            $parsedClass ?? FixtureClass::Negative,
+            $parsedForm ?? self::defaultFormForDocumentType($documentType),
+        ];
+    }
+
+    public function effectiveClass(): FixtureClass
+    {
+        $rawClass = $this->type_profile->get('class');
+        if (is_string($rawClass)) {
+            $parsed = FixtureClass::tryFrom($rawClass);
+            if ($parsed !== null) {
+                return $parsed;
+            }
+        }
+
+        if (preg_match('/^(EST|NEG)-(?:XLSX|XLS|PDF|GSFX|DOCX|JPG)-[A-Z0-9]{2,10}-[0-9]{3}$/', $this->code, $matches) === 1) {
+            return FixtureClass::from(strtolower($matches[1]));
+        }
+
+        /** @var array<string, mixed> $profile */
+        $profile = $this->type_profile->all();
+
+        return self::resolveCoordinates($this->document_type, $this->owner_document_type, $profile, strictForEstimate: false)[0];
+    }
+
+    public function effectiveForm(): string
+    {
+        $rawForm = $this->type_profile->get('form');
+        if (is_string($rawForm) && preg_match('/^[A-Z0-9]{2,10}$/', strtoupper($rawForm)) === 1) {
+            return strtoupper($rawForm);
+        }
+
+        if (preg_match('/^(?:EST|NEG)-(?:XLSX|XLS|PDF|GSFX|DOCX|JPG)-([A-Z0-9]{2,10})-[0-9]{3}$/', $this->code, $matches) === 1) {
+            return $matches[1];
+        }
+
+        /** @var array<string, mixed> $profile */
+        $profile = $this->type_profile->all();
+
+        return self::resolveCoordinates($this->document_type, $this->owner_document_type, $profile, strictForEstimate: false)[1];
+    }
+
+    public function effectiveGoldSource(): GoldSource
+    {
+        $rawGoldSource = $this->type_profile->get('gold_source');
+        if (is_string($rawGoldSource)) {
+            $parsed = GoldSource::tryFrom($rawGoldSource);
+            if ($parsed !== null) {
+                return $parsed;
+            }
+        }
+
+        return GoldSource::None;
+    }
+
     public function profileExpectedEstimates(): ?int
     {
         return $this->profileNullableInt('expected_estimates');
@@ -151,15 +245,15 @@ final class Fixture extends Model
      * последовательное сканирование дешевле дополнительного индекса.
      * Возвращённый код обязан соответствовать `CODE_PATTERN`.
      */
-    public static function nextCodeFor(FixtureClass $class, string $sourceFormat, string $form): string
+    public static function nextCodeFor(FixtureClass $class, string $sourceFormat, string $form, int $minSequence = 1): string
     {
+        $prefix = sprintf('%s-%s-%s', strtoupper($class->value), strtoupper($sourceFormat), strtoupper($form));
+
         $existingCodes = self::query()
-            ->where('source_format', $sourceFormat)
-            ->where('type_profile->class', $class->value)
-            ->where('type_profile->form', $form)
+            ->where('code', 'like', "{$prefix}-%")
             ->pluck('code');
 
-        $max = 0;
+        $max = max(0, $minSequence - 1);
 
         foreach ($existingCodes as $code) {
             if (! is_string($code)) {
@@ -171,7 +265,7 @@ final class Fixture extends Model
             }
         }
 
-        $code = sprintf('%s-%s-%s-%03d', strtoupper($class->value), strtoupper($sourceFormat), $form, $max + 1);
+        $code = sprintf('%s-%03d', $prefix, $max + 1);
 
         if (preg_match(self::CODE_PATTERN, $code) !== 1) {
             throw new RuntimeException("Сгенерированный код «{$code}» не матчит Fixture::CODE_PATTERN.");

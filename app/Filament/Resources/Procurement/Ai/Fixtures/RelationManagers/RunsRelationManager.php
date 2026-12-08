@@ -131,9 +131,14 @@ class RunsRelationManager extends RelationManager
      */
     private function resultAction(): Action
     {
+        $canViewRun = null;
+        $canOpenRun = function () use (&$canViewRun): bool {
+            return $canViewRun ??= $this->getAuthorizationResponse(action: 'view')->allowed();
+        };
+
         return Action::make('result')
             ->label('Результат')
-            ->authorize(fn (AnalysisRun $record): bool => $this->getAuthorizationResponse(action: 'view', record: $record)->allowed())
+            ->authorize($canOpenRun)
             ->modalHeading('Результат прогона')
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('Закрыть')

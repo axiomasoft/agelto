@@ -10,12 +10,16 @@ use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Exceptions\Llm\OperationDenied;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Estimates\SelectPrimaryAction;
+use App\Filament\Support\AdminPresentation;
+use App\Filament\Support\AnalysisTargetFields;
 use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Models\Llm\ExecutionTarget;
+use App\Models\Llm\LlmAccount;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
@@ -24,6 +28,7 @@ use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -60,15 +65,25 @@ class ViewEstimate extends ViewRecord
 
         return [
             Action::make('launchCandidate')->label('Прогнать другой моделью / агентом')
-                ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create) ?? false)
+                ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
                 ->visible($estimate->analysis_run_id !== null)
                 ->schema($this->candidateFields())
                 ->action(function (array $data) use ($estimate): void {
+                    abort_unless(Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false, 403);
                     $actor = auth()->id();
                     $agentHub = ($data['source'] ?? 'local') === 'agenthub';
                     $field = $agentHub ? 'target' : 'profile';
                     if (! is_string($data['command'] ?? null) || ! is_string($data[$field] ?? null)) {
                         throw ValidationException::withMessages([$field => 'Выберите цель анализа.']);
+                    }
+                    if ($agentHub) {
+                        $scopedTargets = self::scopedTargetsQuery($data['account'] ?? null);
+                        if ($scopedTargets === null) {
+                            throw ValidationException::withMessages(['account' => 'Выберите доступный аккаунт AgentHub.']);
+                        }
+                        if (! Str::isUuid($data[$field]) || ! $scopedTargets->whereKey($data[$field])->exists()) {
+                            throw ValidationException::withMessages(['target' => 'Выбранная модель не принадлежит выбранному аккаунту или недоступна.']);
+                        }
                     }
                     $rawMode = $data['mode'] ?? null;
                     $effort = $agentHub ? ($data['effort'] ?? null) : null;
@@ -108,7 +123,7 @@ class ViewEstimate extends ViewRecord
                 return [];
             }
 
-            $record = ExecutionTarget::query()->with('model')->agentHubSelectable()->find($target);
+            $record = self::scopedTargetsQuery($get('account'))?->whereKey($target)->first();
 
             return $record?->effectiveAllowedEfforts() ?? [];
         };
@@ -122,46 +137,29 @@ class ViewEstimate extends ViewRecord
                 ->required(fn (Get $get): bool => ! $hub($get))
                 ->options(fn (): array => app(AnalysisProviderConnections::class)->profileOptions()),
             Select::make('account')->label('Аккаунт')->visible($hub)->required($hub)->live()
-                ->options(fn (): array => ExecutionTarget::query()->with('account')->agentHubSelectable()
-                    ->get()
-                    ->filter(fn (ExecutionTarget $target): bool => $target->account !== null)
-                    ->unique(fn (ExecutionTarget $target): string => ($target->account->remote_connection_id ?? 'default').'|'.$target->account_id)
-                    ->sortBy(fn (ExecutionTarget $target): string => $target->account->label ?? '')
-                    ->mapWithKeys(fn (ExecutionTarget $target): array => [
-                        ($target->account->remote_connection_id ?? 'default').'|'.$target->account_id => ($target->account->label ?? $target->account_id)
-                            .' / '.($target->account->remote_provider ?? 'agenthub')
-                            .' ('.($target->account->remote_connection_id ?? 'default').')',
-                    ])->all())
+                ->searchable()
+                ->optionsLimit(50)
+                ->options(static fn (): array => self::accountOptions())
+                ->getSearchResultsUsing(static fn (string $search): array => self::accountOptions($search))
+                ->getOptionLabelUsing(static fn (?string $value): ?string => self::accountOptionLabel($value))
                 ->afterStateUpdated(function (Set $set): void {
                     $set('target', null);
                     $set('effort', null);
                 }),
             Select::make('target')->label('Модель')->visible($hub)->required($hub)->live()
-                ->options(function (Get $get): array {
-                    $selection = $get('account');
-                    if (! is_string($selection)) {
-                        return [];
-                    }
-                    [$connection, $account] = array_pad(explode('|', $selection, 2), 2, '');
-                    if (! Str::isUuid($account)) {
-                        return [];
+                ->searchable()
+                ->optionsLimit(50)
+                ->options(static fn (Get $get): array => self::targetOptions($get('account')))
+                ->getSearchResultsUsing(static fn (string $search, Get $get): array => self::targetOptions($get('account'), $search))
+                ->getOptionLabelUsing(static fn (?string $value, Get $get): ?string => self::targetOptionLabel($get('account'), $value))
+                ->rule(static fn (Get $get): Closure => static function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+                    if ($get('source') !== 'agenthub') {
+                        return;
                     }
 
-                    return ExecutionTarget::query()->with(['account', 'model'])->agentHubSelectable()
-                        ->where('account_id', $account)
-                        ->whereHas('account', static fn ($aq) => $aq->where('remote_connection_id', $connection))
-                        ->orderBy('priority')
-                        ->get()
-                        ->mapWithKeys(function (ExecutionTarget $target): array {
-                            $pricing = $target->effectivePricing();
-                            $input = $pricing['input_per_million_usd'] ?? null;
-                            $output = $pricing['output_per_million_usd'] ?? null;
-                            $price = ($target->account?->billing_mode === 'metered_api') && is_string($input) && is_string($output)
-                                ? ' (≈ $'.$input.' вход / $'.$output.' выход за 1 млн токенов)' : '';
-                            $name = $target->model->display_name ?? $target->remote_model_id;
-
-                            return [$target->id => $name.$price];
-                        })->all();
+                    if (! is_string($value) || ! Str::isUuid($value) || self::scopedTargetsQuery($get('account'))?->whereKey($value)->exists() !== true) {
+                        $fail('Выбранная модель не принадлежит выбранному аккаунту или недоступна.');
+                    }
                 })
                 ->afterStateUpdated(fn (Set $set) => $set('effort', null)),
             Select::make('effort')->label('Глубина анализа')->visible(fn (Get $get): bool => $hub($get) && $efforts($get) !== [])
@@ -172,5 +170,147 @@ class ViewEstimate extends ViewRecord
                 ->options([AnalysisInputMode::AttachedDocumentDialogue->value => 'Диалог с исходным документом',
                     AnalysisInputMode::WindowedStructured->value => 'Оконный разбор']),
         ];
+    }
+
+    /** @return array<string, string> */
+    private static function accountOptions(?string $search = null, int $limit = 50): array
+    {
+        $query = LlmAccount::query()
+            ->agentHubSelectable()
+            ->whereHas('executionTargets', static function (Builder $targetQuery): void {
+                /** @var Builder<ExecutionTarget> $targetQuery */
+                $targetQuery->agentHubSelectable();
+            });
+
+        $needle = is_string($search) ? trim($search) : '';
+        if ($needle !== '') {
+            $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
+            $query->where(static function (Builder $builder) use ($pattern): void {
+                $builder->where('label', 'ilike', $pattern)
+                    ->orWhere('remote_provider', 'ilike', $pattern)
+                    ->orWhere('remote_connection_id', 'ilike', $pattern);
+            });
+        }
+
+        return $query->orderBy('label')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get(['id', 'label', 'remote_provider', 'remote_connection_id'])
+            ->mapWithKeys(static fn (LlmAccount $account): array => [
+                ($account->remote_connection_id ?? 'default').'|'.$account->id => self::formatAccountLabel($account),
+            ])
+            ->all();
+    }
+
+    private static function accountOptionLabel(?string $value): ?string
+    {
+        $parsed = self::parseAccountSelection($value);
+        if ($parsed === null) {
+            return null;
+        }
+
+        [$connection, $accountId] = $parsed;
+
+        $account = LlmAccount::query()
+            ->agentHubSelectable()
+            ->whereKey($accountId)
+            ->where('remote_connection_id', $connection)
+            ->whereHas('executionTargets', static function (Builder $targetQuery): void {
+                /** @var Builder<ExecutionTarget> $targetQuery */
+                $targetQuery->agentHubSelectable();
+            })
+            ->first(['id', 'label', 'remote_provider', 'remote_connection_id']);
+
+        return $account !== null ? self::formatAccountLabel($account) : null;
+    }
+
+    private static function formatAccountLabel(LlmAccount $account): string
+    {
+        return ($account->label !== '' ? $account->label : $account->id)
+            .' / '.($account->remote_provider ?? 'agenthub')
+            .' ('.($account->remote_connection_id ?? 'default').')';
+    }
+
+    /** @return array{0: string, 1: string}|null */
+    private static function parseAccountSelection(mixed $accountSelection): ?array
+    {
+        if (! is_string($accountSelection) || ! str_contains($accountSelection, '|')) {
+            return null;
+        }
+
+        [$connection, $accountId] = explode('|', $accountSelection, 2);
+        if ($connection === '' || ! Str::isUuid($accountId)) {
+            return null;
+        }
+
+        return [$connection, $accountId];
+    }
+
+    /** @return Builder<ExecutionTarget>|null */
+    private static function scopedTargetsQuery(mixed $accountSelection): ?Builder
+    {
+        $parsed = self::parseAccountSelection($accountSelection);
+        if ($parsed === null) {
+            return null;
+        }
+
+        [$connection, $accountId] = $parsed;
+
+        return ExecutionTarget::query()
+            ->with(['account', 'model'])
+            ->agentHubSelectable()
+            ->where('account_id', $accountId)
+            ->whereHas('account', static function (Builder $accountQuery) use ($connection): void {
+                /** @var Builder<LlmAccount> $accountQuery */
+                $accountQuery->agentHubSelectable()
+                    ->where('remote_connection_id', $connection);
+            });
+    }
+
+    /** @return array<string, string> */
+    private static function targetOptions(mixed $accountSelection, ?string $search = null, int $limit = 50): array
+    {
+        $query = self::scopedTargetsQuery($accountSelection);
+        if ($query === null) {
+            return [];
+        }
+
+        $needle = is_string($search) ? trim($search) : '';
+        if ($needle !== '') {
+            $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
+            $query->where(static function (Builder $builder) use ($pattern): void {
+                $builder->where('remote_model_id', 'ilike', $pattern)
+                    ->orWhereHas('model', static function (Builder $mq) use ($pattern): void {
+                        $mq->where('display_name', 'ilike', $pattern)
+                            ->orWhere('model_key', 'ilike', $pattern);
+                    });
+            });
+        }
+
+        return $query->orderBy('priority')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get()
+            ->mapWithKeys(static fn (ExecutionTarget $target): array => [
+                $target->id => self::formatTargetLabel($target),
+            ])
+            ->all();
+    }
+
+    private static function targetOptionLabel(mixed $accountSelection, ?string $value): ?string
+    {
+        if (! is_string($value) || ! Str::isUuid($value)) {
+            return null;
+        }
+
+        $target = self::scopedTargetsQuery($accountSelection)?->whereKey($value)->first();
+
+        return $target !== null ? self::formatTargetLabel($target) : null;
+    }
+
+    private static function formatTargetLabel(ExecutionTarget $target): string
+    {
+        return ($target->model->display_name ?? $target->remote_model_id)
+            .AnalysisTargetFields::formatTargetPricingSuffix($target);
     }
 }

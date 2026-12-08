@@ -14,7 +14,6 @@ use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
 beforeEach(function (): void {
@@ -26,6 +25,20 @@ beforeEach(function (): void {
     $this->operator->assignRole(OperatorRole::class);
     actingAs($this->operator);
 });
+
+function validXlsxUploadBytes(string $marker = '1'): string
+{
+    $tmp = tempnam(sys_get_temp_dir(), 'fixture_upload_xlsx_');
+    $zip = new ZipArchive;
+    $zip->open($tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
+    $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><!-- '.$marker.' --></workbook>');
+    $zip->close();
+    $bytes = (string) file_get_contents($tmp);
+    @unlink($tmp);
+
+    return $bytes;
+}
 
 function fillFixtureForm(string $filename, string $content, string $form = 'KS2', string $title = 'Эталон'): array
 {
@@ -43,8 +56,10 @@ function fillFixtureForm(string $filename, string $content, string $form = 'KS2'
 }
 
 test('файл лёг по конвенции и запись создана', function (): void {
+    $bytes = validXlsxUploadBytes('workbook-1');
+
     Livewire::test(CreateFixture::class)
-        ->fillForm(fillFixtureForm('source.xlsx', 'содержимое-1'))
+        ->fillForm(fillFixtureForm('source.xlsx', $bytes))
         ->call('create')
         ->assertHasNoFormErrors();
 
@@ -52,19 +67,21 @@ test('файл лёг по конвенции и запись создана', f
 
     expect($fixture->storage_path)->toBe(Fixture::storagePathFor($fixture->code, 'xlsx'))
         ->and(Storage::disk('estimates')->exists($fixture->storage_path))->toBeTrue()
-        ->and($fixture->sha256)->toBe(hash('sha256', 'содержимое-1'));
+        ->and($fixture->sha256)->toBe(hash('sha256', $bytes));
 });
 
 test('повторная загрузка того же файла отклонена и записи не создала', function (): void {
+    $sameBytes = validXlsxUploadBytes('duplicate-workbook');
+
     Livewire::test(CreateFixture::class)
-        ->fillForm(fillFixtureForm('source.xlsx', 'один и тот же файл'))
+        ->fillForm(fillFixtureForm('source.xlsx', $sameBytes))
         ->call('create')
         ->assertHasNoFormErrors();
 
     expect(Fixture::query()->count())->toBe(1);
 
     Livewire::test(CreateFixture::class)
-        ->fillForm(fillFixtureForm('another-name.xlsx', 'один и тот же файл'))
+        ->fillForm(fillFixtureForm('another-name.xlsx', $sameBytes))
         ->call('create')
         ->assertNotified();
 
@@ -73,12 +90,12 @@ test('повторная загрузка того же файла отклон�
 
 test('код инкрементируется в пределах тройки класс/формат/форма и матчит CODE_PATTERN', function (): void {
     Livewire::test(CreateFixture::class)
-        ->fillForm(fillFixtureForm('first.xlsx', 'первый файл'))
+        ->fillForm(fillFixtureForm('first.xlsx', validXlsxUploadBytes('first-workbook')))
         ->call('create')
         ->assertHasNoFormErrors();
 
     Livewire::test(CreateFixture::class)
-        ->fillForm(fillFixtureForm('second.xlsx', 'второй файл'))
+        ->fillForm(fillFixtureForm('second.xlsx', validXlsxUploadBytes('second-workbook')))
         ->call('create')
         ->assertHasNoFormErrors();
 

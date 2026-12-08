@@ -6,7 +6,6 @@ use App\Dto\Platforms\Eis\EisPolicy;
 use App\Enums\Procurement\Platform\AssessmentReason;
 use App\Exceptions\Procurement\Crawler\SourceResponseLimitExceeded;
 use App\Services\Platforms\Eis\Csv\EisCsvParser;
-use App\Services\Platforms\Eis\EisListingSource;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use Illuminate\Config\Repository;
 use PHPUnit\Framework\Assert;
@@ -20,6 +19,7 @@ use Tests\Support\Platforms\Contract\FixtureCorpus;
 use Tests\Support\Platforms\Contract\RecordingOutbound;
 use Tests\Support\Platforms\Contract\SemanticObservation;
 use Tests\Support\Platforms\Eis\EisContractManifest;
+use Tests\Support\Platforms\Eis\FaultyOverflowEisListingSource;
 use Tests\Support\Platforms\JsonProcurement\JsonProcurementDefinition;
 use Tests\Support\ProcessCore\ContractFixtures;
 
@@ -87,23 +87,7 @@ test('удаление каждого required semantic check или fixture о�
 });
 
 test('настоящая parser mutation без overflow guard нарушает общий golden contract', function (): void {
-    $path = (new ReflectionClass(EisListingSource::class))->getFileName();
-    $source = file_get_contents($path);
-    $mutant = str_replace('final readonly class EisListingSource', 'final readonly class ContractOverflowMutant', $source, $renames);
-    $mutant = str_replace('if ($count > $this->policy->blockSize)', 'if (false)', $mutant, $mutations);
-    expect([$renames, $mutations])->toBe([1, 1]);
-    $tempFile = tempnam(sys_get_temp_dir(), 'eis_overflow_mutant_');
-    expect($tempFile)->toBeString();
-    $mutantPath = $tempFile.'.php';
-    expect(rename($tempFile, $mutantPath))->toBeTrue();
-    try {
-        expect(file_put_contents($mutantPath, $mutant))->not->toBeFalse();
-        require_once $mutantPath;
-    } finally {
-        @unlink($mutantPath);
-    }
-    $class = 'App\\Services\\Platforms\\Eis\\ContractOverflowMutant';
-    $adapter = new $class(new EisPolicy(config()), new RecordingOutbound, ContractFixtures::id());
+    $adapter = new FaultyOverflowEisListingSource(new EisPolicy(config()), new RecordingOutbound, ContractFixtures::id());
     $case = array_values(array_filter(EisContractManifest::manifest()->cases, fn (ContractCase $case): bool => $case->key() === 'listing.overflow'))[0];
     $mutation = new ContractCase($case->capability, $case->scenario, $case->fixtures, $case->expected,
         fn (): SemanticObservation => SemanticObservation::listing($adapter->parse(EisContractManifest::request(),

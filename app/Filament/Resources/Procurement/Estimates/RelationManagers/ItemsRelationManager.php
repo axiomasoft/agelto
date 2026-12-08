@@ -8,6 +8,7 @@ use App\Dto\Procurement\Analyzers\Estimate\EstimateRow;
 use App\Enums\Procurement\Estimate\RowQualityReason;
 use App\Filament\Concerns\AuthorizesReadOnlyRelation;
 use App\Filament\Resources\Procurement\Estimates\Related\EstimateItemResource;
+use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Item;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
@@ -58,12 +59,12 @@ class ItemsRelationManager extends RelationManager
                     ->visibleFrom('md'),
                 TextColumn::make('unit_price_curr')
                     ->label('Цена за единицу')
-                    ->money('RUB')
+                    ->money(fn (): string => $this->estimateCurrency())
                     ->placeholder('-')
                     ->visibleFrom('md'),
                 TextColumn::make('total_price_curr')
                     ->label('Стоимость')
-                    ->money('RUB')
+                    ->money(fn (): string => $this->estimateCurrency())
                     ->placeholder('-'),
                 TextColumn::make('quality')
                     ->label('Замечания')
@@ -107,6 +108,17 @@ class ItemsRelationManager extends RelationManager
             ]);
     }
 
+    private function estimateCurrency(): string
+    {
+        $owner = $this->ownerRecord ?? null;
+
+        if ($owner instanceof Estimate && is_string($owner->currency) && trim($owner->currency) !== '') {
+            return trim($owner->currency);
+        }
+
+        return 'RUB';
+    }
+
     /**
      * Оператор различает происхождение пометки по подписям «не прочитано моделью»
      * и «нашла проверка сметы».
@@ -128,26 +140,38 @@ class ItemsRelationManager extends RelationManager
         if (is_array($model)) {
             $reasonValue = $model['reason'] ?? null;
 
-            if (! is_string($reasonValue)) {
-                return $lines;
+            if (is_string($reasonValue) && $reasonValue !== '') {
+                $reasonLabel = RowQualityReason::tryFrom($reasonValue)?->label() ?? $reasonValue;
+                $fields = collect(self::stringList($model['fields'] ?? null))
+                    ->map(static fn (string $field): string => EstimateRow::fieldLabel($field))
+                    ->implode(', ');
+
+                $lines[] = $fields !== ''
+                    ? "Не прочитано моделью: {$reasonLabel} ({$fields})"
+                    : "Не прочитано моделью: {$reasonLabel}";
             }
-
-            $reason = RowQualityReason::from($reasonValue);
-            $fields = collect(self::stringList($model['fields'] ?? null))
-                ->map(static fn (string $field): string => EstimateRow::fieldLabel($field))
-                ->implode(', ');
-
-            $lines[] = "Не прочитано моделью: {$reason->label()} ({$fields})";
         }
 
         $validator = $quality->get('validator');
 
         if (is_array($validator)) {
             $reasons = collect(self::stringList($validator['reasons'] ?? null))
-                ->map(static fn (string $reason): string => RowQualityReason::from($reason)->label())
+                ->filter(static fn (string $reason): bool => $reason !== '')
+                ->map(static fn (string $reason): string => RowQualityReason::tryFrom($reason)?->label() ?? $reason)
                 ->implode(', ');
 
-            $lines[] = "Нашла проверка сметы: {$reasons}";
+            $notes = array_values(array_filter(
+                self::stringList($validator['notes'] ?? null),
+                static fn (string $note): bool => trim($note) !== '',
+            ));
+
+            if ($reasons !== '' && $notes !== []) {
+                $lines[] = "Нашла проверка сметы: {$reasons} — ".implode('; ', $notes);
+            } elseif ($reasons !== '') {
+                $lines[] = "Нашла проверка сметы: {$reasons}";
+            } elseif ($notes !== []) {
+                $lines[] = 'Нашла проверка сметы: '.implode('; ', $notes);
+            }
         }
 
         return $lines;

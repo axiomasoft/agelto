@@ -73,8 +73,8 @@ class VersionsRelationManager extends RelationManager
                     ->label('Активировать')
                     ->color('success')
                     ->requiresConfirmation()
-                    ->authorize(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::Activate) ?? false)
-                    ->visible(static fn (ParsingRuleVersion $record): bool => (Auth::user()?->hasPermission(ParsingRuleSetPermission::Activate) ?? false)
+                    ->authorize(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::Activate, panelId: 'admin') ?? false)
+                    ->visible(static fn (ParsingRuleVersion $record): bool => (Auth::user()?->hasPermission(ParsingRuleSetPermission::Activate, panelId: 'admin') ?? false)
                         && $record->status === ParsingRuleVersionStatus::Validated)
                     ->form([
                         TextInput::make('reason')
@@ -84,9 +84,8 @@ class VersionsRelationManager extends RelationManager
                             ->maxLength(255),
                     ])
                     ->action(function (ParsingRuleVersion $record, array $data): void {
-                        if (! (Auth::user()?->hasPermission(ParsingRuleSetPermission::Activate) ?? false)) {
-                            abort(403);
-                        }
+                        abort_unless(Auth::user()?->hasPermission(ParsingRuleSetPermission::Activate, panelId: 'admin') ?? false, 403);
+                        abort_unless($record->rule_set_id === $this->getOwnerRecord()->getKey(), 403);
 
                         $userId = Auth::id();
                         $reason = is_string($data['reason'] ?? null) ? $data['reason'] : 'Активация через админ-панель';
@@ -107,8 +106,8 @@ class VersionsRelationManager extends RelationManager
                     ->label('Откатить к этой версии')
                     ->color('warning')
                     ->requiresConfirmation()
-                    ->authorize(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::Rollback) ?? false)
-                    ->visible(static fn (ParsingRuleVersion $record): bool => (Auth::user()?->hasPermission(ParsingRuleSetPermission::Rollback) ?? false)
+                    ->authorize(static fn (): bool => Auth::user()?->hasPermission(ParsingRuleSetPermission::Rollback, panelId: 'admin') ?? false)
+                    ->visible(static fn (ParsingRuleVersion $record): bool => (Auth::user()?->hasPermission(ParsingRuleSetPermission::Rollback, panelId: 'admin') ?? false)
                         && in_array($record->status, [ParsingRuleVersionStatus::Superseded], true))
                     ->form([
                         TextInput::make('reason')
@@ -117,9 +116,8 @@ class VersionsRelationManager extends RelationManager
                             ->maxLength(255),
                     ])
                     ->action(function (ParsingRuleVersion $record, array $data): void {
-                        if (! (Auth::user()?->hasPermission(ParsingRuleSetPermission::Rollback) ?? false)) {
-                            abort(403);
-                        }
+                        abort_unless(Auth::user()?->hasPermission(ParsingRuleSetPermission::Rollback, panelId: 'admin') ?? false, 403);
+                        abort_unless($record->rule_set_id === $this->getOwnerRecord()->getKey(), 403);
 
                         $userId = Auth::id();
                         $reason = is_string($data['reason'] ?? null) ? $data['reason'] : 'Откат через админ-панель';

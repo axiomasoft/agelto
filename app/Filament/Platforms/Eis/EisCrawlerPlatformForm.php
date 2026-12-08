@@ -21,6 +21,8 @@ use Illuminate\Support\Collection;
 
 final readonly class EisCrawlerPlatformForm
 {
+    private const int OKPD2_OPTIONS_LIMIT = 50;
+
     public function __construct(private Okpd2NodeReadRepository $okpd2Nodes) {}
 
     /** @return list<Component> */
@@ -61,9 +63,9 @@ final readonly class EisCrawlerPlatformForm
 
     private function okpd2CodeField(Registry $registry): Select|Placeholder
     {
-        $nodes = $this->okpd2Nodes->selectableNodes(platformId: $registry->platform_id);
+        $platformId = $registry->platform_id;
 
-        if ($nodes->isEmpty()) {
+        if (! $this->okpd2Nodes->hasNodes(platformId: $platformId)) {
             return Placeholder::make('filter_okpd2_empty')
                 ->label('ОКПД2')
                 ->content('Карта ОКПД2 этой площадки пуста — прогоните сид карты. Без карты профиль сохранить нельзя.');
@@ -74,19 +76,52 @@ final readonly class EisCrawlerPlatformForm
             ->multiple()
             ->required()
             ->searchable()
-            ->options($this->okpd2CodeOptions(nodes: $nodes))
+            ->optionsLimit(self::OKPD2_OPTIONS_LIMIT)
+            ->options(fn (): array => $this->groupedOkpd2Options(
+                platformId: $platformId,
+                nodes: $this->okpd2Nodes->initialNodes(platformId: $platformId, limit: self::OKPD2_OPTIONS_LIMIT),
+            ))
+            ->getSearchResultsUsing(fn (string $search): array => $this->groupedOkpd2Options(
+                platformId: $platformId,
+                nodes: $this->okpd2Nodes->searchNodes(platformId: $platformId, search: $search, limit: self::OKPD2_OPTIONS_LIMIT),
+            ))
+            ->getOptionLabelsUsing(fn (array $values): array => $this->okpd2LabelsForValues(
+                platformId: $platformId,
+                values: self::stringList($values),
+            ))
             ->dehydrateStateUsing(static fn (mixed $state): array => self::stringList($state));
     }
 
-    /** @return array<string, array<string, string>> */
-    /** @param Collection<int, Okpd2Node> $nodes
+    /**
+     * @param  Collection<int, Okpd2Node>  $nodes
      * @return array<string, array<string, string>>
      */
-    private function okpd2CodeOptions(Collection $nodes): array
+    private function groupedOkpd2Options(int $platformId, Collection $nodes): array
     {
+        if ($nodes->isEmpty()) {
+            return [];
+        }
+
         $labelsByCode = $nodes->mapWithKeys(
             static fn (Okpd2Node $node): array => [self::nodeAttribute($node, 'code') => self::okpd2OptionLabel(node: $node)],
         );
+
+        $missingParentCodes = [];
+        foreach ($nodes as $node) {
+            $parentCode = self::nodeAttribute($node, 'parent_code', '');
+            if ($parentCode !== '' && ! $labelsByCode->has($parentCode)) {
+                $missingParentCodes[] = $parentCode;
+            }
+        }
+
+        if ($missingParentCodes !== []) {
+            foreach ($this->okpd2Nodes->byCodes(platformId: $platformId, codes: $missingParentCodes) as $parent) {
+                $labelsByCode->put(
+                    self::nodeAttribute($parent, 'code'),
+                    self::okpd2OptionLabel(node: $parent),
+                );
+            }
+        }
 
         return $nodes
             ->groupBy(static fn (Okpd2Node $node): string => self::nodeAttribute($node, 'parent_code', ''))
@@ -97,6 +132,23 @@ final readonly class EisCrawlerPlatformForm
                     self::nodeAttribute($node, 'code') => self::okpd2OptionLabel(node: $node),
                 ])->all()];
             })
+            ->all();
+    }
+
+    /**
+     * @param  list<string>  $values
+     * @return array<string, string>
+     */
+    private function okpd2LabelsForValues(int $platformId, array $values): array
+    {
+        if ($values === []) {
+            return [];
+        }
+
+        return $this->okpd2Nodes->byCodes(platformId: $platformId, codes: $values)
+            ->mapWithKeys(static fn (Okpd2Node $node): array => [
+                self::nodeAttribute($node, 'code') => self::okpd2OptionLabel(node: $node),
+            ])
             ->all();
     }
 

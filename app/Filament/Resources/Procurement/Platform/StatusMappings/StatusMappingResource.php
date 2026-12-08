@@ -9,7 +9,6 @@ use App\Filament\Resources\Procurement\Platform\StatusMappings\Pages\EditStatusM
 use App\Filament\Resources\Procurement\Platform\StatusMappings\Pages\ListStatusMappings;
 use App\Filament\Resources\Procurement\Platform\StatusMappings\Schemas\StatusMappingForm;
 use App\Filament\Resources\Procurement\Platform\StatusMappings\Tables\StatusMappingsTable;
-use App\Guards\Admin\Permissions\StatusMappingPermission;
 use App\Models\Procurement\Platform\StatusMapping;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
@@ -17,7 +16,8 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 final class StatusMappingResource extends Resource
 {
@@ -51,9 +51,13 @@ final class StatusMappingResource extends Resource
         return StatusMappingsTable::configure($table);
     }
 
-    public static function canCreate(): bool
+    /**
+     * @param  Builder<Model>  $query
+     * @return Builder<Model>
+     */
+    protected static function modifyEloquentQuery(Builder $query): Builder
     {
-        return Auth::user()?->hasPermission(permission: StatusMappingPermission::Create, panelId: 'admin') ?? false;
+        return $query->with(['platform', 'registry']);
     }
 
     public static function getPages(): array

@@ -20,10 +20,24 @@ final class DocumentInfolist
 {
     public static function configure(Schema $schema): Schema
     {
+        $canViewProcurement = null;
+        $canOpenProcurement = static function () use (&$canViewProcurement): bool {
+            return $canViewProcurement ??= ProcurementResource::canViewAny()
+                && ProcurementResource::getAuthorizationResponse('view')->allowed();
+        };
+
+        $canViewDocument = null;
+        $canOpenDocument = static function () use (&$canViewDocument): bool {
+            return $canViewDocument ??= DocumentResource::canViewAny()
+                && DocumentResource::getAuthorizationResponse('view')->allowed();
+        };
+
         return $schema->components([
             Section::make('Документ и закупка')->columns(3)->columnSpanFull()->schema([
                 TextEntry::make('procurement.title')->label('Закупка')->columnSpanFull()
-                    ->url(fn (Document $record): ?string => $record->procurement !== null && ProcurementResource::canView($record->procurement)
+                    ->url(static fn (Document $record): ?string => $record->procurement !== null
+                        && $record->procurement->registry?->platform?->is_public === true
+                        && $canOpenProcurement()
                         ? ProcurementResource::getUrl('view', ['record' => $record->procurement]) : null),
                 TextEntry::make('procurement.source_identity_value')->label('Номер закупки')->copyable(),
                 TextEntry::make('procurement.registry.name')->label('Реестр закупки'),
@@ -31,14 +45,14 @@ final class DocumentInfolist
                 TextEntry::make('removed_at')->label('Удалён на площадке')->dateTime()->placeholder('—')
                     ->visible(fn (Document $record): bool => $record->removed_at !== null),
                 TextEntry::make('parentDocument.title')->label('Родительский архив')
-                    ->url(fn (Document $record): ?string => $record->parentDocument !== null && DocumentResource::canView($record->parentDocument)
+                    ->url(static fn (Document $record): ?string => $record->parentDocument !== null && $canOpenDocument()
                         ? DocumentResource::getUrl('view', ['record' => $record->parentDocument]) : null)
                     ->color('primary')
                     ->visible(fn (Document $record): bool => $record->parent_document_id !== null),
                 TextEntry::make('archive_depth')->label('Глубина вложенности')->numeric()
                     ->visible(fn (Document $record): bool => $record->archive_depth > 0),
                 TextEntry::make('deduplicatedByDocument.title')->label('Дубликат документа')
-                    ->url(fn (Document $record): ?string => $record->deduplicatedByDocument !== null && DocumentResource::canView($record->deduplicatedByDocument)
+                    ->url(static fn (Document $record): ?string => $record->deduplicatedByDocument !== null && $canOpenDocument()
                         ? DocumentResource::getUrl('view', ['record' => $record->deduplicatedByDocument]) : null)
                     ->color('warning')
                     ->visible(fn (Document $record): bool => $record->deduplicated_by_document_id !== null),

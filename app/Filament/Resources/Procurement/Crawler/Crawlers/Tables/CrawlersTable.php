@@ -43,12 +43,12 @@ final class CrawlersTable
                 ->authorize(fn (): bool => auth()->user()?->hasPermission(ProcessControlPermission::LaunchRun, panelId: 'admin') ?? false)
                 ->visible(fn (Crawler $record): bool => $record->is_active && (Auth::user()?->hasPermission(ProcessControlPermission::LaunchRun, panelId: 'admin') ?? false))
                 ->schema([
-                    Hidden::make(OperatorActionInput::FIELD)->required()->default(fn (Crawler $record): string => OperatorActionInput::issue('launch_acquisition', (string) $record->id, $record->profile_version)),
+                    OperatorActionInput::versionField('launch_acquisition', 'profile_version'),
                     Hidden::make('command_id')->required()->default(fn (): string => (string) Str::uuid()),
                 ])
                 ->action(function (Action $action, Crawler $record, array $data): void {
                     $actor = Auth::user();
-                    abort_unless($actor instanceof User, 403);
+                    abort_unless($actor instanceof User && $actor->hasPermission(ProcessControlPermission::LaunchRun, panelId: 'admin'), 403);
                     $version = OperatorActionInput::confirmedVersion($action, 'launch_acquisition', (string) $record->id, $data);
                     try {
                         $commandId = $data['command_id'] ?? null;

@@ -62,7 +62,8 @@ final class ProcessRunsTable
                     }),
                 TextColumn::make('cancel_requested_at')->label('Отмена запрошена')->dateTime()->placeholder('—')->toggleable(),
                 TextColumn::make('requested_by')->label('Инициатор')
-                    ->formatStateUsing(fn (mixed $state): ?string => AdminPresentation::userName(is_numeric($state) ? (int) $state : null))
+                    ->formatStateUsing(static fn (mixed $state, ProcessRun $record): ?string => $record->requestedBy->name
+                        ?? (is_numeric($state) ? "#{$state}" : null))
                     ->placeholder('Система')
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('transition_seq')->label('Версия записи')->toggleable(isToggledHiddenByDefault: true),
@@ -74,16 +75,17 @@ final class ProcessRunsTable
                 Action::make('cancel_run')
                     ->label('Отменить запуск')
                     ->color('danger')
-                    ->authorize(static fn (): bool => self::actor()->hasPermission(ProcessControlPermission::CancelRun))
+                    ->authorize(static fn (): bool => self::canPerform(ProcessControlPermission::CancelRun))
                     ->visible(static fn (ProcessRun $record): bool => $record->cancel_requested_at === null
                         && ! self::runState($record)->terminal())
                     ->schema([OperatorActionInput::versionField('cancel_run'), Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT)])
                     ->requiresConfirmation()
                     ->modalDescription('Отменяется намерение запуска. Общая работа, нужная другим запускам, не отменяется.')
                     ->action(function (Action $action, ProcessRun $record, array $data): void {
+                        $actor = self::authorizeActor(ProcessControlPermission::CancelRun);
                         $version = OperatorActionInput::confirmedVersion($action, 'cancel_run', $record->id, $data);
                         self::report(OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->cancelRun(
-                            self::actor(), new ProcessUuid($record->id), $version, OperatorActionInput::reason($data),
+                            $actor, new ProcessUuid($record->id), $version, OperatorActionInput::reason($data),
                         )), 'Запуск отменён');
                     }),
             ])
@@ -110,7 +112,8 @@ final class ProcessRunsTable
             );
         }
 
-        return $query->addSelect(['prc_process_runs.*', 'work_counts.*'])
+        return $query->with('requestedBy')
+            ->addSelect(['prc_process_runs.*', 'work_counts.*'])
             ->leftJoinLateral(query: $counts, as: 'work_counts')
             ->withCasts(['required_total' => 'integer']);
     }
@@ -153,10 +156,18 @@ final class ProcessRunsTable
         $notification->send();
     }
 
-    private static function actor(): User
+    private static function canPerform(ProcessControlPermission $permission): bool
     {
         $user = Auth::user();
 
-        return $user instanceof User ? $user : throw new \LogicException('Process control requires an authenticated admin user.');
+        return $user instanceof User && $user->hasPermission($permission, panelId: 'admin');
+    }
+
+    private static function authorizeActor(ProcessControlPermission $permission): User
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User && $user->hasPermission($permission, panelId: 'admin'), 403);
+
+        return $user;
     }
 }

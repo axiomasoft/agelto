@@ -13,6 +13,7 @@ use App\Enums\Procurement\Ai\FixtureClass;
 use App\Enums\Procurement\Ai\ScreeningComplexityTier;
 use App\Models\Procurement\Ai\Fixture;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -27,26 +28,28 @@ final readonly class ScreeningGoldBuilder
      */
     public function build(Fixture $fixture): array
     {
-        $payload = [
-            'document_type' => $fixture->document_type->value,
-            'confidence' => 1.0,
-            'summary' => $fixture->notes ?? $fixture->title,
-            'estimate_cardinality' => $this->estimateCardinality($fixture)->value,
-            'tags' => [],
-            'complexity_tier' => ScreeningComplexityTier::Medium->value,
-            'complexity_signals' => [
-                'has_two_level_pricing' => false,
-                'has_multi_row_headers' => false,
-                'has_multiple_estimates' => $this->estimateCardinality($fixture) === EstimateCardinality::Multiple,
-                'ocr_degraded' => false,
-                'requires_raw_pdf_vision' => false,
-                'estimated_positions_bucket' => EstimatedPositionsBucket::Small->value,
-            ],
-            'estimate_subtype' => $fixture->document_type === AiDocumentType::Estimate ? EstimateSubtype::Other->value : null,
-            'classification_note' => $fixture->profileClass() === FixtureClass::Negative ? $fixture->notes : null,
-        ];
-
         try {
+            $cardinality = $this->estimateCardinality($fixture);
+
+            $payload = [
+                'document_type' => $fixture->document_type->value,
+                'confidence' => 1.0,
+                'summary' => $fixture->notes ?? $fixture->title,
+                'estimate_cardinality' => $cardinality->value,
+                'tags' => [],
+                'complexity_tier' => ScreeningComplexityTier::Medium->value,
+                'complexity_signals' => [
+                    'has_two_level_pricing' => false,
+                    'has_multi_row_headers' => false,
+                    'has_multiple_estimates' => $cardinality === EstimateCardinality::Multiple,
+                    'ocr_degraded' => false,
+                    'requires_raw_pdf_vision' => false,
+                    'estimated_positions_bucket' => EstimatedPositionsBucket::Small->value,
+                ],
+                'estimate_subtype' => $fixture->document_type === AiDocumentType::Estimate ? EstimateSubtype::Other->value : null,
+                'classification_note' => $fixture->effectiveClass() === FixtureClass::Negative ? $fixture->notes : null,
+            ];
+
             ScreeningResult::validateAndCreate($payload);
         } catch (ValidationException $e) {
             $messages = [];
@@ -73,10 +76,19 @@ final readonly class ScreeningGoldBuilder
             return EstimateCardinality::None;
         }
 
-        return match ($fixture->profileExpectedEstimates()) {
-            null => EstimateCardinality::Unknown,
-            1 => EstimateCardinality::Single,
-            default => EstimateCardinality::Multiple,
-        };
+        if ($fixture->owner_document_type !== AiDocumentType::Estimate) {
+            return EstimateCardinality::Unknown;
+        }
+
+        $expected = $fixture->profileExpectedEstimates();
+        if ($expected === null) {
+            return EstimateCardinality::Unknown;
+        }
+
+        if ($expected < 1) {
+            throw new RuntimeException('Fixture type_profile.expected_estimates для сметы должен быть >= 1.');
+        }
+
+        return $expected === 1 ? EstimateCardinality::Single : EstimateCardinality::Multiple;
     }
 }

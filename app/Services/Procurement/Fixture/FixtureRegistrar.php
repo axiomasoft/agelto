@@ -9,6 +9,7 @@ use App\Repositories\Procurement\Ai\FixtureStoreRepository;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Spatie\LaravelData\Exceptions\CannotCreateData;
+use Throwable;
 
 /**
  * Импорт одной записи манифеста в storage и prc_ai_fixtures. Идемпотентность по sha256;
@@ -80,37 +81,74 @@ final readonly class FixtureRegistrar
             return [];
         }
 
-        if ($content !== null) {
-            Storage::disk($disk)->put($entry->storage_path, $content);
-        }
+        return $this->fixtures->withUploadLock(function () use ($entry, $index, $disk, $content): array {
+            $storage = Storage::disk($disk);
 
-        $this->fixtures->storeOrUpdate($entry->code, [
-            'source_format' => $entry->source_format,
-            'storage_path' => $entry->storage_path,
-            'disk' => $disk,
-            'sha256' => $entry->sha256,
-            'size_bytes' => $entry->size_bytes,
-            'mime' => $entry->mime ?? 'application/octet-stream',
-            'original_filename' => $entry->original_filename ?? basename((string) $entry->source_path),
-            'source_path' => (string) $entry->source_path,
-            'generator' => $entry->generator,
-            'cluster_id' => $entry->cluster_id,
-            'document_type' => $entry->document_type,
-            'owner_document_type' => $entry->owner_document_type,
-            'title' => $entry->title,
-            'quirks' => $entry->quirks,
-            'type_profile' => [
-                'class' => $entry->class->value,
-                'form' => $entry->form,
-                'expected_estimates' => $entry->expected_estimates,
-                'expected_rows' => $entry->expected_rows,
-                'gold_source' => $entry->gold_source->value,
-            ],
-            'is_verified' => $entry->is_verified,
-            'notes' => $entry->notes,
-        ]);
+            if ($storage->exists($entry->storage_path)) {
+                $existingContent = $storage->get($entry->storage_path);
+                if (! is_string($existingContent)) {
+                    return ["fixtures.{$index}.storage_path: существующий файл недоступен для чтения"];
+                }
 
-        return [];
+                if (hash('sha256', $existingContent) !== $entry->sha256) {
+                    return ["fixtures.{$index}.sha256: файл на диске уже существует с другим содержимым (sha256 разошёлся — перезапись без ведома оператора запрещена)"];
+                }
+            }
+
+            $existingByCode = $this->fixtures->findByCode($entry->code);
+            if ($existingByCode !== null && $existingByCode->sha256 !== $entry->sha256) {
+                return ["fixtures.{$index}.code: код {$entry->code} уже занят эталоном с другим sha256"];
+            }
+
+            $wroteFile = false;
+
+            try {
+                if ($content !== null && ! $storage->exists($entry->storage_path)) {
+                    if ($storage->put($entry->storage_path, $content) !== true) {
+                        return ["fixtures.{$index}.storage_path: не удалось записать файл на диск ({$entry->storage_path})"];
+                    }
+                    $wroteFile = true;
+                }
+
+                $this->fixtures->storeOrUpdate($entry->code, [
+                    'source_format' => $entry->source_format,
+                    'storage_path' => $entry->storage_path,
+                    'disk' => $disk,
+                    'sha256' => $entry->sha256,
+                    'size_bytes' => $entry->size_bytes,
+                    'mime' => $entry->mime ?? 'application/octet-stream',
+                    'original_filename' => $entry->original_filename ?? basename((string) $entry->source_path),
+                    'source_path' => (string) $entry->source_path,
+                    'generator' => $entry->generator,
+                    'cluster_id' => $entry->cluster_id,
+                    'document_type' => $entry->document_type,
+                    'owner_document_type' => $entry->owner_document_type,
+                    'title' => $entry->title,
+                    'quirks' => $entry->quirks,
+                    'type_profile' => [
+                        'class' => $entry->class->value,
+                        'form' => $entry->form,
+                        'expected_estimates' => $entry->expected_estimates,
+                        'expected_rows' => $entry->expected_rows,
+                        'gold_source' => $entry->gold_source->value,
+                    ],
+                    'is_verified' => $entry->is_verified,
+                    'notes' => $entry->notes,
+                ]);
+            } catch (Throwable $e) {
+                if ($wroteFile) {
+                    try {
+                        $storage->delete($entry->storage_path);
+                    } catch (Throwable) {
+                        // Best-effort cleanup so original exception propagates.
+                    }
+                }
+
+                throw $e;
+            }
+
+            return [];
+        });
     }
 
     private function joinMessages(mixed $messages): string

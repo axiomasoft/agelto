@@ -41,7 +41,12 @@ use App\Models\User;
 use BackedEnum;
 use Closure;
 use Filament\Support\Contracts\HasLabel;
+use Filament\Tables\Table;
+use Illuminate\Contracts\Pagination\CursorPaginator;
+use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 final class AdminPresentation
 {
@@ -518,6 +523,94 @@ final class AdminPresentation
         return $scopeKey;
     }
 
+    private const string CACHE_BINDING = self::class.'.cache';
+
+    public static function clearCaches(): void
+    {
+        app()->forgetInstance(self::CACHE_BINDING);
+    }
+
+    public static function escapeLike(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+    }
+
+    /** @return array<int|string, string> */
+    public static function platformSelectOptions(?string $search = null, int $limit = 50): array
+    {
+        $query = Platform::query()->orderBy('name')->orderBy('id');
+
+        if (is_string($search) && trim($search) !== '') {
+            $pattern = '%'.self::escapeLike(trim($search)).'%';
+            $query->where(static function (Builder $builder) use ($pattern): void {
+                $builder->where('name', 'ilike', $pattern)
+                    ->orWhere('code', 'ilike', $pattern);
+            });
+        }
+
+        /** @var array<int|string, string> $options */
+        $options = $query->limit($limit)->pluck('name', 'id')->all();
+
+        return $options;
+    }
+
+    public static function platformSelectLabel(mixed $value): ?string
+    {
+        if (! is_numeric($value)) {
+            return null;
+        }
+
+        $name = Platform::query()->whereKey((int) $value)->value('name');
+
+        return is_string($name) && $name !== '' ? $name : null;
+    }
+
+    /** @param iterable<int|string, string> $scopeKeys */
+    public static function preloadPlatformScopeKeys(iterable $scopeKeys): void
+    {
+        $targets = [];
+
+        foreach ($scopeKeys as $scopeKey) {
+            $parts = explode(':', $scopeKey, 3);
+            if (count($parts) === 3 && $parts[1] === 'platform' && $parts[2] !== '') {
+                $targets[] = $parts[2];
+            }
+        }
+
+        self::preloadPlatformTargets($targets);
+    }
+
+    public static function preloadTablePlatformScopeKeys(Table $table): void
+    {
+        $records = $table->getRecords();
+        $cache = self::cache();
+
+        if ($cache->preloadedScopeRecordSets->offsetExists($records)) {
+            return;
+        }
+
+        $cache->preloadedScopeRecordSets[$records] = true;
+
+        $items = ($records instanceof Paginator || $records instanceof CursorPaginator)
+            ? $records->items()
+            : $records;
+
+        $scopeKeys = [];
+        foreach ($items as $record) {
+            $scopeKey = match (true) {
+                $record instanceof Model => $record->getAttribute('scope_key'),
+                is_array($record) => $record['scope_key'] ?? null,
+                default => null,
+            };
+
+            if (is_string($scopeKey) && $scopeKey !== '') {
+                $scopeKeys[] = $scopeKey;
+            }
+        }
+
+        self::preloadPlatformScopeKeys($scopeKeys);
+    }
+
     public static function userName(int|string|null $userId): ?string
     {
         if (! is_numeric($userId)) {
@@ -525,40 +618,86 @@ final class AdminPresentation
         }
 
         $id = (int) $userId;
-        /** @var array<int, string> $names */
-        static $names = [];
+        $cache = self::cache();
 
-        if (! isset($names[$id])) {
+        if (! array_key_exists($id, $cache->users)) {
             $name = User::query()->whereKey($id)->value('name');
-            if (is_string($name) && $name !== '') {
-                $names[$id] = $name;
-            }
+            $cache->users[$id] = is_string($name) && $name !== '' ? $name : "#{$id}";
         }
 
-        return $names[$id] ?? "#{$id}";
+        return $cache->users[$id];
     }
 
     private static function platformLabel(string $target): string
     {
-        /** @var array<string, string> $cache */
-        static $cache = [];
+        $cache = self::cache();
 
-        if (isset($cache[$target])) {
-            return $cache[$target];
+        if (! array_key_exists($target, $cache->platforms)) {
+            self::preloadPlatformTargets([$target]);
         }
 
-        $query = Platform::query()->where('code', $target);
-        if (ctype_digit($target)) {
-            $query->orWhere('id', (int) $target);
+        return $cache->platforms[$target] ?? $target;
+    }
+
+    /** @param iterable<int, string> $targets */
+    private static function preloadPlatformTargets(iterable $targets): void
+    {
+        $cache = self::cache();
+        $missing = [];
+        $ids = [];
+
+        foreach ($targets as $target) {
+            if ($target === '' || array_key_exists($target, $cache->platforms)) {
+                continue;
+            }
+
+            $missing[$target] = $target;
+
+            $intId = filter_var($target, FILTER_VALIDATE_INT);
+            if ($intId !== false && $intId > 0) {
+                $ids[] = $intId;
+            }
         }
 
-        $name = $query->value('name');
-        if (is_string($name) && $name !== '') {
+        if ($missing === []) {
+            return;
+        }
+
+        $codes = array_values($missing);
+        $ids = array_values(array_unique($ids));
+
+        $platforms = Platform::query()
+            ->where(static function (Builder $query) use ($codes, $ids): void {
+                $query->whereIn('code', $codes);
+                if ($ids !== []) {
+                    $query->orWhereIn('id', $ids);
+                }
+            })
+            ->get(['id', 'code', 'name']);
+
+        foreach ($platforms as $platform) {
+            $name = $platform->name;
             $short = str_contains($name, '(ЕИС)') ? 'ЕИС' : $name;
-
-            return $cache[$target] = $short;
+            $cache->platforms[$platform->code] = $short;
+            $cache->platforms[(string) $platform->id] = $short;
         }
 
-        return $target;
+        foreach ($missing as $target) {
+            if (! array_key_exists($target, $cache->platforms)) {
+                $cache->platforms[$target] = $target;
+            }
+        }
+    }
+
+    private static function cache(): AdminPresentationCache
+    {
+        if (! app()->bound(self::CACHE_BINDING)) {
+            app()->scoped(self::CACHE_BINDING, static fn (): AdminPresentationCache => new AdminPresentationCache);
+        }
+
+        /** @var AdminPresentationCache $cache */
+        $cache = app(self::CACHE_BINDING);
+
+        return $cache;
     }
 }

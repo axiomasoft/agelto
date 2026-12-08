@@ -17,6 +17,7 @@ use App\Models\Procurement\Ai\Fixture;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Navigation\NavigationItem;
+use Filament\Resources\Pages\EditRecord;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Resources\Resource;
@@ -98,7 +99,7 @@ class FixtureResource extends Resource
     /** @return array<NavigationItem> */
     public static function getRecordSubNavigation(Page $page): array
     {
-        assert($page instanceof ViewRecord);
+        assert($page instanceof ViewRecord || $page instanceof EditRecord);
 
         return [
             NavigationItem::make('Образец')

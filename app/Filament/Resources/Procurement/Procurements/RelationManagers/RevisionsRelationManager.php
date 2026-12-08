@@ -84,9 +84,14 @@ class RevisionsRelationManager extends RelationManager
 
     private function compareAction(): Action
     {
+        $canViewRevision = null;
+        $canOpenRevision = function () use (&$canViewRevision): bool {
+            return $canViewRevision ??= $this->getAuthorizationResponse(action: 'view')->allowed();
+        };
+
         return Action::make('comparePrevious')
             ->label('Сравнить с предыдущей')
-            ->authorize(fn (ProcurementRevision $record): bool => $this->getAuthorizationResponse(action: 'view', record: $record)->allowed())
+            ->authorize($canOpenRevision)
             ->visible(fn (ProcurementRevision $record): bool => $record->revision_number > 1)
             ->modalHeading('Изменения редакции')
             ->modalSubmitAction(false)

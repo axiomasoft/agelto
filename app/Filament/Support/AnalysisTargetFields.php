@@ -20,6 +20,7 @@ use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use Filament\Forms\Components\Select;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -30,36 +31,87 @@ use InvalidArgumentException;
 final class AnalysisTargetFields
 {
     /** @return array<string, array<string, string>> */
-    public static function modelOptions(): array
+    public static function modelOptions(?string $search = null, int $limit = 50): array
     {
+        $needle = is_string($search) ? trim($search) : '';
+
         $local = [];
         foreach (app(AnalysisProviderConnections::class)->profileOptions() as $key => $label) {
+            if ($needle !== '' && mb_stripos($label, $needle) === false && mb_stripos((string) $key, $needle) === false) {
+                continue;
+            }
             $local['profile:'.$key] = $label;
         }
 
-        $remote = config('llm.agenthub.enabled') === true
-            ? ExecutionTarget::query()->with(['account', 'model'])->agentHubSelectable()->orderBy('priority')
-                ->get()->mapWithKeys(fn (ExecutionTarget $target): array => [
+        $remote = [];
+        if (config('llm.agenthub.enabled') === true) {
+            $query = ExecutionTarget::query()->with(['account', 'model'])->agentHubSelectable();
+
+            if ($needle !== '') {
+                $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
+                $query->where(static function (Builder $builder) use ($pattern): void {
+                    $builder->where('remote_model_id', 'ilike', $pattern)
+                        ->orWhereHas('model', static function (Builder $modelQuery) use ($pattern): void {
+                            $modelQuery->where('display_name', 'ilike', $pattern)
+                                ->orWhere('model_key', 'ilike', $pattern);
+                        })
+                        ->orWhereHas('account', static function (Builder $accountQuery) use ($pattern): void {
+                            $accountQuery->where('label', 'ilike', $pattern)
+                                ->orWhere('remote_connection_id', 'ilike', $pattern);
+                        });
+                });
+            }
+
+            $remote = $query->orderBy('priority')
+                ->orderBy('id')
+                ->limit($limit)
+                ->get()
+                ->mapWithKeys(fn (ExecutionTarget $target): array => [
                     'agenthub:'.$target->id => self::formatTargetOption($target),
-                ])->all()
-            : [];
+                ])->all();
+        }
 
         return array_filter(['Настроенные модели' => $local, 'AgentHub' => $remote]);
     }
 
-    public static function formatTargetOption(ExecutionTarget $target): string
+    public static function modelOptionLabel(?string $value): ?string
+    {
+        if (! is_string($value) || $value === '') {
+            return null;
+        }
+
+        [$source, $id] = array_pad(explode(':', $value, 2), 2, '');
+
+        if ($source === 'profile') {
+            return app(AnalysisProviderConnections::class)->profileOptions()[$id] ?? null;
+        }
+
+        if ($source !== 'agenthub' || config('llm.agenthub.enabled') !== true || ! Str::isUuid($id)) {
+            return null;
+        }
+
+        $target = ExecutionTarget::query()->with(['account', 'model'])->agentHubSelectable()->find($id);
+
+        return $target !== null ? self::formatTargetOption($target) : null;
+    }
+
+    public static function formatTargetPricingSuffix(ExecutionTarget $target): string
     {
         $pricing = $target->effectivePricing();
         $input = $pricing['input_per_million_usd'] ?? null;
         $output = $pricing['output_per_million_usd'] ?? null;
-        $price = ($target->account?->billing_mode === 'metered_api') && is_string($input) && is_string($output)
+
+        return ($target->account?->billing_mode === 'metered_api') && is_string($input) && is_string($output)
             ? ' (≈ $'.$input.' вход / $'.$output.' выход за 1 млн токенов)'
             : '';
+    }
 
+    public static function formatTargetOption(ExecutionTarget $target): string
+    {
         return ($target->model->display_name ?? $target->remote_model_id)
             .' · '.($target->account->label ?? $target->account_id)
             .' ('.($target->account->remote_connection_id ?? 'default').')'
-            .$price;
+            .self::formatTargetPricingSuffix($target);
     }
 
     /** @return list<string> */
@@ -127,10 +179,13 @@ final class AnalysisTargetFields
         $fields[] = Select::make('model')
             ->label('Модель для анализа')
             ->searchable()
+            ->optionsLimit(50)
             ->live()
             ->visible($usesExplicitModel)
             ->required(static fn (Get $get): bool => $required && $usesExplicitModel($get))
             ->options(fn (): array => self::modelOptions())
+            ->getSearchResultsUsing(fn (string $search): array => self::modelOptions($search))
+            ->getOptionLabelUsing(fn (?string $value): ?string => self::modelOptionLabel($value))
             ->afterStateUpdated(fn (Set $set) => $set('effort', null));
 
         $fields[] = Select::make('effort')

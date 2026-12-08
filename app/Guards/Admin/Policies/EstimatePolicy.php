@@ -7,20 +7,58 @@ namespace App\Guards\Admin\Policies;
 use App\Guards\Admin\Permissions\EstimatePermission;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\User;
+use AzGuard\Contracts\Authorization\EvaluationContext;
+use AzGuard\Contracts\Authorization\FiltersAccessQueries;
+use AzGuard\Kernel\Decision\AccessPredicate;
+use AzGuard\Kernel\Decision\AccessRequest;
+use AzGuard\Kernel\Decision\Grant;
+use AzGuard\Kernel\Decision\RoleContribution;
 use AzGuard\Policies\Decides;
 use AzGuard\Policies\PolicyFor;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * Явный read-only gate витрины смет: без policy Filament разрешал гостю abilities по умолчанию,
  * несмотря на существующий каталог EstimatePermission.
  */
 #[PolicyFor(EstimatePermission::class)]
-final class EstimatePolicy
+final class EstimatePolicy implements FiltersAccessQueries
 {
+    public function predicate(
+        AccessRequest $request,
+        string $resourceType,
+        EvaluationContext $context,
+        Grant|RoleContribution|null $contribution = null,
+    ): AccessPredicate {
+        $user = $context->subjectModel();
+        if (! $user instanceof User) {
+            return AccessPredicate::policyResult(false);
+        }
+
+        return AccessPredicate::policyResult(match ($request->permission()->local()) {
+            EstimatePermission::ViewAny->value => $this->viewAny($user),
+            EstimatePermission::View->value => $this->view($user),
+            EstimatePermission::Create->value => $this->create($user),
+            EstimatePermission::Update->value => $this->update($user),
+            EstimatePermission::Delete->value => $this->delete($user),
+            EstimatePermission::Restore->value => $this->restore($user),
+            EstimatePermission::ForceDelete->value => $this->forceDelete($user),
+            EstimatePermission::Replicate->value => $this->replicate($user),
+            EstimatePermission::Reorder->value => $this->reorder($user),
+            default => false,
+        });
+    }
+
     #[Decides(EstimatePermission::ViewAny)]
     public function viewAny(User $user): bool
     {
         return $user->hasPermission(EstimatePermission::ViewAny);
+    }
+
+    #[Decides(EstimatePermission::View)]
+    public function view(User $user, ?Model $record = null): bool
+    {
+        return $user->hasPermission(EstimatePermission::View);
     }
 
     #[Decides(EstimatePermission::Create)]

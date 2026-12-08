@@ -65,6 +65,7 @@ final class ExecutionTargetResource extends Resource
                     ->label('Изменить доступность')
                     ->schema([Toggle::make('locally_enabled')->label('Разрешено в Agelto')])
                     ->using(function (ExecutionTarget $record, array $data): void {
+                        abort_unless(static::canEdit($record), 403);
                         $record->locally_enabled = (bool) ($data['locally_enabled'] ?? false);
                         $record->save();
                     }),

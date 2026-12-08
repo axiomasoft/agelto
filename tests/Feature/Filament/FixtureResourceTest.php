@@ -18,10 +18,23 @@ use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 use function Pest\Laravel\get;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
+
+function fixtureTestMinimalXlsx(string $marker = '1'): string
+{
+    $tmp = tempnam(sys_get_temp_dir(), 'fixture_xlsx_');
+    $zip = new ZipArchive;
+    $zip->open($tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
+    $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><!-- '.$marker.' --></workbook>');
+    $zip->close();
+    $bytes = (string) file_get_contents($tmp);
+    @unlink($tmp);
+
+    return $bytes;
+}
 
 test('форма создаёт запись со всеми обязательными полями — title и обе оси', function (): void {
     Storage::fake('local');
@@ -33,7 +46,7 @@ test('форма создаёт запись со всеми обязатель�
 
     Livewire::test(CreateFixture::class)
         ->fillForm([
-            'source' => UploadedFile::fake()->create('source.xlsx', 100),
+            'source' => UploadedFile::fake()->createWithContent('source.xlsx', fixtureTestMinimalXlsx('create')),
             'title' => 'Эталон КС-2 №1',
             'document_type' => AiDocumentType::Estimate->value,
             'owner_document_type' => AiDocumentType::Estimate->value,
@@ -63,7 +76,7 @@ test('форма отказывает без обязательного title', 
 
     Livewire::test(CreateFixture::class)
         ->fillForm([
-            'source' => UploadedFile::fake()->create('source.xlsx', 100),
+            'source' => UploadedFile::fake()->createWithContent('source.xlsx', fixtureTestMinimalXlsx('missing-title')),
             'title' => '',
             'document_type' => AiDocumentType::Estimate->value,
             'owner_document_type' => AiDocumentType::Estimate->value,

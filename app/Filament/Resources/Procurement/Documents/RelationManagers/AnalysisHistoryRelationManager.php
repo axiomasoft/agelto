@@ -30,6 +30,12 @@ final class AnalysisHistoryRelationManager extends RelationManager
 
     public function table(Table $table): Table
     {
+        $canViewAnalysis = null;
+        $canOpenAnalysis = static function () use (&$canViewAnalysis): bool {
+            return $canViewAnalysis ??= AnalysisResource::canViewAny()
+                && AnalysisResource::getAuthorizationResponse('view')->allowed();
+        };
+
         return $table
             ->modifyQueryUsing(function (Builder $query): Builder {
                 /** @var Builder<AnalysisRun> $query */
@@ -55,8 +61,8 @@ final class AnalysisHistoryRelationManager extends RelationManager
             ])
             ->recordActions([
                 Action::make('openResult')->label('Открыть результат')
-                    ->visible(fn (AnalysisRun $record): bool => self::resultUrl($record) !== null)
-                    ->url(fn (AnalysisRun $record): ?string => self::resultUrl($record)),
+                    ->visible(static fn (AnalysisRun $record): bool => $canOpenAnalysis() && self::resultUrl($record) !== null)
+                    ->url(static fn (AnalysisRun $record): ?string => $canOpenAnalysis() ? self::resultUrl($record) : null),
             ])
             ->defaultSort('started_at', 'desc')
             ->emptyStateHeading('Анализ документа ещё не запускался')
@@ -74,7 +80,7 @@ final class AnalysisHistoryRelationManager extends RelationManager
     {
         $result = $run->analyses->sortByDesc('id')->first();
 
-        return $result !== null && AnalysisResource::canView($result)
+        return $result !== null
             ? AnalysisResource::getUrl('view', ['record' => $result])
             : null;
     }

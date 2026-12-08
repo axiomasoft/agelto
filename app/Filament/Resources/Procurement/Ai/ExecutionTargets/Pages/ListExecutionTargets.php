@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\ExecutionTargets\Pages;
 
 use App\Filament\Resources\Procurement\Ai\ExecutionTargets\ExecutionTargetResource;
-use App\Services\Llm\AgentHub\AgentHubCatalogSynchronizer;
+use App\Jobs\Llm\SyncAgentHubCatalogJob;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
@@ -34,20 +34,20 @@ final class ListExecutionTargets extends ListRecords
                 ->authorize(fn (): Response => ExecutionTargetResource::getAuthorizationResponse('update'))
                 ->visible(fn (): bool => config('llm.agenthub.enabled') === true)
                 ->schema([Select::make('connection')->label('Соединение')->default('default')->required()
-                    ->options(fn (): array => collect(config()->array('llm.agenthub.connections'))->keys()->mapWithKeys(fn (int|string $key): array => [$key => (string) $key])->all())])
+                    ->options(fn (): array => collect(config()->array('llm.agenthub.connections'))->keys()->mapWithKeys(fn (int|string $key): array => [(string) $key => (string) $key])->all())])
                 ->action(function (array $data): void {
-                    try {
-                        $connection = $data['connection'] ?? null;
-                        if (! is_string($connection)) {
-                            throw new \InvalidArgumentException('Выберите соединение AgentHub.');
-                        }
-                        app(AgentHubCatalogSynchronizer::class)->sync($connection);
-                    } catch (\RuntimeException|\InvalidArgumentException|\JsonException $failure) {
-                        Notification::make()->title($failure->getMessage())->warning()->send();
+                    abort_unless(ExecutionTargetResource::getAuthorizationResponse('update')->allowed(), 403);
+
+                    $connection = $data['connection'] ?? null;
+                    $configuredConnections = array_map('strval', array_keys(config()->array('llm.agenthub.connections')));
+                    if (! is_string($connection) || $connection === '' || ($configuredConnections !== [] && ! in_array($connection, $configuredConnections, true))) {
+                        Notification::make()->title('Выберите соединение AgentHub.')->warning()->send();
 
                         return;
                     }
-                    Notification::make()->title('Каталог AgentHub синхронизирован')->success()->send();
+
+                    SyncAgentHubCatalogJob::dispatch($connection);
+                    Notification::make()->title("Синхронизация каталога AgentHub ({$connection}) поставлена в очередь")->success()->send();
                 }),
         ];
     }

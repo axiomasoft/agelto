@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Estimates;
 
+use App\Filament\Concerns\HasOwnerVisibilityQuery;
 use App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage;
 use App\Filament\Resources\Procurement\Estimates\Pages\ListEstimates;
 use App\Filament\Resources\Procurement\Estimates\Pages\ViewEstimate;
@@ -12,6 +13,7 @@ use App\Filament\Resources\Procurement\Estimates\RelationManagers\ItemsRelationM
 use App\Filament\Resources\Procurement\Estimates\Schemas\EstimateInfolist;
 use App\Filament\Resources\Procurement\Estimates\Tables\EstimatesTable;
 use App\Models\Procurement\Estimate\Estimate;
+use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -25,7 +27,7 @@ use Illuminate\Database\Eloquent\Model;
  * Read-only витрина смет с причинами неопределённости позиций. Доступны index и view;
  * create, edit и delete отсутствуют.
  */
-class EstimateResource extends Resource
+class EstimateResource extends Resource implements HasOwnerVisibilityQuery
 {
     use AuthorizesResource;
 
@@ -91,6 +93,14 @@ class EstimateResource extends Resource
             ]);
 
         return $query;
+    }
+
+    /**
+     * @return Builder<Estimate>
+     */
+    public static function ownerVisibilityQuery(): Builder
+    {
+        return FilamentGate::visible(static::class, Estimate::query()->publicPlatform());
     }
 
     public static function getRelations(): array

@@ -36,14 +36,19 @@ final class IncidentsTable
                     default => 'success',
                 }),
             TextColumn::make('scope_key')->label('Где произошёл')
-                ->formatStateUsing(fn (string $state): string => AdminPresentation::scopeKeyLabel($state))
+                ->formatStateUsing(static function (string $state, TextColumn $column): string {
+                    AdminPresentation::preloadTablePlatformScopeKeys($column->getTable());
+
+                    return AdminPresentation::scopeKeyLabel($state);
+                })
                 ->tooltip(fn (?string $state): ?string => $state)
                 ->searchable(),
             TextColumn::make('occurrences')->label('Повторов')->sortable(),
             TextColumn::make('last_seen_at')->label('Последнее появление')->dateTime()->sortable(),
             TextColumn::make('first_seen_at')->label('Первое появление')->dateTime()->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('acknowledged_by')->label('Принял')
-                ->formatStateUsing(fn (mixed $state): ?string => AdminPresentation::userName(is_numeric($state) ? (int) $state : null))
+                ->formatStateUsing(static fn (mixed $state, Incident $record): ?string => $record->acknowledgedBy->name
+                    ?? (is_numeric($state) ? "#{$state}" : null))
                 ->placeholder('—')
                 ->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('resolved_at')->label('Устранён')->dateTime()->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
@@ -54,18 +59,19 @@ final class IncidentsTable
             ->recordActions([
                 Action::make('acknowledge')
                     ->label('Принять')
-                    ->authorize(static fn (): bool => self::actor()->hasPermission(ProcessControlPermission::AcknowledgeIncident))
+                    ->authorize(static fn (): bool => self::canPerform(ProcessControlPermission::AcknowledgeIncident))
                     ->visible(static fn (Incident $record): bool => $record->state === 'open')
                     ->schema([
                         OperatorActionInput::versionField('acknowledge'),
                         Textarea::make('reason')->label('Причина')->required()->maxLength(OperatorActionInput::REASON_LIMIT),
                     ])
                     ->action(function (Action $action, Incident $record, array $data): void {
+                        $actor = self::authorizeActor(ProcessControlPermission::AcknowledgeIncident);
                         $id = $record->getKey();
                         $recordId = is_string($id) ? $id : '';
                         $version = OperatorActionInput::confirmedVersion($action, 'acknowledge', $recordId, $data);
                         $result = OperatorActionInput::attempt($action, fn (): OperatorCommandResult => app(ProcessOperatorCommands::class)->acknowledgeIncident(
-                            self::actor(), new ProcessUuid($recordId), $version, OperatorActionInput::reason($data),
+                            $actor, new ProcessUuid($recordId), $version, OperatorActionInput::reason($data),
                         ));
                         $notification = Notification::make();
                         if ($result->status->isSettled()) {
@@ -79,10 +85,18 @@ final class IncidentsTable
             ->defaultSort('last_seen_at', 'desc');
     }
 
-    private static function actor(): User
+    private static function canPerform(ProcessControlPermission $permission): bool
     {
         $user = Auth::user();
 
-        return $user instanceof User ? $user : throw new \LogicException('Process control requires an authenticated admin user.');
+        return $user instanceof User && $user->hasPermission($permission, panelId: 'admin');
+    }
+
+    private static function authorizeActor(ProcessControlPermission $permission): User
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User && $user->hasPermission($permission, panelId: 'admin'), 403);
+
+        return $user;
     }
 }

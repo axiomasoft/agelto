@@ -66,7 +66,7 @@ test('Process work history shows a bounded reason and absolute retry without pla
     app(WorkFinalizer::class)->finish(FinalizeFixtures::running($f['work']),
         new StageDeferred(DeferralReason::RateLimit, $retry));
     $record = WorkItem::query()->findOrFail($f['work']->value->value);
-    Livewire::test(ListWorkItems::class)->assertCanSeeTableRecords([$record])->assertSee('rate_limit')
+    Livewire::test(ListWorkItems::class)->assertCanSeeTableRecords([$record])->assertSee('Достигнут лимит запросов')
         ->assertTableColumnStateSet('execution_attempts', 1, $record);
     expect($record->due_at->getTimestamp())->toBeGreaterThanOrEqual($retry->value->getTimestamp())
         ->toBeLessThanOrEqual($retry->value->getTimestamp() + 60);

@@ -40,6 +40,18 @@ final class DocumentsTable
 {
     public static function configure(Table $table): Table
     {
+        $canViewProcurement = null;
+        $canOpenProcurement = static function () use (&$canViewProcurement): bool {
+            return $canViewProcurement ??= ProcurementResource::canViewAny()
+                && ProcurementResource::getAuthorizationResponse('view')->allowed();
+        };
+
+        $canViewDocument = null;
+        $canOpenDocument = static function () use (&$canViewDocument): bool {
+            return $canViewDocument ??= DocumentResource::canViewAny()
+                && DocumentResource::getAuthorizationResponse('view')->allowed();
+        };
+
         return $table
             ->columns([
                 TextColumn::make('title')->label('Название документа')->searchable()->wrap()->lineClamp(2)
@@ -51,8 +63,11 @@ final class DocumentsTable
                     ->sortable(),
                 DocumentResource::downloadColumn(),
                 TextColumn::make('procurement.title')->label('Закупка')->searchable()->wrap()->lineClamp(2)
-                    ->url(fn (Document $record): ?string => $record->procurement !== null && ProcurementResource::canView($record->procurement)
-                        ? ProcurementResource::getUrl('view', ['record' => $record->procurement]) : null)
+                    ->url(static fn (Document $record): ?string => $record->procurement !== null
+                        && $record->procurement->registry?->platform?->is_public === true
+                        && $canOpenProcurement()
+                        ? ProcurementResource::getUrl('view', ['record' => $record->procurement])
+                        : null)
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('status')->label('Статус')->badge()
                     ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
@@ -96,7 +111,9 @@ final class DocumentsTable
                         false: fn (Builder $query): Builder => $query->whereNull('removed_at'),
                     ),
             ])
-            ->recordUrl(fn (Document $record): string => DocumentResource::getUrl('view', ['record' => $record]))
+            ->recordUrl(static fn (Document $record): ?string => $canOpenDocument()
+                ? DocumentResource::getUrl('view', ['record' => $record])
+                : null)
             ->toolbarActions([
                 BulkActionGroup::make([
                     BulkAction::make('bulkLaunchAnalysis')

@@ -6,7 +6,9 @@ namespace App\Repositories\Procurement\Ai;
 
 use App\Enums\Procurement\Ai\GoldSource;
 use App\Models\Procurement\Ai\Fixture;
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\LazyCollection;
 
@@ -15,6 +17,35 @@ use Illuminate\Support\LazyCollection;
  */
 final readonly class FixtureStoreRepository
 {
+    private const string UPLOAD_LOCK_KEY = 'prc_ai_fixtures:upload';
+
+    /**
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function withUploadLock(Closure $callback): mixed
+    {
+        if (DB::getDriverName() === 'pgsql') {
+            if (DB::transactionLevel() > 0) {
+                DB::selectOne('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [self::UPLOAD_LOCK_KEY]);
+
+                return $callback();
+            }
+
+            DB::selectOne('SELECT pg_advisory_lock(hashtextextended(?, 0))', [self::UPLOAD_LOCK_KEY]);
+
+            try {
+                return $callback();
+            } finally {
+                DB::selectOne('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [self::UPLOAD_LOCK_KEY]);
+            }
+        }
+
+        return Cache::lock(self::UPLOAD_LOCK_KEY, 30)->block(10, $callback);
+    }
+
     public function findByCode(string $code): ?Fixture
     {
         return Fixture::query()->where('code', $code)->first();
@@ -23,6 +54,16 @@ final readonly class FixtureStoreRepository
     public function findBySha256(string $sha256): ?Fixture
     {
         return Fixture::query()->where('sha256', $sha256)->first();
+    }
+
+    /**
+     * Insert-only registration for new uploads; never overwrites an existing fixture code.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function createNew(array $attributes): Fixture
+    {
+        return Fixture::query()->create($attributes);
     }
 
     /**

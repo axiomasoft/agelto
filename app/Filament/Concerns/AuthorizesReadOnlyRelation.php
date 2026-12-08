@@ -48,8 +48,13 @@ trait AuthorizesReadOnlyRelation
             403,
         );
 
-        /** @var Builder<Model> $ownerQuery */
-        $ownerQuery = $resource::getEloquentQuery();
+        if (is_subclass_of($resource, HasOwnerVisibilityQuery::class)) {
+            $ownerQuery = $resource::ownerVisibilityQuery();
+        } else {
+            /** @var Builder<Model> $baseQuery */
+            $baseQuery = $resource::getEloquentQuery();
+            $ownerQuery = $baseQuery->setEagerLoads([]);
+        }
         abort_unless($ownerQuery->whereKey($owner->getKey())->exists(), 403);
     }
 }

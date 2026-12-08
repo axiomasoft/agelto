@@ -39,6 +39,12 @@ final class ChildDocumentsRelationManager extends RelationManager
 
     public function table(Table $table): Table
     {
+        $canViewDocument = null;
+        $canOpenDocument = static function () use (&$canViewDocument): bool {
+            return $canViewDocument ??= DocumentResource::canViewAny()
+                && DocumentResource::getAuthorizationResponse('view')->allowed();
+        };
+
         return $table
             ->modifyQueryUsing(static function (Builder $query): Builder {
                 /** @var Builder<Document> $query */
@@ -79,7 +85,7 @@ final class ChildDocumentsRelationManager extends RelationManager
                     ->tooltip(fn (?string $state): ?string => $state)
                     ->description(fn (Document $record): ?string => $record->latestVersion?->archive_entry_path
                         ?: ($record->parentDocument !== null ? 'Из: '.$record->parentDocument->title : null))
-                    ->url(fn (Document $record): ?string => DocumentResource::canView($record)
+                    ->url(static fn (Document $record): ?string => $canOpenDocument()
                         ? DocumentResource::getUrl('view', ['record' => $record])
                         : null),
                 TextColumn::make('archive_depth')
@@ -167,8 +173,8 @@ final class ChildDocumentsRelationManager extends RelationManager
 
                         return null;
                     })
-                    ->url(static function (Document $record): ?string {
-                        if ($record->deduplicatedByDocument === null || ! DocumentResource::canView($record->deduplicatedByDocument)) {
+                    ->url(static function (Document $record) use ($canOpenDocument): ?string {
+                        if ($record->deduplicatedByDocument === null || ! $canOpenDocument()) {
                             return null;
                         }
 
@@ -184,8 +190,8 @@ final class ChildDocumentsRelationManager extends RelationManager
                     ->label('Открыть')
                     ->icon(Heroicon::ArrowTopRightOnSquare)
                     ->color('gray')
-                    ->visible(fn (Document $record): bool => DocumentResource::canView($record))
-                    ->url(fn (Document $record): string => DocumentResource::getUrl('view', ['record' => $record])),
+                    ->visible(static fn (): bool => $canOpenDocument())
+                    ->url(static fn (Document $record): string => DocumentResource::getUrl('view', ['record' => $record])),
             ])
             ->defaultSort('id')
             ->emptyStateHeading('Вложенных файлов нет')

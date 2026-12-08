@@ -175,9 +175,8 @@ test('canonical payload page selects only exact run linked UUIDs and distinguish
         ->assertCanSeeTableRecords([$call])
         ->set('call', $call->physical_call_id)
         ->assertSee('finishReason')
-        ->assertSee('Ссылки на payload нет');
-    expect($page->instance()->selectedCall()->physical_call_id)->toBe($call->physical_call_id)
-        ->and($page->instance()->requestPayload($call)->available)->toBeFalse();
+        ->assertDontSee('>Request<', escape: false);
+    expect($page->instance()->selectedCall()->physical_call_id)->toBe($call->physical_call_id);
     $page->set('call', LedgerFixtures::uuid()->value);
     expect($page->instance()->selectedCall())->toBeNull();
     Storage::disk($call->receipt_disk)->delete($call->receipt_key);

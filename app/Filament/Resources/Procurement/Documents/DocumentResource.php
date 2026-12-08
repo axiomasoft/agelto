@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Documents;
 
 use App\Dto\Procurement\Network\Http\SafeUrl;
+use App\Filament\Concerns\HasOwnerVisibilityQuery;
 use App\Filament\Resources\Procurement\Documents\Pages\ListDocuments;
 use App\Filament\Resources\Procurement\Documents\Pages\ViewDocument;
 use App\Filament\Resources\Procurement\Documents\RelationManagers\AnalysisHistoryRelationManager;
@@ -12,6 +13,7 @@ use App\Filament\Resources\Procurement\Documents\RelationManagers\ChildDocuments
 use App\Filament\Resources\Procurement\Documents\Schemas\DocumentInfolist;
 use App\Filament\Resources\Procurement\Documents\Tables\DocumentsTable;
 use App\Models\Procurement\Document\Document;
+use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -23,7 +25,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 
-final class DocumentResource extends Resource
+final class DocumentResource extends Resource implements HasOwnerVisibilityQuery
 {
     use AuthorizesResource;
 
@@ -67,6 +69,14 @@ final class DocumentResource extends Resource
             ->withCount(['estimates', 'childDocuments']);
 
         return $query;
+    }
+
+    /**
+     * @return Builder<Document>
+     */
+    public static function ownerVisibilityQuery(): Builder
+    {
+        return FilamentGate::visible(self::class, Document::query()->procurementCatalog());
     }
 
     public static function getPages(): array

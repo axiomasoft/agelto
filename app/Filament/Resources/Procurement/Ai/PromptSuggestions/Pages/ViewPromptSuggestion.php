@@ -14,6 +14,9 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Support\Components\Attributes\Exposed;
+use Filament\Support\Components\Attributes\Unexposed;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 
 /**
@@ -29,6 +32,30 @@ use Illuminate\Support\Facades\Auth;
 class ViewPromptSuggestion extends ViewRecord
 {
     protected static string $resource = PromptSuggestionResource::class;
+
+    private ?string $hydratedMountedActionName = null;
+
+    #[Unexposed]
+    public function hydrate(): void
+    {
+        parent::hydrate();
+
+        $this->hydratedMountedActionName = $this->resolveLastMountedActionName();
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     */
+    #[Exposed]
+    public function callMountedAction(array $arguments = []): mixed
+    {
+        $actionName = $this->hydratedMountedActionName ?? $this->resolveLastMountedActionName();
+        if (in_array($actionName, ['approve', 'reject'], true)) {
+            abort_unless($this->canDecide(), 403);
+        }
+
+        return parent::callMountedAction($arguments);
+    }
 
     protected function getHeaderActions(): array
     {
@@ -100,11 +127,7 @@ class ViewPromptSuggestion extends ViewRecord
      */
     private function decide(callable $decision, string $successMessage): void
     {
-        if (! $this->canDecide()) {
-            Notification::make()->title('Недостаточно прав для решения по предложению')->danger()->send();
-
-            return;
-        }
+        abort_unless($this->canDecide(), 403);
 
         try {
             $decision((int) Auth::id());
@@ -120,6 +143,15 @@ class ViewPromptSuggestion extends ViewRecord
     private function canDecide(): bool
     {
         return Auth::user()?->hasPermission(PromptSuggestionPermission::Update) ?? false;
+    }
+
+    private function resolveLastMountedActionName(): ?string
+    {
+        $mounted = Arr::last($this->mountedActions ?? []);
+
+        return is_array($mounted) && is_string($mounted['name'] ?? null)
+            ? $mounted['name']
+            : null;
     }
 
     private function isPending(PromptSuggestion $suggestion): bool

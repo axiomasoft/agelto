@@ -16,6 +16,7 @@ use App\Models\Procurement\Ai\PromptSuggestion;
 use App\Models\User;
 use Livewire\Livewire;
 use Symfony\Component\Finder\Finder;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
@@ -200,9 +201,12 @@ test('оператор действий не видит, а прямой выз�
         ->assertActionHidden('approve')
         ->assertActionHidden('reject');
 
-    $test->instance()->getAction(['approve'])->call(['decision_note' => null]);
-
-    $test->assertNotified('Недостаточно прав для решения по предложению');
+    try {
+        $test->instance()->getAction(['approve'])->call(['decision_note' => null]);
+        test()->fail('Expected HTTP 403 abort when deciding prompt suggestion without update permission.');
+    } catch (HttpException $exception) {
+        expect($exception->getStatusCode())->toBe(403);
+    }
 
     expect($suggestion->refresh()->status)->toBe(PromptSuggestionStatus::Pending);
 });

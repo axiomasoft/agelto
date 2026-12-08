@@ -28,7 +28,7 @@ class EventsRelationManager extends RelationManager
     {
         return $table
             ->recordTitleAttribute('occurred_at')
-            ->modifyQueryUsing(static fn (Builder $query): Builder => $query->orderByDesc('occurred_at')->orderByDesc('id'))
+            ->modifyQueryUsing(static fn (Builder $query): Builder => $query->with('ruleVersion')->orderByDesc('occurred_at')->orderByDesc('id'))
             ->columns([
                 TextColumn::make('occurred_at')
                     ->label('Когда')

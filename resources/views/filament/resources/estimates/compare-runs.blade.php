@@ -7,27 +7,29 @@
                 @foreach (['model_label' => 'Модель', 'id' => 'Разбор', 'estimate_count' => 'Смет', 'sections' => 'Разделов',
                     'expected' => 'Ожидалось строк', 'extracted' => 'Извлечено строк', 'validation' => 'Валидация', 'notes' => 'Замечания',
                     'marked' => 'Строк с пометками', 'total' => 'Общая сумма', 'total_tokens' => 'Токены'] as $field => $label)
-                    <tr><th scope="row">{{ $label }}</th><td>{{ $left->$field ?? '—' }}</td><td>{{ $right->$field ?? '—' }}</td></tr>
+                    <tr><th scope="row">{{ $label }}</th><td>{{ $left?->$field ?? '—' }}</td><td>{{ $right?->$field ?? '—' }}</td></tr>
                 @endforeach
                 <tr><th scope="row">Покрытие строк</th>
                     @foreach ([$left, $right] as $run)
                         <td>
-                            @if (str_contains((string) $run->validation, 'valid_unverified_coverage'))
+                            @if ($run === null)
+                                —
+                            @elseif (str_contains((string) ($run->validation ?? ''), 'valid_unverified_coverage'))
                                 <x-filament::badge color="warning">Полнота покрытия не подтверждена</x-filament::badge>
                             @else
-                                {{ $run->expected === null ? 'Число позиций не установлено' : $run->extracted.' из '.$run->expected }}
+                                {{ $run->expected === null ? 'Число позиций не установлено' : ($run->extracted ?? 0).' из '.$run->expected }}
                             @endif
                         </td>
                     @endforeach
                 </tr>
                 <tr><th scope="row">Стоимость разбора</th>
                     @foreach ([$left, $right] as $run)
-                        <td>{{ $run->cost_micros !== null && $run->cost_currency ? \App\Services\Llm\ReportMoney::format($run->cost_micros, $run->cost_currency) : '—' }}</td>
+                        <td>{{ $run !== null && $run->cost_micros !== null && $run->cost_currency ? \App\Services\Llm\ReportMoney::format($run->cost_micros, $run->cost_currency) : '—' }}</td>
                     @endforeach
                 </tr>
                 <tr><th scope="row">Итоги по сметам</th>
                     @foreach ([$left, $right] as $run)
-                        <td>@forelse ($totals->get($run->id, []) as $total)
+                        <td>@forelse ($run !== null ? $totals->get($run->id, []) : [] as $total)
                             <div>№{{ $total->ordinal }} · {{ $total->label }} · {{ $total->amount }} {{ $total->currency }}</div>
                         @empty — @endforelse</td>
                     @endforeach
@@ -35,6 +37,11 @@
             </tbody>
         </table>
     </div>
+    @if (isset($totalsPaginator) && ($totalsPaginator->hasPages() || $totalsPaginator->currentPage() > 1))
+        <div class="my-2">
+            {{ $totalsPaginator->links() }}
+        </div>
+    @endif
     <div class="overflow-x-auto">
         <table class="w-full text-start">
             <caption>Сопоставление позиций</caption>

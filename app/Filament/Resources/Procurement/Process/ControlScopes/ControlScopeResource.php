@@ -12,6 +12,8 @@ use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * Control authority Process-ядра: что приостановлено оператором и кем. Только чтение; Pause/Resume
@@ -40,6 +42,15 @@ final class ControlScopeResource extends Resource
     public static function table(Table $table): Table
     {
         return ControlScopesTable::configure($table);
+    }
+
+    /**
+     * @param  Builder<Model>  $query
+     * @return Builder<Model>
+     */
+    protected static function modifyEloquentQuery(Builder $query): Builder
+    {
+        return $query->with('changedBy');
     }
 
     public static function canCreate(): bool

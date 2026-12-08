@@ -216,6 +216,11 @@
                 <div class="text-sm text-gray-500">LLM-аккаунты пока не настроены.</div>
             @endforelse
         </div>
+        @if ($data['llm_accounts']->hasPages())
+            <div class="mt-4">
+                {{ $data['llm_accounts']->links() }}
+            </div>
+        @endif
     </x-filament::section>
 
     {{-- 5. Desktop Workstations & Download Queue --}}
@@ -260,6 +265,11 @@
                 </tbody>
             </table>
         </div>
+        @if ($data['workstations']->hasPages())
+            <div class="mt-4">
+                {{ $data['workstations']->links() }}
+            </div>
+        @endif
     </x-filament::section>
 
     {{-- 6. Recent Failures & Arithmetic Discrepancies --}}
@@ -305,12 +315,17 @@
                         </tr>
                     </thead>
                     <tbody>
+                        @php($canViewEstimate = \App\Filament\Resources\Procurement\Estimates\EstimateResource::canViewAny())
                         @forelse ($data['recent_discrepancy_estimates'] as $item)
                             <tr class="border-b dark:border-gray-800">
                                 <td class="p-2">
-                                    <a class="text-primary-600 underline" href="{{ \App\Filament\Resources\Procurement\Estimates\EstimateResource::getUrl('view', ['record' => $item['id']]) }}">
-                                        {{ $item['estimate_number'] ? 'Смета №'.$item['estimate_number'] : 'Смета #'.$item['id'] }}
-                                    </a>
+                                    @if ($canViewEstimate)
+                                        <a class="text-primary-600 underline" href="{{ \App\Filament\Resources\Procurement\Estimates\EstimateResource::getUrl('view', ['record' => $item['id']]) }}">
+                                            {{ $item['estimate_number'] ? 'Смета №'.$item['estimate_number'] : 'Смета #'.$item['id'] }}
+                                        </a>
+                                    @else
+                                        <span>{{ $item['estimate_number'] ? 'Смета №'.$item['estimate_number'] : 'Смета #'.$item['id'] }}</span>
+                                    @endif
                                 </td>
                                 <td class="p-2 font-mono">{{ $item['total_amount'] ?? '—' }} {{ $item['currency'] ?? '' }}</td>
                                 <td class="p-2 font-mono text-xs">{{ $item['updated_at'] }}</td>

@@ -12,6 +12,8 @@ use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * Инциденты Process-ядра (handler hold, исчерпанный fault budget и т.п.). Только чтение;
@@ -42,9 +44,22 @@ final class IncidentResource extends Resource
         return IncidentsTable::configure($table);
     }
 
+    /**
+     * @param  Builder<Model>  $query
+     * @return Builder<Model>
+     */
+    protected static function modifyEloquentQuery(Builder $query): Builder
+    {
+        return $query->with('acknowledgedBy');
+    }
+
     public static function getNavigationBadge(): ?string
     {
-        $open = Incident::query()->where('state', 'open')->count();
+        if (! self::canViewAny()) {
+            return null;
+        }
+
+        $open = self::getEloquentQuery()->where('state', 'open')->count();
 
         return $open > 0 ? (string) $open : null;
     }

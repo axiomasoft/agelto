@@ -21,6 +21,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 
@@ -34,7 +35,9 @@ class ViewAnalysis extends ViewRecord
 
     public function getBreadcrumb(): string
     {
-        return Str::limit((string) $this->getRecordTitle(), 60);
+        $title = $this->getRecordTitle();
+
+        return Str::limit($title instanceof Htmlable ? strip_tags($title->toHtml()) : $title, 60);
     }
 
     protected function getHeaderActions(): array
@@ -76,6 +79,7 @@ class ViewAnalysis extends ViewRecord
             ->visible(fn (Analysis $record): bool => $record->status === AnalysisStatus::Succeeded
                 && $record->review_status !== ReviewStatus::Approved)
             ->action(function (Analysis $record): void {
+                abort_unless(AnalysisResource::canEdit($record), 403);
                 $changed = app(ReviewAnalysisAction::class)->approve(analysisId: $record->id, reviewerId: (int) Auth::id());
                 $record->refresh();
                 if (! $changed) {
@@ -125,6 +129,7 @@ class ViewAnalysis extends ViewRecord
                     ->label('Применять ко всем документам этого типа'),
             ])
             ->action(function (Analysis $record, array $data): void {
+                abort_unless(AnalysisResource::canEdit($record), 403);
                 $changed = app(ReviewAnalysisAction::class)->rejectWithCorrection(
                     analysisId: $record->id,
                     reviewerId: (int) Auth::id(),
@@ -159,6 +164,7 @@ class ViewAnalysis extends ViewRecord
             ->requiresConfirmation()
             ->visible(fn (Analysis $record): bool => in_array($record->status, [AnalysisStatus::Succeeded, AnalysisStatus::Failed], strict: true))
             ->action(function (Analysis $record): void {
+                abort_unless(AnalysisResource::canEdit($record), 403);
                 $actor = Auth::id();
                 abort_unless(is_int($actor), 403);
                 try {

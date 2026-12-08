@@ -1,23 +1,18 @@
 <x-filament-panels::page>
     {{ $this->table }}
 
-    @php($call = $this->selectedCall())
-
-    @if ($call)
+    @if ($selectedCall && $responsePayload)
         <div class="fi-section mt-6 rounded-xl bg-white p-6 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
             <h2 class="text-base font-semibold">
-                {{ $call->purpose }} · {{ $call->model }} · {{ $call->called_at?->toDateTimeString() }}
+                {{ $selectedCall->purpose }} · {{ $selectedCall->model }} · {{ $selectedCall->called_at?->toDateTimeString() }}
             </h2>
 
-            <div class="mt-4 grid gap-6 md:grid-cols-2">
-                <div>
-                    <h3 class="mb-2 text-sm font-medium">Request</h3>
-                    @include('filament.pages.partials.final-prompt-payload', ['payload' => $this->requestPayload($call)])
-                </div>
-                <div>
-                    <h3 class="mb-2 text-sm font-medium">Response</h3>
-                    @include('filament.pages.partials.final-prompt-payload', ['payload' => $this->responsePayload($call)])
-                </div>
+            <div class="mt-4">
+                <h3 class="mb-2 text-sm font-medium">Ответ провайдера (Response)</h3>
+                @include('filament.pages.partials.final-prompt-payload', ['payload' => $responsePayload])
+                <p class="mt-3 text-xs text-gray-500">
+                    Канонический журнал хранит только верифицированные квитанции ответов; сырой текст запроса не реконструируется.
+                </p>
             </div>
         </div>
     @else

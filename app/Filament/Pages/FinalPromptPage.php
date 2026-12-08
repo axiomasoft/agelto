@@ -18,6 +18,7 @@ use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 
 /** Authorized canonical-call history and verified response body; no reconstructed request is claimed as sent. */
@@ -34,6 +35,7 @@ final class FinalPromptPage extends Page implements HasTable
 
     protected string $view = 'filament.pages.final-prompt-page';
 
+    #[Locked]
     public string $run;
 
     #[Url]
@@ -41,6 +43,7 @@ final class FinalPromptPage extends Page implements HasTable
 
     public function mount(string $run): void
     {
+        abort_unless(self::canAccess(), 403);
         abort_unless(Str::isUuid($run), 404);
         $this->run = $run;
     }
@@ -53,7 +56,9 @@ final class FinalPromptPage extends Page implements HasTable
     public function table(Table $table): Table
     {
         return $table
-            ->query(fn (): Builder => app(AnalysisCallReadRepository::class)->forRun($this->run))
+            ->query(fn (): Builder => self::canAccess()
+                ? app(AnalysisCallReadRepository::class)->forRun($this->run)
+                : LlmCall::query()->whereRaw('false'))
             ->columns([
                 TextColumn::make('purpose')
                     ->label('Назначение')
@@ -79,7 +84,9 @@ final class FinalPromptPage extends Page implements HasTable
             ->recordActions([
                 Action::make('select')
                     ->label('Показать')
+                    ->authorize(fn (): bool => self::canAccess())
                     ->action(function (LlmCall $record): void {
+                        abort_unless(static::canAccess(), 403);
                         $this->call = $record->physical_call_id;
                     }),
             ]);
@@ -87,20 +94,23 @@ final class FinalPromptPage extends Page implements HasTable
 
     public function selectedCall(): ?LlmCall
     {
-        if ($this->call === null || ! Str::isUuid($this->call)) {
+        if (! self::canAccess() || $this->call === null || ! Str::isUuid($this->call)) {
             return null;
         }
 
         return app(AnalysisCallReadRepository::class)->findInRun($this->call, $this->run);
     }
 
-    public function requestPayload(LlmCall $call): StoredPayload
+    /** @return array{selectedCall: ?LlmCall, responsePayload: ?StoredPayload} */
+    protected function getViewData(): array
     {
-        return StoredPayload::absent();
-    }
+        abort_unless(self::canAccess(), 403);
 
-    public function responsePayload(LlmCall $call): StoredPayload
-    {
-        return app(LlmPayloadReader::class)->receipt($call);
+        $call = $this->selectedCall();
+
+        return [
+            'selectedCall' => $call,
+            'responsePayload' => $call !== null ? app(LlmPayloadReader::class)->receipt($call) : null,
+        ];
     }
 }

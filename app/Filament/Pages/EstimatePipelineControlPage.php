@@ -25,10 +25,12 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Livewire\WithPagination;
 
 /**
  * Operator control center for estimate parsing pipeline telemetry, queue/lane pools,
@@ -37,6 +39,7 @@ use InvalidArgumentException;
 final class EstimatePipelineControlPage extends Page
 {
     use AuthorizesPage;
+    use WithPagination;
 
     protected static ?string $slug = 'estimate-pipeline-control';
 
@@ -80,14 +83,24 @@ final class EstimatePipelineControlPage extends Page
      *     recent_failures: list<array{id: string, stage: string, state: string, reason_code: string, document_id: ?int, updated_at: string, transition_seq: int}>,
      *     discrepancy_flagged_count: int,
      *     recent_discrepancy_estimates: list<array{id: int, estimate_number: ?string, total_amount: ?string, currency: ?string, procurement_id: ?int, document_id: ?int, updated_at: string}>,
-     *     workstations: list<array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}>,
+     *     workstations: LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}>,
      *     desktop_queue: array{pending: int, leased: int, uploaded: int, completed: int, failed: int, active_total: int},
-     *     llm_accounts: EloquentCollection<int, LlmAccount>,
+     *     llm_accounts: LengthAwarePaginator<int, LlmAccount>,
      * }
      */
     public function telemetry(): array
     {
-        return app(EstimatePipelineTelemetryService::class)->snapshot();
+        abort_unless(self::canAccess(), 403);
+
+        $rawAccountsPage = $this->getPage('accountsPage');
+        $rawWorkstationsPage = $this->getPage('workstationsPage');
+
+        return app(EstimatePipelineTelemetryService::class)->snapshot(
+            accountsPage: is_numeric($rawAccountsPage) ? max(1, (int) $rawAccountsPage) : 1,
+            accountsPerPage: 12,
+            workstationsPage: is_numeric($rawWorkstationsPage) ? max(1, (int) $rawWorkstationsPage) : 1,
+            workstationsPerPage: 15,
+        );
     }
 
     public function setAutoDownload(bool $enabled): void
@@ -228,15 +241,10 @@ final class EstimatePipelineControlPage extends Page
                         ->label('Аккаунт LLM')
                         ->required()
                         ->searchable()
-                        ->options(function (): array {
-                            $accounts = app(EstimatePipelineTelemetryService::class)->snapshot()['llm_accounts'];
-                            $options = [];
-                            foreach ($accounts as $account) {
-                                $options[$account->id] = $account->label.' ('.$account->execution_via.')';
-                            }
-
-                            return $options;
-                        }),
+                        ->optionsLimit(50)
+                        ->options(static fn (): array => self::topUpAccountOptions())
+                        ->getSearchResultsUsing(static fn (string $search): array => self::topUpAccountOptions($search))
+                        ->getOptionLabelUsing(static fn (?string $value): ?string => self::topUpAccountLabel($value)),
                     TextInput::make('amount_usd')
                         ->label('Сумма пополнения, USD')
                         ->required()
@@ -293,6 +301,44 @@ final class EstimatePipelineControlPage extends Page
         }
 
         return '$'.bcdiv((string) $micros, '1000000', 2);
+    }
+
+    /** @return array<string, string> */
+    private static function topUpAccountOptions(?string $search = null, int $limit = 50): array
+    {
+        $query = LlmAccount::query();
+        $needle = is_string($search) ? trim($search) : '';
+
+        if ($needle !== '') {
+            $pattern = '%'.AdminPresentation::escapeLike($needle).'%';
+            $query->where(static function (Builder $builder) use ($pattern): void {
+                $builder->where('label', 'ilike', $pattern)
+                    ->orWhere('execution_via', 'ilike', $pattern);
+            });
+        }
+
+        $accounts = $query->orderBy('label')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get(['id', 'label', 'execution_via']);
+
+        $options = [];
+        foreach ($accounts as $account) {
+            $options[$account->id] = $account->label.' ('.$account->execution_via.')';
+        }
+
+        return $options;
+    }
+
+    private static function topUpAccountLabel(?string $value): ?string
+    {
+        if (! is_string($value) || ! Str::isUuid($value)) {
+            return null;
+        }
+
+        $account = LlmAccount::query()->whereKey($value)->first(['id', 'label', 'execution_via']);
+
+        return $account !== null ? $account->label.' ('.$account->execution_via.')' : null;
     }
 
     private function actor(): User

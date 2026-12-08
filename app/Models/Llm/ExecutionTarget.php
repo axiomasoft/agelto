@@ -123,9 +123,7 @@ final class ExecutionTarget extends Model
         $query->selectable()
             ->whereHas('account', static function (Builder $accountQuery): void {
                 /** @var Builder<LlmAccount> $accountQuery */
-                $accountQuery->whereIn('execution_via', ['agenthub_cli', 'agenthub_api'])
-                    ->whereRaw("remote_connection_id IS NOT NULL AND remote_connection_id <> ''")
-                    ->whereRaw("remote_account_id IS NOT NULL AND remote_account_id::text <> ''");
+                $accountQuery->agentHubSelectable();
             });
     }
 

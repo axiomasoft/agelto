@@ -8,6 +8,7 @@ use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\User;
 use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
@@ -40,7 +41,10 @@ test('без analysis.create действие «Прогнать» не видн
     // закрытия эксплуатирует Action::call() в обход Livewire-пайплайна, эмулируя устаревшую
     // карточку (клик до перерендера) — тот самый случай, для которого Implementation Rule 7
     // требует проверку И внутри действия, не только в visible().
-    $test->instance()->getAction(['run'])->call();
-
-    $test->assertNotified('Недостаточно прав для запуска прогона');
+    try {
+        $test->instance()->getAction(['run'])->call();
+        test()->fail('Expected HTTP 403 abort when running fixture without analysis.create.');
+    } catch (HttpException $exception) {
+        expect($exception->getStatusCode())->toBe(403);
+    }
 });

@@ -88,6 +88,16 @@ final class Analysis extends Model
     /** @use HasFactory<AnalysisFactory> */
     use HasFactory;
 
+    private bool $screeningMemoLoaded = false;
+
+    private ?string $screeningMemoRaw = null;
+
+    private mixed $screeningMemoCast = null;
+
+    private ?AnalysisStep $screeningMemoStep = null;
+
+    private ?StoredScreeningResult $screeningMemoValue = null;
+
     protected function casts(): array
     {
         return [
@@ -263,6 +273,33 @@ final class Analysis extends Model
     }
 
     public function storedScreeningResult(): ?StoredScreeningResult
+    {
+        $step = $this->step;
+        $raw = $this->attributes['result'] ?? null;
+        $rawKey = is_string($raw) ? $raw : null;
+        $castKey = $this->classCastCache['result'] ?? null;
+
+        if (
+            $this->screeningMemoLoaded
+            && $this->screeningMemoStep === $step
+            && $this->screeningMemoRaw === $rawKey
+            && $this->screeningMemoCast === $castKey
+        ) {
+            return $this->screeningMemoValue;
+        }
+
+        $computed = $this->computeStoredScreeningResult();
+
+        $this->screeningMemoLoaded = true;
+        $this->screeningMemoStep = $step;
+        $this->screeningMemoRaw = is_string($this->attributes['result'] ?? null) ? $this->attributes['result'] : null;
+        $this->screeningMemoCast = $this->classCastCache['result'] ?? null;
+        $this->screeningMemoValue = $computed;
+
+        return $computed;
+    }
+
+    private function computeStoredScreeningResult(): ?StoredScreeningResult
     {
         if ($this->step !== AnalysisStep::Screening || $this->result === null) {
             return null;

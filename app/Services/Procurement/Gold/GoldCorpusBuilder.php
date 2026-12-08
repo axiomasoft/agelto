@@ -149,11 +149,11 @@ final readonly class GoldCorpusBuilder
      */
     private function processFixture(Fixture $fixture, string $goldDir, string $disk, bool $dryRun): array
     {
-        if ($fixture->profileClass() === FixtureClass::Negative || $fixture->profileGoldSource() === GoldSource::None) {
+        if ($fixture->effectiveClass() === FixtureClass::Negative || $fixture->effectiveGoldSource() === GoldSource::None) {
             return $this->reportRow($fixture, 'skipped', 'негатив, extraction-gold не предусмотрен');
         }
 
-        if ($fixture->profileGoldSource() === GoldSource::LlmAssisted) {
+        if ($fixture->effectiveGoldSource() === GoldSource::LlmAssisted) {
             return $this->reportRow($fixture, 'skipped', 'gold готовится вручную с помощью LLM');
         }
 

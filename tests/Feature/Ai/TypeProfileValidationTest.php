@@ -17,7 +17,6 @@ use Livewire\Livewire;
 use Tests\Support\Doubles\ExtractionlessAnalyzer;
 
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\artisan;
 
 // PHP-роли зеркалятся в таблицу roles до назначения (class_name → assignRole).
 
@@ -70,9 +69,18 @@ test('анализатор без реализации интерфейса не
     $operator->assignRole(OperatorRole::class);
     actingAs($operator);
 
+    $tmp = tempnam(sys_get_temp_dir(), 'tp_xlsx_');
+    $zip = new ZipArchive;
+    $zip->open($tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
+    $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>');
+    $zip->close();
+    $xlsxBytes = (string) file_get_contents($tmp);
+    @unlink($tmp);
+
     Livewire::test(CreateFixture::class)
         ->fillForm([
-            'source' => UploadedFile::fake()->create('source.xlsx', 100),
+            'source' => UploadedFile::fake()->createWithContent('source.xlsx', $xlsxBytes),
             'title' => 'Эталон без валидатора профиля',
             'document_type' => AiDocumentType::Estimate->value,
             'owner_document_type' => AiDocumentType::Estimate->value,

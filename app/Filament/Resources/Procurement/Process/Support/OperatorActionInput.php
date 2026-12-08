@@ -8,6 +8,7 @@ use App\Dto\Procurement\Process\Governance\OperatorCommandResult;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Notifications\Notification;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 
@@ -23,12 +24,12 @@ final class OperatorActionInput
 
     public const int REASON_LIMIT = 200;
 
-    public static function versionField(string $actionName): Hidden
+    public static function versionField(string $actionName, string $versionAttribute = 'transition_seq'): Hidden
     {
         return Hidden::make(self::FIELD)->required()->default(
-            static function (Model $record) use ($actionName): string {
+            static function (Model $record) use ($actionName, $versionAttribute): string {
                 $key = $record->getKey();
-                $version = $record->getAttribute('transition_seq');
+                $version = $record->getAttribute($versionAttribute);
 
                 return self::issue(
                     $actionName,
@@ -101,7 +102,7 @@ final class OperatorActionInput
     private static function signature(string $actionName, string $recordId, int $version, string $userId): string
     {
         $key = config('app.key');
-        if (! is_string($key)) {
+        if (! is_string($key) || $key === '') {
             throw new \LogicException('Process control requires app.key to sign operator action tokens.');
         }
 
@@ -112,6 +113,10 @@ final class OperatorActionInput
     {
         $id = Auth::id();
 
-        return is_int($id) || is_string($id) ? (string) $id : throw new \LogicException('Process control requires an authenticated admin user.');
+        if (! is_int($id) && ! is_string($id)) {
+            throw new AuthorizationException('Process control requires an authenticated admin user.');
+        }
+
+        return (string) $id;
     }
 }

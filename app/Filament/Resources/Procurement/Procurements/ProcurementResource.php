@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Procurements;
 
+use App\Contracts\Procurement\Platform\ResolvesExternalCardUrl;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Filament\Concerns\HasOwnerVisibilityQuery;
 use App\Filament\Resources\Procurement\Procurements\Pages\ListProcurements;
 use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
 use App\Filament\Resources\Procurement\Procurements\Related\DocumentsRelationManager;
@@ -16,6 +18,7 @@ use App\Filament\Resources\Procurement\Procurements\Tables\ProcurementsTable;
 use App\Models\Procurement\Procurement;
 use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Platform\PlatformUiResolver;
+use AzGuard\Filament\Authorization\FilamentGate;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
 use Filament\Resources\Resource;
@@ -31,7 +34,7 @@ use InvalidArgumentException;
  * Реестр закупок — read-only (index + view). Продукт пайплайна: оператор
  * просматривает сведения, документы и историю.
  */
-class ProcurementResource extends Resource
+class ProcurementResource extends Resource implements HasOwnerVisibilityQuery
 {
     use AuthorizesResource;
 
@@ -103,16 +106,18 @@ class ProcurementResource extends Resource
         return $query;
     }
 
+    /**
+     * @return Builder<Procurement>
+     */
+    public static function ownerVisibilityQuery(): Builder
+    {
+        return FilamentGate::visible(static::class, Procurement::query()->publicPlatform());
+    }
+
     public static function externalCardUrl(Procurement $record): ?string
     {
         if (is_string($record->detail_url) && $record->detail_url !== '') {
-            try {
-                new SafeUrl($record->detail_url);
-
-                return $record->detail_url;
-            } catch (InvalidArgumentException) {
-                return null;
-            }
+            return self::validateSafeUrl($record->detail_url);
         }
 
         $code = $record->registry?->platform?->getAttribute('code');
@@ -122,11 +127,31 @@ class ProcurementResource extends Resource
 
         foreach (app(PlatformRegistry::class)->all() as $definition) {
             if ($definition->code->value === $code) {
-                return app(PlatformUiResolver::class)->resolve($definition->code)?->procurementExternalCardUrl($record);
+                $extension = app(PlatformUiResolver::class)->resolve($definition->code);
+                if ($extension instanceof ResolvesExternalCardUrl) {
+                    return self::validateSafeUrl($extension->procurementExternalCardUrl($record));
+                }
+
+                return self::validateSafeUrl($extension?->procurementExternalCardUrl($record));
             }
         }
 
         return null;
+    }
+
+    private static function validateSafeUrl(?string $url): ?string
+    {
+        if (! is_string($url) || $url === '') {
+            return null;
+        }
+
+        try {
+            new SafeUrl($url);
+
+            return $url;
+        } catch (InvalidArgumentException) {
+            return null;
+        }
     }
 
     public static function getPages(): array

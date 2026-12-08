@@ -6,9 +6,11 @@ namespace App\Models\Procurement\Process;
 
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Models\Procurement\Crawler\CrawlRun;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Table;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
@@ -34,10 +36,17 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $transition_seq
  * @property int $projection_version
  * @property-read CrawlRun|null $crawlRun
+ * @property-read User|null $requestedBy
  */
 #[Table(name: 'prc_process_runs', keyType: 'string', incrementing: false, timestamps: false)]
 final class ProcessRun extends Model
 {
+    /** @return BelongsTo<User, $this> */
+    public function requestedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'requested_by');
+    }
+
     /** @return HasMany<RunWork, $this> */
     public function workLinks(): HasMany
     {

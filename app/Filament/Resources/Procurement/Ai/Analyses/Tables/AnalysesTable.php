@@ -32,8 +32,15 @@ class AnalysesTable
 {
     public static function configure(Table $table): Table
     {
-        // Строки фильтруются запросом ресурса, а URL карточки заново проверяет доступ.
-        $viewUrl = static fn (Analysis $record): string => AnalysisResource::getUrl(name: 'view', parameters: ['record' => $record]);
+        // Проверяем право просмотра один раз на рендер таблицы, без N+1 canView($record) в цикле строк.
+        $canViewAnalysis = null;
+        $canOpenAnalysis = static function () use (&$canViewAnalysis): bool {
+            return $canViewAnalysis ??= AnalysisResource::canViewAny()
+                && AnalysisResource::getAuthorizationResponse('view')->allowed();
+        };
+        $viewUrl = static fn (Analysis $record): ?string => $canOpenAnalysis()
+            ? AnalysisResource::getUrl(name: 'view', parameters: ['record' => $record])
+            : null;
 
         return $table
             ->recordUrl($viewUrl)
@@ -188,7 +195,7 @@ class AnalysesTable
                     ->icon(Heroicon::Eye)
                     ->color('gray')
                     ->url($viewUrl)
-                    ->authorize(true),
+                    ->authorize($canOpenAnalysis),
             ])
             ->toolbarActions([
                 //

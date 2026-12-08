@@ -29,6 +29,18 @@ class AnalysisInfolist
 {
     public static function configure(Schema $schema): Schema
     {
+        $canViewFixture = null;
+        $canOpenFixture = static function () use (&$canViewFixture): bool {
+            return $canViewFixture ??= FixtureResource::canViewAny()
+                && FixtureResource::getAuthorizationResponse('view')->allowed();
+        };
+
+        $canViewEstimate = null;
+        $canOpenEstimate = static function () use (&$canViewEstimate): bool {
+            return $canViewEstimate ??= EstimateResource::canViewAny()
+                && EstimateResource::getAuthorizationResponse('view')->allowed();
+        };
+
         return $schema
             ->components([
                 Section::make('Результат анализа')
@@ -42,7 +54,9 @@ class AnalysisInfolist
                         TextEntry::make('documentVersion.document.fixture.code')
                             ->label('Эталон')
                             ->placeholder('—')
-                            ->url(fn (Analysis $record): ?string => $record->documentVersion?->document?->fixture === null ? null : FixtureResource::getUrl('view', ['record' => $record->documentVersion->document->fixture])),
+                            ->url(static fn (Analysis $record): ?string => $record->documentVersion?->document?->fixture !== null && $canOpenFixture()
+                                ? FixtureResource::getUrl('view', ['record' => $record->documentVersion->document->fixture])
+                                : null),
                         TextEntry::make('step')
                             ->label('Этап анализа')->formatStateUsing(AdminPresentation::formatter(AnalysisStep::class))
                             ->badge(),
@@ -154,7 +168,7 @@ class AnalysisInfolist
                             ->schema([
                                 TextEntry::make('ordinal')
                                     ->label('Порядковый номер')
-                                    ->url(fn (Estimate $record): ?string => $record->platform?->is_public === true
+                                    ->url(static fn (Estimate $record): ?string => $record->platform?->is_public === true && $canOpenEstimate()
                                         ? EstimateResource::getUrl('view', ['record' => $record])
                                         : null),
                                 TextEntry::make('estimate_number')->label('Номер сметы')->placeholder('-'),
@@ -172,7 +186,9 @@ class AnalysisInfolist
     {
         $document = $record->documentVersion?->document;
 
-        return $document !== null && DocumentResource::canView($document)
+        return $document !== null
+            && DocumentResource::canViewAny()
+            && DocumentResource::getAuthorizationResponse('view')->allowed()
             && Document::query()->procurementCatalog()->whereKey($document->id)->exists()
             ? DocumentResource::getUrl('view', ['record' => $document])
             : null;

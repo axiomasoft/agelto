@@ -12,6 +12,7 @@ use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
@@ -61,13 +62,17 @@ final readonly class EstimatePipelineTelemetryService
      *     recent_failures: list<array{id: string, stage: string, state: string, reason_code: string, document_id: ?int, updated_at: string, transition_seq: int}>,
      *     discrepancy_flagged_count: int,
      *     recent_discrepancy_estimates: list<array{id: int, estimate_number: ?string, total_amount: ?string, currency: ?string, procurement_id: ?int, document_id: ?int, updated_at: string}>,
-     *     workstations: list<array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}>,
+     *     workstations: LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}>,
      *     desktop_queue: array{pending: int, leased: int, uploaded: int, completed: int, failed: int, active_total: int},
-     *     llm_accounts: EloquentCollection<int, LlmAccount>,
+     *     llm_accounts: LengthAwarePaginator<int, LlmAccount>,
      * }
      */
-    public function snapshot(): array
-    {
+    public function snapshot(
+        int $accountsPage = 1,
+        int $accountsPerPage = 12,
+        int $workstationsPage = 1,
+        int $workstationsPerPage = 15,
+    ): array {
         return [
             'automation' => $this->automationSettings(),
             'lanes' => $this->lanes(),
@@ -78,9 +83,9 @@ final readonly class EstimatePipelineTelemetryService
             'recent_failures' => $this->recentFailures(),
             'discrepancy_flagged_count' => $this->discrepancyFlaggedCount(),
             'recent_discrepancy_estimates' => $this->recentDiscrepancyEstimates(),
-            'workstations' => $this->workstations(),
+            'workstations' => $this->workstations(max(1, $workstationsPage), max(1, $workstationsPerPage)),
             'desktop_queue' => $this->desktopQueue(),
-            'llm_accounts' => $this->llmAccounts(),
+            'llm_accounts' => $this->llmAccounts(max(1, $accountsPage), max(1, $accountsPerPage)),
         ];
     }
 
@@ -491,21 +496,25 @@ final readonly class EstimatePipelineTelemetryService
             });
     }
 
-    /** @return list<array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}> */
-    private function workstations(): array
+    /** @return LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}> */
+    private function workstations(int $page, int $perPage): LengthAwarePaginator
     {
         if (! Schema::hasTable('prc_desktop_workstations')) {
-            return [];
+            /** @var LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}> $empty */
+            $empty = new LengthAwarePaginator([], 0, $perPage, $page, ['pageName' => 'workstationsPage']);
+
+            return $empty;
         }
 
-        $rows = DB::table('prc_desktop_workstations')
+        $paginator = DB::table('prc_desktop_workstations')
             ->selectRaw("id, name, route_profile_key, enabled, last_seen_at, (enabled AND last_seen_at IS NOT NULL AND last_seen_at >= clock_timestamp() - interval '5 minutes') AS is_online")
             ->orderBy('name')
-            ->get();
+            ->orderBy('id')
+            ->paginate(perPage: $perPage, pageName: 'workstationsPage', page: $page);
 
-        $result = [];
-        foreach ($rows as $row) {
-            $result[] = [
+        $mapped = $paginator->getCollection()->map(static function (mixed $row): array {
+            /** @var object{id: mixed, name: mixed, route_profile_key: mixed, enabled: mixed, is_online: mixed, last_seen_at: mixed} $row */
+            return [
                 'id' => self::str($row->id),
                 'name' => self::str($row->name),
                 'route_profile_key' => is_string($row->route_profile_key) ? $row->route_profile_key : null,
@@ -513,9 +522,18 @@ final readonly class EstimatePipelineTelemetryService
                 'is_online' => (bool) $row->is_online,
                 'last_seen_at' => $row->last_seen_at !== null ? self::str($row->last_seen_at) : null,
             ];
-        }
+        });
 
-        return $result;
+        /** @var LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}> $typedPaginator */
+        $typedPaginator = new LengthAwarePaginator(
+            $mapped,
+            $paginator->total(),
+            $paginator->perPage(),
+            $paginator->currentPage(),
+            ['pageName' => 'workstationsPage'],
+        );
+
+        return $typedPaginator;
     }
 
     /** @return array{pending: int, leased: int, uploaded: int, completed: int, failed: int, active_total: int} */
@@ -550,17 +568,30 @@ final readonly class EstimatePipelineTelemetryService
         return $queue;
     }
 
-    /** @return EloquentCollection<int, LlmAccount> */
-    private function llmAccounts(): EloquentCollection
+    /** @return LengthAwarePaginator<int, LlmAccount> */
+    private function llmAccounts(int $page, int $perPage): LengthAwarePaginator
     {
         if (! Schema::hasTable('llm_accounts')) {
-            return new EloquentCollection;
+            /** @var LengthAwarePaginator<int, LlmAccount> $empty */
+            $empty = new LengthAwarePaginator([], 0, $perPage, $page, ['pageName' => 'accountsPage']);
+
+            return $empty;
         }
 
-        return LlmAccount::query()
-            ->with(['provider', 'quotaSnapshots' => fn ($query) => $query->orderBy('quota_group')])
+        $paginator = LlmAccount::query()
+            ->with('provider')
             ->orderBy('label')
-            ->get();
+            ->orderBy('id')
+            ->paginate(perPage: $perPage, pageName: 'accountsPage', page: $page);
+
+        $items = $paginator->getCollection();
+        if ($items->isNotEmpty()) {
+            (new EloquentCollection($items->all()))->load([
+                'quotaSnapshots' => static fn ($query) => $query->orderBy('quota_group'),
+            ]);
+        }
+
+        return $paginator;
     }
 
     /** @return numeric-string|null */

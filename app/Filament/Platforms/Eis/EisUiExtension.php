@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Platforms\Eis;
 
 use App\Contracts\Procurement\Platform\PlatformUiExtension;
+use App\Contracts\Procurement\Platform\ResolvesExternalCardUrl;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Platforms\Eis\EisProcedureType;
 use App\Models\Platforms\Eis\EisDetails;
@@ -16,7 +17,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use InvalidArgumentException;
 
-final readonly class EisUiExtension implements PlatformUiExtension
+final readonly class EisUiExtension implements PlatformUiExtension, ResolvesExternalCardUrl
 {
     public function profileFormSchema(): array
     {
