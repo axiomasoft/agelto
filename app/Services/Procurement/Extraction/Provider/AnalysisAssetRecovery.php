@@ -43,12 +43,13 @@ final readonly class AnalysisAssetRecovery
         $purpose = match ($call->purpose) {
             OperationPurpose::FileUpload => ProviderOperationPurpose::File,
             OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh, OperationPurpose::CacheStorage => ProviderOperationPurpose::Cache,
-            OperationPurpose::Lookup, OperationPurpose::Delete => ProviderOperationPurpose::Lookup,
+            OperationPurpose::Lookup, OperationPurpose::Delete, OperationPurpose::InputTokenCount => ProviderOperationPurpose::Lookup,
             OperationPurpose::Generate => ProviderOperationPurpose::Generation,
         };
+        $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId);
         $receipt = $this->receipts->inspect($call);
         if ($receipt === null || $call->authorization->logicalRequestId !== $plan->logicalRequestId->value
-            || $call->authorization->requestEpoch !== $plan->requestEpoch || $plan->purpose !== $purpose || $call->context != $run->recipe->llm
+            || $call->authorization->requestEpoch !== $plan->requestEpoch || $plan->purpose !== $purpose || $call->context != $expectedLlm
             || $call->recipeHash !== $run->recipe->hash->hex || $plan->receipt?->sha256->hex !== $receipt->hash
             || $plan->receipt->id->value !== $call->receiptId || $plan->receipt->disk !== $call->receiptDisk
             || $plan->receipt->key !== $call->receiptUploadKey || $plan->receipt->schemaVersion !== 1) {
@@ -67,8 +68,9 @@ final readonly class AnalysisAssetRecovery
             run: $run,
             input: $input,
         );
+        $expectedLlm = $mapping !== null ? $this->mapping->effectiveContext($run, $mapping->workId) : $run->recipe->llm;
         if ($mapping === null || $call->recipeHash !== $run->recipe->hash->hex
-            || $call->context != $run->recipe->llm) {
+            || $call->context != $expectedLlm) {
             throw new OperationDenied('asset_recovery_linkage_drift');
         }
         $this->assets->restoreLocked($recovery->asset, $recovery->receipt);

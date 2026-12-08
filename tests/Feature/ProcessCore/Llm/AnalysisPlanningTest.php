@@ -19,6 +19,7 @@ use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector;
+use App\Services\Procurement\Extraction\Orchestration\SmartAnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
@@ -42,8 +43,10 @@ test('prepared backlog создаёт один pinned analysis без acquisitio
     $connections->register(new AnalysisProviderConnection($candidate->recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period, $profile, 'fixture-secret'), preferred: true);
     $selector = app(AnalysisTargetSelector::class);
     $prepared = app(AnalysisRepository::class)->preparedBacklog()[0];
-    expect($selector)->toBeInstanceOf(DefaultEnvTargetSelector::class)
-        ->and($selector->selectForDocument($prepared))->toBe($connections->preferred()->context);
+    expect($selector)->toBeInstanceOf(SmartAnalysisTargetSelector::class);
+    $this->app->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
+    $selector = app(AnalysisTargetSelector::class);
+    expect($selector->selectForDocument($prepared))->toBe($connections->preferred()->context);
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(1)
         ->and(app(AnalysisFeeder::class)->reconcile())->toBe(0)
         ->and(DB::table('prc_analysis_runs')->count())->toBe(1)
@@ -84,6 +87,7 @@ test('prepared backlog создаёт один pinned analysis без acquisitio
 });
 
 test('нет выбранного account profile означает отсутствие guessed recipe и provider intent', function (): void {
+    $this->app->bind(AnalysisTargetSelector::class, DefaultEnvTargetSelector::class);
     PageRuntimeFixtures::prepared();
     expect(app(AnalysisFeeder::class)->reconcile())->toBe(0)
         ->and(fn () => app(AnalysisProviderConnections::class)->preferred())->toThrow(OperationDenied::class, 'provider_configuration_hold')

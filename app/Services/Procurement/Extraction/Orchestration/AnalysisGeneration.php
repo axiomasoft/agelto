@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
+use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Requests\PricingSnapshot;
+use App\Dto\Llm\Requests\ProviderCall;
 use App\Dto\Llm\Requests\RequestIdentity;
 use App\Dto\Llm\Requests\StructuredTask;
 use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Dto\Llm\Routing\AllTargetsExhausted;
+use App\Dto\Llm\Routing\ResolvedExecutionTarget;
+use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
@@ -22,28 +28,37 @@ use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
+use App\Enums\Llm\ComplexityTier;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ProviderErrorKind;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
 use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Models\Llm\LlmAccount;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Services\Llm\Execution\ProviderGenerationInput;
 use App\Services\Llm\Execution\ProviderOperationPlan;
+use App\Services\Llm\Execution\ProviderTransportOutcome;
 use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Llm\Execution\SendClaimResult;
 use App\Services\Llm\Execution\StructuredCallExecutor;
+use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
 use App\Services\Llm\Schema\ProviderSchemaCompiler;
+use App\Services\Llm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
+use Illuminate\Container\Container;
+use Illuminate\Support\Facades\Schema;
 
 /** One explicit operation per subrange/reask; recovery never enters the authorization branch. */
 final readonly class AnalysisGeneration
@@ -59,6 +74,7 @@ final readonly class AnalysisGeneration
         private AnalysisRepresentation $representation,
         private FinancialReservationRepository $finance,
         private AgentHubAsyncGeneration $agentHub,
+        private ?SmartTargetResolver $smartResolver = null,
     ) {}
 
     /** @param StructuredTask<ExtractionOutput|PageExtractionOutput> $task */
@@ -125,13 +141,14 @@ final readonly class AnalysisGeneration
         array $fields,
     ): VerifiedReceipt {
         $lease = $context->lease();
-        $agentHub = $run->recipe->llm->provider === 'agenthub';
+        $llmContext = $this->mapping->effectiveContext($run, $lease->workId);
+        $agentHub = $llmContext->provider === 'agenthub';
         $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash)
             : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease);
         if ($receipt !== null) {
             return $receipt;
         }
-        $connection = $this->connections->for($run->recipe->llm);
+        $connection = $this->connections->for($llmContext);
         $text = $this->representation->text(run: $run, context: $context);
         if ($run->source !== null) {
             $range = match ($task->purpose) {
@@ -156,7 +173,7 @@ final readonly class AnalysisGeneration
             inputHash: $inputHash->hex,
             purpose: OperationPurpose::Generate,
             semanticReaskOrdinal: $ordinal,
-            replayIntentId: $run->id->value,
+            replayIntentId: $this->mapping->effectiveReplayIntentId($run->id, $lease->workId),
         );
         $generation = new ProviderGenerationInput(
             system: $task->prompt,
@@ -164,12 +181,14 @@ final readonly class AnalysisGeneration
             schema: (new ProviderSchemaCompiler)->compile($task->schema),
             purpose: $task->purpose,
         );
+        $pricing = $this->tightenCatalogPricing($connection->pricing, $task->prompt->content, $user, $generation, $llmContext->provider);
         $plan = new ProviderOperationPlan(
             identity: $identity,
-            context: $run->recipe->llm,
-            pricing: $connection->pricing,
+            context: $llmContext,
+            pricing: $pricing,
             consumerCorrelationId: $lease->workId->value->value,
             generation: $generation,
+            documentVersionId: $run->documentVersionId,
         );
         $wire = $this->executor->compileGeneration(plan: $plan, origin: $connection->origin);
         if ($agentHub) {
@@ -206,6 +225,18 @@ final readonly class AnalysisGeneration
         $call = $this->requests->get($operation->physicalCallId);
         $receipt = $this->receipts->inspect($call);
         if ($receipt === null || $receipt->assessment->outcome !== ReceiptOutcome::Success) {
+            if ($receipt !== null) {
+                $headers = $executionResult instanceof ProviderTransportOutcome ? $executionResult->headers : [];
+                $this->handleFailureAndFailover(
+                    context: $llmContext,
+                    purpose: $task->purpose,
+                    run: $run,
+                    lease: $lease,
+                    call: $call,
+                    receipt: $receipt,
+                    headers: $headers,
+                );
+            }
             if (in_array($call->outcome, ['not_sent', 'known_nonbillable_cache_miss', 'known_retryable_nonbillable'], true)) {
                 $control = $this->coordinator->pinKnownRetry(lease: $lease, operation: $operation);
                 if ($control !== null) {
@@ -223,7 +254,221 @@ final readonly class AnalysisGeneration
             throw new OperationDenied('provider_result_unknown');
         }
 
+        $this->confirmSmartResolverLaunch($llmContext);
+
         return $receipt;
+    }
+
+    private function tightenCatalogPricing(
+        PricingSnapshot $pricing,
+        string $system,
+        string $user,
+        ProviderGenerationInput $generation,
+        string $provider,
+    ): PricingSnapshot {
+        if (! str_starts_with($pricing->boundEvidence, 'catalog:')) {
+            return $pricing;
+        }
+
+        $compiledSchema = $provider === 'openai'
+            ? (new OpenAiStrictSchemaCompiler)->strictify($generation->schema->definition)
+            : $generation->schema->definition;
+        $schemaBytes = strlen(CanonicalJson::encode($compiledSchema));
+        $framingBytes = 512;
+
+        // Conservative UTF-8 byte-based token bound covers system, user, compiled schema, and framing.
+        $tightInputMax = min($pricing->inputMaxTokens, max(4096, strlen($system) + strlen($user) + $schemaBytes + $framingBytes));
+        if ($tightInputMax >= $pricing->inputMaxTokens) {
+            return $pricing;
+        }
+
+        return new PricingSnapshot(
+            currency: $pricing->currency,
+            version: $pricing->version,
+            purpose: $pricing->purpose,
+            inputMaxTokens: $tightInputMax,
+            outputMaxTokens: $pricing->outputMaxTokens,
+            thinkingMaxTokens: $pricing->thinkingMaxTokens,
+            thinkingIncludedInOutput: $pricing->thinkingIncludedInOutput,
+            inputPerMillion: $pricing->inputPerMillion,
+            outputPerMillion: $pricing->outputPerMillion,
+            thinkingPerMillion: $pricing->thinkingPerMillion,
+            fixedCharge: $pricing->fixedCharge,
+            cacheCreateCharge: $pricing->cacheCreateCharge,
+            storageTokenHoursMax: $pricing->storageTokenHoursMax,
+            storagePerTokenHour: $pricing->storagePerTokenHour,
+            boundEvidence: $pricing->boundEvidence,
+            validUntil: $pricing->validUntil,
+            cachedInputPerMillion: $pricing->cachedInputPerMillion,
+            schemaVersion: $pricing->schemaVersion,
+            cacheWrite30mPerMillion: $pricing->cacheWrite30mPerMillion,
+            cacheWrite12hPerMillion: $pricing->cacheWrite12hPerMillion,
+            longContextThresholdTokens: $pricing->longContextThresholdTokens,
+            longContextInputMultiplier: $pricing->longContextInputMultiplier,
+            longContextOutputMultiplier: $pricing->longContextOutputMultiplier,
+            serviceTier: $pricing->serviceTier,
+            tierMultiplier: $pricing->tierMultiplier,
+            regionalMultiplier: $pricing->regionalMultiplier,
+            plannedCacheTtl: $pricing->plannedCacheTtl,
+        );
+    }
+
+    /**
+     * @param  array<string, string|list<string>>  $headers
+     */
+    private function handleFailureAndFailover(
+        PinnedLlmContext $context,
+        TaskPurpose $purpose,
+        AnalysisRunSnapshot $run,
+        ExecutionLease $lease,
+        ProviderCall $call,
+        VerifiedReceipt $receipt,
+        array $headers,
+    ): void {
+        $resolver = $this->resolveSmartResolver();
+        $classification = $resolver?->classifyProviderError(
+            providerCode: $context->provider,
+            httpStatus: $receipt->status,
+            body: $receipt->body,
+            headers: $headers,
+        );
+
+        if ($classification?->kind === ProviderErrorKind::FileProcessing) {
+            $this->consumeSettledIfFinalized($lease, $call);
+
+            throw new OperationDenied(
+                'provider_file_processing',
+                retryAfterSeconds: max(1, $classification->retryAfterSeconds ?? $receipt->assessment->retryAfterSeconds ?? 30),
+            );
+        }
+
+        if ($classification?->kind === ProviderErrorKind::ContextLengthExceeded) {
+            $this->consumeSettledIfFinalized($lease, $call);
+
+            throw new OperationDenied('context_length_exceeded');
+        }
+
+        $account = $this->findCatalogAccount($context);
+        if ($resolver === null || $account === null) {
+            return;
+        }
+
+        $provenSafeFailure = $receipt->assessment->outcome === ReceiptOutcome::NonbillableRetry
+            || ($receipt->assessment->outcome === ReceiptOutcome::BilledError
+                && $receipt->assessment->cost !== null
+                && bccomp($receipt->assessment->cost, '0', 8) === 0);
+
+        $priorState = $this->mapping->failoverState($lease->workId);
+        $hopCount = $priorState['hop_count'] ?? 0;
+        $excludedIds = array_values(array_unique([...($priorState['excluded_account_ids'] ?? []), $account->id]));
+        $maxHops = (new SafeLlmSettings)->routing()['max_failover_hops'];
+
+        $failoverRequest = null;
+        if ($provenSafeFailure && $hopCount < $maxHops) {
+            $stored = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
+            $failoverRequest = new TargetSelectionRequest(
+                docType: $stored['doc_type'] ?? 'any',
+                purpose: $purpose,
+                tier: $stored['tier'] ?? ($purpose === TaskPurpose::Screening ? ComplexityTier::Triage : ComplexityTier::Any),
+                estimatedInputTokens: $stored['estimated_input_tokens'] ?? 0,
+                pageCount: $stored['page_count'] ?? 1,
+                isScanned: $stored['is_scanned'] ?? false,
+                expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? 0,
+                preferredMode: $stored['preferred_mode'] ?? null,
+                excludedAccountIds: $excludedIds,
+                documentVersionId: $run->documentVersionId,
+            );
+        }
+
+        $failoverOutcome = $resolver->handleProviderFailure(
+            account: $account,
+            providerCode: $context->provider,
+            httpStatus: $receipt->status,
+            body: $receipt->body,
+            headers: $headers,
+            failoverRequest: $failoverRequest,
+        );
+
+        if ($provenSafeFailure && $hopCount >= $maxHops) {
+            $this->consumeSettledIfFinalized($lease, $call);
+
+            throw new OperationDenied('max_failover_hops_reached');
+        }
+
+        if ($failoverOutcome instanceof ResolvedExecutionTarget) {
+            $this->consumeSettledIfFinalized($lease, $call);
+            $this->mapping->persistFailoverState(
+                workId: $lease->workId,
+                context: SmartTargetResolver::toPinnedContext($failoverOutcome),
+                hopCount: $hopCount + 1,
+                excludedAccountIds: $excludedIds,
+            );
+
+            throw new OperationDenied('provider_failover_retry', retryAfterSeconds: 1);
+        }
+
+        if ($failoverOutcome instanceof AllTargetsExhausted) {
+            $this->consumeSettledIfFinalized($lease, $call);
+            $retryAfterSeconds = max(1, $failoverOutcome->nextRetryAt->getTimestamp() - time());
+
+            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+        }
+    }
+
+    private function consumeSettledIfFinalized(ExecutionLease $lease, ProviderCall $call): void
+    {
+        $latest = $this->requests->get($call->authorization->physicalCallId);
+        if ($latest->receiptHash !== null && $latest->outcome !== 'unknown') {
+            $this->coordinator->consumeSettledOperation($lease, $latest->authorization->physicalCallId);
+        }
+    }
+
+    private function confirmSmartResolverLaunch(PinnedLlmContext $context): void
+    {
+        $resolver = $this->resolveSmartResolver();
+        $account = $this->findCatalogAccount($context);
+        if ($resolver === null || $account === null) {
+            return;
+        }
+
+        $resolver->confirmLaunch($account->label, $context->model);
+    }
+
+    private function resolveSmartResolver(): ?SmartTargetResolver
+    {
+        if ($this->smartResolver !== null) {
+            return $this->smartResolver;
+        }
+
+        $container = Container::getInstance();
+
+        return $container->bound(SmartTargetResolver::class)
+            ? $container->make(SmartTargetResolver::class)
+            : null;
+    }
+
+    private function findCatalogAccount(PinnedLlmContext $context): ?LlmAccount
+    {
+        $container = Container::getInstance();
+        if (! $container->bound('db') || ! Schema::hasTable('llm_accounts')) {
+            return null;
+        }
+
+        if ($context->catalogAccountId !== null && $context->catalogAccountId !== '') {
+            $exact = LlmAccount::query()->with('provider')->find($context->catalogAccountId);
+            if ($exact !== null) {
+                return $exact;
+            }
+        }
+
+        return LlmAccount::query()
+            ->with('provider')
+            ->where('budget_account_id', $context->account)
+            ->whereHas('provider', static function ($query) use ($context): void {
+                $query->where('driver', $context->provider);
+            })
+            ->orderBy('id')
+            ->first();
     }
 
     private function recoveredReceipt(AnalysisRunSnapshot $run, ContentHash $inputHash, ExecutionLease $lease): ?VerifiedReceipt
@@ -236,8 +481,9 @@ final readonly class AnalysisGeneration
         }
         if ($mapping !== null) {
             $call = $this->requests->get($mapping->physicalCallId);
+            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId);
             if ($mapping->analysisRunId->value !== $run->id->value || $mapping->expectedWorkInputHash->hex !== $lease->inputHash->hex
-                || $call->recipeHash !== $run->recipe->hash->hex || $call->context != $run->recipe->llm
+                || $call->recipeHash !== $run->recipe->hash->hex || $call->context != $expectedLlm
                 || $call->inputHash !== $inputHash->hex || $call->purpose !== OperationPurpose::Generate) {
                 throw new OperationDenied('provider_receipt_identity_drift');
             }

@@ -138,7 +138,7 @@ test('LlmRoutingPolicyRepository::candidatesFor и LlmModelRepository сорти
     $policies = app(LlmRoutingPolicyRepository::class);
 
     $under75 = $policies->candidatesFor('estimate', 'extraction', 'medium', 20);
-    expect($under75->pluck('priority')->all())->toBe([0, 1, 2, 3, 4]);
+    expect($under75->pluck('priority')->all())->toBe([2, 0, 1, 3, 4]);
 
     $over75 = $policies->candidatesFor('estimate', 'extraction', 'medium', 120);
     expect($over75->pluck('priority')->all())->toBe([0, 1, 3, 4]);

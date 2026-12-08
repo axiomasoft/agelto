@@ -31,6 +31,9 @@ final class AgentHubWireCodec implements ProviderWireCodec
             || ($fileId !== null && ! Str::isUuid($fileId))) {
             throw new OperationDenied('invalid_agenthub_target');
         }
+        if (array_key_exists('max_output_tokens', $context->options) && $context->options['max_output_tokens'] !== null) {
+            throw new OperationDenied('agenthub_max_output_tokens_unsupported');
+        }
         $body = CanonicalJson::encode([
             'messages' => [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $user]],
             'attachments' => $fileId === null ? [] : [['file_id' => $fileId, 'role' => 'document']],

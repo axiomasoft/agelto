@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
+use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRequestLink;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
@@ -12,11 +14,13 @@ use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Llm\ComplexityTier;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Explicit active linkage, never ORDER BY latest call. Historical physical rows remain immutable. */
 final class AnalysisRequestRepository
@@ -25,6 +29,10 @@ final class AnalysisRequestRepository
         OR w.analysis_run_id=r.id OR w.analysis_window_id IN (SELECT id FROM prc_analysis_windows WHERE run_id=r.id))";
 
     private const string CURRENT_RUN = "(r.run_role='candidate' OR (v.current_analysis_run_id=r.id AND v.analysis_generation=r.expected_analysis_generation))";
+
+    private const string ROUTING_INPUTS_GROUP = 'llm_doc_routing_inputs';
+
+    private const string FAILOVER_STATE_GROUP = 'llm_work_failover';
 
     public function __construct(private readonly ProcessPayloadCodec $codec) {}
 
@@ -101,6 +109,153 @@ final class AnalysisRequestRepository
         if (DB::update('UPDATE prc_analysis_llm_requests SET recovery_active=false WHERE work_id=? AND physical_call_id=? AND recovery_active', [$work->value->value, $physical]) !== 1) {
             throw new \LogicException('Provider directive consumption conflict.');
         }
+    }
+
+    public function storeDocumentRoutingInputs(int $documentVersionId, TargetSelectionRequest $request): void
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return;
+        }
+
+        $now = now();
+        $payload = json_encode([
+            'doc_type' => $request->docType,
+            'tier' => $request->tierValue,
+            'page_count' => $request->pageCount,
+            'is_scanned' => $request->isScanned,
+            'estimated_input_tokens' => $request->estimatedInputTokens,
+            'expected_prefix_reuses' => $request->expectedPrefixReuses,
+            'preferred_mode' => $request->preferredMode,
+        ], JSON_THROW_ON_ERROR);
+
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::ROUTING_INPUTS_GROUP, 'name' => (string) $documentVersionId],
+            ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
+        );
+    }
+
+    /**
+     * @return ?array{
+     *   doc_type: string,
+     *   tier: ComplexityTier,
+     *   page_count: int,
+     *   is_scanned: bool,
+     *   estimated_input_tokens: int,
+     *   expected_prefix_reuses: int,
+     *   preferred_mode: ?string,
+     * }
+     */
+    public function readDocumentRoutingInputs(int $documentVersionId): ?array
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::ROUTING_INPUTS_GROUP)
+            ->where('name', (string) $documentVersionId)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $rawTier = $decoded['tier'] ?? null;
+        $rawPages = $decoded['page_count'] ?? null;
+        $rawInputTokens = $decoded['estimated_input_tokens'] ?? null;
+        $rawPrefixReuses = $decoded['expected_prefix_reuses'] ?? null;
+
+        return [
+            'doc_type' => is_string($decoded['doc_type'] ?? null) && $decoded['doc_type'] !== '' ? $decoded['doc_type'] : 'any',
+            'tier' => is_string($rawTier) ? (ComplexityTier::tryFrom($rawTier) ?? ComplexityTier::Triage) : ComplexityTier::Triage,
+            'page_count' => is_int($rawPages) || is_numeric($rawPages) ? max(1, (int) $rawPages) : 1,
+            'is_scanned' => (bool) ($decoded['is_scanned'] ?? false),
+            'estimated_input_tokens' => is_int($rawInputTokens) || is_numeric($rawInputTokens) ? max(0, (int) $rawInputTokens) : 0,
+            'expected_prefix_reuses' => is_int($rawPrefixReuses) || is_numeric($rawPrefixReuses) ? max(0, (int) $rawPrefixReuses) : 0,
+            'preferred_mode' => is_string($decoded['preferred_mode'] ?? null) ? $decoded['preferred_mode'] : null,
+        ];
+    }
+
+    /**
+     * @param  list<string>  $excludedAccountIds
+     */
+    public function persistFailoverState(WorkId $workId, PinnedLlmContext $context, int $hopCount, array $excludedAccountIds): void
+    {
+        $now = now();
+        $payload = json_encode([
+            'context' => json_decode($context->json, true, flags: JSON_THROW_ON_ERROR),
+            'hop_count' => max(0, $hopCount),
+            'excluded_account_ids' => array_values(array_unique(array_map('strval', $excludedAccountIds))),
+            'updated_at' => $now->toIso8601String(),
+        ], JSON_THROW_ON_ERROR);
+
+        DB::table('prc_settings')->updateOrInsert(
+            ['group' => self::FAILOVER_STATE_GROUP, 'name' => $workId->value->value],
+            ['locked' => false, 'payload' => $payload, 'created_at' => $now, 'updated_at' => $now],
+        );
+    }
+
+    /**
+     * @return ?array{context: PinnedLlmContext, hop_count: int, excluded_account_ids: list<string>}
+     */
+    public function failoverState(WorkId $workId): ?array
+    {
+        if (! Schema::hasTable('prc_settings')) {
+            return null;
+        }
+
+        $raw = DB::table('prc_settings')
+            ->where('group', self::FAILOVER_STATE_GROUP)
+            ->where('name', $workId->value->value)
+            ->value('payload');
+
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded) || ! is_array($decoded['context'] ?? null)) {
+            return null;
+        }
+
+        $excluded = [];
+        foreach ((array) ($decoded['excluded_account_ids'] ?? []) as $id) {
+            if (is_string($id) && $id !== '') {
+                $excluded[] = $id;
+            }
+        }
+
+        $rawHopCount = $decoded['hop_count'] ?? null;
+
+        return [
+            'context' => PinnedLlmContext::restore(json_encode($decoded['context'], JSON_THROW_ON_ERROR)),
+            'hop_count' => is_int($rawHopCount) || is_numeric($rawHopCount) ? max(0, (int) $rawHopCount) : 0,
+            'excluded_account_ids' => array_values(array_unique($excluded)),
+        ];
+    }
+
+    public function effectiveContext(AnalysisRunSnapshot $run, ?WorkId $workId): PinnedLlmContext
+    {
+        if ($workId === null) {
+            return $run->recipe->llm;
+        }
+
+        return $this->failoverState($workId)['context'] ?? $run->recipe->llm;
+    }
+
+    public function effectiveReplayIntentId(ProcessUuid $runId, WorkId $workId): string
+    {
+        $failover = $this->failoverState($workId);
+        if ($failover === null || $failover['hop_count'] <= 0) {
+            return $runId->value;
+        }
+
+        return ProcessUuid::derived('failover:'.$runId->value.':'.$workId->value->value.':'.$failover['hop_count'])->value;
     }
 
     private function link(LedgerRow $row): AnalysisRequestLink

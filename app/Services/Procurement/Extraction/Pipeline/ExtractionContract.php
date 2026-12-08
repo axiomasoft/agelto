@@ -9,7 +9,8 @@ use App\Dto\Llm\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Enums\Llm\TaskPurpose;
-use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Services\Llm\Contracts\PromptScopeRegistry;
 use App\Services\Llm\PromptComposer;
 
 /** Staged contract factory; not registered as a live stage handler. */
@@ -17,6 +18,7 @@ final class ExtractionContract
 {
     public function __construct(
         private readonly ?PromptComposer $prompts = null,
+        private readonly ?PromptScopeRegistry $scopes = null,
     ) {}
 
     /**
@@ -26,8 +28,9 @@ final class ExtractionContract
     public function task(RowRange $range, int $estimateOrdinal, array $anchors): StructuredTask
     {
         $prompts = $this->prompts ?? app(PromptComposer::class);
+        $scopes = $this->scopes ?? app(PromptScopeRegistry::class);
         $composed = $prompts->compose(
-            EstimatePromptStep::ExtractionRows,
+            $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:rows'),
             [ExtractionOutput::class],
         );
         if ($composed->systemPart === '') {

@@ -28,5 +28,6 @@ final readonly class ProviderCall
         public ?string $outcome,
         public ?ReceiptAssessment $recordedAssessment,
         public ?string $wireFingerprint = null,
+        public ?string $catalogAccountId = null,
     ) {}
 }

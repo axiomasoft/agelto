@@ -83,8 +83,9 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
     public function exchangeAgentHubService(OutboundRequestPlan $plan, ProfileBindings $routes, HttpRequestPayload $payload): TransportOutcome
     {
         $run = $this->analyses->getRun($this->runId);
+        $llm = $this->mapping->effectiveContext($run, $this->context->lease()->workId);
         $path = parse_url($plan->url->reveal(), PHP_URL_PATH);
-        if ($run->recipe->llm->provider !== 'agenthub' || $plan->targetId != $this->target
+        if ($llm->provider !== 'agenthub' || $plan->targetId != $this->target
             || ! $this->urlPolicy->allows($plan->url)) {
             throw new OperationDenied('consumer_operation_drift');
         }
@@ -93,7 +94,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             $operation = $link === null ? null : app(AsyncOperationRepository::class)->get($link->physicalCallId);
             $job = $operation?->nullableString('remote_job_id');
             if ($link?->analysisRunId != $run->id || $operation === null
-                || $operation->string('connection_id') !== ($run->recipe->llm->options['connection_id'] ?? null)
+                || $operation->string('connection_id') !== ($llm->options['connection_id'] ?? null)
                 || ! in_array($path, $job === null
                     ? ['/v1/jobs/by-idempotency/'.$link->physicalCallId]
                     : ['/v1/jobs/'.$job, '/v1/jobs/'.$job.'/receipt', '/v1/jobs/'.$job.'/result', '/v1/jobs/'.$job.'/cancel'], true)) {
@@ -119,6 +120,8 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                 'sealed_wire_conflict' => ProviderSendDenial::WireMismatch,
                 'full_timeout_does_not_fit' => ProviderSendDenial::SliceExhausted,
                 'network_wait_exhausted' => ProviderSendDenial::RateLimit,
+                'paused', 'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded' => ProviderSendDenial::Paused,
+                'account_cooldown' => ProviderSendDenial::TargetCooldown,
                 'account_unknown_hold', 'account_exposure_hold' => ProviderSendDenial::PolicyReview,
                 'authorization_revoked', 'financial_reservation_not_active', 'consumer_operation_drift' => ProviderSendDenial::Revoked,
                 default => ProviderSendDenial::Configuration,
@@ -275,11 +278,12 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $lease = $this->context->lease();
         $link = $this->mapping->active($lease->workId);
         $run = $this->analyses->getRun($this->runId);
+        $effectiveLlm = $this->mapping->effectiveContext($run, $lease->workId);
         if ($operation->ownerAttemptId !== $lease->attemptId->value || $operation->ownerWorkGeneration !== $lease->generation
             || ! $this->mapping->current($operation->physicalCallId)
             || $link?->physicalCallId !== $operation->physicalCallId || $link->analysisRunId->value !== $this->runId->value
             || $link->expectedWorkInputHash->hex !== $lease->inputHash->hex || $link->recipeHash->hex !== $wire->operation->identity->recipeHash
-            || $run->recipe->hash->hex !== $wire->operation->identity->recipeHash || $run->recipe->llm != $wire->operation->context
+            || $run->recipe->hash->hex !== $wire->operation->identity->recipeHash || $effectiveLlm != $wire->operation->context
             || ($wire->operation->generation !== null && ! $run->recipe->tasks->matches($wire->operation->generation))) {
             throw new OperationDenied('consumer_operation_drift');
         }

@@ -164,14 +164,17 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied('analysis_subrange_drift');
                 }
             }
-            if ($run->recipe->hash->hex !== $plan->identity->recipeHash || $run->recipe->llm != $plan->context
+            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId);
+            if ($run->recipe->hash->hex !== $plan->identity->recipeHash || $expectedLlm != $plan->context
                 || ($plan->generation !== null && ! $run->recipe->tasks->matches($plan->generation))) {
                 throw new OperationDenied('analysis_recipe_drift');
             }
-            if ($plan->identity->replayIntentId !== $runId->value && ! $this->requests->approvedReplay($plan->identity)) {
+            if ($plan->identity->replayIntentId !== $runId->value
+                && $plan->identity->replayIntentId !== $this->mapping->effectiveReplayIntentId($runId, $lease->workId)
+                && ! $this->requests->approvedReplay($plan->identity)) {
                 throw new OperationDenied('replay_intent_not_authorized');
             }
-            $operation = $this->ledger->authorize($plan, $lease->attemptId->value, $lease->generation, $periodId, $ids, $wire);
+            $operation = $this->ledger->authorize($plan, $lease->attemptId->value, $lease->generation, $periodId, $ids, $wire, $run->documentVersionId);
             $prior = $this->mapping->active($lease->workId);
             if ($prior !== null && $prior->physicalCallId !== $operation->physicalCallId) {
                 $old = $this->requests->get($prior->physicalCallId);
@@ -224,6 +227,18 @@ final readonly class AnalysisCallCoordinator
     {
         $this->withAgentHubSettlementAuthority($lease, $call,
             fn (LockedPrefix $prefix) => $this->requests->interruptLocked($call));
+    }
+
+    public function consumeSettledOperation(ExecutionLease $lease, string $physicalCallId): void
+    {
+        $call = $this->requests->get($physicalCallId);
+        if ($call->receiptHash === null || $call->outcome === 'unknown') {
+            throw new \LogicException('Settled operation consumption requires finalized receipt.');
+        }
+        $this->withAgentHubSettlementAuthority($lease, $call, function (LockedPrefix $prefix) use ($lease, $physicalCallId): void {
+            $this->mapping->consumeLocked($lease->workId, $physicalCallId);
+            $this->works->clearSettledProviderOperationLocked($lease->workId, $prefix->work, new ProcessUuid($physicalCallId));
+        });
     }
 
     /** @param \Closure(LockedPrefix): void $settle */

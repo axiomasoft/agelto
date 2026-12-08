@@ -44,6 +44,14 @@ final readonly class GeminiGenerateContentClient
         return str_starts_with(strtolower($model), 'gemini-4-');
     }
 
+    public static function isAllowedThinkingLevel(string $model, string $level): bool
+    {
+        $normalized = strtolower($level);
+        $allowed = self::isGemini4($model) ? self::GEMINI4_THINKING_LEVELS : self::LEGACY_THINKING_LEVELS;
+
+        return in_array($normalized, $allowed, true);
+    }
+
     public function decode(string $body): GenerationResponse
     {
         $value = json_decode($body, associative: true, depth: 64, flags: JSON_THROW_ON_ERROR);

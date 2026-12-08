@@ -60,8 +60,8 @@ test('периметр ядра собран правилом вычитания
 
     // Счётчик — канарейка периметра ядра: любой добавленный или удалённый файл ядра
     // меняет число и требует осознанно обновить его здесь вместе с причиной в коммите.
-    // 174 = 168 (P4.1 + P2.1: 167 + ComplexityTier + CatalogProfileBuilder - GeminiResponseSchemaAdapter) + 6 новых ядровых файлов P2.2 (ProviderErrorKind, OpenAiResponsesClient, OpenAiFileClient, OpenAiCostsClient, GeminiInteractionsClient, HeaderAwareReceiptPolicy).
-    expect($classes)->toHaveCount(174)
+    // 190 = 181 (P4.1..P2.3) + 1 LegacyScreeningSemanticValidator (P4.3) + 7 новых ядровых файлов P2.4 + 1 SmartAnalysisTargetSelector (P2.4 round-2).
+    expect($classes)->toHaveCount(190)
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis')
         ->and(array_column($classes, 'class'))->toContain('App\Services\Procurement\Contracts\DiagnosticSourceMethod')
         ->and(array_column($classes, 'class'))->toContain('App\Jobs\Procurement\Process\ExecuteWorkJob')

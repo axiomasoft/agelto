@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Enums\Telemetry\LogChannel;
+use App\Notifications\PipelineAlert;
 use App\Services\Health\ApplicationReadiness;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -81,6 +82,11 @@ Schedule::command('process:diagnostics')
     ->everyFiveMinutes()
     ->withoutOverlapping(5)
     ->when(static fn (): bool => $hasTable('prc_process_transitions'));
+Schedule::call(static fn (): int => app(PipelineAlert::class)->retryPendingResolved())
+    ->name('pipeline-alerts-retry-resolved')
+    ->everyMinute()
+    ->withoutOverlapping(2)
+    ->when(static fn (): bool => $hasTable('prc_settings'));
 Schedule::command('process:platform-readiness eis')
     ->weekly()
     ->withoutOverlapping(10)

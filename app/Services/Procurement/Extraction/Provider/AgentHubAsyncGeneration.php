@@ -6,15 +6,22 @@ namespace App\Services\Procurement\Extraction\Provider;
 
 use App\Dto\Llm\AgentHub\AsyncOperationAck;
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
+use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\ProviderCall;
 use App\Dto\Llm\Requests\VerifiedReceipt;
+use App\Dto\Llm\Routing\AllTargetsExhausted;
+use App\Dto\Llm\Routing\ResolvedExecutionTarget;
+use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Llm\AsyncOperationStatus;
+use App\Enums\Llm\ComplexityTier;
 use App\Enums\Llm\ReceiptOutcome;
+use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Telemetry\LogChannel;
@@ -22,6 +29,7 @@ use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
+use App\Models\Llm\LlmAccount;
 use App\Repositories\Llm\Async\AsyncOperationRepository;
 use App\Repositories\Llm\Request\FinancialReservationRepository;
 use App\Repositories\Llm\Request\ProviderRow;
@@ -34,8 +42,12 @@ use App\Services\Llm\Execution\ReceiptStore;
 use App\Services\Llm\Execution\SendClaimResult;
 use App\Services\Llm\Providers\AgentHubReceiptPolicy;
 use App\Services\Llm\Providers\AgentHubWireCodec;
+use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Llm\Settings\SafeLlmSettings;
+use Illuminate\Container\Container;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Schema;
 
 final readonly class AgentHubAsyncGeneration
 {
@@ -52,13 +64,14 @@ final readonly class AgentHubAsyncGeneration
         private AgentHubWireCodec $codec,
     ) {}
 
-    public function connection(AnalysisRunSnapshot $run): AgentHubConnection
+    public function connection(AnalysisRunSnapshot $run, ?WorkId $workId = null): AgentHubConnection
     {
-        $id = $run->recipe->llm->options['connection_id'] ?? null;
+        $context = $this->mapping->effectiveContext($run, $workId);
+        $id = $context->options['connection_id'] ?? null;
         if (! is_string($id)) {
             throw new OperationDenied('provider_configuration_hold');
         }
-        $this->connections->for($run->recipe->llm);
+        $this->connections->for($context);
 
         return AgentHubConnection::configured($id);
     }
@@ -82,9 +95,10 @@ final readonly class AgentHubAsyncGeneration
         if ($link === null) {
             return null;
         }
+        $llmContext = $this->mapping->effectiveContext($run, $lease->workId);
         $call = $this->requests->get($link->physicalCallId);
         if ($link->analysisRunId != $run->id || $link->expectedWorkInputHash != $lease->inputHash
-            || $call->recipeHash !== $run->recipe->hash->hex || $call->inputHash !== $inputHash->hex || $call->context != $run->recipe->llm) {
+            || $call->recipeHash !== $run->recipe->hash->hex || $call->inputHash !== $inputHash->hex || $call->context != $llmContext) {
             throw new OperationDenied('provider_receipt_identity_drift');
         }
         if (! $call->claimed || $call->outcome === 'not_sent') {
@@ -95,7 +109,7 @@ final readonly class AgentHubAsyncGeneration
         $receipt = $this->receipts->inspect($call);
         if ($receipt === null) {
             try {
-                $receipt = $this->poll($execution, $this->connection($run), $call, $run);
+                $receipt = $this->poll($execution, $this->connection($run, $lease->workId), $call, $run);
             } catch (OperationDenied $denied) {
                 if ($denied->getMessage() === 'provider_result_unknown') {
                     $this->coordinator->markAgentHubUnknown($execution->lease(), $call);
@@ -109,6 +123,18 @@ final readonly class AgentHubAsyncGeneration
             consumeLinkage: $receipt->assessment->outcome === ReceiptOutcome::BilledError,
         );
 
+        if ($receipt->assessment->outcome === ReceiptOutcome::Success) {
+            $this->confirmSmartResolverSuccess($llmContext);
+        } elseif (in_array($receipt->assessment->outcome, [ReceiptOutcome::BilledError, ReceiptOutcome::NonbillableRetry], true)) {
+            $this->notifySmartResolverFailure(
+                context: $llmContext,
+                run: $run,
+                execution: $execution,
+                receipt: $receipt,
+                linkageAlreadyConsumed: $receipt->assessment->outcome === ReceiptOutcome::BilledError,
+            );
+        }
+
         return match ($receipt->assessment->outcome) {
             ReceiptOutcome::Success => $receipt,
             ReceiptOutcome::Unknown => throw new OperationDenied('provider_result_unknown'),
@@ -121,12 +147,14 @@ final readonly class AgentHubAsyncGeneration
     /** @param list<array{string,int,string}> $attachments */
     public function submit(AnalysisRunSnapshot $run, ExecutionContext $execution, ProviderWireRequest $wire, ?string $fileId = null, array $attachments = []): never
     {
-        $hub = $this->connection($run);
+        $lease = $execution->lease();
+        $llmContext = $this->mapping->effectiveContext($run, $lease->workId);
+        $hub = $this->connection($run, $lease->workId);
         $period = $this->requireBudget($hub);
         $hash = $this->codec->requestHash($wire, $attachments);
         $gate = $this->network->gate($hub, $execution, $run);
         $operation = $this->coordinator->authorize(
-            $execution->lease(), $run->id, $wire->operation, $period, $wire,
+            $lease, $run->id, $wire->operation, $period, $wire,
             function (AuthorizedProviderOperation $authorized) use ($hub, $hash, $fileId): void {
                 $this->operations->create($authorized->physicalCallId, $hub->id, $hash, $fileId, $hub->maxWait);
             },
@@ -143,7 +171,14 @@ final readonly class AgentHubAsyncGeneration
         if ($response->status !== null && $body !== null && AgentHubReceiptPolicy::isSubmitRejection($response->status, $body)) {
             $call = $this->requests->get($operation->physicalCallId);
             $receipt = $this->putReceipt($call, $response->status, $body);
-            $this->coordinator->acceptAgentHubReceipt($execution->lease(), $receipt, consumeLinkage: true);
+            $this->coordinator->acceptAgentHubReceipt($lease, $receipt, consumeLinkage: true);
+            $this->notifySmartResolverFailure(
+                context: $llmContext,
+                run: $run,
+                execution: $execution,
+                receipt: $receipt,
+                linkageAlreadyConsumed: true,
+            );
             throw new OperationDenied($this->knownFailureReason($receipt)->value);
         }
         $ack = null;
@@ -440,5 +475,151 @@ final readonly class AgentHubAsyncGeneration
     {
         throw new AgentHubPending(new StageDeferred(DeferralReason::WaitingRemoteJob,
             new RetryAt(new \DateTimeImmutable($operation->string('next_poll_at')))));
+    }
+
+    private function confirmSmartResolverSuccess(PinnedLlmContext $context): void
+    {
+        $container = Container::getInstance();
+        if (! $container->bound(SmartTargetResolver::class)) {
+            return;
+        }
+        $account = $this->findCatalogAccount($context);
+        if ($account === null) {
+            return;
+        }
+
+        $container->make(SmartTargetResolver::class)->confirmLaunch($account->label, $context->model);
+    }
+
+    private function notifySmartResolverFailure(
+        PinnedLlmContext $context,
+        AnalysisRunSnapshot $run,
+        ExecutionContext $execution,
+        VerifiedReceipt $receipt,
+        bool $linkageAlreadyConsumed = false,
+    ): void {
+        $container = Container::getInstance();
+        if (! $container->bound(SmartTargetResolver::class)) {
+            return;
+        }
+        $account = $this->findCatalogAccount($context);
+        if ($account === null) {
+            return;
+        }
+
+        $status = $receipt->status;
+        $body = $receipt->body;
+        $providerCode = is_string($context->options['remote_provider'] ?? null)
+            ? $context->options['remote_provider']
+            : $context->provider;
+
+        if ($status === 200) {
+            try {
+                $remote = $this->codec->remoteReceipt($receipt);
+                $lastAttempt = is_array($remote['attempts'] ?? null) && $remote['attempts'] !== []
+                    ? $remote['attempts'][array_key_last($remote['attempts'])]
+                    : null;
+                if (is_array($lastAttempt) && is_int($lastAttempt['http_status'] ?? null)) {
+                    $status = $lastAttempt['http_status'];
+                    $body = is_string($lastAttempt['error'] ?? null) ? $lastAttempt['error'] : $body;
+                } else {
+                    return;
+                }
+            } catch (\Throwable) {
+                return;
+            }
+        }
+
+        $workId = $execution->lease()->workId;
+        $provenSafeFailure = $receipt->assessment->outcome === ReceiptOutcome::NonbillableRetry
+            || ($receipt->assessment->outcome === ReceiptOutcome::BilledError
+                && $receipt->assessment->cost !== null
+                && bccomp($receipt->assessment->cost, '0', 8) === 0);
+
+        $priorState = $this->mapping->failoverState($workId);
+        $hopCount = $priorState['hop_count'] ?? 0;
+        $excludedIds = array_values(array_unique([...($priorState['excluded_account_ids'] ?? []), $account->id]));
+        $maxHops = (new SafeLlmSettings)->routing()['max_failover_hops'];
+
+        $failoverRequest = null;
+        if ($provenSafeFailure && $hopCount < $maxHops) {
+            $stored = $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
+            $failoverRequest = new TargetSelectionRequest(
+                docType: $stored['doc_type'] ?? 'any',
+                purpose: TaskPurpose::Rows,
+                tier: $stored['tier'] ?? ComplexityTier::Any,
+                estimatedInputTokens: $stored['estimated_input_tokens'] ?? 0,
+                pageCount: $stored['page_count'] ?? 1,
+                isScanned: $stored['is_scanned'] ?? false,
+                expectedPrefixReuses: $stored['expected_prefix_reuses'] ?? 0,
+                preferredMode: $stored['preferred_mode'] ?? null,
+                excludedAccountIds: $excludedIds,
+                documentVersionId: $run->documentVersionId,
+            );
+        }
+
+        $failoverOutcome = $container->make(SmartTargetResolver::class)->handleProviderFailure(
+            account: $account,
+            providerCode: $providerCode,
+            httpStatus: $status,
+            body: $body,
+            failoverRequest: $failoverRequest,
+        );
+
+        if ($provenSafeFailure && $hopCount >= $maxHops) {
+            if (! $linkageAlreadyConsumed) {
+                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
+            }
+
+            throw new OperationDenied('max_failover_hops_reached');
+        }
+
+        if ($failoverOutcome instanceof ResolvedExecutionTarget) {
+            if (! $linkageAlreadyConsumed) {
+                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
+            }
+            $this->mapping->persistFailoverState(
+                workId: $workId,
+                context: SmartTargetResolver::toPinnedContext($failoverOutcome),
+                hopCount: $hopCount + 1,
+                excludedAccountIds: $excludedIds,
+            );
+
+            throw new OperationDenied('provider_failover_retry', retryAfterSeconds: 1);
+        }
+
+        if ($failoverOutcome instanceof AllTargetsExhausted) {
+            if (! $linkageAlreadyConsumed) {
+                $this->coordinator->consumeAgentHubLinkage($execution->lease(), $receipt);
+            }
+            $retryAfterSeconds = max(1, $failoverOutcome->nextRetryAt->getTimestamp() - time());
+
+            throw new OperationDenied('llm_all_routes_exhausted', retryAfterSeconds: $retryAfterSeconds);
+        }
+    }
+
+    private function findCatalogAccount(PinnedLlmContext $context): ?LlmAccount
+    {
+        $container = Container::getInstance();
+        if (! $container->bound('db') || ! Schema::hasTable('llm_accounts')) {
+            return null;
+        }
+
+        if ($context->catalogAccountId !== null && $context->catalogAccountId !== '') {
+            $exact = LlmAccount::query()->with('provider')->find($context->catalogAccountId);
+            if ($exact !== null) {
+                return $exact;
+            }
+        }
+
+        $remoteAccountId = $context->options['remote_account_id'] ?? null;
+        if (is_string($remoteAccountId) && $remoteAccountId !== '') {
+            $byRemote = LlmAccount::query()->with('provider')->where('remote_account_id', $remoteAccountId)->first();
+            if ($byRemote !== null) {
+                return $byRemote;
+            }
+        }
+
+        return LlmAccount::query()->with('provider')->where('budget_account_id', $context->account)->orderBy('id')->first();
     }
 }

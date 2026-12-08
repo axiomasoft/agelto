@@ -138,4 +138,43 @@ final readonly class IncidentRepository
 
         return OperatorCommandStatus::Applied;
     }
+
+    public function resolveByFingerprint(
+        ContentHash $fingerprint,
+        string $reasonCode,
+        ProcessUuid $eventId,
+        ProcessUuid $projectionMessageId,
+    ): bool {
+        CallerTransaction::require('Incident resolve');
+        $row = LedgerRow::one(
+            "SELECT id, state FROM prc_process_incidents WHERE fingerprint = decode(?, 'hex') AND state <> 'resolved' FOR UPDATE",
+            [$fingerprint->hex],
+        );
+        if ($row === null) {
+            return false;
+        }
+
+        $incidentId = new ProcessUuid($row->string('id'));
+        $previousState = $row->string('state');
+
+        $changed = LedgerRow::one(
+            "UPDATE prc_process_incidents
+             SET state = 'resolved', resolved_at = clock_timestamp(), transition_seq = transition_seq + 1
+             WHERE id = ? RETURNING transition_seq",
+            [$incidentId->value],
+        ) ?? throw new \LogicException('Incident row vanished under its own lock.');
+
+        $this->transitions->recordIncident(new TransitionData(
+            eventId: $eventId,
+            projectionMessageId: $projectionMessageId,
+            entityId: $incidentId,
+            entitySeq: $changed->int('transition_seq'),
+            previousState: $previousState,
+            newState: 'resolved',
+            reasonCode: $reasonCode,
+            actor: ActorKind::System,
+        ));
+
+        return true;
+    }
 }

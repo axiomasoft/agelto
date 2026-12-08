@@ -193,11 +193,8 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
 
         $effort = $context->thinking['effort'] ?? $context->thinking['level'] ?? null;
         if ($effort !== null) {
-            if (! is_string($effort) || ! in_array($effort, self::ALLOWED_EFFORTS, true)) {
-                throw new \InvalidArgumentException('Invalid pinned OpenAI reasoning effort.');
-            }
-            if ($effort === 'none' && ! self::supportsEffortNone($context->model)) {
-                throw new \InvalidArgumentException("Model '{$context->model}' does not support reasoning.effort='none'.");
+            if (! is_string($effort) || ! self::isAllowedEffort($context->model, $effort)) {
+                throw new \InvalidArgumentException("Invalid or unsupported OpenAI reasoning effort '{$effort}' for model '{$context->model}'.");
             }
         }
 
@@ -470,6 +467,15 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
         }
 
         return true;
+    }
+
+    public static function isAllowedEffort(string $model, string $effort): bool
+    {
+        if (! in_array($effort, self::ALLOWED_EFFORTS, true)) {
+            return false;
+        }
+
+        return $effort !== 'none' || self::supportsEffortNone($model);
     }
 
     public static function supportsEffortNone(string $model): bool

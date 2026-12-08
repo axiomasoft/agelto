@@ -23,16 +23,31 @@ final readonly class PinnedLlmContext
         public string $routePolicyVersion,
         public array $options,
         public array $thinking,
+        public ?string $catalogAccountId = null,
     ) {
         foreach ([$provider, $account, $apiVersion, $model, $routePolicyVersion] as $identity) {
             if ($identity === '' || strlen($identity) > 256) {
                 throw new \InvalidArgumentException('Missing pinned provider identity.');
             }
         }
+        if ($catalogAccountId !== null && ($catalogAccountId === '' || strlen($catalogAccountId) > 256)) {
+            throw new \InvalidArgumentException('Invalid pinned catalog account identity.');
+        }
         self::options((object) $options);
         self::options((object) $thinking);
-        $this->json = CanonicalJson::encode(['provider' => $provider, 'account' => $account, 'api_version' => $apiVersion,
-            'model' => $model, 'route_policy_version' => $routePolicyVersion, 'options' => (object) $options, 'thinking' => (object) $thinking]);
+        $encoded = [
+            'provider' => $provider,
+            'account' => $account,
+            'api_version' => $apiVersion,
+            'model' => $model,
+            'route_policy_version' => $routePolicyVersion,
+            'options' => (object) $options,
+            'thinking' => (object) $thinking,
+        ];
+        if ($catalogAccountId !== null) {
+            $encoded['catalog_account_id'] = $catalogAccountId;
+        }
+        $this->json = CanonicalJson::encode($encoded);
     }
 
     public static function restore(string $json): self
@@ -49,8 +64,15 @@ final readonly class PinnedLlmContext
             }
             $strings[$key] = $fields[$key];
         }
+        $catalogAccountId = null;
+        if (array_key_exists('catalog_account_id', $fields) && $fields['catalog_account_id'] !== null) {
+            if (! is_string($fields['catalog_account_id'])) {
+                throw new \InvalidArgumentException('Invalid pinned context field: catalog_account_id');
+            }
+            $catalogAccountId = $fields['catalog_account_id'];
+        }
         $context = new self($strings['provider'], $strings['account'], $strings['api_version'], $strings['model'], $strings['route_policy_version'],
-            self::options($fields['options'] ?? null), self::options($fields['thinking'] ?? null));
+            self::options($fields['options'] ?? null), self::options($fields['thinking'] ?? null), $catalogAccountId);
         if ($context->json !== CanonicalJson::encode($value)) {
             throw new \InvalidArgumentException('Unrecognized pinned context fields.');
         }

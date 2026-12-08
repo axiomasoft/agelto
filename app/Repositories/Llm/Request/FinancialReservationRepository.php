@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Llm\Request;
 
+use App\Dto\Llm\Requests\CostMath;
 use App\Dto\Llm\Requests\FinancialAmount;
 use App\Dto\Llm\Requests\ProviderCall;
 use App\Dto\Llm\Requests\UnknownOperationPolicy;
@@ -143,6 +144,9 @@ final class FinancialReservationRepository
             || bccomp($row->decimal('upper_bound'), $call->upperBound, 8) !== 0) {
             throw new OperationDenied('reservation_identity_mismatch');
         }
+        $catalogAccountId = $call->catalogAccountId ?? $call->context->catalogAccountId;
+        $actualMicros = CostMath::usdStringToMicros($amount);
+
         if ($row->string('state') === 'settled') {
             $previous = $row->decimal('settled_amount');
             if (bccomp($previous, $settled, 8) !== 0 || $overdraft) {
@@ -150,10 +154,22 @@ final class FinancialReservationRepository
                     || ProviderRow::one("SELECT id FROM llm_financial_actions WHERE physical_call_id=? AND action='conservative_settlement'", [$call->authorization->physicalCallId]) === null) {
                     throw new OperationDenied('settlement_conflict');
                 }
+                $auditId = (string) Uuid::uuid5(Uuid::NAMESPACE_URL, 'llm-receipt-settlement:'.$call->authorization->physicalCallId.':'.$receiptHash);
+                $alreadyReconciled = ProviderRow::one('SELECT id FROM llm_financial_actions WHERE id=?', [$auditId]) !== null;
                 $this->auditReceiptSettlement(call: $call, hash: $receiptHash, previous: $previous, settled: $settled, actual: $amount);
-                if (bccomp($previous, $settled, 8) !== 0) {
-                    DB::update('UPDATE llm_budget_periods SET spent=spent-?+? WHERE id=?', [$previous, $settled, $call->periodId]);
-                    DB::update('UPDATE llm_budget_reservations SET settled_amount=? WHERE id=?', [$settled, $call->authorization->reservationId]);
+                if (! $alreadyReconciled) {
+                    if (bccomp($previous, $settled, 8) !== 0) {
+                        DB::update('UPDATE llm_budget_periods SET spent=spent-?+? WHERE id=?', [$previous, $settled, $call->periodId]);
+                        DB::update('UPDATE llm_budget_reservations SET settled_amount=? WHERE id=?', [$settled, $call->authorization->reservationId]);
+                    }
+                    $prevMicros = CostMath::usdStringToMicros($previous);
+                    $this->applyCatalogAccountSettlement(
+                        budgetAccountId: $call->context->account,
+                        catalogAccountId: $catalogAccountId,
+                        releaseReservedMicros: 0,
+                        subSpentMicros: $prevMicros,
+                        addSpentMicros: $actualMicros,
+                    );
                 }
             }
 
@@ -167,6 +183,36 @@ final class FinancialReservationRepository
         }
         DB::update('UPDATE llm_budget_periods SET reserved=reserved-?,spent=spent+? WHERE id=?', [$call->upperBound, $settled, $call->periodId]);
         DB::update("UPDATE llm_budget_reservations SET state='settled',settled_amount=? WHERE id=?", [$settled, $call->authorization->reservationId]);
+        $upperBoundMicros = CostMath::usdStringToMicros(FinancialAmount::normalize($call->upperBound));
+        $this->applyCatalogAccountSettlement(
+            budgetAccountId: $call->context->account,
+            catalogAccountId: $catalogAccountId,
+            releaseReservedMicros: $upperBoundMicros,
+            subSpentMicros: 0,
+            addSpentMicros: $actualMicros,
+        );
+    }
+
+    private function applyCatalogAccountSettlement(
+        string $budgetAccountId,
+        ?string $catalogAccountId,
+        int $releaseReservedMicros,
+        int $subSpentMicros,
+        int $addSpentMicros,
+    ): void {
+        if ($catalogAccountId !== null && Str::isUuid($catalogAccountId)) {
+            DB::update(
+                'UPDATE llm_accounts SET ledger_reserved_micros = GREATEST(0, ledger_reserved_micros - ?), ledger_spent_micros = GREATEST(0, ledger_spent_micros - ? + ?), updated_at = clock_timestamp() WHERE id = ?',
+                [$releaseReservedMicros, $subSpentMicros, $addSpentMicros, $catalogAccountId],
+            );
+
+            return;
+        }
+
+        DB::update(
+            'UPDATE llm_accounts SET ledger_reserved_micros = GREATEST(0, ledger_reserved_micros - ?), ledger_spent_micros = GREATEST(0, ledger_spent_micros - ? + ?), updated_at = clock_timestamp() WHERE budget_account_id = ?',
+            [$releaseReservedMicros, $subSpentMicros, $addSpentMicros, $budgetAccountId],
+        );
     }
 
     /**

@@ -18,9 +18,9 @@ final readonly class RequestLedger
 {
     public function __construct(private RequestRepository $requests, private ReceiptStore $receipts) {}
 
-    public function authorize(ProviderOperationPlan $plan, string $attempt, int $generation, string $periodId, ProviderOperationIds $ids, ?ProviderWireRequest $wire = null): AuthorizedProviderOperation
+    public function authorize(ProviderOperationPlan $plan, string $attempt, int $generation, string $periodId, ProviderOperationIds $ids, ?ProviderWireRequest $wire = null, ?int $documentVersionId = null): AuthorizedProviderOperation
     {
-        return $this->requests->authorize($plan, $attempt, $generation, $periodId, $ids, $wire);
+        return $this->requests->authorize($plan, $attempt, $generation, $periodId, $ids, $wire, $documentVersionId);
     }
 
     /** @param array<string, string|list<string>> $headers */

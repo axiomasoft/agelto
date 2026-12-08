@@ -20,7 +20,8 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Enums\Llm\CorePromptStep;
 use App\Enums\Llm\PromptStep;
 use App\Enums\Llm\TaskPurpose;
-use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
+use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Services\Llm\Contracts\PromptScopeRegistry;
 use App\Services\Llm\PromptComposer;
 use App\Services\Llm\Schema\ProviderSchemaCompiler;
 use App\Services\Procurement\Extraction\Pipeline\DiscoverySemanticValidator;
@@ -32,6 +33,7 @@ final readonly class AnalysisRecipeFactory
 {
     public function __construct(
         private ?PromptComposer $prompts = null,
+        private ?PromptScopeRegistry $scopes = null,
     ) {}
 
     /** @param class-string $schemaClass */
@@ -49,10 +51,11 @@ final readonly class AnalysisRecipeFactory
     private function manifest(): TaskManifest
     {
         $prompts = $this->prompts ?? app(PromptComposer::class);
+        $scopes = $this->scopes ?? app(PromptScopeRegistry::class);
         $screening = (new ScreeningContract)->task($this->prompt($prompts, CorePromptStep::ScreeningClassify, ScreeningResult::class));
-        $discovery = new StructuredTask(PageDiscoveryOutput::class, $this->prompt($prompts, EstimatePromptStep::ExtractionDiscovery, PageDiscoveryOutput::class), TaskPurpose::Discovery,
+        $discovery = new StructuredTask(PageDiscoveryOutput::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:discovery'), PageDiscoveryOutput::class), TaskPurpose::Discovery,
             new DiscoverySemanticValidator(new PageRange(0, 1)));
-        $rows = new StructuredTask(PageExtractionOutput::class, $this->prompt($prompts, EstimatePromptStep::ExtractionRows, PageExtractionOutput::class), TaskPurpose::Rows,
+        $rows = new StructuredTask(PageExtractionOutput::class, $this->prompt($prompts, $scopes->promptStepFor(AiDocumentType::Estimate, 'extraction:rows'), PageExtractionOutput::class), TaskPurpose::Rows,
             new ExtractionSemanticValidator(new PageRange(0, 1), 1, ['page:0' => 0]));
         $manifest = new TaskManifest(array_map(static fn (StructuredTask $task): TaskSnapshot => new TaskSnapshot($task->purpose, $task->prompt, $task->schema), [$screening, $discovery, $rows]));
         foreach ($manifest->tasks as $task) {

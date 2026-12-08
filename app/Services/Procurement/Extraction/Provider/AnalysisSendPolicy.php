@@ -55,8 +55,9 @@ final readonly class AnalysisSendPolicy
     {
         $reason = match ($denied->getMessage()) {
             'provider_budget' => DeferralReason::ProviderBudget,
-            'no_route' => DeferralReason::NoRoute,
-            'provider_send_not_sent', 'provider_unavailable' => DeferralReason::ProviderUnavailable,
+            'no_route', 'llm_all_routes_exhausted' => DeferralReason::NoRoute,
+            'provider_failover_retry', 'account_cooldown' => DeferralReason::TargetCooldown,
+            'provider_send_not_sent', 'provider_unavailable', 'provider_file_processing' => DeferralReason::ProviderUnavailable,
             'provider_upload_unavailable' => DeferralReason::ProviderUploadUnavailable,
             default => null,
         };
@@ -70,13 +71,14 @@ final readonly class AnalysisSendPolicy
         }
 
         return new StageBlocked(match ($denied->getMessage()) {
-            'paused' => BlockedReason::Paused,
+            'paused', 'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded' => BlockedReason::Paused,
             'handler_hold' => BlockedReason::HandlerHold,
+            'context_length_exceeded' => BlockedReason::ModelResponseIncomplete,
             'provider_result_unknown', 'invalid_receipt_capture' => BlockedReason::ProviderResultUnknown,
             'ai_response_invalid' => BlockedReason::AiResponseInvalid,
             'agenthub_upload_input_rejected' => BlockedReason::DocumentQuality,
             'agenthub_upload_access_denied' => BlockedReason::InvalidRecipeConfiguration,
-            'agenthub_upload_attempts_exhausted', 'provider_error_review', BlockedReason::PolicyReview->value,
+            'agenthub_upload_attempts_exhausted', 'provider_error_review', 'max_failover_hops_reached', BlockedReason::PolicyReview->value,
             'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold' => BlockedReason::PolicyReview,
             default => BlockedReason::InvalidRecipeConfiguration,
         });

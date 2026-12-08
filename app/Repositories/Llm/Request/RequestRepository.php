@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Repositories\Llm\Request;
 
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
+use App\Dto\Llm\Requests\CostMath;
+use App\Dto\Llm\Requests\FinancialAmount;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Llm\Requests\ProviderCall;
@@ -16,13 +18,19 @@ use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmModel;
+use App\Services\Llm\Billing\AccountSpendWindowReader;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderWireRequest;
+use App\Services\Llm\Providers\GeminiAssetReceiptPolicy;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Llm\Settings\SafeLlmSettings;
+use Carbon\CarbonImmutable;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /** Generic persistence only: no knowledge of work, stages or analysis tables. */
@@ -36,7 +44,7 @@ final readonly class RequestRepository
             AND replay_of IS NOT NULL AND command_id IS NOT NULL AND replay_actor IS NOT NULL AND replay_reason IS NOT NULL", [$identity->logicalKey]) !== null;
     }
 
-    public function authorize(ProviderOperationPlan $plan, string $attempt, int $generation, string $periodId, ?ProviderOperationIds $ids = null, ?ProviderWireRequest $wire = null): AuthorizedProviderOperation
+    public function authorize(ProviderOperationPlan $plan, string $attempt, int $generation, string $periodId, ?ProviderOperationIds $ids = null, ?ProviderWireRequest $wire = null, ?int $documentVersionId = null): AuthorizedProviderOperation
     {
         FinancialReservationRepository::requireTransaction();
         $wire?->assertOperation($plan);
@@ -44,11 +52,28 @@ final readonly class RequestRepository
         if (! Str::isUuid($attempt) || $generation < 1) {
             throw new \InvalidArgumentException('Invalid opaque operation owner.');
         }
+
+        $effectiveDocVersionId = $documentVersionId ?? $plan->documentVersionId ?? $this->resolveDocumentVersionIdFromRun($plan->identity->replayIntentId);
+
+        // Single canonical lock order across resolveAndReserve() and authorize():
+        // advisory locks (global_budget -> document scope) BEFORE row locks (budget_accounts -> budget_periods -> llm_accounts -> requests -> calls).
+        DB::selectOne("SELECT pg_advisory_xact_lock(hashtext('llm_routing:global_budget'))");
+        if ($effectiveDocVersionId !== null) {
+            DB::selectOne('SELECT pg_advisory_xact_lock(hashtext(?))', ['llm_routing:doc:'.$effectiveDocVersionId]);
+        }
+
         $account = $this->finance->lockAccount($plan->context->account, $plan->pricing->currency);
         $period = $this->finance->lockPeriod($periodId, $plan->context->account, $plan->pricing->currency, $plan->pricing->validUntil);
         if (! $period->bool('current') || ! $period->bool('pricing_current')) {
             throw new OperationDenied('pricing_or_period_expired');
         }
+
+        $now = CarbonImmutable::now('UTC');
+        $catalogAccount = $this->lockCatalogAccountForContext($plan->context);
+        if ($catalogAccount !== null) {
+            $this->assertCatalogAccountEligibleLocked($catalogAccount, $now);
+        }
+
         $requestId = $this->prepareLocked($plan, $ids->logicalRequestId);
         $request = ProviderRow::one('SELECT state,request_epoch,max_physical_attempts,context_json::text AS context_json FROM llm_provider_requests WHERE logical_request_id=? FOR UPDATE', [$requestId])
             ?? throw new \LogicException('Missing prepared request.');
@@ -77,6 +102,47 @@ final readonly class RequestRepository
         if (bccomp($plan->pricing->upperBound, $period->decimal('available'), 8) > 0) {
             throw new OperationDenied('provider_budget');
         }
+
+        $upperBoundMicros = CostMath::usdStringToMicros(FinancialAmount::normalize($plan->pricing->upperBound));
+        if ($catalogAccount !== null && $catalogAccount->billing_mode === 'metered_api' && $upperBoundMicros > 0) {
+            $spendReader = new AccountSpendWindowReader;
+            $budgetSettings = (new SafeLlmSettings)->budget();
+            $upperMicrosStr = (string) $upperBoundMicros;
+
+            $maxPerDocMicros = (string) CostMath::usdStringToMicros(FinancialAmount::normalize($budgetSettings['max_cost_per_document_usd']));
+            $docSpentMicros = $effectiveDocVersionId !== null
+                ? $spendReader->documentSpentMicros($effectiveDocVersionId)
+                : '0';
+            if (bccomp(bcadd($docSpentMicros, $upperMicrosStr, 0), $maxPerDocMicros, 0) > 0) {
+                throw new OperationDenied('max_cost_per_document_exceeded');
+            }
+
+            $remainingMicros = $spendReader->accountRemainingMicros($catalogAccount);
+            if ($remainingMicros !== null && bccomp($remainingMicros, $upperMicrosStr, 0) < 0) {
+                throw new OperationDenied('provider_budget');
+            }
+
+            if ($catalogAccount->daily_budget_micros !== null) {
+                $dailySpent = $spendReader->accountDailySpentMicros($catalogAccount, $now);
+                if (bccomp(bcadd($dailySpent, $upperMicrosStr, 0), (string) $catalogAccount->daily_budget_micros, 0) > 0) {
+                    throw new OperationDenied('provider_budget');
+                }
+            }
+
+            $globalCapMicros = (string) CostMath::usdStringToMicros(FinancialAmount::normalize($budgetSettings['global_daily_spend_cap_usd']));
+            $globalDaily = $spendReader->globalDailySpentMicros($now);
+            if (bccomp(bcadd($globalDaily, $upperMicrosStr, 0), $globalCapMicros, 0) > 0) {
+                throw new OperationDenied('provider_budget');
+            }
+
+            if ($catalogAccount->ten_min_spend_guard_micros !== null) {
+                $tenMinSpent = $spendReader->accountTenMinSpentMicros($catalogAccount, $now);
+                if (bccomp(bcadd($tenMinSpent, $upperMicrosStr, 0), (string) $catalogAccount->ten_min_spend_guard_micros, 0) > 0) {
+                    throw new OperationDenied('provider_budget');
+                }
+            }
+        }
+
         $provider = ProviderRow::one('SELECT id FROM llm_providers WHERE code=? AND is_active=true', [$plan->context->provider])
             ?? throw new OperationDenied('provider_configuration_hold');
         $physical = $ids->physicalCallId;
@@ -92,6 +158,20 @@ final readonly class RequestRepository
         DB::insert("INSERT INTO llm_budget_reservations(id,operation_id,period_id,upper_bound,state,pricing_snapshot,pricing_snapshot_schema_version)
             VALUES (?,?,?,?,'reserved',?::jsonb,?)", [$reservation, $physical, $periodId, $plan->pricing->upperBound, $plan->pricing->json, $plan->pricing->schemaVersion]);
         DB::update('UPDATE llm_budget_periods SET reserved=reserved+? WHERE id=?', [$plan->pricing->upperBound, $periodId]);
+        if ($catalogAccount !== null && $upperBoundMicros > 0) {
+            DB::update(
+                'UPDATE llm_accounts SET ledger_reserved_micros = ledger_reserved_micros + ?, updated_at = clock_timestamp() WHERE id = ?',
+                [$upperBoundMicros, $catalogAccount->id],
+            );
+        }
+        if ($effectiveDocVersionId !== null && Container::getInstance()->bound('db') && Schema::hasTable('prc_settings')) {
+            DB::insert(
+                'INSERT INTO prc_settings ("group", name, locked, payload, created_at, updated_at)
+                 VALUES (\'llm_call_document_scope\', ?, true, ?::jsonb, clock_timestamp(), clock_timestamp())
+                 ON CONFLICT ("group", name) DO NOTHING',
+                [$physical, CanonicalJson::encode(['document_version_id' => $effectiveDocVersionId])],
+            );
+        }
         DB::update("UPDATE llm_provider_requests SET state='sending',request_epoch=?,reservation_amount=? WHERE logical_request_id=?", [$epoch, $plan->pricing->upperBound, $requestId]);
 
         return new AuthorizedProviderOperation($requestId, $physical, $epoch, $token, $attempt, $generation, $reservation);
@@ -156,6 +236,7 @@ final readonly class RequestRepository
                 finishReason: $row->nullableString('finish_reason'),
             ),
             wireFingerprint: $row->nullableString('wire_hex'),
+            catalogAccountId: ($ctx = PinnedLlmContext::restore($row->string('context_json')))->catalogAccountId,
         );
     }
 
@@ -218,10 +299,15 @@ final readonly class RequestRepository
     }
 
     /** @param-out ProviderRow $lockedAccount */
-    public function lock(ProviderCall $expected, ?ProviderRow &$lockedAccount = null): ProviderCall
-    {
+    public function lock(
+        ProviderCall $expected,
+        ?ProviderRow &$lockedAccount = null,
+        ?LlmAccount &$lockedCatalogAccount = null,
+        bool $lockCatalogAccount = false,
+    ): ProviderCall {
         $lockedAccount = $this->finance->lockAccount($expected->context->account, $expected->currency);
         $this->finance->lockPeriod($expected->periodId, $expected->context->account, $expected->currency);
+        $lockedCatalogAccount = $lockCatalogAccount ? $this->lockCatalogAccountForContext($expected->context) : null;
         ProviderRow::one('SELECT logical_request_id FROM llm_provider_requests WHERE logical_request_id=? FOR UPDATE', [$expected->authorization->logicalRequestId]);
         ProviderRow::one('SELECT physical_call_id FROM llm_provider_calls WHERE physical_call_id=? FOR UPDATE', [$expected->authorization->physicalCallId]);
         $current = $this->get($expected->authorization->physicalCallId);
@@ -236,7 +322,8 @@ final readonly class RequestRepository
     public function claimFinancialLocked(AuthorizedProviderOperation $authorization, ?string $wireFingerprint = null): bool
     {
         $account = null;
-        $call = $this->lock($this->get($authorization->physicalCallId), $account);
+        $catalogAccount = null;
+        $call = $this->lock($this->get($authorization->physicalCallId), $account, $catalogAccount, lockCatalogAccount: true);
         if ($call->authorization != $authorization || $call->claimed || $call->requestState !== 'sending' || $call->outcome === 'not_sent'
             || $call->wireFingerprint !== $wireFingerprint) {
             return false;
@@ -247,11 +334,136 @@ final readonly class RequestRepository
             throw new OperationDenied('pricing_or_reservation_expired');
         }
         $this->finance->assertSendEligible($account, $call->upperBound, alreadyReserved: true);
+        if ($catalogAccount !== null) {
+            $this->assertCatalogAccountEligibleLocked($catalogAccount, CarbonImmutable::now('UTC'));
+        }
 
         return DB::update("UPDATE llm_provider_calls c SET send_claimed_at=clock_timestamp()
             FROM llm_provider_requests q WHERE c.physical_call_id=? AND c.send_authorization_token=? AND c.request_epoch=?
             AND c.send_claimed_at IS NULL AND c.receipt_state='pending' AND q.logical_request_id=c.logical_request_id AND q.state='sending' AND q.request_epoch=c.request_epoch",
             [$authorization->physicalCallId, $authorization->sendAuthorizationToken, $authorization->requestEpoch]) === 1;
+    }
+
+    private function resolveDocumentVersionIdFromRun(string $replayIntentId): ?int
+    {
+        if (! Str::isUuid($replayIntentId) || ! Container::getInstance()->bound('db') || ! Schema::hasTable('prc_analysis_runs')) {
+            return null;
+        }
+
+        return ProviderRow::one('SELECT document_version_id FROM prc_analysis_runs WHERE id=?', [$replayIntentId])?->nullableInt('document_version_id');
+    }
+
+    private function lockCatalogAccountForContext(PinnedLlmContext $context): ?LlmAccount
+    {
+        $container = Container::getInstance();
+        if (! $container->bound('db') || ! Schema::hasTable('llm_accounts')) {
+            return null;
+        }
+
+        $targetId = $context->catalogAccountId;
+        if ($targetId !== null) {
+            if (! Str::isUuid($targetId)) {
+                throw new OperationDenied('provider_configuration_hold');
+            }
+            $groupId = LlmAccount::query()->whereKey($targetId)->value('billing_group_id');
+            $locked = LlmAccount::query()
+                ->with(['provider', 'quotaSnapshots'])
+                ->where(static function ($query) use ($targetId, $groupId): void {
+                    if (is_string($groupId) && $groupId !== '') {
+                        $query->where('billing_group_id', $groupId)->orWhereKey($targetId);
+                    } else {
+                        $query->whereKey($targetId);
+                    }
+                })
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            /** @var LlmAccount|null $account */
+            $account = $locked->firstWhere('id', $targetId);
+            if ($account === null || $account->provider->driver !== $context->provider) {
+                throw new OperationDenied('provider_configuration_hold');
+            }
+            if ($context->provider !== 'agenthub' && $account->budget_account_id !== $context->account) {
+                throw new OperationDenied('provider_configuration_hold');
+            }
+
+            return $account;
+        }
+
+        $remoteAccountId = $context->options['remote_account_id'] ?? null;
+        $candidateIds = LlmAccount::query()
+            ->where('budget_account_id', $context->account)
+            ->whereHas('provider', static function ($query) use ($context): void {
+                $query->where('driver', $context->provider);
+            })
+            ->when(is_string($remoteAccountId) && $remoteAccountId !== '', static function ($query) use ($remoteAccountId): void {
+                $query->where('remote_account_id', $remoteAccountId);
+            })
+            ->orderByRaw("CASE WHEN billing_mode = 'metered_api' THEN 0 ELSE 1 END")
+            ->orderBy('id')
+            ->pluck('id')
+            ->all();
+
+        if ($candidateIds === []) {
+            return null;
+        }
+
+        $primaryId = $candidateIds[0];
+        $groupId = LlmAccount::query()->whereKey($primaryId)->value('billing_group_id');
+        $locked = LlmAccount::query()
+            ->with(['provider', 'quotaSnapshots'])
+            ->where(static function ($query) use ($primaryId, $groupId): void {
+                if (is_string($groupId) && $groupId !== '') {
+                    $query->where('billing_group_id', $groupId)->orWhereKey($primaryId);
+                } else {
+                    $query->whereKey($primaryId);
+                }
+            })
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        /** @var LlmAccount|null $account */
+        $account = $locked->firstWhere('id', $primaryId);
+
+        return $account;
+    }
+
+    private function assertCatalogAccountEligibleLocked(LlmAccount $catalogAccount, CarbonImmutable $clock): void
+    {
+        if (! $catalogAccount->provider->is_active) {
+            throw new OperationDenied('provider_configuration_hold');
+        }
+        if (! $catalogAccount->locally_enabled || ! $catalogAccount->is_available_remote) {
+            throw new OperationDenied('paused');
+        }
+        if ($catalogAccount->status !== 'active') {
+            throw new OperationDenied(match ($catalogAccount->status) {
+                'balance_exhausted' => 'account_balance_exhausted',
+                'spend_limit_exceeded' => 'account_spend_limit_exceeded',
+                default => 'paused',
+            });
+        }
+        if ($catalogAccount->cooldown_until !== null && $catalogAccount->cooldown_until->gt($clock)) {
+            $retryAfter = max(1, $catalogAccount->cooldown_until->getTimestamp() - $clock->getTimestamp());
+
+            throw new OperationDenied('account_cooldown', retryAfterSeconds: $retryAfter);
+        }
+        if ($catalogAccount->billing_group_id !== null && $catalogAccount->billing_group_id !== '') {
+            $budgetSettings = (new SafeLlmSettings)->budget();
+            if ($budgetSettings['gemini_prepay_auto_pause_on_402']) {
+                $groupHeld = LlmAccount::query()
+                    ->where('billing_group_id', $catalogAccount->billing_group_id)
+                    ->where('status', 'balance_exhausted')
+                    ->whereIn('status_reason', [GeminiAssetReceiptPolicy::PREPAY_402_CODE, 'balance_exhausted_guard'])
+                    ->whereRaw("COALESCE(billing_sync_config->'holds'->'balance_hold'->>'scope', '') <> 'single_account'")
+                    ->exists();
+                if ($groupHeld) {
+                    throw new OperationDenied('billing_group_balance_exhausted');
+                }
+            }
+        }
     }
 
     public function interruptLocked(ProviderCall $expected): void

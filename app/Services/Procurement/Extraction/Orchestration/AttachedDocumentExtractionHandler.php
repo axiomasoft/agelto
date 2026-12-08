@@ -29,6 +29,7 @@ use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\AgentHub\AgentHubConnection;
@@ -60,6 +61,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         private AttachedEstimateContract $contract,
         private AnalysisSendPolicy $sendPolicy,
         private TransitionRepository $transitions,
+        private ?AnalysisRequestRepository $requests = null,
     ) {}
 
     public function execute(WorkInput $input, ExecutionContext $execution): StageOutcome
@@ -70,11 +72,13 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         $progress = new ExtractionProgress;
         try {
             $run = $this->analyses->getRun($input->analysisRunId);
+            $lease = $execution->lease();
+            $llmContext = $this->requests?->effectiveContext($run, $lease->workId) ?? $run->recipe->llm;
             if ($run->recipe->hash != $input->recipeHash || $run->inputMode !== AnalysisInputMode::AttachedDocumentDialogue
-                || $run->recipe->llm->provider !== 'agenthub') {
+                || $llmContext->provider !== 'agenthub') {
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }
-            $options = $run->recipe->llm->options;
+            $options = $llmContext->options;
             $schemaJson = $options['attached_schema'] ?? null;
             $system = $options['attached_system'] ?? null;
             $user = $options['attached_user'] ?? null;
@@ -84,7 +88,6 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             $schema = new CanonicalSchema(CanonicalJson::decodeObject($schemaJson));
             $blob = $this->source($run->documentVersionId);
             $sourceHash = new ContentHash($blob->string('blob_hash'));
-            $lease = $execution->lease();
             $saved = $lease->checkpoint?->stageProgress;
             if ($saved instanceof AttachedDocumentUpload) {
                 if ($saved->sourceHash != $sourceHash) {
@@ -94,7 +97,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             }
             $receipt = $this->async->resume($run, $execution, $lease->inputHash);
             if ($receipt === null) {
-                $hub = $this->async->connection($run);
+                $hub = $this->async->connection($run, $lease->workId);
                 $this->async->requireBudget($hub);
                 $extension = preg_replace('/[^a-zA-Z0-9]+/', '', pathinfo($blob->string('filename'), PATHINFO_EXTENSION));
                 $filename = $extension === '' ? 'document' : 'document.'.$extension;
@@ -104,9 +107,14 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                     $progress = new AttachedDocumentUpload(new ProcessUuid($fileId), $sourceHash);
                     $execution->checkpoint($progress);
                 }
-                $connection = $this->connections->for($run->recipe->llm);
-                $plan = new ProviderOperationPlan(new RequestIdentity($input->recipeHash->hex, $lease->inputHash->hex,
-                    OperationPurpose::Generate, 0, $run->id->value), $run->recipe->llm, $connection->pricing, $lease->workId->value->value);
+                $connection = $this->connections->for($llmContext);
+                $plan = new ProviderOperationPlan(
+                    identity: new RequestIdentity($input->recipeHash->hex, $lease->inputHash->hex, OperationPurpose::Generate, 0, $run->id->value),
+                    context: $llmContext,
+                    pricing: $connection->pricing,
+                    consumerCorrelationId: $lease->workId->value->value,
+                    documentVersionId: $run->documentVersionId,
+                );
                 $wire = $this->codec->compile($plan, $connection->origin, $system, $user, $schema->object(), $fileId);
                 $this->async->submit($run, $execution, $wire, $fileId, [[$filename, $blob->int('size_bytes'), $blob->string('blob_hash')]]);
             }

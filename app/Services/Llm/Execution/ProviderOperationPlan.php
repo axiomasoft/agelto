@@ -17,8 +17,10 @@ final readonly class ProviderOperationPlan
         public string $consumerCorrelationId,
         public int $maxPhysicalAttempts = 3,
         public ?ProviderGenerationInput $generation = null,
+        public ?int $documentVersionId = null,
     ) {
-        if ($identity->purpose !== $pricing->purpose || $consumerCorrelationId === '' || $maxPhysicalAttempts < 1 || $maxPhysicalAttempts > 10) {
+        if ($identity->purpose !== $pricing->purpose || $consumerCorrelationId === '' || $maxPhysicalAttempts < 1 || $maxPhysicalAttempts > 10
+            || ($documentVersionId !== null && $documentVersionId < 1)) {
             throw new \InvalidArgumentException('Invalid operation plan.');
         }
         $maxOutput = $context->options['max_output_tokens'] ?? null;

@@ -21,6 +21,7 @@ use App\Enums\Llm\StructuredDisposition;
 use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Exceptions\Llm\OperationDenied;
+use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Services\Llm\Execution\StructuredCallExecutor;
 use App\Services\Llm\Validation\StructuredTaskValidator;
@@ -54,9 +55,15 @@ final readonly class DiscoveryStep
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['discovery']));
             }
             $receipt = $this->generation->discoveryReceipt($run, $range, $ordinal, $task, $execution);
+        } catch (AgentHubPending $pending) {
+            return $pending->outcome;
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {
+            if ($denied->getMessage() === 'context_length_exceeded') {
+                return $this->splitRangeOnContextOverflow($run, $progress, $checkpoint, $range, $key);
+            }
+
             return $this->sendPolicy->deniedOutcome($denied, $progress, 'discovery');
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
@@ -83,21 +90,7 @@ final readonly class DiscoveryStep
 
                 return null;
             })(),
-            StructuredDisposition::SplitRequired => (function () use ($run, $range, $key, &$depths, &$pending, &$splits): ?BlockedReason {
-                $depth = $depths[$key] ?? 0;
-                $policy = $run->recipe->coverage;
-                if ($range->end - $range->start < 2 * $policy->minSpan || $depth >= $policy->maxDepth || $splits >= $policy->maxSplits) {
-                    return BlockedReason::ExtractionIncomplete;
-                }
-                [$left, $right] = $range->split();
-                array_shift($pending);
-                $pending = [$left, $right, ...$pending];
-                $depths[$run->discoveryInputHash($left)->hex] = $depth + 1;
-                $depths[$run->discoveryInputHash($right)->hex] = $depth + 1;
-                $splits++;
-
-                return null;
-            })(),
+            StructuredDisposition::SplitRequired => $this->splitRangeInto($run, $range, $key, $depths, $pending, $splits),
             StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics => $ordinal === 0
                 ? (static function () use (&$reasks, $key): null {
                     $reasks[$key] = 1;
@@ -113,5 +106,57 @@ final readonly class DiscoveryStep
         return new StagePartial(new ScreeningProgress($progress->reaskOrdinal, $progress->result, $blocked,
             new ProcessUuid($receipt->call->authorization->physicalCallId), $receipt,
             discovery: new DiscoveryCheckpoint($pending, $assignments, $depths, $reasks, $splits), consumedRange: $range), new MissingParts(['discovery']));
+    }
+
+    private function splitRangeOnContextOverflow(
+        AnalysisRunSnapshot $run,
+        ScreeningProgress $progress,
+        DiscoveryCheckpoint $checkpoint,
+        PageRange $range,
+        string $key,
+    ): StageOutcome {
+        $pending = $checkpoint->pending;
+        $depths = $checkpoint->depths;
+        $splits = $checkpoint->splitCount;
+        $blocked = $this->splitRangeInto($run, $range, $key, $depths, $pending, $splits);
+        if ($blocked !== null) {
+            return new StageBlocked($blocked);
+        }
+
+        return new StagePartial(
+            new ScreeningProgress(
+                reaskOrdinal: $progress->reaskOrdinal,
+                result: $progress->result,
+                discovery: new DiscoveryCheckpoint($pending, $checkpoint->assignments, $depths, $checkpoint->reasks, $splits),
+            ),
+            new MissingParts(['discovery']),
+        );
+    }
+
+    /**
+     * @param  array<string, int>  $depths
+     * @param  list<PageRange>  $pending
+     */
+    private function splitRangeInto(
+        AnalysisRunSnapshot $run,
+        PageRange $range,
+        string $key,
+        array &$depths,
+        array &$pending,
+        int &$splits,
+    ): ?BlockedReason {
+        $depth = $depths[$key] ?? 0;
+        $policy = $run->recipe->coverage;
+        if ($range->end - $range->start < 2 * $policy->minSpan || $depth >= $policy->maxDepth || $splits >= $policy->maxSplits) {
+            return BlockedReason::ExtractionIncomplete;
+        }
+        [$left, $right] = $range->split();
+        array_shift($pending);
+        $pending = [$left, $right, ...$pending];
+        $depths[$run->discoveryInputHash($left)->hex] = $depth + 1;
+        $depths[$run->discoveryInputHash($right)->hex] = $depth + 1;
+        $splits++;
+
+        return null;
     }
 }

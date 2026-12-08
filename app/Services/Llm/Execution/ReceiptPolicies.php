@@ -27,6 +27,11 @@ final class ReceiptPolicies
         $this->policies[$provider] = $policy;
     }
 
+    public function for(string $provider): ?ReceiptPolicy
+    {
+        return $this->policies[$provider] ?? null;
+    }
+
     /** @param array<string, string|list<string>> $headers */
     public function assess(string $provider, OperationPurpose $purpose, int $status, string $body, array $headers = []): ReceiptAssessment
     {

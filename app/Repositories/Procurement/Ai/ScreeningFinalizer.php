@@ -77,10 +77,13 @@ final readonly class ScreeningFinalizer implements StageResultRepository
         $receipt = $progress->receipt ?? throw new \LogicException('Screening operation requires verified raw.');
         $physical = $progress->physicalCallId->value;
         $link = $this->mapping->physicalForInput(physical: $physical, run: $run, input: $input);
+        if ($link === null) {
+            throw new \LogicException('Screening receipt/input identity mismatch.');
+        }
+        $expectedLlm = $this->mapping->effectiveContext($run, $link->workId);
         if ($receipt->call->authorization->physicalCallId !== $physical || $receipt->call->recipeHash !== $run->recipe->hash->hex
-            || $receipt->call->context != $run->recipe->llm || $receipt->call->inputHash !== ($progress->consumedRange === null ? $run->screeningInputHash()->hex : $run->discoveryInputHash($progress->consumedRange)->hex)
-            || $receipt->call->purpose !== OperationPurpose::Generate || $receipt->assessment->outcome !== ReceiptOutcome::Success
-            || $link === null) {
+            || $receipt->call->context != $expectedLlm || $receipt->call->inputHash !== ($progress->consumedRange === null ? $run->screeningInputHash()->hex : $run->discoveryInputHash($progress->consumedRange)->hex)
+            || $receipt->call->purpose !== OperationPurpose::Generate || $receipt->assessment->outcome !== ReceiptOutcome::Success) {
             throw new \LogicException('Screening receipt/input identity mismatch.');
         }
         $this->ledger->acceptReceiptLocked($receipt);

@@ -8,11 +8,23 @@ use App\Dto\Llm\AgentHub\AgentHubPricing;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Procurement\Network\ResponseKind;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Llm\ExecutionTarget;
+use App\Models\Llm\LlmAccount;
+use App\Models\Llm\LlmModel;
 use App\Services\Llm\AgentHub\AgentHubConnection;
+use App\Services\Llm\Providers\GeminiGenerateContentClient;
 use App\Services\Llm\Schema\CanonicalJson;
+use App\Services\Llm\Settings\SafeLlmSettings;
+use App\Services\Procurement\Network\UrlPolicy;
+use Carbon\CarbonImmutable;
 use Illuminate\Container\Attributes\Singleton;
+use Illuminate\Container\Container;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /** Explicit provisioned account/pricing bindings; missing configuration fails before authorization. */
 #[Singleton]
@@ -24,7 +36,15 @@ final class AnalysisProviderConnections
     /** @var array<string,AnalysisProviderConnection> */
     private array $profiles = [];
 
+    /** @var array<string,UrlPolicy> */
+    private array $urlPolicies = [];
+
     private ?PinnedLlmContext $preferred = null;
+
+    public function registerUrlPolicy(string $origin, UrlPolicy $policy): void
+    {
+        $this->urlPolicies[rtrim($origin, '/')] = $policy;
+    }
 
     public function register(AnalysisProviderConnection $connection, bool $preferred = false, ?string $name = null): void
     {
@@ -83,11 +103,179 @@ final class AnalysisProviderConnections
             return new AnalysisProviderConnection($context, $connection->origin, $pricing, '', AgentHubNetwork::profile($connection), $connection->credential());
         }
 
-        return $this->connections[hash('sha256', $context->json)] ?? throw new OperationDenied('provider_configuration_hold');
+        $hash = hash('sha256', $context->json);
+        if (isset($this->connections[$hash])) {
+            return $this->connections[$hash];
+        }
+
+        return $this->resolveFromCatalog($context) ?? throw new OperationDenied('provider_configuration_hold');
     }
 
     public function preferred(): AnalysisProviderConnection
     {
         return $this->preferred === null ? throw new OperationDenied('provider_configuration_hold') : $this->for($this->preferred);
+    }
+
+    private function resolveFromCatalog(PinnedLlmContext $context): ?AnalysisProviderConnection
+    {
+        $container = Container::getInstance();
+        if (! $container->bound('db') || ! Schema::hasTable('llm_accounts')) {
+            return null;
+        }
+
+        if (LlmModel::isBannedModelKey($context->model)) {
+            return null;
+        }
+
+        /** @var LlmAccount|null $account */
+        $account = null;
+        if ($context->catalogAccountId !== null) {
+            if (! Str::isUuid($context->catalogAccountId)) {
+                return null;
+            }
+            $account = LlmAccount::query()
+                ->with('provider')
+                ->whereKey($context->catalogAccountId)
+                ->whereHas('provider', static function ($query) use ($context): void {
+                    $query->where('driver', $context->provider)->where('is_active', true);
+                })
+                ->first();
+            if ($account === null || $account->budget_account_id !== $context->account) {
+                return null;
+            }
+        } else {
+            $account = LlmAccount::query()
+                ->with('provider')
+                ->where('budget_account_id', $context->account)
+                ->whereHas('provider', static function ($query) use ($context): void {
+                    $query->where('driver', $context->provider)->where('is_active', true);
+                })
+                ->orderByRaw("CASE WHEN billing_mode = 'metered_api' THEN 0 ELSE 1 END")
+                ->orderBy('id')
+                ->first();
+        }
+
+        /** @var LlmModel|null $model */
+        $model = LlmModel::query()
+            ->where('model_key', $context->model)
+            ->where('is_active', true)
+            ->first();
+
+        if ($account === null || $model === null || ! $account->locally_enabled || ! $account->is_available_remote) {
+            return null;
+        }
+
+        if ($account->status !== 'active') {
+            throw new OperationDenied('paused');
+        }
+
+        /** @var ExecutionTarget|null $target */
+        $target = ExecutionTarget::query()
+            ->where('account_id', $account->id)
+            ->where('model_id', $model->id)
+            ->first();
+
+        if ($target !== null && (! $target->locally_enabled || ! $target->is_available_remote)) {
+            throw new OperationDenied('paused');
+        }
+
+        $origin = $account->provider->base_url;
+        if (! is_string($origin) || $origin === '') {
+            return null;
+        }
+
+        $credentialKey = $account->credential_key ?? $account->provider->code;
+        $credentials = config('llm.credentials', []);
+        $secret = is_array($credentials) ? ($credentials[$credentialKey] ?? null) : null;
+        if (! is_string($secret) || $secret === '') {
+            return null;
+        }
+
+        $pricingData = $target !== null ? $target->effectivePricing() : $model->pricing;
+        $maxOutput = is_int($context->options['max_output_tokens'] ?? null)
+            ? min($context->options['max_output_tokens'], $model->max_output_tokens)
+            : $model->max_output_tokens;
+        $maxOutput = max(1, $maxOutput);
+
+        $expectedReuses = is_int($context->options['expected_prefix_reuses'] ?? null)
+            ? $context->options['expected_prefix_reuses']
+            : 1;
+        $plannedCacheTtl = $context->provider === 'openai' && $expectedReuses >= 2
+            ? (is_string($context->options['prompt_cache_ttl'] ?? null) ? $context->options['prompt_cache_ttl'] : '30m')
+            : 'none';
+        $serviceTier = is_string($context->options['service_tier'] ?? null)
+            ? $context->options['service_tier']
+            : 'standard';
+
+        $tierMultiplierKey = match ($serviceTier) {
+            'batch' => 'batch_multiplier',
+            'flex' => 'flex_multiplier',
+            'bg_2h' => 'bg_2h_multiplier',
+            'bg_8h' => 'bg_8h_multiplier',
+            'priority' => 'priority_multiplier',
+            default => null,
+        };
+        $rawTierMult = $tierMultiplierKey !== null ? ($pricingData[$tierMultiplierKey] ?? null) : null;
+        $tierMultiplier = is_string($rawTierMult) && $rawTierMult !== '' ? $rawTierMult : '1.0';
+
+        $regionalRaw = $account->provider->connection_config->get('data_residency_multiplier');
+        $regionalMultiplier = is_string($regionalRaw) && $regionalRaw !== '' ? $regionalRaw : '1.0';
+        if ($model->vendor === 'openai' && $account->execution_via === 'direct_api') {
+            $budgetSettings = (new SafeLlmSettings)->budget();
+            $configuredRegional = $budgetSettings['openai_data_residency_multiplier'];
+            if ($configuredRegional !== '') {
+                $regionalMultiplier = $configuredRegional;
+            }
+        }
+
+        $currency = is_string($pricingData['currency'] ?? null) && $pricingData['currency'] !== ''
+            ? $pricingData['currency']
+            : 'USD';
+
+        $thinkingIncludedInOutput = (bool) ($pricingData['thinking_included_in_output'] ?? $model->thinkingIncludedInOutput());
+        $thinkingMaxTokens = 0;
+        if (! $thinkingIncludedInOutput) {
+            $budget = $context->thinking['budget'] ?? null;
+            if (is_int($budget) && $budget >= 0) {
+                $thinkingMaxTokens = $budget;
+            } elseif ($budget === -1 || isset($context->thinking['level']) || GeminiGenerateContentClient::isGemini4($model->model_key)) {
+                $thinkingMaxTokens = $maxOutput;
+            }
+        }
+
+        $pricing = new PricingSnapshot(
+            currency: $currency,
+            version: 'catalog/2',
+            purpose: OperationPurpose::Generate,
+            inputMaxTokens: $model->context_window_tokens,
+            outputMaxTokens: $maxOutput,
+            thinkingMaxTokens: $thinkingMaxTokens,
+            thinkingIncludedInOutput: $thinkingIncludedInOutput,
+            inputPerMillion: is_numeric($pricingData['input_per_1m'] ?? null) ? (int) $pricingData['input_per_1m'] : $model->inputPer1mMicros(),
+            outputPerMillion: is_numeric($pricingData['output_per_1m'] ?? null) ? (int) $pricingData['output_per_1m'] : $model->outputPer1mMicros(),
+            thinkingPerMillion: is_numeric($pricingData['thinking_per_1m'] ?? null) ? (int) $pricingData['thinking_per_1m'] : $model->thinkingPer1mMicros(),
+            fixedCharge: 0,
+            cacheCreateCharge: 0,
+            storageTokenHoursMax: 0,
+            storagePerTokenHour: 0,
+            boundEvidence: 'catalog:'.$model->model_key.':'.$account->id,
+            validUntil: CarbonImmutable::now('UTC')->addDay()->toIso8601String(),
+            cachedInputPerMillion: is_numeric($pricingData['cached_input_per_1m'] ?? null) ? (int) $pricingData['cached_input_per_1m'] : $model->cachedInputPer1mMicros(),
+            schemaVersion: 2,
+            cacheWrite30mPerMillion: is_numeric($pricingData['cache_write_30m_per_1m'] ?? null) ? (int) $pricingData['cache_write_30m_per_1m'] : $model->cacheWrite30mPer1mMicros(),
+            cacheWrite12hPerMillion: is_numeric($pricingData['cache_write_12h_per_1m'] ?? null) ? (int) $pricingData['cache_write_12h_per_1m'] : $model->cacheWrite12hPer1mMicros(),
+            longContextThresholdTokens: $model->long_context_threshold_tokens,
+            longContextInputMultiplier: is_string($pricingData['long_context_input_multiplier'] ?? null) ? $pricingData['long_context_input_multiplier'] : $model->longContextInputMultiplier(),
+            longContextOutputMultiplier: is_string($pricingData['long_context_output_multiplier'] ?? null) ? $pricingData['long_context_output_multiplier'] : $model->longContextOutputMultiplier(),
+            serviceTier: $serviceTier,
+            tierMultiplier: $tierMultiplier,
+            regionalMultiplier: $regionalMultiplier,
+            plannedCacheTtl: $plannedCacheTtl,
+        );
+
+        $profile = new RequestProfile('provider.analysis', 5, 180, 240, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+        $urlPolicy = $this->urlPolicies[rtrim($origin, '/')] ?? null;
+
+        return new AnalysisProviderConnection($context, $origin, $pricing, '', $profile, $secret, $urlPolicy);
     }
 }

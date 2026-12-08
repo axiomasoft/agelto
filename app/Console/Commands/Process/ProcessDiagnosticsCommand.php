@@ -45,6 +45,7 @@ final class ProcessDiagnosticsCommand extends Command
         }
 
         if ($findings === []) {
+            $this->alert->retryPendingResolved();
             $this->info('Зависших/аномальных состояний не обнаружено.');
 
             return self::SUCCESS;
@@ -55,6 +56,7 @@ final class ProcessDiagnosticsCommand extends Command
         }
 
         $this->alert->notify($findings);
+        $this->alert->retryPendingResolved();
 
         return self::SUCCESS;
     }

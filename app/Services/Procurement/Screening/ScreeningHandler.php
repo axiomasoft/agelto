@@ -27,6 +27,7 @@ use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Llm\OperationDenied;
+use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
@@ -100,6 +101,8 @@ final readonly class ScreeningHandler implements StageHandler
                 return new StagePartial($progress->withRecoveredAsset($asset), new MissingParts(['next_declared_provider_operation']));
             }
             $receipt = $this->generation->screeningReceipt($run, $progress->reaskOrdinal, $task, $execution);
+        } catch (AgentHubPending $pending) {
+            return $pending->outcome;
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {

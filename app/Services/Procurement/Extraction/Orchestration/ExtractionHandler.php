@@ -9,7 +9,10 @@ use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
+use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
+use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Inputs\DocumentExtractionInput;
 use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
@@ -87,6 +90,10 @@ final readonly class ExtractionHandler implements StageHandler
         } catch (AnalysisSendDenied $denied) {
             return $this->sendPolicy->outcome($denied, $progress);
         } catch (OperationDenied $denied) {
+            if ($denied->getMessage() === 'context_length_exceeded') {
+                return $this->splitSubrangeOnContextOverflow($window, $checkpoint, $range, $key, $progress);
+            }
+
             return $this->sendPolicy->deniedOutcome($denied, $progress);
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
@@ -131,21 +138,7 @@ final readonly class ExtractionHandler implements StageHandler
 
                 return null;
             })(),
-            StructuredDisposition::SplitRequired => (function () use ($window, $range, $key, &$depths, &$pending, &$splits): ?BlockedReason {
-                $policy = $window->run->recipe->coverage;
-                $depth = $depths[$key] ?? 0;
-                if ($range->end - $range->start < 2 * $policy->minSpan || $splits >= $policy->maxSplits || $depth >= $policy->maxDepth) {
-                    return BlockedReason::ExtractionIncomplete;
-                }
-                [$left, $right] = $range->split();
-                array_shift($pending);
-                $pending = [$left, $right, ...$pending];
-                $depths[$window->subrangeKey($left)->hex] = $depth + 1;
-                $depths[$window->subrangeKey($right)->hex] = $depth + 1;
-                $splits++;
-
-                return null;
-            })(),
+            StructuredDisposition::SplitRequired => $this->splitRangeInto($window, $range, $key, $depths, $pending, $splits),
             StructuredDisposition::InvalidSchema, StructuredDisposition::InvalidSemantics => $ordinal === 0
                 ? (static function () use (&$reasks, $key): null {
                     $reasks[$key] = 1;
@@ -160,5 +153,61 @@ final readonly class ExtractionHandler implements StageHandler
 
         return new StagePartial(new ExtractionProgress(new ExtractionCheckpoint($pending, $accepted, $splits), $depths, $reasks, $blocked,
             $chunk, new ProcessUuid($receipt->call->authorization->physicalCallId), $receipt, $range), new MissingParts(['remaining_window_work']));
+    }
+
+    private function splitSubrangeOnContextOverflow(
+        AnalysisWindowSnapshot $window,
+        ExtractionCheckpoint $checkpoint,
+        PageRange|RowRange $range,
+        string $key,
+        ExtractionProgress $progress,
+    ): StageOutcome {
+        $pending = $checkpoint->pending;
+        if ($pending === []) {
+            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+        }
+        $depths = $progress->depths;
+        $splits = $checkpoint->splitCount;
+        $blocked = $this->splitRangeInto($window, $range, $key, $depths, $pending, $splits);
+        if ($blocked !== null) {
+            return new StageBlocked($blocked);
+        }
+
+        return new StagePartial(
+            new ExtractionProgress(
+                checkpoint: new ExtractionCheckpoint($pending, $checkpoint->acceptedChunks, $splits),
+                depths: $depths,
+                reasks: $progress->reasks,
+            ),
+            new MissingParts(['remaining_window_work']),
+        );
+    }
+
+    /**
+     * @param  array<string, int>  $depths
+     * @param  non-empty-list<PageRange|RowRange>  $pending
+     *
+     * @param-out non-empty-list<PageRange|RowRange>  $pending
+     */
+    private function splitRangeInto(
+        AnalysisWindowSnapshot $window,
+        PageRange|RowRange $range,
+        string $key,
+        array &$depths,
+        array &$pending,
+        int &$splits,
+    ): ?BlockedReason {
+        $policy = $window->run->recipe->coverage;
+        $depth = $depths[$key] ?? 0;
+        if ($range->end - $range->start < 2 * $policy->minSpan || $splits >= $policy->maxSplits || $depth >= $policy->maxDepth) {
+            return BlockedReason::ExtractionIncomplete;
+        }
+        [$left, $right] = $range->split();
+        $pending = [$left, $right, ...array_slice($pending, 1)];
+        $depths[$window->subrangeKey($left)->hex] = $depth + 1;
+        $depths[$window->subrangeKey($right)->hex] = $depth + 1;
+        $splits++;
+
+        return null;
     }
 }

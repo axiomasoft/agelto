@@ -2,15 +2,12 @@
 
 declare(strict_types=1);
 
-use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
-use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use App\Enums\Procurement\Network\ResponseKind;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\AiUiFixtures;
-use Tests\Support\ProcessCore\FinancialFixtures;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\PageRuntimeFixtures;
 
@@ -18,11 +15,16 @@ pest()->group('claim-recovery-and-invariants', 'analysis-execution');
 
 test('два producer после одного pre-read сериализуют version и создают ровно один analysis', function (): void {
     [$candidate, $document, $period] = PageRuntimeFixtures::prepared();
-    $connection = new AnalysisProviderConnection($candidate->recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(), $period,
-        new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1), 'fixture-only');
-    $payload = var_export(base64_encode(serialize($connection)), true);
+    $localRoot = var_export(Storage::disk('local')->path(''), true);
+    $payload = var_export(base64_encode(serialize([$candidate->recipe->llm, $period])), true);
     $code = '\Illuminate\Support\Facades\DB::statement("SET application_name=\'p313-analysis-planning\'");'
-        .'app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register(unserialize(base64_decode('.$payload.')),preferred:true);'
+        .'config([\'filesystems.disks.local.root\'=>'.$localRoot.']);'
+        .'\Illuminate\Support\Facades\Storage::forgetDisk(\'local\');'
+        .'[$llm,$period]=unserialize(base64_decode('.$payload.'));'
+        .'$connection=new \App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection($llm,\'https://fixture.test\',\Tests\Support\ProcessCore\FinancialFixtures::pricing(),$period,'
+        .'new \App\Dto\Procurement\Platform\Definition\RequestProfile(\'fixture.analysis\',1,2,3,8000000,null,0,1,1,[],\App\Enums\Procurement\Network\ResponseKind::Binary,null,1),\'fixture-only\');'
+        .'app()->bind(\App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector::class, \App\Services\Procurement\Extraction\Orchestration\DefaultEnvTargetSelector::class);'
+        .'app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register($connection,preferred:true);'
         .'$count=app(\App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder::class)->reconcile();'
         .'return ["created"=>$count,"pid"=>\Illuminate\Support\Facades\DB::selectOne("SELECT pg_backend_pid() AS id")->id];';
     $key = 831313;
@@ -65,13 +67,14 @@ test('два producer после одного pre-read сериализуют ve
 test('concurrent manual commands serialize the current analysis and deduplicate only the same command', function (bool $sameCommand): void {
     [, $run, $analysis] = AiUiFixtures::accepted();
     $snapshot = app(AnalysisRepository::class)->getRun(new ProcessUuid($run->id));
-    $connection = new AnalysisProviderConnection($snapshot->recipe->llm, 'https://fixture.test', FinancialFixtures::pricing(),
-        DB::table('llm_budget_periods')->soleValue('id'),
-        new RequestProfile('fixture.analysis', 1, 2, 3, 8000000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1), 'fixture-only');
-    $payload = var_export(base64_encode(serialize($connection)), true);
+    $periodId = DB::table('llm_budget_periods')->soleValue('id');
+    $payload = var_export(base64_encode(serialize([$snapshot->recipe->llm, $periodId])), true);
     $command = LedgerFixtures::uuid()->value;
     $code = static fn (string $id): string => '\Illuminate\Support\Facades\DB::statement("SET application_name=\'p313-manual-reanalysis\'");'
-        .'app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register(unserialize(base64_decode('.$payload.')),preferred:true);'
+        .'[$llm,$period]=unserialize(base64_decode('.$payload.'));'
+        .'$connection=new \App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection($llm,\'https://fixture.test\',\Tests\Support\ProcessCore\FinancialFixtures::pricing(),$period,'
+        .'new \App\Dto\Procurement\Platform\Definition\RequestProfile(\'fixture.analysis\',1,2,3,8000000,null,0,1,1,[],\App\Enums\Procurement\Network\ResponseKind::Binary,null,1),\'fixture-only\');'
+        .'app(\App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections::class)->register($connection,preferred:true);'
         .'try {$work=app(\App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction::class)->run('
         .'\App\Models\Procurement\Ai\Analysis::query()->findOrFail('.$analysis->id.'),new \App\Dto\Procurement\Process\Primitives\ProcessUuid('.var_export($id, true).'));'
         .'$result=["work"=>$work->value->value,"rejected"=>false];} catch (\InvalidArgumentException $e) {'
