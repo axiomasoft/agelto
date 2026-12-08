@@ -41,8 +41,11 @@ jobs:
       - name: Record and export one complete TIA graph
         id: tia
         run: |
-          result=$(make core-test-tia)
+          # Print the result even when the recording fails: its evidence path is the only pointer to the log.
+          status=0
+          result=$(make core-test-tia) || status=$?
           printf '%s\n' "$result"
+          test "$status" -eq 0
           printf 'path=%s/tia-baseline\n' "$(jq -r .evidence <<< "$result")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

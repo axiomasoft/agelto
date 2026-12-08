@@ -917,7 +917,9 @@ def suite(folder, name):
         fixture_proof(folder)
     prepare_runtime()
     # Keep the isolated runner bounded cleanly without inheriting a low 256 MiB CLI limit.
-    base = ["php", "-d", "memory_limit=1G"]
+    # The TIA recording is one serial process that keeps every test's file reads: Pest's ReadCapture ran
+    # out of 1G after ~4600 tests, so that suite gets more.
+    base = ["php", "-d", "memory_limit=" + ("4G" if name == "tia" else "1G")]
     if name == "tia":
         # Pest restarts with just pcov.directory unless it already matches the project root.
         base += ["-d", "pcov.enabled=1", "-d", "pcov.directory=/var/www/html",

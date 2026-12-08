@@ -189,7 +189,7 @@ test\:tia-reset:
 	$(COMPOSE_DEV) exec -T app sh -ec 'find /var/www/.pest -mindepth 1 -maxdepth 1 -type d -name tia -exec rm -rf {} +'
 
 test\:tia-refresh: test-preflight
-	$(DEV_TEST_APP) php -d memory_limit=1G artisan test --tia --fresh --ci --compact
+	$(DEV_TEST_APP) php -d memory_limit=4G artisan test --tia --fresh --ci --compact
 
 test\:tia-baseline-export:
 	rm -rf $(ROOT_DIR)/.ci-artifacts/tia-baseline
