@@ -12,10 +12,40 @@ use stdClass;
 
 final class PrivatePackagesArePinned extends Diagnostic
 {
-    private const array PackageVersions = [
-        'azguard' => 'dev-main',
-        'proxyma' => '1.0.0',
+    /**
+     * The allowlist mirrors CATALOGUE in docker/scripts/vendor_manifest.py: the exact package set of each
+     * repository and whether its packages are pinned to dev-main or to a semantic version.
+     */
+    private const array Catalogue = [
+        'azguard' => [
+            'packages' => [
+                'packages/core' => 'axiomasoft/azguard',
+                'packages/filament' => 'axiomasoft/azguard-filament',
+            ],
+            'semver' => false,
+        ],
+        'proxyma' => [
+            'packages' => [
+                'packages/core' => 'axiomasoft/proxyma-core',
+                'packages/filament' => 'axiomasoft/proxyma-filament',
+            ],
+            'semver' => true,
+        ],
+        'packman' => [
+            'packages' => [
+                'packages/core' => 'axiomasoft/packman',
+                'packages/schema' => 'axiomasoft/packman-schema',
+                'packages/plugins' => 'axiomasoft/packman-plugins',
+                'packages/panels' => 'axiomasoft/packman-panels',
+                'packages/filament' => 'axiomasoft/packman-filament',
+            ],
+            'semver' => true,
+        ],
     ];
+
+    private const string Semver = '/\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
+        .'(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?'
+        .'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/';
 
     public string $name = 'Private packages are pinned';
 
@@ -65,7 +95,7 @@ final class PrivatePackagesArePinned extends Diagnostic
             || count(get_object_vars($value)) !== 2
             || ($value->version ?? null) !== 2
             || ! is_array($value->repositories ?? null)
-            || count($value->repositories) !== count(self::PackageVersions)) {
+            || count($value->repositories) !== count(self::Catalogue)) {
             return null;
         }
 
@@ -80,7 +110,7 @@ final class PrivatePackagesArePinned extends Diagnostic
             $commit = $row->commit ?? null;
             $packages = $row->packages ?? null;
 
-            if (! is_string($key) || ! isset(self::PackageVersions[$key]) || isset($repositories[$key])
+            if (! is_string($key) || ! isset(self::Catalogue[$key]) || isset($repositories[$key])
                 || ! $repository instanceof stdClass || count(get_object_vars($repository)) !== 2
                 || ($repository->host ?? null) !== 'github.com'
                 || ($repository->path ?? null) !== "axiomasoft/{$key}"
@@ -107,10 +137,7 @@ final class PrivatePackagesArePinned extends Diagnostic
      */
     private function packageNames(array $packages, string $key): ?array
     {
-        $expectedNames = [
-            'packages/core' => $key === 'proxyma' ? 'axiomasoft/proxyma-core' : "axiomasoft/{$key}",
-            'packages/filament' => "axiomasoft/{$key}-filament",
-        ];
+        $expectedNames = self::Catalogue[$key]['packages'];
 
         $names = [];
         foreach ($packages as $package) {
@@ -121,7 +148,7 @@ final class PrivatePackagesArePinned extends Diagnostic
             $path = $package->path ?? null;
             if (! is_string($path) || ! isset($expectedNames[$path])
                 || ($package->name ?? null) !== $expectedNames[$path]
-                || ($package->version ?? null) !== self::PackageVersions[$key]) {
+                || ! $this->versionIsPinned($package->version ?? null, semver: self::Catalogue[$key]['semver'])) {
                 return null;
             }
 
@@ -130,6 +157,13 @@ final class PrivatePackagesArePinned extends Diagnostic
         }
 
         return $expectedNames === [] ? $names : null;
+    }
+
+    private function versionIsPinned(mixed $version, bool $semver): bool
+    {
+        return $semver
+            ? is_string($version) && preg_match(self::Semver, $version) === 1
+            : $version === 'dev-main';
     }
 
     /** @param array<string, list<string>> $repositories */

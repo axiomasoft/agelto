@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use Laravel\Doctor\Results\Status;
 
-test('принимает актуальный манифест и передаёт Git точные пути обоих репозиториев', function (): void {
+test('принимает актуальный манифест и передаёт Git точные пути всех репозиториев', function (): void {
     Process::fake(['*vendor-sync.sh*' => Process::result(exitCode: 0)]);
 
     $result = (new PrivatePackagesArePinned)->check();
@@ -18,11 +18,13 @@ test('принимает актуальный манифест и передаё
     Process::assertRan(fn (PendingProcess $process): bool => $process->command === [
         'bash', base_path(path: 'docker/scripts/vendor-sync.sh'), '--check',
     ] && $process->environment === [
-        'GIT_CONFIG_COUNT' => '2',
+        'GIT_CONFIG_COUNT' => '3',
         'GIT_CONFIG_KEY_0' => 'safe.directory',
         'GIT_CONFIG_VALUE_0' => base_path(path: 'local/vendors/azguard'),
         'GIT_CONFIG_KEY_1' => 'safe.directory',
         'GIT_CONFIG_VALUE_1' => base_path(path: 'local/vendors/proxyma'),
+        'GIT_CONFIG_KEY_2' => 'safe.directory',
+        'GIT_CONFIG_VALUE_2' => base_path(path: 'local/vendors/packman'),
     ]);
 });
 
@@ -66,9 +68,14 @@ test('отклоняет невалидную копию манифеста до
     'выход из каталога пакетов' => ['repositories.1.packages.0.path', 'packages/..'],
     'подмена имени пакета' => ['repositories.1.packages.1.name', 'axiomasoft/azguard-filament'],
     'подмена версии пакета' => ['repositories.1.packages.0.version', 'dev-main'],
+    'версия не semver' => ['repositories.2.packages.0.version', '0.1'],
+    'ветка вместо версии' => ['repositories.2.packages.4.version', 'dev-main'],
+    'лишний пакет Packman' => ['repositories.2.packages.1.path', 'packages/core'],
+    'подмена имени пакета Packman' => ['repositories.2.packages.3.name', 'axiomasoft/packman-plugins'],
+    'ключ вне списка' => ['repositories.2.key', 'unknown'],
 ]);
 
-test('проверяет наличие каждого пакета из обоих репозиториев в установке', function (): void {
+test('проверяет наличие каждого пакета из всех репозиториев в установке', function (): void {
     $app = app();
     $originalRoot = $app->basePath();
     $manifest = File::get(base_path(path: 'docker/private-vendors.lock.json'));
@@ -76,7 +83,10 @@ test('проверяет наличие каждого пакета из обо�
     $repositories = (new ReflectionMethod($diagnostic, 'readClosedManifest'))->invoke($diagnostic, $manifest);
     $packagesAreInstalled = new ReflectionMethod($diagnostic, 'packagesAreInstalled');
     $root = sys_get_temp_dir().'/vendor-install-'.bin2hex(random_bytes(8));
-    $directories = ['azguard', 'azguard-filament', 'proxyma-core', 'proxyma-filament'];
+    $directories = [
+        'azguard', 'azguard-filament', 'proxyma-core', 'proxyma-filament',
+        'packman', 'packman-schema', 'packman-plugins', 'packman-panels', 'packman-filament',
+    ];
 
     try {
         $app->setBasePath($root);
