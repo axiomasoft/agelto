@@ -19,10 +19,10 @@ use Illuminate\Contracts\Queue\ClearableQueue;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Facades\Redis;
 use Tests\Support\Postgres\ConcurrentTransactions;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
+use Tests\Support\ProcessCore\RedisFixtures;
 
 pest()->group('daemon-reconciliation', 'delivery-and-daemon-lifecycle', 'claim-recovery-and-invariants');
 
@@ -185,7 +185,7 @@ function acceptanceCrashingWorker(Job $job): string
 }
 
 test('два relay и два reconcile daemon, Redis FLUSHALL посреди работы и гибель worker после claim: каждая work исполнена и принята ровно один раз, старое поколение не публикует', function (): void {
-    // FLUSHALL разрешён только на изолированном rig Redis, никогда на dev/shared.
+    // Потеря Redis моделируется удалением всех ключей namespace этого runner, а не FLUSHALL общего сервера.
     expect(getenv('PROCESS_CORE_TEST'))->toBe('1')
         ->and(config('database.redis.default.host'))->toBe('core-redis');
     $results = FinalizeFixtures::authority([StageCode::Listing], lanes: [
@@ -220,7 +220,8 @@ test('два relay и два reconcile daemon, Redis FLUSHALL посреди р�
         ->and(acceptanceQueueSize())->toBe(3)
         ->and(acceptanceQueueCounts())->toBe(['pending' => 1, 'reserved' => 2, 'delayed' => 0]);
 
-    Redis::connection((string) config('queue.connections.'.acceptanceRoute()->connection.'.connection', 'default'))->flushall();
+    // Redis loses everything this runner owns. FLUSHALL would also wipe every other runner on the shared server.
+    RedisFixtures::reset();
     expect(acceptanceQueueSize())->toBe(0);
 
     // Простой: delivery deadline admitted истёк. Lease погибшего worker внутри 2 s margin recovery
