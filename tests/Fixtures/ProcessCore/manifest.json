@@ -430,7 +430,7 @@
             "adapter_version": "acquisition/1",
             "provenance": "P2.18 deterministic Process cutover assertions; manually reviewed scenario obligations and synthetic source rows; no external I/O.",
             "captured_at": "2026-10-31",
-            "sha256": "ac6fac42ea0d310b655464968796405d4f6a439daadf673ba4553e26c1170d45",
+            "sha256": "8b673220a9a25a587f046b16892f23fab5da80daa61a514a1d029efa08c488e8",
             "expected": {
                 "assessment": "exact_executed_replacements",
                 "schema_version": 1
@@ -7627,13 +7627,6 @@
             "change_reason": "Proxyma:P10.3 explicit consumer adapter or migration-only carrier."
         },
         {
-            "path": "app/Repositories/Procurement/Network/NetworkEligibilityRepository.php",
-            "fqcn": "App\\Repositories\\Procurement\\Network\\NetworkEligibilityRepository",
-            "change_reason": "Proxyma:P10.3 explicit consumer adapter or migration-only carrier.",
-            "before_proxyma_runtime_removal_sha256": "f50468148c73200efd29a98019c5e655a4a31c6db79a4d788548c9dcd1f10528",
-            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay."
-        },
-        {
             "path": "app/Repositories/Procurement/Network/OutboundOperationRepository.php",
             "fqcn": "App\\Repositories\\Procurement\\Network\\OutboundOperationRepository",
             "change_reason": "Proxyma:P10.3 explicit consumer adapter or migration-only carrier.",
@@ -7997,6 +7990,16 @@
             "retired_in": "Dead-code cleanup",
             "reason": "Value object for EIS listing query overrides that no production code constructs or reads; no docs claim it and no test used it.",
             "historical_sha256": "ab9e69024f59feae683ca6fdf99411f157923575a33556328fdd6863434daf09"
+        },
+        {
+            "path": "app/Repositories/Procurement/Network/NetworkEligibilityRepository.php",
+            "fqcn": "App\\Repositories\\Procurement\\Network\\NetworkEligibilityRepository",
+            "change_reason": "Proxyma:P10.3 explicit consumer adapter or migration-only carrier.",
+            "before_proxyma_runtime_removal_sha256": "f50468148c73200efd29a98019c5e655a4a31c6db79a4d788548c9dcd1f10528",
+            "current_change_reason": "P10.3 sole package runtime, explicit historical compatibility and consumer contract replay.",
+            "retired_in": "polish/test-suite relevance audit",
+            "reason": "AcquisitionEligibility/NetworkEligibilityRepository and their dispatcher test: advisory projection with no caller; the send gate and admission cohorts own this.",
+            "historical_sha256": "5bd50594abd8a23c1864dd16a65057c0585a0dcc23201506abcea5c4b0715695"
         }
     ],
     "retired_files": [

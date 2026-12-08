@@ -7222,18 +7222,6 @@
                 {
                     "file": "tests/Feature/ProcessCore/Network/ReplayRouteSelectionTest.php",
                     "name": "не расширяет общую origin quota и группирует неизвестные выходы по pool"
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
-                    "name": "canonical detail exclusion preserves due work and lets another platform use the batch with data set \"('paused')\""
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
-                    "name": "canonical detail exclusion preserves due work and lets another platform use the batch with data set \"('target_open')\""
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
-                    "name": "canonical detail exclusion preserves due work and lets another platform use the batch with data set \"('retired')\""
                 }
             ],
             "reason": "Process owns independent detail parts, immutable checkpoints, coherent control revalidation and publication. Rich observed parser fixtures retain parties/documents/protocol projections; the historical failed-results excerpt remains Partial, and a separately observed success corpus supplies the synthetic positive composition. Incomplete tabs cannot delete prior links, explicit CompleteEmpty can finish, rejected identity has matching persisted assessed bytes, genuine item budget is three, adapter hold and handler fault have separate owners, and no inline document jobs are dispatched.",
@@ -7298,28 +7286,6 @@
                 {
                     "file": "tests/Feature/Crawler/DetailAnalysisProcessorTest.php",
                     "name": "Process EIS explicit complete empty document container finishes detail instead of retrying forever"
-                }
-            ],
-            "reason": "Process owns independent detail parts, immutable checkpoints, coherent control revalidation and publication. Rich observed parser fixtures retain parties/documents/protocol projections; the historical failed-results excerpt remains Partial, and a separately observed success corpus supplies the synthetic positive composition. Incomplete tabs cannot delete prior links, explicit CompleteEmpty can finish, rejected identity has matching persisted assessed bytes, genuine item budget is three, adapter hold and handler fault have separate owners, and no inline document jobs are dispatched.",
-            "contract": "knowledge/legacy-inventory#li-purpose D18; knowledge/acquisition-modes#am-mapping; knowledge/platform-transport#s06; knowledge/execution#s03; knowledge/legacy-inventory#li-tables EXR01"
-        },
-        {
-            "source": {
-                "file": "tests/Feature/Crawler/DetailAnalysisProcessorTest.php",
-                "name": "этап карточек в ожидании — карточка не запрашивается и остаётся в очереди; листинг не затронут"
-            },
-            "replacements": [
-                {
-                    "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
-                    "name": "canonical detail exclusion preserves due work and lets another platform use the batch with data set \"('paused')\""
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
-                    "name": "canonical detail exclusion preserves due work and lets another platform use the batch with data set \"('target_open')\""
-                },
-                {
-                    "file": "tests/Feature/ProcessCore/Network/DetailDispatcherEligibilityTest.php",
-                    "name": "canonical detail exclusion preserves due work and lets another platform use the batch with data set \"('retired')\""
                 }
             ],
             "reason": "Process owns independent detail parts, immutable checkpoints, coherent control revalidation and publication. Rich observed parser fixtures retain parties/documents/protocol projections; the historical failed-results excerpt remains Partial, and a separately observed success corpus supplies the synthetic positive composition. Incomplete tabs cannot delete prior links, explicit CompleteEmpty can finish, rejected identity has matching persisted assessed bytes, genuine item budget is three, adapter hold and handler fault have separate owners, and no inline document jobs are dispatched.",
@@ -23442,6 +23408,14 @@
             },
             "reason": "SegmentAssembler is not called by the current extraction pipeline (DiscoveryStep and WindowPlanner plan the windows; ChunkStitcher joins chunks); its marker-collapsing logic has no production caller and no document describes it.",
             "contract": "Dead-code cleanup: SegmentAssembler removed"
+        },
+        {
+            "source": {
+                "file": "tests/Feature/Crawler/DetailAnalysisProcessorTest.php",
+                "name": "этап карточек в ожидании — карточка не запрашивается и остаётся в очереди; листинг не затронут"
+            },
+            "reason": "AcquisitionEligibility was an advisory dispatch projection that no dispatcher calls: admission selects work per (stage, cohort) from eligibility authority with a fairness cursor, and target health / retired targets / adapter holds are enforced by the locked network send gate, which defers the work unchanged.",
+            "contract": "Dead-code cleanup: AcquisitionEligibility removed"
         }
     ]
 }
