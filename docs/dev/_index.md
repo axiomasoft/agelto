@@ -25,7 +25,7 @@ status: living
 
 | Вопрос | Каноническая глава |
 |---|---|
-| Как устроена система и данные | [Архитектура](architecture.md), [база данных](database.md), [жизненный цикл сущностей](entity-lifecycle-map.md) |
+| Как устроена система и данные | [Архитектура](architecture.md), [база данных](database.md), [сетевой слой](network-layer.md), [жизненный цикл сущностей](entity-lifecycle-map.md) |
 | Как работает сбор и обработка | [Процессы в схемах](processes.md), [краулинг](crawling-pipeline.md), [документы](document-pipeline.md) |
 | Что происходит при сбоях | [Надёжность и обработка отказов](reliability.md), [runbooks](runbooks/_index.md) |
 | Где что настраивается | [Конфигурация](configuration.md), [настройки пайплайна в панели](runtime-settings.md) |
@@ -43,6 +43,7 @@ status: living
 - [Обновление окружения](runbooks/environment-upgrade.md)
 - [Предложения и открытые решения](proposals.md)
 - [База данных](database.md)
+- [Сетевой слой и прокси](network-layer.md)
 - [Админ-панель](admin-panel.md)
 - [Карта жизненного цикла](entity-lifecycle-map.md)
 - [Машины состояний](state-machines.md)

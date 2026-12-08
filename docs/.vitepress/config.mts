@@ -116,6 +116,7 @@ export default defineConfig({
                         { text: 'Нейросети и маршруты моделей', link: '/dev/llm-providers' },
                         { text: 'Каталог LLM и маршрут', link: '/dev/llm-catalog' },
                         { text: 'Desktop-воркер', link: '/dev/desktop-worker' },
+                        { text: 'Сетевой слой и прокси', link: '/dev/network-layer' },
                         { text: 'Извлечение смет', link: '/dev/ai/estimate-extraction' },
                         { text: 'Треки разбора смет', link: '/dev/ai/estimate-tracks' },
                         { text: 'Словари парсинга', link: '/dev/ai/parsing-dictionaries' },
