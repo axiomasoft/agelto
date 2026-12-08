@@ -17,7 +17,6 @@ use App\Models\User;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Projection\RunProjector;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -30,8 +29,6 @@ use Tests\Support\ProcessCore\LedgerFixtures;
 use function Pest\Laravel\actingAs;
 
 pest()->group('acquisition-operations');
-
-uses(RefreshDatabase::class);
 
 // review F1–F3: подтверждённая версия живёт между запросами модального окна, статус run берётся из
 // авторитетного reducer, причина ограничена 200 символами как в WorkMutationRepository.

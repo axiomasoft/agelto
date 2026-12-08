@@ -1,0 +1,48 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\DB;
+use Tests\Support\Postgres\TestDatabaseBaseline;
+
+/** Leaves the RefreshDatabase wrapper like the committing process-core tests do. */
+function commitOutsideTestTransaction(): void
+{
+    while (DB::transactionLevel() > 0) {
+        DB::rollBack();
+    }
+}
+
+test('baseline возвращает committed данные, seeded строки и sequences к состоянию после миграций', function () {
+    $settings = DB::table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
+    $sequence = DB::table('pg_sequences')->where('schemaname', 'public')->where('sequencename', 'prc_settings_id_seq')->value('last_value');
+    commitOutsideTestTransaction();
+
+    DB::table('cache')->insert(['key' => 'baseline-probe', 'value' => 'committed', 'expiration' => 1]);
+    DB::table('prc_settings')->where('id', $settings[0]['id'])->delete();
+    DB::table('prc_settings')->where('id', $settings[1]['id'])->update(['payload' => '"changed"']);
+    DB::table('prc_settings')->insert(['group' => 'baseline', 'name' => 'probe', 'locked' => false, 'payload' => '1']);
+
+    expect(TestDatabaseBaseline::restore(DB::connection()))->toBeTrue()
+        ->and(DB::table('cache')->count())->toBe(0)
+        ->and(DB::table('prc_settings')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all())->toBe($settings)
+        ->and(DB::table('pg_sequences')->where('schemaname', 'public')->where('sequencename', 'prc_settings_id_seq')->value('last_value'))->toBe($sequence);
+
+    DB::beginTransaction();
+});
+
+test('baseline отказывается восстанавливать схему с committed DDL, и следующий тест получает migrate:fresh', function () {
+    commitOutsideTestTransaction();
+    DB::statement('CREATE TABLE baseline_drift_probe (id bigint PRIMARY KEY)');
+
+    try {
+        expect(TestDatabaseBaseline::restore(DB::connection()))->toBeFalse();
+    } finally {
+        DB::statement('DROP TABLE baseline_drift_probe');
+    }
+});
+
+test('после отказа baseline следующий тест работает на свежей схеме без drift-таблицы', function () {
+    expect(DB::getSchemaBuilder()->hasTable('baseline_drift_probe'))->toBeFalse()
+        ->and(DB::table('prc_settings')->count())->toBeGreaterThan(0);
+});

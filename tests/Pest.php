@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Providers\GeminiWireCodec;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\RefreshTestDatabase;
 use Tests\TestCase;
 
 /*
@@ -19,7 +19,7 @@ use Tests\TestCase;
 */
 
 pest()->extend(TestCase::class)
-    ->use(RefreshDatabase::class)
+    ->use(RefreshTestDatabase::class)
     ->in('Feature');
 
 pest()->extend(TestCase::class)

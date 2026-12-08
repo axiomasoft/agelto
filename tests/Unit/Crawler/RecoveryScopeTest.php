@@ -8,9 +8,9 @@ use App\Dto\Procurement\Crawler\RecoveryScope;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Models\Procurement\Platform\Registry;
 use Database\Factories\Platforms\Eis\EisCrawlerFactory;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\RefreshTestDatabase;
 
-uses(RefreshDatabase::class);
+uses(RefreshTestDatabase::class);
 
 test('сохраняет предметный фильтр fresh-профиля в cursor и накладывает его на archive runtime', function () {
     // The canonical EIS registry may already have been created by another committed fixture.

@@ -1,0 +1,232 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support\Postgres;
+
+use Illuminate\Database\Connection;
+use Illuminate\Database\PostgresConnection;
+use LogicException;
+use Pdo\Pgsql;
+
+/**
+ * Restores a freshly migrated PostgreSQL test database without re-running every migration.
+ *
+ * Tests that exercise code which refuses to run inside a transaction (object I/O, process
+ * fences) roll back the RefreshDatabase wrapper and commit. Laravel then re-runs
+ * migrate:fresh before the next test, which costs about a second per test. Instead the
+ * migrated state is captured once per process: the schema fingerprint, the rows the
+ * migrations seed and every sequence position. If the schema is unchanged, emptying the
+ * non-empty tables, copying the seeded rows back and resetting the sequences reproduces
+ * that state exactly. Any schema drift (a test that committed DDL) keeps migrate:fresh.
+ */
+final class TestDatabaseBaseline
+{
+    /** @var array<string, self> keyed by connection name and database */
+    private static array $baselines = [];
+
+    /**
+     * @param  list<string>  $tables  every ordinary table of the schema
+     * @param  array<string, list<string>>  $seeded  COPY text rows per table, parents before children
+     * @param  array<string, array{value: int, called: bool}>  $sequences
+     */
+    private function __construct(
+        private readonly string $fingerprint,
+        private readonly array $tables,
+        private readonly array $seeded,
+        private readonly array $sequences,
+    ) {}
+
+    public static function capture(Connection $connection): void
+    {
+        $pdo = self::pdo($connection);
+        if ($pdo === null) {
+            return;
+        }
+
+        $tables = self::tables($connection);
+        $nonEmpty = self::nonEmpty($connection, $tables);
+        $triggered = self::column($connection->select(
+            'SELECT DISTINCT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+            WHERE c.relnamespace = current_schema()::regnamespace AND NOT t.tgisinternal AND (t.tgtype & 4) <> 0'
+        ));
+        if (array_intersect($nonEmpty, $triggered) !== []) {
+            // COPY would fire INSERT triggers and diverge from the migrated rows.
+            return;
+        }
+
+        $seeded = [];
+        foreach (self::parentsFirst($connection, $nonEmpty) as $table) {
+            $rows = $pdo->copyToArray(self::quote($table));
+            if ($rows === false) {
+                throw new LogicException("Test database baseline could not capture {$table}.");
+            }
+            $seeded[$table] = array_values($rows);
+        }
+
+        self::$baselines[self::key($connection)] = new self(self::fingerprint($connection), $tables, $seeded, self::sequences($connection));
+    }
+
+    /** Returns false when no baseline matches the current schema; the caller migrates instead. */
+    public static function restore(Connection $connection): bool
+    {
+        $baseline = self::$baselines[self::key($connection)] ?? null;
+        $pdo = self::pdo($connection);
+        if ($baseline === null || $pdo === null) {
+            return false;
+        }
+        if ($connection->transactionLevel() !== 0) {
+            throw new LogicException('Test database baseline is restored only outside transactions.');
+        }
+        if (self::fingerprint($connection) !== $baseline->fingerprint) {
+            unset(self::$baselines[self::key($connection)]);
+
+            return false;
+        }
+
+        $dirty = array_values(array_unique([...self::nonEmpty($connection, $baseline->tables), ...array_keys($baseline->seeded)]));
+        $connection->transaction(function () use ($connection, $pdo, $baseline, $dirty): void {
+            if ($dirty !== []) {
+                $connection->statement('TRUNCATE '.implode(', ', array_map(self::quote(...), $dirty)).' CASCADE');
+            }
+            foreach ($baseline->seeded as $table => $rows) {
+                if (! $pdo->copyFromArray(self::quote($table), $rows)) {
+                    throw new LogicException("Test database baseline could not restore {$table}.");
+                }
+            }
+            foreach ($baseline->sequences as $sequence => $position) {
+                $connection->select('SELECT setval(?::regclass, ?, ?)', [self::quote($sequence), $position['value'], $position['called']]);
+            }
+        });
+
+        return true;
+    }
+
+    private static function pdo(Connection $connection): ?Pgsql
+    {
+        $pdo = $connection instanceof PostgresConnection ? $connection->getPdo() : null;
+
+        return $pdo instanceof Pgsql ? $pdo : null;
+    }
+
+    private static function key(Connection $connection): string
+    {
+        return $connection->getName().'/'.$connection->getDatabaseName();
+    }
+
+    /** @return list<string> */
+    private static function tables(Connection $connection): array
+    {
+        return self::column($connection->select(
+            "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' ORDER BY relname"
+        ));
+    }
+
+    /**
+     * @param  list<string>  $tables
+     * @return list<string>
+     */
+    private static function nonEmpty(Connection $connection, array $tables): array
+    {
+        if ($tables === []) {
+            return [];
+        }
+        $probes = array_map(
+            static fn (string $table): string => 'SELECT '.$connection->getPdo()->quote($table).' AS relname WHERE EXISTS (SELECT 1 FROM '.self::quote($table).')',
+            $tables,
+        );
+
+        return self::column($connection->select(implode(' UNION ALL ', $probes)));
+    }
+
+    /**
+     * Orders tables so that COPY never inserts a row before the row it references.
+     *
+     * @param  list<string>  $tables
+     * @return list<string>
+     */
+    private static function parentsFirst(Connection $connection, array $tables): array
+    {
+        $parents = array_fill_keys($tables, []);
+        foreach ($connection->select(
+            "SELECT c.relname AS child, p.relname AS parent FROM pg_constraint k
+            JOIN pg_class c ON c.oid = k.conrelid JOIN pg_class p ON p.oid = k.confrelid
+            WHERE k.contype = 'f' AND c.relnamespace = current_schema()::regnamespace AND c.oid <> p.oid"
+        ) as $edge) {
+            $child = (string) $edge->child;
+            $parent = (string) $edge->parent;
+            if (isset($parents[$child], $parents[$parent])) {
+                $parents[$child][] = $parent;
+            }
+        }
+
+        $ordered = [];
+        while ($parents !== []) {
+            $ready = array_keys(array_filter($parents, static fn (array $needs): bool => array_diff($needs, $ordered) === []));
+            if ($ready === []) {
+                throw new LogicException('Seeded test tables reference each other in a cycle: '.implode(', ', array_keys($parents)));
+            }
+            foreach ($ready as $table) {
+                $ordered[] = (string) $table;
+                unset($parents[$table]);
+            }
+        }
+
+        return $ordered;
+    }
+
+    /** @return array<string, array{value: int, called: bool}> */
+    private static function sequences(Connection $connection): array
+    {
+        $positions = [];
+        foreach ($connection->select(
+            'SELECT sequencename, last_value, start_value FROM pg_sequences WHERE schemaname = current_schema() ORDER BY sequencename'
+        ) as $row) {
+            $called = $row->last_value !== null;
+            $positions[(string) $row->sequencename] = ['value' => (int) ($called ? $row->last_value : $row->start_value), 'called' => $called];
+        }
+
+        return $positions;
+    }
+
+    /** Relations, columns, constraints, indexes, triggers and functions of the test schema. */
+    private static function fingerprint(Connection $connection): string
+    {
+        return (string) $connection->scalar(<<<'SQL'
+            SELECT md5(concat_ws('|',
+                (SELECT string_agg(relname::text || ':' || relkind::text, ',' ORDER BY relname, relkind)
+                    FROM pg_class WHERE relnamespace = current_schema()::regnamespace),
+                (SELECT string_agg(c.relname::text || '.' || a.attname::text || ':' || format_type(a.atttypid, a.atttypmod)
+                        || ':' || a.attnotnull::text || ':' || coalesce(pg_get_expr(d.adbin, d.adrelid), ''), ',' ORDER BY c.relname, a.attnum)
+                    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                    WHERE c.relnamespace = current_schema()::regnamespace AND a.attnum > 0 AND NOT a.attisdropped),
+                (SELECT string_agg(conrelid::regclass::text || '.' || conname::text || ':' || pg_get_constraintdef(oid), ',' ORDER BY conrelid::regclass::text, conname)
+                    FROM pg_constraint WHERE connamespace = current_schema()::regnamespace),
+                (SELECT string_agg(indexrelid::regclass::text || ':' || pg_get_indexdef(indexrelid), ',' ORDER BY indexrelid::regclass::text)
+                    FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid WHERE c.relnamespace = current_schema()::regnamespace),
+                (SELECT string_agg(c.relname::text || '.' || t.tgname::text || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid), ',' ORDER BY c.relname, t.tgname)
+                    FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                    WHERE c.relnamespace = current_schema()::regnamespace AND NOT t.tgisinternal),
+                (SELECT string_agg(proname::text || '(' || pg_get_function_identity_arguments(oid) || '):' || md5(prosrc), ',' ORDER BY proname, pg_get_function_identity_arguments(oid))
+                    FROM pg_proc WHERE pronamespace = current_schema()::regnamespace),
+                (SELECT string_agg(t.typname::text || ':' || e.enumlabel::text, ',' ORDER BY t.typname, e.enumsortorder)
+                    FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typnamespace = current_schema()::regnamespace)
+            ))
+            SQL);
+    }
+
+    /**
+     * @param  array<int, object>  $rows
+     * @return list<string>
+     */
+    private static function column(array $rows): array
+    {
+        return array_values(array_map(static fn (object $row): string => (string) $row->relname, $rows));
+    }
+
+    private static function quote(string $identifier): string
+    {
+        return '"'.str_replace('"', '""', $identifier).'"';
+    }
+}

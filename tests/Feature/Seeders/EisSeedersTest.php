@@ -12,11 +12,8 @@ use Database\Seeders\Platforms\Eis\EisCrawlerProfileSeeder;
 use Database\Seeders\Platforms\Eis\EisPlatformSeeder;
 use Database\Seeders\Procurement\Okpd2NodeSeeder;
 use Database\Seeders\StatusMappingSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Tests\Support\ProcessCore\AcquisitionProfileFixtures;
-
-uses(RefreshDatabase::class);
 
 test('сид заводит площадку ЕИС и реестр fz44 с настройками карточки', function (): void {
     $this->seed(EisPlatformSeeder::class);
