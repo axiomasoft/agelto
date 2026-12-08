@@ -28,18 +28,28 @@ make core-quality
 
 ### Уровни наборов
 
-| Уровень | Что входит | Как запустить |
+| Когда | Что входит | Команда |
 |---|---|---|
-| Быстрый цикл | изменённые файлы и их предметная группа | `make core-test-file TEST_FILE=tests/...`, `make core-test-<группа>` |
-| Чистые тесты | `tests/Unit`, без миграций домена | `make core-test-unit`, параллельно: `CORE_TEST_PARALLEL=4 make core-test-unit` |
-| Обычный набор | наборы `Unit`, `Feature`, `Integration` (по умолчанию в `phpunit.xml`) | `SHARD=1/4 make core-test-shard` … `4/4`; так же запускает CI на PR |
+| После правки | изменённые файлы и их предметная группа | `make core-test-file TEST_FILE=tests/...`, `make core-test-<группа>` |
+| Перед пушем | наборы `Unit` и `Feature` параллельно | `make core-test-fast` |
+| Только чистые тесты | `tests/Unit` без миграций домена | `CORE_TEST_PARALLEL=4 make core-test-unit` |
+| CI на PR | наборы `Unit`, `Feature`, `Integration` (выбор по умолчанию в `phpunit.xml`) | `SHARD=1/4 make core-test-shard` … `4/4` |
 | Сбои процессов | `tests/Integration/ProcessCore/Faults` и связанные файлы | `make core-test-faults` |
-| Нагрузка | набор `Load` (`tests/Integration/ProcessCore/Load`) | `make core-test-load`; в обычный набор не входит |
-| Полная регрессия | все наборы, включая `Load` на малом корпусе, и проверка исходных сценариев | `make core-test-regression` |
+| Нагрузка | набор `Load`; в обычный выбор не входит | `make core-test-load` |
+| Полная регрессия | все наборы, включая `Load` на малом корпусе, и сверка исходных сценариев | `make core-test-regression` |
 
-Обычный набор выполняется последовательно. Тесты `Replay*` требуют каноническую базу
-`agelto_test`, а конкурентные интеграционные тесты открывают собственные соединения,
-поэтому параллельный Pest для `Feature` и `Integration` не годится как приёмка.
+`make core-test-fast` запускает столько процессов Pest, сколько ядер доступно (от 2 до 16).
+`CORE_TEST_PARALLEL=N` задаёт число явно, например `CORE_TEST_PARALLEL=3` на загруженной машине.
+Каждый процесс получает свою базу `agelto_test_test_<N>`: Laravel создаёт её и применяет
+миграции один раз на процесс, тесты внутри откатываются транзакцией. Тесты replay работают в
+собственной схеме, поэтому общего состояния между процессами нет.
+
+Набор `Integration` остаётся последовательным: его тесты запускают отдельные ОС-процессы
+(Horizon, демоны, конкурентные транзакции) против базы `agelto_test`. Тесты `Faults` ждут
+реальные сроки аренды (около 45 с на сценарий), поэтому весь набор идёт несколько минут.
+
+PostgreSQL стенда уже настроен для тестов: `fsync`, `synchronous_commit` и `full_page_writes`
+выключены, WAL минимальный.
 
 ### Браузерные сценарии
 

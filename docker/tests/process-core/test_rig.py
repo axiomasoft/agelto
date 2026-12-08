@@ -1425,5 +1425,35 @@ class VendorDeliveryTest(unittest.TestCase):
             rig.suite(Path("/tmp"), "execution")
 
 
+    def test_fast_suite_runs_unit_and_feature_on_detected_cores_unless_overridden(self):
+        for environment, cores, expected in [({}, 12, "--processes=12"), ({}, 1, "--processes=2"),
+                                             ({}, 64, "--processes=16"),
+                                             ({"CORE_TEST_PARALLEL": "3"}, 12, "--processes=3")]:
+            with self.subTest(environment=environment, cores=cores), tempfile.TemporaryDirectory() as temp, \
+                    patch.dict(os.environ, environment, clear=False), \
+                    patch.object(rig.os, "process_cpu_count", return_value=cores), \
+                    patch.object(rig, "readiness"), patch.object(rig, "stop_workers"), \
+                    patch.object(rig, "verify_composer_install"), patch.object(rig, "verify_fixture_inputs"), \
+                    patch.object(rig, "prepare_runtime"), patch.object(rig, "compose") as compose:
+                if not environment:
+                    os.environ.pop("CORE_TEST_PARALLEL", None)
+                folder = Path(temp)
+                commands = []
+
+                def execute(*args, **kwargs):
+                    commands.append(args)
+                    if args[0] == "cp":
+                        suite = rig.ET.Element("testsuite")
+                        rig.ET.SubElement(suite, "testcase", name="parallel feature", assertions="1")
+                        rig.ET.ElementTree(suite).write(folder / "junit.xml")
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+                compose.side_effect = execute
+                self.assertEqual(rig.suite(folder, "fast"), {"executed": 1, "exit": 0})
+                pest = next(command for command in commands if command[0] == "exec")
+                self.assertIn("--parallel", pest)
+                self.assertIn(expected, pest)
+                self.assertEqual(pest[-1], "--testsuite=Unit,Feature")
+
 if __name__ == "__main__":
     unittest.main()

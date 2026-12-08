@@ -36,12 +36,15 @@ VOLUMES = {"core-postgres", "core-redis", "core-objects", "core-storage", "core-
            "core-prompts", "core-estimate-prompts"}
 RUNTIME_INPUTS = ROOT / "docker/tests/process-core/runtime-inputs"
 FUTURE = set()
-IMPLEMENTED = {"faults", "load", "file", "shard", "tia", "release", "release-sample", "ai", "documents", "up", "env", "reset", "install", "unit", "execution", "concurrency", "observability", "network", "platforms", "acquisition", "e2e", "regression", "report", "down"}
+IMPLEMENTED = {"fast", "faults", "load", "file", "shard", "tia", "release", "release-sample", "ai", "documents", "up", "env", "reset", "install", "unit", "execution", "concurrency", "observability", "network", "platforms", "acquisition", "e2e", "regression", "report", "down"}
 RESET_SUITES = {"faults", "load", "shard", "tia", "execution", "concurrency", "observability",
                 "network", "platforms", "acquisition", "documents", "ai", "e2e", "regression"}
 # The default phpunit.xml selection leaves the Load suite out of routine runs; the full regression
 # still proves its small-corpus scenario.
 REGRESSION_TESTSUITES = "--testsuite=Unit,Feature,Integration,Load"
+# Unit and Feature tests are isolated per Laravel parallel worker database; Integration tests open
+# their own connections and OS processes against the serial database and stay serial.
+FAST_TESTSUITES = "--testsuite=Unit,Feature"
 GSFX_FIXTURE = "tests/Fixtures/ProcessCore/synthetic-estimate.gsfx"
 # Domain suites execute their owning assertions; concurrency tests use separate processes and
 # database connections. Transport, platform adapters and reconciliation have their own suites.
@@ -746,10 +749,15 @@ def shard_selection():
     return shard
 
 
-def parallel_processes():
+def detected_processes():
+    # The fast suite uses every core available to this process; CORE_TEST_PARALLEL overrides it.
+    return min(16, max(2, os.process_cpu_count() or 2))
+
+
+def parallel_processes(default=None):
     raw = os.environ.get("CORE_TEST_PARALLEL", "").strip()
     if not raw:
-        return None
+        return default
     require(re.fullmatch(r"\d+", raw) is not None and 2 <= int(raw) <= 16,
             "CORE_TEST_PARALLEL must be an integer between 2 and 16")
     return int(raw)
@@ -842,9 +850,9 @@ def suite(folder, name):
     verify_composer_install()
     selected = [single_test_path()] if name == "file" else None
     shard = shard_selection() if name == "shard" else None
-    parallel = parallel_processes()
-    require(parallel is None or name in {"unit", "regression"},
-            "CORE_TEST_PARALLEL is supported only for unit and regression suites")
+    parallel = parallel_processes(detected_processes() if name == "fast" else None)
+    require(parallel is None or name in {"unit", "fast", "regression"},
+            "CORE_TEST_PARALLEL is supported only for unit, fast and regression suites")
     if name == "unit":
         # Pure tests need the isolated runtime identity, not a migrated domain schema.
         identity()
@@ -870,6 +878,7 @@ def suite(folder, name):
         command += ["--ci", "--shard=" + shard]
     command += selected if selected is not None else (["--testsuite=Unit"] if name == "unit"
                                                       else [REGRESSION_TESTSUITES] if name == "regression"
+                                                      else [FAST_TESTSUITES] if name == "fast"
                                                       else SUITE_PATHS.get(name, []))
     options = []
     if name == "tia":
@@ -1004,7 +1013,7 @@ def main(command):
 def execute(command, name):
     folder, result = new_report(command)
     try:
-        if name in RESET_SUITES | {"env", "reset", "file", "unit", "install", "release", "release-sample"} or command == "core-quality":
+        if name in RESET_SUITES | {"env", "reset", "file", "unit", "fast", "install", "release", "release-sample"} or command == "core-quality":
             verify_composer_install()  # Fail before resetting any isolated state.
         if name == "load":
             result["width"] = load_width()  # Reject invalid input before reset or any mutation.
@@ -1049,7 +1058,7 @@ def execute(command, name):
             write_json(folder / "install-comparison.json", {"first": before, "second": after})
             require(before == after, "two clean installs produced different manifests")
             result["manifests"] = after
-        elif name in RESET_SUITES | {"file", "unit", "release", "release-sample"}:
+        elif name in RESET_SUITES | {"file", "unit", "fast", "release", "release-sample"}:
             if name in RESET_SUITES | {"release", "release-sample"}:
                 reset_folder = folder / "clean-reset"
                 reset_folder.mkdir()
