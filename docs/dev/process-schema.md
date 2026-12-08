@@ -178,6 +178,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_08_100001_create_prc_desktop_download_tasks_table.php` | create | Create prc_desktop_download_tasks table for dual-plane MV3 desktop downloads. |
 | `2026_12_08_100002_create_llm_parsing_dictionaries_tables.php` | create | Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables. |
 | `2026_12_08_100007_create_prc_archive_entry_reservations_table.php` | create | Create prc_archive_entry_reservations table for atomic recursive archive entry/byte reservation across concurrent siblings. |
+| `2026_12_08_100008_drop_removed_steps_from_parsing_dictionaries.php` | alter | Убрать удалённые шаги extraction:passport и extraction:totals из applies_to_steps сохранённых словарей llm_parsing_dictionaries (схема не меняется). |
 
 ### Legacy tables
 
@@ -7062,6 +7063,7 @@ Indexes:
 - `users_email_unique`: `CREATE UNIQUE INDEX users_email_unique ON public.users USING btree (email)`
 - `users_pkey`: `CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)`
 
+<!-- schema-inventory:end -->
 <!-- schema-inventory:end -->
 
 ## Передача P1.4 → P1.6–P1.12

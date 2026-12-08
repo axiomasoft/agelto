@@ -2,7 +2,7 @@
   "code": "estimate_total_labels",
   "document_type": "estimate",
   "kind": "validator_labels",
-  "applies_to_steps": ["extraction:totals", "extraction:attached_full"],
+  "applies_to_steps": ["extraction:attached_full"],
   "title": "Канонические метки итогов, налогов (5 режимов 2026) и справочных строк",
   "sort_order": 40,
   "entries": [
