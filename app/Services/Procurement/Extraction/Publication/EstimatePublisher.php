@@ -56,8 +56,11 @@ final readonly class EstimatePublisher
         private ?VerificationContextBuilder $contextBuilder = null,
     ) {}
 
-    /** @return non-empty-list<StitchedEstimate> */
-    public function estimates(PublicationInput $input): array
+    /**
+     * @param  list<int>|null  $pageOrder  Явный порядок физических страниц для пересборки из сохранённых чанков без вызовов ИИ.
+     * @return non-empty-list<StitchedEstimate>
+     */
+    public function estimates(PublicationInput $input, ?array $pageOrder = null): array
     {
         $run = $this->run($input);
         $rep = LedgerRow::one('SELECT coverage_manifest,coverage_manifest_schema_version FROM prc_document_representations WHERE id=?', [$run->representationId]);
@@ -83,7 +86,7 @@ final readonly class EstimatePublisher
                 $chunkLists[] = $this->chunks->forWindow($window);
             }
             $chunks = $chunkLists === [] ? [] : array_merge(...$chunkLists);
-            $result[] = $this->stitcher->stitch($plan, $chunks);
+            $result[] = $this->stitcher->stitch($plan, $chunks, pageOrder: $pageOrder);
         }
 
         return $result;
