@@ -3175,8 +3175,8 @@ async fn run_session_broker_download(
             };
             run_tier1_upload_task(
                 rt,
-                job_id,
                 profile,
+                job_id,
                 lease_attempt,
                 server_lease_attempt,
                 committed,

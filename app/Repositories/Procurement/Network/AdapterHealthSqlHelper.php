@@ -172,7 +172,7 @@ final readonly class AdapterHealthSqlHelper
 
     private static function completedDesktopListingTask(string $taskId, string $ownerType, string $ownerId): bool
     {
-        $completedClause = "((t.status = 'uploaded' AND t.uploaded_blob_id IS NOT NULL AND t.uploaded_sha256 IS NOT NULL)
+        $completedClause = "((t.status IN ('uploaded', 'consumed') AND t.uploaded_blob_id IS NOT NULL AND t.uploaded_sha256 IS NOT NULL)
             OR (t.status = 'failed' AND t.transport_tier IS NOT NULL))";
 
         if ($ownerType === 'process_attempt') {
@@ -181,7 +181,7 @@ final readonly class AdapterHealthSqlHelper
                  FROM prc_desktop_download_tasks t
                  JOIN prc_process_attempts a ON a.work_id = t.work_id
                  WHERE t.id = ?
-                   AND t.task_kind = 'listing_csv'
+                   AND t.task_kind IN ('listing_csv', 'detail_part')
                    AND {$completedClause}
                    AND a.id = ?",
                 [$taskId, $ownerId],
@@ -195,7 +195,7 @@ final readonly class AdapterHealthSqlHelper
                  JOIN prc_process_attempts a ON a.work_id = t.work_id
                  JOIN prc_outbound_operations o ON o.parent_attempt_id = a.id
                  WHERE t.id = ?
-                   AND t.task_kind = 'listing_csv'
+                   AND t.task_kind IN ('listing_csv', 'detail_part')
                    AND {$completedClause}
                    AND o.id = ?",
                 [$taskId, $ownerId],

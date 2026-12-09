@@ -1153,8 +1153,20 @@ function heartbeat() {
 
 async function syncSessionCookies() {
     if (typeof chrome === 'undefined' || !chrome.cookies?.getAll) return;
-    const cookies = await chrome.cookies.getAll({ domain: 'zakupki.gov.ru' }).catch(() => null);
-    if (!Array.isArray(cookies) || cookies.length === 0) return;
+    const unpartitioned = await chrome.cookies.getAll({ domain: 'zakupki.gov.ru' }).catch(() => []) || [];
+    const partitioned = await chrome.cookies.getAll({
+        domain: 'zakupki.gov.ru',
+        partitionKey: { topLevelSite: 'https://zakupki.gov.ru' },
+    }).catch(() => []) || [];
+    const allPartitioned = partitioned.length > 0
+        ? partitioned
+        : (await chrome.cookies.getAll({ domain: 'zakupki.gov.ru', partitionKey: {} }).catch(() => []) || []);
+    const byName = new Map();
+    for (const c of [...unpartitioned, ...allPartitioned]) {
+        if (c && c.name) byName.set(c.name, c);
+    }
+    const cookies = Array.from(byName.values());
+    if (cookies.length === 0) return;
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : null;
     const payload = buildSessionCookiePayload(cookies, 'zakupki.gov.ru', ua);
     if (!payload) return;
