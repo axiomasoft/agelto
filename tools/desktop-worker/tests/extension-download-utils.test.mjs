@@ -900,15 +900,20 @@ test('ensureWorkTab attaches image/media/font DNR block rule before navigating o
     const lastDnr = events.filter(e => e.op === 'dnr').at(-1);
     assert.deepEqual(lastDnr, { op: 'dnr', removeRuleIds: [910004], addRules: [] });
 
-    // 3. Operator-owned tab matching work.url does NOT attach the DNR block rule
-    const prevDnrCount = events.filter(e => e.op === 'dnr').length;
+    // Two jobs and an operator can use the same URL. Only each job's own tab is released.
     const operatorWork = {
         id: 'work-operator-tab-1',
         url: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=9999999999999999999',
     };
     tabs.set(800, { id: 800, url: operatorWork.url, status: 'loading' });
-    assert.equal(await ensureWorkTab(operatorWork, deps), false);
-    assert.equal(events.filter(e => e.op === 'dnr').length, prevDnrCount);
+    const otherWork = { ...operatorWork, id: 'other-owner' };
+    const before = events.filter(e => e.op === 'create').length;
+    await Promise.all([ensureWorkTab(operatorWork, deps), ensureWorkTab(operatorWork, deps), ensureWorkTab(otherWork, deps)]);
+    assert.equal(events.filter(e => e.op === 'create').length - before, 2);
+    assert.equal(await ensureWorkTab(operatorWork, deps), true);
+    assert.deepEqual([...tabs.keys()].sort(), [702, 800]);
+    assert.equal(await ensureWorkTab(otherWork, deps), true);
+    assert.deepEqual([...tabs.keys()], [800]);
 
     _setTestState({ resetPort: true, downloadJob: null, clearWorkTabs: true });
 });

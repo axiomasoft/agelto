@@ -47,15 +47,19 @@ let tier2HeartbeatTimer = null;
 // Tracks works already opened in a managed tab inside the operator's real browser
 // so we never spam duplicate tabs or touch operator-owned tabs.
 const managedTabs = new Map(); // workId -> { tabId, openedAt, ownedByExtension }
+const pendingTabOperations = new Map();
+const tabStorageKey = workId => 'agelto.workTab.' + workId;
 const operatorClosedWorks = new Set(); // workId closed explicitly by operator
 const workTabRetries = new WorkTabRetryTracker();
 
-function trackManagedTab(workId, entry) {
-    if (!managedTabs.has(workId) && managedTabs.size >= 200) {
-        const oldest = managedTabs.keys().next().value;
-        if (oldest !== undefined) managedTabs.delete(oldest);
-    }
+async function trackManagedTab(workId, entry) {
     managedTabs.set(workId, entry);
+    await globalThis.chrome?.storage?.session?.set({ [tabStorageKey(workId)]: entry });
+}
+
+async function forgetManagedTab(workId) {
+    managedTabs.delete(workId);
+    await globalThis.chrome?.storage?.session?.remove(tabStorageKey(workId));
 }
 
 function trackOperatorClosedWork(workId) {
@@ -931,7 +935,7 @@ if (typeof chrome !== 'undefined' && chrome.downloads?.onChanged) {
 // =========================================================================
 
 async function handleTabErrorPage(work, entry, tabId, tabsApi, requestFn, nowFn, dnrApi = null) {
-    managedTabs.delete(work.id);
+    await forgetManagedTab(work.id);
     if (entry.ownedByExtension) {
         await tabsApi.remove(tabId).catch(() => {});
         await syncWorkTabMediaBlockRule(dnrApi);
@@ -974,7 +978,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
 
         if (tab.status !== 'complete') {
             if (nowFn() - entry.openedAt > 45000) {
-                managedTabs.delete(work.id);
+                await forgetManagedTab(work.id);
                 if (entry.ownedByExtension) {
                     await tabsApi.remove(tabId).catch(() => {});
                     await syncWorkTabMediaBlockRule(dnrApi);
@@ -1001,7 +1005,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
             if (reply?.error) {
                 return 'save_error';
             }
-            managedTabs.delete(work.id);
+            await forgetManagedTab(work.id);
             operatorClosedWorks.delete(work.id);
             workTabRetries.clear(work.id);
             if (entry.ownedByExtension) {
@@ -1027,7 +1031,7 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
             if (reply?.error) {
                 return 'save_error';
             }
-            managedTabs.delete(work.id);
+            await forgetManagedTab(work.id);
             operatorClosedWorks.delete(work.id);
             workTabRetries.clear(work.id);
             if (entry.ownedByExtension) {
@@ -1044,6 +1048,17 @@ async function tryProcessManagedTab(work, entry, deps = {}) {
 
 export async function ensureWorkTab(work, deps = {}) {
     if (!work || !work.id || !work.url) return false;
+    if (pendingTabOperations.has(work.id)) return pendingTabOperations.get(work.id);
+    const operation = processWorkTab(work, deps);
+    pendingTabOperations.set(work.id, operation);
+    try {
+        return await operation;
+    } finally {
+        pendingTabOperations.delete(work.id);
+    }
+}
+
+async function processWorkTab(work, deps) {
     const tabsApi = deps.tabs || (typeof chrome !== 'undefined' ? chrome.tabs : undefined);
     const dnrApi = deps.declarativeNetRequest || (typeof chrome !== 'undefined' ? chrome.declarativeNetRequest : undefined);
     const requestFn = deps.request || request;
@@ -1065,13 +1080,21 @@ export async function ensureWorkTab(work, deps = {}) {
         }
         return 'save_error';
     }
+    if (!managedTabs.has(work.id)) {
+        const key = tabStorageKey(work.id);
+        const stored = await globalThis.chrome?.storage?.session?.get(key);
+        const entry = stored?.[key];
+        if (entry?.ownedByExtension === true && Number.isInteger(entry.tabId) && entry.tabId > 0) {
+            managedTabs.set(work.id, entry);
+        }
+    }
     if (managedTabs.has(work.id)) {
         const entry = managedTabs.get(work.id);
         const existing = await tabsApi.get(entry.tabId).catch(() => null);
         if (existing) {
             return await tryProcessManagedTab(work, entry, deps);
         }
-        managedTabs.delete(work.id);
+        await forgetManagedTab(work.id);
         trackOperatorClosedWork(work.id);
         if (entry.ownedByExtension) {
             await syncWorkTabMediaBlockRule(dnrApi);
@@ -1081,17 +1104,10 @@ export async function ensureWorkTab(work, deps = {}) {
     if (!workTabRetries.canAttempt(work.id, nowFn())) {
         return false;
     }
-    const allTabs = await tabsApi.query({}).catch(() => []);
-    const matching = allTabs.filter(t => t.url === work.url);
-    if (matching.length > 0) {
-        const entry = { tabId: matching[0].id, openedAt: nowFn(), ownedByExtension: false };
-        trackManagedTab(work.id, entry);
-        return await tryProcessManagedTab(work, entry, deps);
-    }
     if (typeof tabsApi.update === 'function' && dnrApi?.updateSessionRules) {
         const created = await tabsApi.create({ url: 'about:blank', active: false }).catch(() => null);
         if (created?.id) {
-            trackManagedTab(work.id, { tabId: created.id, openedAt: nowFn(), ownedByExtension: true });
+            await trackManagedTab(work.id, { tabId: created.id, openedAt: nowFn(), ownedByExtension: true });
             await syncWorkTabMediaBlockRule(dnrApi);
             await tabsApi.update(created.id, { url: work.url }).catch(() => null);
         }
@@ -1099,7 +1115,7 @@ export async function ensureWorkTab(work, deps = {}) {
     }
     const created = await tabsApi.create({ url: work.url, active: false }).catch(() => null);
     if (created?.id) {
-        trackManagedTab(work.id, { tabId: created.id, openedAt: nowFn(), ownedByExtension: true });
+        await trackManagedTab(work.id, { tabId: created.id, openedAt: nowFn(), ownedByExtension: true });
         await syncWorkTabMediaBlockRule(dnrApi);
     }
     return false;
@@ -1412,7 +1428,7 @@ if (typeof chrome !== 'undefined' && chrome.tabs?.onRemoved) {
         let removedOwned = false;
         for (const [workId, entry] of managedTabs.entries()) {
             if (entry?.tabId === tabId) {
-                managedTabs.delete(workId);
+                forgetManagedTab(workId).catch(() => {});
                 if (entry.ownedByExtension) {
                     removedOwned = true;
                 }
