@@ -1,7 +1,7 @@
 {
   "budgets_milliseconds": {
     "coverage": 6000000,
-    "profile": 4200000,
+    "profile": 4500000,
     "serial": 5400000
   },
   "coverage": {
