@@ -73,13 +73,16 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         bool $allowDirect = false,
         int $pollDeferSeconds = 30,
         int $maxAttempts = 3,
+        string $taskKind = 'listing_csv',
+        bool $allowHtml = false,
     ): TransportOutcome {
         $context->tick();
         $workId = $context->lease()->workId->value;
         $deferSeconds = max(5, min(300, $pollDeferSeconds));
         $maxFailedTasks = max(1, min(10, $maxAttempts));
+        $sourceUrlFilter = $taskKind === 'detail_part' ? $plan->url->reveal() : null;
 
-        $latest = $this->tasks->latestListingTaskForWork($workId->value);
+        $latest = $this->tasks->latestListingTaskForWork($workId->value, $taskKind, $sourceUrlFilter);
         if ($latest !== null) {
             $status = $latest->string('status');
             $taskId = $latest->string('id');
@@ -92,18 +95,19 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             }
 
             if ($status === 'uploaded') {
-                return $this->consumeUploaded($plan, $context, $platformCode, $latest, $deferSeconds, $maxFailedTasks);
+                return $this->consumeUploaded($plan, $context, $platformCode, $latest, $deferSeconds, $maxFailedTasks, $taskKind, $allowHtml, $sourceUrlFilter);
             }
 
             if ($status === 'failed') {
                 $errorCode = $latest->nullableString('error_code') ?? 'unknown';
-                $failedCount = $this->tasks->countFailedListingTasksForWork($workId->value);
+                $failedCount = $this->tasks->countFailedListingTasksForWork($workId->value, $taskKind, $sourceUrlFilter);
 
                 if (in_array($errorCode, self::NON_RETRYABLE_ERROR_CODES, true) || $failedCount >= $maxFailedTasks) {
                     ProcessLog::deliveryWarning('listing_desktop_blocked', [
-                        'stage' => 'listing',
+                        'stage' => $taskKind === 'detail_part' ? 'detail' : 'listing',
                         'platform' => $platformCode,
                         'task_id' => $taskId,
+                        'task_kind' => $taskKind,
                         'reason_code' => $errorCode,
                         'failed_tasks' => $failedCount,
                     ]);
@@ -123,6 +127,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                     allowDirect: $allowDirect,
                     deferSeconds: $deferSeconds,
                     previousErrorCode: $errorCode,
+                    taskKind: $taskKind,
                 );
             }
         }
@@ -137,6 +142,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             allowDirect: $allowDirect,
             deferSeconds: $deferSeconds,
             previousErrorCode: null,
+            taskKind: $taskKind,
         );
     }
 
@@ -155,11 +161,13 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         bool $allowDirect,
         int $deferSeconds,
         ?string $previousErrorCode,
+        string $taskKind = 'listing_csv',
     ): TransportDeferred {
         if (! $this->workstations->hasEligibleDownloadProfile($routeProfileKey, $allowDirect)) {
             ProcessLog::deliveryWarning('listing_desktop_deferred', [
-                'stage' => 'listing',
+                'stage' => $taskKind === 'detail_part' ? 'detail' : 'listing',
                 'platform' => $platformCode,
+                'task_kind' => $taskKind,
                 'route_profile_key' => $routeProfileKey,
                 'reason_code' => 'no_eligible_desktop_profile',
             ]);
@@ -177,12 +185,13 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         )?->nullableString('crawl_block_id');
 
         $sourceUrl = $plan->url->reveal();
+        $defaultFilename = $taskKind === 'detail_part' ? 'detail-part.html' : 'listing.csv';
         $this->tasks->enqueueListingCsvForWork(
             workId: $workId,
             platformCode: $platformCode,
             sourceUrl: $sourceUrl,
             refererUrl: $refererUrl,
-            expectedFilename: $expectedFilename ?? 'listing.csv',
+            expectedFilename: $expectedFilename ?? $defaultFilename,
             routeProfileKey: $routeProfileKey,
             maxBytes: $plan->profile->maxEntityBytes,
             contextPayload: [
@@ -191,7 +200,9 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 'url_hash' => hash('sha256', $sourceUrl),
                 'charset_default' => $plan->profile->charsetDefault,
                 'allow_direct' => $allowDirect,
+                'task_kind' => $taskKind,
             ],
+            taskKind: $taskKind,
         );
 
         $reason = $previousErrorCode !== null && in_array($previousErrorCode, self::RATE_LIMIT_ERROR_CODES, true)
@@ -208,6 +219,9 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         LedgerRow $task,
         int $deferSeconds,
         int $maxFailedTasks,
+        string $taskKind = 'listing_csv',
+        bool $allowHtml = false,
+        ?string $sourceUrlFilter = null,
     ): TransportOutcome {
         $taskId = $task->string('id');
         $workId = $context->lease()->workId->value->value;
@@ -286,9 +300,12 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         $prefix = substr($rawBytes, 0, 8192);
         $detectedMime = MimeDetector::of($prefix);
         $platform = new PlatformCode($platformCode);
-        if (
+        $disallowedHtml = ! $allowHtml && (
             in_array($detectedMime, ['text/html', 'application/xhtml+xml'], true)
             || preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix) === 1
+        );
+        if (
+            $disallowedHtml
             || $this->challenges->isChallengeHtml($prefix, $platform)
             || $this->challenges->isTransientErrorHtml($prefix, $platform)
         ) {
@@ -297,16 +314,21 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 workId: $workId,
                 platformCode: $platformCode,
                 errorCode: 'anubis_or_html_payload',
-                detail: 'Uploaded listing CSV failed HTML/Anubis challenge inspection.',
+                detail: 'Uploaded desktop payload failed HTML/Anubis challenge inspection.',
                 context: $context,
                 deferSeconds: max($deferSeconds, 30),
                 maxFailedTasks: $maxFailedTasks,
                 reason: NetworkDeferralReason::RateLimit,
+                taskKind: $taskKind,
+                sourceUrlFilter: $sourceUrlFilter,
             );
         }
 
         $recordedMime = $task->nullableString('uploaded_mime');
-        $contentTypeForDecode = $recordedMime !== null && $recordedMime !== '' ? $recordedMime : 'text/csv';
+        $fallbackMime = $taskKind === 'detail_part'
+            ? ($detectedMime !== '' ? $detectedMime : 'text/html')
+            : 'text/csv';
+        $contentTypeForDecode = $recordedMime !== null && $recordedMime !== '' ? $recordedMime : $fallbackMime;
 
         try {
             $decoded = $this->decoder->decode($rawBytes, $contentTypeForDecode, $plan->profile);
@@ -325,12 +347,24 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 deferSeconds: $deferSeconds,
                 maxFailedTasks: $maxFailedTasks,
                 reason: NetworkDeferralReason::AttemptsExhausted,
+                taskKind: $taskKind,
+                sourceUrlFilter: $sourceUrlFilter,
             );
         }
 
+        if ($taskKind === 'detail_part') {
+            // Освобождаем слот work_id для следующей вкладки карточки или контрольного перечитывания.
+            $this->tasks->markTaskConsumed($taskId);
+        }
+
+        $baseMime = preg_replace('/;.*$/', '', trim($contentTypeForDecode)) ?: $fallbackMime;
+        $envelopeContentType = $taskKind === 'detail_part'
+            ? $baseMime.'; charset=utf-8'
+            : 'text/csv; charset=utf-8';
+
         $envelope = new ResponseEnvelope(
             status: 200,
-            headers: ['content-type' => ['text/csv; charset=utf-8']],
+            headers: ['content-type' => [$envelopeContentType]],
             body: $decoded,
             wireBytes: strlen($rawBytes),
             decodedBytes: strlen($decoded->utf8),
@@ -349,14 +383,17 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         int $deferSeconds,
         int $maxFailedTasks,
         NetworkDeferralReason $reason,
+        string $taskKind = 'listing_csv',
+        ?string $sourceUrlFilter = null,
     ): TransportOutcome {
         $this->tasks->markUploadedRejected($taskId, $errorCode, $detail);
-        $failedCount = $this->tasks->countFailedListingTasksForWork($workId);
+        $failedCount = $this->tasks->countFailedListingTasksForWork($workId, $taskKind, $sourceUrlFilter);
 
         ProcessLog::deliveryWarning('listing_desktop_rejected', [
-            'stage' => 'listing',
+            'stage' => $taskKind === 'detail_part' ? 'detail' : 'listing',
             'platform' => $platformCode,
             'task_id' => $taskId,
+            'task_kind' => $taskKind,
             'reason_code' => $errorCode,
             'failed_tasks' => $failedCount,
         ]);

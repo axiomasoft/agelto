@@ -74,6 +74,7 @@ struct IngestJobInner {
     profile: String,
     lease_attempt: u64,
     max_bytes: u64,
+    allow_html: bool,
     bearer_token: Option<Zeroizing<String>>,
     token_expires_at_ms: u64,
     staging_path: PathBuf,
@@ -199,6 +200,19 @@ impl IngestServer {
         max_bytes: u64,
         ttl: Duration,
     ) -> Result<IngestJobRegistration> {
+        self.register_job_with_options(job_id, profile, lease_attempt, max_bytes, ttl, false)
+            .await
+    }
+
+    pub async fn register_job_with_options(
+        &self,
+        job_id: &str,
+        profile: &str,
+        lease_attempt: u64,
+        max_bytes: u64,
+        ttl: Duration,
+        allow_html: bool,
+    ) -> Result<IngestJobRegistration> {
         validate_job_id(job_id)?;
         ensure!(max_bytes > 0, "max_bytes must be positive");
         ensure!(lease_attempt > 0, "lease_attempt must be positive");
@@ -213,6 +227,7 @@ impl IngestServer {
             profile: profile.to_string(),
             lease_attempt,
             max_bytes,
+            allow_html,
             bearer_token: Some(token.clone()),
             token_expires_at_ms,
             staging_path,
@@ -405,15 +420,21 @@ fn now_unix_ms() -> u64 {
 /// 8 KiB defense-in-depth guard rejecting Anubis PoW challenges and HTML error pages
 /// before they ever enter `.part` staging or get uploaded to Agelto.
 pub fn is_disallowed_html_or_anubis(prefix: &[u8]) -> bool {
+    is_disallowed_html_or_anubis_with_mode(prefix, false)
+}
+
+pub fn is_disallowed_html_or_anubis_with_mode(prefix: &[u8], allow_html: bool) -> bool {
     let slice = &prefix[..prefix.len().min(ANUBIS_PREFIX_BYTES)];
     if slice.is_empty() {
         return false;
     }
 
-    let without_bom = slice.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(slice);
-    let trimmed = trim_ascii_leading_whitespace(without_bom);
-    if has_html_leading_tag(trimmed) {
-        return true;
+    if !allow_html {
+        let without_bom = slice.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(slice);
+        let trimmed = trim_ascii_leading_whitespace(without_bom);
+        if has_html_leading_tag(trimmed) {
+            return true;
+        }
     }
 
     let text = String::from_utf8_lossy(slice);
@@ -968,7 +989,7 @@ async fn handle_put_chunk(
         let mut check_prefix = Vec::with_capacity(job.prefix_buf.len() + take);
         check_prefix.extend_from_slice(&job.prefix_buf);
         check_prefix.extend_from_slice(&chunk_buf[..take]);
-        if is_disallowed_html_or_anubis(&check_prefix) {
+        if is_disallowed_html_or_anubis_with_mode(&check_prefix, job.allow_html) {
             job.invalidate_and_abort();
             write_response(
                 stream,

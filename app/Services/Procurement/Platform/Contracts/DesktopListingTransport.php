@@ -10,7 +10,8 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 
 /**
- * Нейтральный контракт асинхронного получения текстового CSV/листинга через desktop-worker.
+ * Нейтральный контракт асинхронного получения текстового артефакта (CSV/RSS листинга,
+ * HTML/XML вкладки карточки) через desktop-worker.
  * Не блокирует воркер ожиданием: при отсутствии готового артефакта возвращает TransportDeferred.
  */
 interface DesktopListingTransport
@@ -25,6 +26,8 @@ interface DesktopListingTransport
         bool $allowDirect = false,
         int $pollDeferSeconds = 30,
         int $maxAttempts = 3,
+        string $taskKind = 'listing_csv',
+        bool $allowHtml = false,
     ): TransportOutcome;
 
     public function reject(ProcessUuid $taskId, string $errorCode, string $detail): void;

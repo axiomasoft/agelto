@@ -60,7 +60,8 @@ export function isAllowedRedirectUrl(location, currentUrl, allowedHosts, allowHt
     return { allowed: true, url: resolved.href, reason: null };
 }
 
-export function inspectInitialBytes(bytes, contentType = '') {
+export function inspectInitialBytes(bytes, contentType = '', options = {}) {
+    const allowHtml = Boolean(options && options.allowHtml);
     const ct = typeof contentType === 'string' ? contentType.toLowerCase().trim() : '';
     const slice = bytes instanceof Uint8Array
         ? bytes.subarray(0, Math.min(bytes.byteLength, ANUBIS_PREFIX_BYTES))
@@ -79,11 +80,13 @@ export function inspectInitialBytes(bytes, contentType = '') {
         return { kind: 'anubis', reason: 'anubis_pow_detected' };
     }
 
-    const stripped = decoded.replace(/^\uFEFF/, '').trimStart().toLowerCase();
-    const startsWithHtml = /^(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<form\b)/i.test(stripped);
-    const htmlContentType = ct.startsWith('text/html') || ct.startsWith('application/xhtml+xml');
-    if (startsWithHtml || htmlContentType) {
-        return { kind: 'html_error', reason: 'html_payload_received' };
+    if (!allowHtml) {
+        const stripped = decoded.replace(/^\uFEFF/, '').trimStart().toLowerCase();
+        const startsWithHtml = /^(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<form\b)/i.test(stripped);
+        const htmlContentType = ct.startsWith('text/html') || ct.startsWith('application/xhtml+xml');
+        if (startsWithHtml || htmlContentType) {
+            return { kind: 'html_error', reason: 'html_payload_received' };
+        }
     }
 
     const hasHtmlShell = !lower.includes('cardmaininfo__purchaselink')
@@ -521,7 +524,7 @@ export function buildSessionCookiePayload(cookies, domain = 'zakupki.gov.ru', us
         return null;
     }
     const pairs = [];
-    let anubisAuthPresent = false;
+    let antibotAuthPresent = false;
     let earliestAuthExp = null;
 
     for (const c of cookies) {
@@ -532,7 +535,7 @@ export function buildSessionCookiePayload(cookies, domain = 'zakupki.gov.ru', us
         pairs.push(`${name}=${value}`);
         const lower = name.toLowerCase();
         if (lower.includes('anubis-auth') || lower === 'anubis-cookie') {
-            anubisAuthPresent = true;
+            antibotAuthPresent = true;
             if (typeof c.expirationDate === 'number' && Number.isFinite(c.expirationDate) && c.expirationDate > 0) {
                 const exp = Math.floor(c.expirationDate);
                 earliestAuthExp = earliestAuthExp === null ? exp : Math.min(earliestAuthExp, exp);
@@ -540,7 +543,7 @@ export function buildSessionCookiePayload(cookies, domain = 'zakupki.gov.ru', us
         }
     }
 
-    if (pairs.length === 0 || !anubisAuthPresent) {
+    if (pairs.length === 0 || !antibotAuthPresent) {
         return null;
     }
 
@@ -551,7 +554,7 @@ export function buildSessionCookiePayload(cookies, domain = 'zakupki.gov.ru', us
         cookie_header: cookieHeader,
         user_agent: typeof userAgent === 'string' && userAgent.trim() ? userAgent.trim() : null,
         expires_at: earliestAuthExp,
-        anubis_auth_present: anubisAuthPresent,
+        antibot_auth_present: antibotAuthPresent,
         fingerprint: `${domain}|${earliestAuthExp ?? ''}|${cookieHeader}`,
     };
 }

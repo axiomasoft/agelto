@@ -47,6 +47,7 @@ use App\Enums\Procurement\ProtocolType;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
 use App\Services\Platforms\Eis\Card\EisDetailParser;
 use App\Services\Platforms\Eis\Card\EisXmlNoticeParser;
+use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
 use App\Services\Procurement\Platform\Contracts\DetailPartsSource;
 use App\Services\Procurement\Platform\Contracts\DomExtractor;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
@@ -65,6 +66,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         private ProcessUuid $targetId,
         private ?DetailRuleSetDto $rules = null,
         ?DomExtractor $dom = null,
+        private ?DesktopListingTransport $desktopTransport = null,
     ) {}
 
     public function refresh(DetailRequest $request, ExecutionContext|OutboundExecutionContext $context): DetailFetchResult
@@ -195,11 +197,32 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
     private function executePlan(OutboundRequestPlan $plan, string $tab, DetailRequest $request, ExecutionContext|OutboundExecutionContext $context): ResponseEnvelope|FetchDeferred|FetchBlocked
     {
         $context->tick();
-        $payload = new HttpRequestPayload(headers: [
-            'user-agent' => config()->string('outbound.http.user_agent'),
-            'referer' => 'https://zakupki.gov.ru/',
-        ]);
-        $outcome = $this->outbound->execute($plan, $context, $payload);
+        $useDesktop = $this->policy->detailTransport === 'desktop_browser'
+            && $context instanceof ExecutionContext
+            && $this->desktopTransport !== null;
+
+        if ($useDesktop) {
+            $ext = $tab === 'view-xml' ? 'xml' : 'html';
+            $outcome = $this->desktopTransport->fetch(
+                plan: $plan,
+                context: $context,
+                platformCode: 'eis',
+                routeProfileKey: $this->policy->detailDesktopRouteProfile,
+                refererUrl: 'https://zakupki.gov.ru/',
+                expectedFilename: sprintf('eis-%s-%s.%s', $request->identity->value->value, $tab, $ext),
+                allowDirect: $this->policy->detailDesktopAllowDirect,
+                pollDeferSeconds: $this->policy->detailDesktopPollDeferSeconds,
+                maxAttempts: $this->policy->detailDesktopMaxAttempts,
+                taskKind: 'detail_part',
+                allowHtml: true,
+            );
+        } else {
+            $payload = new HttpRequestPayload(headers: [
+                'user-agent' => config()->string('outbound.http.user_agent'),
+                'referer' => 'https://zakupki.gov.ru/',
+            ]);
+            $outcome = $this->outbound->execute($plan, $context, $payload);
+        }
         if ($outcome instanceof TransportDeferred) {
             return new FetchDeferred($outcome->reason, $outcome->retryAt);
         }
@@ -211,6 +234,13 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         }
         $body = $outcome->response->body instanceof DecodedTextBody ? $outcome->response->body->utf8 : '';
         if (EisDefaultParsingRules::isVarnishEmptyResponse($outcome->response->status, $body)) {
+            if ($useDesktop && $outcome->physicalRequestId !== null) {
+                $this->desktopTransport->reject(
+                    $outcome->physicalRequestId,
+                    'varnish_empty_body',
+                    'EIS detail response returned 0-byte body (Varnish cold cache).',
+                );
+            }
             CardDomHelper::logWarning('Вкладка карточки ЕИС вернула пустой 0-байтный ответ (холодный кэш Varnish), планируем повтор', [
                 'reg_number' => $request->identity->value->value, 'tab' => $tab, 'retry_seconds' => $this->policy->varnishEmptyRetrySeconds,
             ]);
@@ -224,6 +254,13 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             || EisDefaultParsingRules::isAnubisHtml($body);
         if ($isWaf || in_array($outcome->response->status, EisDefaultParsingRules::TRANSIENT_HTTP_STATUSES, true)
             || EisDefaultParsingRules::isTransientErrorHtml($body)) {
+            if ($useDesktop && $outcome->physicalRequestId !== null) {
+                $this->desktopTransport->reject(
+                    $outcome->physicalRequestId,
+                    $isWaf ? 'anubis_or_html_payload' : 'transient_error_html',
+                    'EIS detail response rejected as WAF or transient HTML.',
+                );
+            }
             CardDomHelper::logWarning('Карточка ЕИС временно недоступна (WAF, техническое окно или сбой шлюза)', [
                 'reg_number' => $request->identity->value->value, 'tab' => $tab, 'http_status' => $outcome->response->status,
             ]);
@@ -504,6 +541,10 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         );
         $response = $this->executePlan($plan, 'view-xml', $request, $context);
         if (! $response instanceof ResponseEnvelope) {
+            if ($response instanceof FetchDeferred && $response->reason === NetworkDeferralReason::WaitingRemoteJob) {
+                return $response;
+            }
+
             return $this->policy->detailSourceMode === 'xml' ? $response : null;
         }
         $body = $response->body instanceof DecodedTextBody ? $response->body->utf8 : '';

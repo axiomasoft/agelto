@@ -55,6 +55,16 @@ final readonly class EisPolicy
 
     public bool $listingDesktopAllowDirect;
 
+    public string $detailTransport;
+
+    public string $detailDesktopRouteProfile;
+
+    public int $detailDesktopPollDeferSeconds;
+
+    public int $detailDesktopMaxAttempts;
+
+    public bool $detailDesktopAllowDirect;
+
     public string $listingSourceMode;
 
     public string $detailSourceMode;
@@ -68,7 +78,7 @@ final readonly class EisPolicy
             $root,
             ['block_size', 'source_timezone', 'endpoints', 'listing_bounds', 'document_access_resolver', 'okpd2', 'documents_allowed_hosts'],
             'platforms.eis',
-            ['budgets', 'stage_route_profiles', 'readiness', 'listing_transport', 'listing_desktop', 'listing_source_mode', 'detail_source_mode', 'varnish_empty_retry_seconds'],
+            ['budgets', 'stage_route_profiles', 'readiness', 'listing_transport', 'listing_desktop', 'detail_transport', 'detail_desktop', 'listing_source_mode', 'detail_source_mode', 'varnish_empty_retry_seconds'],
         );
         $reference = $root['okpd2'];
         $this->keys($reference, ['children_endpoint', 'root_external_id', 'root_level', 'max_requests'], 'platforms.eis.okpd2');
@@ -202,6 +212,47 @@ final readonly class EisPolicy
             throw new InvalidPlatformDefinition('platforms.eis.listing_desktop.allow_direct: expected boolean.');
         }
         $this->listingDesktopAllowDirect = $allowDirect;
+
+        $detailTransport = $root['detail_transport'] ?? 'http';
+        if (! is_string($detailTransport) || ! in_array($detailTransport, ['http', 'desktop_browser'], true)) {
+            throw new InvalidPlatformDefinition('platforms.eis.detail_transport: expected http or desktop_browser.');
+        }
+        $this->detailTransport = $detailTransport;
+
+        $detailDesktop = $root['detail_desktop'] ?? [];
+        if (! is_array($detailDesktop)) {
+            throw new InvalidPlatformDefinition('platforms.eis.detail_desktop: expected array.');
+        }
+        $this->keys($detailDesktop, [], 'platforms.eis.detail_desktop', ['route_profile', 'poll_defer_seconds', 'max_attempts', 'allow_direct']);
+        $detailRouteProfile = $detailDesktop['route_profile'] ?? null;
+        if ($detailRouteProfile === null || $detailRouteProfile === '') {
+            $detailRouteProfile = $desktop['route_profile'] ?? null;
+        }
+        if ($detailRouteProfile === null || $detailRouteProfile === '') {
+            $detailRouteProfile = $this->stageRouteProfiles['detail'] ?? 'eis-detail';
+        }
+        if (! is_string($detailRouteProfile) || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/D', $detailRouteProfile) !== 1) {
+            throw new InvalidPlatformDefinition('platforms.eis.detail_desktop.route_profile: expected valid route profile key.');
+        }
+        $this->detailDesktopRouteProfile = $detailRouteProfile;
+
+        $detailPollDeferSeconds = $detailDesktop['poll_defer_seconds'] ?? $this->listingDesktopPollDeferSeconds;
+        if (! is_int($detailPollDeferSeconds) || $detailPollDeferSeconds < 5 || $detailPollDeferSeconds > 300) {
+            throw new InvalidPlatformDefinition('platforms.eis.detail_desktop.poll_defer_seconds: expected integer 5..300.');
+        }
+        $this->detailDesktopPollDeferSeconds = $detailPollDeferSeconds;
+
+        $detailMaxAttempts = $detailDesktop['max_attempts'] ?? $this->listingDesktopMaxAttempts;
+        if (! is_int($detailMaxAttempts) || $detailMaxAttempts < 1 || $detailMaxAttempts > 10) {
+            throw new InvalidPlatformDefinition('platforms.eis.detail_desktop.max_attempts: expected integer 1..10.');
+        }
+        $this->detailDesktopMaxAttempts = $detailMaxAttempts;
+
+        $detailAllowDirect = $detailDesktop['allow_direct'] ?? $this->listingDesktopAllowDirect;
+        if (! is_bool($detailAllowDirect)) {
+            throw new InvalidPlatformDefinition('platforms.eis.detail_desktop.allow_direct: expected boolean.');
+        }
+        $this->detailDesktopAllowDirect = $detailAllowDirect;
 
         $listingSourceMode = $root['listing_source_mode'] ?? 'csv';
         if (! is_string($listingSourceMode) || ! in_array($listingSourceMode, ['csv', 'rss'], true)) {

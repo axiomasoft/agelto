@@ -67,6 +67,8 @@ struct ActiveDownloadJob {
     expected_filename: Option<String>,
     allowed_redirect_hosts: Vec<String>,
     max_bytes: u64,
+    task_kind: String,
+    allow_html: bool,
     mode: String,
     upload: Option<IngestJobRegistration>,
     relative_filename: Option<String>,
@@ -102,6 +104,8 @@ impl ActiveDownloadJob {
             "expected_filename": self.expected_filename,
             "allowed_redirect_hosts": self.allowed_redirect_hosts,
             "max_bytes": self.max_bytes,
+            "task_kind": self.task_kind,
+            "allow_html": self.allow_html,
             "upload": upload_json,
         });
         if self.mode == "downloads_api"
@@ -2966,6 +2970,8 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             }
 
             let max_bytes = task["max_bytes"].as_u64().unwrap_or(268_435_456).max(1);
+            let task_kind = task["task_kind"].as_str().unwrap_or("document").to_string();
+            let allow_html = task_kind == "detail_part";
             let referer_url = task["referer_url"].as_str().map(str::to_string);
             let expected_filename = task["expected_filename"].as_str().map(str::to_string);
             let allowed_redirect_hosts: Vec<String> = task["allowed_redirect_hosts"]
@@ -2997,12 +3003,13 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                     match state
                         .runtime
                         .ingest
-                        .register_job_with_attempt(
+                        .register_job_with_options(
                             job_id,
                             profile_name,
                             lease_attempt,
                             max_bytes,
                             Duration::from_millis(ttl_ms),
+                            allow_html,
                         )
                         .await
                     {
@@ -3058,6 +3065,8 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                     expected_filename: expected_filename.clone(),
                     allowed_redirect_hosts: allowed_redirect_hosts.clone(),
                     max_bytes,
+                    task_kind: task_kind.clone(),
+                    allow_html,
                     mode: mode.clone(),
                     upload: upload_reg,
                     relative_filename,
@@ -3097,6 +3106,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                         local_port_opt,
                         session,
                         broker_mode,
+                        allow_html,
                         broker_cancel,
                     )
                     .await;
@@ -3124,6 +3134,7 @@ async fn run_session_broker_download(
     local_proxy_port: Option<u16>,
     session: session_broker::ProfileSession,
     broker_mode: SessionBrokerMode,
+    allow_html: bool,
     cancel: CancellationToken,
 ) {
     let staging_path = rt
@@ -3140,6 +3151,7 @@ async fn run_session_broker_download(
         ca_bundle.as_deref(),
         &session,
         &staging_path,
+        allow_html,
         &cancel,
     )
     .await;
@@ -3175,7 +3187,7 @@ async fn run_session_broker_download(
             )
             .await;
         }
-        Ok(BrokerDownloadOutcome::AnubisChallenge) => {
+        Ok(BrokerDownloadOutcome::AntibotChallenge) => {
             let _ = fs::remove_file(&staging_path);
             let mut guard = rt.shared.write().await;
             guard.session_store.invalidate(&profile);
@@ -3586,6 +3598,8 @@ mod tests {
             expected_filename: Some("ЛСР_01.zip".to_string()),
             allowed_redirect_hosts: vec!["zakupki.gov.ru".to_string()],
             max_bytes: 1024,
+            task_kind: "document".to_string(),
+            allow_html: false,
             mode: "mv3_loopback".to_string(),
             upload: None,
             relative_filename: None,
@@ -3775,6 +3789,8 @@ mod tests {
                 expected_filename: None,
                 allowed_redirect_hosts: vec![],
                 max_bytes: 1024 * 1024,
+                task_kind: "document".to_string(),
+                allow_html: false,
                 mode: "mv3_loopback".to_string(),
                 upload: Some(reg),
                 relative_filename: None,
@@ -3872,6 +3888,8 @@ mod tests {
                 expected_filename: Some("ok.zip".to_string()),
                 allowed_redirect_hosts: vec![],
                 max_bytes: 1024 * 1024,
+                task_kind: "document".to_string(),
+                allow_html: false,
                 mode: "mv3_loopback".to_string(),
                 upload: Some(reg),
                 relative_filename: None,
@@ -4142,6 +4160,8 @@ mod tests {
                 expected_filename: None,
                 allowed_redirect_hosts: vec![],
                 max_bytes: 1024,
+                task_kind: "document".to_string(),
+                allow_html: false,
                 mode: "mv3_loopback".to_string(),
                 upload: None,
                 relative_filename: None,
@@ -4273,6 +4293,8 @@ mod tests {
                 expected_filename: None,
                 allowed_redirect_hosts: vec![],
                 max_bytes: 1024,
+                task_kind: "document".to_string(),
+                allow_html: false,
                 mode: "downloads_api".to_string(),
                 upload: None,
                 relative_filename: Some("agelto-jobs/missing.bin".to_string()),
@@ -4358,6 +4380,8 @@ mod tests {
                 expected_filename: None,
                 allowed_redirect_hosts: vec![],
                 max_bytes: 1024,
+                task_kind: "document".to_string(),
+                allow_html: false,
                 mode: "downloads_api".to_string(),
                 upload: None,
                 relative_filename: Some("agelto-jobs/keep-me.bin".to_string()),
@@ -4462,6 +4486,8 @@ mod tests {
                 expected_filename: None,
                 allowed_redirect_hosts: vec![],
                 max_bytes: 1024,
+                task_kind: "document".to_string(),
+                allow_html: false,
                 mode: "mv3_loopback".to_string(),
                 upload: None,
                 relative_filename: None,

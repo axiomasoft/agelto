@@ -13,16 +13,20 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use crate::ingest::{ANUBIS_PREFIX_BYTES, is_disallowed_html_or_anubis};
+use crate::ingest::{ANUBIS_PREFIX_BYTES, is_disallowed_html_or_anubis_with_mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrefixVerdict {
     Ok,
-    Anubis,
+    Antibot,
     HtmlError,
 }
 
-fn classify_initial_prefix(prefix: &[u8], content_type: Option<&str>) -> PrefixVerdict {
+fn classify_initial_prefix(
+    prefix: &[u8],
+    content_type: Option<&str>,
+    allow_html: bool,
+) -> PrefixVerdict {
     let slice = &prefix[..prefix.len().min(ANUBIS_PREFIX_BYTES)];
     let lower = String::from_utf8_lossy(slice).to_lowercase();
     if lower.contains("id=\"anubis_challenge\"")
@@ -32,15 +36,16 @@ fn classify_initial_prefix(prefix: &[u8], content_type: Option<&str>) -> PrefixV
         || lower.contains("techaro.lol-anubis")
         || lower.contains("не удалось подтвердить, что запрос выполнен пользователем")
     {
-        return PrefixVerdict::Anubis;
+        return PrefixVerdict::Antibot;
     }
-    let ct_html = content_type
-        .map(|ct| {
-            let l = ct.trim().to_ascii_lowercase();
-            l.starts_with("text/html") || l.starts_with("application/xhtml+xml")
-        })
-        .unwrap_or(false);
-    if ct_html || is_disallowed_html_or_anubis(slice) {
+    let ct_html = !allow_html
+        && content_type
+            .map(|ct| {
+                let l = ct.trim().to_ascii_lowercase();
+                l.starts_with("text/html") || l.starts_with("application/xhtml+xml")
+            })
+            .unwrap_or(false);
+    if ct_html || is_disallowed_html_or_anubis_with_mode(slice, allow_html) {
         return PrefixVerdict::HtmlError;
     }
     PrefixVerdict::Ok
@@ -89,14 +94,14 @@ pub struct ProfileSession {
     pub proxy_generation: Option<String>,
     pub cookie_header: Zeroizing<String>,
     pub user_agent: String,
-    pub anubis_auth_present: bool,
+    pub antibot_auth_present: bool,
     pub expires_at: Option<u64>,
     pub updated_at: u64,
 }
 
 impl ProfileSession {
     pub fn is_valid(&self, now_unix: u64, expected_generation: Option<&str>) -> bool {
-        if !self.anubis_auth_present || self.cookie_header.trim().is_empty() {
+        if !self.antibot_auth_present || self.cookie_header.trim().is_empty() {
             return false;
         }
         if let Some(exp_gen) = expected_generation
@@ -117,7 +122,7 @@ impl ProfileSession {
             "profile": self.profile,
             "domain": self.domain,
             "proxyGeneration": self.proxy_generation,
-            "anubisAuthPresent": self.anubis_auth_present,
+            "antibotAuthPresent": self.antibot_auth_present,
             "expiresAt": self.expires_at,
             "updatedAt": self.updated_at,
             "active": self.is_valid(now_unix, expected_generation),
@@ -147,11 +152,11 @@ impl SessionStore {
             return json!({
                 "profile": profile,
                 "stored": false,
-                "anubisAuthPresent": false,
+                "antibotAuthPresent": false,
             });
         }
-        let anubis_auth_present = has_anubis_auth_cookie(&trimmed_cookie);
-        let jwt_exp = extract_anubis_jwt_exp(&trimmed_cookie);
+        let antibot_auth_present = has_antibot_auth_cookie(&trimmed_cookie);
+        let jwt_exp = extract_antibot_jwt_exp(&trimmed_cookie);
         let expires_at = jwt_exp.or(reported_expires_at);
         let ua = user_agent
             .map(|u| u.trim().to_string())
@@ -164,7 +169,7 @@ impl SessionStore {
             proxy_generation: proxy_generation.clone(),
             cookie_header: Zeroizing::new(trimmed_cookie),
             user_agent: ua,
-            anubis_auth_present,
+            antibot_auth_present,
             expires_at,
             updated_at: now_unix,
         };
@@ -213,7 +218,7 @@ impl SessionStore {
     }
 }
 
-pub fn has_anubis_auth_cookie(cookie_header: &str) -> bool {
+pub fn has_antibot_auth_cookie(cookie_header: &str) -> bool {
     for part in cookie_header.split(';') {
         let Some((name, val)) = part.trim().split_once('=') else {
             continue;
@@ -226,8 +231,8 @@ pub fn has_anubis_auth_cookie(cookie_header: &str) -> bool {
     false
 }
 
-/// Decodes the unverified `exp` claim from an Anubis JWT cookie (strictly for local TTL tracking).
-pub fn extract_anubis_jwt_exp(cookie_header: &str) -> Option<u64> {
+/// Decodes the unverified `exp` claim from an antibot JWT cookie (strictly for local TTL tracking).
+pub fn extract_antibot_jwt_exp(cookie_header: &str) -> Option<u64> {
     for part in cookie_header.split(';') {
         let Some((name, val)) = part.trim().split_once('=') else {
             continue;
@@ -259,7 +264,7 @@ pub enum BrokerDownloadOutcome {
         content_type: Option<String>,
         filename: Option<String>,
     },
-    AnubisChallenge,
+    AntibotChallenge,
     FallbackRecommended(String),
 }
 
@@ -373,6 +378,7 @@ pub async fn download_to_staging_with_session(
     ca_bundle_path: Option<&Path>,
     session: &ProfileSession,
     dest_path: &Path,
+    allow_html: bool,
     cancel: &CancellationToken,
 ) -> Result<BrokerDownloadOutcome> {
     let client = build_broker_http_client(local_proxy_port, ca_bundle_path)?;
@@ -514,8 +520,11 @@ pub async fn download_to_staging_with_session(
             if !prefix_checked {
                 prefix_buf.extend_from_slice(&chunk);
                 if prefix_buf.len() >= ANUBIS_PREFIX_BYTES {
-                    match classify_initial_prefix(&prefix_buf, content_type.as_deref()) {
-                        PrefixVerdict::Anubis => return Ok(BrokerDownloadOutcome::AnubisChallenge),
+                    match classify_initial_prefix(&prefix_buf, content_type.as_deref(), allow_html)
+                    {
+                        PrefixVerdict::Antibot => {
+                            return Ok(BrokerDownloadOutcome::AntibotChallenge);
+                        }
                         PrefixVerdict::HtmlError => {
                             return Ok(BrokerDownloadOutcome::FallbackRecommended(
                                 "html_error_payload".to_string(),
@@ -554,8 +563,8 @@ pub async fn download_to_staging_with_session(
         }
 
         if !prefix_checked {
-            match classify_initial_prefix(&prefix_buf, content_type.as_deref()) {
-                PrefixVerdict::Anubis => return Ok(BrokerDownloadOutcome::AnubisChallenge),
+            match classify_initial_prefix(&prefix_buf, content_type.as_deref(), allow_html) {
+                PrefixVerdict::Antibot => return Ok(BrokerDownloadOutcome::AntibotChallenge),
                 PrefixVerdict::HtmlError => {
                     return Ok(BrokerDownloadOutcome::FallbackRecommended(
                         "html_error_payload".to_string(),
@@ -611,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn session_store_decodes_anubis_jwt_exp_and_enforces_sticky_proxy_generation() {
+    fn session_store_decodes_antibot_jwt_exp_and_enforces_sticky_proxy_generation() {
         let future_exp = now_unix_secs() + 3600;
         let jwt = make_jwt_with_exp(future_exp);
         let cookie = format!("techaro.lol-anubis-auth-347ddb4a={jwt}; session-cookie=abc");
@@ -625,7 +634,7 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(meta["anubisAuthPresent"], true);
+        assert_eq!(meta["antibotAuthPresent"], true);
         assert_eq!(meta["expiresAt"], future_exp);
         assert_eq!(meta["active"], true);
 
@@ -688,7 +697,7 @@ mod tests {
             proxy_generation: Some("g1".to_string()),
             cookie_header: Zeroizing::new("techaro.lol-anubis-auth-347ddb4a=tok".to_string()),
             user_agent: DEFAULT_USER_AGENT.to_string(),
-            anubis_auth_present: true,
+            antibot_auth_present: true,
             expires_at: Some(now_unix_secs() + 3600),
             updated_at: now_unix_secs(),
         };
@@ -705,6 +714,7 @@ mod tests {
             None,
             &session,
             &dest,
+            false,
             &cancel,
         )
         .await
@@ -726,7 +736,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn broker_detects_anubis_html_and_signals_challenge_fallback() {
+    async fn broker_detects_antibot_html_and_signals_challenge_fallback() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
 
@@ -749,7 +759,7 @@ mod tests {
             proxy_generation: Some("g1".to_string()),
             cookie_header: Zeroizing::new("techaro.lol-anubis-auth-347ddb4a=expired".to_string()),
             user_agent: DEFAULT_USER_AGENT.to_string(),
-            anubis_auth_present: true,
+            antibot_auth_present: true,
             expires_at: Some(now_unix_secs() + 3600),
             updated_at: now_unix_secs(),
         };
@@ -766,13 +776,40 @@ mod tests {
             None,
             &session,
             &dest,
+            false,
             &cancel,
         )
         .await
         .unwrap();
 
-        assert!(matches!(outcome, BrokerDownloadOutcome::AnubisChallenge));
+        assert!(matches!(outcome, BrokerDownloadOutcome::AntibotChallenge));
         assert!(!dest.exists());
         server.await.unwrap();
+    }
+
+    #[test]
+    fn classify_prefix_allows_detail_html_but_still_blocks_antibot_and_transient_errors() {
+        let valid_card = b"<!doctype html><html><body><a class=\"cardMainInfo__purchaseLink\">0338200009125000001</a></body></html>";
+        assert_eq!(
+            classify_initial_prefix(valid_card, Some("text/html; charset=utf-8"), false),
+            PrefixVerdict::HtmlError
+        );
+        assert_eq!(
+            classify_initial_prefix(valid_card, Some("text/html; charset=utf-8"), true),
+            PrefixVerdict::Ok
+        );
+
+        let challenge = b"<!doctype html><html><script id=\"anubis_challenge\">{}</script></html>";
+        assert_eq!(
+            classify_initial_prefix(challenge, Some("text/html; charset=utf-8"), true),
+            PrefixVerdict::Antibot
+        );
+
+        let maintenance =
+            "<!doctype html><html><body>Ведутся технические работы</body></html>".as_bytes();
+        assert_eq!(
+            classify_initial_prefix(maintenance, Some("text/html; charset=utf-8"), true),
+            PrefixVerdict::HtmlError
+        );
     }
 }

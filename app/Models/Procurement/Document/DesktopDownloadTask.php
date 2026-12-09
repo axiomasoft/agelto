@@ -78,6 +78,8 @@ final class DesktopDownloadTask extends Model
 
     public const string KIND_LISTING_CSV = 'listing_csv';
 
+    public const string KIND_DETAIL_PART = 'detail_part';
+
     public $incrementing = false;
 
     protected $keyType = 'string';

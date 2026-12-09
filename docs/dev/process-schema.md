@@ -206,6 +206,7 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_08_100010_create_prc_pipeline_run_state_tables.php` | create | Создать таблицы runtime-состояний стадий конвейера (prc_work_runtime_states, prc_document_version_runtime_states, prc_analysis_run_states, llm_provider_call_states). |
 | `2026_12_08_100011_create_prc_parsing_drift_signals_table.php` | create | Создать таблицу сигналов дрейфа правил парсинга prc_parsing_drift_signals. |
 | `2026_12_09_100001_extend_prc_desktop_download_tasks_for_listing_csv.php` | alter | Расширить prc_desktop_download_tasks (task_kind, platform_code, context_payload, nullable document_id) для браузерного скачивания CSV листинга. |
+| `2026_12_09_100002_extend_prc_desktop_download_tasks_for_detail_part.php` | alter | Разрешить task_kind = detail_part в prc_desktop_download_tasks для браузерного/брокерского скачивания карточек и статусов. |
 
 ### Legacy tables
 
@@ -3748,7 +3749,7 @@ Retention: runtime.
 
 Constraints:
 - `prc_desktop_dl_tasks_document_kind_check`: `CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL)))`
-- `prc_desktop_dl_tasks_kind_check`: `CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text])))`
+- `prc_desktop_dl_tasks_kind_check`: `CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text, 'detail_part'::text])))`
 - `prc_desktop_dl_tasks_leased_check`: `CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))`
 - `prc_desktop_dl_tasks_platform_code_check`: `CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text)))`
 - `prc_desktop_dl_tasks_uploaded_check`: `CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL))))`

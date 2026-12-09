@@ -498,12 +498,92 @@ test('direct-профиль браузера (без прокси) забира�
     ])->assertOk()->assertJsonPath('task.id', $directTask->id);
 });
 
-test('EisPolicy валидирует конфиг listing_transport и listing_desktop и по умолчанию использует http', function (): void {
+test('EisPolicy валидирует конфиг listing_transport, detail_transport и desktop-параметры', function (): void {
     config()->set('platforms.eis.listing_transport', 'http');
+    config()->set('platforms.eis.detail_transport', 'desktop_browser');
     $policy = new EisPolicy(config());
     expect($policy->listingTransport)->toBe('http')
-        ->and($policy->listingDesktopRouteProfile)->toBe('eis-listing');
+        ->and($policy->listingDesktopRouteProfile)->toBe('eis-listing')
+        ->and($policy->detailTransport)->toBe('desktop_browser');
 
     config()->set('platforms.eis.listing_transport', 'invalid_mode');
     expect(fn () => new EisPolicy(config()))->toThrow(InvalidPlatformDefinition::class);
+});
+
+test('desktop upload для task_kind=detail_part принимает валидный HTML карточки и отклоняет Anubis challenge', function (): void {
+    $ws = provisionDesktopListingWorkstation($this->wire, 'eis.audit', ['eis.audit', 'eis-listing', 'eis-detail']);
+    $run = setupDesktopListingRun($ws['listing_profile_id'], '2025-01-17');
+    $repo = app(DesktopDownloadTaskRepository::class);
+
+    $task = $repo->enqueueListingCsvForWork(
+        workId: $run['work']->value,
+        platformCode: 'eis',
+        sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0338200009125000001',
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'eis-0338200009125000001-common-info.html',
+        routeProfileKey: 'eis.audit',
+        maxBytes: 8388608,
+        contextPayload: ['task_kind' => DesktopDownloadTask::KIND_DETAIL_PART],
+        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+    );
+
+    $claimed = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis.audit',
+    ])->assertOk();
+    expect($claimed->json('task.id'))->toBe($task->id)
+        ->and($claimed->json('task.task_kind'))->toBe('detail_part');
+
+    $anubisHtml = '<!doctype html><html><script id="anubis_challenge">{"algorithm":"fast","difficulty":5}</script></html>';
+    $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$task->id}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($anubisHtml),
+            'HTTP_X_CONTENT_SHA256' => hash('sha256', $anubisHtml),
+            'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
+            'HTTP_X_HTTP_CONTENT_TYPE' => 'text/html; charset=utf-8',
+        ],
+        content: $anubisHtml,
+    )->assertStatus(422)->assertJsonPath('code', 'anubis_or_html_payload');
+
+    $validCardHtml = '<!doctype html><html><body><a class="cardMainInfo__purchaseLink">№ 0338200009125000001</a></body></html>';
+    $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$task->id}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'CONTENT_LENGTH' => (string) strlen($validCardHtml),
+            'HTTP_X_CONTENT_SHA256' => hash('sha256', $validCardHtml),
+            'HTTP_X_TRANSFER_MODE' => 'mv3_loopback',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => '1',
+            'HTTP_X_HTTP_CONTENT_TYPE' => 'text/html; charset=utf-8',
+        ],
+        content: $validCardHtml,
+    )->assertOk();
+
+    expect(DB::table('prc_desktop_download_tasks')->where('id', $task->id)->value('status'))->toBe('uploaded');
+
+    // После потребления слот work_id освобождается для следующей вкладки карточки.
+    $repo->markTaskConsumed($task->id);
+    expect(DB::table('prc_desktop_download_tasks')->where('id', $task->id)->value('status'))->toBe('consumed');
+
+    $nextTabTask = $repo->enqueueListingCsvForWork(
+        workId: $run['work']->value,
+        platformCode: 'eis',
+        sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber=0338200009125000001',
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'eis-0338200009125000001-documents.html',
+        routeProfileKey: 'eis.audit',
+        maxBytes: 8388608,
+        contextPayload: ['task_kind' => DesktopDownloadTask::KIND_DETAIL_PART],
+        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+    );
+    expect($nextTabTask->id)->not->toBe($task->id);
 });

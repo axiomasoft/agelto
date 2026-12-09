@@ -340,7 +340,11 @@ export async function runTier1Download(job, deps = {}) {
 
         const verifyPrefixAndAnnounce = async () => {
             if (headersSent) return;
-            const verdict = inspectInitialBytes(chunkBuf.subarray(0, filled), contentType);
+            const verdict = inspectInitialBytes(
+                chunkBuf.subarray(0, filled),
+                contentType,
+                { allowHtml: Boolean(job.allow_html) },
+            );
             if (verdict.kind === 'anubis') {
                 // Keep ingest token alive so background.js can open visible PoW tab and retry once.
                 skipAbortOnExit = true;

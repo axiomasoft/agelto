@@ -154,9 +154,10 @@ export default defineConfig({
                     items: [
                         { text: 'Внутренняя кухня ЕИС', link: '/dev/eis/' },
                         { text: 'Периметр: TLS, Anubis, Varnish', link: '/dev/eis/perimeter-and-anubis' },
-                        { text: 'Каналы данных и эндпоинты', link: '/dev/eis/channels-and-endpoints' },
+                        { text: 'Каналы, CSV-браузер и переключатели', link: '/dev/eis/channels-and-endpoints' },
                         { text: 'Сеть, прокси и RU VDS', link: '/dev/eis/network-and-proxies' },
                         { text: 'Браузер и Session-Broker', link: '/dev/eis/browser-and-session-broker' },
+                        { text: 'Грабли и чек-лист VDS', link: '/dev/eis/pitfalls-and-runbook' },
                     ],
                 },
                 {

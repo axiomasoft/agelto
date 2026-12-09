@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const EXTENSION_ID: &str = "dppclpdomednagohpngppiegpldkpofa";
 const ORIGIN: &str = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
 const HOST: &str = "ru.agelto.desktop";
-const FALLBACK_EXTENSION_VERSION: &str = "1.2.1";
+const FALLBACK_EXTENSION_VERSION: &str = "1.2.2";
 pub const DEFAULT_MANAGED_POLICY_PATH: &str =
     "/etc/opt/yandex/browser/policies/managed/agelto-extension.json";
 

@@ -6,17 +6,30 @@ status: living
 
 # ЕИС (`zakupki.gov.ru`): внутренняя кухня
 
-Раздел описывает техническое устройство Единой информационной системы в сфере закупок (`zakupki.gov.ru`) с точки зрения инженерной интеграции Agelto: как устроен сетевой и защитный периметр портала, какие каналы данных и эндпоинты реально работают в 2025–2026 годах, какие прокси-маршруты проходят до ЕИС и как строится устойчивый контур сбора карточек и смет до 256 МиБ.
+Раздел описывает техническое устройство Единой информационной системы в сфере закупок (`zakupki.gov.ru`) с точки зрения инженерной интеграции Agelto: как устроен сетевой и защитный периметр портала, какие каналы данных и эндпоинты реально работают в 2025–2026 годах, какие прокси-маршруты проходят до ЕИС, как работает браузерный контур с RAM Session-Broker и какие «грабли» уже выявлены на практике.
 
 ## Сквозная карта взаимодействия
 
 ```mermaid
 flowchart LR
-    subgraph Agelto["Agelto (Laravel + Proxyma + Desktop Worker)"]
-        PC["Process Core\nlisting / detail / download"]
-        PM["Proxyma\nмаршруты и бюджеты"]
-        DW["Rust agelto-desktop-worker\nлокальный мост + браузер"]
-        PC --> PM --> DW
+    subgraph Agelto["Agelto (Laravel + Proxyma — Per-Platform Transport Hub)"]
+        LST["EisListingSource\nCSV / RSS"]
+        DET["EisDetailSource + Status\nHTML (4 вкладки) / viewXml.html"]
+        DOC["Document Download\nfilestore (до 256 МиБ)"]
+        Q[("prc_desktop_download_tasks\ntask_kind: listing_csv | detail_part | document")]
+        PM["Proxyma\nпрямой HTTP / API для др. площадок"]
+        LST -->|"EIS_LISTING_TRANSPORT=desktop_browser"| Q
+        DET -->|"EIS_DETAIL_TRANSPORT=desktop_browser"| Q
+        DOC --> Q
+        LST -. "http (резерв / др. площадки)" .-> PM
+        DET -. "http (резерв / др. площадки)" .-> PM
+    end
+
+    subgraph Worker["Рабочая станция (agelto-desktop-worker)"]
+        SB["RAM Session-Broker\nreqwest + CA Минцифры\n(auto / broker_only / browser_only)"]
+        YB["Реальный Яндекс Браузер + MV3 v1.2.2\n(PoW Anubis + fallback + cookie sync)"]
+        Q <--> SB
+        SB <-->|"cookie sync / fallback"| YB
     end
 
     subgraph Egress["Выходные каналы в РФ"]
@@ -27,7 +40,7 @@ flowchart LR
     subgraph Perimeter["Периметр ЕИС (AS12389 Ростелеком)"]
         NET["Сетевой фильтр\n(гео / ASN / LEGACY DROP)"]
         TLS["TLS НУЦ Минцифры\n(RSA Root + Sub CA 2022/2024)"]
-        ANU["Techaro Anubis\n(PoW fast, JWT на X-Real-IP)"]
+        ANU["Techaro Anubis\n(PoW fast d=5, JWT на X-Real-IP)"]
         VAR["Varnish Cache + NGENIX WAF\n(429, 0-байт cold cache)"]
         NET --> TLS --> ANU --> VAR
     end
@@ -38,11 +51,25 @@ flowchart LR
         SODI["СОДИ SOAP\nint.zakupki.gov.ru/getDocsIP"]
     end
 
-    DW --> VDS --> NET
-    DW -. резерв .-> MOB -.-> NET
+    SB --> VDS
+    YB --> VDS
+    PM --> VDS
+    VDS --> NET
+    SB -. резерв .-> MOB -.-> NET
     VAR --> SSR
     VAR --> FS
 ```
+
+## Фактическая готовность контуров при активном Anubis (на 09.12.2026)
+
+Транспорт настраивается **независимо для каждой площадки** (единый хаб маршрутизации: браузерный контур / серверный HTTP через прокси / в будущем официальный API площадки). Для ЕИС весь боевой сбор переведён на браузерный контур + RAM Session-Broker:
+
+| Контур сбора | Текущий транспорт в коде | Проходит Anubis `d=5` с RU VDS? | Примечание |
+| :--- | :--- | :--- | :--- |
+| **Листинг CSV** (`EisListingSource`) | `desktop_browser` (`prc_desktop_download_tasks`, `task_kind = 'listing_csv'`) или `http` | **Да** (`EIS_LISTING_TRANSPORT=desktop_browser`) | В локальном `.env` включён `desktop_browser`; работает через RAM Session-Broker с авто-fallback в MV3 |
+| **Карточки и статусы** (`EisDetailSource`, `StatusSource`) | `desktop_browser` (`prc_desktop_download_tasks`, `task_kind = 'detail_part'`) или `http` | **Да** (`EIS_DETAIL_TRANSPORT=desktop_browser`) | Все 4 HTML-вкладки, `viewXml.html`, контрольное перечитывание и `StatusSource::refresh()`; валидный HTML пропускается (`allow_html=true`), Anubis и страницы техработ отсекаются |
+| **Документы / сметы** (`filestore`) | `prc_desktop_download_tasks` (`task_kind = 'document'`) → `Session-Broker` (`auto`) + MV3 | **Да** | Потоковая загрузка до 256 МиБ с контролем SHA-256 и 8 KiB Anubis guard |
+| **Справочник ОКПД2** (`Okpd2NodeSynchronizer`) | Серверный HTTP (`PlatformOutbound`) | **Нет при активном Anubis** | Редкая разовая синхронизация дерева ОКПД2 (не участвует в ежедневном сборе закупок) |
 
 ## Ключевые вехи инфраструктуры ЕИС (2025–2026)
 
@@ -56,9 +83,10 @@ flowchart LR
 ## Главы раздела
 
 1. [Периметр защиты: сеть, TLS, Anubis и Varnish](perimeter-and-anubis.md) — как трафик доходит до ЕИС, почему режутся `LEGACY`-подсети, как устроен PoW Anubis (`difficulty = 5`, куки, `X-Real-IP`) и что такое пустые 0-байтные ответы кэша Varnish.
-2. [Каналы данных и эндпоинты ЕИС](channels-and-endpoints.md) — СОДИ, публичный SSR, CSV-листинг, RSS, XML-печатная форма `viewXml.html`, JSON организаций 223-ФЗ, файловые хранилища `filestore` и ограничения коммерческих API.
+2. [Каналы данных, браузерный CSV-листинг и переключатели](channels-and-endpoints.md) — СОДИ, публичный SSR, браузерный транспорт CSV (`DesktopBrowserListingTransport`), RSS, XML `viewXml.html`, `filestore`, ограничения коммерческих API и таблица всех переключателей `.env`.
 3. [Сеть, прокси и инфраструктура каналов](network-and-proxies.md) — почему зарубежные резидентские прокси отдают `403`, экономика смет 256 МиБ, Multi-ASN RU VDS, риски SIM-ферм, `MTU/MSS` и автоматический чек-лист `scripts/proxy-preflight.py`.
-4. [Браузерный контур и Session-Broker](browser-and-session-broker.md) — настройки Яндекс Браузера (факты vs мифы), отключение фонового шума `*.yandex.*`, разделение генерации JWT-сессий и потокового скачивания (`wreq`).
+4. [Браузерный контур и Session-Broker](browser-and-session-broker.md) — настройки Яндекс Браузера (факты vs мифы), отключение фонового шума `*.yandex.*`, реализованный RAM-only Session-Broker (`session_broker.rs`), MV3 расширение `v1.2.1` и упаковка `.crx`.
+5. [Грабли, диагностика и операционный чек-лист](pitfalls-and-runbook.md) — концентрат всех практических проблем, с которыми уже столкнулись (от `LEGACY`-подсетей и `maxconn 1` до delayed update `.crx` и серверного HTTP на карточках) + пошаговый онбординг новых RU VDS.
 
 ## Смежные разделы Agelto
 

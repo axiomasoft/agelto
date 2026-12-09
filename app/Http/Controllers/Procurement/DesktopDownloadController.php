@@ -267,14 +267,16 @@ final readonly class DesktopDownloadController
             }
 
             $taskKind = $preCheck['task_kind'] ?? 'document';
+            $isTextTask = in_array($taskKind, ['listing_csv', 'detail_part'], true);
+            $allowHtml = $taskKind === 'detail_part';
             $detectedMime = MimeDetector::of($prefix);
             $rawPlatform = $preCheck['platform_code'] ?? null;
             $platform = is_string($rawPlatform) && $rawPlatform !== '' ? new PlatformCode($rawPlatform) : null;
-            if ($this->isDisallowedHtmlOrAnubis($detectedMime, $prefix, $platform)) {
+            if ($this->isDisallowedHtmlOrAnubis($detectedMime, $prefix, $platform, $allowHtml)) {
                 return $this->jsonError('HTML or Anubis challenge payload rejected.', 422, 'anubis_or_html_payload');
             }
-            if ($taskKind === 'listing_csv' && str_contains($prefix, "\0")) {
-                return $this->jsonError('Binary payload rejected for CSV listing task.', 422, 'invalid_csv_payload');
+            if ($isTextTask && str_contains($prefix, "\0")) {
+                return $this->jsonError('Binary payload rejected for text acquisition task.', 422, 'invalid_csv_payload');
             }
 
             $disk = $this->locations->currentDocumentsDisk();
@@ -290,10 +292,14 @@ final readonly class DesktopDownloadController
 
             $resolvedFilename = $decodedFilename
                 ?? $this->sanitizeFilename($preCheck['expected_filename'] ?? '')
-                ?? ($taskKind === 'listing_csv' ? 'listing.csv' : 'document');
+                ?? match ($taskKind) {
+                    'listing_csv' => 'listing.csv',
+                    'detail_part' => 'detail-part.html',
+                    default => 'document',
+                };
             $detectedExtension = DocumentExtensionDetector::fromContent($detectedMime, $prefix, $resolvedFilename);
             $storedMime = $detectedMime;
-            if ($taskKind === 'listing_csv') {
+            if ($isTextTask) {
                 $httpContentType = (string) $request->header('X-Http-Content-Type', '');
                 if (preg_match('/\bcharset\s*=\s*["\']?([a-zA-Z0-9_.:-]{1,32})["\']?/i', $httpContentType, $charsetMatch) === 1) {
                     $storedMime .= '; charset='.$charsetMatch[1];
@@ -392,13 +398,19 @@ final readonly class DesktopDownloadController
         };
     }
 
-    private function isDisallowedHtmlOrAnubis(string $detectedMime, string $prefix, ?PlatformCode $platform = null): bool
-    {
-        if (in_array($detectedMime, ['text/html', 'application/xhtml+xml'], true)) {
-            return true;
-        }
-        if (preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix) === 1) {
-            return true;
+    private function isDisallowedHtmlOrAnubis(
+        string $detectedMime,
+        string $prefix,
+        ?PlatformCode $platform = null,
+        bool $allowHtml = false,
+    ): bool {
+        if (! $allowHtml) {
+            if (in_array($detectedMime, ['text/html', 'application/xhtml+xml'], true)) {
+                return true;
+            }
+            if (preg_match('/^\s*(?:<!doctype\s+html|<html|<head|<body|<form)\b/i', $prefix) === 1) {
+                return true;
+            }
         }
 
         $challenges = $this->challenges ?? app(PlatformChallengeResolver::class);

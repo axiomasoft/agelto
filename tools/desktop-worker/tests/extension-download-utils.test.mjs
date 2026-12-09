@@ -913,12 +913,12 @@ test('ensureWorkTab attaches image/media/font DNR block rule before navigating o
     _setTestState({ resetPort: true, downloadJob: null, clearWorkTabs: true });
 });
 
-test('buildSessionCookiePayload exports Anubis JWT session cookies strictly when auth token is present', () => {
+test('buildSessionCookiePayload exports antibot JWT session cookies strictly when auth token is present', () => {
     assert.equal(buildSessionCookiePayload([]), null);
     assert.equal(
         buildSessionCookiePayload([{ name: 'session-cookie', value: 'abc', expirationDate: 1900000000 }]),
         null,
-        'without anubis-auth cookie, session must not be exported',
+        'without antibot auth cookie, session must not be exported',
     );
     const payload = buildSessionCookiePayload(
         [
@@ -931,11 +931,24 @@ test('buildSessionCookiePayload exports Anubis JWT session cookies strictly when
     );
     assert.ok(payload);
     assert.equal(payload.domain, 'zakupki.gov.ru');
-    assert.equal(payload.anubis_auth_present, true);
+    assert.equal(payload.antibot_auth_present, true);
     assert.equal(payload.expires_at, 1800000123);
     assert.equal(payload.user_agent, 'Mozilla/5.0 YaBrowser');
     assert.equal(
         payload.cookie_header,
         'session-cookie=xyz; techaro.lol-anubis-auth-347ddb4a=hdr.pay.sig',
     );
+});
+
+test('inspectInitialBytes allows valid detail HTML when allowHtml=true but still blocks Anubis and maintenance pages', () => {
+    const enc = new TextEncoder();
+    const cardHtml = enc.encode('<!doctype html><html><body><a class="cardMainInfo__purchaseLink">0338200009125000001</a></body></html>');
+    assert.equal(inspectInitialBytes(cardHtml, 'text/html; charset=utf-8').kind, 'html_error');
+    assert.equal(inspectInitialBytes(cardHtml, 'text/html; charset=utf-8', { allowHtml: true }).kind, 'ok');
+
+    const anubisHtml = enc.encode('<!doctype html><html><script id="anubis_challenge">{}</script></html>');
+    assert.equal(inspectInitialBytes(anubisHtml, 'text/html; charset=utf-8', { allowHtml: true }).kind, 'anubis');
+
+    const maintenanceHtml = enc.encode('<!doctype html><html><body>Ведутся технические работы</body></html>');
+    assert.equal(inspectInitialBytes(maintenanceHtml, 'text/html; charset=utf-8', { allowHtml: true }).kind, 'html_error');
 });

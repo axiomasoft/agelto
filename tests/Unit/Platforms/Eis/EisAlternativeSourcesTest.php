@@ -176,15 +176,21 @@ XML;
         self::assertIsArray($base);
         $base['listing_source_mode'] = 'rss';
         $base['detail_source_mode'] = 'xml_with_html_fallback';
+        $base['detail_transport'] = 'desktop_browser';
+        $base['detail_desktop'] = ['route_profile' => 'eis.audit', 'poll_defer_seconds' => 20, 'max_attempts' => 4, 'allow_direct' => false];
         $base['varnish_empty_retry_seconds'] = 6;
 
         $policy = new EisPolicy(new Repository(['platforms' => ['eis' => $base]]));
         self::assertSame('rss', $policy->listingSourceMode);
         self::assertSame('xml_with_html_fallback', $policy->detailSourceMode);
+        self::assertSame('desktop_browser', $policy->detailTransport);
+        self::assertSame('eis.audit', $policy->detailDesktopRouteProfile);
+        self::assertSame(20, $policy->detailDesktopPollDeferSeconds);
+        self::assertSame(4, $policy->detailDesktopMaxAttempts);
         self::assertSame(6, $policy->varnishEmptyRetrySeconds);
 
         $invalid = $base;
-        $invalid['detail_source_mode'] = 'unsupported';
+        $invalid['detail_transport'] = 'unsupported';
         $this->expectException(InvalidPlatformDefinition::class);
         new EisPolicy(new Repository(['platforms' => ['eis' => $invalid]]));
     }

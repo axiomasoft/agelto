@@ -114,9 +114,13 @@ final readonly class DesktopDownloadTaskRepository
         int $maxBytes,
         array $contextPayload = [],
         ?string $taskId = null,
+        string $taskKind = DesktopDownloadTask::KIND_LISTING_CSV,
     ): DesktopDownloadTask {
         if ($maxBytes < 1) {
             throw new \InvalidArgumentException('Desktop listing max_bytes must be positive.');
+        }
+        if (! in_array($taskKind, [DesktopDownloadTask::KIND_LISTING_CSV, DesktopDownloadTask::KIND_DETAIL_PART], true)) {
+            throw new \InvalidArgumentException('Unsupported desktop text task kind: '.$taskKind);
         }
         if (preg_match('/^[a-z0-9_-]{1,32}$/', $platformCode) !== 1) {
             throw new \InvalidArgumentException('Desktop listing platform_code must be 1..32 lowercase letters, digits, hyphens or underscores.');
@@ -133,6 +137,7 @@ final readonly class DesktopDownloadTaskRepository
             $maxBytes,
             $encodedContext,
             $taskId,
+            $taskKind,
         ): DesktopDownloadTask {
             LedgerRow::one('SELECT id FROM prc_process_work WHERE id = ? FOR NO KEY UPDATE', [$workId->value]);
 
@@ -157,7 +162,7 @@ final readonly class DesktopDownloadTaskRepository
                 [
                     $id,
                     $workId->value,
-                    DesktopDownloadTask::KIND_LISTING_CSV,
+                    $taskKind,
                     $platformCode,
                     $encodedContext,
                     $sourceUrl,
@@ -185,8 +190,27 @@ final readonly class DesktopDownloadTaskRepository
         });
     }
 
-    public function latestListingTaskForWork(string $workId): ?LedgerRow
-    {
+    public function latestListingTaskForWork(
+        string $workId,
+        string $taskKind = DesktopDownloadTask::KIND_LISTING_CSV,
+        ?string $sourceUrl = null,
+    ): ?LedgerRow {
+        if ($sourceUrl !== null) {
+            return LedgerRow::one(
+                "SELECT id, status, route_profile_key, source_url, attempts, uploaded_blob_id, uploaded_filename,
+                        uploaded_mime, uploaded_size_bytes, encode(uploaded_sha256, 'hex') AS uploaded_sha256_hex,
+                        error_code, error_detail, context_payload::text AS context_payload
+                 FROM prc_desktop_download_tasks
+                 WHERE work_id = ? AND task_kind = ? AND source_url = ?
+                   AND status IN ('pending', 'leased', 'uploaded', 'failed')
+                 ORDER BY CASE WHEN status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                          created_at DESC,
+                          id DESC
+                 LIMIT 1",
+                [$workId, $taskKind, $sourceUrl],
+            );
+        }
+
         return LedgerRow::one(
             "SELECT id, status, route_profile_key, source_url, attempts, uploaded_blob_id, uploaded_filename,
                     uploaded_mime, uploaded_size_bytes, encode(uploaded_sha256, 'hex') AS uploaded_sha256_hex,
@@ -197,18 +221,44 @@ final readonly class DesktopDownloadTaskRepository
                       created_at DESC,
                       id DESC
              LIMIT 1",
-            [$workId, DesktopDownloadTask::KIND_LISTING_CSV],
+            [$workId, $taskKind],
         );
     }
 
-    public function countFailedListingTasksForWork(string $workId): int
-    {
+    public function countFailedListingTasksForWork(
+        string $workId,
+        string $taskKind = DesktopDownloadTask::KIND_LISTING_CSV,
+        ?string $sourceUrl = null,
+    ): int {
+        if ($sourceUrl !== null) {
+            return LedgerRow::one(
+                "SELECT count(*)::bigint AS total
+                 FROM prc_desktop_download_tasks
+                 WHERE work_id = ? AND task_kind = ? AND source_url = ? AND status = 'failed'",
+                [$workId, $taskKind, $sourceUrl],
+            )?->int('total') ?? 0;
+        }
+
         return LedgerRow::one(
             "SELECT count(*)::bigint AS total
              FROM prc_desktop_download_tasks
              WHERE work_id = ? AND task_kind = ? AND status = 'failed'",
-            [$workId, DesktopDownloadTask::KIND_LISTING_CSV],
+            [$workId, $taskKind],
         )?->int('total') ?? 0;
+    }
+
+    /** Переводит потреблённую текстовую задачу (`detail_part`) из `uploaded` в `consumed`, освобождая слот `work_id` для следующей вкладки. */
+    public function markTaskConsumed(string $taskId): void
+    {
+        $this->transactions->run(function () use ($taskId): void {
+            DB::update(
+                "UPDATE prc_desktop_download_tasks
+                 SET status = 'consumed',
+                     updated_at = clock_timestamp()
+                 WHERE id = ? AND status = 'uploaded'",
+                [$taskId],
+            );
+        });
     }
 
     /**
@@ -611,7 +661,7 @@ final readonly class DesktopDownloadTaskRepository
                      error_code = ?,
                      error_detail = ?,
                      updated_at = clock_timestamp()
-                 WHERE id = ? AND status = 'uploaded'",
+                 WHERE id = ? AND status IN ('uploaded', 'consumed')",
                 [$errorCode, $detail, $taskId],
             );
         });

@@ -62,8 +62,10 @@ return [
         'status_refresh' => env('EIS_STATUS_ROUTE_PROFILE', 'eis-detail'),
         'download' => env('EIS_DOWNLOAD_ROUTE_PROFILE', 'eis-download'),
     ],
-    // Режим транспорта первичного CSV листинга: `http` (по умолчанию) или `desktop_browser` (через agelto-desktop-worker).
+    // Режим транспорта первичного CSV листинга: `http` или `desktop_browser` (через agelto-desktop-worker + Session-Broker).
     'listing_transport' => env('EIS_LISTING_TRANSPORT', 'http'),
+    // Режим транспорта карточек (HTML-вкладки, viewXml.html, обновление статусов): `http` или `desktop_browser`.
+    'detail_transport' => env('EIS_DETAIL_TRANSPORT', 'http'),
     // Переключатель формата листинга: `csv` (по умолчанию, до 500 строк/блок) или `rss` (`/epz/order/extendedsearch/rss`).
     'listing_source_mode' => env('EIS_LISTING_SOURCE_MODE', 'csv'),
     // Переключатель источника карточки 44-ФЗ: `html` (4 вкладки), `xml_with_html_fallback` (`printForm/viewXml.html` + fallback на HTML) или `xml`.
@@ -75,6 +77,12 @@ return [
         'poll_defer_seconds' => (int) env('EIS_LISTING_DESKTOP_POLL_DEFER_SECONDS', 30),
         'max_attempts' => (int) env('EIS_LISTING_DESKTOP_MAX_ATTEMPTS', 3),
         'allow_direct' => filter_var(env('EIS_LISTING_DESKTOP_ALLOW_DIRECT', false), FILTER_VALIDATE_BOOL),
+    ],
+    'detail_desktop' => [
+        'route_profile' => env('EIS_DETAIL_DESKTOP_ROUTE_PROFILE'),
+        'poll_defer_seconds' => (int) env('EIS_DETAIL_DESKTOP_POLL_DEFER_SECONDS', 30),
+        'max_attempts' => (int) env('EIS_DETAIL_DESKTOP_MAX_ATTEMPTS', 3),
+        'allow_direct' => filter_var(env('EIS_DETAIL_DESKTOP_ALLOW_DIRECT', false), FILTER_VALIDATE_BOOL),
     ],
     'listing_bounds' => [
         'max_blocks' => 12,

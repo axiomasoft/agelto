@@ -77,6 +77,8 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
                 bool $allowDirect = false,
                 int $pollDeferSeconds = 30,
                 int $maxAttempts = 3,
+                string $taskKind = 'listing_csv',
+                bool $allowHtml = false,
             ): TransportOutcome {
                 if ($context !== $this->work) {
                     throw new \LogicException('Acquisition cannot replace its execution owner.');
@@ -92,6 +94,8 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
                     allowDirect: $allowDirect,
                     pollDeferSeconds: $pollDeferSeconds,
                     maxAttempts: $maxAttempts,
+                    taskKind: $taskKind,
+                    allowHtml: $allowHtml,
                 );
                 if ($result instanceof TransportSucceeded) {
                     $this->owner->recordSuccessfulRequest($result->physicalRequestId ?? throw new \LogicException('Missing desktop listing task receipt.'));
