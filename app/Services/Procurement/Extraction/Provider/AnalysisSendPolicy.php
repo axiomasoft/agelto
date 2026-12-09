@@ -23,6 +23,7 @@ use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Services\Procurement\Process\Contracts\ProcessClock;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 
 /** Keep the gate's declared reason and retry instant; a slice return retains stage progress. */
 final readonly class AnalysisSendPolicy
@@ -90,7 +91,7 @@ final readonly class AnalysisSendPolicy
             return new StagePartial($progress, new MissingParts([$sliceMissingPart]));
         }
 
-        return new StageBlocked(match ($denied->getMessage()) {
+        $blocked = match ($denied->getMessage()) {
             'paused', 'billing_group_balance_exhausted', 'account_balance_exhausted', 'account_spend_limit_exceeded' => BlockedReason::Paused,
             'handler_hold' => BlockedReason::HandlerHold,
             'context_length_exceeded' => BlockedReason::ModelResponseIncomplete,
@@ -101,7 +102,13 @@ final readonly class AnalysisSendPolicy
             'agenthub_upload_attempts_exhausted', 'provider_error_review', 'max_failover_hops_reached', BlockedReason::PolicyReview->value,
             'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold' => BlockedReason::PolicyReview,
             default => BlockedReason::InvalidRecipeConfiguration,
-        });
+        };
+        ProcessLog::deliveryWarning('analysis_send_blocked', [
+            'reason' => $blocked->value,
+            'denied_message' => $denied->getMessage(),
+        ]);
+
+        return new StageBlocked($blocked);
     }
 
     public function networkOutcome(TransportDeferred|TransportBlocked $outcome): StageDeferred|StageBlocked
