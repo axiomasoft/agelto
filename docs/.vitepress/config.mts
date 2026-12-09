@@ -156,6 +156,7 @@ export default defineConfig({
                         { text: 'Периметр: TLS, Anubis, Varnish', link: '/dev/eis/perimeter-and-anubis' },
                         { text: 'Каналы, CSV-браузер и переключатели', link: '/dev/eis/channels-and-endpoints' },
                         { text: 'Сеть, прокси и RU VDS', link: '/dev/eis/network-and-proxies' },
+                        { text: 'Выбор VDS и гайд по хостерам', link: '/dev/eis/vds-providers-guide' },
                         { text: 'Браузер и Session-Broker', link: '/dev/eis/browser-and-session-broker' },
                         { text: 'Грабли и чек-лист VDS', link: '/dev/eis/pitfalls-and-runbook' },
                     ],

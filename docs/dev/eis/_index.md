@@ -85,8 +85,9 @@ flowchart LR
 1. [Периметр защиты: сеть, TLS, Anubis и Varnish](perimeter-and-anubis.md) — как трафик доходит до ЕИС, почему режутся `LEGACY`-подсети, как устроен PoW Anubis (`difficulty = 5`, куки, `X-Real-IP`) и что такое пустые 0-байтные ответы кэша Varnish.
 2. [Каналы данных, браузерный CSV-листинг и переключатели](channels-and-endpoints.md) — СОДИ, публичный SSR, браузерный транспорт CSV (`DesktopBrowserListingTransport`), RSS, XML `viewXml.html`, `filestore`, ограничения коммерческих API и таблица всех переключателей `.env`.
 3. [Сеть, прокси и инфраструктура каналов](network-and-proxies.md) — почему зарубежные резидентские прокси отдают `403`, экономика смет 256 МиБ, Multi-ASN RU VDS, риски SIM-ферм, `MTU/MSS` и автоматический чек-лист `scripts/proxy-preflight.py`.
-4. [Браузерный контур и Session-Broker](browser-and-session-broker.md) — настройки Яндекс Браузера (факты vs мифы), отключение фонового шума `*.yandex.*`, реализованный RAM-only Session-Broker (`session_broker.rs`), MV3 расширение `v1.2.1` и упаковка `.crx`.
-5. [Грабли, диагностика и операционный чек-лист](pitfalls-and-runbook.md) — концентрат всех практических проблем, с которыми уже столкнулись (от `LEGACY`-подсетей и `maxconn 1` до delayed update `.crx` и серверного HTTP на карточках) + пошаговый онбординг новых RU VDS.
+4. [Выбор RU VDS и подинструкции по хостерам](vds-providers-guide.md) — правила отбора VDS, общий конвейер установки прокси и проверенные вживую особенности конкретных площадок (Sprintbox СПб vs МСК, Timeweb, IHOR, кандидаты).
+5. [Браузерный контур и Session-Broker](browser-and-session-broker.md) — настройки Яндекс Браузера (факты vs мифы), отключение фонового шума `*.yandex.*`, реализованный RAM-only Session-Broker (`session_broker.rs`), MV3 расширение `v1.2.2` и упаковка `.crx`.
+6. [Грабли, диагностика и операционный чек-лист](pitfalls-and-runbook.md) — концентрат всех практических проблем, с которыми уже столкнулись (от `LEGACY`-подсетей и split-VPN UFW до delayed update `.crx`) + пошаговый онбординг новых RU VDS.
 
 ## Смежные разделы Agelto
 
