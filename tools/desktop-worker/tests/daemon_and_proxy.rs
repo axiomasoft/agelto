@@ -588,6 +588,9 @@ fn install_yandex_policy_устанавливает_жёсткую_полити�
     assert_eq!(policy["QuicAllowed"], false);
     assert_eq!(policy["DnsOverHttpsMode"], "off");
     assert_eq!(policy["NetworkPredictionOptions"], 2);
+    assert_eq!(policy["BackgroundModeEnabled"], false);
+    assert_eq!(policy["SyncDisabled"], true);
+    assert_eq!(policy["CloudDocumentsDisabled"], true);
     assert!(policy.get("ProxySettings").is_none());
     assert!(policy.get("NativeMessagingUserLevelHosts").is_none());
 }

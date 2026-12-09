@@ -202,9 +202,10 @@ Source: `tests/Support/ProcessCore/schema-inventory.json` (`process-schema-inven
 | `2026_12_08_100002_create_llm_parsing_dictionaries_tables.php` | create | Create llm_parsing_dictionaries and llm_parsing_dictionary_entries tables. |
 | `2026_12_08_100007_create_prc_archive_entry_reservations_table.php` | create | Create prc_archive_entry_reservations table for atomic recursive archive entry/byte reservation across concurrent siblings. |
 | `2026_12_08_100008_drop_removed_steps_from_parsing_dictionaries.php` | alter | Убрать удалённые шаги extraction:passport и extraction:totals из applies_to_steps сохранённых словарей llm_parsing_dictionaries (схема не меняется). |
-| `2026_12_08_100009_drop_is_shadow_from_prc_ai_analyses.php` | alter | Удалить prc_ai_analyses.is_shadow и пересоздать зависящие от неё CHECK и частичные индексы. |
-| `2026_12_08_100010_create_prc_pipeline_run_state_tables.php` | create | Создать таблицы состояния прогонов анализа, версий документов, рабочих элементов и вызовов провайдера с FK, индексами и сроком хранения вместо строк prc_settings. |
-| `2026_12_08_100011_create_prc_parsing_drift_signals_table.php` | create | Создать prc_parsing_drift_signals для дедуплицированных сигналов дрейфа разбора для панели оператора. |
+| `2026_12_08_100009_drop_is_shadow_from_prc_ai_analyses.php` | alter | Убрать устаревшую колонку is_shadow из prc_ai_analyses. |
+| `2026_12_08_100010_create_prc_pipeline_run_state_tables.php` | create | Создать таблицы runtime-состояний стадий конвейера (prc_work_runtime_states, prc_document_version_runtime_states, prc_analysis_run_states, llm_provider_call_states). |
+| `2026_12_08_100011_create_prc_parsing_drift_signals_table.php` | create | Создать таблицу сигналов дрейфа правил парсинга prc_parsing_drift_signals. |
+| `2026_12_09_100001_extend_prc_desktop_download_tasks_for_listing_csv.php` | alter | Расширить prc_desktop_download_tasks (task_kind, platform_code, context_payload, nullable document_id) для браузерного скачивания CSV листинга. |
 
 ### Legacy tables
 
@@ -2471,7 +2472,7 @@ Indexes:
 
 #### llm_provider_call_states
 
-Retention: technical.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3293,7 +3294,7 @@ Indexes:
 
 #### prc_analysis_run_states
 
-Retention: technical.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -3718,7 +3719,7 @@ Retention: runtime.
 | --- | --- | --- | --- |
 | id | uuid / uuid | NO | uuid NOT NULL |
 | work_id | uuid / uuid | NO | uuid NOT NULL |
-| document_id | bigint / int8 | NO | bigint NOT NULL |
+| document_id | bigint / int8 | YES | bigint |
 | source_url | text / text | NO | text NOT NULL |
 | referer_url | text / text | YES | text |
 | expected_filename | text / text | YES | text |
@@ -3741,9 +3742,15 @@ Retention: runtime.
 | error_detail | text / text | YES | text |
 | created_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
 | updated_at | timestamp with time zone / timestamptz | NO | timestamp with time zone DEFAULT clock_timestamp() NOT NULL |
+| task_kind | text / text | NO | text DEFAULT 'document'::text NOT NULL |
+| platform_code | text / text | YES | text |
+| context_payload | jsonb / jsonb | YES | jsonb |
 
 Constraints:
+- `prc_desktop_dl_tasks_document_kind_check`: `CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL)))`
+- `prc_desktop_dl_tasks_kind_check`: `CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text])))`
 - `prc_desktop_dl_tasks_leased_check`: `CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))`
+- `prc_desktop_dl_tasks_platform_code_check`: `CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text)))`
 - `prc_desktop_dl_tasks_uploaded_check`: `CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL))))`
 - `prc_desktop_download_tasks_assigned_workstation_id_fkey`: `FOREIGN KEY (assigned_workstation_id) REFERENCES prc_desktop_workstations(id) ON DELETE SET NULL`
 - `prc_desktop_download_tasks_attempts_check`: `CHECK ((attempts >= 0))`
@@ -3759,6 +3766,7 @@ Constraints:
 Indexes:
 - `prc_desktop_dl_tasks_active_work_unique`: `CREATE UNIQUE INDEX prc_desktop_dl_tasks_active_work_unique ON public.prc_desktop_download_tasks USING btree (work_id) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text, 'uploaded'::text]))`
 - `prc_desktop_dl_tasks_claim_idx`: `CREATE INDEX prc_desktop_dl_tasks_claim_idx ON public.prc_desktop_download_tasks USING btree (route_profile_key, status, created_at) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text]))`
+- `prc_desktop_dl_tasks_kind_work_idx`: `CREATE INDEX prc_desktop_dl_tasks_kind_work_idx ON public.prc_desktop_download_tasks USING btree (work_id, task_kind, created_at DESC, id DESC)`
 - `prc_desktop_dl_tasks_lease_expiry_idx`: `CREATE INDEX prc_desktop_dl_tasks_lease_expiry_idx ON public.prc_desktop_download_tasks USING btree (lease_until) WHERE (status = 'leased'::text)`
 - `prc_desktop_download_tasks_pkey`: `CREATE UNIQUE INDEX prc_desktop_download_tasks_pkey ON public.prc_desktop_download_tasks USING btree (id)`
 
@@ -3927,7 +3935,7 @@ Indexes:
 
 #### prc_document_version_runtime_states
 
-Retention: technical.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -4719,7 +4727,7 @@ Indexes:
 
 #### prc_parsing_drift_signals
 
-Retention: technical.
+Retention: incidents.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |
@@ -5831,7 +5839,7 @@ Indexes:
 
 #### prc_work_runtime_states
 
-Retention: technical.
+Retention: runtime.
 
 | Column | PostgreSQL type | Nullable | Exact column definition |
 | --- | --- | --- | --- |

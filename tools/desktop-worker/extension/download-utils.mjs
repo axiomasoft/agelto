@@ -219,19 +219,43 @@ export function evaluateTier2CompletionItem(item, job, allowHttp = false) {
     return { ok: true, errorCode: null, detail: null, retryable: false };
 }
 
+const MAX_DNR_EXACT_REGEX_URL_LEN = 256;
+
 function escapeRegex(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function buildDownloadRefererRule(ruleId, targetUrl, refererUrl, resourceTypes) {
     if (!targetUrl || !refererUrl) return null;
-    let normalized;
+    let parsed;
     try {
-        normalized = new URL(targetUrl).href;
+        parsed = new URL(targetUrl);
     } catch {
         return null;
     }
-    const escaped = escapeRegex(normalized);
+    const normalized = parsed.href;
+    let condition;
+    if (normalized.length <= MAX_DNR_EXACT_REGEX_URL_LEN) {
+        condition = {
+            regexFilter: `^${escapeRegex(normalized)}$`,
+            isUrlFilterCaseSensitive: true,
+            resourceTypes,
+        };
+    } else if (!/[*^|]/.test(normalized)) {
+        // Длинные URL (например, CSV листинга ЕИС > 1 КБ) превышают лимит 2 КБ RE2 в Chrome DNR;
+        // urlFilter с якорями `|...|` выполняет точное совпадение без компиляции regex.
+        condition = {
+            urlFilter: `|${normalized}|`,
+            isUrlFilterCaseSensitive: true,
+            resourceTypes,
+        };
+    } else {
+        condition = {
+            regexFilter: `^${escapeRegex(parsed.origin + parsed.pathname)}(?:\\?|#|$)`,
+            isUrlFilterCaseSensitive: true,
+            resourceTypes,
+        };
+    }
     return {
         id: ruleId,
         priority: 10,
@@ -243,11 +267,7 @@ export function buildDownloadRefererRule(ruleId, targetUrl, refererUrl, resource
                 value: refererUrl,
             }],
         },
-        condition: {
-            regexFilter: `^${escaped}$`,
-            isUrlFilterCaseSensitive: true,
-            resourceTypes,
-        },
+        condition,
     };
 }
 
@@ -258,14 +278,15 @@ export function buildRedirectAllowRule(ruleId, targetUrl, allowedHosts, resource
             .map(h => h.trim().toLowerCase().replace(/^\[|\]$/g, ''))
             .filter(Boolean),
     )];
-    let normalizedTarget = null;
+    let parsedTarget = null;
     if (typeof targetUrl === 'string' && targetUrl.trim() !== '') {
         try {
-            normalizedTarget = new URL(targetUrl).href;
+            parsedTarget = new URL(targetUrl);
         } catch {
-            normalizedTarget = null;
+            parsedTarget = null;
         }
     }
+    const normalizedTarget = parsedTarget ? parsedTarget.href : null;
     if (!normalizedTarget && normalizedHosts.length === 0) {
         return null;
     }
@@ -273,8 +294,19 @@ export function buildRedirectAllowRule(ruleId, targetUrl, allowedHosts, resource
         '^chrome-extension://',
         '^https?://(?:127\\.0\\.0\\.1|localhost)(?::[0-9]+)?(?:/|\\?|#|$)',
     ];
-    if (normalizedTarget) {
-        branches.push(`^${escapeRegex(normalizedTarget)}$`);
+    const targetSchemeAllowed = Boolean(
+        parsedTarget && (parsedTarget.protocol === 'https:' || (allowHttp && parsedTarget.protocol === 'http:')),
+    );
+    const targetHost = parsedTarget ? parsedTarget.hostname.toLowerCase().replace(/^\[|\]$/g, '') : '';
+    const targetCoveredByHosts = Boolean(
+        targetSchemeAllowed && targetHost !== '' && normalizedHosts.includes(targetHost),
+    );
+    if (normalizedTarget && !targetCoveredByHosts) {
+        if (normalizedTarget.length <= MAX_DNR_EXACT_REGEX_URL_LEN) {
+            branches.push(`^${escapeRegex(normalizedTarget)}$`);
+        } else {
+            branches.push(`^${escapeRegex(parsedTarget.origin + parsedTarget.pathname)}(?:\\?|#|$)`);
+        }
     }
     if (normalizedHosts.length > 0) {
         const hostAlternation = normalizedHosts.map(escapeRegex).join('|');
@@ -294,6 +326,70 @@ export function buildRedirectAllowRule(ruleId, targetUrl, allowedHosts, resource
     };
 }
 
+export function buildRedirectAllowRules(baseRuleId, targetUrl, allowedHosts, resourceTypes, allowHttp = false) {
+    const normalizedHosts = [...new Set(
+        (Array.isArray(allowedHosts) ? allowedHosts : [])
+            .filter(h => typeof h === 'string' && h.trim() !== '')
+            .map(h => h.trim().toLowerCase().replace(/^\[|\]$/g, ''))
+            .filter(Boolean),
+    )];
+    let parsedTarget = null;
+    if (typeof targetUrl === 'string' && targetUrl.trim() !== '') {
+        try {
+            parsedTarget = new URL(targetUrl);
+        } catch {
+            parsedTarget = null;
+        }
+    }
+    if (!parsedTarget && normalizedHosts.length === 0) {
+        return [];
+    }
+
+    // Используем urlFilter (без компиляции RE2 regex), чтобы Chrome DNR никогда не падал
+    // по лимиту 2 КБ памяти на длинных URL (CSV листинга ЕИС) или списке из нескольких хостов.
+    const urlFilters = [
+        '|chrome-extension://',
+        '|http://127.0.0.1/',
+        '|http://127.0.0.1:',
+        '|https://127.0.0.1/',
+        '|https://127.0.0.1:',
+        '|http://localhost/',
+        '|http://localhost:',
+        '|https://localhost/',
+        '|https://localhost:',
+    ];
+
+    const schemes = allowHttp ? ['https', 'http'] : ['https'];
+    for (const host of normalizedHosts) {
+        for (const scheme of schemes) {
+            urlFilters.push(`|${scheme}://${host}/`);
+            urlFilters.push(`|${scheme}://${host}:`);
+        }
+    }
+
+    if (parsedTarget) {
+        const targetHost = parsedTarget.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        const targetScheme = parsedTarget.protocol.replace(/:$/, '').toLowerCase();
+        const coveredByHosts = schemes.includes(targetScheme) && normalizedHosts.includes(targetHost);
+        if (!coveredByHosts) {
+            urlFilters.push(`|${parsedTarget.origin}${parsedTarget.pathname}`);
+        }
+    }
+
+    const uniqueFilters = [...new Set(urlFilters)];
+    return uniqueFilters.map((urlFilter, idx) => ({
+        id: baseRuleId + idx,
+        priority: 2,
+        action: { type: 'allow' },
+        condition: {
+            tabIds: [-1],
+            urlFilter,
+            isUrlFilterCaseSensitive: true,
+            resourceTypes,
+        },
+    }));
+}
+
 export function buildRedirectBlockRule(ruleId, allowedHosts, resourceTypes, targetUrl = null) {
     const hasHosts = Array.isArray(allowedHosts) && allowedHosts.some(h => typeof h === 'string' && h.trim() !== '');
     if (!hasHosts && !targetUrl) return null;
@@ -303,7 +399,7 @@ export function buildRedirectBlockRule(ruleId, allowedHosts, resourceTypes, targ
         action: { type: 'block' },
         condition: {
             tabIds: [-1],
-            regexFilter: '^.*$',
+            urlFilter: '*',
             isUrlFilterCaseSensitive: true,
             resourceTypes,
         },
@@ -417,5 +513,45 @@ export function buildWorkTabMediaBlockRule(ruleId, tabIds) {
             tabIds: uniqueTabIds,
             resourceTypes: [...WORK_TAB_BLOCKED_RESOURCE_TYPES],
         },
+    };
+}
+
+export function buildSessionCookiePayload(cookies, domain = 'zakupki.gov.ru', userAgent = null) {
+    if (!Array.isArray(cookies) || cookies.length === 0) {
+        return null;
+    }
+    const pairs = [];
+    let anubisAuthPresent = false;
+    let earliestAuthExp = null;
+
+    for (const c of cookies) {
+        if (!c || typeof c.name !== 'string' || typeof c.value !== 'string') continue;
+        const name = c.name.trim();
+        const value = c.value.trim();
+        if (!name || !value || /[\r\n;]/.test(name) || /[\r\n;]/.test(value)) continue;
+        pairs.push(`${name}=${value}`);
+        const lower = name.toLowerCase();
+        if (lower.includes('anubis-auth') || lower === 'anubis-cookie') {
+            anubisAuthPresent = true;
+            if (typeof c.expirationDate === 'number' && Number.isFinite(c.expirationDate) && c.expirationDate > 0) {
+                const exp = Math.floor(c.expirationDate);
+                earliestAuthExp = earliestAuthExp === null ? exp : Math.min(earliestAuthExp, exp);
+            }
+        }
+    }
+
+    if (pairs.length === 0 || !anubisAuthPresent) {
+        return null;
+    }
+
+    pairs.sort();
+    const cookieHeader = pairs.join('; ');
+    return {
+        domain,
+        cookie_header: cookieHeader,
+        user_agent: typeof userAgent === 'string' && userAgent.trim() ? userAgent.trim() : null,
+        expires_at: earliestAuthExp,
+        anubis_auth_present: anubisAuthPresent,
+        fingerprint: `${domain}|${earliestAuthExp ?? ''}|${cookieHeader}`,
     };
 }

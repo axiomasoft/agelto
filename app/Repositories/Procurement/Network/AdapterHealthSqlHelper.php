@@ -163,10 +163,46 @@ final readonly class AdapterHealthSqlHelper
         }
         $ownerType = $claim->ownerKind === AdapterValidationOwnerKind::WorkAttempt ? 'process_attempt' : 'outbound_operation';
         foreach ($requests as $id) {
-            if (! CallerSendFacts::completed($id->value, $ownerType, $claim->ownerId->value, $context->lease()->generation)) {
+            if (! CallerSendFacts::completed($id->value, $ownerType, $claim->ownerId->value, $context->lease()->generation)
+                && ! self::completedDesktopListingTask($id->value, $ownerType, $claim->ownerId->value)) {
                 throw new \LogicException('Validation response belongs to another physical owner.');
             }
         }
+    }
+
+    private static function completedDesktopListingTask(string $taskId, string $ownerType, string $ownerId): bool
+    {
+        $completedClause = "((t.status = 'uploaded' AND t.uploaded_blob_id IS NOT NULL AND t.uploaded_sha256 IS NOT NULL)
+            OR (t.status = 'failed' AND t.transport_tier IS NOT NULL))";
+
+        if ($ownerType === 'process_attempt') {
+            return LedgerRow::one(
+                "SELECT 1 AS ok
+                 FROM prc_desktop_download_tasks t
+                 JOIN prc_process_attempts a ON a.work_id = t.work_id
+                 WHERE t.id = ?
+                   AND t.task_kind = 'listing_csv'
+                   AND {$completedClause}
+                   AND a.id = ?",
+                [$taskId, $ownerId],
+            ) !== null;
+        }
+
+        if ($ownerType === 'outbound_operation') {
+            return LedgerRow::one(
+                "SELECT 1 AS ok
+                 FROM prc_desktop_download_tasks t
+                 JOIN prc_process_attempts a ON a.work_id = t.work_id
+                 JOIN prc_outbound_operations o ON o.parent_attempt_id = a.id
+                 WHERE t.id = ?
+                   AND t.task_kind = 'listing_csv'
+                   AND {$completedClause}
+                   AND o.id = ?",
+                [$taskId, $ownerId],
+            ) !== null;
+        }
+
+        return false;
     }
 
     /**

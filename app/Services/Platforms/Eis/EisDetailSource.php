@@ -46,6 +46,7 @@ use App\Enums\Procurement\Process\Outcomes\ItemFailureReason;
 use App\Enums\Procurement\ProtocolType;
 use App\Services\Platforms\Eis\Card\CardDomHelper;
 use App\Services\Platforms\Eis\Card\EisDetailParser;
+use App\Services\Platforms\Eis\Card\EisXmlNoticeParser;
 use App\Services\Procurement\Platform\Contracts\DetailPartsSource;
 use App\Services\Procurement\Platform\Contracts\DomExtractor;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
@@ -128,6 +129,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         if ($plans instanceof FetchItemRejected) {
             return $plans;
         }
+
         $responses = [];
         foreach ($plans as $tab => $plan) {
             if ($plan === null) {
@@ -157,6 +159,14 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         if (! array_key_exists($part, $plans)) {
             throw new \InvalidArgumentException('Unknown EIS part.');
         }
+        if (in_array($part, ['common-info', 'documents'], true)
+            && in_array($this->policy->detailSourceMode, ['xml', 'xml_with_html_fallback'], true)) {
+            $xmlOutcome = $this->tryFetchPartFromXml($request, $part, $context);
+            if ($xmlOutcome !== null) {
+                return $xmlOutcome;
+            }
+        }
+
         $responses = [];
         if ($plans[$part] !== null) {
             $response = $this->executePlan($plans[$part], $part, $request, $context);
@@ -200,6 +210,16 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             throw new \LogicException('Unknown transport outcome.');
         }
         $body = $outcome->response->body instanceof DecodedTextBody ? $outcome->response->body->utf8 : '';
+        if (EisDefaultParsingRules::isVarnishEmptyResponse($outcome->response->status, $body)) {
+            CardDomHelper::logWarning('Вкладка карточки ЕИС вернула пустой 0-байтный ответ (холодный кэш Varnish), планируем повтор', [
+                'reg_number' => $request->identity->value->value, 'tab' => $tab, 'retry_seconds' => $this->policy->varnishEmptyRetrySeconds,
+            ]);
+
+            return new FetchDeferred(
+                reason: NetworkDeferralReason::DependencyUnavailable,
+                retryAt: new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.$this->policy->varnishEmptyRetrySeconds.'S'))),
+            );
+        }
         $isWaf = in_array($outcome->response->status, EisDefaultParsingRules::WAF_HTTP_STATUSES, true)
             || EisDefaultParsingRules::isAnubisHtml($body);
         if ($isWaf || in_array($outcome->response->status, EisDefaultParsingRules::TRANSIENT_HTTP_STATUSES, true)
@@ -457,5 +477,78 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         }
 
         return $crawler->filter($defaultSelector);
+    }
+
+    /**
+     * Переключаемый XML-источник карточки (`printForm/viewXml.html`) для стадий `common-info` и `documents`.
+     * Возвращает `null` в режиме `xml_with_html_fallback`, если XML неполный или недоступен — тогда вызывается HTML-ветка.
+     */
+    private function tryFetchPartFromXml(
+        DetailRequest $request,
+        string $part,
+        ExecutionContext|OutboundExecutionContext $context,
+    ): ?DetailFetchResult {
+        $endpoint = $this->policy->endpoints->get('card');
+        $xmlUrl = new SafeUrl(
+            'https://zakupki.gov.ru/epz/order/notice/printForm/viewXml.html?regNumber='
+            .rawurlencode($request->identity->value->value)
+        );
+        $plan = new OutboundRequestPlan(
+            new ProcessUuid((string) Str::uuid()),
+            $this->targetId,
+            'GET',
+            $xmlUrl,
+            $endpoint->profile,
+            $request->statusOnly ? TrafficClass::StatusRefresh : TrafficClass::Detail,
+            IdempotencyClass::ReadOnly,
+        );
+        $response = $this->executePlan($plan, 'view-xml', $request, $context);
+        if (! $response instanceof ResponseEnvelope) {
+            return $this->policy->detailSourceMode === 'xml' ? $response : null;
+        }
+        $body = $response->body instanceof DecodedTextBody ? $response->body->utf8 : '';
+        $parsed = $response->status === 200
+            ? (new EisXmlNoticeParser)->parse($body, $request->identity, $this->policy->documentHosts)
+            : null;
+        if ($parsed === null) {
+            return $this->policy->detailSourceMode === 'xml'
+                ? new FetchItemRejected(
+                    ItemFailureReason::ContractRejected,
+                    new ResponseAssessment(Completeness::Unavailable, AssessmentReason::SchemaMismatch, ContentHash::of($body)),
+                )
+                : null;
+        }
+
+        if ($part === 'common-info' && ! $parsed['complete'] && $this->policy->detailSourceMode === 'xml_with_html_fallback') {
+            return null;
+        }
+        if ($part === 'documents' && ! $parsed['documentsComplete'] && $this->policy->detailSourceMode === 'xml_with_html_fallback') {
+            return null;
+        }
+
+        $fetchedAt = new \DateTimeImmutable;
+        $hash = ContentHash::of($body);
+        $parts = match ($part) {
+            'common-info' => [
+                new SnapshotPart('attributes', $parsed['complete'] ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
+                new SnapshotPart('parties', $parsed['partiesComplete'] ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
+            ],
+            default => [
+                new SnapshotPart('documents', $parsed['documentsComplete'] ? Completeness::Complete : Completeness::CompleteEmpty, true, $hash, $fetchedAt),
+            ],
+        };
+
+        return new DetailFetched(new ProcurementSnapshot(
+            identity: $request->identity,
+            title: $parsed['title'],
+            sourceStage: $parsed['stage'],
+            parties: $parsed['parties'],
+            items: $parsed['commonInfo']->items,
+            financing: $parsed['commonInfo']->financingRows,
+            documents: $part === 'documents' ? $parsed['documents'] : [],
+            parts: $parts,
+            extension: $parsed['commonInfo']->extension,
+            initialPrice: $parsed['commonInfo']->initialPrice,
+        ));
     }
 }

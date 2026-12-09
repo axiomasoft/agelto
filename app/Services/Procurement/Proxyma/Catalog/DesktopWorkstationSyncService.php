@@ -202,11 +202,13 @@ final readonly class DesktopWorkstationSyncService
                 ->first();
 
             $encodedMeta = $metadata !== null ? json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : null;
+            $effectiveMeta = $encodedMeta ?? ($existing !== null ? $existing->metadata : null);
+            $allowDirect = self::metadataAllowsDirect($effectiveMeta);
             $now = now();
             if ($existing === null) {
                 $bindingId = (string) Str::uuid();
                 $revision = 1;
-                $desired = $this->computeDesiredGeneration($revision, $routeId);
+                $desired = $this->computeDesiredGeneration($revision, $routeId, $allowDirect);
                 DB::table('prc_desktop_profile_bindings')->insert([
                     'id' => $bindingId,
                     'workstation_id' => $workstationId,
@@ -216,14 +218,14 @@ final readonly class DesktopWorkstationSyncService
                     'metadata' => $encodedMeta,
                     'binding_revision' => $revision,
                     'desired_generation' => $desired,
-                    'apply_status' => $routeId === null ? 'unbound' : 'pending_sync',
+                    'apply_status' => ($routeId === null && ! $allowDirect) ? 'unbound' : 'pending_sync',
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
             } else {
                 $bindingId = self::str($existing->id);
                 $revision = self::intVal($existing->binding_revision) + 1;
-                $desired = $this->computeDesiredGeneration($revision, $routeId);
+                $desired = $this->computeDesiredGeneration($revision, $routeId, $allowDirect);
                 DB::table('prc_desktop_profile_bindings')
                     ->where('id', $bindingId)
                     ->update([
@@ -232,7 +234,7 @@ final readonly class DesktopWorkstationSyncService
                         'metadata' => $encodedMeta ?? $existing->metadata,
                         'binding_revision' => $revision,
                         'desired_generation' => $desired,
-                        'apply_status' => $routeId === null ? 'unbound' : 'pending_sync',
+                        'apply_status' => ($routeId === null && ! $allowDirect) ? 'unbound' : 'pending_sync',
                         'apply_error' => null,
                         'updated_at' => $now,
                     ]);
@@ -252,7 +254,8 @@ final readonly class DesktopWorkstationSyncService
 
     /**
      * Проверяет, что профиль привязан к станции, подтверждён как `applied`, работает в режиме `proxy`
-     * и (если указан `routeProfileKey`) входит в запрошенный пул маршрутов Proxyma.
+     * (или явном `direct` при `metadata.allow_direct=true`) и (если указан `routeProfileKey`) входит
+     * в запрошенный пул маршрутов Proxyma.
      *
      * @return 'eligible'|'missing'|'not_applied'|'blocked'|'wrong_route_profile'
      */
@@ -270,6 +273,7 @@ final readonly class DesktopWorkstationSyncService
                 'b.binding_revision',
                 'b.applied_generation',
                 'b.apply_status',
+                'b.metadata',
                 'w.route_profile_key',
             ]);
 
@@ -283,12 +287,17 @@ final readonly class DesktopWorkstationSyncService
 
         $routeId = self::nullableStr($binding->route_id);
         $wsRouteProfileKey = self::nullableStr($binding->route_profile_key);
+        $allowDirect = self::metadataAllowsDirect($binding->metadata);
 
         if ($routeProfileKey !== null) {
             if ($wsRouteProfileKey !== null && $wsRouteProfileKey !== '' && $wsRouteProfileKey !== $routeProfileKey) {
                 return 'wrong_route_profile';
             }
-            if ($routeId === null || ! in_array($routeId, $this->activeProfileProxyRouteIds($routeProfileKey), true)) {
+            if ($routeId !== null) {
+                if (! in_array($routeId, $this->activeProfileRouteIds($routeProfileKey, includeDirect: $allowDirect), true)) {
+                    return 'wrong_route_profile';
+                }
+            } elseif (! $allowDirect || ($routeProfileKey !== 'direct' && $wsRouteProfileKey !== $routeProfileKey)) {
                 return 'wrong_route_profile';
             }
         }
@@ -302,9 +311,10 @@ final readonly class DesktopWorkstationSyncService
             self::intVal($binding->binding_revision),
             $routeId,
             $removedFromProfile,
+            $allowDirect,
         );
 
-        if ($descriptor['mode'] !== 'proxy') {
+        if (! in_array($descriptor['mode'], ['proxy', 'direct'], true)) {
             return 'blocked';
         }
 
@@ -313,6 +323,107 @@ final readonly class DesktopWorkstationSyncService
         }
 
         return 'eligible';
+    }
+
+    /**
+     * Возвращает список пулов Proxyma, задачи которых может забрать данный профиль, и признак direct-режима.
+     *
+     * @return array{pool_keys: list<string>, is_direct: bool}
+     */
+    public function claimableRouteProfileContext(string $workstationId, string $profileName, string $requestedPoolKey): array
+    {
+        $binding = DB::table('prc_desktop_profile_bindings')
+            ->where('workstation_id', $workstationId)
+            ->where('profile_name', $profileName)
+            ->first(['route_id', 'metadata']);
+
+        if ($binding === null) {
+            return ['pool_keys' => [$requestedPoolKey], 'is_direct' => false];
+        }
+
+        $routeId = self::nullableStr($binding->route_id);
+        $allowDirect = self::metadataAllowsDirect($binding->metadata);
+
+        if ($routeId === null) {
+            $keys = array_values(array_unique([$requestedPoolKey, 'direct']));
+
+            return ['pool_keys' => $keys, 'is_direct' => $allowDirect];
+        }
+
+        $route = $this->findSystemRoute($routeId);
+        $isDirect = $allowDirect && $route !== null && $route->kind === RouteKind::Direct;
+        $memberPools = $this->activeProfileKeysForRoute($routeId);
+        $poolKeys = array_values(array_unique([$requestedPoolKey, ...$memberPools]));
+
+        return ['pool_keys' => $poolKeys, 'is_direct' => $isDirect];
+    }
+
+    /**
+     * Проверяет, есть ли хотя бы один активный (`applied`) профиль на включённой станции,
+     * способный обслужить указанный пул маршрутов (или direct-режим при `$allowDirect = true`).
+     */
+    public function hasEligibleDownloadProfile(string $routeProfileKey, bool $allowDirect = false): bool
+    {
+        $bindings = DB::table('prc_desktop_profile_bindings as b')
+            ->join('prc_desktop_workstations as w', 'w.id', '=', 'b.workstation_id')
+            ->where('w.enabled', true)
+            ->where('b.apply_status', 'applied')
+            ->get([
+                'b.workstation_id',
+                'b.profile_name',
+                'b.route_id',
+                'b.auto_managed',
+                'b.binding_revision',
+                'b.applied_generation',
+                'b.metadata',
+                'w.route_profile_key',
+            ]);
+
+        if ($bindings->isEmpty()) {
+            return false;
+        }
+
+        $poolRouteIds = $this->activeProfileRouteIds($routeProfileKey, includeDirect: $allowDirect);
+
+        foreach ($bindings as $binding) {
+            $routeId = self::nullableStr($binding->route_id);
+            $bindingAllowsDirect = self::metadataAllowsDirect($binding->metadata);
+            $wsRouteProfileKey = self::nullableStr($binding->route_profile_key);
+
+            $matchesPool = false;
+            if ($routeId !== null) {
+                $matchesPool = in_array($routeId, $poolRouteIds, true);
+            } elseif ($allowDirect && $bindingAllowsDirect && ($routeProfileKey === 'direct' || $wsRouteProfileKey === $routeProfileKey)) {
+                $matchesPool = true;
+            }
+
+            if (! $matchesPool) {
+                continue;
+            }
+
+            $removedFromProfile = false;
+            if ((bool) $binding->auto_managed && $wsRouteProfileKey !== null && $wsRouteProfileKey !== '' && $routeId !== null) {
+                $removedFromProfile = ! in_array($routeId, $this->activeProfileProxyRouteIds($wsRouteProfileKey), true);
+            }
+
+            $descriptor = $this->computeDesiredDescriptor(
+                self::intVal($binding->binding_revision),
+                $routeId,
+                $removedFromProfile,
+                $bindingAllowsDirect,
+            );
+
+            if ($descriptor['mode'] === 'direct' && ! $allowDirect) {
+                continue;
+            }
+
+            if (in_array($descriptor['mode'], ['proxy', 'direct'], true)
+                && self::nullableStr($binding->applied_generation) === $descriptor['generation']) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array{workstation_id: string, route_profile_key: ?string, profiles: list<array<string, mixed>>} */
@@ -402,7 +513,7 @@ final readonly class DesktopWorkstationSyncService
         $bindings = DB::table('prc_desktop_profile_bindings')
             ->where('workstation_id', $workstationId)
             ->orderBy('profile_name')
-            ->get(['id', 'route_id', 'auto_managed', 'binding_revision', 'desired_generation']);
+            ->get(['id', 'route_id', 'auto_managed', 'binding_revision', 'desired_generation', 'metadata']);
 
         foreach ($bindings as $binding) {
             $bindingRouteId = self::nullableStr($binding->route_id);
@@ -416,6 +527,7 @@ final readonly class DesktopWorkstationSyncService
                 $bindingRevision,
                 $bindingRouteId,
                 $removedFromProfile,
+                self::metadataAllowsDirect($binding->metadata),
             );
 
             if ($binding->desired_generation !== $descriptor['generation']) {
@@ -751,6 +863,7 @@ final readonly class DesktopWorkstationSyncService
             'b.apply_status',
             'b.apply_error',
             'b.applied_at',
+            'b.metadata',
         ]) as $row) {
             $rowRouteId = self::nullableStr($row->route_id);
             $removedFromProfile = false;
@@ -761,7 +874,12 @@ final readonly class DesktopWorkstationSyncService
                 }
                 $removedFromProfile = ! in_array($rowRouteId, $profileMembersCache[$profileKey], true);
             }
-            $descriptor = $this->computeDesiredDescriptor(self::intVal($row->binding_revision), $rowRouteId, $removedFromProfile);
+            $descriptor = $this->computeDesiredDescriptor(
+                self::intVal($row->binding_revision),
+                $rowRouteId,
+                $removedFromProfile,
+                self::metadataAllowsDirect($row->metadata),
+            );
             $desired = $descriptor['generation'];
             $expectedStatus = $descriptor['expected_status'];
             $rows[] = [
@@ -816,10 +934,21 @@ final readonly class DesktopWorkstationSyncService
             'desired_running' => $desiredRunning,
         ];
 
+        $allowDirect = is_array($decodedMetadata) && ($decodedMetadata['allow_direct'] ?? false) === true;
+
         $descriptor = $this->computeDesiredDescriptor(
             $bindingRevision,
             $routeId,
+            allowDirect: $allowDirect,
         );
+        if ($descriptor['mode'] === 'direct') {
+            return [
+                ...$base,
+                'generation' => $descriptor['generation'],
+                'mode' => 'direct',
+                'force_revoke' => false,
+            ];
+        }
         if ($descriptor['mode'] !== 'proxy' || $descriptor['endpoint'] === null) {
             return [
                 ...$base,
@@ -952,9 +1081,9 @@ final readonly class DesktopWorkstationSyncService
      * Единый несекретный расчёт желаемой ревизии и ожидаемого статуса применения, общий для
      * /api/desktop/v1/config и desktop:workstation status.
      *
-     * @return array{generation: string, expected_status: 'applied'|'blocked', mode: 'proxy'|'blocked', block_reason: ?string, route: ?Route, endpoint: ?Endpoint}
+     * @return array{generation: string, expected_status: 'applied'|'blocked', mode: 'proxy'|'direct'|'blocked', block_reason: ?string, route: ?Route, endpoint: ?Endpoint}
      */
-    private function computeDesiredDescriptor(int $bindingRevision, ?string $routeId, bool $removedFromProfile = false): array
+    private function computeDesiredDescriptor(int $bindingRevision, ?string $routeId, bool $removedFromProfile = false, bool $allowDirect = false): array
     {
         if ($removedFromProfile) {
             return [
@@ -968,6 +1097,17 @@ final readonly class DesktopWorkstationSyncService
         }
 
         if ($routeId === null) {
+            if ($allowDirect) {
+                return [
+                    'generation' => sprintf('b%d:direct', $bindingRevision),
+                    'expected_status' => 'applied',
+                    'mode' => 'direct',
+                    'block_reason' => null,
+                    'route' => null,
+                    'endpoint' => null,
+                ];
+            }
+
             return [
                 'generation' => sprintf('b%d:unbound', $bindingRevision),
                 'expected_status' => 'blocked',
@@ -996,6 +1136,28 @@ final readonly class DesktopWorkstationSyncService
                 'expected_status' => 'blocked',
                 'mode' => 'blocked',
                 'block_reason' => $route->isRetired() ? 'route_retired' : 'route_disabled',
+                'route' => $route,
+                'endpoint' => null,
+            ];
+        }
+
+        if ($route->kind === RouteKind::Direct && $allowDirect) {
+            if ($this->isRouteUnhealthy($route->id->value)) {
+                return [
+                    'generation' => sprintf('b%d:r%d:unhealthy', $bindingRevision, $route->revision),
+                    'expected_status' => 'blocked',
+                    'mode' => 'blocked',
+                    'block_reason' => 'route_unhealthy',
+                    'route' => $route,
+                    'endpoint' => null,
+                ];
+            }
+
+            return [
+                'generation' => sprintf('b%d:r%d:direct', $bindingRevision, $route->revision),
+                'expected_status' => 'applied',
+                'mode' => 'direct',
+                'block_reason' => null,
                 'route' => $route,
                 'endpoint' => null,
             ];
@@ -1062,13 +1224,19 @@ final readonly class DesktopWorkstationSyncService
         ];
     }
 
-    private function computeDesiredGeneration(int $bindingRevision, ?string $routeId): string
+    private function computeDesiredGeneration(int $bindingRevision, ?string $routeId, bool $allowDirect = false): string
     {
-        return $this->computeDesiredDescriptor($bindingRevision, $routeId)['generation'];
+        return $this->computeDesiredDescriptor($bindingRevision, $routeId, allowDirect: $allowDirect)['generation'];
     }
 
     /** @return list<string> */
     private function activeProfileProxyRouteIds(string $profileKey): array
+    {
+        return $this->activeProfileRouteIds($profileKey, includeDirect: false);
+    }
+
+    /** @return list<string> */
+    private function activeProfileRouteIds(string $profileKey, bool $includeDirect): array
     {
         $tables = PackageSchema::tables();
         $profileId = DB::table($tables['route_profiles'])
@@ -1080,6 +1248,10 @@ final readonly class DesktopWorkstationSyncService
             return [];
         }
 
+        $kinds = $includeDirect
+            ? [RouteKind::Proxy->value, RouteKind::Direct->value]
+            : [RouteKind::Proxy->value];
+
         return array_values(
             DB::table($tables['route_profile_members'].' as m')
                 ->join($tables['routes'].' as r', 'r.id', '=', 'm.route_id')
@@ -1087,12 +1259,48 @@ final readonly class DesktopWorkstationSyncService
                 ->where('r.tenant_key', TenantKey::SYSTEM)
                 ->where('m.profile_id', $profileId)
                 ->whereNull('r.retired_at')
-                ->where('r.kind', RouteKind::Proxy->value)
+                ->whereIn('r.kind', $kinds)
                 ->orderBy('r.id')
                 ->pluck('r.id')
                 ->filter(static fn (mixed $id): bool => is_string($id))
                 ->all(),
         );
+    }
+
+    /** @return list<string> */
+    private function activeProfileKeysForRoute(string $routeId): array
+    {
+        $tables = PackageSchema::tables();
+
+        return array_values(
+            DB::table($tables['route_profile_members'].' as m')
+                ->join($tables['route_profiles'].' as p', 'p.id', '=', 'm.profile_id')
+                ->where('m.tenant_key', TenantKey::SYSTEM)
+                ->where('p.tenant_key', TenantKey::SYSTEM)
+                ->where('m.route_id', $routeId)
+                ->whereNull('p.retired_at')
+                ->orderBy('p.profile_key')
+                ->pluck('p.profile_key')
+                ->filter(static fn (mixed $key): bool => is_string($key) && $key !== '')
+                ->all(),
+        );
+    }
+
+    private static function metadataAllowsDirect(mixed $rawMetadata): bool
+    {
+        if (is_array($rawMetadata)) {
+            return ($rawMetadata['allow_direct'] ?? false) === true;
+        }
+        if (! is_string($rawMetadata) || $rawMetadata === '') {
+            return false;
+        }
+        try {
+            $decoded = json_decode($rawMetadata, true, 16, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return false;
+        }
+
+        return is_array($decoded) && ($decoded['allow_direct'] ?? false) === true;
     }
 
     private function findSystemRoute(string $routeId): ?Route

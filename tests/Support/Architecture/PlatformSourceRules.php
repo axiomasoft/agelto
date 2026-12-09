@@ -180,6 +180,7 @@ final class PlatformSourceRules
                 'App\Models\Procurement\Platform\Registry',
             ],
             'database/seeders/Platforms/Eis/EisCrawlerProxySeeder.php' => [
+                'App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService',
                 'Illuminate\Support\Facades\DB',
                 'App\Services\Procurement\Proxyma\Catalog\DesktopWorkstationSyncService',
             ],

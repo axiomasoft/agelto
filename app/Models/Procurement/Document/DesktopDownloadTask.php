@@ -11,11 +11,14 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
 /**
- * Задача на резервное скачивание документа через desktop-worker (MV3 / chrome.downloads).
+ * Задача на скачивание (документа или CSV листинга) через desktop-worker (MV3 / chrome.downloads).
  *
  * @property string $id
  * @property string $work_id
- * @property int $document_id
+ * @property string $task_kind
+ * @property int|null $document_id
+ * @property string|null $platform_code
+ * @property array<string, mixed>|null $context_payload
  * @property string $source_url
  * @property string|null $referer_url
  * @property string|null $expected_filename
@@ -41,7 +44,10 @@ use Illuminate\Support\Carbon;
  */
 #[Fillable([
     'work_id',
+    'task_kind',
     'document_id',
+    'platform_code',
+    'context_payload',
     'source_url',
     'referer_url',
     'expected_filename',
@@ -68,6 +74,10 @@ final class DesktopDownloadTask extends Model
 {
     use HasUuids;
 
+    public const string KIND_DOCUMENT = 'document';
+
+    public const string KIND_LISTING_CSV = 'listing_csv';
+
     public $incrementing = false;
 
     protected $keyType = 'string';
@@ -77,6 +87,7 @@ final class DesktopDownloadTask extends Model
     {
         return [
             'document_id' => 'integer',
+            'context_payload' => 'array',
             'max_bytes' => 'integer',
             'attempts' => 'integer',
             'lease_until' => 'immutable_datetime',

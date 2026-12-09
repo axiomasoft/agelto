@@ -73,6 +73,9 @@ policy = {
     "QuicAllowed": False,
     "DnsOverHttpsMode": "off",
     "NetworkPredictionOptions": 2,
+    "BackgroundModeEnabled": False,
+    "SyncDisabled": True,
+    "CloudDocumentsDisabled": True,
 }
 if dev_unpacked:
     policy["ExtensionInstallAllowlist"] = [ext_id]

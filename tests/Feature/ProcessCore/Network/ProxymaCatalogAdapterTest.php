@@ -53,8 +53,11 @@ function proxymaMappedTarget(string $source): Target
 {
     $row = DB::table('prc_source_targets')->where('id', $source)->sole();
     $id = new Uuid($source);
-    DB::table((new TargetLink)->getTable())->insert(['source_target_id' => $source, 'tenant_key' => TenantKey::SYSTEM,
-        'target_id' => $id->value, 'source_revision' => $row->policy_version]);
+    DB::table((new TargetLink)->getTable())->upsert(
+        [['source_target_id' => $source, 'tenant_key' => TenantKey::SYSTEM, 'target_id' => $id->value, 'source_revision' => $row->policy_version]],
+        ['source_target_id'],
+        ['tenant_key', 'target_id', 'source_revision'],
+    );
     $target = new Target($id, TenantKey::system(), 'fixture', CanonicalOrigin::fromUrl($row->canonical_origin), 'fixture');
     test()->mock(CatalogQueries::class)->shouldReceive('findTarget')->withArgs(fn ($tenant, $requested) => $tenant->isSystem() && $requested->equals($id))->andReturn($target);
 

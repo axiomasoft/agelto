@@ -555,7 +555,33 @@ async fn forward_via_upstream<S>(
         }
 
         if !(200..300).contains(&status) {
-            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", "").await;
+            let reason_hint: String = String::from_utf8_lossy(&up_trailing)
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect::<String>()
+                .trim()
+                .to_string();
+            if reason_hint.is_empty() {
+                eprintln!(
+                    "[proxy:{profile}] upstream {}:{} rejected CONNECT {target} with HTTP {status}",
+                    config.host, config.port
+                );
+            } else {
+                eprintln!(
+                    "[proxy:{profile}] upstream {}:{} rejected CONNECT {target} with HTTP {status}: {reason_hint}",
+                    config.host, config.port
+                );
+            }
+            let err_code = if status == 403 {
+                "upstream_blocked_403"
+            } else {
+                "upstream_connect_rejected"
+            };
+            let extra = format!(
+                "X-Agelto-Proxy-Error: {err_code}\r\nX-Agelto-Upstream-Status: {status}\r\n"
+            );
+            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", &extra).await;
             return;
         }
 
@@ -642,6 +668,7 @@ async fn forward_via_upstream<S>(
 
 enum Socks5HandshakeError {
     AuthRejected,
+    Rejected(u8),
     Failed,
 }
 
@@ -700,6 +727,15 @@ async fn forward_via_socks5<S>(
                 "X-Agelto-Proxy-Error: proxy_auth_failed\r\n",
             )
             .await;
+            return;
+        }
+        Ok(Err(Socks5HandshakeError::Rejected(code))) => {
+            eprintln!(
+                "[proxy:{profile}] upstream socks5 {}:{} rejected {dest_host}:{dest_port} with reply 0x{code:02x}",
+                config.host, config.port
+            );
+            let extra = format!("X-Agelto-Proxy-Error: socks5_reply_0x{code:02x}\r\n");
+            write_simple_response(client, "HTTP/1.1 502 Bad Gateway", &extra).await;
             return;
         }
         _ => {
@@ -845,8 +881,11 @@ async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         .read_exact(&mut head)
         .await
         .map_err(|_| Socks5HandshakeError::Failed)?;
-    if head[0] != 0x05 || head[1] != 0x00 {
+    if head[0] != 0x05 {
         return Err(Socks5HandshakeError::Failed);
+    }
+    if head[1] != 0x00 {
+        return Err(Socks5HandshakeError::Rejected(head[1]));
     }
 
     match head[3] {
@@ -1610,6 +1649,55 @@ mod tests {
         let mut pong = [0u8; 4];
         client.read_exact(&mut pong).await.unwrap();
         assert_eq!(&pong, b"PONG");
+
+        server.await.unwrap();
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn reports_upstream_403_block_in_diagnostic_headers() {
+        let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream_listener.local_addr().unwrap().port();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = upstream_listener.accept().await.unwrap();
+            let _ = read_http_head(&mut sock).await.unwrap().unwrap();
+            sock.write_all(
+                b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 35\r\n\r\naccess to this resource is blocked\n",
+            )
+            .await
+            .unwrap();
+        });
+
+        let (auth_tx, _auth_rx) = mpsc::unbounded_channel();
+        let mut manager = ProxyManager::new(auth_tx);
+        let local_port = manager
+            .set_active(
+                "blocked-prof",
+                UpstreamProxyConfig {
+                    generation: "b1:r1:e1:c1".to_string(),
+                    route_id: None,
+                    scheme: "http".to_string(),
+                    host: "127.0.0.1".to_string(),
+                    port: upstream_port,
+                    credential_version: None,
+                    proxy_auth_header: None,
+                },
+                false,
+            )
+            .await
+            .unwrap();
+
+        let mut client = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        client
+            .write_all(b"CONNECT zakupki.gov.ru:443 HTTP/1.1\r\nHost: zakupki.gov.ru:443\r\n\r\n")
+            .await
+            .unwrap();
+        let (head, _) = read_http_head(&mut client).await.unwrap().unwrap();
+        let head_str = String::from_utf8_lossy(&head);
+        assert_eq!(parse_response_status(&head), Some(502));
+        assert!(head_str.contains("X-Agelto-Proxy-Error: upstream_blocked_403"));
+        assert!(head_str.contains("X-Agelto-Upstream-Status: 403"));
 
         server.await.unwrap();
         manager.shutdown().await;

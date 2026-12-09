@@ -4,6 +4,7 @@ mod html_card;
 mod ingest;
 mod profiles;
 mod proxy;
+mod session_broker;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
@@ -63,6 +64,8 @@ enum Command {
     ProxyDesiredSync,
     /// Show desired vs applied proxy state for all managed profiles.
     ProxyStatus,
+    /// Show RAM-only Session-Broker metadata (active Anubis JWT cookies per profile, no secret values).
+    Sessions,
     /// Check workstation readiness (browser, policy, profiles, extension connection, proxy sync).
     Doctor {
         #[arg(long, default_value = "/usr/bin/yandex-browser")]
@@ -424,6 +427,7 @@ async fn main() -> Result<()> {
         Command::ProxyDesired => profiles::set_proxy_desired(&mut db, input()?).await?,
         Command::ProxyDesiredSync => profiles::set_proxy_desired_sync(&mut db, input()?).await?,
         Command::ProxyStatus => profiles::proxy_status(&mut db).await?,
+        Command::Sessions => profiles::request_sessions(&path)?,
         Command::Doctor { browser } => {
             let report = profiles::doctor(&mut db, &path, &browser).await?;
             let ready = report["ready"].as_bool().unwrap_or(false);

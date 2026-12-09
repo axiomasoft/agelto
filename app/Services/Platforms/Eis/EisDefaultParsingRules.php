@@ -37,6 +37,10 @@ final readonly class EisDefaultParsingRules
 {
     public const string LISTING_CONTENT_TYPE_REGEX = '~^(?:text/(?:csv|plain)|application/(?:csv|download|octet-stream))(?:;|$)~i';
 
+    public const string RSS_CONTENT_TYPE_REGEX = '~^(?:application/(?:rss\+xml|xml)|text/xml)(?:;|$)~i';
+
+    public const string XML_CONTENT_TYPE_REGEX = '~^(?:application/xml|text/xml|application/octet-stream)(?:;|$)~i';
+
     public const string DETAIL_CONTENT_TYPE_REGEX = '~^text/html(?:;|$)~i';
 
     /** @var list<int> */
@@ -46,6 +50,13 @@ final readonly class EisDefaultParsingRules
     public const array TRANSIENT_HTTP_STATUSES = [403, 429, 502, 503, 504];
 
     public const int WAF_RETRY_DELAY_SECONDS = 60;
+
+    public const int VARNISH_EMPTY_RETRY_DELAY_SECONDS = 4;
+
+    public static function isVarnishEmptyResponse(int $status, string $body): bool
+    {
+        return $status === 200 && trim($body) === '';
+    }
 
     public static function isAnubisHtml(string $body): bool
     {

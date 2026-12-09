@@ -22,6 +22,7 @@ use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use Illuminate\Support\Facades\DB;
+use Proxyma\Infrastructure\Database\PackageSchema;
 use Tests\Support\ProcessCore\LedgerFixtures;
 use Tests\Support\ProcessCore\NetworkFixtures;
 use Tests\Support\ProcessCore\ProxymaCallerFixtures;
@@ -97,7 +98,8 @@ final class PermitFixtures
 
     public function gate(): CallerGate
     {
-        if (! DB::table((new TargetLink)->getTable())->where('source_target_id', $this->target->value)->exists()) {
+        if (! DB::table((new TargetLink)->getTable())->where('source_target_id', $this->target->value)->exists()
+            || ! DB::table(PackageSchema::tables()['routes'])->where('id', ProxymaCallerFixtures::DIRECT_ROUTE_ID)->exists()) {
             ProxymaCallerFixtures::install($this->wireFixture ?? throw new \LogicException('Wire fixture required for execution.'));
         }
 

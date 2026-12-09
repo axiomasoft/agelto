@@ -43,6 +43,8 @@ use App\Exceptions\Procurement\Crawler\OutboundRequestDeadlineExceeded;
 use App\Exceptions\Procurement\Crawler\SourceResponseLimitExceeded;
 use App\Services\Platforms\Eis\Csv\EisCsvParser;
 use App\Services\Platforms\Eis\Csv\EisSummaryParser;
+use App\Services\Platforms\Eis\Listing\EisRssListingParser;
+use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
 use App\Services\Procurement\Platform\Contracts\ListingSource;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Platform\Contracts\ResponseValidator;
@@ -59,6 +61,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         private ?ListingRuleSetDto $rules = null,
         private ?TabularReader $csvReader = null,
         private ?TabularSummaryMapper $summaryMapper = null,
+        private ?DesktopListingTransport $desktopTransport = null,
     ) {}
 
     public function assess(ResponseEnvelope $response, ExpectedResource $expected): ResponseAssessment
@@ -96,9 +99,12 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             ...array_diff_key(EisDefaultParsingRules::LISTING_QUERY_FLAGS, ['fz44' => true, 'sortDirection' => true]),
         ];
         $endpoint = $this->policy->endpoints->get('listing');
+        $targetUrl = $this->policy->listingSourceMode === 'rss'
+            ? 'https://zakupki.gov.ru/epz/order/extendedsearch/rss'
+            : $endpoint->url;
 
         return new OutboundRequestPlan(new ProcessUuid((string) Str::uuid()), $this->targetId, $rules->transport->method,
-            new SafeUrl($endpoint->url.'?'.http_build_query($query)), $endpoint->profile,
+            new SafeUrl($targetUrl.'?'.http_build_query($query)), $endpoint->profile,
             $request->kind === AcquisitionKind::Archive ? TrafficClass::ArchiveListing : TrafficClass::FreshListing, IdempotencyClass::ReadOnly);
     }
 
@@ -108,11 +114,30 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             throw new \InvalidArgumentException('Unfiltered listing comparison requires a diagnostic operation.');
         }
         $plan = $this->plan($request);
-        $payload = new HttpRequestPayload(headers: [
-            'user-agent' => config()->string('outbound.http.user_agent'),
-            'referer' => 'https://zakupki.gov.ru/',
-        ]);
-        $outcome = $this->outbound->execute($plan, $context, $payload);
+        $useDesktop = $this->policy->listingTransport === 'desktop_browser'
+            && $context instanceof ExecutionContext
+            && $this->desktopTransport !== null;
+
+        if ($useDesktop) {
+            $cursor = $this->cursor($request);
+            $outcome = $this->desktopTransport->fetch(
+                plan: $plan,
+                context: $context,
+                platformCode: 'eis',
+                routeProfileKey: $this->policy->listingDesktopRouteProfile,
+                refererUrl: 'https://zakupki.gov.ru/',
+                expectedFilename: sprintf('eis-listing-%s-r%d.csv', $cursor->day, $cursor->firstRow),
+                allowDirect: $this->policy->listingDesktopAllowDirect,
+                pollDeferSeconds: $this->policy->listingDesktopPollDeferSeconds,
+                maxAttempts: $this->policy->listingDesktopMaxAttempts,
+            );
+        } else {
+            $payload = new HttpRequestPayload(headers: [
+                'user-agent' => config()->string('outbound.http.user_agent'),
+                'referer' => 'https://zakupki.gov.ru/',
+            ]);
+            $outcome = $this->outbound->execute($plan, $context, $payload);
+        }
 
         if ($outcome instanceof TransportDeferred) {
             return new FetchDeferred($outcome->reason, $outcome->retryAt);
@@ -126,11 +151,35 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
 
         $response = $outcome->response;
         $body = $response->body instanceof DecodedTextBody ? $response->body->utf8 : '';
-        $isCsvContent = preg_match(EisDefaultParsingRules::LISTING_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '') === 1;
+        if (EisDefaultParsingRules::isVarnishEmptyResponse($response->status, $body)) {
+            if ($useDesktop && $outcome->physicalRequestId !== null) {
+                $this->desktopTransport->reject(
+                    $outcome->physicalRequestId,
+                    'varnish_empty_body',
+                    'EIS listing response returned 0-byte body (Varnish cold cache).',
+                );
+            }
+
+            return new FetchDeferred(
+                NetworkDeferralReason::DependencyUnavailable,
+                new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.$this->policy->varnishEmptyRetrySeconds.'S'))),
+            );
+        }
+        $expectedContentRegex = $this->policy->listingSourceMode === 'rss'
+            ? EisDefaultParsingRules::RSS_CONTENT_TYPE_REGEX
+            : EisDefaultParsingRules::LISTING_CONTENT_TYPE_REGEX;
+        $isCsvContent = preg_match($expectedContentRegex, $response->header('content-type') ?? '') === 1;
         $isWaf = in_array($response->status, EisDefaultParsingRules::WAF_HTTP_STATUSES, true)
             || EisDefaultParsingRules::isAnubisHtml($body);
         if ($isWaf || in_array($response->status, EisDefaultParsingRules::TRANSIENT_HTTP_STATUSES, true)
             || (! $isCsvContent && EisDefaultParsingRules::isTransientErrorHtml($body))) {
+            if ($useDesktop && $outcome->physicalRequestId !== null) {
+                $this->desktopTransport->reject(
+                    $outcome->physicalRequestId,
+                    $isWaf ? 'anubis_or_html_payload' : 'transient_error_html',
+                    'EIS listing response rejected as WAF or transient HTML.',
+                );
+            }
             $reason = $isWaf ? NetworkDeferralReason::RateLimit : NetworkDeferralReason::DependencyUnavailable;
 
             return new FetchDeferred(
@@ -139,7 +188,21 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
             );
         }
 
-        return new ListingFetched($this->parse($request, $response, $context));
+        $page = $this->parse($request, $response, $context);
+        if (
+            $useDesktop
+            && $outcome->physicalRequestId !== null
+            && ! $page->assessment->usable()
+            && ! in_array($page->assessment->reason, [AssessmentReason::Overflow, AssessmentReason::RepeatedPage], true)
+        ) {
+            $this->desktopTransport->reject(
+                $outcome->physicalRequestId,
+                'invalid_csv_'.$page->assessment->reason->value,
+                'Uploaded CSV failed EIS listing assessment: '.$page->assessment->reason->value,
+            );
+        }
+
+        return new ListingFetched($page);
     }
 
     public function parse(ListingRequest $request, ResponseEnvelope $response, ExecutionContext|OutboundExecutionContext|null $context = null): ListingPage
@@ -154,6 +217,29 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         $invalid = static fn (AssessmentReason $reason, int $rows = 0, ?FailureScope $failureScope = null): ListingPage => new ListingPage(
             new ProcurementSummaries([]), $rows, new ResponseAssessment(Completeness::Partial, $reason, $hash, failureScope: $failureScope), TerminalProof::None, null);
         $rules = $this->rules ?? EisDefaultParsingRules::listing();
+        if ($this->policy->listingSourceMode === 'rss') {
+            if ($response->status !== 200 || $body === ''
+                || preg_match(EisDefaultParsingRules::RSS_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '') !== 1) {
+                return $invalid(AssessmentReason::InvalidResponse);
+            }
+            $rssItems = (new EisRssListingParser)->parse($body);
+            if ($rssItems === null) {
+                return $invalid(AssessmentReason::SchemaMismatch);
+            }
+            $rssCount = count($rssItems->items);
+
+            return new ListingPage(
+                $rssItems,
+                $rssCount,
+                new ResponseAssessment(
+                    $rssCount === 0 ? Completeness::CompleteEmpty : Completeness::Complete,
+                    $rssCount === 0 ? AssessmentReason::Empty : AssessmentReason::Valid,
+                    $hash,
+                ),
+                $rssCount === 0 ? TerminalProof::SemanticEmpty : TerminalProof::ShortPage,
+                null,
+            );
+        }
         if ($response->status !== 200 || ! preg_match(EisDefaultParsingRules::LISTING_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '') || $body === '') {
             return $invalid(AssessmentReason::InvalidResponse);
         }

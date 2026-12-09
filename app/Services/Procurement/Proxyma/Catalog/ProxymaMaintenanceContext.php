@@ -19,6 +19,22 @@ final class ProxymaMaintenanceContext
 
     public const string DESKTOP_CREDENTIAL_RESOLVE = 'catalog.credential.resolve';
 
+    public const string CATALOG_TARGET_UPSERT = 'catalog.target.upsert';
+
+    public const string CATALOG_TARGET_RETIRE = 'catalog.target.retire';
+
+    public const string CATALOG_POLICY_INIT = 'catalog.policy.init';
+
+    /** @var array<string, list<string>> */
+    private const array ALLOWED_ABILITIES = [
+        self::RECONCILE => [self::RECONCILE],
+        self::PRUNE => [self::PRUNE],
+        self::DESKTOP_CREDENTIAL_RESOLVE => [self::DESKTOP_CREDENTIAL_RESOLVE],
+        self::CATALOG_TARGET_UPSERT => [self::CATALOG_TARGET_UPSERT],
+        self::CATALOG_TARGET_RETIRE => [self::CATALOG_TARGET_RETIRE],
+        self::CATALOG_POLICY_INIT => ['policy.update', 'policy.scope.global.edit'],
+    ];
+
     private ?object $owner = null;
 
     private ?string $ability = null;
@@ -46,7 +62,7 @@ final class ProxymaMaintenanceContext
 
     public function begin(string $ability, object $owner): void
     {
-        if ($this->owner !== null || ! in_array($ability, [self::RECONCILE, self::PRUNE, self::DESKTOP_CREDENTIAL_RESOLVE], true)) {
+        if ($this->owner !== null || ! array_key_exists($ability, self::ALLOWED_ABILITIES)) {
             throw new AuthorizationDenied;
         }
 
@@ -65,8 +81,9 @@ final class ProxymaMaintenanceContext
     public function authorize(ActorRef $actor, TenantKey $tenant, string $ability): void
     {
         $context = $this->context();
+        $granted = $this->ability === null ? [] : (self::ALLOWED_ABILITIES[$this->ability] ?? []);
         if ($context === null || ! $tenant->isSystem() || $context->actor->type !== $actor->type
-            || $context->actor->id !== $actor->id || $this->ability !== $ability) {
+            || $context->actor->id !== $actor->id || ! in_array($ability, $granted, true)) {
             throw new AuthorizationDenied;
         }
     }

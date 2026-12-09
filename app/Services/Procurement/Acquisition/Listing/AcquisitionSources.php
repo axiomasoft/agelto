@@ -18,6 +18,8 @@ use App\Dto\Procurement\Platform\Definition\PlatformDefinition;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Services\Procurement\Acquisition\Diagnostics\AcquisitionAssessment;
+use App\Services\Procurement\Acquisition\Orchestration\AcquisitionPlatformOutbound;
+use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
 use App\Services\Procurement\Platform\Contracts\DetailPartsSource;
 use App\Services\Procurement\Platform\Contracts\DetailSource;
 use App\Services\Procurement\Platform\Contracts\ListingSource;
@@ -39,6 +41,17 @@ final class AcquisitionSources
         $container->instance(PlatformDefinition::class, $definition);
         $container->instance(PlatformOutbound::class, $outbound);
         $container->instance(ProcessUuid::class, $targetId);
+        if ($outbound instanceof AcquisitionPlatformOutbound) {
+            $container->instance(
+                DesktopListingTransport::class,
+                $outbound->desktopListingTransport(app(DesktopBrowserListingTransport::class)),
+            );
+        } elseif (! $container->bound(DesktopListingTransport::class)) {
+            $container->instance(
+                DesktopListingTransport::class,
+                app(DesktopBrowserListingTransport::class),
+            );
+        }
         if ($ruleSet !== null) {
             $container->instance(ResolvedParsingRuleSet::class, $ruleSet);
             $container->instance($ruleSet->rules::class, $ruleSet->rules);

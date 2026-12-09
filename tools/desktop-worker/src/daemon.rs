@@ -2,6 +2,7 @@ use crate::SCHEMA;
 use crate::ingest::{self, ANUBIS_PREFIX_BYTES, IngestJobRegistration, IngestServer};
 use crate::profiles;
 use crate::proxy::{AuthFailureEvent, ProxyManager, UpstreamProxyConfig};
+use crate::session_broker::{self, BrokerDownloadOutcome, SessionBrokerMode, SessionStore};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -59,6 +60,7 @@ struct LocalProxyInfo {
 struct ActiveDownloadJob {
     job_id: String,
     lease_attempt: u64,
+    server_lease_attempt: u64,
     lease_token: String,
     source_url: String,
     referer_url: Option<String>,
@@ -119,6 +121,7 @@ struct DaemonSharedState {
     active_downloads: HashMap<String, ActiveDownloadJob>,
     pending_tier2_cleanups: HashMap<String, Vec<i64>>,
     tier2_ready_profiles: HashSet<String>,
+    session_store: SessionStore,
 }
 
 struct DownloadTaskDbUpdate {
@@ -611,6 +614,51 @@ async fn handle_unix_client(stream: UnixStream, expected_uid: u32, runtime: Arc<
                 })
             } else if let Some(evt) = req.get("download_event") {
                 handle_download_event(Arc::clone(&runtime), evt.clone()).await
+            } else if let Some(sc) = req.get("session_cookies") {
+                let profile = sc["profile"].as_str().unwrap_or_default();
+                let domain = sc["domain"].as_str().unwrap_or("zakupki.gov.ru");
+                let cookie_header = sc["cookie_header"]
+                    .as_str()
+                    .or_else(|| sc["cookieHeader"].as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let user_agent = sc["user_agent"]
+                    .as_str()
+                    .or_else(|| sc["userAgent"].as_str())
+                    .map(str::to_string);
+                let expires_at = sc["expires_at"]
+                    .as_u64()
+                    .or_else(|| sc["expiresAt"].as_u64());
+                if profile.is_empty() {
+                    json!({"ok": false, "error": "missing_profile"})
+                } else {
+                    let mut guard = runtime.shared.write().await;
+                    let proxy_gen = guard
+                        .local_ports
+                        .get(profile)
+                        .and_then(|p| p.generation.clone());
+                    let meta = guard.session_store.upsert(
+                        profile,
+                        domain,
+                        proxy_gen,
+                        cookie_header,
+                        user_agent,
+                        expires_at,
+                    );
+                    json!({"ok": true, "session": meta})
+                }
+            } else if req["sessions_list"].as_bool() == Some(true) {
+                let guard = runtime.shared.read().await;
+                let active_gens: HashMap<String, Option<String>> = guard
+                    .local_ports
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.generation.clone()))
+                    .collect();
+                json!({
+                    "mode": SessionBrokerMode::from_env().as_str(),
+                    "ca_bundle": session_broker::locate_eis_ca_bundle().map(|p| p.display().to_string()),
+                    "sessions": guard.session_store.list_metadata(&active_gens),
+                })
             } else if let Some(profile) = req["profile_start"].as_str() {
                 handle_profile_start(Arc::clone(&runtime), Some(profile.to_string()), false).await
             } else if req["profile_start_all"].as_bool() == Some(true) {
@@ -644,7 +692,7 @@ async fn handle_profile_start(
             let mut names: Vec<String> = guard
                 .local_ports
                 .iter()
-                .filter(|(_, info)| info.mode == "proxy")
+                .filter(|(_, info)| matches!(info.mode.as_str(), "proxy" | "direct"))
                 .map(|(k, _)| k.clone())
                 .collect();
             names.sort();
@@ -668,9 +716,13 @@ async fn handle_profile_start(
         let db_path = runtime.db_path.clone();
         let browser = runtime.browser.clone();
         let max_open = runtime.max_open_profiles;
-        let managed = info.is_some();
+        let managed = matches!(
+            info.as_ref().map(|p| p.mode.as_str()),
+            Some("proxy" | "blocked")
+        );
         let local_proxy = match info {
             Some(ref p) if p.mode == "proxy" => Ok(Some(p.port)),
+            Some(ref p) if p.mode == "direct" => Ok(None),
             Some(ref p) => Err(format!("профиль '{name}' заблокирован (mode={})", p.mode)),
             None => Ok(None),
         };
@@ -751,6 +803,7 @@ async fn send_download_heartbeat(
     runtime: &DaemonRuntime,
     job_id: &str,
     profile: &str,
+    server_lease_attempt: u64,
     bytes_transferred: u64,
 ) -> std::result::Result<u64, (Option<u16>, String)> {
     let auth_header = Zeroizing::new(format!("Bearer {}", runtime.token.as_str()));
@@ -764,6 +817,7 @@ async fn send_download_heartbeat(
         .header(reqwest::header::ACCEPT, "application/json")
         .json(&json!({
             "profile_name": profile,
+            "lease_attempt": server_lease_attempt,
             "bytes_transferred": bytes_transferred,
             "lease_seconds": DEFAULT_DOWNLOAD_LEASE_SECS,
         }))
@@ -785,10 +839,12 @@ async fn send_download_heartbeat(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_download_fail(
     runtime: Arc<DaemonRuntime>,
     job_id: String,
     profile: String,
+    server_lease_attempt: u64,
     error_code: String,
     detail: Option<String>,
     retryable: bool,
@@ -807,6 +863,7 @@ async fn send_download_fail(
         .header(reqwest::header::ACCEPT, "application/json")
         .json(&json!({
             "profile_name": profile,
+            "lease_attempt": server_lease_attempt,
             "error_code": safe_code,
             "detail": safe_detail,
             "retryable": retryable,
@@ -863,6 +920,7 @@ async fn stream_upload_file_to_agelto(
     runtime: Arc<DaemonRuntime>,
     job_id: String,
     profile: String,
+    server_lease_attempt: u64,
     file_path: PathBuf,
     size_bytes: u64,
     sha256_hex: String,
@@ -891,7 +949,8 @@ async fn stream_upload_file_to_agelto(
         .header(reqwest::header::CONTENT_LENGTH, size_bytes)
         .header("X-Content-SHA256", sha256_hex)
         .header("X-Transfer-Mode", transfer_mode)
-        .header("X-Profile-Name", &profile);
+        .header("X-Profile-Name", &profile)
+        .header("X-Desktop-Lease-Attempt", server_lease_attempt.to_string());
 
     if let Some(fname) = safe_filename.as_deref() {
         req = req.header("X-Filename-Base64", STANDARD.encode(fname.as_bytes()));
@@ -961,7 +1020,7 @@ async fn stream_upload_file_to_agelto(
                     _ = hb_tok.cancelled() => break,
                     _ = jc_tok.cancelled() => break,
                     _ = tokio::time::sleep(sleep_dur) => {
-                        match send_download_heartbeat(&hb_rt, &hb_job, &hb_prof, size_bytes).await {
+                        match send_download_heartbeat(&hb_rt, &hb_job, &hb_prof, server_lease_attempt, size_bytes).await {
                             Ok(new_lease_ms) => {
                                 consecutive_failures = 0;
                                 current_lease_ms = Some(new_lease_ms);
@@ -1107,7 +1166,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
         "download_progress" => {
             let bytes_sent = evt["bytes_sent"].as_u64().unwrap_or(0);
             let now_ms = now_unix_ms();
-            let (lease_attempt, should_heartbeat) = {
+            let (lease_attempt, server_lease_attempt, should_heartbeat) = {
                 let mut guard = runtime.shared.write().await;
                 let Some(job) = guard.active_downloads.get_mut(&profile) else {
                     return json!({"ok": false, "abort": true});
@@ -1120,13 +1179,22 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                 let since_last = now_ms.saturating_sub(job.last_heartbeat_ms);
                 (
                     job.lease_attempt,
+                    job.server_lease_attempt,
                     remaining < HEARTBEAT_REMAINING_THRESHOLD_MS
                         || since_last >= HEARTBEAT_MIN_INTERVAL_MS,
                 )
             };
 
             if should_heartbeat {
-                match send_download_heartbeat(&runtime, &job_id, &profile, bytes_sent).await {
+                match send_download_heartbeat(
+                    &runtime,
+                    &job_id,
+                    &profile,
+                    server_lease_attempt,
+                    bytes_sent,
+                )
+                .await
+                {
                     Ok(new_lease_ms) => {
                         runtime
                             .ingest
@@ -1176,7 +1244,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
             }
         }
         "download_need_challenge" => {
-            let (lease_attempt, bytes_sent) = {
+            let (lease_attempt, server_lease_attempt, bytes_sent) = {
                 let guard = runtime.shared.read().await;
                 let Some(job) = guard.active_downloads.get(&profile) else {
                     return json!({"ok": false, "abort": true});
@@ -1184,9 +1252,17 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                 if let Err(err_code) = verify_job_lease_match(job, &job_id, &evt) {
                     return json!({"ok": false, "abort": true, "ignored": true, "error": err_code});
                 }
-                (job.lease_attempt, job.bytes_sent)
+                (job.lease_attempt, job.server_lease_attempt, job.bytes_sent)
             };
-            match send_download_heartbeat(&runtime, &job_id, &profile, bytes_sent).await {
+            match send_download_heartbeat(
+                &runtime,
+                &job_id,
+                &profile,
+                server_lease_attempt,
+                bytes_sent,
+            )
+            .await
+            {
                 Ok(new_lease_ms) => {
                     runtime
                         .ingest
@@ -1232,7 +1308,14 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
         }
         "download_done" => {
             let now_ms = now_unix_ms();
-            let (lease_attempt, upload_cancel, lease_until_ms, fallback_filename, fallback_ct) = {
+            let (
+                lease_attempt,
+                server_lease_attempt,
+                upload_cancel,
+                lease_until_ms,
+                fallback_filename,
+                fallback_ct,
+            ) = {
                 let mut guard = runtime.shared.write().await;
                 let Some(job) = guard.active_downloads.get_mut(&profile) else {
                     return json!({"ok": false, "ignored": true, "error": "no_active_job"});
@@ -1249,6 +1332,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                 job.uploading = true;
                 (
                     job.lease_attempt,
+                    job.server_lease_attempt,
                     job.upload_cancel.clone(),
                     job.lease_until_ms,
                     job.observed_filename
@@ -1300,6 +1384,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                 profile,
                 job_id,
                 lease_attempt,
+                server_lease_attempt,
                 committed,
                 filename,
                 content_type,
@@ -1319,7 +1404,14 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
             let relative_path = evt["relative_path"].as_str().unwrap_or_default();
             let now_ms = now_unix_ms();
 
-            let (lease_attempt, upload_cancel, lease_until_ms, max_bytes, fallback_filename) = {
+            let (
+                lease_attempt,
+                server_lease_attempt,
+                upload_cancel,
+                lease_until_ms,
+                max_bytes,
+                fallback_filename,
+            ) = {
                 let mut guard = runtime.shared.write().await;
                 let Some(job) = guard.active_downloads.get_mut(&profile) else {
                     return json!({"ok": false, "ignored": true, "error": "no_active_job"});
@@ -1336,6 +1428,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                 job.uploading = true;
                 (
                     job.lease_attempt,
+                    job.server_lease_attempt,
                     job.upload_cancel.clone(),
                     job.lease_until_ms,
                     job.max_bytes,
@@ -1352,6 +1445,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                         Arc::clone(&runtime),
                         job_id.clone(),
                         profile.clone(),
+                        server_lease_attempt,
                         "source_unavailable".to_string(),
                         Some("tier2_path_resolution_failed".to_string()),
                         false,
@@ -1370,6 +1464,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                         Arc::clone(&runtime),
                         job_id.clone(),
                         profile.clone(),
+                        server_lease_attempt,
                         "source_unavailable".to_string(),
                         Some("tier2_file_missing_or_not_regular".to_string()),
                         true,
@@ -1391,6 +1486,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                     Arc::clone(&runtime),
                     job_id.clone(),
                     profile.clone(),
+                    server_lease_attempt,
                     code.to_string(),
                     Some(format!(
                         "tier2 file size {meta_len} out of bounds 1..={max_bytes}"
@@ -1441,6 +1537,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                         profile,
                         job_id,
                         lease_attempt,
+                        server_lease_attempt,
                         staged_path,
                         meta_len,
                         filename,
@@ -1484,6 +1581,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                                     profile,
                                     job_id,
                                     lease_attempt,
+                                    server_lease_attempt,
                                     staged_path,
                                     meta_len,
                                     filename,
@@ -1499,6 +1597,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                                     Arc::clone(&rt),
                                     job_id.clone(),
                                     profile.clone(),
+                                    server_lease_attempt,
                                     "source_unavailable".to_string(),
                                     Some("tier2_staging_copy_failed".to_string()),
                                     true,
@@ -1530,6 +1629,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                         Arc::clone(&runtime),
                         job_id.clone(),
                         profile.clone(),
+                        server_lease_attempt,
                         "source_unavailable".to_string(),
                         Some("tier2_staging_move_failed".to_string()),
                         true,
@@ -1560,7 +1660,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
             let now_ms = now_unix_ms();
 
             // Verify active profile, lease_attempt/token & lease expiry BEFORE aborting ingest or failing the task.
-            let (prev_lease_attempt, escalated) = {
+            let (prev_lease_attempt, server_lease_attempt, escalated) = {
                 let mut guard = runtime.shared.write().await;
                 let tier2_ready = guard.tier2_ready_profiles.contains(&profile);
                 let Some(job) = guard.active_downloads.get_mut(&profile) else {
@@ -1576,6 +1676,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                     return json!({"ok": false, "ignored": true, "error": "lease_expired"});
                 }
                 let prev_attempt = job.lease_attempt;
+                let srv_attempt = job.server_lease_attempt;
                 if fallback_recommended && job.mode == "mv3_loopback" && tier2_ready {
                     job.mode = "downloads_api".to_string();
                     job.upload = None;
@@ -1584,12 +1685,12 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                     job.lease_attempt = runtime.next_lease_attempt();
                     job.lease_token = generate_lease_token();
                     job.upload_cancel = CancellationToken::new();
-                    (prev_attempt, true)
+                    (prev_attempt, srv_attempt, true)
                 } else {
                     if let Some(removed) = guard.active_downloads.remove(&profile) {
                         removed.upload_cancel.cancel();
                     }
-                    (prev_attempt, false)
+                    (prev_attempt, srv_attempt, false)
                 }
             };
 
@@ -1615,6 +1716,7 @@ async fn handle_download_event(runtime: Arc<DaemonRuntime>, evt: Value) -> Value
                 Arc::clone(&runtime),
                 job_id.clone(),
                 profile.clone(),
+                server_lease_attempt,
                 error_code.to_string(),
                 detail.map(str::to_string),
                 retryable,
@@ -1694,6 +1796,7 @@ async fn run_tier2_upload_task(
     profile_bg: String,
     job_id_bg: String,
     lease_attempt_bg: u64,
+    server_lease_attempt_bg: u64,
     staged_path: PathBuf,
     size_bytes: u64,
     filename: Option<String>,
@@ -1733,6 +1836,7 @@ async fn run_tier2_upload_task(
                 Arc::clone(&rt),
                 job_id_bg.clone(),
                 profile_bg.clone(),
+                server_lease_attempt_bg,
                 "source_unavailable".to_string(),
                 Some("tier2_staging_read_failed".to_string()),
                 true,
@@ -1759,6 +1863,7 @@ async fn run_tier2_upload_task(
             Arc::clone(&rt),
             job_id_bg.clone(),
             profile_bg.clone(),
+            server_lease_attempt_bg,
             "anubis_blocked".to_string(),
             Some("tier2 payload rejected by 8 KiB Anubis/HTML guard".to_string()),
             true,
@@ -1792,6 +1897,7 @@ async fn run_tier2_upload_task(
         Arc::clone(&rt),
         job_id_bg.clone(),
         profile_bg.clone(),
+        server_lease_attempt_bg,
         staged_path.clone(),
         verified_size,
         sha256_hex.clone(),
@@ -1823,6 +1929,7 @@ async fn run_tier2_upload_task(
                     Arc::clone(&rt),
                     job_id_bg.clone(),
                     profile_bg.clone(),
+                    server_lease_attempt_bg,
                     "source_unavailable".to_string(),
                     Some(hint),
                     true,
@@ -1851,6 +1958,7 @@ async fn run_tier1_upload_task(
     profile_bg: String,
     job_id_bg: String,
     lease_attempt_bg: u64,
+    server_lease_attempt_bg: u64,
     committed: ingest::CommittedUpload,
     filename: Option<String>,
     content_type: Option<String>,
@@ -1871,6 +1979,7 @@ async fn run_tier1_upload_task(
         Arc::clone(&rt),
         job_id_bg.clone(),
         profile_bg.clone(),
+        server_lease_attempt_bg,
         committed.staging_path.clone(),
         committed.size_bytes,
         committed.sha256_hex.clone(),
@@ -1910,6 +2019,7 @@ async fn run_tier1_upload_task(
                     Arc::clone(&rt),
                     job_id_bg.clone(),
                     profile_bg.clone(),
+                    server_lease_attempt_bg,
                     err_code.to_string(),
                     Some(hint),
                     retryable,
@@ -2190,6 +2300,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
         {
             let mut guard = state.runtime.shared.write().await;
             guard.live_configs.clear();
+            guard.session_store.invalidate_all();
             for info in guard.local_ports.values_mut() {
                 info.mode = "blocked".to_string();
                 info.generation = None;
@@ -2380,6 +2491,26 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                     generation: Some(generation),
                 },
             );
+        } else if mode == "direct" {
+            state.proxy_manager.block_profile(profile_name).await;
+            next_live_configs.insert(
+                profile_name.to_string(),
+                json!({
+                    "profile": profile_name,
+                    "route_id": route_id,
+                    "generation": generation,
+                    "mode": "direct",
+                    "force_revoke": false,
+                }),
+            );
+            next_local_ports.insert(
+                profile_name.to_string(),
+                LocalProxyInfo {
+                    port: 0,
+                    mode: "direct".to_string(),
+                    generation: Some(generation),
+                },
+            );
         } else {
             let local_port = state.proxy_manager.ensure_profile(profile_name).await?;
             state.proxy_manager.block_profile(profile_name).await;
@@ -2409,6 +2540,15 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
 
     {
         let mut guard = state.runtime.shared.write().await;
+        for (prof, new_info) in &next_local_ports {
+            let prev_gen = guard
+                .local_ports
+                .get(prof)
+                .and_then(|p| p.generation.as_deref());
+            if new_info.mode == "blocked" || prev_gen != new_info.generation.as_deref() {
+                guard.session_store.invalidate(prof);
+            }
+        }
         guard.live_configs = next_live_configs;
         guard.local_ports = next_local_ports;
     }
@@ -2422,7 +2562,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             continue;
         };
         if desired_running {
-            if item["mode"].as_str() == Some("proxy")
+            if matches!(item["mode"].as_str(), Some("proxy" | "direct"))
                 && profiles::detect_running_browser(&state.runtime.db_path, profile_name).is_none()
             {
                 let res = handle_profile_start(
@@ -2734,7 +2874,12 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
         .await;
     }
 
-    if let Some(rpk) = route_profile_key.as_deref() {
+    let effective_rpk = route_profile_key.as_deref().unwrap_or("direct");
+    if route_profile_key.is_some()
+        || incoming_profiles
+            .iter()
+            .any(|item| item["mode"].as_str() == Some("direct"))
+    {
         for item in &incoming_profiles {
             let Some(profile_name) = item["profile"].as_str() else {
                 continue;
@@ -2746,7 +2891,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             let Some(st) = status_by_profile.get(profile_name) else {
                 continue;
             };
-            let is_applied = st["mode"].as_str() == Some("proxy")
+            let is_applied = matches!(st["mode"].as_str(), Some("proxy" | "direct"))
                 && st["apply_status"].as_str() == Some("applied")
                 && st["desired_generation"].is_string()
                 && st["applied_generation"] == st["desired_generation"];
@@ -2776,7 +2921,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                 .header(reqwest::header::ACCEPT, "application/json")
                 .json(&json!({
                     "profile_name": profile_name,
-                    "route_profile_key": rpk,
+                    "route_profile_key": effective_rpk,
                     "lease_seconds": DEFAULT_DOWNLOAD_LEASE_SECS,
                 }))
                 .send()
@@ -2799,6 +2944,10 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             else {
                 continue;
             };
+            let server_lease_attempt = task["lease_attempt"]
+                .as_u64()
+                .filter(|&n| n >= 1)
+                .unwrap_or(1);
 
             let preferred_tier = task["preferred_tier"].as_str().unwrap_or("mv3_loopback");
             if matches!(preferred_tier, "chrome_downloads" | "downloads_api") && !tier2_ready {
@@ -2806,6 +2955,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                     Arc::clone(state.runtime),
                     job_id.to_string(),
                     profile_name.to_string(),
+                    server_lease_attempt,
                     "source_unavailable".to_string(),
                     Some("tier2_download_dir_not_confirmed_restart_required".to_string()),
                     true,
@@ -2881,33 +3031,225 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             .await;
 
             let mut guard = state.runtime.shared.write().await;
+            let broker_mode = SessionBrokerMode::from_env();
+            let local_proxy_info = guard.local_ports.get(profile_name).cloned();
+            let broker_session =
+                if broker_mode != SessionBrokerMode::BrowserOnly && mode == "mv3_loopback" {
+                    let expected_gen = local_proxy_info
+                        .as_ref()
+                        .and_then(|p| p.generation.as_deref());
+                    guard.session_store.get_valid(profile_name, expected_gen)
+                } else {
+                    None
+                };
+            let use_broker = broker_session.is_some();
+            let upload_cancel = CancellationToken::new();
+            let broker_cancel = upload_cancel.clone();
+
             guard.active_downloads.insert(
                 profile_name.to_string(),
                 ActiveDownloadJob {
                     job_id: job_id.to_string(),
                     lease_attempt,
+                    server_lease_attempt,
                     lease_token,
                     source_url: source_url.to_string(),
-                    referer_url,
-                    expected_filename,
-                    allowed_redirect_hosts,
+                    referer_url: referer_url.clone(),
+                    expected_filename: expected_filename.clone(),
+                    allowed_redirect_hosts: allowed_redirect_hosts.clone(),
                     max_bytes,
-                    mode,
+                    mode: mode.clone(),
                     upload: upload_reg,
                     relative_filename,
                     lease_until_ms,
                     last_heartbeat_ms: now_ms,
-                    uploading: false,
-                    upload_cancel: CancellationToken::new(),
+                    uploading: use_broker,
+                    upload_cancel,
                     bytes_sent: 0,
                     observed_filename: None,
                     observed_content_type: None,
                 },
             );
+            drop(guard);
+
+            if let Some(session) = broker_session {
+                let rt_bg = Arc::clone(state.runtime);
+                let job_id_bg = job_id.to_string();
+                let profile_bg = profile_name.to_string();
+                let source_url_bg = source_url.to_string();
+                let local_port_opt = local_proxy_info
+                    .as_ref()
+                    .filter(|p| p.mode == "proxy" && p.port > 0)
+                    .map(|p| p.port);
+                tokio::spawn(async move {
+                    run_session_broker_download(
+                        rt_bg,
+                        job_id_bg,
+                        profile_bg,
+                        lease_attempt,
+                        server_lease_attempt,
+                        source_url_bg,
+                        referer_url,
+                        expected_filename,
+                        allowed_redirect_hosts,
+                        max_bytes,
+                        lease_until_ms,
+                        local_port_opt,
+                        session,
+                        broker_mode,
+                        broker_cancel,
+                    )
+                    .await;
+                });
+            }
         }
     }
 
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_session_broker_download(
+    rt: Arc<DaemonRuntime>,
+    job_id: String,
+    profile: String,
+    lease_attempt: u64,
+    server_lease_attempt: u64,
+    source_url: String,
+    referer_url: Option<String>,
+    expected_filename: Option<String>,
+    allowed_redirect_hosts: Vec<String>,
+    max_bytes: u64,
+    lease_until_ms: u64,
+    local_proxy_port: Option<u16>,
+    session: session_broker::ProfileSession,
+    broker_mode: SessionBrokerMode,
+    cancel: CancellationToken,
+) {
+    let staging_path = rt
+        .ingest
+        .staging_dir()
+        .join(format!("{job_id}.{lease_attempt}.broker.part"));
+    let ca_bundle = session_broker::locate_eis_ca_bundle();
+    let outcome = session_broker::download_to_staging_with_session(
+        &source_url,
+        referer_url.as_deref(),
+        &allowed_redirect_hosts,
+        max_bytes,
+        local_proxy_port,
+        ca_bundle.as_deref(),
+        &session,
+        &staging_path,
+        &cancel,
+    )
+    .await;
+
+    match outcome {
+        Ok(BrokerDownloadOutcome::Downloaded {
+            bytes_written,
+            sha256,
+            content_type,
+            filename,
+        }) => {
+            let final_name = filename.or(expected_filename);
+            let committed = ingest::CommittedUpload {
+                job_id: job_id.clone(),
+                profile: profile.clone(),
+                staging_path,
+                size_bytes: bytes_written,
+                sha256_hex: sha256,
+                filename: final_name.clone(),
+                content_type: content_type.clone(),
+            };
+            run_tier1_upload_task(
+                rt,
+                job_id,
+                profile,
+                lease_attempt,
+                server_lease_attempt,
+                committed,
+                final_name,
+                content_type,
+                cancel,
+                lease_until_ms,
+            )
+            .await;
+        }
+        Ok(BrokerDownloadOutcome::AnubisChallenge) => {
+            let _ = fs::remove_file(&staging_path);
+            let mut guard = rt.shared.write().await;
+            guard.session_store.invalidate(&profile);
+            if broker_mode == SessionBrokerMode::BrokerOnly {
+                if guard
+                    .active_downloads
+                    .get(&profile)
+                    .is_some_and(|j| j.job_id == job_id && j.lease_attempt == lease_attempt)
+                {
+                    guard.active_downloads.remove(&profile);
+                }
+                drop(guard);
+                send_download_fail(
+                    rt,
+                    job_id,
+                    profile,
+                    server_lease_attempt,
+                    "anubis_blocked".to_string(),
+                    Some("session_broker_anubis_challenge".to_string()),
+                    true,
+                    false,
+                )
+                .await;
+            } else if let Some(job) = guard.active_downloads.get_mut(&profile)
+                && job.job_id == job_id
+                && job.lease_attempt == lease_attempt
+            {
+                // Seamless fallback to MV3 browser for the exact same leased job.
+                job.uploading = false;
+            }
+        }
+        Ok(BrokerDownloadOutcome::FallbackRecommended(reason)) => {
+            let _ = fs::remove_file(&staging_path);
+            eprintln!("[session-broker:{profile}] fallback to MV3 browser for {job_id}: {reason}");
+            let mut guard = rt.shared.write().await;
+            if broker_mode == SessionBrokerMode::BrokerOnly {
+                if guard
+                    .active_downloads
+                    .get(&profile)
+                    .is_some_and(|j| j.job_id == job_id && j.lease_attempt == lease_attempt)
+                {
+                    guard.active_downloads.remove(&profile);
+                }
+                drop(guard);
+                send_download_fail(
+                    rt,
+                    job_id,
+                    profile,
+                    server_lease_attempt,
+                    "source_unavailable".to_string(),
+                    Some(reason),
+                    true,
+                    false,
+                )
+                .await;
+            } else if let Some(job) = guard.active_downloads.get_mut(&profile)
+                && job.job_id == job_id
+                && job.lease_attempt == lease_attempt
+            {
+                job.uploading = false;
+            }
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&staging_path);
+            eprintln!("[session-broker:{profile}] error for {job_id}: {err}");
+            let mut guard = rt.shared.write().await;
+            if let Some(job) = guard.active_downloads.get_mut(&profile)
+                && job.job_id == job_id
+                && job.lease_attempt == lease_attempt
+            {
+                job.uploading = false;
+            }
+        }
+    }
 }
 
 fn chrono_unix_timestamp() -> u64 {
@@ -3237,6 +3579,7 @@ mod tests {
         let job = ActiveDownloadJob {
             job_id: job_id.to_string(),
             lease_attempt: 1,
+            server_lease_attempt: 1,
             lease_token: "tok-1".to_string(),
             source_url: "https://zakupki.gov.ru/file?id=1".to_string(),
             referer_url: Some("https://zakupki.gov.ru/card".to_string()),
@@ -3425,6 +3768,7 @@ mod tests {
             ActiveDownloadJob {
                 job_id: job_id.to_string(),
                 lease_attempt: 1,
+                server_lease_attempt: 1,
                 lease_token: "tok-401".to_string(),
                 source_url: "https://zakupki.gov.ru/file?id=1".to_string(),
                 referer_url: None,
@@ -3521,6 +3865,7 @@ mod tests {
             ActiveDownloadJob {
                 job_id: job_id.to_string(),
                 lease_attempt: 2,
+                server_lease_attempt: 2,
                 lease_token: "tok-attempt-2".to_string(),
                 source_url: "https://zakupki.gov.ru/file?id=2".to_string(),
                 referer_url: None,
@@ -3616,6 +3961,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let hb_count = Arc::new(AtomicUsize::new(0));
         let hb_count_srv = Arc::clone(&hb_count);
+        let saw_upload_attempt = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let saw_upload_attempt_srv = Arc::clone(&saw_upload_attempt);
         let cancel_srv = CancellationToken::new();
         let cancel_srv_loop = cancel_srv.clone();
 
@@ -3626,6 +3973,7 @@ mod tests {
                     acc = listener.accept() => {
                         let Ok((mut sock, _)) = acc else { break; };
                         let hb_c = Arc::clone(&hb_count_srv);
+                        let saw_att = Arc::clone(&saw_upload_attempt_srv);
                         tokio::spawn(async move {
                             let mut buf = Vec::new();
                             let mut tmp = [0u8; 2048];
@@ -3638,12 +3986,29 @@ mod tests {
                                 }
                             };
                             let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+                            let head_lower = head.to_ascii_lowercase();
                             let req_line = head.lines().next().unwrap_or("");
                             if req_line.contains("/heartbeat") {
-                                hb_c.fetch_add(1, Ordering::SeqCst);
+                                let cl: usize = head_lower
+                                    .lines()
+                                    .find_map(|l| l.strip_prefix("content-length:"))
+                                    .and_then(|v| v.trim().parse().ok())
+                                    .unwrap_or(0);
+                                while buf.len() < head_end + cl {
+                                    let Ok(n) = sock.read(&mut tmp).await else { break; };
+                                    if n == 0 { break; }
+                                    buf.extend_from_slice(&tmp[..n]);
+                                }
+                                let body_str = String::from_utf8_lossy(&buf[head_end..buf.len().min(head_end + cl)]);
+                                if body_str.contains("\"lease_attempt\":4") {
+                                    hb_c.fetch_add(1, Ordering::SeqCst);
+                                }
                                 let body = r#"{"lease_until":"2099-01-01T00:00:00+00:00"}"#;
                                 let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
                             } else if req_line.contains("/upload") {
+                                if head_lower.contains("x-desktop-lease-attempt: 4") {
+                                    saw_att.store(true, Ordering::SeqCst);
+                                }
                                 // Simulate a slow Agelto upload (~300ms) while heartbeat ticks every 60ms
                                 tokio::time::sleep(Duration::from_millis(300)).await;
                                 let body = r#"{"ok":true}"#;
@@ -3671,6 +4036,7 @@ mod tests {
             Arc::clone(&rt),
             "0194b8c0-7f2a-7d10-9a11-4f8c2a1b3e03".to_string(),
             "alpha".to_string(),
+            4,
             upload_file,
             content.len() as u64,
             sha,
@@ -3682,6 +4048,10 @@ mod tests {
         )
         .await;
         assert!(res.is_ok(), "slow upload failed: {:?}", res);
+        assert!(
+            saw_upload_attempt.load(Ordering::SeqCst),
+            "expected X-Desktop-Lease-Attempt: 4 header on upload"
+        );
         let count_at_finish = hb_count.load(Ordering::SeqCst);
         assert!(
             count_at_finish >= 2,
@@ -3765,6 +4135,7 @@ mod tests {
             ActiveDownloadJob {
                 job_id: job_id.to_string(),
                 lease_attempt: 1,
+                server_lease_attempt: 1,
                 lease_token: "tok-cancel".to_string(),
                 source_url: "https://zakupki.gov.ru/file?id=4".to_string(),
                 referer_url: None,
@@ -3795,6 +4166,7 @@ mod tests {
             Arc::clone(&rt),
             job_id.to_string(),
             "alpha".to_string(),
+            1,
             upload_file,
             content.len() as u64,
             sha,
@@ -3894,6 +4266,7 @@ mod tests {
             ActiveDownloadJob {
                 job_id: job_id.to_string(),
                 lease_attempt: 1,
+                server_lease_attempt: 1,
                 lease_token: "tok-fail-path".to_string(),
                 source_url: "https://zakupki.gov.ru/file?id=5".to_string(),
                 referer_url: None,
@@ -3978,6 +4351,7 @@ mod tests {
             ActiveDownloadJob {
                 job_id: job_id.to_string(),
                 lease_attempt: 1,
+                server_lease_attempt: 1,
                 lease_token: "tok-stage-fail".to_string(),
                 source_url: "https://zakupki.gov.ru/file?id=6".to_string(),
                 referer_url: None,
@@ -4081,6 +4455,7 @@ mod tests {
             ActiveDownloadJob {
                 job_id: job_id.to_string(),
                 lease_attempt: 1,
+                server_lease_attempt: 1,
                 lease_token: "tok-gate".to_string(),
                 source_url: "https://zakupki.gov.ru/file?id=7".to_string(),
                 referer_url: None,

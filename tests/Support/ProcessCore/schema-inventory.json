@@ -921,22 +921,29 @@
             "path": "database/migrations/2026_12_08_100009_drop_is_shadow_from_prc_ai_analyses.php",
             "sha256": "805868f34e83b016837b4ed60ce9765fa4e35d84d4614a83438890a56affadf7",
             "action": "alter",
-            "owner_item": "Unused statuses and is_shadow cleanup",
-            "reason": "Удалить prc_ai_analyses.is_shadow и пересоздать зависящие от неё CHECK и частичные индексы."
+            "owner_item": "AI analysis cleanup",
+            "reason": "Убрать устаревшую колонку is_shadow из prc_ai_analyses."
         },
         {
             "path": "database/migrations/2026_12_08_100010_create_prc_pipeline_run_state_tables.php",
             "sha256": "0fd28e1dad5bc0f1ee8c8492bef2f5aed6cfd86501fd4dbd2049f972770625a4",
             "action": "create",
-            "owner_item": "Pipeline state out of prc_settings",
-            "reason": "Создать таблицы состояния прогонов анализа, версий документов, рабочих элементов и вызовов провайдера с FK, индексами и сроком хранения вместо строк prc_settings."
+            "owner_item": "Pipeline runtime states",
+            "reason": "Создать таблицы runtime-состояний стадий конвейера (prc_work_runtime_states, prc_document_version_runtime_states, prc_analysis_run_states, llm_provider_call_states)."
         },
         {
             "path": "database/migrations/2026_12_08_100011_create_prc_parsing_drift_signals_table.php",
             "sha256": "5be7d653774f14abb4fcb0d6d8aa39ef0ef1db38894a16a1569e1013be0f2366",
             "action": "create",
             "owner_item": "Parsing drift signals",
-            "reason": "Создать prc_parsing_drift_signals для дедуплицированных сигналов дрейфа разбора для панели оператора."
+            "reason": "Создать таблицу сигналов дрейфа правил парсинга prc_parsing_drift_signals."
+        },
+        {
+            "path": "database/migrations/2026_12_09_100001_extend_prc_desktop_download_tasks_for_listing_csv.php",
+            "sha256": "3040cf55f5421084f1a720bceaf51eea62b16c230fa2180982a570c5ae6bb577",
+            "action": "alter",
+            "owner_item": "Desktop listing CSV transport",
+            "reason": "Расширить prc_desktop_download_tasks (task_kind, platform_code, context_payload, nullable document_id) для браузерного скачивания CSV листинга."
         }
     ],
     "baseline": {
@@ -5329,105 +5336,105 @@
                 ]
             },
             "llm_provider_call_states": {
-                "owner": "Llm",
-                "retention": "technical",
+                "owner": "LLM provider call runtime state",
+                "retention": "runtime",
                 "definition": "CREATE TABLE public.llm_provider_call_states (\n    physical_call_id uuid NOT NULL,\n    document_version_id bigint,\n    gemini_interaction jsonb,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n);",
                 "columns": [
                     {
-                        "table_schema": "public",
-                        "table_name": "llm_provider_call_states",
+                        "column_default": null,
                         "column_name": "physical_call_id",
-                        "ordinal_position": 1,
                         "data_type": "uuid",
-                        "udt_name": "uuid",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 1,
+                        "table_name": "llm_provider_call_states",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "llm_provider_call_states",
+                        "column_default": null,
                         "column_name": "document_version_id",
-                        "ordinal_position": 2,
                         "data_type": "bigint",
-                        "udt_name": "int8",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 2,
+                        "table_name": "llm_provider_call_states",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "llm_provider_call_states",
+                        "column_default": null,
                         "column_name": "gemini_interaction",
-                        "ordinal_position": 3,
                         "data_type": "jsonb",
-                        "udt_name": "jsonb",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 3,
+                        "table_name": "llm_provider_call_states",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "llm_provider_call_states",
+                        "column_default": null,
                         "column_name": "expires_at",
-                        "ordinal_position": 4,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 4,
+                        "table_name": "llm_provider_call_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "llm_provider_call_states",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "created_at",
-                        "ordinal_position": 5,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 5,
+                        "table_name": "llm_provider_call_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "llm_provider_call_states",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "updated_at",
-                        "ordinal_position": 6,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 6,
+                        "table_name": "llm_provider_call_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     }
                 ],
                 "constraints": [
                     {
+                        "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE",
+                        "name": "llm_provider_call_states_physical_call_id_foreign",
                         "schema": "public",
                         "table_name": "llm_provider_call_states",
-                        "name": "llm_provider_call_states_physical_call_id_foreign",
-                        "type": "f",
-                        "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE"
+                        "type": "f"
                     },
                     {
+                        "definition": "PRIMARY KEY (physical_call_id)",
+                        "name": "llm_provider_call_states_pkey",
                         "schema": "public",
                         "table_name": "llm_provider_call_states",
-                        "name": "llm_provider_call_states_pkey",
-                        "type": "p",
-                        "definition": "PRIMARY KEY (physical_call_id)"
+                        "type": "p"
                     }
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "llm_provider_call_states",
+                        "indexdef": "CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)",
                         "indexname": "llm_provider_call_states_doc_ver_idx",
-                        "indexdef": "CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "llm_provider_call_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "llm_provider_call_states",
+                        "indexdef": "CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
                         "indexname": "llm_provider_call_states_expires_at_idx",
-                        "indexdef": "CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "llm_provider_call_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "llm_provider_call_states",
+                        "indexdef": "CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)",
                         "indexname": "llm_provider_call_states_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)"
+                        "schemaname": "public",
+                        "tablename": "llm_provider_call_states"
                     }
                 ]
             },
@@ -7724,397 +7731,397 @@
                 "definition": "CREATE TABLE public.prc_ai_analyses (\n    id bigint NOT NULL,\n    uuid uuid NOT NULL,\n    document_version_id bigint NOT NULL,\n    analysis_run_id uuid,\n    result jsonb,\n    provider text,\n    model text,\n    prompt_tokens integer,\n    completion_tokens integer,\n    cached_tokens integer,\n    total_tokens integer,\n    cost_micros bigint,\n    started_at timestamp(0) with time zone,\n    finished_at timestamp(0) with time zone,\n    review_status text DEFAULT 'unreviewed'::text NOT NULL,\n    reviewed_by bigint,\n    reviewed_at timestamp(0) with time zone,\n    operator_comment text,\n    parent_analysis_id bigint,\n    superseded_at timestamp(0) with time zone,\n    created_at timestamp(0) without time zone,\n    updated_at timestamp(0) without time zone,\n    document_type text,\n    step text NOT NULL,\n    status text NOT NULL,\n    CONSTRAINT prc_ai_analyses_screening_result_schema_check CHECK (((step <> 'screening'::text) OR (status <> 'succeeded'::text) OR (superseded_at IS NOT NULL) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))\n);",
                 "columns": [
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": "nextval('prc_ai_analyses_id_seq'::regclass)",
                         "column_name": "id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
                         "ordinal_position": 1,
-                        "data_type": "bigint",
-                        "udt_name": "int8",
-                        "is_nullable": "NO",
-                        "column_default": "nextval('prc_ai_analyses_id_seq'::regclass)"
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "uuid",
+                        "data_type": "uuid",
+                        "is_nullable": "NO",
                         "ordinal_position": 2,
-                        "data_type": "uuid",
-                        "udt_name": "uuid",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "document_version_id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
                         "ordinal_position": 3,
-                        "data_type": "bigint",
-                        "udt_name": "int8",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "analysis_run_id",
-                        "ordinal_position": 4,
                         "data_type": "uuid",
-                        "udt_name": "uuid",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 4,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "result",
-                        "ordinal_position": 5,
                         "data_type": "jsonb",
-                        "udt_name": "jsonb",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 5,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "provider",
+                        "data_type": "text",
+                        "is_nullable": "YES",
                         "ordinal_position": 6,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "model",
+                        "data_type": "text",
+                        "is_nullable": "YES",
                         "ordinal_position": 7,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "prompt_tokens",
+                        "data_type": "integer",
+                        "is_nullable": "YES",
                         "ordinal_position": 8,
-                        "data_type": "integer",
-                        "udt_name": "int4",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int4"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "completion_tokens",
+                        "data_type": "integer",
+                        "is_nullable": "YES",
                         "ordinal_position": 9,
-                        "data_type": "integer",
-                        "udt_name": "int4",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int4"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "cached_tokens",
+                        "data_type": "integer",
+                        "is_nullable": "YES",
                         "ordinal_position": 10,
-                        "data_type": "integer",
-                        "udt_name": "int4",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int4"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "total_tokens",
-                        "ordinal_position": 11,
                         "data_type": "integer",
-                        "udt_name": "int4",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 11,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int4"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "cost_micros",
+                        "data_type": "bigint",
+                        "is_nullable": "YES",
                         "ordinal_position": 12,
-                        "data_type": "bigint",
-                        "udt_name": "int8",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "started_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "YES",
                         "ordinal_position": 13,
-                        "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "finished_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "YES",
                         "ordinal_position": 14,
-                        "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": "'unreviewed'::text",
                         "column_name": "review_status",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 15,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": "'unreviewed'::text"
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "reviewed_by",
+                        "data_type": "bigint",
+                        "is_nullable": "YES",
                         "ordinal_position": 16,
-                        "data_type": "bigint",
-                        "udt_name": "int8",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "reviewed_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "YES",
                         "ordinal_position": 17,
-                        "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "operator_comment",
+                        "data_type": "text",
+                        "is_nullable": "YES",
                         "ordinal_position": 18,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "parent_analysis_id",
-                        "ordinal_position": 19,
                         "data_type": "bigint",
-                        "udt_name": "int8",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 19,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "superseded_at",
-                        "ordinal_position": 20,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 20,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "created_at",
+                        "data_type": "timestamp without time zone",
+                        "is_nullable": "YES",
                         "ordinal_position": 22,
-                        "data_type": "timestamp without time zone",
-                        "udt_name": "timestamp",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "timestamp"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "updated_at",
-                        "ordinal_position": 23,
                         "data_type": "timestamp without time zone",
-                        "udt_name": "timestamp",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 23,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "timestamp"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "document_type",
-                        "ordinal_position": 24,
                         "data_type": "text",
-                        "udt_name": "text",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 24,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "step",
-                        "ordinal_position": 25,
                         "data_type": "text",
-                        "udt_name": "text",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 25,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "column_default": null,
                         "column_name": "status",
-                        "ordinal_position": 26,
                         "data_type": "text",
-                        "udt_name": "text",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 26,
+                        "table_name": "prc_ai_analyses",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     }
                 ],
                 "constraints": [
                     {
-                        "schema": "public",
-                        "table_name": "prc_ai_analyses",
+                        "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)",
                         "name": "prc_ai_analyses_analysis_run_fk",
-                        "type": "f",
-                        "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id)"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_ai_analyses",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)",
                         "name": "prc_ai_analyses_document_version_id_foreign",
-                        "type": "f",
-                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id)"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_ai_analyses",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (parent_analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE SET NULL",
                         "name": "prc_ai_analyses_parent_analysis_id_foreign",
-                        "type": "f",
-                        "definition": "FOREIGN KEY (parent_analysis_id) REFERENCES prc_ai_analyses(id) ON DELETE SET NULL"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_ai_analyses",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (id)",
                         "name": "prc_ai_analyses_pkey",
-                        "type": "p",
-                        "definition": "PRIMARY KEY (id)"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_ai_analyses",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL",
                         "name": "prc_ai_analyses_reviewed_by_foreign",
-                        "type": "f",
-                        "definition": "FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_ai_analyses",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "CHECK (((step <> 'screening'::text) OR (status <> 'succeeded'::text) OR (superseded_at IS NOT NULL) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))",
                         "name": "prc_ai_analyses_screening_result_schema_check",
-                        "type": "c",
-                        "definition": "CHECK (((step <> 'screening'::text) OR (status <> 'succeeded'::text) OR (superseded_at IS NOT NULL) OR ((result IS NOT NULL) AND COALESCE(((result ->> 'schema_version'::text) = '2'::text), false) AND COALESCE((jsonb_typeof((result -> 'screening'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof((result -> 'decision'::text)) = 'object'::text), false))))"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_ai_analyses",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "UNIQUE (uuid)",
                         "name": "prc_ai_analyses_uuid_unique",
-                        "type": "u",
-                        "definition": "UNIQUE (uuid)"
+                        "schema": "public",
+                        "table_name": "prc_ai_analyses",
+                        "type": "u"
                     }
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_cardinality_index ON public.prc_ai_analyses USING btree ((((result -> 'screening'::text) ->> 'estimate_cardinality'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))",
                         "indexname": "prc_ai_analyses_active_screening_cardinality_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_cardinality_index ON public.prc_ai_analyses USING btree ((((result -> 'screening'::text) ->> 'estimate_cardinality'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_disposition_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'disposition'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))",
                         "indexname": "prc_ai_analyses_active_screening_disposition_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_disposition_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'disposition'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_reason_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'reason'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))",
                         "indexname": "prc_ai_analyses_active_screening_reason_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_reason_index ON public.prc_ai_analyses USING btree ((((result -> 'decision'::text) ->> 'reason'::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_summary_search_index ON public.prc_ai_analyses USING gin (to_tsvector('russian'::regconfig, COALESCE((result #>> '{screening,summary}'::text[]), ''::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))",
                         "indexname": "prc_ai_analyses_active_screening_summary_search_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_summary_search_index ON public.prc_ai_analyses USING gin (to_tsvector('russian'::regconfig, COALESCE((result #>> '{screening,summary}'::text[]), ''::text))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_tags_gin_index ON public.prc_ai_analyses USING gin (((result #> '{screening,tags}'::text[]))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))",
                         "indexname": "prc_ai_analyses_active_screening_tags_gin_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_tags_gin_index ON public.prc_ai_analyses USING gin (((result #> '{screening,tags}'::text[]))) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_type_index ON public.prc_ai_analyses USING btree (document_type) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))",
                         "indexname": "prc_ai_analyses_active_screening_type_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_active_screening_type_index ON public.prc_ai_analyses USING btree (document_type) WHERE ((step = 'screening'::text) AND (superseded_at IS NULL) AND ((result ->> 'schema_version'::text) = '2'::text))"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE UNIQUE INDEX prc_ai_analyses_active_version_step_unique ON public.prc_ai_analyses USING btree (document_version_id, step) WHERE (superseded_at IS NULL)",
                         "indexname": "prc_ai_analyses_active_version_step_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_ai_analyses_active_version_step_unique ON public.prc_ai_analyses USING btree (document_version_id, step) WHERE (superseded_at IS NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_analysis_run_id_index ON public.prc_ai_analyses USING btree (analysis_run_id)",
                         "indexname": "prc_ai_analyses_analysis_run_id_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_analysis_run_id_index ON public.prc_ai_analyses USING btree (analysis_run_id)"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_document_version_id_index ON public.prc_ai_analyses USING btree (document_version_id)",
                         "indexname": "prc_ai_analyses_document_version_id_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_document_version_id_index ON public.prc_ai_analyses USING btree (document_version_id)"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_parent_analysis_id_index ON public.prc_ai_analyses USING btree (parent_analysis_id)",
                         "indexname": "prc_ai_analyses_parent_analysis_id_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_parent_analysis_id_index ON public.prc_ai_analyses USING btree (parent_analysis_id)"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE UNIQUE INDEX prc_ai_analyses_pkey ON public.prc_ai_analyses USING btree (id)",
                         "indexname": "prc_ai_analyses_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX prc_ai_analyses_pkey ON public.prc_ai_analyses USING btree (id)"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_result_branch_reason_index ON public.prc_ai_analyses USING btree (((result ->> 'branch_reason'::text)))",
                         "indexname": "prc_ai_analyses_result_branch_reason_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_result_branch_reason_index ON public.prc_ai_analyses USING btree (((result ->> 'branch_reason'::text)))"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_result_needs_review_index ON public.prc_ai_analyses USING btree ((((result ->> 'needs_review'::text))::boolean))",
                         "indexname": "prc_ai_analyses_result_needs_review_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_result_needs_review_index ON public.prc_ai_analyses USING btree ((((result ->> 'needs_review'::text))::boolean))"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE INDEX prc_ai_analyses_reviewed_by_index ON public.prc_ai_analyses USING btree (reviewed_by)",
                         "indexname": "prc_ai_analyses_reviewed_by_index",
-                        "indexdef": "CREATE INDEX prc_ai_analyses_reviewed_by_index ON public.prc_ai_analyses USING btree (reviewed_by)"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_ai_analyses",
+                        "indexdef": "CREATE UNIQUE INDEX prc_ai_analyses_uuid_unique ON public.prc_ai_analyses USING btree (uuid)",
                         "indexname": "prc_ai_analyses_uuid_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_ai_analyses_uuid_unique ON public.prc_ai_analyses USING btree (uuid)"
+                        "schemaname": "public",
+                        "tablename": "prc_ai_analyses"
                     }
                 ]
             },
@@ -10408,148 +10415,148 @@
                 ]
             },
             "prc_analysis_run_states": {
-                "owner": "Procurement",
-                "retention": "technical",
+                "owner": "Analysis run runtime state",
+                "retention": "runtime",
                 "definition": "CREATE TABLE public.prc_analysis_run_states (\n    id bigint NOT NULL,\n    analysis_run_id uuid NOT NULL,\n    namespace text NOT NULL,\n    state_key text DEFAULT ''::text NOT NULL,\n    locked boolean DEFAULT false NOT NULL,\n    payload jsonb NOT NULL,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n);",
                 "columns": [
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": "nextval('prc_analysis_run_states_id_seq'::regclass)",
                         "column_name": "id",
-                        "ordinal_position": 1,
                         "data_type": "bigint",
-                        "udt_name": "int8",
                         "is_nullable": "NO",
-                        "column_default": "nextval('prc_analysis_run_states_id_seq'::regclass)"
+                        "ordinal_position": 1,
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": null,
                         "column_name": "analysis_run_id",
-                        "ordinal_position": 2,
                         "data_type": "uuid",
-                        "udt_name": "uuid",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 2,
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": null,
                         "column_name": "namespace",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 3,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": "''::text",
                         "column_name": "state_key",
-                        "ordinal_position": 4,
                         "data_type": "text",
-                        "udt_name": "text",
                         "is_nullable": "NO",
-                        "column_default": "''::text"
+                        "ordinal_position": 4,
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": "false",
                         "column_name": "locked",
-                        "ordinal_position": 5,
                         "data_type": "boolean",
-                        "udt_name": "bool",
                         "is_nullable": "NO",
-                        "column_default": "false"
+                        "ordinal_position": 5,
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "bool"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": null,
                         "column_name": "payload",
-                        "ordinal_position": 6,
                         "data_type": "jsonb",
-                        "udt_name": "jsonb",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 6,
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": null,
                         "column_name": "expires_at",
-                        "ordinal_position": 7,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 7,
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "created_at",
-                        "ordinal_position": 8,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 8,
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "updated_at",
-                        "ordinal_position": 9,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 9,
+                        "table_name": "prc_analysis_run_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     }
                 ],
                 "constraints": [
                     {
-                        "schema": "public",
-                        "table_name": "prc_analysis_run_states",
+                        "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id) ON DELETE CASCADE",
                         "name": "prc_analysis_run_states_analysis_run_id_foreign",
-                        "type": "f",
-                        "definition": "FOREIGN KEY (analysis_run_id) REFERENCES prc_analysis_runs(id) ON DELETE CASCADE"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_analysis_run_states",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (id)",
                         "name": "prc_analysis_run_states_pkey",
-                        "type": "p",
-                        "definition": "PRIMARY KEY (id)"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_analysis_run_states",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "UNIQUE (analysis_run_id, namespace, state_key)",
                         "name": "prc_analysis_run_states_unique",
-                        "type": "u",
-                        "definition": "UNIQUE (analysis_run_id, namespace, state_key)"
+                        "schema": "public",
+                        "table_name": "prc_analysis_run_states",
+                        "type": "u"
                     }
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_analysis_run_states",
+                        "indexdef": "CREATE INDEX prc_analysis_run_states_expires_at_idx ON public.prc_analysis_run_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
                         "indexname": "prc_analysis_run_states_expires_at_idx",
-                        "indexdef": "CREATE INDEX prc_analysis_run_states_expires_at_idx ON public.prc_analysis_run_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_run_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_analysis_run_states",
+                        "indexdef": "CREATE UNIQUE INDEX prc_analysis_run_states_pkey ON public.prc_analysis_run_states USING btree (id)",
                         "indexname": "prc_analysis_run_states_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX prc_analysis_run_states_pkey ON public.prc_analysis_run_states USING btree (id)"
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_run_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_analysis_run_states",
+                        "indexdef": "CREATE INDEX prc_analysis_run_states_run_ns_idx ON public.prc_analysis_run_states USING btree (analysis_run_id, namespace)",
                         "indexname": "prc_analysis_run_states_run_ns_idx",
-                        "indexdef": "CREATE INDEX prc_analysis_run_states_run_ns_idx ON public.prc_analysis_run_states USING btree (analysis_run_id, namespace)"
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_run_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_analysis_run_states",
+                        "indexdef": "CREATE UNIQUE INDEX prc_analysis_run_states_unique ON public.prc_analysis_run_states USING btree (analysis_run_id, namespace, state_key)",
                         "indexname": "prc_analysis_run_states_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_analysis_run_states_unique ON public.prc_analysis_run_states USING btree (analysis_run_id, namespace, state_key)"
+                        "schemaname": "public",
+                        "tablename": "prc_analysis_run_states"
                     }
                 ]
             },
@@ -12883,7 +12890,7 @@
             "prc_desktop_download_tasks": {
                 "owner": "Desktop download tasks",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.prc_desktop_download_tasks (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    document_id bigint NOT NULL,\n    source_url text NOT NULL,\n    referer_url text,\n    expected_filename text,\n    route_profile_key text NOT NULL,\n    max_bytes bigint DEFAULT 268435456 NOT NULL,\n    assigned_workstation_id uuid,\n    assigned_profile_name text,\n    status text DEFAULT 'pending'::text NOT NULL,\n    transport_tier text,\n    attempts integer DEFAULT 0 NOT NULL,\n    lease_until timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    bytes_transferred bigint,\n    uploaded_blob_id uuid,\n    uploaded_filename text,\n    uploaded_mime text,\n    uploaded_size_bytes bigint,\n    uploaded_sha256 bytea,\n    error_code text,\n    error_detail text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    CONSTRAINT prc_desktop_dl_tasks_leased_check CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL)))),\n    CONSTRAINT prc_desktop_dl_tasks_uploaded_check CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL)))),\n    CONSTRAINT prc_desktop_download_tasks_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_desktop_download_tasks_bytes_transferred_check CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0))),\n    CONSTRAINT prc_desktop_download_tasks_max_bytes_check CHECK ((max_bytes > 0)),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_sha256_check CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32))),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_size_bytes_check CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))\n);",
+                "definition": "CREATE TABLE public.prc_desktop_download_tasks (\n    id uuid NOT NULL,\n    work_id uuid NOT NULL,\n    document_id bigint,\n    source_url text NOT NULL,\n    referer_url text,\n    expected_filename text,\n    route_profile_key text NOT NULL,\n    max_bytes bigint DEFAULT 268435456 NOT NULL,\n    assigned_workstation_id uuid,\n    assigned_profile_name text,\n    status text DEFAULT 'pending'::text NOT NULL,\n    transport_tier text,\n    attempts integer DEFAULT 0 NOT NULL,\n    lease_until timestamp with time zone,\n    last_heartbeat_at timestamp with time zone,\n    bytes_transferred bigint,\n    uploaded_blob_id uuid,\n    uploaded_filename text,\n    uploaded_mime text,\n    uploaded_size_bytes bigint,\n    uploaded_sha256 bytea,\n    error_code text,\n    error_detail text,\n    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,\n    task_kind text DEFAULT 'document'::text NOT NULL,\n    platform_code text,\n    context_payload jsonb,\n    CONSTRAINT prc_desktop_dl_tasks_document_kind_check CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL))),\n    CONSTRAINT prc_desktop_dl_tasks_kind_check CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text]))),\n    CONSTRAINT prc_desktop_dl_tasks_leased_check CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL)))),\n    CONSTRAINT prc_desktop_dl_tasks_platform_code_check CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text))),\n    CONSTRAINT prc_desktop_dl_tasks_uploaded_check CHECK (((status = ANY (ARRAY['uploaded'::text, 'consumed'::text])) = ((uploaded_blob_id IS NOT NULL) AND (uploaded_sha256 IS NOT NULL) AND (uploaded_size_bytes IS NOT NULL)))),\n    CONSTRAINT prc_desktop_download_tasks_attempts_check CHECK ((attempts >= 0)),\n    CONSTRAINT prc_desktop_download_tasks_bytes_transferred_check CHECK (((bytes_transferred IS NULL) OR (bytes_transferred >= 0))),\n    CONSTRAINT prc_desktop_download_tasks_max_bytes_check CHECK ((max_bytes > 0)),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_sha256_check CHECK (((uploaded_sha256 IS NULL) OR (octet_length(uploaded_sha256) = 32))),\n    CONSTRAINT prc_desktop_download_tasks_uploaded_size_bytes_check CHECK (((uploaded_size_bytes IS NULL) OR (uploaded_size_bytes >= 0)))\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -12909,7 +12916,7 @@
                         "column_default": null,
                         "column_name": "document_id",
                         "data_type": "bigint",
-                        "is_nullable": "NO",
+                        "is_nullable": "YES",
                         "ordinal_position": 3,
                         "table_name": "prc_desktop_download_tasks",
                         "table_schema": "public",
@@ -13134,12 +13141,63 @@
                         "table_name": "prc_desktop_download_tasks",
                         "table_schema": "public",
                         "udt_name": "timestamptz"
+                    },
+                    {
+                        "column_default": "'document'::text",
+                        "column_name": "task_kind",
+                        "data_type": "text",
+                        "is_nullable": "NO",
+                        "ordinal_position": 26,
+                        "table_name": "prc_desktop_download_tasks",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "platform_code",
+                        "data_type": "text",
+                        "is_nullable": "YES",
+                        "ordinal_position": 27,
+                        "table_name": "prc_desktop_download_tasks",
+                        "table_schema": "public",
+                        "udt_name": "text"
+                    },
+                    {
+                        "column_default": null,
+                        "column_name": "context_payload",
+                        "data_type": "jsonb",
+                        "is_nullable": "YES",
+                        "ordinal_position": 28,
+                        "table_name": "prc_desktop_download_tasks",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     }
                 ],
                 "constraints": [
                     {
+                        "definition": "CHECK (((task_kind = 'document'::text) = (document_id IS NOT NULL)))",
+                        "name": "prc_desktop_dl_tasks_document_kind_check",
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK ((task_kind = ANY (ARRAY['document'::text, 'listing_csv'::text])))",
+                        "name": "prc_desktop_dl_tasks_kind_check",
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks",
+                        "type": "c"
+                    },
+                    {
                         "definition": "CHECK (((status = 'leased'::text) = ((lease_until IS NOT NULL) AND (assigned_workstation_id IS NOT NULL) AND (assigned_profile_name IS NOT NULL))))",
                         "name": "prc_desktop_dl_tasks_leased_check",
+                        "schema": "public",
+                        "table_name": "prc_desktop_download_tasks",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "CHECK (((platform_code IS NULL) OR (platform_code ~ '^[a-z0-9_-]{1,32}$'::text)))",
+                        "name": "prc_desktop_dl_tasks_platform_code_check",
                         "schema": "public",
                         "table_name": "prc_desktop_download_tasks",
                         "type": "c"
@@ -13232,6 +13290,12 @@
                     {
                         "indexdef": "CREATE INDEX prc_desktop_dl_tasks_claim_idx ON public.prc_desktop_download_tasks USING btree (route_profile_key, status, created_at) WHERE (status = ANY (ARRAY['pending'::text, 'leased'::text]))",
                         "indexname": "prc_desktop_dl_tasks_claim_idx",
+                        "schemaname": "public",
+                        "tablename": "prc_desktop_download_tasks"
+                    },
+                    {
+                        "indexdef": "CREATE INDEX prc_desktop_dl_tasks_kind_work_idx ON public.prc_desktop_download_tasks USING btree (work_id, task_kind, created_at DESC, id DESC)",
+                        "indexname": "prc_desktop_dl_tasks_kind_work_idx",
                         "schemaname": "public",
                         "tablename": "prc_desktop_download_tasks"
                     },
@@ -14229,122 +14293,122 @@
                 ]
             },
             "prc_document_version_runtime_states": {
-                "owner": "Procurement",
-                "retention": "technical",
+                "owner": "Document version runtime state",
+                "retention": "runtime",
                 "definition": "CREATE TABLE public.prc_document_version_runtime_states (\n    id bigint NOT NULL,\n    document_version_id bigint NOT NULL,\n    namespace text NOT NULL,\n    payload jsonb NOT NULL,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n);",
                 "columns": [
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_document_version_runtime_states",
+                        "column_default": "nextval('prc_document_version_runtime_states_id_seq'::regclass)",
                         "column_name": "id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
                         "ordinal_position": 1,
-                        "data_type": "bigint",
-                        "udt_name": "int8",
-                        "is_nullable": "NO",
-                        "column_default": "nextval('prc_document_version_runtime_states_id_seq'::regclass)"
+                        "table_name": "prc_document_version_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_document_version_runtime_states",
+                        "column_default": null,
                         "column_name": "document_version_id",
-                        "ordinal_position": 2,
                         "data_type": "bigint",
-                        "udt_name": "int8",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 2,
+                        "table_name": "prc_document_version_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_document_version_runtime_states",
+                        "column_default": null,
                         "column_name": "namespace",
-                        "ordinal_position": 3,
                         "data_type": "text",
-                        "udt_name": "text",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 3,
+                        "table_name": "prc_document_version_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_document_version_runtime_states",
+                        "column_default": null,
                         "column_name": "payload",
-                        "ordinal_position": 4,
                         "data_type": "jsonb",
-                        "udt_name": "jsonb",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 4,
+                        "table_name": "prc_document_version_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_document_version_runtime_states",
+                        "column_default": null,
                         "column_name": "expires_at",
-                        "ordinal_position": 5,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 5,
+                        "table_name": "prc_document_version_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_document_version_runtime_states",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "created_at",
-                        "ordinal_position": 6,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 6,
+                        "table_name": "prc_document_version_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_document_version_runtime_states",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "updated_at",
-                        "ordinal_position": 7,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 7,
+                        "table_name": "prc_document_version_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     }
                 ],
                 "constraints": [
                     {
-                        "schema": "public",
-                        "table_name": "prc_document_version_runtime_states",
+                        "definition": "UNIQUE (document_version_id, namespace)",
                         "name": "prc_doc_ver_runtime_states_unique",
-                        "type": "u",
-                        "definition": "UNIQUE (document_version_id, namespace)"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_document_version_runtime_states",
+                        "type": "u"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE",
                         "name": "prc_document_version_runtime_states_document_version_id_foreign",
-                        "type": "f",
-                        "definition": "FOREIGN KEY (document_version_id) REFERENCES prc_document_versions(id) ON DELETE CASCADE"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_document_version_runtime_states",
+                        "type": "f"
+                    },
+                    {
+                        "definition": "PRIMARY KEY (id)",
                         "name": "prc_document_version_runtime_states_pkey",
-                        "type": "p",
-                        "definition": "PRIMARY KEY (id)"
+                        "schema": "public",
+                        "table_name": "prc_document_version_runtime_states",
+                        "type": "p"
                     }
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_document_version_runtime_states",
+                        "indexdef": "CREATE INDEX prc_doc_ver_runtime_states_expires_at_idx ON public.prc_document_version_runtime_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
                         "indexname": "prc_doc_ver_runtime_states_expires_at_idx",
-                        "indexdef": "CREATE INDEX prc_doc_ver_runtime_states_expires_at_idx ON public.prc_document_version_runtime_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_document_version_runtime_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_document_version_runtime_states",
+                        "indexdef": "CREATE UNIQUE INDEX prc_doc_ver_runtime_states_unique ON public.prc_document_version_runtime_states USING btree (document_version_id, namespace)",
                         "indexname": "prc_doc_ver_runtime_states_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_doc_ver_runtime_states_unique ON public.prc_document_version_runtime_states USING btree (document_version_id, namespace)"
+                        "schemaname": "public",
+                        "tablename": "prc_document_version_runtime_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_document_version_runtime_states",
+                        "indexdef": "CREATE UNIQUE INDEX prc_document_version_runtime_states_pkey ON public.prc_document_version_runtime_states USING btree (id)",
                         "indexname": "prc_document_version_runtime_states_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX prc_document_version_runtime_states_pkey ON public.prc_document_version_runtime_states USING btree (id)"
+                        "schemaname": "public",
+                        "tablename": "prc_document_version_runtime_states"
                     }
                 ]
             },
@@ -19338,187 +19402,187 @@
                 ]
             },
             "prc_parsing_drift_signals": {
-                "owner": "Procurement",
-                "retention": "technical",
+                "owner": "Parsing drift signals",
+                "retention": "incidents",
                 "definition": "CREATE TABLE public.prc_parsing_drift_signals (\n    id bigint NOT NULL,\n    dedup_key character(64) NOT NULL,\n    bucket_date date NOT NULL,\n    signal_code text NOT NULL,\n    stage text NOT NULL,\n    field_or_selector text NOT NULL,\n    severity text NOT NULL,\n    expected text,\n    actual text,\n    occurrences bigint DEFAULT '1'::bigint NOT NULL,\n    first_seen_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    last_seen_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    expires_at timestamp(0) with time zone NOT NULL\n);",
                 "columns": [
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": "nextval('prc_parsing_drift_signals_id_seq'::regclass)",
                         "column_name": "id",
+                        "data_type": "bigint",
+                        "is_nullable": "NO",
                         "ordinal_position": 1,
-                        "data_type": "bigint",
-                        "udt_name": "int8",
-                        "is_nullable": "NO",
-                        "column_default": "nextval('prc_parsing_drift_signals_id_seq'::regclass)"
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "dedup_key",
-                        "ordinal_position": 2,
                         "data_type": "character",
-                        "udt_name": "bpchar",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 2,
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "bpchar"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "bucket_date",
-                        "ordinal_position": 3,
                         "data_type": "date",
-                        "udt_name": "date",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 3,
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "date"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "signal_code",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 4,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "stage",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 5,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "field_or_selector",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 6,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "severity",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 7,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "expected",
+                        "data_type": "text",
+                        "is_nullable": "YES",
                         "ordinal_position": 8,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "YES",
-                        "column_default": null
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "actual",
-                        "ordinal_position": 9,
                         "data_type": "text",
-                        "udt_name": "text",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 9,
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": "'1'::bigint",
                         "column_name": "occurrences",
-                        "ordinal_position": 10,
                         "data_type": "bigint",
-                        "udt_name": "int8",
                         "is_nullable": "NO",
-                        "column_default": "'1'::bigint"
+                        "ordinal_position": 10,
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "first_seen_at",
+                        "data_type": "timestamp with time zone",
+                        "is_nullable": "NO",
                         "ordinal_position": 11,
-                        "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
-                        "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "last_seen_at",
-                        "ordinal_position": 12,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 12,
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_parsing_drift_signals",
+                        "column_default": null,
                         "column_name": "expires_at",
-                        "ordinal_position": 13,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 13,
+                        "table_name": "prc_parsing_drift_signals",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     }
                 ],
                 "constraints": [
                     {
+                        "definition": "UNIQUE (dedup_key)",
+                        "name": "prc_parsing_drift_signals_dedup_key_unique",
                         "schema": "public",
                         "table_name": "prc_parsing_drift_signals",
-                        "name": "prc_parsing_drift_signals_dedup_key_unique",
-                        "type": "u",
-                        "definition": "UNIQUE (dedup_key)"
+                        "type": "u"
                     },
                     {
+                        "definition": "PRIMARY KEY (id)",
+                        "name": "prc_parsing_drift_signals_pkey",
                         "schema": "public",
                         "table_name": "prc_parsing_drift_signals",
-                        "name": "prc_parsing_drift_signals_pkey",
-                        "type": "p",
-                        "definition": "PRIMARY KEY (id)"
+                        "type": "p"
                     }
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_parsing_drift_signals",
+                        "indexdef": "CREATE UNIQUE INDEX prc_parsing_drift_signals_dedup_key_unique ON public.prc_parsing_drift_signals USING btree (dedup_key)",
                         "indexname": "prc_parsing_drift_signals_dedup_key_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_parsing_drift_signals_dedup_key_unique ON public.prc_parsing_drift_signals USING btree (dedup_key)"
+                        "schemaname": "public",
+                        "tablename": "prc_parsing_drift_signals"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_parsing_drift_signals",
+                        "indexdef": "CREATE INDEX prc_parsing_drift_signals_expires_at_idx ON public.prc_parsing_drift_signals USING btree (expires_at)",
                         "indexname": "prc_parsing_drift_signals_expires_at_idx",
-                        "indexdef": "CREATE INDEX prc_parsing_drift_signals_expires_at_idx ON public.prc_parsing_drift_signals USING btree (expires_at)"
+                        "schemaname": "public",
+                        "tablename": "prc_parsing_drift_signals"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_parsing_drift_signals",
+                        "indexdef": "CREATE INDEX prc_parsing_drift_signals_last_seen_idx ON public.prc_parsing_drift_signals USING btree (last_seen_at)",
                         "indexname": "prc_parsing_drift_signals_last_seen_idx",
-                        "indexdef": "CREATE INDEX prc_parsing_drift_signals_last_seen_idx ON public.prc_parsing_drift_signals USING btree (last_seen_at)"
+                        "schemaname": "public",
+                        "tablename": "prc_parsing_drift_signals"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_parsing_drift_signals",
+                        "indexdef": "CREATE UNIQUE INDEX prc_parsing_drift_signals_pkey ON public.prc_parsing_drift_signals USING btree (id)",
                         "indexname": "prc_parsing_drift_signals_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX prc_parsing_drift_signals_pkey ON public.prc_parsing_drift_signals USING btree (id)"
+                        "schemaname": "public",
+                        "tablename": "prc_parsing_drift_signals"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_parsing_drift_signals",
+                        "indexdef": "CREATE INDEX prc_parsing_drift_signals_severity_seen_idx ON public.prc_parsing_drift_signals USING btree (severity, last_seen_at)",
                         "indexname": "prc_parsing_drift_signals_severity_seen_idx",
-                        "indexdef": "CREATE INDEX prc_parsing_drift_signals_severity_seen_idx ON public.prc_parsing_drift_signals USING btree (severity, last_seen_at)"
+                        "schemaname": "public",
+                        "tablename": "prc_parsing_drift_signals"
                     }
                 ]
             },
@@ -25934,138 +25998,138 @@
                 ]
             },
             "prc_work_runtime_states": {
-                "owner": "Procurement",
-                "retention": "technical",
+                "owner": "Process work runtime state",
+                "retention": "runtime",
                 "definition": "CREATE TABLE public.prc_work_runtime_states (\n    id bigint NOT NULL,\n    work_id uuid NOT NULL,\n    namespace text NOT NULL,\n    state_key text DEFAULT ''::text NOT NULL,\n    payload jsonb NOT NULL,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n);",
                 "columns": [
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "column_default": "nextval('prc_work_runtime_states_id_seq'::regclass)",
                         "column_name": "id",
-                        "ordinal_position": 1,
                         "data_type": "bigint",
-                        "udt_name": "int8",
                         "is_nullable": "NO",
-                        "column_default": "nextval('prc_work_runtime_states_id_seq'::regclass)"
+                        "ordinal_position": 1,
+                        "table_name": "prc_work_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "int8"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "column_default": null,
                         "column_name": "work_id",
-                        "ordinal_position": 2,
                         "data_type": "uuid",
-                        "udt_name": "uuid",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 2,
+                        "table_name": "prc_work_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "uuid"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "column_default": null,
                         "column_name": "namespace",
+                        "data_type": "text",
+                        "is_nullable": "NO",
                         "ordinal_position": 3,
-                        "data_type": "text",
-                        "udt_name": "text",
-                        "is_nullable": "NO",
-                        "column_default": null
+                        "table_name": "prc_work_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "column_default": "''::text",
                         "column_name": "state_key",
-                        "ordinal_position": 4,
                         "data_type": "text",
-                        "udt_name": "text",
                         "is_nullable": "NO",
-                        "column_default": "''::text"
+                        "ordinal_position": 4,
+                        "table_name": "prc_work_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "text"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "column_default": null,
                         "column_name": "payload",
-                        "ordinal_position": 5,
                         "data_type": "jsonb",
-                        "udt_name": "jsonb",
                         "is_nullable": "NO",
-                        "column_default": null
+                        "ordinal_position": 5,
+                        "table_name": "prc_work_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "jsonb"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "column_default": null,
                         "column_name": "expires_at",
-                        "ordinal_position": 6,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "YES",
-                        "column_default": null
+                        "ordinal_position": 6,
+                        "table_name": "prc_work_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "created_at",
-                        "ordinal_position": 7,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 7,
+                        "table_name": "prc_work_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     },
                     {
-                        "table_schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "column_default": "CURRENT_TIMESTAMP",
                         "column_name": "updated_at",
-                        "ordinal_position": 8,
                         "data_type": "timestamp with time zone",
-                        "udt_name": "timestamptz",
                         "is_nullable": "NO",
-                        "column_default": "CURRENT_TIMESTAMP"
+                        "ordinal_position": 8,
+                        "table_name": "prc_work_runtime_states",
+                        "table_schema": "public",
+                        "udt_name": "timestamptz"
                     }
                 ],
                 "constraints": [
                     {
-                        "schema": "public",
-                        "table_name": "prc_work_runtime_states",
+                        "definition": "PRIMARY KEY (id)",
                         "name": "prc_work_runtime_states_pkey",
-                        "type": "p",
-                        "definition": "PRIMARY KEY (id)"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_work_runtime_states",
+                        "type": "p"
+                    },
+                    {
+                        "definition": "UNIQUE (work_id, namespace, state_key)",
                         "name": "prc_work_runtime_states_unique",
-                        "type": "u",
-                        "definition": "UNIQUE (work_id, namespace, state_key)"
-                    },
-                    {
                         "schema": "public",
                         "table_name": "prc_work_runtime_states",
+                        "type": "u"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE CASCADE",
                         "name": "prc_work_runtime_states_work_id_foreign",
-                        "type": "f",
-                        "definition": "FOREIGN KEY (work_id) REFERENCES prc_process_work(id) ON DELETE CASCADE"
+                        "schema": "public",
+                        "table_name": "prc_work_runtime_states",
+                        "type": "f"
                     }
                 ],
                 "indexes": [
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_work_runtime_states",
+                        "indexdef": "CREATE INDEX prc_work_runtime_states_expires_at_idx ON public.prc_work_runtime_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
                         "indexname": "prc_work_runtime_states_expires_at_idx",
-                        "indexdef": "CREATE INDEX prc_work_runtime_states_expires_at_idx ON public.prc_work_runtime_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)"
+                        "schemaname": "public",
+                        "tablename": "prc_work_runtime_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_work_runtime_states",
+                        "indexdef": "CREATE UNIQUE INDEX prc_work_runtime_states_pkey ON public.prc_work_runtime_states USING btree (id)",
                         "indexname": "prc_work_runtime_states_pkey",
-                        "indexdef": "CREATE UNIQUE INDEX prc_work_runtime_states_pkey ON public.prc_work_runtime_states USING btree (id)"
+                        "schemaname": "public",
+                        "tablename": "prc_work_runtime_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_work_runtime_states",
+                        "indexdef": "CREATE UNIQUE INDEX prc_work_runtime_states_unique ON public.prc_work_runtime_states USING btree (work_id, namespace, state_key)",
                         "indexname": "prc_work_runtime_states_unique",
-                        "indexdef": "CREATE UNIQUE INDEX prc_work_runtime_states_unique ON public.prc_work_runtime_states USING btree (work_id, namespace, state_key)"
+                        "schemaname": "public",
+                        "tablename": "prc_work_runtime_states"
                     },
                     {
-                        "schemaname": "public",
-                        "tablename": "prc_work_runtime_states",
+                        "indexdef": "CREATE INDEX prc_work_runtime_states_work_ns_idx ON public.prc_work_runtime_states USING btree (work_id, namespace)",
                         "indexname": "prc_work_runtime_states_work_ns_idx",
-                        "indexdef": "CREATE INDEX prc_work_runtime_states_work_ns_idx ON public.prc_work_runtime_states USING btree (work_id, namespace)"
+                        "schemaname": "public",
+                        "tablename": "prc_work_runtime_states"
                     }
                 ]
             },

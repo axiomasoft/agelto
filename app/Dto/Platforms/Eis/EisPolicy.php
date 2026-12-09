@@ -45,10 +45,31 @@ final readonly class EisPolicy
     /** @var array<string, string> */
     public array $stageRouteProfiles;
 
+    public string $listingTransport;
+
+    public string $listingDesktopRouteProfile;
+
+    public int $listingDesktopPollDeferSeconds;
+
+    public int $listingDesktopMaxAttempts;
+
+    public bool $listingDesktopAllowDirect;
+
+    public string $listingSourceMode;
+
+    public string $detailSourceMode;
+
+    public int $varnishEmptyRetrySeconds;
+
     public function __construct(Repository $config)
     {
         $root = $config->get('platforms.eis');
-        $this->keys($root, ['block_size', 'source_timezone', 'endpoints', 'listing_bounds', 'document_access_resolver', 'okpd2', 'documents_allowed_hosts'], 'platforms.eis', ['budgets', 'stage_route_profiles', 'readiness']);
+        $this->keys(
+            $root,
+            ['block_size', 'source_timezone', 'endpoints', 'listing_bounds', 'document_access_resolver', 'okpd2', 'documents_allowed_hosts'],
+            'platforms.eis',
+            ['budgets', 'stage_route_profiles', 'readiness', 'listing_transport', 'listing_desktop', 'listing_source_mode', 'detail_source_mode', 'varnish_empty_retry_seconds'],
+        );
         $reference = $root['okpd2'];
         $this->keys($reference, ['children_endpoint', 'root_external_id', 'root_level', 'max_requests'], 'platforms.eis.okpd2');
         foreach (['children_endpoint', 'root_external_id'] as $key) {
@@ -143,6 +164,62 @@ final readonly class EisPolicy
             $resolvedProfiles[$stage] = $profileKey;
         }
         $this->stageRouteProfiles = $resolvedProfiles;
+
+        $listingTransport = $root['listing_transport'] ?? 'http';
+        if (! is_string($listingTransport) || ! in_array($listingTransport, ['http', 'desktop_browser'], true)) {
+            throw new InvalidPlatformDefinition('platforms.eis.listing_transport: expected http or desktop_browser.');
+        }
+        $this->listingTransport = $listingTransport;
+
+        $desktop = $root['listing_desktop'] ?? [];
+        if (! is_array($desktop)) {
+            throw new InvalidPlatformDefinition('platforms.eis.listing_desktop: expected array.');
+        }
+        $this->keys($desktop, [], 'platforms.eis.listing_desktop', ['route_profile', 'poll_defer_seconds', 'max_attempts', 'allow_direct']);
+        $desktopRouteProfile = $desktop['route_profile'] ?? null;
+        if ($desktopRouteProfile === null || $desktopRouteProfile === '') {
+            $desktopRouteProfile = $this->stageRouteProfiles['listing'] ?? 'eis-listing';
+        }
+        if (! is_string($desktopRouteProfile) || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/D', $desktopRouteProfile) !== 1) {
+            throw new InvalidPlatformDefinition('platforms.eis.listing_desktop.route_profile: expected valid route profile key.');
+        }
+        $this->listingDesktopRouteProfile = $desktopRouteProfile;
+
+        $pollDeferSeconds = $desktop['poll_defer_seconds'] ?? 30;
+        if (! is_int($pollDeferSeconds) || $pollDeferSeconds < 5 || $pollDeferSeconds > 300) {
+            throw new InvalidPlatformDefinition('platforms.eis.listing_desktop.poll_defer_seconds: expected integer 5..300.');
+        }
+        $this->listingDesktopPollDeferSeconds = $pollDeferSeconds;
+
+        $desktopMaxAttempts = $desktop['max_attempts'] ?? 3;
+        if (! is_int($desktopMaxAttempts) || $desktopMaxAttempts < 1 || $desktopMaxAttempts > 10) {
+            throw new InvalidPlatformDefinition('platforms.eis.listing_desktop.max_attempts: expected integer 1..10.');
+        }
+        $this->listingDesktopMaxAttempts = $desktopMaxAttempts;
+
+        $allowDirect = $desktop['allow_direct'] ?? false;
+        if (! is_bool($allowDirect)) {
+            throw new InvalidPlatformDefinition('platforms.eis.listing_desktop.allow_direct: expected boolean.');
+        }
+        $this->listingDesktopAllowDirect = $allowDirect;
+
+        $listingSourceMode = $root['listing_source_mode'] ?? 'csv';
+        if (! is_string($listingSourceMode) || ! in_array($listingSourceMode, ['csv', 'rss'], true)) {
+            throw new InvalidPlatformDefinition('platforms.eis.listing_source_mode: expected csv or rss.');
+        }
+        $this->listingSourceMode = $listingSourceMode;
+
+        $detailSourceMode = $root['detail_source_mode'] ?? 'html';
+        if (! is_string($detailSourceMode) || ! in_array($detailSourceMode, ['html', 'xml_with_html_fallback', 'xml'], true)) {
+            throw new InvalidPlatformDefinition('platforms.eis.detail_source_mode: expected html, xml_with_html_fallback or xml.');
+        }
+        $this->detailSourceMode = $detailSourceMode;
+
+        $varnishRetry = $root['varnish_empty_retry_seconds'] ?? 4;
+        if (! is_int($varnishRetry) || $varnishRetry < 1 || $varnishRetry > 60) {
+            throw new InvalidPlatformDefinition('platforms.eis.varnish_empty_retry_seconds: expected integer 1..60.');
+        }
+        $this->varnishEmptyRetrySeconds = $varnishRetry;
     }
 
     private function budget(mixed $value, string $path): OriginBudgetPolicy

@@ -22,6 +22,7 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\LlmProviderFactory;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Services\Procurement\Proxyma\Catalog\SourceTargetProxymaSynchronizer;
 
 /**
  * Explicit idempotent `platform:sync-catalog`: запускается ПОСЛЕ migrations
@@ -38,6 +39,7 @@ final readonly class SourceCatalogSync
         private ControlRepository $controls,
         private ProcessTransaction $transaction,
         private LlmProviderFactory $providerFactory,
+        private SourceTargetProxymaSynchronizer $proxyma,
     ) {}
 
     /**
@@ -65,9 +67,12 @@ final readonly class SourceCatalogSync
         $this->ensureBaseTopology(self::platformScopes($catalog->platformCode));
         [$eventId, $projectionId] = [ProcessUuid::random(), ProcessUuid::random()];
 
-        return $this->transaction->run(fn (): CatalogSyncReport => $this->catalog->syncPlatform(
+        $report = $this->transaction->run(fn (): CatalogSyncReport => $this->catalog->syncPlatform(
             $platform->int('id'), $catalog, $this->policy, $eventId, $projectionId,
         ));
+        $this->proxyma->syncOwner($platform->int('id'), null);
+
+        return $report;
     }
 
     public function syncProvider(ProviderTargetDefinitions $catalog): CatalogSyncReport
@@ -79,7 +84,10 @@ final readonly class SourceCatalogSync
         ]);
         [$eventId, $projectionId] = [ProcessUuid::random(), ProcessUuid::random()];
 
-        return $this->transaction->run(fn (): CatalogSyncReport => $this->catalog->syncProvider($catalog, $this->policy, $eventId, $projectionId));
+        $report = $this->transaction->run(fn (): CatalogSyncReport => $this->catalog->syncProvider($catalog, $this->policy, $eventId, $projectionId));
+        $this->proxyma->syncOwner(null, $catalog->providerKey->value);
+
+        return $report;
     }
 
     /** @param list<ScopeDefinition> $scopes */
@@ -144,9 +152,14 @@ final readonly class SourceCatalogSync
     {
         [$eventId, $projectionId] = [ProcessUuid::random(), ProcessUuid::random()];
 
-        return $this->transaction->run(fn (): NetworkChangeResult => $this->catalog->retireTarget(
+        $result = $this->transaction->run(fn (): NetworkChangeResult => $this->catalog->retireTarget(
             $targetId, $expectedVersion, $actorId, $reason, $eventId, $projectionId,
         ));
+        if ($result->status->value === 'applied') {
+            $this->proxyma->retireSourceTarget($targetId);
+        }
+
+        return $result;
     }
 
     /**

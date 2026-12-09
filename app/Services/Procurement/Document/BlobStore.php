@@ -304,6 +304,59 @@ final readonly class BlobStore
     }
 
     /**
+     * Single-pass bounded read of a pre-catalogued blob with exact size and SHA-256 verification.
+     */
+    public function readVerifiedBytes(BlobReference $blob, int $maxBytes, ?ExecutionContext $execution = null): string
+    {
+        TransactionGuard::forbidActive('Object I/O');
+        if ($maxBytes < 1 || $blob->sizeBytes > $maxBytes) {
+            throw new BlobIntegrityMismatchException('Pre-catalogued blob exceeds allowed byte ceiling.');
+        }
+        $disk = $this->streamingReader(Storage::disk($blob->disk));
+        if (! $disk->exists($blob->objectKey)) {
+            throw new ArtifactUnavailable('Pre-catalogued blob object missing.');
+        }
+        $stream = $disk->readStream($blob->objectKey);
+        if (! is_resource($stream)) {
+            throw new ArtifactUnavailable('Pre-catalogued blob stream unavailable.');
+        }
+        try {
+            $context = hash_init('sha256');
+            $bytes = 0;
+            $buffer = '';
+            while (! feof($stream)) {
+                $execution?->tick();
+                $readLength = max(1, min(65536, $blob->sizeBytes - $bytes + 1));
+                $chunk = fread($stream, $readLength);
+                if ($chunk === false || ($chunk === '' && ! feof($stream))) {
+                    throw new ArtifactUnavailable('Pre-catalogued blob read failed.');
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $length = strlen($chunk);
+                $bytes += $length;
+                if ($bytes > $blob->sizeBytes || $bytes > $maxBytes) {
+                    throw new BlobIntegrityMismatchException('Pre-catalogued blob exceeds recorded size.');
+                }
+                hash_update($context, $chunk);
+                $buffer .= $chunk;
+            }
+            $actualHash = hash_final($context);
+            if ($bytes !== $blob->sizeBytes) {
+                throw new BlobIntegrityMismatchException('Pre-catalogued blob size mismatch (truncated object).');
+            }
+            if (! hash_equals($blob->hash->hex, $actualHash)) {
+                throw new BlobIntegrityMismatchException('Pre-catalogued blob SHA-256 mismatch.');
+            }
+
+            return $buffer;
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    /**
      * Single-pass verified stream copy from a staged artifact directly into a caller-provided sink.
      *
      * @param  resource  $sink

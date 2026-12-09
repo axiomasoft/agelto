@@ -82,6 +82,7 @@ final readonly class DesktopDownloadController
         return response()->json([
             'task' => [
                 'id' => $claimed['id'],
+                'task_kind' => $claimed['task_kind'],
                 'document_id' => $claimed['document_id'],
                 'source_url' => $claimed['source_url'],
                 'referer_url' => $claimed['referer_url'],
@@ -265,11 +266,15 @@ final readonly class DesktopDownloadController
                 return $this->jsonError('Temporary upload spool cannot be rewound.', 500, 'spool_rewind_failed');
             }
 
+            $taskKind = $preCheck['task_kind'] ?? 'document';
             $detectedMime = MimeDetector::of($prefix);
             $rawPlatform = $preCheck['platform_code'] ?? null;
             $platform = is_string($rawPlatform) && $rawPlatform !== '' ? new PlatformCode($rawPlatform) : null;
             if ($this->isDisallowedHtmlOrAnubis($detectedMime, $prefix, $platform)) {
                 return $this->jsonError('HTML or Anubis challenge payload rejected.', 422, 'anubis_or_html_payload');
+            }
+            if ($taskKind === 'listing_csv' && str_contains($prefix, "\0")) {
+                return $this->jsonError('Binary payload rejected for CSV listing task.', 422, 'invalid_csv_payload');
             }
 
             $disk = $this->locations->currentDocumentsDisk();
@@ -285,8 +290,15 @@ final readonly class DesktopDownloadController
 
             $resolvedFilename = $decodedFilename
                 ?? $this->sanitizeFilename($preCheck['expected_filename'] ?? '')
-                ?? 'document';
+                ?? ($taskKind === 'listing_csv' ? 'listing.csv' : 'document');
             $detectedExtension = DocumentExtensionDetector::fromContent($detectedMime, $prefix, $resolvedFilename);
+            $storedMime = $detectedMime;
+            if ($taskKind === 'listing_csv') {
+                $httpContentType = (string) $request->header('X-Http-Content-Type', '');
+                if (preg_match('/\bcharset\s*=\s*["\']?([a-zA-Z0-9_.:-]{1,32})["\']?/i', $httpContentType, $charsetMatch) === 1) {
+                    $storedMime .= '; charset='.$charsetMatch[1];
+                }
+            }
 
             $persisted = $this->tasks->markUploadedAndWakeWork(
                 taskId: $canonicalTaskId,
@@ -295,7 +307,7 @@ final readonly class DesktopDownloadController
                 leaseAttempt: $leaseAttempt,
                 verified: $verified,
                 filename: $resolvedFilename,
-                mime: $detectedMime,
+                mime: $storedMime,
                 transportTier: $transferMode,
             );
 

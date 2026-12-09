@@ -100,12 +100,126 @@ final readonly class DesktopDownloadTaskRepository
     }
 
     /**
+     * Идемпотентно ставит (или переиспользует активную) задачу браузерного скачивания CSV листинга для `work_id`.
+     *
+     * @param  array<string, mixed>  $contextPayload
+     */
+    public function enqueueListingCsvForWork(
+        ProcessUuid $workId,
+        string $platformCode,
+        string $sourceUrl,
+        ?string $refererUrl,
+        ?string $expectedFilename,
+        string $routeProfileKey,
+        int $maxBytes,
+        array $contextPayload = [],
+        ?string $taskId = null,
+    ): DesktopDownloadTask {
+        if ($maxBytes < 1) {
+            throw new \InvalidArgumentException('Desktop listing max_bytes must be positive.');
+        }
+        if (preg_match('/^[a-z0-9_-]{1,32}$/', $platformCode) !== 1) {
+            throw new \InvalidArgumentException('Desktop listing platform_code must be 1..32 lowercase letters, digits, hyphens or underscores.');
+        }
+        $encodedContext = json_encode($contextPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+
+        return $this->transactions->run(function () use (
+            $workId,
+            $platformCode,
+            $sourceUrl,
+            $refererUrl,
+            $expectedFilename,
+            $routeProfileKey,
+            $maxBytes,
+            $encodedContext,
+            $taskId,
+        ): DesktopDownloadTask {
+            LedgerRow::one('SELECT id FROM prc_process_work WHERE id = ? FOR NO KEY UPDATE', [$workId->value]);
+
+            $existingId = DB::table('prc_desktop_download_tasks')
+                ->where('work_id', $workId->value)
+                ->whereIn('status', ['pending', 'leased', 'uploaded'])
+                ->lockForUpdate()
+                ->value('id');
+
+            if (is_string($existingId)) {
+                return DesktopDownloadTask::query()->findOrFail($existingId);
+            }
+
+            $id = $taskId ?? (string) Str::uuid();
+            $inserted = DB::affectingStatement(
+                "INSERT INTO prc_desktop_download_tasks (
+                    id, work_id, task_kind, document_id, platform_code, context_payload,
+                    source_url, referer_url, expected_filename,
+                    route_profile_key, max_bytes, status, created_at, updated_at
+                ) VALUES (?, ?, ?, NULL, ?, ?::jsonb, ?, ?, ?, ?, ?, 'pending', clock_timestamp(), clock_timestamp())
+                ON CONFLICT (work_id) WHERE status IN ('pending', 'leased', 'uploaded') DO NOTHING",
+                [
+                    $id,
+                    $workId->value,
+                    DesktopDownloadTask::KIND_LISTING_CSV,
+                    $platformCode,
+                    $encodedContext,
+                    $sourceUrl,
+                    $refererUrl,
+                    $expectedFilename,
+                    $routeProfileKey,
+                    $maxBytes,
+                ],
+            );
+
+            if ($inserted === 1) {
+                return DesktopDownloadTask::query()->findOrFail($id);
+            }
+
+            $winnerId = DB::table('prc_desktop_download_tasks')
+                ->where('work_id', $workId->value)
+                ->whereIn('status', ['pending', 'leased', 'uploaded'])
+                ->value('id');
+
+            if (! is_string($winnerId)) {
+                throw new \LogicException("Expected active desktop listing task for work {$workId->value}.");
+            }
+
+            return DesktopDownloadTask::query()->findOrFail($winnerId);
+        });
+    }
+
+    public function latestListingTaskForWork(string $workId): ?LedgerRow
+    {
+        return LedgerRow::one(
+            "SELECT id, status, route_profile_key, source_url, attempts, uploaded_blob_id, uploaded_filename,
+                    uploaded_mime, uploaded_size_bytes, encode(uploaded_sha256, 'hex') AS uploaded_sha256_hex,
+                    error_code, error_detail, context_payload::text AS context_payload
+             FROM prc_desktop_download_tasks
+             WHERE work_id = ? AND task_kind = ?
+             ORDER BY CASE WHEN status IN ('pending', 'leased', 'uploaded') THEN 0 ELSE 1 END ASC,
+                      created_at DESC,
+                      id DESC
+             LIMIT 1",
+            [$workId, DesktopDownloadTask::KIND_LISTING_CSV],
+        );
+    }
+
+    public function countFailedListingTasksForWork(string $workId): int
+    {
+        return LedgerRow::one(
+            "SELECT count(*)::bigint AS total
+             FROM prc_desktop_download_tasks
+             WHERE work_id = ? AND task_kind = ? AND status = 'failed'",
+            [$workId, DesktopDownloadTask::KIND_LISTING_CSV],
+        )?->int('total') ?? 0;
+    }
+
+    /**
      * Атомарно забирает следующую pending или истёкшую leased задачу для указанного профиля станции.
      *
      * @return array{
      *     id: string,
      *     work_id: string,
-     *     document_id: int,
+     *     task_kind: string,
+     *     document_id: ?int,
+     *     platform_code: ?string,
      *     source_url: string,
      *     referer_url: ?string,
      *     expected_filename: ?string,
@@ -136,6 +250,10 @@ final readonly class DesktopDownloadTaskRepository
                 throw new \DomainException("Profile '{$profileName}' is not eligible for route pool '{$routeProfileKey}' ({$eligibility}).");
             }
 
+            $claimContext = $this->workstations->claimableRouteProfileContext($workstationId, $profileName, $routeProfileKey);
+            $poolKeys = $claimContext['pool_keys'];
+            $isDirectProfile = $claimContext['is_direct'];
+
             $activeLease = LedgerRow::one(
                 "SELECT id FROM prc_desktop_download_tasks
                  WHERE assigned_workstation_id = ? AND assigned_profile_name = ?
@@ -147,10 +265,15 @@ final readonly class DesktopDownloadTaskRepository
                 return null;
             }
 
+            $placeholders = implode(', ', array_fill(0, count($poolKeys), '?'));
+            $directFilterSql = $isDirectProfile
+                ? " AND (route_profile_key = 'direct' OR COALESCE((context_payload->>'allow_direct')::boolean, false) = true)"
+                : '';
+
             $claimed = LedgerRow::one(
                 "WITH candidate AS (
                     SELECT id FROM prc_desktop_download_tasks
-                    WHERE route_profile_key = ?
+                    WHERE route_profile_key IN ({$placeholders}){$directFilterSql}
                       AND (status = 'pending' OR (status = 'leased' AND lease_until <= clock_timestamp()))
                     ORDER BY created_at, id
                     LIMIT 1
@@ -166,11 +289,11 @@ final readonly class DesktopDownloadTaskRepository
                     updated_at = clock_timestamp()
                 FROM candidate
                 WHERE t.id = candidate.id
-                RETURNING t.id, t.work_id, t.document_id, t.source_url, t.referer_url,
+                RETURNING t.id, t.work_id, t.task_kind, t.document_id, t.platform_code, t.source_url, t.referer_url,
                           t.expected_filename, t.route_profile_key, t.max_bytes,
                           to_char(t.lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"') AS lease_until,
                           t.attempts",
-                [$routeProfileKey, $workstationId, $profileName, $leaseSeconds],
+                [...$poolKeys, $workstationId, $profileName, $leaseSeconds],
             );
 
             if ($claimed === null) {
@@ -180,7 +303,9 @@ final readonly class DesktopDownloadTaskRepository
             return [
                 'id' => $claimed->string('id'),
                 'work_id' => $claimed->string('work_id'),
-                'document_id' => $claimed->int('document_id'),
+                'task_kind' => $claimed->string('task_kind'),
+                'document_id' => $claimed->nullableInt('document_id'),
+                'platform_code' => $claimed->nullableString('platform_code'),
                 'source_url' => $claimed->string('source_url'),
                 'referer_url' => $claimed->nullableString('referer_url'),
                 'expected_filename' => $claimed->nullableString('expected_filename'),
@@ -252,7 +377,8 @@ final readonly class DesktopDownloadTaskRepository
      * @return array{
      *     outcome: 'ok'|'not_found'|'forbidden'|'conflict',
      *     work_id?: string,
-     *     document_id?: int,
+     *     task_kind?: string,
+     *     document_id?: ?int,
      *     platform_code?: ?string,
      *     max_bytes?: int,
      *     expected_filename?: ?string
@@ -261,10 +387,10 @@ final readonly class DesktopDownloadTaskRepository
     public function checkUploadOwnership(string $taskId, string $workstationId, string $profileName, int $leaseAttempt): array
     {
         $task = LedgerRow::one(
-            'SELECT t.id, t.work_id, t.document_id, t.expected_filename, t.max_bytes, t.status, t.attempts,
+            'SELECT t.id, t.work_id, t.task_kind, t.document_id, t.expected_filename, t.max_bytes, t.status, t.attempts,
                     t.assigned_workstation_id, t.assigned_profile_name,
                     (t.lease_until IS NOT NULL AND t.lease_until > clock_timestamp()) AS lease_active,
-                    pl.code AS platform_code
+                    COALESCE(t.platform_code, pl.code) AS platform_code
              FROM prc_desktop_download_tasks t
              LEFT JOIN prc_documents d ON d.id = t.document_id
              LEFT JOIN prc_platforms pl ON pl.id = d.platform_id
@@ -280,7 +406,8 @@ final readonly class DesktopDownloadTaskRepository
         return [
             'outcome' => 'ok',
             'work_id' => $task->string('work_id'),
-            'document_id' => $task->int('document_id'),
+            'task_kind' => $task->string('task_kind'),
+            'document_id' => $task->nullableInt('document_id'),
             'platform_code' => $task->nullableString('platform_code'),
             'max_bytes' => $task->int('max_bytes'),
             'expected_filename' => $task->nullableString('expected_filename'),
@@ -506,6 +633,22 @@ final readonly class DesktopDownloadTaskRepository
         if ($updated !== 1) {
             throw new \LogicException("Expected active uploaded desktop task for work {$workId} and blob {$blobId}.");
         }
+    }
+
+    /** Переводит загруженную задачу CSV листинга в `consumed` атомарно с закрытием блока (освобождает временный блоб для GC). */
+    public function markListingConsumedLocked(string $crawlBlockId): void
+    {
+        CallerTransaction::require('Desktop listing task consumption');
+
+        DB::update(
+            "UPDATE prc_desktop_download_tasks
+             SET status = 'consumed',
+                 updated_at = clock_timestamp()
+             WHERE task_kind = ?
+               AND status = 'uploaded'
+               AND work_id IN (SELECT id FROM prc_process_work WHERE crawl_block_id = ?)",
+            [DesktopDownloadTask::KIND_LISTING_CSV, $crawlBlockId],
+        );
     }
 
     /** @return 'not_found'|'forbidden'|'conflict'|null */

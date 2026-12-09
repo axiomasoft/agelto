@@ -35,6 +35,7 @@ status: living
 | Как выбирается способ разбора сметы | [Треки разбора смет](ai/estimate-tracks.md), [словари парсинга](ai/parsing-dictionaries.md) |
 | Как проверить, что правка не ухудшила разбор | [Golden Eval Gate](ai/golden-eval-gate.md) |
 | Как скачиваются документы, когда HTTP не проходит | [Desktop-воркер](desktop-worker.md) |
+| Как устроен сам портал ЕИС (`zakupki.gov.ru`, Anubis, Varnish, прокси) | [ЕИС: внутренняя кухня](eis/_index.md) |
 | Как запустить и проверить код | [Локальный запуск](getting-started.md), [команды](commands.md), [тестирование](process/testing.md), [CI](ci.md) |
 | Как готовится production-артефакт | [Docker production](docker/production.md), [модель релизов](process/deploy.md), [руководство оператора](../operators/production/deployment.md) |
 
@@ -51,6 +52,14 @@ status: living
 - [Барьеры дедупликации](parsing/dedup-barriers.md)
 - [Слои хранения](parsing/storage-layers.md)
 - [Запуск только с ключом API](parsing/api-key-only.md)
+
+## ЕИС (`zakupki.gov.ru`): внутренняя кухня
+
+- [Обзор и карта взаимодействия](eis/_index.md)
+- [Периметр защиты: сеть, TLS, Anubis и Varnish](eis/perimeter-and-anubis.md)
+- [Каналы данных и эндпоинты ЕИС](eis/channels-and-endpoints.md)
+- [Сеть, прокси и инфраструктура каналов](eis/network-and-proxies.md)
+- [Браузерный контур и Session-Broker](eis/browser-and-session-broker.md)
 
 ## Основа и интерфейсы
 

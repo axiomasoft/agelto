@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const EXTENSION_ID: &str = "dppclpdomednagohpngppiegpldkpofa";
 const ORIGIN: &str = "chrome-extension://dppclpdomednagohpngppiegpldkpofa/";
 const HOST: &str = "ru.agelto.desktop";
-const FALLBACK_EXTENSION_VERSION: &str = "1.2.0";
+const FALLBACK_EXTENSION_VERSION: &str = "1.2.1";
 pub const DEFAULT_MANAGED_POLICY_PATH: &str =
     "/etc/opt/yandex/browser/policies/managed/agelto-extension.json";
 
@@ -756,6 +756,15 @@ pub fn request_profile_stop(db_path: &Path, name: Option<&str>, all: bool) -> Re
     query_daemon_unix(db_path, &req, Duration::from_secs(20)).map_err(|e| anyhow::anyhow!(e))
 }
 
+pub fn request_sessions(db_path: &Path) -> Result<Value> {
+    query_daemon_unix(
+        db_path,
+        &json!({"sessions_list": true}),
+        Duration::from_secs(5),
+    )
+    .map_err(|e| anyhow::anyhow!(e))
+}
+
 pub async fn is_connected(db: &mut SqliteConnection, name: &str) -> Result<bool> {
     let row =
         sqlx::query("SELECT session, seen, unixepoch() AS now FROM desktop_profiles WHERE name=?")
@@ -867,7 +876,7 @@ async fn upsert_proxy_desired_in_tx(
     validate_no_secrets(payload)?;
     let mode = payload["mode"].as_str().unwrap_or("blocked");
     ensure!(
-        matches!(mode, "proxy" | "blocked"),
+        matches!(mode, "proxy" | "direct" | "blocked"),
         "invalid proxy mode {mode:?} for profile '{profile}'"
     );
     let desired = payload["generation"]
@@ -1020,7 +1029,7 @@ pub async fn set_proxy_desired_sync(db: &mut SqliteConnection, payload: Value) -
         incoming_profiles.insert(prof);
         let mode = item["mode"].as_str().unwrap_or("blocked");
         ensure!(
-            matches!(mode, "proxy" | "blocked"),
+            matches!(mode, "proxy" | "direct" | "blocked"),
             "invalid proxy mode {mode:?} for profile '{prof}'"
         );
         if mode == "proxy"
@@ -1120,7 +1129,7 @@ pub async fn proxy_status(db: &mut SqliteConnection) -> Result<Value> {
         let applied_gen = row.try_get::<Option<String>, _>("applied_generation")?;
         let apply_status = row.try_get::<String, _>("apply_status")?;
         let mode = row.try_get::<String, _>("mode")?;
-        let expected_status = if mode == "proxy" {
+        let expected_status = if matches!(mode.as_str(), "proxy" | "direct") {
             "applied"
         } else {
             "blocked"
@@ -1319,7 +1328,7 @@ pub async fn doctor(db: &mut SqliteConnection, db_path: &Path, browser: &Path) -
         let connected = connected_map.get(name).copied().unwrap_or(false);
         let gen_match = p["desired_generation"].is_string()
             && p["applied_generation"] == p["desired_generation"];
-        let is_synced = mode == "proxy" && status == "applied" && gen_match;
+        let is_synced = matches!(mode, "proxy" | "direct") && status == "applied" && gen_match;
         if is_synced {
             synced_proxies += 1;
         }
@@ -1546,7 +1555,7 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                         "proxy_auth_failed" | "proxy_conflict" | "apply_failed"
                     );
 
-                let target_status = if mode_str == "proxy" {
+                let target_status = if matches!(mode_str.as_str(), "proxy" | "direct") {
                     "applied"
                 } else {
                     "blocked"
@@ -1557,7 +1566,8 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
                         || (!same_gen_terminal_failure
                             && (applied_gen != desired_gen || status_str != target_status)));
 
-                let leaving_blocked = mode_str == "proxy" && status_str == "blocked";
+                let leaving_blocked =
+                    matches!(mode_str.as_str(), "proxy" | "direct") && status_str == "blocked";
 
                 if needs_apply {
                     if has_active_in_progress
@@ -1640,7 +1650,7 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
 
                 // Fail-closed: never hand out work if proxy is blocked, auth-failed, conflicted,
                 // needs RAM re-hydration, or not yet applied (except active card during pending_drain).
-                allow_work = (mode_str == "proxy"
+                allow_work = (matches!(mode_str.as_str(), "proxy" | "direct")
                     && status_str == "applied"
                     && applied_gen == desired_gen
                     && !needs_ram_rehydrate)
@@ -1800,6 +1810,19 @@ async fn handle(db: &mut SqliteConnection, path: &Path, name: &str, msg: &Value)
             .execute(&mut *db)
             .await?;
             Ok(json!({"stale": false, "applied_generation": incoming_gen, "status": status_str}))
+        }
+        Some("session_cookies") => {
+            let mut forwarded = msg.clone();
+            if let Some(obj) = forwarded.as_object_mut() {
+                obj.insert("profile".to_string(), json!(name));
+                obj.remove("id");
+            }
+            query_daemon_unix(
+                path,
+                &json!({"session_cookies": forwarded}),
+                Duration::from_secs(5),
+            )
+            .map_err(|e| anyhow::anyhow!(e))
         }
         Some(
             method @ ("download_headers"

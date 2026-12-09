@@ -36,6 +36,7 @@ final readonly class FetchOutcomeBridge
                 NetworkDeferralReason::RateLimit, NetworkDeferralReason::StatusRefreshBudget => DeferralReason::RateLimit,
                 NetworkDeferralReason::CapacityWait => DeferralReason::CapacityWait,
                 NetworkDeferralReason::SliceExhausted => DeferralReason::SliceExhausted,
+                NetworkDeferralReason::WaitingRemoteJob => DeferralReason::WaitingRemoteJob,
                 NetworkDeferralReason::TargetCooldown, NetworkDeferralReason::AttemptsExhausted,
                 NetworkDeferralReason::DependencyUnavailable => DeferralReason::TargetCooldown,
             };

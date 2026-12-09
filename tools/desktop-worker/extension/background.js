@@ -3,8 +3,9 @@ import {
     RedirectTracker,
     WorkTabRetryTracker,
     buildDownloadRefererRule,
-    buildRedirectAllowRule,
+    buildRedirectAllowRules,
     buildRedirectBlockRule,
+    buildSessionCookiePayload,
     buildWorkTabMediaBlockRule,
     evaluateTier2CompletionItem,
     filterProxyBypassList,
@@ -28,6 +29,7 @@ let heartbeatInFlight = null;
 let syncTimer = null;
 let reconnectTimer = null;
 let reconnectDelayMs = 500;
+let lastExportedCookieFingerprint = null;
 const authAttempts = new Map();
 
 // Active download job (max 1 concurrent download per browser profile)
@@ -35,6 +37,9 @@ const DNR_REFERER_RULE_ID = 910001;
 const DNR_REDIRECT_BLOCK_RULE_ID = 910002;
 const DNR_REDIRECT_ALLOW_RULE_ID = 910003;
 const DNR_WORK_TAB_MEDIA_BLOCK_RULE_ID = 910004;
+const DNR_REDIRECT_ALLOW_BASE_RULE_ID = 910010;
+const DNR_REDIRECT_ALLOW_MAX_RULES = 90;
+let activeRedirectAllowRuleIds = [];
 let activeDownloadJob = null; // { job, mode, challengeRetried, dnrRuleId, tier2DownloadId, tier2Completed, aborted, relativeFilename }
 let activeRedirectTracker = null;
 let tier2HeartbeatTimer = null;
@@ -235,6 +240,31 @@ function applyDesiredProxy(desired) {
                 return;
             }
 
+            if (desired.mode === 'direct') {
+                activeProxy = null;
+                authAttempts.clear();
+                await setProxySettings({ mode: 'direct' });
+                const check = await getProxySettings();
+                if (check.levelOfControl !== 'controlled_by_this_extension') {
+                    await request({
+                        method: 'proxy_ack',
+                        generation: desired.generation,
+                        status: 'proxy_conflict',
+                        error: 'levelOfControl=' + check.levelOfControl,
+                    });
+                    return;
+                }
+                transientBlocked = false;
+                appliedGeneration = desired.generation;
+                await request({
+                    method: 'proxy_ack',
+                    generation: desired.generation,
+                    status: 'applied',
+                    error: null,
+                });
+                return;
+            }
+
             if (desired.mode === 'proxy' && desired.proxy) {
                 const { scheme, host, port: proxyPort, username, password } = desired.proxy;
                 if (!['http', 'https'].includes(scheme) || !host || !Number.isInteger(proxyPort)) {
@@ -396,32 +426,61 @@ export async function setDownloadRefererRule(targetUrl, refererUrl, resourceType
     const allowHttp = isLoopbackHttpUrl(targetUrl);
     const refRule = buildDownloadRefererRule(DNR_REFERER_RULE_ID, targetUrl, refererUrl, resourceTypes);
     if (refRule) addRules.push(refRule);
-    const allowRule = buildRedirectAllowRule(
-        DNR_REDIRECT_ALLOW_RULE_ID,
+    const allowRules = buildRedirectAllowRules(
+        DNR_REDIRECT_ALLOW_BASE_RULE_ID,
         targetUrl,
         allowedHosts,
         resourceTypes,
         allowHttp,
-    );
-    if (allowRule) addRules.push(allowRule);
+    ).slice(0, DNR_REDIRECT_ALLOW_MAX_RULES);
+    for (const rule of allowRules) {
+        addRules.push(rule);
+    }
     const blockRule = buildRedirectBlockRule(DNR_REDIRECT_BLOCK_RULE_ID, allowedHosts, resourceTypes, targetUrl);
     if (blockRule) addRules.push(blockRule);
     if (addRules.length === 0) return false;
+    const removeIds = [
+        DNR_REFERER_RULE_ID,
+        DNR_REDIRECT_BLOCK_RULE_ID,
+        DNR_REDIRECT_ALLOW_RULE_ID,
+        ...allowRules.map(r => r.id),
+    ];
     await api.updateSessionRules({
-        removeRuleIds: [DNR_REFERER_RULE_ID, DNR_REDIRECT_BLOCK_RULE_ID, DNR_REDIRECT_ALLOW_RULE_ID],
+        removeRuleIds: removeIds,
         addRules,
     });
+    activeRedirectAllowRuleIds = allowRules.map(r => r.id);
     return true;
 }
 
 async function clearDownloadRefererRule(dnrApi = null) {
     const api = dnrApi || (typeof chrome !== 'undefined' ? chrome.declarativeNetRequest : undefined);
     if (!api?.updateSessionRules) return;
+    const removeIds = new Set([
+        DNR_REFERER_RULE_ID,
+        DNR_REDIRECT_BLOCK_RULE_ID,
+        DNR_REDIRECT_ALLOW_RULE_ID,
+        ...activeRedirectAllowRuleIds,
+    ]);
+    try {
+        if (typeof api.getSessionRules === 'function') {
+            const existing = await api.getSessionRules();
+            for (const rule of existing || []) {
+                if (
+                    rule?.id >= DNR_REDIRECT_ALLOW_BASE_RULE_ID
+                    && rule.id < DNR_REDIRECT_ALLOW_BASE_RULE_ID + DNR_REDIRECT_ALLOW_MAX_RULES
+                ) {
+                    removeIds.add(rule.id);
+                }
+            }
+        }
+    } catch {}
     try {
         await api.updateSessionRules({
-            removeRuleIds: [DNR_REFERER_RULE_ID, DNR_REDIRECT_BLOCK_RULE_ID, DNR_REDIRECT_ALLOW_RULE_ID],
+            removeRuleIds: [...removeIds],
         });
     } catch {}
+    activeRedirectAllowRuleIds = [];
 }
 
 export async function syncWorkTabMediaBlockRule(dnrApi = null) {
@@ -1065,6 +1124,10 @@ function heartbeat() {
         // DW-5: strictly fail-closed proxyOk (missing proxy.status or reply.error -> false).
         const proxyOk = isProxyStatusAllowed(reply);
 
+        if (!reply.error && proxyOk && typeof chrome !== 'undefined' && chrome.cookies?.getAll) {
+            syncSessionCookies().catch(() => {});
+        }
+
         let tabProblem = false;
         if (!reply.error && proxyOk && !reply.data?.maintenance) {
             if (reply.data?.work) {
@@ -1086,6 +1149,27 @@ function heartbeat() {
         heartbeatInFlight = null;
     });
     return heartbeatInFlight;
+}
+
+async function syncSessionCookies() {
+    if (typeof chrome === 'undefined' || !chrome.cookies?.getAll) return;
+    const cookies = await chrome.cookies.getAll({ domain: 'zakupki.gov.ru' }).catch(() => null);
+    if (!Array.isArray(cookies) || cookies.length === 0) return;
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : null;
+    const payload = buildSessionCookiePayload(cookies, 'zakupki.gov.ru', ua);
+    if (!payload) return;
+    const key = `${appliedGeneration ?? ''}|${payload.fingerprint}`;
+    if (key === lastExportedCookieFingerprint) return;
+    const reply = await request({
+        method: 'session_cookies',
+        domain: payload.domain,
+        cookie_header: payload.cookie_header,
+        user_agent: payload.user_agent,
+        expires_at: payload.expires_at,
+    }).catch(() => null);
+    if (reply && !reply.error) {
+        lastExportedCookieFingerprint = key;
+    }
 }
 
 function ensureAlarm() {

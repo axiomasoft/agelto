@@ -88,4 +88,35 @@ test('каталог ЕИС сохраняет общие и помаршрут�
     Http::assertNothingSent();
 });
 
+test('platform:sync-catalog материализует pxm_targets, prc_proxyma_target_links, pxm_target_health, pxm_route_target_health и global:system', function (): void {
+    NetworkFixtures::platform('eis');
+    $routeId = ProcessUuid::random()->value;
+    DB::table('pxm_routes')->insert([
+        'id' => $routeId,
+        'tenant_key' => 'system',
+        'route_key' => 'sync-test-direct',
+        'kind' => 'direct',
+        'enabled' => true,
+        'egress_key' => 'sync-test-direct-egress',
+        'conservative_pool' => false,
+        'shared_grant' => false,
+        'revision' => 1,
+    ]);
+
+    app(SourceCatalogSync::class)->syncRegistered(['eis']);
+
+    $sourceIds = DB::table('prc_source_targets')->whereNull('retired_at')->pluck('id')->all();
+    expect($sourceIds)->not->toBeEmpty()
+        ->and(DB::table('pxm_policy_heads')->where('tenant_key', 'system')->where('scope_key', 'global:system')->exists())->toBeTrue()
+        ->and(DB::table('prc_proxyma_target_links')->whereIn('source_target_id', $sourceIds)->count())->toBe(count($sourceIds))
+        ->and(DB::table('pxm_targets')->where('tenant_key', 'system')->whereIn('id', $sourceIds)->count())->toBe(count($sourceIds))
+        ->and(DB::table('pxm_target_health')->where('tenant_key', 'system')->whereIn('target_id', $sourceIds)->count())->toBe(count($sourceIds))
+        ->and(DB::table('pxm_route_target_health')->where('tenant_key', 'system')->where('route_id', $routeId)->whereIn('target_id', $sourceIds)->count())->toBe(count($sourceIds));
+
+    // Повторный sync идемпотентен и не плодит дублей.
+    app(SourceCatalogSync::class)->syncRegistered(['eis']);
+    expect(DB::table('pxm_policy_heads')->where('tenant_key', 'system')->where('scope_key', 'global:system')->count())->toBe(1)
+        ->and(DB::table('prc_proxyma_target_links')->whereIn('source_target_id', $sourceIds)->count())->toBe(count($sourceIds));
+});
+
 pest()->group('source-catalog-lifecycle');

@@ -5,7 +5,9 @@ import {
     WorkTabRetryTracker,
     buildDownloadRefererRule,
     buildRedirectAllowRule,
+    buildRedirectAllowRules,
     buildRedirectBlockRule,
+    buildSessionCookiePayload,
     buildWorkTabMediaBlockRule,
     evaluateTier2CompletionItem,
     filterProxyBypassList,
@@ -441,11 +443,46 @@ test('DNR allowlist uses exact-host anchored regexFilter with isUrlFilterCaseSen
         },
     });
     assert.equal(ok, true);
-    assert.equal(capturedUpdate.addRules.length, 3);
     const refRule = capturedUpdate.addRules.find(r => r.action.type === 'modifyHeaders');
-    const alRule = capturedUpdate.addRules.find(r => r.action.type === 'allow');
+    const alRules = capturedUpdate.addRules.filter(r => r.action.type === 'allow');
     const blRule = capturedUpdate.addRules.find(r => r.action.type === 'block');
-    assert.ok(refRule.priority > alRule.priority && alRule.priority > blRule.priority);
+    assert.ok(refRule && blRule && alRules.length >= 1);
+    for (const alRule of alRules) {
+        assert.ok(refRule.priority > alRule.priority && alRule.priority > blRule.priority);
+        assert.equal('regexFilter' in alRule.condition, false, 'urlFilter rules avoid Chrome 2KB RE2 limit');
+        assert.equal(typeof alRule.condition.urlFilter, 'string');
+    }
+});
+
+test('DNR rules stay within Chrome 2KB RE2 limit for long EIS listing CSV URLs', () => {
+    const longParams = Array.from({ length: 120 }, (_, i) => `param${i}=value_${i}`).join('&');
+    const longCsvUrl = `https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?${longParams}`;
+    assert.ok(longCsvUrl.length > 1000);
+
+    const refRule = buildDownloadRefererRule(910001, longCsvUrl, 'https://zakupki.gov.ru/', ['xmlhttprequest', 'other']);
+    assert.ok(refRule);
+    assert.equal(refRule.condition.urlFilter, `|${longCsvUrl}|`);
+    assert.equal('regexFilter' in refRule.condition, false);
+
+    const allowRules = buildRedirectAllowRules(
+        910010,
+        longCsvUrl,
+        ['zakupki.gov.ru', 'filestore.zakupki.gov.ru', 'epz.zakupki.gov.ru', 'storage.zakupki.gov.ru'],
+        ['xmlhttprequest', 'other'],
+        false,
+    );
+    assert.ok(allowRules.length >= 10);
+    const matchesUrlFilter = (url) => allowRules.some(r => {
+        const f = r.condition.urlFilter;
+        return f.startsWith('|') && url.startsWith(f.slice(1));
+    });
+    assert.equal(matchesUrlFilter(longCsvUrl), true);
+    assert.equal(matchesUrlFilter('https://filestore.zakupki.gov.ru/blob.zip'), true);
+    assert.equal(matchesUrlFilter('http://127.0.0.1:45678/v1/jobs/1/chunks/0'), true);
+    assert.equal(matchesUrlFilter('https://evil.zakupki.gov.ru/steal'), false);
+    assert.equal(matchesUrlFilter('https://zakupki.gov.ru.evil.com/steal'), false);
+    assert.equal(matchesUrlFilter('https://zakupki.gov.ru@evil.com/steal'), false);
+    assert.equal(matchesUrlFilter('http://zakupki.gov.ru/downgrade'), false);
 });
 
 test('Tier-1 stalled stream triggers no-progress stall AbortController and recommends Tier-2 fallback', async () => {
@@ -874,4 +911,31 @@ test('ensureWorkTab attaches image/media/font DNR block rule before navigating o
     assert.equal(events.filter(e => e.op === 'dnr').length, prevDnrCount);
 
     _setTestState({ resetPort: true, downloadJob: null, clearWorkTabs: true });
+});
+
+test('buildSessionCookiePayload exports Anubis JWT session cookies strictly when auth token is present', () => {
+    assert.equal(buildSessionCookiePayload([]), null);
+    assert.equal(
+        buildSessionCookiePayload([{ name: 'session-cookie', value: 'abc', expirationDate: 1900000000 }]),
+        null,
+        'without anubis-auth cookie, session must not be exported',
+    );
+    const payload = buildSessionCookiePayload(
+        [
+            { name: 'session-cookie', value: 'xyz' },
+            { name: 'techaro.lol-anubis-auth-347ddb4a', value: 'hdr.pay.sig', expirationDate: 1800000123.9 },
+            { name: 'bad;name', value: 'ignored' },
+        ],
+        'zakupki.gov.ru',
+        'Mozilla/5.0 YaBrowser',
+    );
+    assert.ok(payload);
+    assert.equal(payload.domain, 'zakupki.gov.ru');
+    assert.equal(payload.anubis_auth_present, true);
+    assert.equal(payload.expires_at, 1800000123);
+    assert.equal(payload.user_agent, 'Mozilla/5.0 YaBrowser');
+    assert.equal(
+        payload.cookie_header,
+        'session-cookie=xyz; techaro.lol-anubis-auth-347ddb4a=hdr.pay.sig',
+    );
 });

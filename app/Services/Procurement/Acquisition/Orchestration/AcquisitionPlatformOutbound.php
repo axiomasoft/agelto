@@ -15,8 +15,10 @@ use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Diagnostics\ResponseAssessment;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Services\Procurement\Network\UrlPolicy;
+use App\Services\Procurement\Platform\Contracts\DesktopListingTransport;
 use App\Services\Procurement\Platform\Contracts\PlatformOutbound;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
@@ -53,6 +55,56 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
         }
 
         return $result;
+    }
+
+    public function desktopListingTransport(DesktopListingTransport $inner): DesktopListingTransport
+    {
+        return new readonly class($inner, $this->work, $this->owner) implements DesktopListingTransport
+        {
+            public function __construct(
+                private DesktopListingTransport $inner,
+                private ExecutionContext|OutboundExecutionContext $work,
+                private ExecutionContext|OutboundExecutionContext $owner,
+            ) {}
+
+            public function fetch(
+                OutboundRequestPlan $plan,
+                ExecutionContext $context,
+                string $platformCode,
+                string $routeProfileKey,
+                ?string $refererUrl = null,
+                ?string $expectedFilename = null,
+                bool $allowDirect = false,
+                int $pollDeferSeconds = 30,
+                int $maxAttempts = 3,
+            ): TransportOutcome {
+                if ($context !== $this->work) {
+                    throw new \LogicException('Acquisition cannot replace its execution owner.');
+                }
+                $context->tick();
+                $result = $this->inner->fetch(
+                    plan: $plan,
+                    context: $context,
+                    platformCode: $platformCode,
+                    routeProfileKey: $routeProfileKey,
+                    refererUrl: $refererUrl,
+                    expectedFilename: $expectedFilename,
+                    allowDirect: $allowDirect,
+                    pollDeferSeconds: $pollDeferSeconds,
+                    maxAttempts: $maxAttempts,
+                );
+                if ($result instanceof TransportSucceeded) {
+                    $this->owner->recordSuccessfulRequest($result->physicalRequestId ?? throw new \LogicException('Missing desktop listing task receipt.'));
+                }
+
+                return $result;
+            }
+
+            public function reject(ProcessUuid $taskId, string $errorCode, string $detail): void
+            {
+                $this->inner->reject($taskId, $errorCode, $detail);
+            }
+        };
     }
 
     public function rejection(FetchItemRejected $rejection): FetchItemRejected

@@ -15,6 +15,7 @@ export default defineConfig({
         'operators/panel/_index.md': 'operators/panel/index.md',
         'workflow/parsing/_index.md': 'workflow/parsing/index.md',
         'dev/parsing/_index.md': 'dev/parsing/index.md',
+        'dev/eis/_index.md': 'dev/eis/index.md',
     },
     title: 'Agelto',
     description: 'Рабочая документация Agelto: процессы, эксплуатация и разработка',
@@ -146,6 +147,16 @@ export default defineConfig({
                         { text: 'Барьеры дедупликации', link: '/dev/parsing/dedup-barriers' },
                         { text: 'Слои хранения', link: '/dev/parsing/storage-layers' },
                         { text: 'Запуск только с ключом API', link: '/dev/parsing/api-key-only' },
+                    ],
+                },
+                {
+                    text: 'ЕИС (zakupki.gov.ru)',
+                    items: [
+                        { text: 'Внутренняя кухня ЕИС', link: '/dev/eis/' },
+                        { text: 'Периметр: TLS, Anubis, Varnish', link: '/dev/eis/perimeter-and-anubis' },
+                        { text: 'Каналы данных и эндпоинты', link: '/dev/eis/channels-and-endpoints' },
+                        { text: 'Сеть, прокси и RU VDS', link: '/dev/eis/network-and-proxies' },
+                        { text: 'Браузер и Session-Broker', link: '/dev/eis/browser-and-session-broker' },
                     ],
                 },
                 {
