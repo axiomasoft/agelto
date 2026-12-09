@@ -28,6 +28,8 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -189,46 +191,167 @@ def check_sticky_ip(proxy_url: str, attempts: int = 3) -> dict[str, Any]:
     }
 
 
+def _curl_json(url: str, timeout: int = 6) -> dict[str, Any] | None:
+    proc = subprocess.run(["curl", "-sS", "-m", str(timeout), url], capture_output=True, text=True)
+    if proc.returncode != 0 or not proc.stdout.strip().startswith("{"):
+        return None
+    try:
+        data = json.loads(proc.stdout)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _extract_whois_fields(records: list[Any], keys: set[str]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for rec in records or []:
+        if not isinstance(rec, list):
+            continue
+        for item in rec:
+            if not isinstance(item, dict):
+                continue
+            k = str(item.get("key", "")).lower()
+            v = str(item.get("value", "")).strip()
+            if k in keys and v and k not in found:
+                found[k] = v
+    return found
+
+
 def inspect_ip_reputation(ip: str) -> dict[str, Any]:
     info: dict[str, Any] = {"ip": ip}
-    # RIPE RDAP (status: ASSIGNED PA vs LEGACY)
-    rdap = subprocess.run(
-        ["curl", "-sS", "-m", "6", f"https://rdap.db.ripe.net/ip/{ip}"],
-        capture_output=True,
-        text=True,
-    )
-    if rdap.returncode == 0 and rdap.stdout.strip().startswith("{"):
-        try:
-            d = json.loads(rdap.stdout)
-            info["ripe_type"] = d.get("type")
-            info["ripe_country"] = d.get("country")
-            info["ripe_name"] = d.get("name")
-            info["ripe_range"] = f"{d.get('startAddress')}-{d.get('endAddress')}"
-        except Exception:
-            pass
 
-    # ip-api.com (country, city, ASN)
-    geo = subprocess.run(
-        [
-            "curl",
-            "-sS",
-            "-m",
-            "6",
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_rdap = pool.submit(_curl_json, f"https://rdap.db.ripe.net/ip/{ip}")
+        f_geo = pool.submit(
+            _curl_json,
             f"http://ip-api.com/json/{ip}?fields=status,countryCode,city,isp,as,hosting,proxy",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if geo.returncode == 0 and geo.stdout.strip().startswith("{"):
-        try:
-            g = json.loads(geo.stdout)
-            if g.get("status") == "success":
-                info["country"] = g.get("countryCode")
-                info["city"] = g.get("city")
-                info["as"] = g.get("as")
-                info["isp"] = g.get("isp")
-        except Exception:
-            pass
+        )
+        f_net = pool.submit(_curl_json, f"https://stat.ripe.net/data/network-info/data.json?resource={ip}")
+        f_rir = pool.submit(_curl_json, f"https://stat.ripe.net/data/rir-geo/data.json?resource={ip}")
+
+        rdap = f_rdap.result()
+        geo = f_geo.result()
+        net = f_net.result()
+        rir = f_rir.result()
+
+    if rdap:
+        info["ripe_type"] = rdap.get("type")
+        info["ripe_country"] = rdap.get("country")
+        info["ripe_name"] = rdap.get("name")
+        info["ripe_range"] = f"{rdap.get('startAddress')}-{rdap.get('endAddress')}"
+
+    if geo and geo.get("status") == "success":
+        info["country"] = geo.get("countryCode")
+        info["city"] = geo.get("city")
+        info["as"] = geo.get("as")
+        info["isp"] = geo.get("isp")
+
+    if rir:
+        locs = (rir.get("data") or {}).get("located_resources") or []
+        if locs and isinstance(locs[0], dict):
+            info["rir_geo_country"] = locs[0].get("location")
+
+    prefix = None
+    asn = None
+    if net:
+        ndata = net.get("data") or {}
+        prefix = ndata.get("prefix")
+        asns = ndata.get("asns") or []
+        asn = str(asns[0]) if asns else None
+        if prefix:
+            info["bgp_prefix"] = prefix
+        if asn:
+            info["asn"] = f"AS{asn}"
+
+    if prefix and asn:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_as_whois = pool.submit(
+                _curl_json, f"https://stat.ripe.net/data/whois/data.json?resource=AS{asn}"
+            )
+            f_transfers = pool.submit(
+                _curl_json,
+                f"https://stat.ripe.net/data/transfer-history/data.json?resource={urllib.parse.quote(prefix, safe='')}",
+            )
+            f_rpki = pool.submit(
+                _curl_json,
+                f"https://stat.ripe.net/data/rpki-validation/data.json?resource={asn}&prefix={urllib.parse.quote(prefix, safe='')}",
+            )
+            as_whois = f_as_whois.result()
+            transfers = f_transfers.result()
+            rpki = f_rpki.result()
+
+        if as_whois:
+            wdata = as_whois.get("data") or {}
+            org_fields = _extract_whois_fields(
+                wdata.get("records") or [],
+                {"country", "org", "org-name", "as-name", "descr"},
+            )
+            org_handle = org_fields.get("org")
+            if org_handle:
+                info["asn_org_handle"] = org_handle
+                ent = _curl_json(
+                    f"https://rdap.db.ripe.net/entity/{urllib.parse.quote(org_handle, safe='')}"
+                )
+                if ent:
+                    if ent.get("country"):
+                        info["asn_country"] = str(ent["country"]).upper()
+                    vcard = (ent.get("vcardArray") or [None, []])[1]
+                    for item in vcard if isinstance(vcard, list) else []:
+                        if not isinstance(item, list) or len(item) < 4:
+                            continue
+                        if item[0] == "fn" and isinstance(item[3], str) and item[3].strip():
+                            info["asn_org"] = item[3].strip()
+                        elif item[0] == "adr" and isinstance(item[1], dict) and item[1].get("label"):
+                            adr = " ".join(str(item[1]["label"]).split())
+                            info["asn_address"] = adr
+                            if "asn_country" not in info:
+                                adr_up = adr.upper()
+                                if "RUSSIAN FEDERATION" in adr_up or "RUSSIA" in adr_up:
+                                    info["asn_country"] = "RU"
+                                elif any(k in adr_up for k in ("LONDON", "UNITED KINGDOM", "GREAT BRITAIN")):
+                                    info["asn_country"] = "GB"
+                                elif any(k in adr_up for k in ("DUBAI", "UNITED ARAB EMIRATES", "UAE")):
+                                    info["asn_country"] = "AE"
+                                elif any(k in adr_up for k in ("BISHKEK", "KYRGYZ")):
+                                    info["asn_country"] = "KG"
+                                elif any(k in adr_up for k in ("CHISINAU", "MOLDOVA")):
+                                    info["asn_country"] = "MD"
+                                elif any(k in adr_up for k in ("AMSTERDAM", "NETHERLANDS")):
+                                    info["asn_country"] = "NL"
+            if "asn_country" not in info and org_fields.get("country"):
+                info["asn_country"] = org_fields["country"].upper()
+            if "asn_org" not in info:
+                if org_fields.get("org-name"):
+                    info["asn_org"] = org_fields["org-name"]
+                elif org_fields.get("descr"):
+                    info["asn_org"] = org_fields["descr"]
+
+        if rpki:
+            status = (rpki.get("data") or {}).get("status")
+            if status:
+                info["rpki_status"] = status
+
+        if transfers:
+            tdata = (transfers.get("data") or {}).get("transfers") or []
+            cutoff = datetime.now(timezone.utc) - timedelta(days=730)
+            recent_foreign: list[str] = []
+            for tr in tdata:
+                if not isinstance(tr, dict):
+                    continue
+                ts = str(tr.get("timestamp") or "")
+                src_cc = str((tr.get("source_organization") or {}).get("country") or "").upper()
+                dst_cc = str((tr.get("recipient_organization") or {}).get("country") or "").upper()
+                try:
+                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                except Exception:
+                    continue
+                if dt >= cutoff and src_cc and src_cc != "RU" and dst_cc == "RU":
+                    recent_foreign.append(f"{src_cc}->{dst_cc} ({ts[:10]})")
+            if recent_foreign:
+                info["recent_foreign_transfers"] = recent_foreign
+
     return info
 
 
@@ -277,16 +400,35 @@ def run_preflight(label: str, proxy_url: str, ca_path: Path) -> dict[str, Any]:
         report["verdict"] = "FAIL"
         report["issues"].append(f"Rotating IP detected ({sticky['ips']}): breaks Anubis JWT")
 
-    # 3. RIPE RDAP & ASN reputation
+    # 3. RIPE RDAP, RIPEstat (ASN country, transfer-history, RPKI, rir-geo) & GeoIP reputation
     if sticky.get("ip"):
         rep = inspect_ip_reputation(sticky["ip"])
         report["reputation"] = rep
         if rep.get("country") and rep["country"] != "RU":
             report["verdict"] = "FAIL"
             report["issues"].append(f"Exit IP country is {rep['country']}, expected RU")
-        if rep.get("ripe_type") == "LEGACY":
+        if rep.get("rir_geo_country") and rep["rir_geo_country"] != "RU":
+            report["verdict"] = "FAIL"
+            report["issues"].append(f"RIPEstat rir-geo is {rep['rir_geo_country']}, expected RU")
+        if rep.get("asn_country") and rep["asn_country"] != "RU":
             report["warnings"].append(
-                "RIPE prefix status is LEGACY (higher risk of Rostelecom/EIS geo-DROP)"
+                f"Announcing ASN country is {rep['asn_country']} (non-RU LIR/org: {rep.get('asn_org', '-')}) — high risk of Rostelecom/EIS DROP"
+            )
+        if rep.get("ripe_type") in ("LEGACY", "EARLY-REGISTRATION"):
+            report["warnings"].append(
+                f"RIPE prefix status is {rep['ripe_type']} (higher risk of Rostelecom/EIS geo-DROP)"
+            )
+        if rep.get("recent_foreign_transfers"):
+            report["warnings"].append(
+                f"Recent foreign IPv4 transfer (<24m): {', '.join(rep['recent_foreign_transfers'])}"
+            )
+        if rep.get("rpki_status") == "invalid":
+            report["verdict"] = "FAIL"
+            report["issues"].append("RPKI validation status is INVALID")
+        broker_blob = f"{rep.get('ripe_name', '')} {rep.get('asn_org', '')}".lower()
+        if any(marker in broker_blob for marker in ("ipmarket", "fzco", "power-servers")):
+            report["warnings"].append(
+                f"Possible leased IP-broker range detected ({rep.get('ripe_name') or rep.get('asn_org')})"
             )
 
     # 4. Strict TLS check on rus-ssl.zakupki.gov.ru
@@ -390,14 +532,17 @@ def main() -> int:
     else:
         for rep in reports:
             ip = rep.get("sticky_ip", {}).get("ip") or "-"
-            as_info = rep.get("reputation", {}).get("as") or "-"
-            ripe_type = rep.get("reputation", {}).get("ripe_type") or "-"
+            rinfo = rep.get("reputation") or {}
+            as_info = rinfo.get("as") or rinfo.get("asn") or "-"
+            ripe_type = rinfo.get("ripe_type") or "-"
+            rpki = rinfo.get("rpki_status") or "-"
+            asn_cc = rinfo.get("asn_country") or "-"
             eis = rep.get("zakupki_home", {})
             anubis = eis.get("anubis") or {}
             diff = anubis.get("difficulty", "-")
             print(
                 f"[{rep['verdict']}] {rep['label']} ({rep['proxy']}) | "
-                f"exit={ip} ({ripe_type}, {as_info}) | "
+                f"exit={ip} ({ripe_type}, as_cc={asn_cc}, rpki={rpki}, {as_info}) | "
                 f"eis={eis.get('http_code', 'ERR')} ({eis.get('time_s', '-')}s, anubis_d={diff})"
             )
             for issue in rep["issues"]:

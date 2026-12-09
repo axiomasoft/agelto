@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Быстрая настройка прокси (SOCKS5 + опционально HTTP) на чистом российском Ubuntu/Debian VDS
-# под профиль Agelto / ЕИС (IPv4-only, maxconn 256, UFW allowlist, 1 IP = 1 выделенный выход).
+# Быстрая настройка приватного прокси (SOCKS5 + опционально HTTP) на чистом российском Ubuntu/Debian VDS
+# под профиль Agelto / ЕИС (IPv4-only, maxconn 256, UFW DROP allowlist против Active Probing, 1 IP = 1 выход).
+#
+# Режимы установки:
+#   --mode auto   (по умолчанию): на VDS с <900 МБ RAM (например, Sprintbox 0.6 ГБ) ставит нативный 3proxy
+#                 под systemd (~4 МБ RAM), на остальных — Docker-контейнер 3proxy/3proxy.
+#   --native      принудительно нативный 3proxy под systemd (без Docker).
+#   --docker      принудительно Docker-контейнер.
 #
 # Использование на VDS (от root):
 #   bash setup-ru-vds-proxy.sh \
 #     --prefix vds-timeweb \
 #     --allow-from 203.0.113.10 \
+#     [--native | --docker | --mode auto] \
 #     [--socks-port 1080] \
 #     [--http-port 0] \
 #     [--maxconn 256] \
@@ -22,6 +29,7 @@ EXPLICIT_IPS=""
 PROXY_USER="agelto"
 PROXY_PASS=""
 INSTALL_DIR="/opt/agelto-proxy"
+MODE="auto"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -33,6 +41,9 @@ while [[ $# -gt 0 ]]; do
         --ips) EXPLICIT_IPS="$2"; shift 2 ;;
         --user) PROXY_USER="$2"; shift 2 ;;
         --password) PROXY_PASS="$2"; shift 2 ;;
+        --mode) MODE="$2"; shift 2 ;;
+        --native) MODE="native"; shift ;;
+        --docker) MODE="docker"; shift ;;
         *) echo "Неизвестный параметр: $1" >&2; exit 2 ;;
     esac
 done
@@ -40,6 +51,21 @@ done
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Запустите скрипт от root." >&2
     exit 1
+fi
+
+if [[ "$MODE" != "auto" && "$MODE" != "docker" && "$MODE" != "native" ]]; then
+    echo "Недопустимый --mode: $MODE (ожидается auto, docker или native)." >&2
+    exit 2
+fi
+
+if [[ "$MODE" == "auto" ]]; then
+    MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 1048576)
+    if [[ "$MEM_KB" -lt 921600 ]]; then
+        MODE="native"
+        echo "Обнаружено мало RAM ($((MEM_KB / 1024)) МБ < 900 МБ) — выбран лёгкий режим --native (systemd 3proxy без Docker)."
+    else
+        MODE="docker"
+    fi
 fi
 
 if [[ -z "$PROXY_PASS" ]]; then
@@ -57,15 +83,13 @@ if [[ "${#IPS[@]}" -eq 0 ]]; then
     exit 1
 fi
 
-if ! command -v docker >/dev/null 2>&1; then
-    echo "Устанавливаю Docker..."
-    apt-get update -qq
-    apt-get install -y -qq ca-certificates curl
-    curl -fsSL https://get.docker.com | sh
-fi
-
 mkdir -p "$INSTALL_DIR/logs"
 chmod 700 "$INSTALL_DIR"
+
+LOG_PATH="/var/log/3proxy/3proxy.log"
+if [[ "$MODE" == "native" ]]; then
+    LOG_PATH="$INSTALL_DIR/logs/3proxy.log"
+fi
 
 CFG="$INSTALL_DIR/3proxy.cfg"
 {
@@ -73,7 +97,7 @@ CFG="$INSTALL_DIR/3proxy.cfg"
     echo "nserver 1.1.1.1"
     echo "nscache 65536"
     echo "timeouts 1 5 30 60 180 1800 15 60"
-    echo "log /var/log/3proxy/3proxy.log D"
+    echo "log ${LOG_PATH} D"
     echo "rotate 14"
     echo "maxconn ${MAXCONN}"
     echo "auth strong"
@@ -91,7 +115,15 @@ CFG="$INSTALL_DIR/3proxy.cfg"
 } > "$CFG"
 chmod 600 "$CFG"
 
-cat > "$INSTALL_DIR/docker-compose.yml" <<EOF
+if [[ "$MODE" == "docker" ]]; then
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "Устанавливаю Docker..."
+        apt-get update -qq
+        apt-get install -y -qq ca-certificates curl
+        curl -fsSL https://get.docker.com | sh
+    fi
+
+    cat > "$INSTALL_DIR/docker-compose.yml" <<EOF
 services:
   proxy:
     image: 3proxy/3proxy:latest
@@ -103,21 +135,74 @@ services:
       - ./3proxy.cfg:/etc/3proxy/3proxy.cfg:ro
       - ./logs:/var/log/3proxy
 EOF
-chmod 600 "$INSTALL_DIR/docker-compose.yml"
-
-if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
-    if [[ -n "$ALLOW_FROM" ]]; then
-        [[ "$SOCKS_PORT" != "0" ]] && ufw allow from "$ALLOW_FROM" to any port "$SOCKS_PORT" proto tcp
-        [[ "$HTTP_PORT" != "0" ]] && ufw allow from "$ALLOW_FROM" to any port "$HTTP_PORT" proto tcp
-    else
-        echo "[WARN] --allow-from не задан; откройте порт вручную только для IP рабочей станции/сервера Agelto!"
+    chmod 600 "$INSTALL_DIR/docker-compose.yml"
+    docker compose -f "$INSTALL_DIR/docker-compose.yml" up -d --force-recreate
+else
+    THREEPROXY_BIN="$(command -v 3proxy || true)"
+    if [[ -z "$THREEPROXY_BIN" ]]; then
+        echo "Устанавливаю нативный 3proxy..."
+        apt-get update -qq
+        if apt-cache show 3proxy >/dev/null 2>&1; then
+            apt-get install -y -qq 3proxy
+            THREEPROXY_BIN="$(command -v 3proxy)"
+        else
+            apt-get install -y -qq build-essential curl ca-certificates
+            BUILD_DIR="$(mktemp -d)"
+            trap 'rm -rf "$BUILD_DIR"' EXIT
+            curl -fsSL https://github.com/3proxy/3proxy/archive/refs/tags/0.9.5.tar.gz | tar -xz -C "$BUILD_DIR"
+            make -C "$BUILD_DIR/3proxy-0.9.5" -f Makefile.Linux >/dev/null
+            install -m 0755 "$BUILD_DIR/3proxy-0.9.5/bin/3proxy" /usr/local/bin/3proxy
+            THREEPROXY_BIN="/usr/local/bin/3proxy"
+            rm -rf "$BUILD_DIR"
+            trap - EXIT
+        fi
     fi
+
+    systemctl disable --now 3proxy 2>/dev/null || true
+    cat > /etc/systemd/system/agelto-3proxy.service <<EOF
+[Unit]
+Description=Agelto private 3proxy (IPv4-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=${THREEPROXY_BIN} ${CFG}
+Restart=on-failure
+RestartSec=2s
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=${INSTALL_DIR}/logs
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now agelto-3proxy.service
+    systemctl restart agelto-3proxy.service
 fi
 
-docker compose -f "$INSTALL_DIR/docker-compose.yml" up -d --force-recreate
+# Защита от Active Probing: молчаливый DROP для всех внешних адресов, кроме --allow-from.
+if command -v ufw >/dev/null 2>&1; then
+    if [[ -n "$ALLOW_FROM" ]]; then
+        ufw default deny incoming >/dev/null
+        ufw default allow outgoing >/dev/null
+        ufw allow 22/tcp >/dev/null
+        [[ "$SOCKS_PORT" != "0" ]] && ufw allow from "$ALLOW_FROM" to any port "$SOCKS_PORT" proto tcp >/dev/null
+        [[ "$HTTP_PORT" != "0" ]] && ufw allow from "$ALLOW_FROM" to any port "$HTTP_PORT" proto tcp >/dev/null
+        ufw --force enable >/dev/null
+        echo "UFW активен (default DROP incoming; прокси открыт строго для ${ALLOW_FROM})."
+    else
+        echo "[WARN] --allow-from не задан! Закройте порт ${SOCKS_PORT} от публичного интернета (Active Probing DROP), оставив только IP вашей рабочей станции."
+    fi
+else
+    echo "[WARN] ufw не установлен; настройте nftables/iptables DROP для порта ${SOCKS_PORT} со всех IP, кроме рабочей станции."
+fi
 
 echo ""
-echo "=== Готово. Фрагмент для resources/proxies/list.json ==="
+echo "=== Готово (режим: ${MODE}). Фрагмент для resources/proxies/list.json ==="
 idx=1
 for ip in "${IPS[@]}"; do
     proto="socks5"
@@ -140,5 +225,7 @@ JSON
     idx=$((idx + 1))
 done
 echo ""
-echo "Обязательно проверьте каждый новый IP локально:"
-echo "  python3 scripts/proxy-preflight.py --from-list resources/proxies/list.json --profile ${PREFIX}-1"
+echo "1. Проверьте каждый новый IP локально до ввода в пул:"
+echo "   python3 scripts/proxy-preflight.py --from-list resources/proxies/list.json --profile ${PREFIX}-1"
+echo "2. Проверьте скрытность от Active Probing с внешнего хоста (должно быть filtered):"
+echo "   nmap -Pn -p ${SOCKS_PORT},3128,8080,443 --script socks-open-proxy,http-open-proxy ${IPS[0]}"
