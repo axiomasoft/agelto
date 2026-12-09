@@ -13,6 +13,7 @@ use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Procurement\Parsing\Rules\DetailRuleSetDto;
 use App\Guards\Admin\Roles\OperatorRole;
+use App\Integrations\Sprintbox\SprintboxClient;
 use App\Models\User;
 use App\Notifications\TelegramLlmAlertNotifier;
 use App\Pulse\Cards\LlmSpendCard;
@@ -124,6 +125,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(AgentHubCatalogTransport::class, AgentHubNetwork::class);
+        $this->app->singleton(SprintboxClient::class, static fn (): SprintboxClient => SprintboxClient::fromConfig());
         $this->app->bind(AgentHubWebhookTransport::class, AgentHubNetwork::class);
         $this->app->bind(OpenAiCostsTransport::class, OpenAiCostsOutbound::class);
         $this->app->bind(AgentHubWebhookWake::class, AgentHubProcessWake::class);

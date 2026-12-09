@@ -47,4 +47,13 @@ return [
         'chat_id' => env('TELEGRAM_CHAT_ID'),
     ],
 
+    'sprintbox' => [
+        'base_url' => env('SPRINTBOX_API_BASE_URL', 'https://api.from.sh/sprintbox'),
+        'login' => $secret('SPRINTBOX_API_LOGIN'),
+        'api_key' => $secret('SPRINTBOX_API_KEY'),
+        'timeout' => (int) env('SPRINTBOX_API_TIMEOUT', 30),
+        'retry_times' => (int) env('SPRINTBOX_API_RETRY_TIMES', 3),
+        'retry_sleep_ms' => (int) env('SPRINTBOX_API_RETRY_SLEEP_MS', 500),
+    ],
+
 ];
