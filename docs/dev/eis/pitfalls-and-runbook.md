@@ -15,10 +15,17 @@ status: living
 - **Причина:** входной шлюз прокси-провайдера (например, `WorldStream`, `AS49981`) сам режет `CONNECT zakupki.gov.ru:443` ответом `HTTP/1.1 403 Forbidden: access to this resource is blocked`. Никакие настройки WebRTC/браузера это не исправят.
 - **Как диагностировать:** `scripts/proxy-preflight.py` (этап 1 — сырой `CONNECT`) и заголовок `X-Agelto-Proxy-Error: upstream_blocked_403` в `tools/desktop-worker/src/proxy.rs`.
 
-### 2. «Московский» VDS с перекупленной RIPE `LEGACY`-подсетью (кейс IHOR)
-- **Симптом:** обычный интернет через VDS работает, но `zakupki.gov.ru` и `gosuslugi.ru` бесконечно висят по таймауту (нет даже TCP SYN-ACK).
-- **Причина:** подсеть имеет в RIPE статус `LEGACY` и была перенесена в `country: RU` недавно (наш кейс: IHOR `AS209641`, `132.243.26.0/24`, перенос в апреле 2026) — пограничный роутер Ростелекома (`AS12389`) молча сбрасывает `TCP SYN` как зарубежный трафик.
-- **Профилактика:** никогда не покупать сразу 5–10 VDS у нового хостера. Сначала брать **1 минимальный VDS**, прогонять `scripts/proxy-preflight.py` (обязательно `ASSIGNED PA` / `ALLOCATED PA` + живой `HTTP 200` до ЕИС) и только потом докупать.
+### 2. «Московский» VDS с перекупленной RIPE `LEGACY`-подсетью или свежим трансфером (кейсы IHOR и Sprintbox Москва)
+- **Симптом:** обычный интернет (`ya.ru`) через VDS работает, но `zakupki.gov.ru` и ЭТП (`roseltorg.ru`, `sberbank-ast.ru`) бесконечно висят по таймауту (нет даже TCP SYN-ACK).
+- **Реальные причины, подтверждённые на стенде:**
+  - **IHOR (`AS209641`, `132.243.26.0/24`):** статус `LEGACY`, недавний перенос через дубайского брокера (`rir_geo=AE`) и британское юрлицо `IHOR HOSTING LTD` (`as_cc=GB`).
+  - **Sprintbox Москва (`AS218363`, `191.44.60.0/22`):** хотя владелец чистый `SPRINTHOST.RU LLC`, сам блок `RU-SPRINTHOST-20261115` перенесён из LACNIC/Сейшел (`rir_geo=SC`, `ip-api=TH`) только 15.11.2026 → `TCP SYN DROP` на ЕИС и ЭТП. При этом **Sprintbox Санкт-Петербург (`AS35278`, `212.116.115.0/24`, `RU-SPRINTLABS`, Xelent)** проходит `zakupki.gov.ru` за `0.10 с`!
+- **Профилактика:** никогда не покупать сразу 5–10 VDS у нового хостера или в новой локации. Сначала брать **1 минимальный VDS**, прогонять `scripts/proxy-preflight.py` (обязательно `ASSIGNED PA`, `as_cc=RU`, `rir_geo=RU` и живой `HTTP 200` до ЕИС) и только потом масштабировать.
+
+### 2.1. Ловушка split-VPN и `2ip.io` при настройке UFW `--allow-from`
+- **Симптом:** локально на VDS `3proxy` работает, а с рабочей станции `curl` через новый прокси получает `Connection timed out` или `Connection reset by peer`, причём в логах `3proxy` пусто.
+- **Причина:** если на рабочей станции включён split-tunneling VPN, запрос к зарубежному `https://2ip.io/` показывает IP VPN-выхода, а реальное подключение к российскому VDS идёт напрямую с домашнего/офисного IP. UFW честно дропает реальный IP.
+- **Решение:** всегда передавать `--allow-from auto` в `scripts/setup-ru-vds-proxy.sh` — скрипт автоматически берёт реальный IP рабочей станции из переменной `$SSH_CLIENT` (либо можно указать несколько IP через запятую).
 
 ### 3. `3proxy` с `maxconn 1` или включённым IPv6
 - **Симптом:** одиночный `curl` работает, а Яндекс Браузер либо зависает на загрузке ресурсов, либо бесконечно просит Anubis заново.
@@ -60,24 +67,33 @@ status: living
 ## 2. Пошаговый чек-лист онбординга новых RU VDS
 
 ```bash
-# 1. На новом чистом Ubuntu/Debian VDS (указать белый IP нашей рабочей станции):
+# 0. ДО установки прокси — быстрая проверка самого IP по RIPEstat/RDAP и живой curl с VDS:
+#    Проверяем, что ASSIGNED PA, as_cc=RU, rir_geo=RU и zakupki.gov.ru отдаёт HTTP 200 (не timeout!).
+#    Если timeout (как на IHOR или Sprintbox Москва) — сразу удаляем VM и берём другую локацию/хостера.
+
+# 1. На новом чистом Ubuntu/Debian VDS (от root; --allow-from auto сам возьмёт IP из $SSH_CLIENT):
 scp scripts/setup-ru-vds-proxy.sh root@<VDS_IP>:/root/
-ssh root@<VDS_IP> "bash /root/setup-ru-vds-proxy.sh <OUR_STATION_IP>"
-# Скрипт поднимет Docker 3proxy (IPv4-only, maxconn 256, UFW) и выведет JSON-сниппет.
+ssh root@<VDS_IP> "bash /root/setup-ru-vds-proxy.sh --prefix vds-<provider> --allow-from auto"
+# Скрипт сам выберет режим (нативный systemd 3proxy при <900 МБ RAM или Docker),
+# включит IPv4-only, maxconn 256, UFW default DROP и напечатает JSON-сниппет для list.json.
 
 # 2. На нашей станции — обязательный preflight ДО добавления в пул:
-python3 scripts/proxy-preflight.py "socks5://USER:PASS@<VDS_IP>:1080"
-# Критерий допуска: [PASS], ASSIGNED PA / ALLOCATED PA, RU, eis=200 (anubis_d<=5).
+python3 scripts/proxy-preflight.py "socks5://agelto:<PASS>@<VDS_IP>:1080"
+# Критерий допуска: [PASS] (или [WARN] только из-за 5xx на rus-ssl), ASSIGNED PA, as_cc=RU, rir_geo=RU, eis=200 (anubis_d<=5).
 
-# 3. Добавить прошедший узел в resources/proxies/list.json (enabled: true)
-#    и синхронизировать Proxyma + рабочую станцию:
-docker exec agelto_dev-app-1 php artisan db:seed --class=EisCrawlerProxySeeder
-docker exec agelto_dev-app-1 php artisan desktop:workstation sync
+# 3. Добавить прошедший узел в resources/proxies/list.json (enabled: true),
+#    зарегистрировать endpoint + route в Proxyma, включить route во все пулы
+#    (eis.audit, default, eis-listing, eis-detail, eis-download) и привязать к ws-local.
+#    Примечание: EisCrawlerProxySeeder (с EIS_PROXY_SEED_OPERATOR=1) рассчитан на чистый каталог
+#    (revision=0); при добавлении узла в уже существующий пул обновляйте через CatalogCommands
+#    с чтением текущей revision и DesktopWorkstationSyncService::bindProfile().
 
-# 4. Запустить новый профиль через демон и проверить состояние:
+# 4. Запустить новый профиль через демон и проверить состояние (не использовать profile-open!):
 ./tools/desktop-worker/target/release/agelto-desktop-worker profile-start <profile-name>
+./tools/desktop-worker/target/release/agelto-desktop-worker profiles
 ./tools/desktop-worker/target/release/agelto-desktop-worker doctor
 docker exec agelto_dev-app-1 php artisan desktop:workstation status
+# Ожидаем для нового профиля: connected=true, extensionUpToDate=true, apply_status=applied, in_sync=true.
 
 # 5. В открытом окне профиля один раз зайти на https://zakupki.gov.ru/
 #    и убедиться, что Session-Broker подхватил живую сессию:

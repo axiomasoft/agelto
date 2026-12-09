@@ -12,13 +12,18 @@ set -euo pipefail
 #
 # Использование на VDS (от root):
 #   bash setup-ru-vds-proxy.sh \
-#     --prefix vds-timeweb \
-#     --allow-from 203.0.113.10 \
+#     --prefix vds-sprintbox \
+#     --allow-from auto \
 #     [--native | --docker | --mode auto] \
 #     [--socks-port 1080] \
 #     [--http-port 0] \
 #     [--maxconn 256] \
 #     [--ips 198.51.100.10,198.51.100.11]
+#
+# Примечание: --allow-from auto автоматически берёт реальный IP клиента из $SSH_CLIENT
+# (надёжнее, чем 2ip.io при включённом split-VPN). Поддерживается также список IP через запятую.
+
+export DEBIAN_FRONTEND=noninteractive
 
 PREFIX="vds-ru"
 ALLOW_FROM=""
@@ -185,13 +190,27 @@ EOF
 fi
 
 # Защита от Active Probing: молчаливый DROP для всех внешних адресов, кроме --allow-from.
+if [[ "$ALLOW_FROM" == "auto" ]]; then
+    ALLOW_FROM="$(echo "${SSH_CLIENT:-}" | awk '{print $1}')"
+    if [[ -n "$ALLOW_FROM" ]]; then
+        echo "Автоопределён реальный IP рабочей станции из SSH_CLIENT: ${ALLOW_FROM}"
+    else
+        echo "[WARN] --allow-from auto запрошен, но переменная SSH_CLIENT пуста!"
+    fi
+fi
+
 if command -v ufw >/dev/null 2>&1; then
     if [[ -n "$ALLOW_FROM" ]]; then
         ufw default deny incoming >/dev/null
         ufw default allow outgoing >/dev/null
         ufw allow 22/tcp >/dev/null
-        [[ "$SOCKS_PORT" != "0" ]] && ufw allow from "$ALLOW_FROM" to any port "$SOCKS_PORT" proto tcp >/dev/null
-        [[ "$HTTP_PORT" != "0" ]] && ufw allow from "$ALLOW_FROM" to any port "$HTTP_PORT" proto tcp >/dev/null
+        IFS=',' read -r -a ALLOW_IPS <<< "$ALLOW_FROM"
+        for src_ip in "${ALLOW_IPS[@]}"; do
+            src_ip="$(echo "$src_ip" | tr -d '[:space:]')"
+            [[ -z "$src_ip" ]] && continue
+            [[ "$SOCKS_PORT" != "0" ]] && ufw allow from "$src_ip" to any port "$SOCKS_PORT" proto tcp >/dev/null
+            [[ "$HTTP_PORT" != "0" ]] && ufw allow from "$src_ip" to any port "$HTTP_PORT" proto tcp >/dev/null
+        done
         ufw --force enable >/dev/null
         echo "UFW активен (default DROP incoming; прокси открыт строго для ${ALLOW_FROM})."
     else

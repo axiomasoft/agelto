@@ -435,10 +435,15 @@ def run_preflight(label: str, proxy_url: str, ca_path: Path) -> dict[str, Any]:
     rus_ssl = curl_fetch(proxy_url, "https://rus-ssl.zakupki.gov.ru/", ca_path=ca_path, timeout=12)
     report["rus_ssl"] = {k: v for k, v in rus_ssl.items() if k not in ("body", "headers")}
     if not rus_ssl.get("ok"):
-        report["verdict"] = "FAIL"
-        report["issues"].append(
-            f"rus-ssl.zakupki.gov.ru failed: {rus_ssl.get('error', rus_ssl.get('http_code'))}"
-        )
+        code = rus_ssl.get("http_code")
+        if isinstance(code, int) and code >= 500:
+            # TLS handshake with Russian Trusted CA succeeded, diagnostic origin returned transient 5xx
+            report["warnings"].append(f"rus-ssl.zakupki.gov.ru TLS OK, but origin returned HTTP {code}")
+        else:
+            report["verdict"] = "FAIL"
+            report["issues"].append(
+                f"rus-ssl.zakupki.gov.ru failed: {rus_ssl.get('error', code)}"
+            )
 
     # 5. zakupki.gov.ru home + Anubis difficulty inspection
     home = curl_fetch(
