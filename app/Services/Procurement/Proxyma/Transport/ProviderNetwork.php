@@ -26,9 +26,12 @@ use Proxyma\Contracts\Security\SecretResolver;
 use Proxyma\Contracts\Security\TlsTrustPolicy;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Admission\DemandWait;
+use Proxyma\Domain\Admission\QueueLimits;
 use Proxyma\Domain\Admission\ReservationDeferred;
+use Proxyma\Domain\Admission\ReservationInput;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Catalog\RouteKind;
+use Proxyma\Domain\Execution\DemandTicket;
 use Proxyma\Domain\Execution\Duration;
 use Proxyma\Domain\Execution\ExecutionContext as PackageContext;
 use Proxyma\Domain\Execution\IdempotencyClass;
@@ -36,14 +39,19 @@ use Proxyma\Domain\Execution\OperationCorrelation;
 use Proxyma\Domain\Execution\PreparedHeaders;
 use Proxyma\Domain\Execution\RequestTimeoutPolicy;
 use Proxyma\Domain\Execution\ResponseProfile;
+use Proxyma\Domain\Execution\RetryAt;
 use Proxyma\Domain\Execution\RouteSelectionContext;
 use Proxyma\Domain\Execution\SafeUrl;
+use Proxyma\Domain\Execution\ScheduledPermit;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Execution\WireBody;
 use Proxyma\Domain\Execution\WireRequest;
+use Proxyma\Domain\Policy\BudgetConstraint;
+use Proxyma\Domain\Policy\EffectivePolicy;
 use Proxyma\Domain\Policy\SubjectChain;
 use Proxyma\Domain\Policy\SubjectRef;
 use Proxyma\Domain\Policy\TenantKey;
+use Proxyma\Infrastructure\Database\DatabaseClock;
 
 /** Подготовка выполняется до process/finance locks; provider wire принадлежит Agelto. */
 final readonly class ProviderNetwork
@@ -69,17 +77,26 @@ final readonly class ProviderNetwork
         }
         $target = $this->targets->provider(new ProviderKey($provider->operation->context->provider), $source->target_key);
         $subjects = new SubjectChain(new SubjectRef($tenant, 'provider', $provider->operation->context->provider));
-        $policy = $this->policies->resolveEffective($subjects, $target->id, 'llm', panelKey: 'agelto.provider', bypassCache: true);
+        $policy = self::withoutProbeBudgets(
+            $this->policies->resolveEffective($subjects, $target->id, 'llm', panelKey: 'agelto.provider', bypassCache: true),
+        );
         $profileId = $policy->routeProfileId ?? throw new AdmissionRejected('provider_profile_missing');
         $owner = $this->owners->reference($context->lease(), new ProviderKey($provider->operation->context->provider));
         $operation = new OperationCorrelation(new Uuid($plan->physicalRequestId->value), $owner,
             $context->lease()->leaseUntil, $plan->physicalRequestId->value);
-        $totalMs = min($policy->timeouts->totalTimeoutMs, $plan->profile->totalSeconds * 1000);
+        $limits = app(QueueLimits::class);
+        $cleanup = $policy->timeouts->cleanupMarginMs;
+        // Proxyma admits a send only when transfer and cleanup both fit before the ticket expires.
+        $usable = $limits->ticketTtlMs - $cleanup - 1_000;
+        if ($usable < 1) {
+            throw new AdmissionRejected('provider_timeout_unfit');
+        }
+        $totalMs = min($policy->timeouts->totalTimeoutMs, $plan->profile->totalSeconds * 1000, $usable);
         $timeouts = new RequestTimeoutPolicy(
             min($totalMs, $policy->timeouts->connectTimeoutMs, $plan->profile->connectSeconds * 1000),
             min($totalMs, $policy->timeouts->readTimeoutMs, $plan->profile->lowSpeedSeconds * 1000),
             $totalMs,
-            $policy->timeouts->cleanupMarginMs,
+            $cleanup,
         );
         $work = new class($context) implements WorkBudget
         {
@@ -127,26 +144,115 @@ final readonly class ProviderNetwork
         $this->guard->prepare($plan);
         $this->operations->create($operation, $profileId, $target->id, $timeouts, new Uuid($context->lease()->attemptId->value));
         $input = $this->reservations->prepare($wire->request, $operation, $selection, $policy, $work);
+        $ticketIssuedNs = Monotonic::nanoseconds();
         $ticket = $this->reservations->enqueue($input, $work);
         if ($ticket instanceof DemandWait) {
             throw new ReservationDeferred($ticket);
         }
-        $permit = $this->reservations->reserve($ticket, $input);
+        $requiredMs = $timeouts->totalTimeoutMs + $timeouts->cleanupMarginMs;
+        $ticketSlackMs = max(0, $limits->ticketTtlMs - $requiredMs);
+        // Reserve post-claim headroom for ClaimSend + transport setup so AuthorizedWireRequest::consume never expires after commit.
+        $dispatchReserveMs = min(2_000, max(500, intdiv($ticketSlackMs, 2)));
+        $ticketReserveDeadlineNs = $ticketIssuedNs + max(0, $ticketSlackMs - $dispatchReserveMs) * 1_000_000;
+        $reserveDeadlineNs = min($waitDeadlineNs, $ticketReserveDeadlineNs);
+
+        $permit = null;
+        $lastWait = null;
         try {
-            while ($permit instanceof DemandWait && Monotonic::nanoseconds() < $waitDeadlineNs) {
+            $permit = $this->reserveWithinWait($ticket, $input, null);
+            while ($permit instanceof DemandWait && Monotonic::nanoseconds() < $reserveDeadlineNs) {
+                $lastWait = $permit;
                 usleep(100_000);
                 $revalidate();
-                $permit = $this->reservations->reserve($ticket, $input);
+                if (Monotonic::nanoseconds() >= $reserveDeadlineNs) {
+                    break;
+                }
+                $permit = $this->reserveWithinWait($ticket, $input, $lastWait);
             }
             if ($permit instanceof DemandWait) {
                 throw new ReservationDeferred($permit);
             }
+            $db = $this->owners->connection();
+            $now = DatabaseClock::now($db);
+            while ($permit->slotAt > $now && Monotonic::nanoseconds() < $reserveDeadlineNs) {
+                usleep(100_000);
+                $revalidate();
+                $now = DatabaseClock::now($db);
+            }
+            $remainingMs = intdiv(DatabaseClock::micros($permit->expiresAt) - DatabaseClock::micros($now), 1_000) - $requiredMs;
+            if ($permit->slotAt > $now || $remainingMs < $dispatchReserveMs) {
+                try {
+                    $this->reservations->cancel($tenant, $operation->operationId, $permit->permitId);
+                } catch (\Throwable) {
+                    // Best-effort permit cancel; TTL expiry also prevents late claim.
+                }
+                $retryAt = $permit->slotAt > $now ? $permit->slotAt : $now->modify('+1 second');
+                throw new ReservationDeferred(new DemandWait('rate_wait', new RetryAt($retryAt)));
+            }
         } finally {
-            if ($permit instanceof DemandWait) {
-                $this->demands->cancel($tenant, $operation->operationId, $ticket->demandId);
+            if (! $permit instanceof ScheduledPermit) {
+                try {
+                    $this->demands->cancel($tenant, $operation->operationId, $ticket->demandId);
+                } catch (\Throwable) {
+                    // Best-effort cleanup of an unreserved demand must not mask the caller's rejection or interruption.
+                }
             }
         }
 
-        return new PreparedProviderNetwork($input, $permit, $wire);
+        return new PreparedProviderNetwork($input, $permit, $wire, $reserveDeadlineNs);
+    }
+
+    /** Probe limits in `pxm_budgets` must not throttle ordinary LLM generation traffic. */
+    private static function withoutProbeBudgets(EffectivePolicy $policy): EffectivePolicy
+    {
+        $filtered = array_values(array_filter(
+            $policy->budgets,
+            static fn (BudgetConstraint $budget): bool => ! str_starts_with($budget->scopeKey, 'probe:'),
+        ));
+        if (count($filtered) === count($policy->budgets)) {
+            return $policy;
+        }
+
+        return new EffectivePolicy(
+            tenantKey: $policy->tenantKey,
+            subjectChain: $policy->subjectChain,
+            targetId: $policy->targetId,
+            destinationPolicyKey: $policy->destinationPolicyKey,
+            trafficKey: $policy->trafficKey,
+            routeProfileId: $policy->routeProfileId,
+            routeProfileKey: $policy->routeProfileKey,
+            routeProfileRevision: $policy->routeProfileRevision,
+            allowedProfileKeys: $policy->allowedProfileKeys,
+            timeouts: $policy->timeouts,
+            retryDelaysDisabled: $policy->retryDelaysDisabled,
+            allowDirectRoute: $policy->allowDirectRoute,
+            strategyKey: $policy->strategyKey,
+            outcomePolicyKey: $policy->outcomePolicyKey,
+            deniedRoutes: $policy->deniedRoutes,
+            allowedDestinations: $policy->allowedDestinations,
+            budgets: $filtered,
+            values: $policy->values,
+            disabledSettings: $policy->disabledSettings,
+            layerRevisions: $policy->layerRevisions,
+            appliedLayers: $policy->appliedLayers,
+            explanations: $policy->explanations,
+            effectiveRevision: $policy->effectiveRevision,
+            policyHash: $policy->policyHash,
+            schemaVersion: $policy->schemaVersion,
+            authorityVersions: $policy->authorityVersions,
+        );
+    }
+
+    private function reserveWithinWait(DemandTicket $ticket, ReservationInput $input, ?DemandWait $lastWait): ScheduledPermit|DemandWait
+    {
+        try {
+            return $this->reservations->reserve($ticket, $input);
+        } catch (AdmissionRejected $denied) {
+            if ($lastWait !== null && in_array($denied->reason, ['reservation_deadline', 'demand_terminal'], true)) {
+                throw new ReservationDeferred($lastWait);
+            }
+
+            throw $denied;
+        }
     }
 }

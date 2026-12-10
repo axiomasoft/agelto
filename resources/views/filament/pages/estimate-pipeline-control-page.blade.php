@@ -272,6 +272,51 @@
         @endif
     </x-filament::section>
 
+    <x-filament::section heading="Неопубликованные сметы с остановленной обработкой" class="mt-6">
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="border-b text-gray-600 dark:border-gray-700 dark:text-gray-300">
+                    <tr>
+                        <th scope="col" class="p-2">Документ</th>
+                        <th scope="col" class="p-2">Сложность</th>
+                        <th scope="col" class="p-2">Страниц представления</th>
+                        <th scope="col" class="p-2">Завершено окон</th>
+                        <th scope="col" class="p-2">Этап и причина</th>
+                        <th scope="col" class="p-2">Обновлено</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse ($data['extraction_issues'] as $issue)
+                        <tr class="border-b dark:border-gray-800">
+                            <td class="p-2 font-mono" title="Работа {{ $issue['work_id'] }}">#{{ $issue['document_id'] }}</td>
+                            <td class="p-2">{{ $issue['complexity_tier'] === null ? '—' : \App\Filament\Support\AdminPresentation::label(\App\Enums\Llm\ComplexityTier::class, $issue['complexity_tier']) }}</td>
+                            <td class="p-2 tabular-nums">{{ $issue['source_pages'] ?? '—' }}</td>
+                            <td class="p-2 tabular-nums">
+                                @if ($issue['windows_total'] > 0)
+                                    {{ $issue['windows_complete'] }} из {{ $issue['windows_total'] }}
+                                @else
+                                    —
+                                @endif
+                            </td>
+                            <td class="p-2">
+                                <div>{{ $issue['stage'] === 'extraction' ? 'Извлечение' : 'Публикация' }}</div>
+                                {{ \App\Filament\Support\AdminPresentation::workReason($issue['reason_code']) }}
+                                @if ($issue['timeout_phase'] === 'response')
+                                    <div>Таймаут после установки TLS</div>
+                                @elseif ($issue['timeout_phase'] === 'unknown')
+                                    <div>Таймаут передачи</div>
+                                @endif
+                            </td>
+                            <td class="p-2 font-mono text-xs">{{ $issue['updated_at'] }}</td>
+                        </tr>
+                    @empty
+                        <tr><td class="p-2 text-gray-500" colspan="6">Текущих остановленных извлечений или публикаций нет.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </x-filament::section>
+
     {{-- 6. Recent Failures & Arithmetic Discrepancies --}}
     <div class="mt-6 grid gap-6 md:grid-cols-2">
         <x-filament::section heading="Сбойные и заблокированные задачи">

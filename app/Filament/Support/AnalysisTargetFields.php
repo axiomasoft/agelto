@@ -17,6 +17,7 @@ use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Llm\Routing\SmartTargetResolver;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use Filament\Forms\Components\Select;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -71,7 +72,9 @@ final class AnalysisTargetFields
                 ])->all();
         }
 
-        return array_filter(['Настроенные модели' => $local, 'AgentHub' => $remote]);
+        $direct = array_filter(DirectAnalysisModels::options(), static fn (string $label): bool => $needle === '' || mb_stripos($label, $needle) !== false);
+
+        return array_filter(['Модели по API' => $direct, 'Настроенные модели' => $local, 'AgentHub' => $remote]);
     }
 
     public static function modelOptionLabel(?string $value): ?string
@@ -82,6 +85,9 @@ final class AnalysisTargetFields
 
         [$source, $id] = array_pad(explode(':', $value, 2), 2, '');
 
+        if ($source === 'direct') {
+            return DirectAnalysisModels::options()[$value] ?? null;
+        }
         if ($source === 'profile') {
             return app(AnalysisProviderConnections::class)->profileOptions()[$id] ?? null;
         }
@@ -251,6 +257,9 @@ final class AnalysisTargetFields
         }
 
         [$source, $id] = array_pad(explode(':', $model, 2), 2, '');
+        if ($source === 'direct') {
+            return DirectAnalysisModels::resolve($model);
+        }
         if ($source === 'profile') {
             return app(AnalysisProviderConnections::class)->named($id)->context;
         }

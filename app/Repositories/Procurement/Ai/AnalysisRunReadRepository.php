@@ -24,6 +24,12 @@ final readonly class AnalysisRunReadRepository
         return $this->decorate(AnalysisRun::query());
     }
 
+    public function failedWorkSubquery(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('prc_process_work as w')->where('w.state', 'failed_item')
+            ->whereRaw('('.self::WORK_LINK.')')->selectRaw('1')->limit(1);
+    }
+
     /**
      * @param  Builder<AnalysisRun>  $query
      * @return Builder<AnalysisRun>

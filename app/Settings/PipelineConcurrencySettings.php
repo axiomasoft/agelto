@@ -12,9 +12,13 @@ final class PipelineConcurrencySettings extends AgeltoSettings
 
     public int $download_max_parallel;
 
+    public int $download_queue_depth;
+
     public int $prepare_max_parallel;
 
     public int $analysis_max_parallel_documents;
+
+    public int $extraction_max_parallel_documents;
 
     public int $publication_max_parallel;
 
@@ -36,8 +40,10 @@ final class PipelineConcurrencySettings extends AgeltoSettings
             'auto_download_enabled' => ['required', 'boolean'],
             'auto_analysis_enabled' => ['required', 'boolean'],
             'download_max_parallel' => ['required', 'integer', 'min:1', 'max:16'],
+            'download_queue_depth' => ['required', 'integer', 'min:0', 'max:100'],
             'prepare_max_parallel' => ['required', 'integer', 'min:1', 'max:12'],
-            'analysis_max_parallel_documents' => ['required', 'integer', 'min:1', 'max:32'],
+            'analysis_max_parallel_documents' => ['required', 'integer', 'min:1', 'max:50'],
+            'extraction_max_parallel_documents' => ['required', 'integer', 'min:1', 'max:32'],
             'publication_max_parallel' => ['required', 'integer', 'min:1', 'max:8'],
             'max_concurrent_windows_per_document' => ['required', 'integer', 'min:1', 'max:8'],
             'max_concurrent_candidates_per_document' => ['required', 'integer', 'min:1', 'max:10'],

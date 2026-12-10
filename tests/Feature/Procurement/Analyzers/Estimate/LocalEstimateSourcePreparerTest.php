@@ -5,6 +5,29 @@ declare(strict_types=1);
 use App\Services\Procurement\Analyzers\Estimate\Eval\LocalEstimateSourcePreparer;
 use App\Services\Storage\FileLocationResolver;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+
+test('крупная смета XLSX разбивается на окна с сохранением последней исходной строки', function (): void {
+    $path = sys_get_temp_dir().'/estimate-grid-'.bin2hex(random_bytes(6)).'.xlsx';
+    $book = new Spreadsheet;
+    try {
+        $sheet = $book->getActiveSheet();
+        for ($row = 1; $row <= 2100; $row++) {
+            $sheet->setCellValue('A'.$row, 'Позиция '.$row);
+        }
+        (new Xlsx($book))->save($path);
+        $source = app(LocalEstimateSourcePreparer::class)->prepareDocument($path, 'xlsx');
+        expect($source['coverage']->sourceUnits)->toBe(2100)
+            ->and($source['manifest']->pageCount)->toBeGreaterThan(1)
+            ->and($source['anchored'])->toContain('Позиция 2100');
+    } finally {
+        $book->disconnectWorksheets();
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+});
 
 test('источник эталона находится по коду в каталоге или в хранилище', function (): void {
     $dir = sys_get_temp_dir().'/estimate-source-'.bin2hex(random_bytes(6));

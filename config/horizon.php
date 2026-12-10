@@ -367,6 +367,10 @@ return [
         ],
 
         'local-core' => [
+            // `horizon` container runs with mem_limit=12g and PHP_MEMORY_LIMIT=512M alongside download/listing/publication workers.
+            'supervisor-process-ai' => [
+                'maxProcesses' => (int) env('HORIZON_AI_MAX_PROCESSES', 16),
+            ],
             'supervisor-1' => [
                 'maxProcesses' => 3,
             ],
@@ -388,8 +392,9 @@ return [
             'supervisor-process-download' => [
                 'maxProcesses' => 0,
             ],
+            // `horizon-prepare` container runs with mem_limit=4g while BoundedToolProcess allows up to 2 GiB per converter child.
             'supervisor-process-prepare' => [
-                'maxProcesses' => (int) env('HORIZON_PREPARE_MAX_PROCESSES', 8),
+                'maxProcesses' => (int) env('HORIZON_PREPARE_MAX_PROCESSES', 2),
             ],
             'supervisor-process-ai' => [
                 'maxProcesses' => 0,

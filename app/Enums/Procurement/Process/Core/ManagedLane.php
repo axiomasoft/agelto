@@ -22,9 +22,26 @@ enum ManagedLane: string
         return match ($this) {
             self::Download => 'download_max_parallel',
             self::Prepare => 'prepare_max_parallel',
-            self::Analysis, self::AnalysisScreening, self::AnalysisExtraction => 'analysis_max_parallel_documents',
+            self::Analysis, self::AnalysisScreening => 'analysis_max_parallel_documents',
+            self::AnalysisExtraction => 'extraction_max_parallel_documents',
             self::Publication => 'publication_max_parallel',
         };
+    }
+
+    public function maxOutstanding(PipelineConcurrencySettings $settings): int
+    {
+        $default = $this->maxRunning($settings) * 2;
+
+        return $this === self::Download ? max($default, $settings->download_queue_depth) : $default;
+    }
+
+    public function lowWatermark(PipelineConcurrencySettings $settings): int
+    {
+        if ($this === self::Download && $settings->download_queue_depth > 0) {
+            return $this->maxOutstanding($settings) - 1;
+        }
+
+        return $this->maxRunning($settings);
     }
 
     public function maxRunning(PipelineConcurrencySettings $settings): int
@@ -32,7 +49,8 @@ enum ManagedLane: string
         return match ($this) {
             self::Download => $settings->download_max_parallel,
             self::Prepare => $settings->prepare_max_parallel,
-            self::Analysis, self::AnalysisScreening, self::AnalysisExtraction => $settings->analysis_max_parallel_documents,
+            self::Analysis, self::AnalysisScreening => $settings->analysis_max_parallel_documents,
+            self::AnalysisExtraction => min($settings->analysis_max_parallel_documents, $settings->extraction_max_parallel_documents),
             self::Publication => $settings->publication_max_parallel,
         };
     }

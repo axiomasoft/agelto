@@ -410,6 +410,8 @@ final readonly class AnalysisReuseService
                 'source_row_end' => $estRow->nullableInt('source_row_end'),
                 'source_page_start' => $estRow->nullableInt('source_page_start'),
                 'source_page_end' => $estRow->nullableInt('source_page_end'),
+                'raw_result_disk' => $estRow->nullableString('raw_result_disk'),
+                'raw_result_ref' => $estRow->nullableString('raw_result_ref'),
                 'total_amount' => $estRow->nullableString('total_amount'),
                 'labor_hours_workers' => $estRow->nullableString('labor_hours_workers'),
                 'labor_hours_machinists' => $estRow->nullableString('labor_hours_machinists'),
@@ -574,6 +576,7 @@ final readonly class AnalysisReuseService
                 items: $itemRows,
                 resources: $resourceRows,
                 totals: $totalRows,
+                rawResult: $estRow->nullableString('raw_result'),
             );
         }
 

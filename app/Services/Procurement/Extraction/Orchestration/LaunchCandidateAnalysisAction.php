@@ -31,6 +31,7 @@ use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use App\Services\Llm\AgentHub\AgentHubConnection;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use Illuminate\Support\Str;
 
@@ -136,6 +137,14 @@ final readonly class LaunchCandidateAnalysisAction
     /** @param array<string,string> $contract */
     private function context(CandidateLaunchCommand $command, bool $attached, array $contract): PinnedLlmContext
     {
+        if (str_starts_with($command->targetRef, 'direct:')) {
+            if ($attached || $command->reasoningEffort !== null) {
+                throw new \InvalidArgumentException('Для модели по API выберите построчный разбор.');
+            }
+
+            return DirectAnalysisModels::resolve($command->targetRef);
+        }
+
         $local = ! $attached && $command->reasoningEffort === null && array_key_exists($command->targetRef, $this->profiles->profileOptions());
         if ($local || ! Str::isUuid($command->targetRef)) {
             if ($attached || $command->reasoningEffort !== null) {

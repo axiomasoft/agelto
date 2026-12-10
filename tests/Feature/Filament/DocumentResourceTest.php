@@ -23,6 +23,8 @@ use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Documents\Pages\ListDocuments;
 use App\Filament\Resources\Procurement\Documents\Pages\ViewDocument;
 use App\Filament\Resources\Procurement\Documents\RelationManagers\AnalysisHistoryRelationManager;
+use App\Filament\Resources\Procurement\Documents\RelationManagers\EstimatesRelationManager;
+use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Procurements\Pages\ViewProcurement;
 use App\Filament\Resources\Procurement\Procurements\Related\DocumentsRelationManager;
 use App\Guards\Admin\Roles\AnalystRole;
@@ -32,6 +34,7 @@ use App\Models\Procurement\Ai\AnalysisRun;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Models\Procurement\Estimate\Item;
 use App\Models\Procurement\Platform\Platform;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
@@ -42,6 +45,7 @@ use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use Filament\Tables\Filters\SelectFilter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -83,6 +87,44 @@ test('справочник показывает только документы 
         ->filterTable('estimates', true)
         ->assertCanSeeTableRecords([$document])
         ->assertCanNotSeeTableRecords([$empty]);
+});
+
+test('смета открывается из документа в окне и по ссылке на карточку', function (): void {
+    procurementDocumentViewer();
+    $procurement = Procurement::factory()->create();
+    $document = Document::factory()->for($procurement)->create(['platform_id' => $procurement->platform_id]);
+    $version = DocumentVersion::factory()->for($document)->create();
+    $estimate = Estimate::factory()->for($procurement)->create(['document_version_id' => $version->id, 'platform_id' => $procurement->platform_id]);
+    Item::factory()->for($estimate)->create(['name' => 'Монтаж обрешётки']);
+
+    Livewire::test(EstimatesRelationManager::class, [
+        'ownerRecord' => $document, 'pageClass' => ViewDocument::class,
+    ])->assertCanSeeTableRecords([$estimate])
+        ->assertSee(EstimateResource::getUrl('view', ['record' => $estimate]))
+        ->mountTableAction('preview', $estimate)
+        ->assertMountedActionModalSee('Монтаж обрешётки');
+});
+
+test('фильтр форматов объединяет расширения разного регистра и учитывает видимость документов', function (): void {
+    procurementDocumentViewer();
+    $procurement = Procurement::factory()->create();
+    $documents = Document::factory()->state([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+    ]);
+    $lowercase = $documents->create(['extension' => 'pdf']);
+    $uppercase = $documents->create(['extension' => 'PDF']);
+    $spreadsheet = $documents->create(['extension' => 'xlsx']);
+    $empty = $documents->create(['extension' => '']);
+    $documents->create(['extension' => 'private', 'platform_id' => Platform::factory()->create(['is_public' => false])->id]);
+
+    Livewire::test(ListDocuments::class)
+        ->assertTableFilterExists('extension', fn (SelectFilter $filter): bool => $filter->getOptions() === ['pdf' => 'PDF', 'xlsx' => 'XLSX'])
+        ->filterTable('extension', ['pdf'])
+        ->assertCanSeeTableRecords([$lowercase, $uppercase])
+        ->assertCanNotSeeTableRecords([$spreadsheet, $empty])
+        ->filterTable('extension', ['pdf', 'xlsx'])
+        ->assertCanSeeTableRecords([$lowercase, $uppercase, $spreadsheet]);
 });
 
 test('файл скачивается через карточку и недоступен для служебной площадки или без права чтения', function (): void {

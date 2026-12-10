@@ -28,6 +28,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property bool $is_deductible
  * @property string|null $transport_cost
  * @property string|null $zsr_cost
+ * @property string|null $unit_base
+ * @property string|null $unit_multiplier
  */
 #[UseFactory(ResourceFactory::class)]
 #[Fillable([

@@ -19,6 +19,7 @@ use App\Models\Procurement\Estimate\Estimate;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
 use App\Services\Procurement\Extraction\Orchestration\LaunchCandidateAnalysisAction;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
@@ -64,7 +65,7 @@ class ViewEstimate extends ViewRecord
         $estimate = $this->getRecord();
 
         return [
-            Action::make('launchCandidate')->label('Прогнать другой моделью / агентом')
+            Action::make('launchCandidate')->label('Разобрать другой моделью')
                 ->authorize(fn (): bool => Auth::user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)
                 ->visible($estimate->analysis_run_id !== null)
                 ->schema($this->candidateFields())
@@ -130,12 +131,12 @@ class ViewEstimate extends ViewRecord
 
         return [
             Hidden::make('command')->default(fn (): string => ProcessUuid::random()->value),
-            Select::make('source')->label('Источник')->default('local')->required()->live()
-                ->options(fn (): array => ['local' => 'Локальный ENV-профиль',
+            Select::make('source')->label('Способ подключения')->visible(fn (): bool => config('llm.agenthub.enabled') === true)->default('local')->required()->live()
+                ->options(fn (): array => ['local' => 'Модель через API или настроенный профиль',
                     ...(config('llm.agenthub.enabled') === true ? ['agenthub' => 'AgentHub'] : [])]),
-            Select::make('profile')->label('Профиль')->visible(fn (Get $get): bool => ! $hub($get))
+            Select::make('profile')->label('Модель для повторного разбора')->searchable()->visible(fn (Get $get): bool => ! $hub($get))
                 ->required(fn (Get $get): bool => ! $hub($get))
-                ->options(fn (): array => app(AnalysisProviderConnections::class)->profileOptions()),
+                ->options(fn (): array => array_filter(['Модели по API' => DirectAnalysisModels::options(), 'Настроенные модели' => app(AnalysisProviderConnections::class)->profileOptions()])),
             Select::make('account')->label('Аккаунт')->visible($hub)->required($hub)->live()
                 ->searchable()
                 ->optionsLimit(50)

@@ -84,6 +84,7 @@ test('page split сохраняет переменное число строк �
     $outcome = app(PublicationHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
     expect(app(WorkFinalizer::class)->finish($lease, $outcome)->state?->value)->toBe('succeeded')
         ->and(DB::table('prc_estimates')->count())->toBe(2)
+        ->and(DB::table('prc_estimates')->whereRaw("raw_result->>'ordinal' = ordinal::text AND jsonb_array_length(raw_result->'rows') > 0")->count())->toBe(2)
         ->and(DB::table('prc_estimate_items')->count())->toBe(5)
         ->and(DB::table('prc_analysis_chunks')->count())->toBe(3)
         ->and(DB::table('llm_provider_calls')->count())->toBe(6)

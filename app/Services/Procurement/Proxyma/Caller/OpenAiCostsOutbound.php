@@ -147,7 +147,7 @@ final readonly class OpenAiCostsOutbound implements OpenAiCostsTransport
             if ($candidate->code === 'openai.costs') {
                 return $candidate;
             }
-            if ($candidate->code !== 'network.probe' && $fallback === null) {
+            if ($candidate->code === 'provider.response' || ($candidate->code !== 'network.probe' && $fallback === null)) {
                 $fallback = $candidate;
             }
         }

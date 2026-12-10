@@ -6,11 +6,14 @@ namespace App\Filament\Resources\Procurement\Procurements\Pages;
 
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Support\Enums\Width;
 use Illuminate\Contracts\Support\Htmlable;
 
 class ListProcurements extends ListRecords
 {
     protected static string $resource = ProcurementResource::class;
+
+    protected Width|string|null $maxContentWidth = Width::Full;
 
     public function getTitle(): string|Htmlable
     {

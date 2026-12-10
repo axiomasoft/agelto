@@ -108,6 +108,11 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
             {
                 $this->inner->reject($taskId, $errorCode, $detail);
             }
+
+            public function consume(ProcessUuid $taskId): void
+            {
+                $this->inner->consume($taskId);
+            }
         };
     }
 

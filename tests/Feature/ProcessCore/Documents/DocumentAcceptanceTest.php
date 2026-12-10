@@ -130,7 +130,7 @@ test('подготовленные bytes двух площадок и manual п�
     $pending = DB::table('prc_operation_intents')->where('stage', 'screening')->sole();
     expect([$pending->state, $pending->pending_reason, $pending->subject_id, $pending->expected_head_generation])
         ->toBe(['pending', null, (string) $revision->id, $revision->head->generation])
-        ->and(app(StageRegistry::class)->handlerVersion(StageCode::Screening))->toBe(AnalysisRuntime::VERSION);
+        ->and(app(StageRegistry::class)->handlerVersion(StageCode::Screening))->toBe(AnalysisRuntime::versionFor(StageCode::Screening));
 
     app()->instance(StageRegistry::class, new StageRegistry);
     app()->forgetInstance(WorkFeeder::class);

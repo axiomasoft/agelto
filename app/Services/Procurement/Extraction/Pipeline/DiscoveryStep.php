@@ -51,7 +51,7 @@ final readonly class DiscoveryStep
         $requiresRawPdfVision = $progress->discovery !== null
             ? $progress->discovery->requiresRawPdfVision
             : $this->resolveRequiresRawPdfVision($run, $progress);
-        $checkpoint = $progress->discovery ?? new DiscoveryCheckpoint([new PageRange(0, $source->pageCount)], requiresRawPdfVision: $requiresRawPdfVision);
+        $checkpoint = $progress->discovery ?? new DiscoveryCheckpoint($run->initialDiscoveryRanges(), requiresRawPdfVision: $requiresRawPdfVision);
         $checkpoint->assertPartition($source);
         $range = $checkpoint->pending[0] ?? throw new \LogicException('Discovery already complete.');
         $key = $run->discoveryInputHash($range)->hex;
@@ -68,8 +68,21 @@ final readonly class DiscoveryStep
             }
             $receipt = $this->generation->discoveryReceipt($run, $range, $ordinal, $task, $execution, $checkpoint->requiresRawPdfVision);
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
-            if ($failure instanceof OperationDenied && $failure->getMessage() === 'context_length_exceeded') {
-                return $this->splitRangeOnContextOverflow($run, $progress, $checkpoint, $range, $key);
+            if ($failure instanceof OperationDenied) {
+                if ($failure->getMessage() === 'context_length_exceeded') {
+                    return $this->splitRangeOnContextOverflow($run, $progress, $checkpoint, $range, $key);
+                }
+                if ($failure->getMessage() === 'inline_pdf_memory_limit' && $range->end - $range->start > 1) {
+                    return $this->splitRangeOnContextOverflow(
+                        $run,
+                        $progress,
+                        $checkpoint,
+                        $range,
+                        $key,
+                        ignoreMinSpan: true,
+                        indivisibleReason: BlockedReason::DocumentQuality,
+                    );
+                }
             }
 
             return $this->sendPolicy->fromFailure($failure, $progress, 'discovery');
@@ -163,11 +176,13 @@ final readonly class DiscoveryStep
         DiscoveryCheckpoint $checkpoint,
         PageRange $range,
         string $key,
+        bool $ignoreMinSpan = false,
+        BlockedReason $indivisibleReason = BlockedReason::ExtractionIncomplete,
     ): StageOutcome {
         $pending = $checkpoint->pending;
         $depths = $checkpoint->depths;
         $splits = $checkpoint->splitCount;
-        $blocked = $this->splitRangeInto($run, $range, $key, $depths, $pending, $splits);
+        $blocked = $this->splitRangeInto($run, $range, $key, $depths, $pending, $splits, $ignoreMinSpan, $indivisibleReason);
         if ($blocked !== null) {
             return new StageBlocked($blocked);
         }
@@ -197,11 +212,14 @@ final readonly class DiscoveryStep
         array &$depths,
         array &$pending,
         int &$splits,
+        bool $ignoreMinSpan = false,
+        BlockedReason $indivisibleReason = BlockedReason::ExtractionIncomplete,
     ): ?BlockedReason {
         $depth = $depths[$key] ?? 0;
         $policy = $run->recipe->coverage;
-        if ($range->end - $range->start < 2 * $policy->minSpan || $depth >= $policy->maxDepth || $splits >= $policy->maxSplits) {
-            return BlockedReason::ExtractionIncomplete;
+        $minSpan = $ignoreMinSpan ? 2 : 2 * $policy->minSpan;
+        if ($range->end - $range->start < $minSpan || $depth >= $policy->maxDepth || $splits >= $policy->maxSplits) {
+            return $indivisibleReason;
         }
         [$left, $right] = $range->split();
         array_shift($pending);

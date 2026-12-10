@@ -188,7 +188,8 @@ test('physical retry budget durable и новая доставка или plan �
     $plan = FinancialFixtures::genericPlan('physical-budget');
     for ($n = 0; $n < 3; $n++) {
         $operation = DB::transaction(fn () => $requests->authorize($plan, LedgerFixtures::uuid()->value, 1, $this->period));
-        DB::transaction(fn () => $requests->interruptLocked($requests->get($operation->physicalCallId)));
+        FinancialFixtures::claim($operation);
+        DB::transaction(fn () => $requests->interruptLocked($requests->get($operation->physicalCallId), provedNotSent: true));
     }
     expect(fn () => DB::transaction(fn () => $requests->authorize($plan, LedgerFixtures::uuid()->value, 1, $this->period)))
         ->toThrow(OperationDenied::class, 'physical_attempt_budget_exhausted');
@@ -198,6 +199,19 @@ test('physical retry budget durable и новая доставка или plan �
         ->and(DB::table('llm_provider_calls')->count())->toBe(3)
         ->and(DB::table('llm_budget_reservations')->where('state', 'settled')->count())->toBe(3)
         ->and(DB::table('llm_budget_periods')->value('reserved'))->toBe('0.00000000');
+});
+
+test('отзыв до захвата отправки сохраняет историю, но не расходует лимит физических попыток', function (): void {
+    $requests = app(RequestRepository::class);
+    $plan = FinancialFixtures::genericPlan('unclaimed-retry');
+    for ($n = 0; $n < 4; $n++) {
+        $operation = DB::transaction(fn () => $requests->authorize($plan, LedgerFixtures::uuid()->value, 1, $this->period));
+        DB::transaction(fn () => $requests->interruptLocked($requests->get($operation->physicalCallId)));
+    }
+
+    $operation = DB::transaction(fn () => $requests->authorize($plan, LedgerFixtures::uuid()->value, 1, $this->period));
+    expect(DB::table('llm_provider_calls')->where('physical_call_id', $operation->physicalCallId)->value('ordinal'))->toBe(5)
+        ->and(DB::table('llm_budget_reservations')->where('state', 'settled')->where('settled_amount', 0)->count())->toBe(4);
 });
 
 test('индексы допуска к отправке присутствуют в каталоге PostgreSQL, EXPLAIN (FORMAT JSON) валиден на мультиаккаунтном корпусе, а инварианты assertSendEligible сохраняются', function (): void {

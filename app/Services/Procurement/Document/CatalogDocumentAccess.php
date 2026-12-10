@@ -33,6 +33,11 @@ final readonly class CatalogDocumentAccess implements DocumentAccessResolver
 
     public function resolve(DownloadInput $input, ExecutionContext $execution, bool $refresh = false): DocumentFetchPlan|FetchBlocked
     {
+        return $this->resolveDescriptor($input, $refresh);
+    }
+
+    public function resolveDescriptor(DownloadInput $input, bool $refresh = false): DocumentFetchPlan|FetchBlocked
+    {
         $row = LedgerRow::one("SELECT d.title,d.platform_id,d.access_descriptor::text AS descriptor,d.access_schema_version,
             p.detail_url AS procurement_detail_url,
             p.source_identity_value AS procurement_identity_value,

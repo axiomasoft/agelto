@@ -30,4 +30,17 @@ final readonly class StitchedEstimate
         public ?string $estimateNumber = null,
         public ?array $passport = null,
     ) {}
+
+    /** @return array<string, mixed> Полный результат склейки до проекции в бизнес-таблицы. */
+    public function payload(): array
+    {
+        return [
+            'ordinal' => $this->plan->estimateOrdinal, 'required' => $this->plan->required->fields(),
+            'estimate_number' => $this->estimateNumber, 'passport' => $this->passport,
+            'rows' => array_map(static fn ($row): array => $row->toArray(), $this->rows),
+            'totals' => array_map(static fn ($node): array => $node->toArray(), $this->totals),
+            'row_chunks' => array_map(static fn ($ids): array => array_map(static fn ($id): string => $id->value, $ids), $this->rowChunks),
+            'total_chunks' => array_map(static fn ($ids): array => array_map(static fn ($id): string => $id->value, $ids), $this->totalChunks),
+        ];
+    }
 }

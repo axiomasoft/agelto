@@ -31,6 +31,8 @@ class LlmAccountResource extends Resource
 
     protected static ?string $azguardKey = 'llm_account';
 
+    protected static ?string $slug = 'ai/llm-accounts';
+
     protected static ?string $model = LlmAccount::class;
 
     protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiConnections;

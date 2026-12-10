@@ -8,6 +8,7 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Guards\Admin\Permissions\DocumentationPermission;
 use App\Http\Controllers\Procurement\DownloadDocumentController;
+use App\Http\Controllers\Procurement\DownloadEstimateController;
 use AzGuard\Filament\AzGuardPlugin;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -17,7 +18,7 @@ use Filament\Navigation\NavigationItem;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
-use Filament\Widgets\AccountWidget;
+use Filament\Tables\Table;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -61,9 +62,9 @@ class AdminPanelProvider extends PanelProvider
                 Dashboard::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
-            ->widgets([
-                AccountWidget::class,
-            ])
+            ->bootUsing(static function (): void {
+                Table::configureUsing(static fn (Table $table) => $table->defaultPaginationPageOption(50));
+            })
             // Stable navigation order: the enum case order is the sidebar order.
             ->navigationGroups(AdminNavigationGroup::class)
             ->navigationItems([
@@ -88,6 +89,13 @@ class AdminPanelProvider extends PanelProvider
                 DispatchServingFilamentEvent::class,
             ])
             ->authenticatedRoutes(function (): void {
+                Route::get('procurement/ai/{catalog}/{path?}', static fn (string $catalog, ?string $path = null) => redirect()->to(url()->query('/admin/ai/'.$catalog.($path === null ? '' : '/'.$path), request()->query())))
+                    ->whereIn('catalog', ['providers', 'llm-models', 'llm-accounts', 'llm-routing-policies', 'execution-targets'])
+                    ->where('path', '.*')->name('ai.legacy-catalog');
+
+                Route::get('procurement/estimates/{estimate}/download', DownloadEstimateController::class)
+                    ->whereNumber('estimate')->name('procurement.estimates.download');
+
                 Route::get('procurement/documents/{document}/download', DownloadDocumentController::class)
                     ->whereNumber('document')->name('procurement.documents.download');
             })

@@ -1,0 +1,14 @@
+{
+    "accounts": [
+        {"provider": "openai", "key_env": "OPENAI_API_KEY", "local_router": true}
+    ],
+    "estimate_models": {
+        "screening": ["gpt-6-luna"],
+        "discovery": ["gpt-6-luna"],
+        "column_mapper": ["gpt-6-luna"],
+        "extraction": ["gpt-6.1-terra", "gpt-6.2-sol"],
+        "rows": ["gpt-6.1-terra", "gpt-6.2-sol"],
+        "attached_full": [],
+        "repair": ["gpt-6.2-sol"]
+    }
+}

@@ -64,16 +64,9 @@ final readonly class StructuredCallExecutor
             && in_array($wire->operation->identity->purpose, [OperationPurpose::FileUpload, OperationPurpose::CacheCreate, OperationPurpose::CacheRefresh], true)) {
             $this->assets->claim($wire->assetKey, $operation->physicalCallId, $wire);
         }
-        $claim = $gate->claimSend($operation, $wire);
-        if ($claim->transport === null) {
-            return $claim;
-        }
-        try {
-            $outcome = $claim->transport->sendOnce($wire);
-        } catch (\Throwable $failure) {
-            DB::transaction(fn () => $this->requests->interruptLocked($this->requests->get($operation->physicalCallId)));
-
-            throw $failure;
+        $outcome = (new ProviderDispatch($this->requests))->send($operation, $wire, $gate);
+        if ($outcome instanceof SendClaimResult) {
+            return $outcome;
         }
         // Durable raw financial capture is independent of optional network observation.
         try {

@@ -151,6 +151,11 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         $this->tasks->markUploadedRejected($taskId->value, $errorCode, $detail);
     }
 
+    public function consume(ProcessUuid $taskId): void
+    {
+        $this->tasks->markTaskConsumed($taskId->value);
+    }
+
     private function enqueueAndDefer(
         OutboundRequestPlan $plan,
         ExecutionContext $context,
@@ -271,6 +276,8 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 deferSeconds: $deferSeconds,
                 maxFailedTasks: $maxFailedTasks,
                 reason: NetworkDeferralReason::DependencyUnavailable,
+                taskKind: $taskKind,
+                sourceUrlFilter: $sourceUrlFilter,
             );
         }
 
@@ -287,6 +294,8 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 deferSeconds: $deferSeconds,
                 maxFailedTasks: $maxFailedTasks,
                 reason: NetworkDeferralReason::DependencyUnavailable,
+                taskKind: $taskKind,
+                sourceUrlFilter: $sourceUrlFilter,
             );
         } catch (ArtifactUnavailable|FilesystemException $failure) {
             ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
@@ -350,11 +359,6 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 taskKind: $taskKind,
                 sourceUrlFilter: $sourceUrlFilter,
             );
-        }
-
-        if ($taskKind === 'detail_part') {
-            // Освобождаем слот work_id для следующей вкладки карточки или контрольного перечитывания.
-            $this->tasks->markTaskConsumed($taskId);
         }
 
         $baseMime = preg_replace('/;.*$/', '', trim($contentTypeForDecode)) ?: $fallbackMime;

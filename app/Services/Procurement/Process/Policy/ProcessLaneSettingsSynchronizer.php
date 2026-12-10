@@ -33,12 +33,16 @@ final readonly class ProcessLaneSettingsSynchronizer
         DB::selectOne("SELECT pg_advisory_xact_lock(hashtextextended('agelto.process_lanes_settings_sync', 0))");
     }
 
-    /** @return array<string, int> lane key => max running */
+    /** @return array<string, array{running: int, outstanding: int, low_watermark: int}> */
     public static function laneTargets(PipelineConcurrencySettings $settings): array
     {
         $targets = [];
         foreach (ManagedLane::cases() as $lane) {
-            $targets[$lane->value] = $lane->maxRunning($settings);
+            $targets[$lane->value] = [
+                'running' => $lane->maxRunning($settings),
+                'outstanding' => $lane->maxOutstanding($settings),
+                'low_watermark' => $lane->lowWatermark($settings),
+            ];
         }
 
         return $targets;
@@ -101,7 +105,7 @@ final readonly class ProcessLaneSettingsSynchronizer
                 $laneKey = $lane->value;
                 $laneId = $row->string('id');
                 $targetRunning = $lane->maxRunning($settings);
-                $targetOutstanding = $targetRunning * 2;
+                $targetOutstanding = $lane->maxOutstanding($settings);
                 $active = $reservationsByLaneId[$laneId] ?? ['outstanding' => 0, 'running' => 0];
                 $property = $lane->settingsProperty();
 
@@ -132,13 +136,15 @@ final readonly class ProcessLaneSettingsSynchronizer
             }
 
             foreach ($rows as $row) {
-                $maxRunning = ManagedLane::from($row->string('lane_key'))->maxRunning($settings);
-                $maxOutstanding = $maxRunning * 2;
+                $lane = ManagedLane::from($row->string('lane_key'));
+                $maxRunning = $lane->maxRunning($settings);
+                $maxOutstanding = $lane->maxOutstanding($settings);
+                $lowWatermark = $lane->lowWatermark($settings);
 
                 if (
                     $row->int('max_running') === $maxRunning
                     && $row->int('max_outstanding') === $maxOutstanding
-                    && $row->int('low_watermark') === $maxRunning
+                    && $row->int('low_watermark') === $lowWatermark
                     && $row->int('refill_max') === $maxRunning
                 ) {
                     continue;
@@ -152,7 +158,7 @@ final readonly class ProcessLaneSettingsSynchronizer
                          refill_max = ?,
                          policy_version = policy_version + 1
                      WHERE id = ?',
-                    [$maxRunning, $maxOutstanding, $maxRunning, $maxRunning, $row->string('id')],
+                    [$maxRunning, $maxOutstanding, $lowWatermark, $maxRunning, $row->string('id')],
                 );
             }
         });

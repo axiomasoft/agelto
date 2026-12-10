@@ -9,6 +9,7 @@ return [
     'connection' => env('DB_CONNECTION', 'pgsql'),
     'wire' => ['digest_key' => SecretValue::resolve(name: 'PROXYMA_WIRE_DIGEST_KEY', default: env('PROXYMA_WIRE_DIGEST_KEY'))],
     'scheduler' => ['enabled' => false],
+    'queue' => ['ticketTtlMs' => (int) env('PROXYMA_QUEUE_TICKET_TTL_MS', 180_000)],
     'extensions' => [
         'approved_providers' => ['agelto' => AgeltoExtensionPlugin::class],
         'providers' => ['agelto'],

@@ -58,6 +58,7 @@ $isolate = static function () use ($testingRoot, $identity): void {
         'SESSION_DRIVER' => 'array',
         'QUEUE_CONNECTION' => $queue,
         'FILESYSTEM_DISK' => 'local',
+        'LLM_MANIFEST_PATH' => 'resources/llm/list.example.json',
         'VIEW_COMPILED_PATH' => $testingRoot.'/views',
         'TMPDIR' => $testingRoot.'/tmp',
         'TMP' => $testingRoot.'/tmp',

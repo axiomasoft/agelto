@@ -32,13 +32,13 @@ final class LlmModelForm
     ];
 
     public const array EFFORTS = [
-        'none' => 'none',
-        'minimal' => 'minimal',
-        'low' => 'low',
-        'medium' => 'medium',
-        'high' => 'high',
-        'xhigh' => 'xhigh',
-        'max' => 'max',
+        'none' => 'Без рассуждения',
+        'minimal' => 'Минимальная',
+        'low' => 'Низкая',
+        'medium' => 'Средняя',
+        'high' => 'Высокая',
+        'xhigh' => 'Очень высокая',
+        'max' => 'Максимальная',
     ];
 
     public const array WIRE_PROTOCOLS = [

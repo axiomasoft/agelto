@@ -23,7 +23,7 @@ final readonly class PageBatchOcr implements PdfPreparationTools
 
     public function pageCount(string $source, string $directory, ExecutionContext $execution, float $deadline): int
     {
-        $info = $this->run([$this->toolBin('pdfinfo_bin', 'pdfinfo'), $source], $directory, $execution, $deadline);
+        $info = $this->run([$this->toolBin('pdfinfo_bin', 'pdfinfo'), $source], $directory, $execution, $deadline, inputPath: $source);
         if (preg_match('/^Pages:\s+(\d+)$/m', $info, $m) !== 1 || (int) $m[1] < 1) {
             throw new ToolFailed('invalid_pdf_page_count');
         }
@@ -64,7 +64,7 @@ final readonly class PageBatchOcr implements PdfPreparationTools
         $prefix = $directory.'/batch-'.bin2hex(random_bytes(6));
         $pdf = $prefix.'.pdf';
         $ocr = $prefix.'-ocr.pdf';
-        $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline);
+        $this->run([$this->toolBin('qpdf_bin', 'qpdf'), $source, '--pages', '.', ($range->start + 1).'-'.$range->end, '--', $pdf], $directory, $execution, $deadline, inputPath: $source);
         $native = $this->text($pdf, $range->length(), $directory, $execution, $deadline);
 
         $allRichNative = true;
@@ -269,7 +269,7 @@ final readonly class PageBatchOcr implements PdfPreparationTools
     }
 
     /** @param non-empty-list<string> $command */
-    private function run(array $command, string $dir, ?ExecutionContext $ctx, float $deadline): string
+    private function run(array $command, string $dir, ?ExecutionContext $ctx, float $deadline, ?string $inputPath = null): string
     {
         return $this->process->run(
             $command,
@@ -278,6 +278,7 @@ final readonly class PageBatchOcr implements PdfPreparationTools
             $deadline,
             $this->policy->tmpBytes,
             maxOutputBytes: PreparedArtifactPublisher::resolveArtifactMaxBytes($this->policy),
+            inputPath: $inputPath,
         );
     }
 }

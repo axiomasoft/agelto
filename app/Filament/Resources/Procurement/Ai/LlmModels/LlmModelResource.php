@@ -28,6 +28,8 @@ class LlmModelResource extends Resource
 
     protected static ?string $azguardKey = 'llm_model';
 
+    protected static ?string $slug = 'ai/llm-models';
+
     protected static ?string $model = LlmModel::class;
 
     protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiConnections;

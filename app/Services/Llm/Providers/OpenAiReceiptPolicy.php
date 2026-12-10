@@ -501,7 +501,10 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
             return null;
         }
         $cached = $inputDetails['cached_tokens'] ?? 0;
-        $cacheWrite = $inputDetails['cache_write_tokens'] ?? [];
+        $reportedWrites = $inputDetails['cache_write_tokens'] ?? null;
+        $cacheWrite = is_int($reportedWrites)
+            ? ($inputDetails['cache_write_tokens_details'] ?? [])
+            : ($reportedWrites ?? $inputDetails['cache_write_tokens_details'] ?? []);
         if (! is_array($cacheWrite)) {
             return null;
         }
@@ -517,6 +520,7 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
 
         if (! is_int($input) || ! is_int($cached) || ! is_int($write30m) || ! is_int($write12h)
             || ! is_int($output) || ! is_int($reasoning)
+            || (is_int($reportedWrites) && $reportedWrites !== $write30m + $write12h)
             || min($input, $cached, $write30m, $write12h, $output, $reasoning) < 0
             || max($input, $cached, $write30m, $write12h, $output, $reasoning) > 1_000_000_000
             || ($cached + $write30m + $write12h) > $input

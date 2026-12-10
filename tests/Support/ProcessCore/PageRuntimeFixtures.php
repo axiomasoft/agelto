@@ -43,7 +43,7 @@ use Illuminate\Support\Facades\DB;
 final class PageRuntimeFixtures
 {
     /** @return array{AnalysisRunSnapshot,int,string} */
-    public static function prepared(?PinnedLlmContext $context = null): array
+    public static function prepared(?PinnedLlmContext $context = null, ?CoverageStrategy $coverageStrategy = null, ?string $analyzerVersion = null): array
     {
         $period = FinancialFixtures::reset();
         AiFixtures::storageDomains();
@@ -52,7 +52,12 @@ final class PageRuntimeFixtures
         app(ProcessAuthoritySync::class)->registerHandler(StageCode::Extraction, ExtractionRuntimeFixtures::VERSION);
         app(ProcessAuthoritySync::class)->registerHandler(StageCode::Publication, ExtractionRuntimeFixtures::VERSION);
         $base = AiFixtures::recipe($context);
-        $recipe = (new AnalysisRecipeFactory)->make($base->preparationHash, $base->llm, new CoverageStrategy(2, 0));
+        $recipe = (new AnalysisRecipeFactory)->make(
+            $base->preparationHash,
+            $base->llm,
+            $coverageStrategy ?? new CoverageStrategy(2, 0),
+            analyzerVersion: $analyzerVersion ?? 'estimate-pages/1',
+        );
         $document = DocumentStorageFixtures::document();
         $domain = DocumentStorageFixtures::domain();
         $version = DocumentStorageFixtures::observe(new DocumentHead($document->id, 1, null), DocumentStorageFixtures::upload('immutable PDF bytes', $domain));
@@ -73,9 +78,9 @@ final class PageRuntimeFixtures
     }
 
     /** @return array{WorkId,ExecutionLease,AnalysisRunSnapshot,string} */
-    public static function work(?PinnedLlmContext $context = null): array
+    public static function work(?PinnedLlmContext $context = null, ?CoverageStrategy $coverageStrategy = null, ?string $analyzerVersion = null): array
     {
-        [$run, $documentId, $period] = self::prepared($context);
+        [$run, $documentId, $period] = self::prepared($context, $coverageStrategy, $analyzerVersion);
         $work = new WorkId(LedgerFixtures::uuid());
         app(ProcessTransaction::class)->run(function () use ($run, $documentId, $work): void {
             DB::select('SELECT id FROM prc_documents WHERE id=? FOR UPDATE', [$documentId]);

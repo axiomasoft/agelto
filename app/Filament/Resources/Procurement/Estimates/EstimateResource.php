@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Estimates;
 
 use App\Filament\Concerns\HasOwnerVisibilityQuery;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\Pages\CompareEstimateRunsPage;
 use App\Filament\Resources\Procurement\Estimates\Pages\ListEstimates;
 use App\Filament\Resources\Procurement\Estimates\Pages\ViewEstimate;
 use App\Filament\Resources\Procurement\Estimates\RelationManagers\CandidateRunsRelationManager;
-use App\Filament\Resources\Procurement\Estimates\RelationManagers\ItemsRelationManager;
 use App\Filament\Resources\Procurement\Estimates\Schemas\EstimateInfolist;
 use App\Filament\Resources\Procurement\Estimates\Tables\EstimatesTable;
 use App\Filament\Support\AdminNavigationGroup;
@@ -62,6 +62,32 @@ class EstimateResource extends Resource implements HasOwnerVisibilityQuery
         return $record->source_sheet_name ?: ($record->documentVersion?->document?->title ?: $record->title);
     }
 
+    /** @return array{url: string, archive: bool, filename: string}|null */
+    public static function sourceDownload(Estimate $estimate): ?array
+    {
+        if (! DocumentResource::canViewAny()) {
+            return null;
+        }
+
+        $documentId = $estimate->documentVersion?->document_id;
+        $visited = [];
+        while ($documentId !== null && ! isset($visited[$documentId])) {
+            $document = DocumentResource::ownerVisibilityQuery()->find($documentId);
+            if ($document === null || ! DocumentResource::canView($document)) {
+                return null;
+            }
+            $url = DocumentResource::sourceDownloadUrl($document);
+            if ($url !== null) {
+                return ['url' => $url, 'archive' => $visited !== [], 'filename' => $document->title];
+            }
+
+            $visited[$documentId] = true;
+            $documentId = $document->parent_document_id;
+        }
+
+        return null;
+    }
+
     public static function infolist(Schema $schema): Schema
     {
         return EstimateInfolist::configure($schema);
@@ -72,9 +98,6 @@ class EstimateResource extends Resource implements HasOwnerVisibilityQuery
         return EstimatesTable::configure($table);
     }
 
-    // Счётчик "помечено N из M" — агрегатом в основном запросе (withCount), не выборкой позиций
-    // в цикле: список открывается константным числом запросов
-    // независимо от числа позиций в смете.
     /**
      * @param  Builder<Model>  $query
      * @return Builder<Model>
@@ -87,11 +110,7 @@ class EstimateResource extends Resource implements HasOwnerVisibilityQuery
         // Eloquent builder calls mutate and return the same instance, so the scoped query is $query itself.
         $baseQuery
             ->publicPlatform()
-            ->with(['procurement.registry.platform', 'documentVersion.document', 'analysis', 'analysisRun'])
-            ->withCount([
-                'items as items_count',
-                'items as marked_items_count' => fn (Builder $query): Builder => $query->whereNotNull('quality'),
-            ]);
+            ->with(['procurement.registry.platform', 'documentVersion.document', 'analysis', 'analysisRun']);
 
         return $query;
     }
@@ -107,7 +126,6 @@ class EstimateResource extends Resource implements HasOwnerVisibilityQuery
     public static function getRelations(): array
     {
         return [
-            ItemsRelationManager::class,
             CandidateRunsRelationManager::class,
         ];
     }

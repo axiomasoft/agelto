@@ -29,6 +29,7 @@ class AnalysisInfolist
 {
     public static function configure(Schema $schema): Schema
     {
+        $canListAnalyses = AnalysisResource::canViewAny();
         $canViewFixture = null;
         $canOpenFixture = static function () use (&$canViewFixture): bool {
             return $canViewFixture ??= FixtureResource::canViewAny()
@@ -121,9 +122,9 @@ class AnalysisInfolist
                                 TextEntry::make('tag')
                                     ->label('Тег')
                                     ->badge()
-                                    ->url(static fn (string $state): string => AnalysisResource::getUrl('index', [
-                                        'tableFilters' => ['screening_tag' => ['value' => $state]],
-                                    ])),
+                                    ->url(static fn (string $state): ?string => $canListAnalyses
+                                        ? AnalysisResource::getUrl('index', ['filters' => ['screening_tag' => ['value' => $state]]])
+                                        : null),
                             ])
                             ->placeholder('—')
                             ->columnSpanFull(),
@@ -133,7 +134,7 @@ class AnalysisInfolist
                     ->columns(3)
                     ->schema([
                         TextEntry::make('screening_disposition')
-                            ->label('Что дальше')->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
+                            ->label('Решение по документу')->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
                             ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->disposition->value)
                             ->badge()
                             ->placeholder('—'),

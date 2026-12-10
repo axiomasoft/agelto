@@ -10,7 +10,12 @@ use Proxyma\Domain\Execution\SealedWire;
 
 final readonly class PreparedProviderNetwork
 {
-    public function __construct(public ReservationInput $input, public ScheduledPermit $permit, public SealedWire $wire) {}
+    public function __construct(
+        public ReservationInput $input,
+        public ScheduledPermit $permit,
+        public SealedWire $wire,
+        public int $claimDeadlineNs = PHP_INT_MAX,
+    ) {}
 
     public function __serialize(): array
     {

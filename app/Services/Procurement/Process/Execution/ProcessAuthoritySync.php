@@ -82,20 +82,20 @@ final readonly class ProcessAuthoritySync
                 return $lane;
             }
 
-            $maxRunning = $targets[$lane->key];
+            $maxRunning = $targets[$lane->key]['running'];
 
             return new LanePolicy(
                 key: $lane->key,
                 parentKey: $lane->parentKey,
-                maxOutstanding: $maxRunning * 2,
+                maxOutstanding: $targets[$lane->key]['outstanding'],
                 maxRunning: $maxRunning,
-                lowWatermark: $maxRunning,
+                lowWatermark: $targets[$lane->key]['low_watermark'],
                 refillMax: $maxRunning,
             );
         }, $lanes);
     }
 
-    /** @return array<string, int>|null */
+    /** @return array<string, array{running: int, outstanding: int, low_watermark: int}>|null */
     private function loadLaneTargetsFromDatabase(): ?array
     {
         try {

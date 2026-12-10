@@ -47,7 +47,7 @@ final readonly class CanonicalEstimateDocument
      * @param  list<array{row_index:int, ...<string,mixed>}>  $resources
      * @param  list<array{source_node_id:string,source_parent_node_id:string|null, ...<string,mixed>}>  $totals
      */
-    public function __construct(public array $header, public array $sections, public array $subsections, public array $workTypes, public array $items, public array $resources, public array $totals) {}
+    public function __construct(public array $header, public array $sections, public array $subsections, public array $workTypes, public array $items, public array $resources, public array $totals, public ?string $rawResult = null) {}
 
     public static function fromStitched(
         StitchedEstimate $estimate,
@@ -193,7 +193,7 @@ final readonly class CanonicalEstimateDocument
                 ...self::provenance($estimate, array_map(static fn ($id): string => $id->value, $estimate->totalChunks[$node->node_id]), $node->source_anchor)];
         }
 
-        return new self($header, $sectionRows, $subsectionRows, array_values($workTypeRows), $itemRows, $resources, $totalRows);
+        return new self($header, $sectionRows, $subsectionRows, array_values($workTypeRows), $itemRows, $resources, $totalRows, CanonicalJson::encode($estimate->payload()));
     }
 
     /**
@@ -552,7 +552,7 @@ final readonly class CanonicalEstimateDocument
             ...$provenance($estimate['rows'][0]['source_location'] ?? $estimate['totals'][0]['source_location'] ?? null),
         ];
 
-        return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals);
+        return new self($header, $sections, $subsections, array_values($workTypeRows), $items, $resources, $totals, CanonicalJson::encode($estimate));
     }
 
     /**

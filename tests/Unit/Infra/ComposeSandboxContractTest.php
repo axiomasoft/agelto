@@ -14,7 +14,7 @@ test('docker-compose.yml и docker-compose.prod.yml разделяют horizon �
     expect($dev)->toBeArray()->and($prod)->toBeArray();
 
     // Dev horizon vs horizon-prepare
-    expect($dev['services']['horizon']['build']['target'] ?? null)->toBe('development')
+    expect($dev['services']['horizon']['build']['target'] ?? null)->toBe('development-analysis')
         ->and($dev['services']['horizon']['environment']['HORIZON_ENV'] ?? null)->toBe('local-core')
         ->and($dev['services']['horizon']['environment']['HORIZON_ROLE'] ?? null)->toBe('core')
         ->and($dev['services']['horizon']['command'] ?? null)->toBe(['php', 'artisan', 'horizon', '--environment=local-core'])

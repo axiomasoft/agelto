@@ -31,4 +31,6 @@ interface DesktopListingTransport
     ): TransportOutcome;
 
     public function reject(ProcessUuid $taskId, string $errorCode, string $detail): void;
+
+    public function consume(ProcessUuid $taskId): void;
 }

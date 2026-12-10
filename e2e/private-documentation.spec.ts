@@ -85,26 +85,26 @@ test('загружает закрытую документацию без browse
         await expect(page).toHaveURL(new RegExp(`${directUrl.replaceAll('/', '\\/')}$`));
     }
 
-    await expect(page.locator('.language-mermaid pre code').first()).toBeVisible();
+    await expect(page.locator('.documentation-diagram img').first()).toBeVisible();
 
     const refreshedResponse = await page.reload();
     expect(refreshedResponse?.status(), 'refreshed Mermaid page response').toBe(200);
-    await expect(page.locator('.language-mermaid pre code').first()).toBeVisible();
+    await expect(page.locator('.documentation-diagram img').first()).toBeVisible();
 
     for (const directUrl of mermaidDocumentationPaths()) {
         const diagramResponse = await page.goto(directUrl);
 
         expect(diagramResponse?.status(), `Mermaid documentation response: ${directUrl}`).toBe(200);
-        await expect(page.locator('.language-mermaid pre code').first(), `Mermaid source block: ${directUrl}`).toBeVisible();
+        await expect(page.locator('.documentation-diagram img').first(), `Mermaid diagram: ${directUrl}`).toBeVisible();
     }
 
     const serverSetupResponse = await page.goto('/documentation/operators/production/server-setup');
     expect(serverSetupResponse?.status(), 'direct server-setup documentation response').toBe(200);
-    await expect(page.locator('.language-mermaid')).toHaveCount(0);
+    await expect(page.locator('.documentation-diagram')).toHaveCount(0);
 
     const reloadedServerSetupResponse = await page.reload();
     expect(reloadedServerSetupResponse?.status(), 'reloaded server-setup documentation response').toBe(200);
-    await expect(page.locator('.language-mermaid')).toHaveCount(0);
+    await expect(page.locator('.documentation-diagram')).toHaveCount(0);
 
     const manifest = execFileSync('docker', [...composeArguments, 'cat', '/var/private-documentation/manifest.json'], { encoding: 'utf8' });
     const entries = JSON.parse(manifest) as Array<{ mime: string; path: string; sha256: string }>;

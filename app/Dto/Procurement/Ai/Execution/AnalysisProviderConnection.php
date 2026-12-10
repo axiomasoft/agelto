@@ -8,6 +8,7 @@ use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
+use App\Enums\Procurement\Network\ResponseKind;
 use App\Services\Procurement\Network\UrlPolicy;
 
 /** Operational binding cannot change the pinned semantic provider/account/API/model identity. */
@@ -24,6 +25,11 @@ final readonly class AnalysisProviderConnection
     public function credential(): string
     {
         return $this->apiKey;
+    }
+
+    public static function requestProfile(int $lowSpeedSeconds = 180, int $timeoutSeconds = 240): RequestProfile
+    {
+        return new RequestProfile('provider.analysis', 5, $lowSpeedSeconds, $timeoutSeconds, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
     }
 
     /** @return array<string, mixed> */

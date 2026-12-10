@@ -198,20 +198,20 @@ final class VerificationContextBuilder
         $resourcesByItem = [];
         /** @var list<stdClass> $resourceRows */
         $resourceRows = DB::select(
-            'SELECT r.estimate_item_id, r.resource_type, r.code, r.name, r.unit,
+            'SELECT r.item_id, r.resource_type, r.code, r.name, r.unit,
                     r.quantity::text AS quantity,
                     r.price_base::text AS price_base,
                     r.price_curr::text AS price_curr,
                     r.index_code,
                     r.index_value::text AS index_value
              FROM prc_estimate_resources r
-             JOIN prc_estimate_items i ON i.id = r.estimate_item_id
+             JOIN prc_estimate_items i ON i.id = r.item_id
              WHERE i.estimate_id = ?
              ORDER BY r.id ASC',
             [$estimateId],
         );
         foreach ($resourceRows as $res) {
-            $itemId = $this->intVal($res->estimate_item_id ?? null);
+            $itemId = $this->intVal($res->item_id);
             $resourcesByItem[$itemId][] = new VerifiableResource(
                 resourceType: ResourceType::tryFrom($this->nullableStr($res->resource_type ?? null) ?? '') ?? ResourceType::Other,
                 name: $this->nullableStr($res->name ?? null) ?? '',

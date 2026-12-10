@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Network;
 
+use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Network\Control\CatalogSyncReport;
 use App\Dto\Procurement\Network\Control\NetworkChangeResult;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -20,6 +21,7 @@ use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Llm\LlmProviderFactory;
+use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Catalog\SourceTargetProxymaSynchronizer;
@@ -120,19 +122,7 @@ final readonly class SourceCatalogSync
 
                 continue;
             }
-            $origins = [];
-            foreach ($urls as $url) {
-                $origin = CanonicalOrigin::fromUrl($url);
-                $origins[$origin->value()] = $origin;
-            }
-            $targets = [];
-            foreach ($origins as $origin) {
-                $targets[] = new SourceTargetDefinition('provider:'.$key.':'.substr($origin->hash()->hex, 0, 16), 'provider', $origin, [
-                    new RequestProfile('provider.response', 5, 15, 90, 8_388_608, 25_165_824, 0, 3, 2, [200, 600], ResponseKind::Text, 'UTF-8', 1),
-                    new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
-                ], probeUrl: $origin->value().'/');
-            }
-            $catalogs[$key] = new ProviderTargetDefinitions(new ProviderKey($key), $targets);
+            $catalogs[$key] = self::directApiTargets($key, $urls, app(AnalysisConfiguration::class)->connections);
         }
         if ($providerKeys !== null) {
             if (array_diff($providerKeys, array_keys($catalogs)) !== []) {
@@ -146,6 +136,34 @@ final readonly class SourceCatalogSync
         }
 
         return $reports;
+    }
+
+    /**
+     * @param  list<string>  $urls
+     * @param  array<array-key, AnalysisProviderConnection>  $connections
+     */
+    public static function directApiTargets(string $provider, array $urls, array $connections): ProviderTargetDefinitions
+    {
+        $profiles = [];
+        foreach ($urls as $url) {
+            $profiles[CanonicalOrigin::fromUrl($url)->value()] = AnalysisProviderConnection::requestProfile();
+        }
+        foreach ($connections as $connection) {
+            if ($connection->context->provider === $provider) {
+                $profiles[CanonicalOrigin::fromUrl($connection->origin)->value()] = $connection->profile;
+            }
+        }
+        $targets = [];
+        foreach ($profiles as $url => $analysis) {
+            $origin = CanonicalOrigin::fromUrl($url);
+            $targets[] = new SourceTargetDefinition('provider:'.$provider.':'.substr($origin->hash()->hex, 0, 16), 'provider', $origin, [
+                $analysis,
+                new RequestProfile('provider.response', 5, 15, 90, 8_388_608, 25_165_824, 0, 3, 2, [200, 600], ResponseKind::Text, 'UTF-8', 1),
+                new RequestProfile('network.probe', 5, 10, 20, 2_097_152, 6_291_456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1),
+            ], probeUrl: $url.'/');
+        }
+
+        return new ProviderTargetDefinitions(new ProviderKey($provider), $targets);
     }
 
     public function retireTarget(ProcessUuid $targetId, int $expectedVersion, ?int $actorId, string $reason): NetworkChangeResult

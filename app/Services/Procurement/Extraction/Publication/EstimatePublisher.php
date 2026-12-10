@@ -259,12 +259,7 @@ final readonly class EstimatePublisher
         $estimates = $this->estimates($input);
         $fields = [];
         foreach ($estimates as $estimate) {
-            $fields[] = ['ordinal' => $estimate->plan->estimateOrdinal, 'required' => $estimate->plan->required->fields(),
-                'estimate_number' => $estimate->estimateNumber, 'passport' => $estimate->passport,
-                'rows' => array_map(static fn ($row): array => $row->toArray(), $estimate->rows),
-                'totals' => array_map(static fn ($node): array => $node->toArray(), $estimate->totals),
-                'row_chunks' => array_map(static fn ($ids): array => array_map(static fn ($id): string => $id->value, $ids), $estimate->rowChunks),
-                'total_chunks' => array_map(static fn ($ids): array => array_map(static fn ($id): string => $id->value, $ids), $estimate->totalChunks)];
+            $fields[] = $estimate->payload();
         }
 
         return new PublicationCompleted($input->analysisRunId, $input->recipeHash, $input->resultGeneration, new ContentHash(CanonicalJson::hash($fields)));

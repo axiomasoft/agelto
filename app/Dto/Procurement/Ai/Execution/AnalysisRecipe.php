@@ -17,6 +17,8 @@ final readonly class AnalysisRecipe
 {
     public const int CODEC_VERSION = 2;
 
+    public const string BOUNDED_DISCOVERY_ANALYZER = 'estimate-pages/2';
+
     public string $json;
 
     public ContentHash $hash;

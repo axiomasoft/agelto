@@ -34,5 +34,8 @@ enum ProcessControlPermission: string
     case PromptCompositionPageView = 'pages.prompt-composition';
     case AzGuardPanelsPageView = 'pages.azguard-panels';
     case AzGuardDoctorPageView = 'pages.azguard-doctor';
+    case WeeklyProcurements = 'widgets.weekly-procurements';
+    case WeeklyEstimates = 'widgets.weekly-estimates';
+    case EstimateValidationChart = 'widgets.estimate-validation-chart';
     case LlmSpendChartWidgetView = 'widgets.llm-spend-chart-widget';
 }

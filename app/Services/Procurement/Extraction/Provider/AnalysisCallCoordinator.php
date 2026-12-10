@@ -12,7 +12,6 @@ use App\Dto\Llm\Requests\ProviderOperationIds;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
-use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
 use App\Dto\Procurement\Process\Authority\AuthoritySnapshot;
@@ -158,7 +157,7 @@ final readonly class AnalysisCallCoordinator
                 $progress = $progress instanceof ScreeningProgress ? $progress : null;
                 $discovery = $plan->generation?->purpose === TaskPurpose::Discovery;
                 $columnMapper = $plan->generation?->purpose === TaskPurpose::ColumnMapper;
-                $range = $progress?->discovery?->pending[0] ?? ($run->source === null ? null : new PageRange(0, $run->source->pageCount));
+                $range = $progress?->discovery?->pending[0] ?? ($run->source === null ? null : $run->initialDiscoveryRanges()[0]);
                 $expectedHash = match (true) {
                     $columnMapper => $run->columnMapperInputHash()->hex,
                     $discovery && $range !== null => $run->discoveryInputHash($range)->hex,

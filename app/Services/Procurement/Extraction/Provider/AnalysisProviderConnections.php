@@ -9,9 +9,7 @@ use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
-use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Enums\Llm\OperationPurpose;
-use App\Enums\Procurement\Network\ResponseKind;
 use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
@@ -273,7 +271,7 @@ final class AnalysisProviderConnections
             plannedCacheTtl: $plannedCacheTtl,
         );
 
-        $profile = new RequestProfile('provider.analysis', 5, 180, 240, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+        $profile = AnalysisProviderConnection::requestProfile();
         $urlPolicy = $this->urlPolicies[rtrim($origin, '/')] ?? null;
 
         return new AnalysisProviderConnection($context, $origin, $pricing, '', $profile, $secret, $urlPolicy);

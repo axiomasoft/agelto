@@ -35,19 +35,28 @@ final readonly class ProviderWireRequest
 
     public string $fingerprint;
 
-    /** @param array<string, string> $headers */
+    public string $body;
+
+    /**
+     * @param  string|array<string, mixed>  $body  Raw wire bytes or a JSON object to encode and seal.
+     * @param  array<string, string>  $headers
+     */
     public function __construct(
         public ProviderOperationPlan $operation,
         public string $method,
         public string $endpoint,
         public string $allowedOrigin,
-        public string $body,
+        string|array $body,
         public string $contentType = 'application/json',
         public array $headers = [],
         public FileAssetKey|ContextCacheKey|null $assetKey = null,
         public ?ProviderCapabilities $capabilities = null,
         public AuthHeaderScheme $authScheme = AuthHeaderScheme::XGoogApiKey,
     ) {
+        if (is_array($body) && $contentType !== 'application/json') {
+            throw new \InvalidArgumentException('A structured wire body requires JSON content type.');
+        }
+        $this->body = is_array($body) ? CanonicalJson::encode($body) : $body;
         $url = parse_url($endpoint);
         $origin = parse_url($allowedOrigin);
         $maxBodyBytes = $this->maxBodyBytes($operation);
@@ -61,13 +70,13 @@ final readonly class ProviderWireRequest
             || array_diff_key($origin, array_flip(['scheme', 'host', 'port'])) !== []
             || $url['scheme'] !== ($origin['scheme'] ?? null) || $url['host'] !== ($origin['host'] ?? null)
             || ($url['port'] ?? null) !== ($origin['port'] ?? null)
-            || ! in_array($url['scheme'], ['http', 'https'], true) || strlen($body) > $maxBodyBytes) {
+            || ! in_array($url['scheme'], ['http', 'https'], true) || strlen($this->body) > $maxBodyBytes) {
             throw new \InvalidArgumentException('Invalid sealed wire origin/method/body.');
         }
         if ($contentType === 'application/json') {
-            if ($body !== '') {
+            if (is_string($body) && $body !== '') {
                 json_decode($body, flags: JSON_THROW_ON_ERROR);
-            } elseif (! in_array($method, ['GET', 'DELETE'], true)) {
+            } elseif ($this->body === '' && ! in_array($method, ['GET', 'DELETE'], true)) {
                 throw new \InvalidArgumentException('Missing sealed JSON body.');
             }
             $this->assertAllowedHeaders($headers);
@@ -81,7 +90,7 @@ final readonly class ProviderWireRequest
         } else {
             throw new \InvalidArgumentException('Unsupported sealed media wire.');
         }
-        $this->bodyHash = hash('sha256', $body);
+        $this->bodyHash = hash('sha256', $this->body);
         $this->fingerprint = hash('sha256', CanonicalJson::encode([
             'logical_key' => $operation->identity->logicalKey, 'context' => $operation->context->json,
             'purpose' => $operation->identity->purpose->value, 'task_purpose' => $operation->generation?->purpose->value, 'input' => $operation->identity->inputHash,

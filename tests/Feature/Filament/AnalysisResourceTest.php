@@ -12,6 +12,7 @@ use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ListAnalyses;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ViewAnalysis;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Ai\Analysis;
@@ -20,6 +21,7 @@ use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
+use Symfony\Component\DomCrawler\Crawler;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\get;
@@ -123,9 +125,25 @@ test('точный тег-якорь и поиск summary/tag не захват
         ->assertCanSeeTableRecords([$target])
         ->assertCanNotSeeTableRecords([$other, $superseded]);
 
-    expect(AnalysisResource::getUrl('index', [
-        'tableFilters' => ['screening_tag' => ['value' => 'якорь']],
-    ]))->toContain('screening_tag');
+    $detail = get(AnalysisResource::getUrl('view', ['record' => $target]))->assertOk();
+    $tagLink = (new Crawler($detail->getContent()))->selectLink('якорь')->link()->getUri();
+    get($tagLink)->assertOk()
+        ->assertSee('.table.records.'.$target->id.'"', escape: false)
+        ->assertDontSee('.table.records.'.$other->id.'"', escape: false)
+        ->assertDontSee('.table.records.'.$superseded->id.'"', escape: false);
+});
+
+test('ссылка результатов в карточке документа открывает список анализов только этого документа', function (): void {
+    actingAs(analysisResourceOperator());
+    $target = screeningAnalysis();
+    $other = screeningAnalysis();
+    $document = $target->documentVersion->document;
+
+    $detail = get(DocumentResource::getUrl('view', ['record' => $document]))->assertOk();
+    $resultsLink = (new Crawler($detail->getContent()))->selectLink('Результаты анализа')->link()->getUri();
+    get($resultsLink)->assertOk()
+        ->assertSee('.table.records.'.$target->id.'"', escape: false)
+        ->assertDontSee('.table.records.'.$other->id.'"', escape: false);
 });
 
 test('enum-фильтры screening используют точные активные indexed поля', function (string $filter, string $value): void {

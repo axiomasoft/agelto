@@ -18,6 +18,7 @@ enum ProviderSendDenial: string
     case CapacityWait = 'capacity_wait';
     case TargetCooldown = 'target_cooldown';
     case Paused = 'paused';
+    case HandlerHold = 'handler_hold';
     case PolicyReview = 'policy_review';
     case Configuration = 'configuration';
 }

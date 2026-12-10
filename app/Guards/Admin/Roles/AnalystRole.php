@@ -8,6 +8,7 @@ use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Guards\Admin\Permissions\DocumentPermission;
 use App\Guards\Admin\Permissions\EstimatePermission;
 use App\Guards\Admin\Permissions\FixturePermission;
+use App\Guards\Admin\Permissions\OrganizationPermission;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Guards\Admin\Permissions\ProcessRunPermission;
 use App\Guards\Admin\Permissions\ProcurementPermission;
@@ -47,6 +48,8 @@ final class AnalystRole extends BaseRole
         return [
             ProcurementPermission::ViewAny,
             ProcurementPermission::View,
+            OrganizationPermission::ViewAny,
+            OrganizationPermission::View,
             DocumentPermission::ViewAny,
             DocumentPermission::View,
             ProcessRunPermission::ViewAny,
@@ -64,6 +67,9 @@ final class AnalystRole extends BaseRole
             ProcessControlPermission::DashboardPageView,
             ProcessControlPermission::FinalPromptPageView,
             ProcessControlPermission::LlmSpendChartWidgetView,
+            ProcessControlPermission::WeeklyEstimates,
+            ProcessControlPermission::WeeklyProcurements,
+            ProcessControlPermission::EstimateValidationChart,
         ];
     }
 }

@@ -36,6 +36,8 @@ use Livewire\WithPagination;
 /**
  * Operator control center for estimate parsing pipeline telemetry, queue/lane pools,
  * LLM account balances & AgentHub quotas, desktop workers, and safe bulk retry controls.
+ *
+ * @phpstan-import-type ExtractionIssue from EstimatePipelineTelemetryService
  */
 final class EstimatePipelineControlPage extends Page
 {
@@ -82,6 +84,7 @@ final class EstimatePipelineControlPage extends Page
      *         estimated_saved_unknown_calls: int,
      *     },
      *     recent_failures: list<array{id: string, stage: string, state: string, reason_code: string, document_id: ?int, updated_at: string, transition_seq: int}>,
+     *     extraction_issues: list<ExtractionIssue>,
      *     discrepancy_flagged_count: int,
      *     recent_discrepancy_estimates: list<array{id: int, estimate_number: ?string, total_amount: ?string, currency: ?string, procurement_id: ?int, document_id: ?int, updated_at: string}>,
      *     workstations: LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}>,

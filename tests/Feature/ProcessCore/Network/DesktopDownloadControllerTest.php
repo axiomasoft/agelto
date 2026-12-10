@@ -18,6 +18,7 @@ use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Models\Procurement\Document\DesktopDownloadTask;
 use App\Repositories\Procurement\Document\ArtifactGcRepository;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
@@ -246,6 +247,12 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
     expect($claimResp->headers->get('Cache-Control'))->toContain('no-store')
         ->and($claimResp->json('task.allowed_redirect_hosts'))->toContain('zakupki.gov.ru', 'filestore.zakupki.gov.ru');
 
+    $card = app(DesktopDownloadTaskRepository::class)->enqueueListingCsvForWork(
+        workId: DB::transaction(fn () => ExecutionFixtures::detailWork())->value, platformCode: 'eis',
+        sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0123456789012345678',
+        refererUrl: null, expectedFilename: 'card.html', routeProfileKey: 'eis-download', maxBytes: 1048576,
+        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+    );
     $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
         'profile_name' => $ws['profile_name'],
         'route_profile_key' => 'eis-download',
@@ -354,6 +361,9 @@ test('полный цикл claim -> heartbeat -> бинарный upload > 1 Mi
         ->and(DB::table('prc_document_blobs')->count())->toBe(1)
         ->and(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('status'))->toBe('consumed')
         ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->value('blob_id'))->toBe($blobId);
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'], 'route_profile_key' => 'eis-download',
+    ])->assertOk()->assertJsonPath('task.id', $card->id);
 });
 
 test('отклоняет пропущенный профиль/attempt (422), чужую станцию/профиль (403), просроченную и перехваченную аренду (409)', function (): void {

@@ -6,11 +6,13 @@ namespace App\Filament\Resources\Procurement\Estimates\Schemas;
 
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Estimate\Estimate;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 
 class EstimateInfolist
@@ -31,6 +33,7 @@ class EstimateInfolist
 
         return $schema
             ->components([
+                View::make('filament.estimates.content')->viewData(fn (Estimate $record): array => ['estimate' => $record])->columnSpanFull(),
                 Section::make('Сведения о смете')
                     ->columnSpanFull()
                     ->schema([
@@ -53,6 +56,9 @@ class EstimateInfolist
                             ->columnSpanFull(),
                         TextEntry::make('documentVersion.document.title')
                             ->label('Документ')
+                            ->color('primary')
+                            ->url(static fn (Estimate $record): ?string => ($document = $record->documentVersion?->document) && DocumentResource::canView($document) && DocumentResource::ownerVisibilityQuery()->whereKey($document->id)->exists()
+                                ? DocumentResource::getUrl('view', ['record' => $document]) : null)
                             ->placeholder('-')
                             ->columnSpanFull(),
                         TextEntry::make('analysis.id')

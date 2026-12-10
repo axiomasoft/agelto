@@ -57,10 +57,10 @@
         </div>
 
         <h3 class="mt-6 text-base font-semibold">Склеенный текст правил</h3>
-        <pre class="mt-3 whitespace-pre-wrap rounded-lg bg-gray-950 p-4 font-mono text-sm text-gray-100">{{ $composed->systemPart }}</pre>
+        <pre style="white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; overflow-x: auto" class="mt-3 whitespace-pre-wrap rounded-lg bg-gray-950 p-4 font-mono text-sm text-gray-100">{{ $composed->systemPart }}</pre>
 
         <h3 class="mt-6 text-base font-semibold">Карта версий</h3>
-        <pre class="mt-3 whitespace-pre-wrap rounded-lg bg-gray-100 p-4 font-mono text-sm dark:bg-gray-900">{{ json_encode($composed->promptVersionSet, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
+        <pre style="white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; overflow-x: auto" class="mt-3 whitespace-pre-wrap rounded-lg bg-gray-100 p-4 font-mono text-sm dark:bg-gray-900">{{ json_encode($composed->promptVersionSet, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
     </x-filament::section>
 
     <x-filament::section class="mt-6" heading="Граница этого экрана">

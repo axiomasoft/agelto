@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Ai\ExecutionTargets;
 
 use App\Filament\Resources\Procurement\Ai\ExecutionTargets\Pages\ListExecutionTargets;
+use App\Filament\Resources\Procurement\Ai\LlmModels\Schemas\LlmModelForm;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Llm\ExecutionTarget;
 use AzGuard\Filament\Concerns\AuthorizesResource;
@@ -22,20 +23,22 @@ final class ExecutionTargetResource extends Resource
 
     protected static ?string $azguardKey = 'execution_target';
 
+    protected static ?string $slug = 'ai/execution-targets';
+
     protected static ?string $model = ExecutionTarget::class;
 
     protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiConnections;
 
-    protected static ?string $navigationLabel = 'Доступные агенты';
+    protected static ?string $navigationLabel = 'Модели по аккаунтам';
 
     protected static ?int $navigationSort = 40;
 
-    protected static ?string $pluralModelLabel = 'Цели AgentHub';
+    protected static ?string $pluralModelLabel = 'Модели по аккаунтам';
 
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(static fn (Builder $query): Builder => $query->with(['account', 'model']))
+            ->modifyQueryUsing(static fn (Builder $query): Builder => $query->with(['account.provider', 'model']))
             ->columns([
                 TextColumn::make('model.display_name')
                     ->label('Модель')
@@ -46,7 +49,7 @@ final class ExecutionTargetResource extends Resource
                                 $mq->where('display_name', 'ilike', "%{$search}%");
                             });
                     }),
-                TextColumn::make('account.remote_provider')->label('Провайдер')->badge(),
+                TextColumn::make('account.remote_provider')->label('Провайдер')->state(fn (ExecutionTarget $record) => $record->account->remote_provider ?? $record->account?->provider->code)->badge(),
                 TextColumn::make('account.label')
                     ->label('Аккаунт')
                     ->searchable(query: static function (Builder $query, string $search): void {
@@ -56,9 +59,14 @@ final class ExecutionTargetResource extends Resource
                     }),
                 IconColumn::make('locally_enabled')->label('Разрешено в Agelto')->boolean(),
                 IconColumn::make('is_available_remote')->label('Есть у провайдера')->boolean(),
-                TextColumn::make('availability')->label('Доступность')->badge(),
+                TextColumn::make('availability')->label('Доступность')->badge()
+                    ->formatStateUsing(fn (string $state): string => match ($state) {
+                        'ready' => 'Доступна', 'cooldown' => 'Временная пауза', 'disabled' => 'Отключена',
+                        'auth_expired' => 'Истёк доступ', 'balance_exhausted' => 'Исчерпан баланс',
+                        'quota_exhausted' => 'Исчерпана квота', default => $state,
+                    }),
                 TextColumn::make('account.remote_connection_id')->label('Подключение')->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('allowed_efforts')->label('Глубина анализа')->badge()->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('allowed_efforts')->label('Глубина анализа')->formatStateUsing(fn (string $state) => LlmModelForm::EFFORTS[$state] ?? $state)->badge()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('synced_at')->label('Обновлено')->dateTime()->sortable(),
             ])
             ->recordActions([

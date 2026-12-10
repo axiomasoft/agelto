@@ -115,6 +115,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
 COPY docker/php/conf.d/pcov.ini /usr/local/etc/php/conf.d/pcov.ini
 USER root
 
+FROM development AS development-analysis
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 qpdf \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 FROM development AS development-prepare
 RUN --mount=type=bind,source=docker/php/install-prepare-tools.sh,target=/tmp/install-prepare-tools.sh \
     sh /tmp/install-prepare-tools.sh

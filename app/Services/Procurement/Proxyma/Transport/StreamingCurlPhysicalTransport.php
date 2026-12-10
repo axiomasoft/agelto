@@ -233,9 +233,10 @@ final readonly class StreamingCurlPhysicalTransport implements PhysicalTransport
         $stats = curl_getinfo($curl);
         $metricValues = array_map(
             static fn (string $key): int => max(0, (int) round(($stats[$key] ?? 0) * 1000)),
-            ['namelookup_time', 'connect_time', 'appconnect_time', 'starttransfer_time', 'total_time'],
+            ['namelookup_time', 'connect_time', 'starttransfer_time', 'total_time'],
         );
-        $metrics = new TransportMetrics(...$metricValues);
+        $tlsHandshakeMs = max(0, (int) round(($stats['appconnect_time_us'] ?? 0) / 1000));
+        $metrics = new TransportMetrics($metricValues[0], $metricValues[1], $tlsHandshakeMs, $metricValues[2], $metricValues[3]);
         $head = $state->status >= 100 && $state->status <= 599 ? new HttpResponseHead($state->status, $state->headers) : null;
         $proxyStatus = curl_getinfo($curl, CURLINFO_HTTP_CONNECTCODE);
         $verifyResult = curl_getinfo($curl, CURLINFO_SSL_VERIFYRESULT);

@@ -106,7 +106,7 @@ test('analysis configuration и runtime composition не выполняют data
     (new AnalysisRuntime)->register($registry);
     expect($config->connections)->toBe([])->and($queries)->toBe([]);
     foreach ([StageCode::Screening, StageCode::Extraction, StageCode::Publication] as $stage) {
-        expect($registry->handlerVersion($stage))->toBe(AnalysisRuntime::VERSION)
+        expect($registry->handlerVersion($stage))->toBe(AnalysisRuntime::versionFor($stage))
             ->and($registry->handler($stage))->toBeInstanceOf(StageHandler::class);
     }
     config(['llm.analysis_profile' => 'missing']);

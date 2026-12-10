@@ -6,10 +6,13 @@ namespace App\Filament\Resources\Procurement\Documents\Pages;
 
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Support\Enums\Width;
 
 final class ListDocuments extends ListRecords
 {
     protected static string $resource = DocumentResource::class;
+
+    protected Width|string|null $maxContentWidth = Width::Full;
 
     public function getTitle(): string
     {

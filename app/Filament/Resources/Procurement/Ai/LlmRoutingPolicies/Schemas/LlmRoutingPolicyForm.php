@@ -32,7 +32,7 @@ final class LlmRoutingPolicyForm
 
     public const array PURPOSES = [
         'screening' => 'Скрининг',
-        'column_mapper' => 'Маппер колонок (Excel)',
+        'column_mapper' => 'Определение столбцов Excel',
         'discovery' => 'Поиск структуры (Discovery)',
         'extraction' => 'Извлечение сметы',
         'repair' => 'Доизвлечение / ремонт (Repair)',
@@ -42,23 +42,23 @@ final class LlmRoutingPolicyForm
     public const array EXECUTION_VIA = [
         'agenthub_cli' => 'AgentHub CLI (подписка)',
         'agenthub_api' => 'AgentHub API',
-        'direct_api' => 'Direct API',
+        'direct_api' => 'API провайдера',
     ];
 
     public const array INPUT_MODES = [
-        'windowed_structured' => 'Окна structured (Direct API)',
+        'windowed_structured' => 'Фрагменты документа',
         'attached_document_dialogue' => 'Вложение файла (AgentHub)',
         'whole_pdf_interactions' => 'Целый PDF (Gemini 4 Interactions / Files)',
-        'hybrid_mapper' => 'Гибридный маппер (Excel)',
+        'hybrid_mapper' => 'Таблица с разметкой столбцов',
     ];
 
     public const array SERVICE_TIERS = [
-        'standard' => 'Standard (1.0×)',
-        'bg_2h' => 'Background 2h (0.7×)',
-        'bg_8h' => 'Background 8h (0.6×)',
-        'batch' => 'Batch (0.5×)',
-        'flex' => 'Flex',
-        'priority' => 'Priority',
+        'standard' => 'Стандартный (1,0×)',
+        'bg_2h' => 'Фоновый до 2 часов (0,7×)',
+        'bg_8h' => 'Фоновый до 8 часов (0,6×)',
+        'batch' => 'Пакетный (0,5×)',
+        'flex' => 'Гибкий',
+        'priority' => 'Приоритетный',
     ];
 
     /** @return array<string, string> */
@@ -77,7 +77,7 @@ final class LlmRoutingPolicyForm
         return $schema
             ->components([
                 Section::make('Область применения и приоритет')
-                    ->description('SmartTargetResolver перебирает активные политики по возрастанию приоритета (0 — первый кандидат).')
+                    ->description('Система проверяет активные правила по порядку. Приоритет 0 проверяется первым.')
                     ->schema([
                         Select::make('document_type')
                             ->label('Тип документа')
@@ -85,11 +85,11 @@ final class LlmRoutingPolicyForm
                             ->default('estimate')
                             ->required(),
                         Select::make('purpose')
-                            ->label('Назначение (purpose)')
+                            ->label('Этап обработки')
                             ->options(self::PURPOSES)
                             ->required(),
                         Select::make('complexity_tier')
-                            ->label('Тир сложности')
+                            ->label('Сложность задачи')
                             ->options(self::complexityTierOptions())
                             ->default(ComplexityTier::Any->value)
                             ->required(),
@@ -159,7 +159,7 @@ final class LlmRoutingPolicyForm
                             ->placeholder('Автовыбор по квотам и балансу')
                             ->nullable(),
                         Select::make('input_mode')
-                            ->label('Режим подачи входа (input_mode)')
+                            ->label('Способ передачи документа')
                             ->options(self::INPUT_MODES)
                             ->default('windowed_structured')
                             ->required(),
@@ -169,7 +169,7 @@ final class LlmRoutingPolicyForm
                             ->default('standard')
                             ->required(),
                         Select::make('effort')
-                            ->label('Уровень рассуждения (effort)')
+                            ->label('Глубина рассуждения')
                             ->options(static function (Get $get): array {
                                 $modelId = $get('model_id');
                                 if (! is_numeric($modelId)) {
@@ -183,7 +183,7 @@ final class LlmRoutingPolicyForm
 
                                 $options = [];
                                 foreach ($model->allowed_efforts as $allowed) {
-                                    $options[$allowed] = $allowed;
+                                    $options[$allowed] = LlmModelForm::EFFORTS[$allowed] ?? $allowed;
                                 }
 
                                 return $options;

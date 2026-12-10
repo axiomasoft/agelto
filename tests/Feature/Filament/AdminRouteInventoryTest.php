@@ -56,10 +56,14 @@ function committedAdminRouteInventory(): array
 function declaredAdminRouteExtensions(): array
 {
     $routes = [
+        ['procurement/ai/{catalog}/{path?}', 'filament.admin.ai.legacy-catalog', 'Closure'],
+        ['organization/organizations', 'filament.admin.resources.organization.organizations.index', 'App\Filament\Resources\Organization\Organizations\Pages\ListOrganizations'],
+        ['organization/organizations/{record}', 'filament.admin.resources.organization.organizations.view', 'App\Filament\Resources\Organization\Organizations\Pages\ViewOrganization'],
         ['estimate-pipeline-control', 'filament.admin.pages.estimate-pipeline-control', 'App\Filament\Pages\EstimatePipelineControlPage'],
         ['pipeline-settings', 'filament.admin.pages.pipeline-settings', 'App\Filament\Pages\PipelineSettingsPage'],
         ['procurement/documents', 'filament.admin.resources.procurement.documents.index', 'App\Filament\Resources\Procurement\Documents\Pages\ListDocuments'],
         ['procurement/documents/{record}', 'filament.admin.resources.procurement.documents.view', 'App\Filament\Resources\Procurement\Documents\Pages\ViewDocument'],
+        ['procurement/estimates/{estimate}/download', 'filament.admin.procurement.estimates.download', 'App\Http\Controllers\Procurement\DownloadEstimateController'],
         ['procurement/documents/{document}/download', 'filament.admin.procurement.documents.download', 'App\Http\Controllers\Procurement\DownloadDocumentController'],
         ['procurement/ai/execution-targets', 'filament.admin.resources.procurement.ai.execution-targets.index', 'App\Filament\Resources\Procurement\Ai\ExecutionTargets\Pages\ListExecutionTargets'],
         ['procurement/ai/llm-accounts', 'filament.admin.resources.procurement.ai.llm-accounts.index', 'App\Filament\Resources\Procurement\Ai\LlmAccounts\Pages\ListLlmAccounts'],
@@ -129,11 +133,18 @@ test('runtime admin routes exactly match committed resource and role matrix', fu
     // Explicit /delta; the frozen historical matrix remains byte-identical.
     $current = array_values(array_filter($historical, static fn (array $route): bool => ! in_array($route['name'], $retired, true)));
     $matrixRoutes = [...$current, ...declaredAdminRouteExtensions()];
+    foreach ($matrixRoutes as &$route) {
+        if (preg_match('~^admin/procurement/ai/(providers|llm-models|llm-accounts|execution-targets|llm-routing-policies)(/|$)~', $route['uri'])) {
+            $route['uri'] = str_replace('admin/procurement/ai/', 'admin/ai/', $route['uri']);
+            $route['name'] = str_replace('resources.procurement.ai.', 'resources.ai.', $route['name']);
+        }
+    }
+    unset($route);
     usort($matrixRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
     usort($runtimeRoutes, static fn (array $a, array $b): int => [$a['uri'], $a['name']] <=> [$b['uri'], $b['name']]);
 
     expect($runtimeRoutes)
-        ->toHaveCount(81)
+        ->toHaveCount(85)
         ->toEqual($matrixRoutes)
         ->and(array_column($runtimeRoutes, 'name'))
         ->toHaveCount(count(array_unique(array_column($runtimeRoutes, 'name'))));

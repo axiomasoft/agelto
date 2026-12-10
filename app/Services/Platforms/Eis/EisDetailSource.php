@@ -133,18 +133,26 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         }
 
         $responses = [];
+        $desktopTaskIds = [];
         foreach ($plans as $tab => $plan) {
             if ($plan === null) {
                 continue;
             }
-            $response = $this->executePlan($plan, $tab, $request, $context);
+            $desktopTaskId = null;
+            $response = $this->executePlan($plan, $tab, $request, $context, $desktopTaskId);
             if (! $response instanceof ResponseEnvelope) {
                 return $response;
             }
             $responses[$tab] = $response;
+            if ($desktopTaskId !== null) {
+                $desktopTaskIds[] = $desktopTaskId;
+            }
         }
 
-        return $this->parse($request, $responses);
+        $outcome = $this->parse($request, $responses);
+        $this->settleDesktopTasks($desktopTaskIds, $outcome);
+
+        return $outcome;
     }
 
     public function parts(DetailRequest $request): array
@@ -170,14 +178,16 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         }
 
         $responses = [];
+        $desktopTaskId = null;
         if ($plans[$part] !== null) {
-            $response = $this->executePlan($plans[$part], $part, $request, $context);
+            $response = $this->executePlan($plans[$part], $part, $request, $context, $desktopTaskId);
             if (! $response instanceof ResponseEnvelope) {
                 return $response;
             }
             $responses[$part] = $response;
         }
         $outcome = $this->parse($request, $responses);
+        $this->settleDesktopTasks($desktopTaskId !== null ? [$desktopTaskId] : [], $outcome);
         if (! $outcome instanceof DetailFetched) {
             return $outcome;
         }
@@ -194,8 +204,13 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $s->extension, $s->sourceRevision, $s->events, $s->results, initialPrice: $s->initialPrice));
     }
 
-    private function executePlan(OutboundRequestPlan $plan, string $tab, DetailRequest $request, ExecutionContext|OutboundExecutionContext $context): ResponseEnvelope|FetchDeferred|FetchBlocked
-    {
+    private function executePlan(
+        OutboundRequestPlan $plan,
+        string $tab,
+        DetailRequest $request,
+        ExecutionContext|OutboundExecutionContext $context,
+        ?ProcessUuid &$desktopTaskId = null,
+    ): ResponseEnvelope|FetchDeferred|FetchBlocked {
         $context->tick();
         $useDesktop = $this->policy->detailTransport === 'desktop_browser'
             && $context instanceof ExecutionContext
@@ -269,7 +284,30 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 retryAt: new RetryAt($context->dbNow()->value->add(new \DateInterval('PT'.EisDefaultParsingRules::WAF_RETRY_DELAY_SECONDS.'S'))));
         }
 
+        if ($useDesktop) {
+            $desktopTaskId = $outcome->physicalRequestId;
+        }
+
         return $outcome->response;
+    }
+
+    /** @param list<ProcessUuid> $desktopTaskIds */
+    private function settleDesktopTasks(array $desktopTaskIds, DetailFetchResult $outcome): void
+    {
+        if ($desktopTaskIds === [] || $this->desktopTransport === null) {
+            return;
+        }
+        foreach ($desktopTaskIds as $taskId) {
+            if ($outcome instanceof DetailFetched) {
+                $this->desktopTransport->consume($taskId);
+            } elseif ($outcome instanceof FetchItemRejected) {
+                $this->desktopTransport->reject(
+                    $taskId,
+                    'detail_parse_rejected_'.$outcome->assessment->reason->value,
+                    'Uploaded EIS detail HTML failed parsing: '.$outcome->assessment->reason->value,
+                );
+            }
+        }
     }
 
     /** @param array<string,ResponseEnvelope> $responses */

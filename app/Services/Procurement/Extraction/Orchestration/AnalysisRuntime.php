@@ -17,11 +17,16 @@ use App\Services\Procurement\Screening\ScreeningStageCodec;
 /** Pure composition. Activation is wired with the coherent consumer/schema cutover. */
 final class AnalysisRuntime
 {
-    public const string VERSION = 'analysis/1';
+    public const string VERSION = 'analysis/2';
+
+    public static function versionFor(StageCode $stage): string
+    {
+        return $stage === StageCode::Screening ? 'analysis/3' : self::VERSION;
+    }
 
     public function register(StageRegistry $registry): void
     {
-        $registry->register(StageCode::Screening, self::VERSION);
+        $registry->register(StageCode::Screening, self::versionFor(StageCode::Screening));
         $registry->bindFinalization(StageCode::Screening, new ScreeningStageCodec, app(ScreeningFinalizer::class));
         $registry->bindHandler(StageCode::Screening, app(ScreeningHandler::class));
         $registry->register(StageCode::Extraction, self::VERSION);

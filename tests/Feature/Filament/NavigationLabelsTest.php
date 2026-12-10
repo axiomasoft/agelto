@@ -6,6 +6,7 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\EstimatePipelineControlPage;
 use App\Filament\Pages\PipelineSettingsPage;
 use App\Filament\Pages\PromptCompositionPage;
+use App\Filament\Resources\Organization\Organizations\OrganizationResource;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\DatasetExamples\DatasetExampleResource;
 use App\Filament\Resources\Procurement\Ai\ExecutionTargets\ExecutionTargetResource;
@@ -47,6 +48,7 @@ test('назначает всем обнаруженным ресурсам ос
         ProcurementResource::class => ['Закупки', 'Список закупок', 10],
         DocumentResource::class => ['Закупки', 'Документы закупок', 15],
         EstimateResource::class => ['Закупки', 'Сметы', 20],
+        OrganizationResource::class => ['Закупки', 'Организации', 25],
         AnalysisResource::class => ['Закупки', 'Анализ документов', 30],
         PlatformResource::class => ['Площадки', 'Площадки', 10],
         RegistryResource::class => ['Площадки', 'Реестры площадок', 20],
@@ -56,11 +58,11 @@ test('назначает всем обнаруженным ресурсам ос
         CrawlerResource::class => ['Сбор и обработка', 'Настройки сбора', 10],
         FixtureResource::class => ['ИИ · Качество', 'Эталонные документы', 10],
         DatasetExampleResource::class => ['ИИ · Качество', 'Эталонные ответы', 20],
-        ExecutionTargetResource::class => ['ИИ · Подключения', 'Доступные агенты', 40],
+        ExecutionTargetResource::class => ['ИИ · Подключения', 'Модели по аккаунтам', 40],
         ProviderResource::class => ['ИИ · Подключения', 'Провайдеры', 10],
         LlmModelResource::class => ['ИИ · Подключения', 'Модели', 20],
         LlmAccountResource::class => ['ИИ · Подключения', 'Аккаунты и квоты', 30],
-        LlmRoutingPolicyResource::class => ['ИИ · Маршрутизация', 'Политики маршрутизации', 10],
+        LlmRoutingPolicyResource::class => ['ИИ · Маршрутизация', 'Правила выбора модели', 10],
         PromptResource::class => ['ИИ · Инструкции', 'Инструкции', 10],
         ParsingDictionaryResource::class => ['ИИ · Инструкции', 'Словари парсинга', 30],
         PromptSuggestionResource::class => ['ИИ · Инструкции', 'Правки инструкций', 40],

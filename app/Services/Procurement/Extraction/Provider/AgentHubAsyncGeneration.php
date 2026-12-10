@@ -162,7 +162,7 @@ final readonly class AgentHubAsyncGeneration
         $response = $this->client->submitJob($operation, $wire, $gate);
         if ($response instanceof SendClaimResult) {
             $call = $this->requests->get($operation->physicalCallId);
-            if (! $call->claimed && $call->outcome === 'not_sent') {
+            if ($call->outcome === 'not_sent') {
                 $this->pinKnownRetry($execution, $call);
             }
             throw new AnalysisSendDenied($response);

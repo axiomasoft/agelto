@@ -15,6 +15,7 @@ class EditCrawler extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            CrawlerResource::searchAction(),
             DeleteAction::make(),
         ];
     }

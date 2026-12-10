@@ -15,7 +15,7 @@ final readonly class EstimateWriter
     {
         CallerTransaction::require('Estimate materialization');
         $now = DB::raw('clock_timestamp()');
-        $id = DB::table('prc_estimates')->insertGetId([...$estimate->header, 'created_at' => $now, 'updated_at' => $now]);
+        $id = DB::table('prc_estimates')->insertGetId([...$estimate->header, 'raw_result' => $estimate->rawResult, 'created_at' => $now, 'updated_at' => $now]);
         $sections = $this->insertSections(self::withEstimate($id, $estimate->sections), self::withEstimate($id, $estimate->subsections));
         $types = $this->insertWorkTypes(self::withEstimate($id, $estimate->workTypes));
         $this->insertItemsAndResources($id, $estimate, $sections, $types);

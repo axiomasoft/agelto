@@ -50,6 +50,7 @@ use Proxyma\Contracts\Catalog\CandidateSnapshots;
 use Proxyma\Contracts\Execution\FiniteExecutionPort;
 use Proxyma\Contracts\Execution\PhysicalTransport;
 use Proxyma\Domain\Admission\AdmissionRejected;
+use Proxyma\Domain\Admission\QueueLimits;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Domain\Execution as X;
 use Proxyma\Domain\Policy\EffectivePolicy;
@@ -190,10 +191,19 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             }
         }
         $total = min($callerTimeouts->totalTimeoutMs, $effective->timeouts->totalTimeoutMs);
+        $cleanup = max($callerTimeouts->cleanupMarginMs, $effective->timeouts->cleanupMarginMs);
+        if ($settings->panel === 'agelto.provider' && $settings->slot === 'llm') {
+            // Proxyma admits a send only when transfer and cleanup both fit before the ticket expires.
+            $usable = app(QueueLimits::class)->ticketTtlMs - $cleanup - 1_000;
+            if ($usable < 1) {
+                throw new AdmissionRejected('reservation_deadline');
+            }
+            $total = min($total, $usable);
+        }
         $timeouts = new X\RequestTimeoutPolicy(
             min($total, $callerTimeouts->connectTimeoutMs, $effective->timeouts->connectTimeoutMs),
             min($total, $callerTimeouts->readTimeoutMs, $effective->timeouts->readTimeoutMs), $total,
-            max($callerTimeouts->cleanupMarginMs, $effective->timeouts->cleanupMarginMs), $maxAttempts,
+            $cleanup, $maxAttempts,
             min($maxAttempts, $callerTimeouts->maxDistinctRoutes, $effective->timeouts->maxDistinctRoutes),
             min($callerTimeouts->maxRedirects, $effective->timeouts->maxRedirects), retryDelaysMs: $delays);
         $request = new X\OutboundRequest($request->operationId, $request->targetId, $request->method, $request->url,
@@ -308,7 +318,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
         $db = app(ProcessOwnerAuthority::class)->connection();
         $tables = PackageSchema::tables();
         $targetState = $this->probeHealth($db->table($tables['target_health'])
-            ->where('tenant_key', TenantKey::SYSTEM)->where('target_id', $target->value));
+            ->where('tenant_key', TenantKey::SYSTEM)->where('target_id', $target->value), target: true);
         $profileState = $this->probeHealth($db->table($tables['profile_health'])
             ->where('tenant_key', TenantKey::SYSTEM)->where('profile_id', $profile->id->value));
         if ($targetState === 'blocked' || $profileState === 'blocked') {
@@ -350,12 +360,14 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
     }
 
     /** Unlocked candidate read. ProbeCoordinator rechecks the selected route and health under locks. */
-    private function probeHealth(Builder $health): string
+    private function probeHealth(Builder $health, bool $target = false): string
     {
+        $initialAvailability = $target ? "WHEN state = 'closed' AND availability = 'unknown' THEN 'unknown'" : '';
         $state = $health->whereRaw("NOT starts_with(COALESCE(reason_code, ''), 'credential_hold')")
             ->selectRaw("CASE
                 WHEN (state = 'open' AND open_until <= clock_timestamp())
                     OR (state = 'half_open' AND probe_until <= clock_timestamp()) THEN 'due'
+                {$initialAvailability}
                 WHEN state IN ('closed', 'unknown') THEN state
                 ELSE 'blocked' END AS probe_state")
             ->first()?->probe_state;
@@ -388,10 +400,15 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
             'route_health' => ['tenant_key' => $route->tenantKey->value, 'route_id' => $route->id->value],
             'route_target_health' => ['tenant_key' => $route->tenantKey->value, 'route_id' => $route->id->value, 'target_id' => $request->targetId->value]] as $name => $identity) {
             $patch = ['state' => 'open', 'open_until' => DB::raw("clock_timestamp() - interval '1 second'")];
+            $health = DB::table($tables[$name])->where($identity);
             if ($name === 'target_health') {
                 $patch['availability'] = 'unavailable';
+                $health->where(fn (Builder $query) => $query->where('state', 'unknown')
+                    ->orWhere(fn (Builder $query) => $query->where('state', 'closed')->where('availability', 'unknown')));
+            } else {
+                $health->where('state', 'unknown');
             }
-            DB::table($tables[$name])->where($identity)->where('state', 'unknown')->update($patch);
+            $health->update($patch);
         }
         $input = app(ReservationService::class)->prepare($wire, $operation, $selection, $effective, $work);
         app(ProbeCoordinator::class)->claim($input, min(300, $plan->profile->totalSeconds + 30));

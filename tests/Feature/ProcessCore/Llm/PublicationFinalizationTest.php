@@ -14,8 +14,15 @@ use App\Dto\Procurement\Process\Inputs\PublicationInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Document\CoverageUnit;
+use App\Enums\Procurement\Estimate\EstimateType;
 use App\Exceptions\Llm\OperationDenied;
+use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentVersion;
+use App\Models\Procurement\Estimate\Estimate;
+use App\Models\Procurement\Estimate\Item;
+use App\Models\Procurement\Estimate\Resource;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Services\Procurement\Extraction\Orchestration\ExtractionHandler;
 use App\Services\Procurement\Extraction\Publication\PublicationHandler;
 use App\Services\Procurement\Extraction\Publication\PublicationStageCodec;
@@ -77,6 +84,27 @@ test('complete accepted chunks publish normalized estimates and all depth five f
     $parent = DB::table('prc_estimate_totals')->where('source_node_id', 'n4')->soleValue('id');
     expect(DB::table('prc_estimate_totals')->where('source_node_id', 'n5')->soleValue('parent_id'))->toBe($parent)
         ->and(DB::table('llm_provider_calls')->count())->toBe(1)->and(DB::table('llm_budget_reservations')->count())->toBe(1);
+});
+
+test('публикация читает ресурсы позиций связанной локальной сметы', function (): void {
+    [, $lease, $input, $window] = PublicationRuntimeFixtures::ready();
+    $current = DocumentVersion::findOrFail($window->run->documentVersionId)->document;
+    $related = Document::factory()->create(['procurement_id' => $current->procurement_id, 'platform_id' => $current->platform_id]);
+    $version = DocumentVersion::factory()->create(['document_id' => $related->id]);
+    $estimate = Estimate::factory()->create([
+        'document_version_id' => $version->id, 'platform_id' => $related->platform_id, 'procurement_id' => $related->procurement_id,
+        'passport' => ['estimate_type' => EstimateType::LocalEstimate->value],
+    ]);
+    $item = Item::factory()->create(['estimate_id' => $estimate->id, 'row_index' => 1]);
+    Resource::factory()->create(['item_id' => $item->id, 'name' => 'Кабель']);
+    Item::factory()->create(['estimate_id' => $estimate->id, 'row_index' => 2]);
+
+    $context = app(VerificationContextBuilder::class)->buildForDocumentVersion($window->run->documentVersionId, currentEstimateType: EstimateType::Act);
+    expect($context->pairedLsr)->not->toBeNull()
+        ->and($context->pairedLsr->rows[0]->resources[0]->name)->toBe('Кабель')
+        ->and($context->pairedLsr->rows[1]->resources)->toBe([]);
+    $result = app(PublicationHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
+    expect(app(WorkFinalizer::class)->finish($lease, $result)->state?->value)->toBe('succeeded');
 });
 
 test('mandatory journal failure rolls back normalized rows publication status and current pointer together', function (): void {

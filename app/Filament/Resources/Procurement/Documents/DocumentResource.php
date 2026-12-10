@@ -92,6 +92,7 @@ final class DocumentResource extends Resource implements HasOwnerVisibilityQuery
     {
         return [
             ChildDocumentsRelationManager::class,
+            RelationManagers\EstimatesRelationManager::class,
             AnalysisHistoryRelationManager::class,
         ];
     }

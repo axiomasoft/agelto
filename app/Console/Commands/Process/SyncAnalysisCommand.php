@@ -5,12 +5,6 @@ declare(strict_types=1);
 namespace App\Console\Commands\Process;
 
 use App\Dto\Llm\Requests\FinancialAmount;
-use App\Dto\Procurement\Network\Control\ProviderKey;
-use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
-use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
-use App\Dto\Procurement\Platform\Definition\RequestProfile;
-use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
-use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Llm\OperationDenied;
 use App\Models\Llm\Provider;
@@ -49,7 +43,13 @@ final class SyncAnalysisCommand extends Command
             return self::FAILURE;
         }
         $selected = $this->option('profile') ?? $config->selected;
-        $connection = is_string($selected) ? ($config->connections[$selected] ?? null) : null;
+        try {
+            $connection = $hub === null && is_string($selected) && $selected !== '' ? $config->connectionFor($selected) : null;
+        } catch (\InvalidArgumentException $exception) {
+            $this->error($exception->getMessage());
+
+            return self::INVALID;
+        }
         $options = [];
         foreach (['period-start', 'period-end', 'cap', 'reason'] as $key) {
             $value = $this->option($key);
@@ -86,7 +86,6 @@ final class SyncAnalysisCommand extends Command
 
             return self::INVALID;
         }
-        $targets = [];
         $providerDefinitions = null;
         if ($hub !== null) {
             $provider = 'agenthub';
@@ -99,13 +98,7 @@ final class SyncAnalysisCommand extends Command
             $account = $connection->context->account;
             $currency = $connection->pricing->currency;
             $origin = $connection->origin;
-            foreach ($config->connections as $profile) {
-                if ($profile->context->provider === $provider) {
-                    $target = $this->target($provider, $profile->origin, $profile->profile, '/');
-                    $targets[$target->origin->value()] = $target;
-                }
-            }
-            $providerDefinitions = new ProviderTargetDefinitions(new ProviderKey($provider), array_values($targets));
+            $providerDefinitions = SourceCatalogSync::directApiTargets($provider, [$origin], [...$config->connections, $connection]);
         }
         Provider::query()->updateOrCreate(
             ['code' => $provider],
@@ -120,22 +113,12 @@ final class SyncAnalysisCommand extends Command
         $period = $finance->openPeriod($account, $currency, $options['period-start'], $options['period-end'], $cap);
         $authority->ensureBaseline();
         foreach ([StageCode::Screening, StageCode::Extraction, StageCode::Publication] as $stage) {
-            $authority->registerHandler($stage, AnalysisRuntime::VERSION);
+            $authority->registerHandler($stage, AnalysisRuntime::versionFor($stage));
         }
         $catalog->syncProvider($providerDefinitions);
         $provisioned = $executionTargets->provisionDirectApi();
         $this->info('Analysis authorities synchronized; budget period '.$period.'; direct API targets created: '.$provisioned.'.');
 
         return self::SUCCESS;
-    }
-
-    private function target(string $provider, string $base, RequestProfile $profile, string $probePath, ?RequestProfile $catalog = null): SourceTargetDefinition
-    {
-        $origin = CanonicalOrigin::fromUrl($base);
-
-        return new SourceTargetDefinition('provider:'.$provider.':'.substr($origin->hash()->hex, 0, 16),
-            'provider', $origin, [$profile, ...($catalog === null ? [] : [$catalog]),
-                new RequestProfile('network.probe', 5, 10, 20, 2097152, 6291456, 0, 1, 1, [], ResponseKind::Text, 'UTF-8', 1)],
-            probeUrl: $origin->value().$probePath);
     }
 }

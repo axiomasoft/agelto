@@ -205,6 +205,14 @@ final class PipelineSettingsPage extends Page
                             ->minValue(1)
                             ->maxValue(16)
                             ->required(),
+                        TextInput::make('pipeline_concurrency.download_queue_depth')
+                            ->label('Размер очереди скачивания')
+                            ->helperText('Минимальный размер очереди. Ноль оставляет авторасчёт по числу слотов.')
+                            ->numeric()
+                            ->integer()
+                            ->minValue(0)
+                            ->maxValue(100)
+                            ->required(),
                         TextInput::make('pipeline_concurrency.prepare_max_parallel')
                             ->label('Параллельная подготовка (prepare)')
                             ->helperText($this->horizonCeilingHelper('supervisor-process-prepare'))
@@ -219,7 +227,7 @@ final class PipelineSettingsPage extends Page
                             ->numeric()
                             ->integer()
                             ->minValue(1)
-                            ->maxValue(32)
+                            ->maxValue(50)
                             ->required(),
                         TextInput::make('pipeline_concurrency.publication_max_parallel')
                             ->label('Параллельная публикация (publication)')

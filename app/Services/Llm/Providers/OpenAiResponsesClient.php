@@ -14,7 +14,6 @@ use App\Models\Llm\LlmModel;
 use App\Services\Llm\Contracts\ProviderWireCodec;
 use App\Services\Llm\Execution\ProviderOperationPlan;
 use App\Services\Llm\Execution\ProviderWireRequest;
-use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
 
 /**
@@ -112,7 +111,7 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             method: 'POST',
             endpoint: $resolvedOrigin.'/'.$context->apiVersion.'/responses',
             allowedOrigin: $resolvedOrigin,
-            body: CanonicalJson::encode($payload),
+            body: $payload,
             capabilities: $input->capabilities,
             authScheme: AuthHeaderScheme::Bearer,
         );
@@ -148,7 +147,7 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             method: 'POST',
             endpoint: $resolvedOrigin.'/'.$context->apiVersion.'/responses/input_tokens',
             allowedOrigin: $resolvedOrigin,
-            body: CanonicalJson::encode($payload),
+            body: $payload,
             capabilities: $input->capabilities,
             authScheme: AuthHeaderScheme::Bearer,
         );
@@ -284,7 +283,7 @@ final readonly class OpenAiResponsesClient implements ProviderWireCodec
             if ($supportedTtls === null || $supportedTtls === [] || ! in_array($plannedCacheTtl, $supportedTtls, true)) {
                 throw new \InvalidArgumentException("Prompt cache TTL '{$plannedCacheTtl}' is not supported by model capabilities.");
             }
-            $developerPart['prompt_cache_breakpoint'] = ['ttl' => $plannedCacheTtl];
+            $developerPart['prompt_cache_breakpoint'] = ['mode' => 'explicit', 'ttl' => $plannedCacheTtl];
             $promptCacheOptions = ['mode' => 'explicit', 'ttl' => $plannedCacheTtl];
         } else {
             // N=1: explicit mode WITHOUT breakpoints avoids GPT-6 +25% implicit cache write tax.

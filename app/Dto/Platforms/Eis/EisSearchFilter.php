@@ -180,6 +180,22 @@ final class EisSearchFilter extends Data implements HasArchiveWindow, HasPriceRa
         return sprintf('%d:%d', $this->priceFrom ?? 0, $this->priceTo);
     }
 
+    /** @param list<string> $ids */
+    public function listingFilter(array $ids): EisListingFilter
+    {
+        $stages = [];
+        foreach (['af' => $this->stageApplications, 'ca' => $this->stageCommission,
+            'pc' => $this->stageCompleted, 'pa' => $this->stageCancelled] as $stage => $enabled) {
+            if ($enabled) {
+                $stages[] = $stage;
+            }
+        }
+
+        return new EisListingFilter($ids, $stages, $this->searchString,
+            $this->morphology, $this->sortField === ListingSortField::Published ? 'PUBLISH_DATE' : 'UPDATE_DATE',
+            $this->sortAscending);
+    }
+
     public function hasScope(): bool
     {
         return $this->okpd2Codes !== [];

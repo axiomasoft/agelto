@@ -7,10 +7,8 @@ namespace App\Services\Procurement\Extraction\Orchestration;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Llm\Requests\PricingSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
-use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Llm\OperationPurpose;
-use App\Enums\Procurement\Network\ResponseKind;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Schema\CanonicalJson;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
@@ -27,12 +25,14 @@ final readonly class AnalysisConfiguration
 
     public ?string $selected;
 
+    private ProviderCodecs $codecs;
+
     public function __construct(?ProviderCodecs $codecs = null)
     {
         $container = Container::getInstance();
-        $codecs ??= $container->bound(ProviderCodecs::class)
+        $this->codecs = $codecs ?? ($container->bound(ProviderCodecs::class)
             ? $container->make(ProviderCodecs::class)
-            : ProviderCodecs::default();
+            : ProviderCodecs::default());
 
         $raw = config('llm.profiles_json', '{}');
         $selected = config('llm.analysis_profile');
@@ -47,11 +47,11 @@ final readonly class AnalysisConfiguration
             if (! is_string($name) || ! $entry instanceof \stdClass || count($connections) >= 32) {
                 throw new \InvalidArgumentException('llm.profiles_json: bounded named profiles required.');
             }
-            $connections[$name] = $this->parseJsonProfile($entry, $codecs, $credentials);
+            $connections[$name] = $this->parseJsonProfile($entry, $this->codecs, $credentials);
         }
 
         if ($selected !== null && ! isset($connections[$selected])) {
-            $presetConnection = $this->resolveCatalogProfile($selected, $codecs, $credentials);
+            $presetConnection = $this->resolveCatalogProfile($selected);
             if ($presetConnection !== null) {
                 $connections[$selected] = $presetConnection;
             }
@@ -69,6 +69,11 @@ final readonly class AnalysisConfiguration
         foreach ($this->connections as $name => $connection) {
             $registry->register($connection, $name === $this->selected, $name);
         }
+    }
+
+    public function connectionFor(string $name): ?AnalysisProviderConnection
+    {
+        return $this->connections[$name] ?? $this->resolveCatalogProfile($name);
     }
 
     /** @param array<array-key, mixed> $credentials */
@@ -153,26 +158,26 @@ final readonly class AnalysisConfiguration
         }
         $lowSpeedSeconds = property_exists($entry, 'low_speed_seconds') ? $p->integer('low_speed_seconds') : 180;
         $timeoutSeconds = property_exists($entry, 'request_timeout_seconds') ? $p->integer('request_timeout_seconds') : 240;
-        $profile = new RequestProfile('provider.analysis', 5, $lowSpeedSeconds, $timeoutSeconds, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+        $profile = AnalysisProviderConnection::requestProfile($lowSpeedSeconds, $timeoutSeconds);
 
         return new AnalysisProviderConnection($context, $p->string('origin'), $pricing, $period, $profile, $secret);
     }
 
-    /** @param array<array-key, mixed> $credentials */
-    private function resolveCatalogProfile(string $selected, ProviderCodecs $codecs, array $credentials): ?AnalysisProviderConnection
+    private function resolveCatalogProfile(string $selected): ?AnalysisProviderConnection
     {
-        $resolved = CatalogProfileBuilder::resolve($selected, $codecs, 'catalog/2');
+        $resolved = CatalogProfileBuilder::resolve($selected, $this->codecs, 'catalog/2');
         if ($resolved === null) {
             return null;
         }
 
-        $secret = $credentials[$resolved['credential_key']] ?? null;
+        $credentials = config('llm.credentials', []);
+        $secret = is_array($credentials) ? ($credentials[$resolved['credential_key']] ?? null) : null;
         // Zero-spend invariant: never activate a catalog profile when its credential reference is empty.
         if (! is_string($secret) || $secret === '') {
             return null;
         }
 
-        $profile = new RequestProfile('provider.analysis', 5, 180, 240, 8_000_000, null, 0, 1, 1, [], ResponseKind::Binary, null, 1);
+        $profile = AnalysisProviderConnection::requestProfile();
 
         return new AnalysisProviderConnection($resolved['context'], $resolved['origin'], $resolved['pricing'], '', $profile, $secret);
     }

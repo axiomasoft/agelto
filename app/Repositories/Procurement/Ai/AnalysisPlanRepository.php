@@ -194,9 +194,7 @@ final readonly class AnalysisPlanRepository
                 }
             }
 
-            if (! $missingLocalEstimates) {
-                throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
-            }
+            throw new PublicationBlocked(BlockedReason::ExtractionIncomplete);
         }
         $data = PayloadReader::json($row->string('declared_coverage'));
         $pageSource = $row->int('declared_coverage_schema_version') === 2;

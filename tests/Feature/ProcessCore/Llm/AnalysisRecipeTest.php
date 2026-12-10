@@ -8,6 +8,8 @@ use App\Dto\Llm\Requests\TaskManifest;
 use App\Dto\Llm\Requests\TaskSnapshot;
 use App\Dto\Llm\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ValidatedChunk;
 use App\Dto\Procurement\Ai\Output\MoneyDecimal;
@@ -16,6 +18,7 @@ use App\Dto\Procurement\Ai\Planning\AnalysisWindowSnapshot;
 use App\Dto\Procurement\Ai\Planning\ChunkReference;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\PageSourceManifest;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Ai\Screening\ScreeningPolicySnapshot;
 use App\Dto\Procurement\Process\Outcomes\ArtifactRef;
@@ -68,6 +71,27 @@ test('recipe roundtrip не читает изменившиеся prompt model a
         expect(fn () => $restored->assertSame($candidate))->toThrow(InvalidArgumentException::class, 'Recipe drift');
     }
     Http::assertNothingSent();
+});
+
+test('новая версия распознавания структуры делит оригинальные страницы, сохраняя диапазон ранее запущенных рецептов', function (): void {
+    $previous = AiFixtures::recipe();
+    $current = new AnalysisRecipe($previous->preparationHash, AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER,
+        $previous->tasks, $previous->llm, new CoverageStrategy(4, 1), $previous->currency, $previous->locale);
+    $hash = ContentHash::of('eleven fixture pages');
+    $anchors = [];
+    for ($page = 0; $page < 11; $page++) {
+        $anchors['page:'.$page] = $page;
+    }
+    $source = new PageSourceManifest($hash, 11, $anchors, []);
+    $run = fn (AnalysisRecipe $recipe): AnalysisRunSnapshot => new AnalysisRunSnapshot(
+        LedgerFixtures::uuid(), 1, 1, $hash, $recipe, 1, 1, 1, 'fixture', source: $source,
+    );
+
+    $ranges = $run($current)->initialDiscoveryRanges();
+    (new DiscoveryCheckpoint($ranges))->assertPartition($source);
+    $previousRanges = $run($previous)->initialDiscoveryRanges();
+    expect(array_map(fn (PageRange $range): array => [$range->start, $range->end], $ranges))->toBe([[0, 4], [4, 8], [8, 11]])
+        ->and(array_map(fn (PageRange $range): array => [$range->start, $range->end], $previousRanges))->toBe([[0, 11]]);
 });
 
 test('half-open typed ranges checkpoint codecs и hashes сохраняют input identity без rows accumulator', function (): void {

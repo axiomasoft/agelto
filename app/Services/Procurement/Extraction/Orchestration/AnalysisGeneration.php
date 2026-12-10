@@ -35,6 +35,7 @@ use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Ai\Verification\SectionRepairTarget;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Execution\ExecutionLease;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -534,7 +535,7 @@ final readonly class AnalysisGeneration
             platformId: null,
             providerKey: $plan->context->provider,
             capability: 'provider',
-            origin: $connection->origin,
+            origin: CanonicalOrigin::fromUrl($connection->origin)->value(),
         ) ?? throw new OperationDenied('provider_target_missing');
         $period = $connection->periodId !== ''
             ? $connection->periodId
@@ -683,7 +684,7 @@ final readonly class AnalysisGeneration
             platformId: null,
             providerKey: $llmContext->provider,
             capability: 'provider',
-            origin: $connection->origin,
+            origin: CanonicalOrigin::fromUrl($connection->origin)->value(),
         ) ?? throw new OperationDenied('provider_target_missing');
         $period = $connection->periodId !== ''
             ? $connection->periodId
@@ -930,6 +931,16 @@ final readonly class AnalysisGeneration
             $sliceStart = max(1, $zeroStart + 1);
             $sliceEnd = max($sliceStart, $range->end);
             $slicedPath = $slicer->sliceRange($tmpInput, $sliceStart, $sliceEnd, $deadlineAt, $execution);
+            $sliceSize = @filesize($slicedPath);
+            $memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
+            if (is_int($sliceSize) && $sliceSize <= InlineFileAttachment::MAX_DECODED_BYTES && $memoryLimit > 0) {
+                // Reserve room for raw PDF bytes and concurrent base64, JSON and transport buffers.
+                $encodedSize = 4 * intdiv($sliceSize + 2, 3);
+                $required = $sliceSize + 4 * $encodedSize + 32 * 1024 * 1024;
+                if ($required > $memoryLimit - memory_get_usage(true)) {
+                    throw new OperationDenied('inline_pdf_memory_limit');
+                }
+            }
             $sliceBytes = $this->readBoundedFileBytes($slicedPath, InlineFileAttachment::MAX_DECODED_BYTES, $execution);
             if ($sliceBytes === null) {
                 return null;

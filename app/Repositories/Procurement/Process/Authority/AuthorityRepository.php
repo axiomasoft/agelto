@@ -210,7 +210,7 @@ final readonly class AuthorityRepository
 
         $work = LedgerRow::one(
             "SELECT state, reason_code, cohort_key, platform_id, origin_run_id, priority, input_revision, encode(input_hash, 'hex') AS input_hash,
-                    intent_id, generation, owner_token, item_failures, dispatch_generation, transition_seq,
+                    intent_id, generation, owner_token, item_failures, infrastructure_interruptions, dispatch_generation, transition_seq,
                     checkpoint::text AS checkpoint, checkpoint_schema_version, checkpoint_seq,
                     COALESCE(dispatch_claim_until <= clock_timestamp(), false) AS claim_expired,
                     COALESCE(lease_until <= clock_timestamp(), false) AS lease_expired,

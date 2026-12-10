@@ -1426,3 +1426,47 @@ test('PdfPrepareStrategy возвращает StageBlocked(DocumentQuality) на
     expect($singleOut)->toBeInstanceOf(StageBlocked::class)
         ->and($singleOut->reason)->toBe(BlockedReason::DocumentQuality);
 });
+
+test('PdfPrepareStrategy ограничивает ресурсные сбои ToolFailed(SIGKILL/memory_limit) и переводит в blocked без бесконечных StagePartial', function (int $pages, ?int $exitCode, ?string $reason): void {
+    $tools = new class($pages, $exitCode, $reason) implements PdfPreparationTools
+    {
+        public int $calls = 0;
+
+        public function __construct(
+            private int $pages,
+            private ?int $exitCode,
+            private ?string $reason,
+        ) {}
+
+        public function pageCount(string $source, string $directory, ExecutionContext $execution, float $deadline): int
+        {
+            return $this->pages;
+        }
+
+        public function batch(string $source, string $directory, PrepareRange $range, ExecutionContext $execution, float $deadline): PdfBatchText
+        {
+            $this->calls++;
+
+            throw new ToolFailed($this->reason ?? 'sigkill', reason: $this->reason, exitCode: $this->exitCode);
+        }
+    };
+
+    $f = new PrepareFixtures('%PDF-oom-loop');
+    $deliveries = 0;
+    $outcome = null;
+    do {
+        $ctx = $f->context();
+        $outcome = $f->handler($tools)->execute($f->input, $ctx);
+        $deliveries++;
+        expect(app(WorkFinalizer::class)->finish($ctx->lease(), $outcome)->status)->toBe(CompletionStatus::Applied);
+    } while ($outcome instanceof StagePartial && $deliveries < 10);
+
+    expect($outcome)->toBeInstanceOf(StageBlocked::class)
+        ->and($outcome->reason)->toBe(BlockedReason::ConverterPolicyIncompatible)
+        ->and($deliveries)->toBeLessThanOrEqual(3)
+        ->and($tools->calls)->toBe($deliveries);
+})->with([
+    'multi-page SIGKILL (-9)' => [16, -9, null],
+    'multi-page memory_limit' => [16, -15, 'memory_limit'],
+    'single-page SIGKILL (-9)' => [1, -9, null],
+]);

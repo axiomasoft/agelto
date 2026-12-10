@@ -115,30 +115,17 @@ final readonly class LocalEstimateSourcePreparer
      */
     public function prepareDocument(string $path, string $format): array
     {
-        $rawText = match ($format) {
-            'pdf' => $this->preparePdf($path),
-            'xlsx', 'xls' => $this->prepareSpreadsheet($path, $format),
-            'gsfx' => $this->prepareGsfx($path),
-            default => throw new \InvalidArgumentException("Unsupported format: {$format}"),
-        };
-
-        $hash = ContentHash::of($rawText);
-        $pages = $this->representation->pages($rawText);
-        $preparePages = [];
-        foreach ($pages as $index => $content) {
-            $preparePages[] = new PreparePage(
-                page: $index + 1,
-                status: trim($content) === '' ? PageTextStatus::ProvedBlank : PageTextStatus::NativeText,
-            );
+        if (in_array($format, ['xlsx', 'xls'], true)) {
+            [$rawText, $coverage] = $this->prepareSpreadsheet($path, $format);
+        } else {
+            $rawText = match ($format) {
+                'pdf' => $this->preparePdf($path),
+                'gsfx' => $this->prepareGsfx($path),
+                default => throw new \InvalidArgumentException("Unsupported format: {$format}"),
+            };
+            $coverage = $this->pageCoverage($rawText);
         }
-        $coverage = new RepresentationCoverage(
-            unit: CoverageUnit::Page,
-            sourceUnits: count($pages),
-            covered: [new DocumentRange(0, count($pages))],
-            missing: [],
-            pages: $preparePages,
-            qualityLabel: 'complete',
-        );
+        $hash = ContentHash::of($rawText);
         $coverageJson = $coverage->json();
 
         $manifest = $this->representation->source($rawText, $hash, $coverageJson);
@@ -179,11 +166,28 @@ final readonly class LocalEstimateSourcePreparer
         }
     }
 
-    private function prepareSpreadsheet(string $path, string $format): string
+    private function pageCoverage(string $rawText): RepresentationCoverage
+    {
+        $pages = $this->representation->pages($rawText);
+        $preparePages = [];
+        foreach ($pages as $index => $content) {
+            $preparePages[] = new PreparePage(
+                page: $index + 1,
+                status: trim($content) === '' ? PageTextStatus::ProvedBlank : PageTextStatus::NativeText,
+            );
+        }
+
+        return new RepresentationCoverage(CoverageUnit::Page, count($pages), [new DocumentRange(0, count($pages))], [], $preparePages, 'complete');
+    }
+
+    /** @return array{string, RepresentationCoverage} */
+    private function prepareSpreadsheet(string $path, string $format): array
     {
         $rendered = $this->textGridRenderer->render($path, $format);
         if (is_array($rendered) && $rendered['sheets'] > 0 && $rendered['rows'] > 0 && trim($rendered['text']) !== '') {
-            return "[page:1]\n".$rendered['text']."\n";
+            $rows = $rendered['rows'];
+
+            return [$rendered['text'], new RepresentationCoverage(CoverageUnit::Row, $rows, [new DocumentRange(0, $rows)], [])];
         }
 
         throw new \RuntimeException('Не удалось извлечь текстовую сетку из таблицы.');

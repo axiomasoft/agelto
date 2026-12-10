@@ -43,7 +43,7 @@ final readonly class SourceTargetProxymaSynchronizer
         $this->ensureGlobalSystemPolicy();
 
         $sources = LedgerRow::all(
-            'SELECT id, canonical_origin, endpoint_policy::text AS endpoint_policy, policy_version, retired_at::text AS retired_at
+            'SELECT id, capability, canonical_origin, endpoint_policy::text AS endpoint_policy, policy_version, retired_at::text AS retired_at
              FROM prc_source_targets
              WHERE platform_id IS NOT DISTINCT FROM ?::bigint
                AND provider_key IS NOT DISTINCT FROM ?::text
@@ -388,6 +388,8 @@ final readonly class SourceTargetProxymaSynchronizer
         }
 
         $desired = [];
+        $egressPolicy = $policy['egress_origin_budget'] ?? $policy['route_origin_budget']
+            ?? ($source->string('capability') === 'provider' ? config('outbound.egress_origin_budget') : null);
         $originBudget = self::constraintFromArray($origin->budgetScopeKey(), $policy['origin_budget'] ?? null);
         if ($originBudget !== null) {
             $desired[$originBudget->scopeKey] = $originBudget;
@@ -411,7 +413,7 @@ final readonly class SourceTargetProxymaSynchronizer
                 $egress = new EgressIdentity($egressKey, $route->bool('conservative_pool'));
                 $egressBudget = self::constraintFromArray(
                     $origin->egressScopeKey($egress),
-                    $policy['egress_origin_budget'] ?? ($policy['route_origin_budget'] ?? null),
+                    $egressPolicy,
                 );
                 if ($egressBudget !== null) {
                     $scopeKey = $egressBudget->scopeKey;

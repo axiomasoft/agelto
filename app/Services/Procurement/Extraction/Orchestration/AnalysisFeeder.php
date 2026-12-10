@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
 use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
@@ -41,6 +42,7 @@ use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Process\Contracts\ReconcileCategory;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Settings\EstimateParsingSettings;
 use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
@@ -217,11 +219,15 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             );
         }
 
+        $windowPages = $this->extractionWindowPages();
+        $analyzerVersion = $context->provider === 'openai' && $windowPages < 8
+            ? AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER
+            : 'estimate-pages/1';
         $recipe = $this->recipes->make(
             preparation: $candidate->preparationHash,
             context: $context,
-            coverage: new CoverageStrategy(windowSpan: 8, overlap: 1),
-            analyzerVersion: $attached ? 'attached-estimate/1' : 'estimate-pages/1',
+            coverage: new CoverageStrategy(windowSpan: $windowPages, overlap: 1),
+            analyzerVersion: $attached ? 'attached-estimate/1' : $analyzerVersion,
         );
 
         return new AnalysisRunSnapshot(
@@ -236,6 +242,15 @@ final readonly class AnalysisFeeder implements ReconcileCategory
             requestedReason: $reason,
             inputMode: $inputMode,
         );
+    }
+
+    private function extractionWindowPages(): int
+    {
+        try {
+            return max(3, min(8, app(EstimateParsingSettings::class)->api_window_pages));
+        } catch (MissingSettings|QueryException) {
+            return 8;
+        }
     }
 
     private function activate(PreparedAnalysisCandidate $candidate, AnalysisRunSnapshot $run, ?int $actorId = null, ?ProcessUuid $requestId = null, int $priority = 100): int

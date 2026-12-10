@@ -24,6 +24,8 @@ class ProviderResource extends Resource
 
     protected static ?string $azguardKey = 'provider';
 
+    protected static ?string $slug = 'ai/providers';
+
     protected static ?string $model = Provider::class;
 
     protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiConnections;

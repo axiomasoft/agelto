@@ -125,8 +125,21 @@ final readonly class ExtractionHandler implements StageHandler
                 ? $this->generation->repairReceipt($window, $range, $ordinal, $task, $execution, $progress->repairPayload ?? [])
                 : $this->generation->receipt($window, $range, $ordinal, $task, $execution);
         } catch (AgentHubPending|AnalysisSendDenied|OutboundUnavailable|OperationDenied $failure) {
-            if ($failure instanceof OperationDenied && $failure->getMessage() === 'context_length_exceeded' && ! $isRepair) {
-                return $this->splitSubrangeOnContextOverflow($window, $checkpoint, $range, $key, $progress);
+            if ($failure instanceof OperationDenied && ! $isRepair) {
+                if ($failure->getMessage() === 'context_length_exceeded') {
+                    return $this->splitSubrangeOnContextOverflow($window, $checkpoint, $range, $key, $progress);
+                }
+                if ($failure->getMessage() === 'inline_pdf_memory_limit' && $range->end - $range->start > 1) {
+                    return $this->splitSubrangeOnContextOverflow(
+                        $window,
+                        $checkpoint,
+                        $range,
+                        $key,
+                        $progress,
+                        ignoreMinSpan: true,
+                        indivisibleReason: BlockedReason::DocumentQuality,
+                    );
+                }
             }
 
             return $this->sendPolicy->fromFailure($failure, $progress);
@@ -280,14 +293,16 @@ final readonly class ExtractionHandler implements StageHandler
         PageRange|RowRange $range,
         string $key,
         ExtractionProgress $progress,
+        bool $ignoreMinSpan = false,
+        BlockedReason $indivisibleReason = BlockedReason::ExtractionIncomplete,
     ): StageOutcome {
         $pending = $checkpoint->pending;
         if ($pending === []) {
-            return new StageBlocked(BlockedReason::ExtractionIncomplete);
+            return new StageBlocked($indivisibleReason);
         }
         $depths = $progress->depths;
         $splits = $checkpoint->splitCount;
-        $blocked = $this->splitRangeInto($window, $range, $key, $depths, $pending, $splits);
+        $blocked = $this->splitRangeInto($window, $range, $key, $depths, $pending, $splits, $ignoreMinSpan, $indivisibleReason);
         if ($blocked !== null) {
             return new StageBlocked($blocked);
         }
@@ -315,11 +330,14 @@ final readonly class ExtractionHandler implements StageHandler
         array &$depths,
         array &$pending,
         int &$splits,
+        bool $ignoreMinSpan = false,
+        BlockedReason $indivisibleReason = BlockedReason::ExtractionIncomplete,
     ): ?BlockedReason {
         $policy = $window->run->recipe->coverage;
         $depth = $depths[$key] ?? 0;
-        if ($range->end - $range->start < 2 * $policy->minSpan || $splits >= $policy->maxSplits || $depth >= $policy->maxDepth) {
-            return BlockedReason::ExtractionIncomplete;
+        $minSpan = $ignoreMinSpan ? 2 : 2 * $policy->minSpan;
+        if ($range->end - $range->start < $minSpan || $splits >= $policy->maxSplits || $depth >= $policy->maxDepth) {
+            return $indivisibleReason;
         }
         [$left, $right] = $range->split();
         $pending = [$left, $right, ...array_slice($pending, 1)];

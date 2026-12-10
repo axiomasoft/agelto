@@ -6,19 +6,44 @@ namespace App\Filament\Platforms\Eis;
 
 use App\Contracts\Procurement\Platform\PlatformUiExtension;
 use App\Contracts\Procurement\Platform\ResolvesExternalCardUrl;
+use App\Contracts\Procurement\Platform\ResolvesProfileSearchUrl;
+use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Dto\Procurement\Network\Http\SafeUrl;
 use App\Enums\Platforms\Eis\EisProcedureType;
 use App\Models\Platforms\Eis\EisDetails;
+use App\Models\Procurement\Crawler\Crawler;
 use App\Models\Procurement\Platform\Registry;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Platform\Okpd2NodeReadRepository;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use InvalidArgumentException;
 
-final readonly class EisUiExtension implements PlatformUiExtension, ResolvesExternalCardUrl
+final readonly class EisUiExtension implements PlatformUiExtension, ResolvesExternalCardUrl, ResolvesProfileSearchUrl
 {
+    public function searchUrl(Crawler $profile): ?string
+    {
+        $filter = $profile->filter;
+        $registry = $profile->registry;
+        if (! $filter instanceof EisSearchFilter || ! $filter->hasScope() || $registry?->code !== 'fz44') {
+            return null;
+        }
+        $ids = app(Okpd2NodeReadRepository::class)->externalIds($registry->platform_id, $filter->okpd2Codes);
+        if (array_diff($filter->okpd2Codes, array_keys($ids)) !== []) {
+            return null;
+        }
+        $listing = $filter->listingFilter(array_values($ids));
+        $query = $listing->query() + [
+            'fz44' => 'on', 'sortBy' => $listing->sortBy, 'sortDirection' => $listing->sortAscending ? 'true' : 'false',
+            'priceFromGeneral' => $filter->priceFrom, 'priceToGeneral' => $filter->priceTo,
+            'publishDateFrom' => $filter->publishedFrom?->format('d.m.Y'), 'publishDateTo' => $filter->publishedTo?->format('d.m.Y'),
+        ];
+
+        return 'https://zakupki.gov.ru/epz/order/extendedsearch/results.html?'.http_build_query($query);
+    }
+
     public function profileFormSchema(): array
     {
         return [Fieldset::make('ЕИС')->schema(static function (Get $get): array {

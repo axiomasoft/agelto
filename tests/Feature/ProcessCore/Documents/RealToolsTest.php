@@ -25,14 +25,18 @@ test('реальный OCR сохраняет native и scanned текст, пу
     $tools = app(PageBatchOcr::class);
     $ctx = ToolContext::make();
     $source = base_path('tests/Fixtures/ProcessCore/Documents/mixed-native-scan-blank.pdf');
+    $stagedSource = $this->dir.'/input.pdf';
+    copy($source, $stagedSource);
+    $workspace = $this->dir.'/work';
+    mkdir($workspace, 0700);
     $deadline = hrtime(true) / 1e9 + 45;
-    expect($tools->pageCount($source, $this->dir, $ctx, $deadline))->toBe(3);
-    $batch = $tools->batch($source, $this->dir, new PrepareRange(0, 3), $ctx, $deadline);
+    expect($tools->pageCount($stagedSource, $workspace, $ctx, $deadline))->toBe(3);
+    $batch = $tools->batch($stagedSource, $workspace, new PrepareRange(0, 3), $ctx, $deadline);
     expect($batch->anchoredText)->toContain('[page:1]', 'NATIVE ANCHOR ONE', '[page:2]', 'SCANNED ANCHOR TWO', '[page:3]')
         ->and(array_map(fn ($p) => $p->status, $batch->pages))->toBe([PageTextStatus::NativeText, PageTextStatus::OcrText, PageTextStatus::ProvedBlank])
         ->and($batch->pages[2]->evidence)->toContain('raster_blank:')
-        ->and(glob($this->dir.'/*.active'))->toBe([]);
-    $sidecars = glob($this->dir.'/*.sidecar');
+        ->and(glob($workspace.'/*.active'))->toBe([]);
+    $sidecars = glob($workspace.'/*.sidecar');
     expect(file_get_contents($sidecars[0]))->not->toContain('NATIVE ANCHOR ONE');
 });
 

@@ -25,8 +25,10 @@ use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -118,10 +120,6 @@ class EstimatesTable
                     ->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
                 // Агрегат withCount из getEloquentQuery() сохраняет постоянное число запросов списка.
-                TextColumn::make('marked_items_count')
-                    ->label('Позиции с замечаниями')
-                    ->state(fn (Estimate $record): string => "{$record->marked_items_count} из {$record->items_count}")
-                    ->visibleFrom('md'),
                 TextColumn::make('model')->label('Модель разбора')
                     ->state(fn (Estimate $record): mixed => data_get($record->analysisRun?->recipe_json, 'llm.model') ?? $record->analysis?->model)
                     ->placeholder('—')
@@ -132,10 +130,11 @@ class EstimatesTable
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
+            ->filtersFormColumns(2)
+            ->filtersFormWidth(Width::TwoExtraLarge)
             ->filters([
                 SelectFilter::make('validation_status')->label('Проверка сметы')->multiple()
                     ->options(AdminPresentation::options(EstimateValidationStatus::class)),
-                AdminDateFilter::make('prc_estimates.created_at', 'Дата добавления', 'created_at'),
                 SelectFilter::make('primary')->label('Какие сметы показать')
                     ->options(['primary' => 'Только основные', 'all' => 'Все варианты разборов'])->default('primary')
                     ->selectablePlaceholder(false)
@@ -145,6 +144,15 @@ class EstimatesTable
                             $query->primary();
                         }
                     }),
+                TernaryFilter::make('verified_at')->label('Подтверждение оператором')->nullable()
+                    ->trueLabel('Подтверждена')->falseLabel('Ожидает подтверждения'),
+                TernaryFilter::make('marked_items')->label('Позиции с замечаниями')
+                    ->trueLabel('Есть замечания')->falseLabel('Без замечаний')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->whereRelation('items', 'quality', '!=', null),
+                        false: fn (Builder $query): Builder => $query->whereDoesntHaveRelation('items', 'quality', '!=', null),
+                    ),
+                AdminDateFilter::make('prc_estimates.created_at', 'Дата добавления', 'created_at')->columnSpanFull()->columns(2),
             ])
             // Read-only: только просмотр и операторские bulk-действия.
             ->recordActions([

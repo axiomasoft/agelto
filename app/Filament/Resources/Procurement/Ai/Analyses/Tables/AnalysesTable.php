@@ -77,7 +77,7 @@ class AnalysesTable
                     ->placeholder('—')
                     ->visibleFrom('md'),
                 TextColumn::make('screening_disposition')
-                    ->label('Что дальше')->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
+                    ->label('Решение по документу')->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
                     ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->disposition->value)
                     ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))
                     ->badge()
@@ -107,7 +107,7 @@ class AnalysesTable
                 TextColumn::make('review_status')->label('Ручная проверка')->formatStateUsing(AdminPresentation::formatter(ReviewStatus::class))
                     ->color(AdminPresentation::colorFormatter(ReviewStatus::class))
                     ->badge()
-                    ->visibleFrom('md'),
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('screening_lifecycle')
                     ->label('Актуальность результата')
                     ->state(static fn (Analysis $record): string => self::lifecycle($record))
@@ -156,7 +156,7 @@ class AnalysesTable
                         return $cardinality === null ? $query : $query->withEstimateCardinality($cardinality);
                     }),
                 SelectFilter::make('screening_disposition')
-                    ->label('Что дальше')
+                    ->label('Решение по документу')
                     ->options(AdminPresentation::options(ScreeningDisposition::class))
                     ->query(static function (Builder $query, array $data): Builder {
                         /** @var Builder<Analysis> $query */

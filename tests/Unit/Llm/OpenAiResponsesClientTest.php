@@ -24,6 +24,7 @@ use App\Enums\Llm\TaskPurpose;
 use App\Services\Llm\Execution\ProviderCodecs;
 use App\Services\Llm\Execution\ProviderGenerationInput;
 use App\Services\Llm\Execution\ProviderOperationPlan;
+use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Providers\OpenAiResponsesClient;
 use App\Services\Llm\Schema\JsonSchemaGenerator;
 use App\Services\Llm\Schema\OpenAiStrictSchemaCompiler;
@@ -165,6 +166,36 @@ function makeResponsesReceipt(string $body, string $model = 'gpt-6.1-terra'): Ve
     return new VerifiedReceipt($call, hash('sha256', $body), 200, $body, $assessment);
 }
 
+test('структурированный и сырой JSON дают одинаковую подпись, некорректный сырой JSON отклоняется', function (): void {
+    $plan = makeResponsesPlan('gpt-6-luna');
+    $origin = 'https://api.openai.com';
+    $endpoint = $origin.'/v1/responses';
+    $structured = new ProviderWireRequest($plan, 'POST', $endpoint, $origin, ['z' => 'a/b', 'a' => [1]]);
+    $raw = new ProviderWireRequest($plan, 'POST', $endpoint, $origin, '{"a":[1],"z":"a/b"}');
+
+    expect($structured->body)->toBe($raw->body)
+        ->and($structured->bodyHash)->toBe($raw->bodyHash)
+        ->and($structured->fingerprint)->toBe($raw->fingerprint);
+    expect(fn () => new ProviderWireRequest($plan, 'POST', $endpoint, $origin, '{"broken":'))
+        ->toThrow(JsonException::class);
+    expect(fn () => new ProviderWireRequest($plan, 'POST', $endpoint, $origin, ['invalid' => "\xff"]))
+        ->toThrow(JsonException::class);
+});
+
+test('при компиляции inline PDF не создаётся третья копия base64 для проверки JSON', function (): void {
+    $pdf = InlineFileAttachment::fromBytes('fixture.pdf', str_repeat('x', 9 * 1_048_576));
+    $plan = makeResponsesPlan('gpt-6-luna', inlineFiles: [$pdf]);
+    $client = new OpenAiResponsesClient;
+
+    memory_reset_peak_usage();
+    $baseline = memory_get_usage(true);
+    $wire = $client->compileGeneration($plan, 'https://provider.test');
+    $peakGrowth = memory_get_peak_usage(true) - $baseline;
+
+    expect(strlen($wire->body))->toBeGreaterThan(12 * 1_048_576)
+        ->and($peakGrowth)->toBeLessThan(30 * 1_048_576);
+});
+
 test('gpt-6-luna при N=1 и effort=none шлёт POST /v1/responses, developer в input[0], store=false, temperature=0 и explicit без breakpoint', function (): void {
     $client = new OpenAiResponsesClient;
     $plan = makeResponsesPlan(
@@ -213,7 +244,7 @@ test('при N>=2 добавляется prompt_cache_breakpoint строго в
 
     expect($decoded['prompt_cache_options'])->toBe(['mode' => 'explicit', 'ttl' => $ttl])
         ->and($decoded['input'][0]['role'])->toBe('developer')
-        ->and($decoded['input'][0]['content'][0]['prompt_cache_breakpoint'])->toBe(['ttl' => $ttl])
+        ->and($decoded['input'][0]['content'][0]['prompt_cache_breakpoint'])->toBe(['mode' => 'explicit', 'ttl' => $ttl])
         ->and(array_key_exists('prompt_cache_breakpoint', $decoded['input'][1]['content'][0]))->toBeFalse()
         ->and(array_key_exists('temperature', $decoded))->toBeFalse()
         ->and(array_key_exists('top_p', $decoded))->toBeFalse()
@@ -485,7 +516,7 @@ test('OpenAiResponsesClient отклоняет несогласованный pl
     );
     $aligned12hBody = json_decode($client->compileGeneration($aligned12hPlan, 'https://api.openai.com')->body, true, flags: JSON_THROW_ON_ERROR);
     expect($aligned12hPlan->pricing->plannedCacheTtl)->toBe('12h')
-        ->and($aligned12hBody['input'][0]['content'][0]['prompt_cache_breakpoint'])->toBe(['ttl' => '12h'])
+        ->and($aligned12hBody['input'][0]['content'][0]['prompt_cache_breakpoint'])->toBe(['mode' => 'explicit', 'ttl' => '12h'])
         ->and($aligned12hBody['prompt_cache_options'])->toBe(['mode' => 'explicit', 'ttl' => '12h']);
 });
 
@@ -673,5 +704,5 @@ test('OpenAiResponsesClient требует положительной подде
 
     // 4. N >= 2 with BOTH promptCacheBreakpoints = true AND matching TTL in promptCacheTtls emits breakpoint on developer part
     $supportedBody = $makeWithCaps(['max_output_tokens' => 4096, 'expected_prefix_reuses' => 4, 'prompt_cache_ttl' => '12h'], true, ['30m', '12h']);
-    expect($supportedBody['input'][0]['content'][0]['prompt_cache_breakpoint'] ?? null)->toBe(['ttl' => '12h']);
+    expect($supportedBody['input'][0]['content'][0]['prompt_cache_breakpoint'] ?? null)->toBe(['mode' => 'explicit', 'ttl' => '12h']);
 });

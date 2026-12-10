@@ -54,7 +54,7 @@ test('production container registers all real analysis handlers without configur
     });
     $registry = app(StageRegistry::class);
     foreach ([StageCode::Screening, StageCode::Extraction, StageCode::Publication] as $stage) {
-        expect($registry->handlerVersion($stage))->toBe(AnalysisRuntime::VERSION)
+        expect($registry->handlerVersion($stage))->toBe(AnalysisRuntime::versionFor($stage))
             ->and($registry->resultRepository($stage))->toBeObject()
             ->and($registry->handler($stage))->toBeObject();
     }

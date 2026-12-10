@@ -2,9 +2,19 @@
 
 declare(strict_types=1);
 
+use App\Dto\Platforms\Eis\EisCardRoutes;
 use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Procurement\Acquisition\Control\AcquisitionConfiguration;
+use App\Dto\Procurement\Acquisition\Detail\DetailFetched;
+use App\Dto\Procurement\Acquisition\Detail\DetailRequest;
+use App\Dto\Procurement\Acquisition\Fetch\FetchDeferred;
 use App\Dto\Procurement\Acquisition\Fetch\ValidatedAcquisitionResult;
+use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
+use App\Dto\Procurement\Platform\Diagnostics\CursorEnvelope;
+use App\Dto\Procurement\Platform\Identity\PlatformCode;
+use App\Dto\Procurement\Platform\Identity\SourceIdentifierType;
+use App\Dto\Procurement\Platform\Identity\SourceIdentifierValue;
+use App\Dto\Procurement\Platform\Identity\SourceIdentity;
 use App\Dto\Procurement\Process\Inputs\ListingInput;
 use App\Dto\Procurement\Process\Outcomes\StageBlocked;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
@@ -13,6 +23,7 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Governance\ControlMode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Exceptions\Procurement\Platform\InvalidPlatformDefinition;
@@ -20,6 +31,9 @@ use App\Models\Procurement\Document\DesktopDownloadTask;
 use App\Models\Procurement\Platform\Registry;
 use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Platforms\Eis\Card\EisDetailParser;
+use App\Services\Platforms\Eis\EisDetailSource;
+use App\Services\Procurement\Acquisition\Listing\DesktopBrowserListingTransport;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionHandler;
 use App\Services\Procurement\Acquisition\Orchestration\AcquisitionRuntime;
 use App\Services\Procurement\Network\SourceCatalogSync;
@@ -45,6 +59,8 @@ use Proxyma\Domain\Catalog\UpsertRouteProfileCommand;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\PackageSchema;
+use Tests\Support\Platforms\Contract\RecordingOutbound;
+use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
 use Tests\Support\ProcessCore\ExecutionFixtures;
 use Tests\Support\ProcessCore\FinalizeFixtures;
@@ -586,4 +602,194 @@ test('desktop upload для task_kind=detail_part принимает валид�
         taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
     );
     expect($nextTabTask->id)->not->toBe($task->id);
+});
+
+test('claimNext уважает паузы acquisition/acquisition:stage:* для listing_csv и detail_part', function (): void {
+    $ws = provisionDesktopListingWorkstation($this->wire, 'eis.audit', ['eis.audit', 'eis-listing', 'eis-detail']);
+    $run = setupDesktopListingRun($ws['listing_profile_id'], '2025-01-18');
+    $repo = app(DesktopDownloadTaskRepository::class);
+
+    $listingTask = $repo->enqueueListingCsvForWork(
+        workId: $run['work']->value,
+        platformCode: 'eis',
+        sourceUrl: 'https://zakupki.gov.ru/epz/order/orderCsvSettings/download.html?from=1&to=500&day=18',
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'listing.csv',
+        routeProfileKey: 'eis.audit',
+        maxBytes: 8388608,
+        taskKind: DesktopDownloadTask::KIND_LISTING_CSV,
+    );
+
+    $detailWork = DB::transaction(fn () => ExecutionFixtures::detailWork());
+    $detailTask = $repo->enqueueListingCsvForWork(
+        workId: $detailWork->value,
+        platformCode: 'eis',
+        sourceUrl: 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0338200009125000009',
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'detail.html',
+        routeProfileKey: 'eis.audit',
+        maxBytes: 8388608,
+        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+    );
+
+    ExecutionFixtures::setMode('acquisition:stage:listing', ControlMode::Paused);
+    $claimedDetail = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis.audit',
+    ])->assertOk();
+    expect($claimedDetail->json('task.id'))->toBe($detailTask->id);
+
+    // Вернём detail_part в pending и поставим на паузу acquisition:stage:detail — заберёт listing_csv после снятия listing паузы.
+    DB::table('prc_desktop_download_tasks')->where('id', $detailTask->id)->update([
+        'status' => 'pending',
+        'assigned_workstation_id' => null,
+        'assigned_profile_name' => null,
+        'lease_until' => null,
+    ]);
+    ExecutionFixtures::setMode('acquisition:stage:detail', ControlMode::Paused);
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis.audit',
+    ])->assertNoContent();
+
+    ExecutionFixtures::setMode('acquisition:stage:listing', ControlMode::Enabled);
+    $claimedListing = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis.audit',
+    ])->assertOk();
+    expect($claimedListing->json('task.id'))->toBe($listingTask->id);
+
+    // При паузе корня acquisition обе задачи заблокированы от выдачи.
+    DB::table('prc_desktop_download_tasks')->whereIn('id', [$listingTask->id, $detailTask->id])->update([
+        'status' => 'pending',
+        'assigned_workstation_id' => null,
+        'assigned_profile_name' => null,
+        'lease_until' => null,
+    ]);
+    ExecutionFixtures::setMode('acquisition:stage:detail', ControlMode::Enabled);
+    ExecutionFixtures::setMode('acquisition', ControlMode::Paused);
+    $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis.audit',
+    ])->assertNoContent();
+});
+
+test('detail_part не помечается consumed до успешного разбора и изоляция reject учитывает taskKind/sourceUrlFilter', function (): void {
+    $ws = provisionDesktopListingWorkstation($this->wire, 'eis.audit', ['eis.audit', 'eis-listing', 'eis-detail']);
+    $run = setupDesktopListingRun($ws['listing_profile_id'], '2025-01-19');
+    $repo = app(DesktopDownloadTaskRepository::class);
+    $transport = app(DesktopBrowserListingTransport::class);
+
+    $urlCommon = 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=00042';
+    $urlDocs = 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber=00042';
+
+    // Записываем failed задачу другого URL — она не должна засчитываться при rejectUploadedAndDecide для $urlCommon.
+    $otherTask = $repo->enqueueListingCsvForWork(
+        workId: $run['work']->value,
+        platformCode: 'eis',
+        sourceUrl: $urlDocs,
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'docs.html',
+        routeProfileKey: 'eis.audit',
+        maxBytes: 8388608,
+        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+    );
+    DB::table('prc_desktop_download_tasks')->where('id', $otherTask->id)->update(['status' => 'failed', 'error_code' => 'browser_timeout']);
+
+    // Кейс 1: сломанная целостность uploaded_blob вызывает rejectUploadedAndDecide с taskKind/sourceUrlFilter (failedCount=1 < maxAttempts=2 -> Deferred, а не Blocked).
+    $badBlobTask = $repo->enqueueListingCsvForWork(
+        workId: $run['work']->value,
+        platformCode: 'eis',
+        sourceUrl: $urlCommon,
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'common.html',
+        routeProfileKey: 'eis.audit',
+        maxBytes: 8388608,
+        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+    );
+    $ref = AiFixtures::output('<html><body>stub</body></html>');
+    $blobId = DB::table('prc_document_blobs')->where('object_key', $ref->key)->value('id');
+    DB::table('prc_desktop_download_tasks')->where('id', $badBlobTask->id)->update([
+        'status' => 'uploaded',
+        'uploaded_blob_id' => $blobId,
+        'uploaded_size_bytes' => 999999, // mismatch!
+        'uploaded_sha256' => DB::raw("decode('".str_repeat('0', 64)."', 'hex')"),
+    ]);
+
+    config()->set('platforms.eis.detail_transport', 'desktop_browser');
+    config()->set('platforms.eis.detail_source_mode', 'html');
+    config()->set('platforms.eis.detail_desktop.route_profile', 'eis.audit');
+    config()->set('platforms.eis.detail_desktop.max_attempts', 2);
+    $policy = new EisPolicy(config());
+    $routes = new EisCardRoutes(procedures: ['ea20' => [
+        'common-info' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber={regNumber}',
+        'documents' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/documents.html?regNumber={regNumber}',
+        'event-journal' => null,
+        'supplier-results' => null,
+    ]], procedureTypes: ['Электронный аукцион' => 'ea20']);
+    $source = new EisDetailSource(
+        policy: $policy,
+        routes: $routes,
+        parser: app(EisDetailParser::class),
+        outbound: new RecordingOutbound,
+        targetId: new ProcessUuid($ws['route_id']),
+        desktopTransport: $transport,
+    );
+
+    $lease = FinalizeFixtures::running($run['work']);
+    $ctx = app(ExecutionContextFactory::class)->open($lease);
+    $request = new DetailRequest(
+        registry: 'fz44',
+        identity: new SourceIdentity(
+            new PlatformCode('eis'),
+            new SourceIdentifierType('registry:44fz'),
+            new SourceIdentifierValue('00042'),
+        ),
+        locator: new CursorEnvelope('eis.card', 1, 'ea20'),
+    );
+
+    // При mismatch для $urlCommon countFailed = 1 < 2 -> FetchDeferred (а не FetchBlocked из-за чужого $urlDocs).
+    $firstFetch = $source->fetchPart($request, 'common-info', $ctx);
+    expect($firstFetch)->toBeInstanceOf(FetchDeferred::class);
+
+    // Кейс 2: валидный HTML не помечается consumed внутри fetch(), а становится consumed после успешного EisDetailSource::fetchPart().
+    $commonHtml = file_get_contents(base_path('tests/Fixtures/Platforms/Eis/Card/contract-common.html'));
+    assert(is_string($commonHtml));
+    $goodTask = $repo->enqueueListingCsvForWork(
+        workId: $run['work']->value,
+        platformCode: 'eis',
+        sourceUrl: $urlCommon,
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'common.html',
+        routeProfileKey: 'eis.audit',
+        maxBytes: 8388608,
+        taskKind: DesktopDownloadTask::KIND_DETAIL_PART,
+    );
+    $goodRef = AiFixtures::output($commonHtml);
+    $goodBlobId = DB::table('prc_document_blobs')->where('object_key', $goodRef->key)->value('id');
+    DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->update([
+        'status' => 'uploaded',
+        'uploaded_blob_id' => $goodBlobId,
+        'uploaded_mime' => 'text/html; charset=utf-8',
+        'uploaded_size_bytes' => strlen($commonHtml),
+        'uploaded_sha256' => DB::raw("decode('".$goodRef->sha256->hex."', 'hex')"),
+    ]);
+
+    // Прямой вызов transport->fetch() оставляет задачу в статусе uploaded до разбора.
+    $plans = $source->plans($request);
+    $transportOutcome = $transport->fetch(
+        plan: $plans['common-info'],
+        context: $ctx,
+        platformCode: 'eis',
+        routeProfileKey: 'eis.audit',
+        taskKind: 'detail_part',
+        allowHtml: true,
+    );
+    expect($transportOutcome)->toBeInstanceOf(TransportSucceeded::class)
+        ->and(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('uploaded');
+
+    // Вызов EisDetailSource::fetchPart() после успешного разбора помечает задачу consumed.
+    $parsedOutcome = $source->fetchPart($request, 'common-info', $ctx);
+    expect($parsedOutcome)->toBeInstanceOf(DetailFetched::class)
+        ->and(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('consumed');
 });

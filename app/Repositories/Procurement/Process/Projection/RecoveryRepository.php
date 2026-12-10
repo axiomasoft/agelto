@@ -30,6 +30,7 @@ use App\Services\Procurement\Process\Contracts\ProviderRecoveryPolicy;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\SubjectLockResolver;
+use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
 use Illuminate\Support\Facades\DB;
 
@@ -49,6 +50,8 @@ final readonly class RecoveryRepository
     private const int FAULT_WINDOW_MINUTES = 5;
 
     private const int FAULT_HOLD_DISTINCT_INPUTS = 3;
+
+    private const int MAX_INFRASTRUCTURE_INTERRUPTIONS = 5;
 
     public function __construct(
         private AuthorityRepository $authority,
@@ -122,7 +125,7 @@ final readonly class RecoveryRepository
         return $this->queries()->pinnedPlan($work);
     }
 
-    /** @param array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid} $ids */
+    /** @param array{event: ProcessUuid, projection: ProcessUuid, feed: ProcessUuid, incident?: ProcessUuid, incident_event?: ProcessUuid, incident_projection?: ProcessUuid} $ids */
     public function recoverRunning(AuthoritySnapshot $snapshot, ?ProviderRecoveryPlan $finding, int $pinnedSeq, ProviderRecoveryResolver $resolver, array $ids): RecoveryOutcome
     {
         CallerTransaction::require('Expired running recovery');
@@ -168,12 +171,16 @@ final readonly class RecoveryRepository
         $terminal = $plan !== null && $resolver instanceof ProviderRecoveryPolicy ? $resolver->terminalReason($plan) : null;
         $unknown = $plan?->mode === ProviderRecoveryMode::BlockedUnknown && $terminal === null;
         $hold = $terminal ?? $this->queries()->holdReason($prefix);
+        $nextInterruptions = $work->int('infrastructure_interruptions') + 1;
+        $interruptionLimitReached = $nextInterruptions >= self::MAX_INFRASTRUCTURE_INTERRUPTIONS;
         if ($unknown) {
             [$state, $reason] = [WorkState::Blocked, BlockedReason::ProviderResultUnknown->value];
         } elseif ($missingResolution) {
             [$state, $reason] = [WorkState::Blocked, BlockedReason::PolicyReview->value];
         } elseif ($hold !== null) {
             [$state, $reason] = [WorkState::Blocked, $hold->value];
+        } elseif ($interruptionLimitReached) {
+            [$state, $reason] = [WorkState::Blocked, BlockedReason::HandlerFaultLimit->value];
         } else {
             [$state, $reason] = [WorkState::Ready, null];
         }
@@ -200,6 +207,27 @@ final readonly class RecoveryRepository
             throw new \LogicException('Recovery must close exactly the expired attempt.');
         }
         $this->works->releaseGroupLocked($group, count($prefix->members), 'lease_recovery');
+        if (! $unknown && ! $missingResolution && $hold === null && $interruptionLimitReached) {
+            $this->incidents->open(
+                fingerprint: ContentHash::of('infrastructure-interruption-limit:v1:'.$snapshot->workId->value->value),
+                scopeKey: 'work:'.$snapshot->workId->value->value,
+                kind: BlockedReason::HandlerFaultLimit->value,
+                evidence: [
+                    'work_id' => $snapshot->workId->value->value,
+                    'stage' => $stage->value,
+                    'infrastructure_interruptions' => $nextInterruptions,
+                ],
+                incidentId: $ids['incident'] ?? ProcessUuid::random(),
+                eventId: $ids['incident_event'] ?? ProcessUuid::random(),
+                projectionMessageId: $ids['incident_projection'] ?? ProcessUuid::random(),
+            );
+            ProcessLog::deliveryWarning('infrastructure_interruption_limit_reached', [
+                'stage' => $stage->value,
+                'work_id' => $snapshot->workId->value->value,
+                'infrastructure_interruptions' => $nextInterruptions,
+                'reason' => BlockedReason::HandlerFaultLimit->value,
+            ]);
+        }
         $this->transitions->recordWork(new TransitionData(
             eventId: $ids['event'],
             projectionMessageId: $ids['projection'],

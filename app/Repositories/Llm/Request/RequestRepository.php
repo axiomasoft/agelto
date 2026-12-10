@@ -252,8 +252,24 @@ final readonly class RequestRepository
         if (! in_array($request->string('state'), ['prepared', 'failed_known'], true)) {
             throw new OperationDenied('request_not_retry_eligible');
         }
-        $ordinal = (ProviderRow::one('SELECT count(*) AS count FROM llm_provider_calls WHERE logical_request_id=?', [$requestId])?->int('count') ?? 0) + 1;
-        if ($ordinal > $request->int('max_physical_attempts')) {
+        // An authorization is recorded before network admission. Only a proven
+        // unclaimed revoke with a zero settlement can be omitted from the send budget.
+        $history = ProviderRow::one(
+            "SELECT COALESCE(max(c.ordinal), 0) AS last_ordinal,
+                    count(*) FILTER (WHERE (
+                        c.outcome = 'not_sent' AND c.receipt_state = 'not_sent'
+                        AND c.charge_evidence = 'unclaimed_authorization_revoked'
+                        AND c.send_claimed_at IS NULL AND c.sent_at IS NULL AND c.response_at IS NULL
+                        AND c.http_status IS NULL AND c.receipt_hash IS NULL AND c.cost_actual = 0
+                        AND r.operation_id = c.physical_call_id AND r.state = 'settled' AND r.settled_amount = 0
+                    ) IS NOT TRUE) AS spent_attempts
+             FROM llm_provider_calls c
+             LEFT JOIN llm_budget_reservations r ON r.id = c.reservation_id
+             WHERE c.logical_request_id = ?",
+            [$requestId],
+        ) ?? throw new \LogicException('Missing provider attempt history aggregate.');
+        $ordinal = $history->int('last_ordinal') + 1;
+        if ($history->int('spent_attempts') >= $request->int('max_physical_attempts')) {
             throw new OperationDenied('physical_attempt_budget_exhausted');
         }
         if ($prior === null) {

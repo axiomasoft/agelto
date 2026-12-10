@@ -61,10 +61,21 @@ final readonly class AnalysisSendPolicy
         return match ($denied->claim->denial) {
             ProviderSendDenial::SliceExhausted => new StagePartial($progress, new MissingParts(['slice_exhausted'])),
             ProviderSendDenial::Paused => new StageBlocked(BlockedReason::Paused),
+            ProviderSendDenial::HandlerHold => new StageBlocked(BlockedReason::HandlerHold),
             ProviderSendDenial::PolicyReview, ProviderSendDenial::AlreadyClaimed => new StageBlocked(BlockedReason::PolicyReview),
             ProviderSendDenial::Revoked => throw new LeaseLost('Provider send ownership revoked.'),
-            default => new StageBlocked(BlockedReason::InvalidRecipeConfiguration),
+            default => $this->configurationBlocked($denied->claim->denial),
         };
+    }
+
+    private function configurationBlocked(?ProviderSendDenial $denial): StageBlocked
+    {
+        ProcessLog::deliveryWarning('analysis_send_configuration_blocked', [
+            'reason' => BlockedReason::InvalidRecipeConfiguration->value,
+            'denial' => $denial?->value,
+        ]);
+
+        return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
     }
 
     public function deniedOutcome(OperationDenied $denied, StageCheckpoint $progress, string $sliceMissingPart = 'slice_exhausted'): StageOutcome
@@ -97,7 +108,7 @@ final readonly class AnalysisSendPolicy
             'context_length_exceeded' => BlockedReason::ModelResponseIncomplete,
             'provider_result_unknown', 'invalid_receipt_capture' => BlockedReason::ProviderResultUnknown,
             'ai_response_invalid' => BlockedReason::AiResponseInvalid,
-            'agenthub_upload_input_rejected' => BlockedReason::DocumentQuality,
+            'agenthub_upload_input_rejected', 'inline_pdf_memory_limit' => BlockedReason::DocumentQuality,
             'agenthub_upload_access_denied' => BlockedReason::InvalidRecipeConfiguration,
             'agenthub_upload_attempts_exhausted', 'provider_error_review', 'max_failover_hops_reached', BlockedReason::PolicyReview->value,
             'physical_attempt_budget_exhausted', 'account_unknown_hold', 'account_exposure_hold' => BlockedReason::PolicyReview,

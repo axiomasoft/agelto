@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Extraction\Orchestration;
 
 use App\Dto\Llm\Requests\PinnedLlmContext;
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\LocalAnalysisInput;
 use App\Dto\Procurement\Ai\Execution\ReanalysisSource;
@@ -128,11 +129,16 @@ final readonly class RerunAnalysisAction
             );
         }
 
+        $analyzerVersion = match (true) {
+            $attached => 'attached-estimate/1',
+            $previousRun->recipe->analyzerVersion === AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER => AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER,
+            default => 'estimate-pages/1',
+        };
         $recipe = $this->recipes->make(
             preparation: $preparationHash,
             context: $context,
             coverage: $previousRun->recipe->coverage,
-            analyzerVersion: $attached ? 'attached-estimate/1' : 'estimate-pages/1',
+            analyzerVersion: $analyzerVersion,
         );
         $input = $attached
             ? new DocumentExtractionInput($runId, $recipe->hash)

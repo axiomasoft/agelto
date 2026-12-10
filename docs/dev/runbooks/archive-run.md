@@ -76,8 +76,9 @@ flowchart LR
 3. Проверьте: `prc_procurements` (статус, этап, начальная цена, `detail_cycle_seq >= 1`, `next_status_due_at`),
    `prc_revisions`, `org_organizations` и `prc_procurement_parties`, `prc_events`, `prc_documents` и `prc_document_versions`
    (метаданные вложений; скачивание удерживает пауза `documents`).
-4. Чтобы проверить скачивание и распаковку на одной-двух карточках без платного ИИ, поставьте на паузу
-   `documents:stage:screening` и `documents:stage:extraction`, затем снимите паузу с `documents`.
+4. Для отдельной итерации скачивания и распаковки удерживайте `documents:stage:screening` и
+   `documents:stage:extraction`. Снятие общей паузы `documents` откроет скачивание всей накопленной очереди.
+   Подготовка браузерного транспорта, воркера и моделей описана в [настройке разбора смет](../parsing/api-key-only.md#настройка-разбора-смет).
 
 ## Итерация 3. Свежий поток и обновление статусов
 

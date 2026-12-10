@@ -289,3 +289,28 @@ test('ошибка схемы не останавливает соседний r
         ->and(recoveryWork($poison)->state)->toBe($blocked ? 'ready' : 'admitted')
         ->and(DB::table('prc_process_daemon_heartbeats')->where('instance_id', $instance->value)->exists())->toBeFalse();
 })->with(['admitted redelivery' => [false], 'blocked release' => [true]]);
+
+test('recoverRunning переводит work в blocked(handler_fault_limit) после 5 инфраструктурных прерываний вместо бесконечного сброса в ready', function (): void {
+    FinalizeFixtures::authority([StageCode::Listing]);
+    $work = ExecutionFixtures::listingWork();
+
+    for ($attempt = 1; $attempt <= 4; $attempt++) {
+        FinalizeFixtures::running($work);
+        FinalizeFixtures::expire($work, 600);
+        expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(1);
+
+        $row = recoveryWork($work);
+        expect([$row->state, $row->reason_code, $row->infrastructure_interruptions])->toBe(['ready', null, $attempt]);
+    }
+
+    FinalizeFixtures::running($work);
+    FinalizeFixtures::expire($work, 600);
+    expect(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(1);
+
+    $blocked = recoveryWork($work);
+    $incident = DB::table('prc_process_incidents')->where('scope_key', 'work:'.$work->value->value)->sole();
+    expect([$blocked->state, $blocked->reason_code, $blocked->infrastructure_interruptions])->toBe(['blocked', 'handler_fault_limit', 5])
+        ->and(recoveryLastTransition($work))->toMatchObject(['previous_state' => 'running', 'new_state' => 'blocked', 'reason_code' => 'handler_fault_limit'])
+        ->and([$incident->kind, $incident->state])->toBe(['handler_fault_limit', 'open'])
+        ->and(app(RecoveryReconciler::class)->recoverExpiredRunning())->toBe(0);
+});

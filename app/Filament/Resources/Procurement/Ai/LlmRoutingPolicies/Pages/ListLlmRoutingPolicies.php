@@ -13,6 +13,11 @@ class ListLlmRoutingPolicies extends ListRecords
 {
     protected static string $resource = LlmRoutingPolicyResource::class;
 
+    public function getSubheading(): string
+    {
+        return 'Для каждого этапа обработки правило задаёт модель, способ передачи документа и лимиты. Первым проверяется подходящее правило с наименьшим номером приоритета.';
+    }
+
     protected function getHeaderActions(): array
     {
         return [

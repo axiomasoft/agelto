@@ -1089,9 +1089,9 @@ final class ParseEstimateCommand extends Command
     private function ensureCliProcessAuthority(): void
     {
         $registry = app(StageRegistry::class);
-        if ($registry->handlerVersion(StageCode::Screening) !== AnalysisRuntime::VERSION
-            || $registry->handlerVersion(StageCode::Extraction) !== AnalysisRuntime::VERSION
-            || $registry->handlerVersion(StageCode::Publication) !== AnalysisRuntime::VERSION) {
+        if ($registry->handlerVersion(StageCode::Screening) !== AnalysisRuntime::versionFor(StageCode::Screening)
+            || $registry->handlerVersion(StageCode::Extraction) !== AnalysisRuntime::versionFor(StageCode::Extraction)
+            || $registry->handlerVersion(StageCode::Publication) !== AnalysisRuntime::versionFor(StageCode::Publication)) {
             $fresh = new StageRegistry;
             app()->instance(StageRegistry::class, $fresh);
             app(AnalysisRuntime::class)->register($fresh);
@@ -1110,7 +1110,7 @@ final class ParseEstimateCommand extends Command
         $authority = app(ProcessAuthoritySync::class);
         $authority->ensureBaseline();
         foreach ([StageCode::Screening, StageCode::Extraction, StageCode::Publication] as $stageCode) {
-            $authority->registerHandler($stageCode, AnalysisRuntime::VERSION);
+            $authority->registerHandler($stageCode, AnalysisRuntime::versionFor($stageCode));
         }
     }
 

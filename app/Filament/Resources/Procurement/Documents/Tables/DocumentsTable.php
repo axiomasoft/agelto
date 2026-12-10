@@ -19,12 +19,14 @@ use App\Guards\Admin\Permissions\AnalysisPermission;
 use App\Guards\Admin\Permissions\ProcessControlPermission;
 use App\Models\Procurement\Document\Document;
 use App\Models\User;
+use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -33,6 +35,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -53,6 +56,12 @@ final class DocumentsTable
         };
 
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => $query->with([
+                'currentVersion' => fn ($versions) => $versions->withExists(['analyses as legacy_result' => fn (Builder $analyses) => $analyses
+                    ->whereNull('analysis_run_id')->whereNull('superseded_at')->where('step', 'extraction')->where('status', 'succeeded')]),
+                'currentVersion.currentAnalysisRun' => fn ($runs) => $runs->select('prc_analysis_runs.*')
+                    ->addSelect(['has_failed_work' => app(AnalysisRunReadRepository::class)->failedWorkSubquery()]),
+            ]))
             ->columns([
                 TextColumn::make('title')->label('Название документа')->searchable()->wrap()->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state),
@@ -69,30 +78,44 @@ final class DocumentsTable
                         ? ProcurementResource::getUrl('view', ['record' => $record->procurement])
                         : null)
                     ->tooltip(fn (?string $state): ?string => $state),
-                TextColumn::make('status')->label('Статус')->badge()
+                TextColumn::make('processing_result')->label('Обработка')->badge()
+                    ->state(static function (Document $record): string {
+                        $version = $record->currentVersion;
+                        $run = $version?->currentAnalysisRun;
+
+                        return match (true) {
+                            $record->status === DocumentStatus::Unprocessable => 'Ошибка обработки',
+                            $run?->publication_status === 'published', in_array($run?->screening_disposition, ['ignore', 'retain', 'review'], true) => 'Обработан',
+                            (bool) $run?->getAttribute('has_failed_work') => 'Ошибка обработки',
+                            $version?->published_analysis_run_id !== null,
+                            (bool) $version?->getAttribute('legacy_result'), in_array($record->status, [DocumentStatus::Expanded, DocumentStatus::DeduplicatedSibling], true) => 'Обработан',
+                            filled($record->last_error) => 'Ошибка обработки',
+                            default => 'Не обработан',
+                        };
+                    })->color(fn (string $state): string => match ($state) {
+                        'Обработан' => 'success', 'Ошибка обработки' => 'danger', default => 'gray',
+                    }),
+                TextColumn::make('status')->label('Этап подготовки файла')->toggleable(isToggledHiddenByDefault: true)->badge()
                     ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
                     ->color(AdminPresentation::colorFormatter(DocumentStatus::class)),
                 TextColumn::make('currentVersion.currentAnalysisRun.screening_disposition')->label('Решение')->badge()
+                    ->headerTooltip('Результат предварительного анализа текущей версии документа: извлечь данные, сохранить документ, проверить вручную или пропустить.')
                     ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
                     ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))
                     ->placeholder('—'),
-                TextColumn::make('estimates_count')->label('Найдено смет')->numeric()->sortable()
+                TextColumn::make('estimates_count')->label('Сметы')->numeric()->sortable()
                     ->tooltip('Количество смет во всех сохранённых результатах анализа документа'),
+                TextColumn::make('created_at')->label('Добавлен')->date('d.m.Y')->sortable()->toggleable(),
+                TextColumn::make('platform.name')->label('Площадка')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('removed_at')->label('Удалён на площадке')->date('d.m.Y')->placeholder('—')
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
+            ->filtersFormColumns(2)
+            ->filtersFormWidth(Width::TwoExtraLarge)
             ->filters([
-                AdminDateFilter::make('prc_documents.created_at', 'Дата добавления', 'created_at'),
-                SelectFilter::make('status')->label('Статус')->multiple()->options(AdminPresentation::options(DocumentStatus::class)),
-                SelectFilter::make('extension')->label('Расширение')->multiple()->searchable()
-                    ->options(fn (): array => Document::query()
-                        ->procurementCatalog()
-                        ->whereNotNull('extension')
-                        ->distinct()
-                        ->orderBy('extension')
-                        ->pluck('extension', 'extension')
-                        ->mapWithKeys(fn (mixed $ext): array => is_string($ext) ? [$ext => strtoupper($ext)] : [])
-                        ->all()),
+                AdminDateFilter::make('prc_documents.created_at', 'Дата добавления', 'created_at')->columnSpanFull()->columns(2),
+                SelectFilter::make('status')->label('Этап подготовки файла')->multiple()->options(AdminPresentation::options(DocumentStatus::class)),
+                self::fileFormatFilter(),
                 SelectFilter::make('platform_id')->label('Площадка')->relationship('platform', 'name',
                     modifyQueryUsing: fn (Builder $query): Builder => $query->where('is_public', true)),
                 TernaryFilter::make('estimates')->label('Есть сметы')->trueLabel('Есть сметы')->falseLabel('Смет нет')
@@ -239,5 +262,26 @@ final class DocumentsTable
             ->defaultSort('id', 'desc')
             ->emptyStateHeading('Документы не найдены')
             ->emptyStateDescription('Документы появятся после получения карточек закупок. Если применены фильтры, попробуйте изменить условия.');
+    }
+
+    private static function fileFormatFilter(): SelectFilter
+    {
+        $extension = 'lower(trim(prc_documents.extension))';
+
+        return SelectFilter::make('extension')->label('Формат файла')->multiple()->searchable()
+            ->options(fn (): array => DocumentResource::ownerVisibilityQuery()
+                ->toBase()
+                ->selectRaw("{$extension} as format_key, upper(trim(prc_documents.extension)) as format_label")
+                ->whereRaw("{$extension} <> ''")
+                ->distinct()
+                ->orderBy('format_key')
+                ->pluck('format_label', 'format_key')
+                ->all())
+            ->query(function (Builder $query, array $data) use ($extension): void {
+                $formats = $data['values'] ?? [];
+                if (is_array($formats) && $formats !== []) {
+                    $query->whereIn(DB::raw($extension), $formats);
+                }
+            });
     }
 }

@@ -141,3 +141,6 @@ project_context.txt
 
 # Локальный список прокси с учётными данными (в git хранится только list.example.json)
 /resources/proxies/list.json
+/resources/llm/list.json
+/tools/desktop-worker/*.crx
+/tools/desktop-worker/*.pem

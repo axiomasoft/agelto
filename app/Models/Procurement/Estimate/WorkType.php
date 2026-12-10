@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * Вид работ и его иерархия — per-estimate носитель нормативов НР/СП.
+ *
+ * @property string $title
  */
 #[UseFactory(WorkTypeFactory::class)]
 #[Fillable([

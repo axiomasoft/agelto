@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Platforms\Eis\Listing;
 
-use App\Dto\Platforms\Eis\EisListingFilter;
 use App\Dto\Platforms\Eis\EisPolicy;
 use App\Dto\Platforms\Eis\EisSearchFilter;
 use App\Dto\Procurement\Acquisition\Control\AcquisitionLaunch;
@@ -45,16 +44,7 @@ final readonly class EisProfilePreparer implements AcquisitionProfilePreparer
         if (array_diff($filter->okpd2Codes, array_keys($ids)) !== []) {
             throw new \InvalidArgumentException('Profile contains unresolved OKPD2 codes.');
         }
-        $stages = [];
-        foreach (['af' => $filter->stageApplications, 'ca' => $filter->stageCommission,
-            'pc' => $filter->stageCompleted, 'pa' => $filter->stageCancelled] as $stage => $enabled) {
-            if ($enabled) {
-                $stages[] = $stage;
-            }
-        }
-        $typed = new EisListingFilter(array_values($ids), $stages, $filter->searchString,
-            $filter->morphology, $filter->sortField === ListingSortField::Published ? 'PUBLISH_DATE' : 'UPDATE_DATE',
-            $filter->sortAscending);
+        $typed = $filter->listingFilter(array_values($ids));
         $clock = LedgerRow::one('SELECT clock_timestamp()::text AS now') ?? throw new \LogicException('Missing DB clock.');
         $now = new \DateTimeImmutable($clock->string('now'));
         $initial = $from ?? $filter->publishedFrom?->toDateTimeImmutable();

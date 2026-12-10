@@ -12,6 +12,7 @@ use App\Models\Procurement\Proxyma\TargetLink;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Policy\PolicyResolver;
 use Proxyma\Contracts\Catalog\CatalogQueries;
@@ -71,7 +72,8 @@ final class CallerSendFacts
                 return true;
             }
         }
-        if (DB::table($t['target_health'])->where('tenant_key', TenantKey::SYSTEM)->where('target_id', $target)->where('state', '!=', 'closed')->exists()) {
+        if (DB::table($t['target_health'])->where('tenant_key', TenantKey::SYSTEM)->where('target_id', $target)
+            ->where(fn (Builder $query) => $query->where('state', '!=', 'closed')->orWhere('availability', 'unknown'))->exists()) {
             return true;
         }
         foreach ($routes->bindings as $binding) {

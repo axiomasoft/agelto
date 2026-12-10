@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Procurement\Procurements\Tables;
 
 use App\Enums\Procurement\ProcurementStatus;
+use App\Filament\Resources\Procurement\Procurements\Filters\OrganizationFilter;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminDateFilter;
 use App\Models\Procurement\Platform\Platform;
@@ -22,7 +23,7 @@ use Illuminate\Database\Eloquent\Builder;
 
 class ProcurementsTable
 {
-    public static function configure(Table $table): Table
+    public static function configure(Table $table, bool $includeOrganizationFilter = true): Table
     {
         return $table
             ->columns([
@@ -68,6 +69,7 @@ class ProcurementsTable
                 SelectFilter::make('platform_id')->label('Площадка')->multiple()->searchable()
                     ->options(fn (): array => Platform::query()->where('is_public', true)->orderBy('name')->pluck('name', 'id')->all()),
                 SelectFilter::make('status')->label('Статус закупки')->multiple()->options(ProcurementStatus::class)->columnSpanFull(),
+                ...($includeOrganizationFilter ? [OrganizationFilter::make()] : []),
                 SelectFilter::make('detail_state')
                     ->label('Получение карточки')
                     ->options([

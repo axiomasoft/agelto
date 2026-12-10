@@ -12,6 +12,7 @@ use App\Models\Procurement\Process\Lane;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Infrastructure\ProcessPolicy;
+use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\LedgerFixtures;
@@ -134,6 +135,48 @@ test('ensureBaseline материализует scopes и lanes только sch
         ])->toEqual($first)
         // Authority rows не являются work/journal: sync не пишет ledger.
         ->and(DB::table('prc_process_work')->count() + DB::table('prc_process_transitions')->count() + DB::table('prc_process_outbox')->count())->toBe(0);
+});
+
+test('пересинхронизация Process сохраняет независимый лимит извлечения', function (): void {
+    $sync = app(ProcessAuthoritySync::class);
+    $sync->ensureBaseline();
+
+    $settings = app(PipelineConcurrencySettings::class);
+    $settings->analysis_max_parallel_documents = 10;
+    $settings->extraction_max_parallel_documents = 4;
+    $settings->save();
+    $sync->ensureBaseline();
+
+    $lanes = Lane::query()->get()->keyBy('lane_key');
+    expect($lanes['analysis']->max_running)->toBe(10)
+        ->and($lanes['analysis.screening']->max_running)->toBe(10)
+        ->and($lanes['analysis.extraction']->max_running)->toBe(4)
+        ->and($lanes['analysis.extraction']->max_outstanding)->toBe(8);
+});
+
+test('очередь скачивания пополняется при семи работающих профилях независимо от пула анализа', function (): void {
+    config(['horizon.defaults.supervisor-process-ai.maxProcesses' => 51]);
+    $sync = app(ProcessAuthoritySync::class);
+    $sync->ensureBaseline();
+
+    $settings = app(PipelineConcurrencySettings::class);
+    $settings->download_max_parallel = 7;
+    $settings->download_queue_depth = 50;
+    $settings->analysis_max_parallel_documents = 50;
+    $settings->extraction_max_parallel_documents = 4;
+    $settings->save();
+
+    foreach ([false, true] as $reload) {
+        if ($reload) {
+            $sync->ensureBaseline();
+        }
+        $lanes = Lane::query()->get()->keyBy('lane_key');
+        $download = $lanes['download'];
+        expect([$download->max_running, $download->max_outstanding, $download->low_watermark, $download->refill_max])
+            ->toBe([7, 50, 49, 7])
+            ->and($lanes['analysis']->max_running)->toBe(50)
+            ->and($lanes['analysis.extraction']->max_running)->toBe(4);
+    }
 });
 
 test('policy change обновляет limits и version, но не сбрасывает manual mode, fairness cursor и topology', function (): void {

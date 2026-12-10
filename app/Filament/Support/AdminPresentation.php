@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Support;
 
 use App\Enums\Llm\ComplexityTier;
+use App\Enums\Organization\ProcurementPartyRole;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\AnalysisStatus;
@@ -51,6 +52,17 @@ use Illuminate\Database\Eloquent\Model;
 final class AdminPresentation
 {
     private const array LABELS = [
+        ProcurementPartyRole::class => [
+            'customer' => 'Заказчик',
+            'placer' => 'Размещающая организация',
+            'authorized_body' => 'Уполномоченный орган',
+            'authorized_institution' => 'Уполномоченное учреждение',
+            'specialized_organization' => 'Специализированная организация',
+            'platform_operator' => 'Оператор электронной площадки',
+            'winner' => 'Победитель',
+            'participant' => 'Участник',
+            'guarantor' => 'Гарант',
+        ],
         AcquisitionKind::class => [
             'fresh' => 'Новые закупки',
             'archive' => 'Архив за период',

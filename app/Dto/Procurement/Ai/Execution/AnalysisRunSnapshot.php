@@ -52,6 +52,24 @@ final readonly class AnalysisRunSnapshot
             'representation_hash' => $this->representationHash->hex, 'recipe_hash' => $this->recipe->hash->hex, 'range' => $range->fields()]));
     }
 
+    /** @return non-empty-list<PageRange> */
+    public function initialDiscoveryRanges(): array
+    {
+        $pageCount = $this->source?->pageCount ?? throw new \InvalidArgumentException('Independent source page manifest required.');
+        if ($this->recipe->analyzerVersion !== AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER) {
+            return [new PageRange(0, $pageCount)];
+        }
+
+        // The serialized discovery checkpoint supports at most 256 pending ranges.
+        $span = max($this->recipe->coverage->windowSpan, intdiv($pageCount + 255, 256));
+        $ranges = [new PageRange(0, min($span, $pageCount))];
+        for ($start = $span; $start < $pageCount; $start += $span) {
+            $ranges[] = new PageRange($start, min($start + $span, $pageCount));
+        }
+
+        return $ranges;
+    }
+
     public function columnMapperInputHash(): ContentHash
     {
         return new ContentHash(CanonicalJson::hash([

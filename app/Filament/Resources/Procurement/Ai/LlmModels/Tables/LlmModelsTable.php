@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\LlmModels\Tables;
 
+use App\Enums\Llm\ComplexityTier;
 use App\Filament\Resources\Procurement\Ai\LlmModels\Schemas\LlmModelForm;
 use App\Models\Llm\LlmModel;
 use Carbon\CarbonImmutable;
@@ -33,7 +34,8 @@ final class LlmModelsTable
                     ->badge()
                     ->sortable(),
                 TextColumn::make('complexity_tier')
-                    ->label('Тир')
+                    ->label('Сложность задачи')
+                    ->formatStateUsing(fn (string $state): string => ComplexityTier::tryFrom($state)?->label() ?? $state)
                     ->badge()
                     ->color(static fn (?string $state): string => match ($state) {
                         'triage' => 'gray',
@@ -49,12 +51,13 @@ final class LlmModelsTable
                     ->sortable()
                     ->visibleFrom('md'),
                 TextColumn::make('max_output_tokens')
-                    ->label('Макс. выход')
+                    ->label('Лимит токенов ответа')
                     ->numeric()
                     ->sortable()
                     ->visibleFrom('lg'),
                 TextColumn::make('allowed_efforts')
-                    ->label('Efforts')
+                    ->label('Глубина рассуждения')
+                    ->formatStateUsing(fn (string $state): string => LlmModelForm::EFFORTS[$state] ?? $state)
                     ->badge()
                     ->visibleFrom('md'),
                 TextColumn::make('pricing_summary')
@@ -65,7 +68,7 @@ final class LlmModelsTable
                         bcdiv((string) $record->outputPer1mMicros(), '1000000', 2),
                     )),
                 TextColumn::make('eol_date')
-                    ->label('EOL')
+                    ->label('Окончание поддержки')
                     ->date('Y-m-d')
                     ->placeholder('—')
                     ->badge()

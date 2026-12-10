@@ -7,13 +7,13 @@ namespace App\Services\Llm\AgentHub;
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Exceptions\Llm\OperationDenied;
 use App\Repositories\Llm\Request\RequestRepository;
+use App\Services\Llm\Execution\ProviderDispatch;
 use App\Services\Llm\Execution\ProviderSendGate;
 use App\Services\Llm\Execution\ProviderTransportOutcome;
 use App\Services\Llm\Execution\ProviderWireRequest;
 use App\Services\Llm\Execution\SendClaimResult;
 use App\Support\Database\TransactionGuard;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 final readonly class AgentHubJobClient
@@ -182,17 +182,9 @@ final readonly class AgentHubJobClient
     public function submitJob(AuthorizedProviderOperation $operation, ProviderWireRequest $wire, ProviderSendGate $gate): SendClaimResult|ProviderTransportOutcome
     {
         TransactionGuard::forbidActive('AgentHub submit');
-        $claim = $gate->claimSend($operation, $wire);
-        if ($claim->transport === null) {
-            return $claim;
-        }
-        try {
-            $response = $claim->transport->sendOnce($wire);
-        } catch (\Throwable $failure) {
-            $requests = $this->requests ?? app(RequestRepository::class);
-            DB::transaction(fn () => $requests->interruptLocked($requests->get($operation->physicalCallId)));
-
-            throw $failure;
+        $response = (new ProviderDispatch($this->requests ?? app(RequestRepository::class)))->send($operation, $wire, $gate);
+        if ($response instanceof SendClaimResult) {
+            return $response;
         }
         try {
             $gate->recordTransportOutcome($operation->physicalCallId, $response);

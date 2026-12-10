@@ -7,13 +7,17 @@ use App\Dto\Llm\Routing\ResolvedExecutionTarget;
 use App\Dto\Llm\Routing\TargetSelectionRequest;
 use App\Enums\Llm\ComplexityTier;
 use App\Enums\Llm\TaskPurpose;
+use App\Filament\Support\AnalysisTargetFields;
 use App\Models\Llm\ExecutionTarget;
 use App\Models\Llm\LlmAccount;
 use App\Models\Llm\LlmModel;
 use App\Models\Llm\Provider;
 use App\Repositories\Llm\Catalog\ExecutionTargetRepository;
 use App\Services\Llm\Routing\SmartTargetResolver;
+use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use Database\Seeders\LlmCatalogSeeder;
+use Database\Seeders\LlmEstimateSeeder;
+use Illuminate\Support\Facades\DB;
 
 function directApiOnlyAccount(): LlmAccount
 {
@@ -47,6 +51,83 @@ function rowsRequest(): TargetSelectionRequest
     );
 }
 
+test('профиль смет выбирает только GPT по стадии и сложности до открытия бюджета', function (): void {
+    config(['llm.credentials.openai' => 'fixture-only']);
+    $this->seed(LlmEstimateSeeder::class);
+    $this->seed(LlmEstimateSeeder::class);
+    $this->seed(LlmCatalogSeeder::class);
+
+    $account = LlmAccount::query()->sole();
+    expect($account->credential_key)->toBe('openai')
+        ->and(DB::table('llm_budget_periods')->count())->toBe(0);
+
+    foreach ([
+        ['any', TaskPurpose::Screening, ComplexityTier::Triage, 120, 'gpt-6-luna', 'none'],
+        ['estimate', TaskPurpose::ColumnMapper, ComplexityTier::Low, 1, 'gpt-6-luna', 'none'],
+        ['estimate', TaskPurpose::Discovery, ComplexityTier::Medium, 10, 'gpt-6-luna', 'none'],
+        ['estimate', TaskPurpose::Rows, ComplexityTier::Low, 1, 'gpt-6.1-terra', 'low'],
+        ['estimate', TaskPurpose::Rows, ComplexityTier::Medium, 25, 'gpt-6.1-terra', 'low'],
+        ['estimate', TaskPurpose::Rows, ComplexityTier::Medium, 76, 'gpt-6.2-sol', 'medium'],
+        ['estimate', TaskPurpose::Rows, ComplexityTier::High, 120, 'gpt-6.2-sol', 'medium'],
+        ['estimate', TaskPurpose::Repair, ComplexityTier::High, 3, 'gpt-6.2-sol', 'medium'],
+    ] as [$docType, $purpose, $tier, $pages, $model, $effort]) {
+        $route = app(SmartTargetResolver::class)->resolve(new TargetSelectionRequest(
+            docType: $docType, purpose: $purpose, tier: $tier, pageCount: $pages,
+        ));
+        expect($route)->toBeInstanceOf(ResolvedExecutionTarget::class)
+            ->and($route->model->model_key)->toBe($model)
+            ->and($route->resolvedEffort)->toBe($effort)
+            ->and($route->account->id)->toBe($account->id);
+    }
+
+    $activeModels = DB::table('llm_routing_policies as p')
+        ->join('llm_models as m', 'p.model_id', '=', 'm.id')
+        ->where('p.is_active', true)->distinct()->pluck('m.model_key')->all();
+    expect($activeModels)->toEqualCanonicalizing(['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol']);
+});
+
+test('синхронизация анализа принимает явно указанный аккаунт каталога при пустом ENV-профиле', function (): void {
+    config(['llm.analysis_profile' => null, 'llm.credentials.openai' => 'fixture-only']);
+    $this->seed(LlmEstimateSeeder::class);
+    $this->artisan('process:sync-analysis', [
+        '--profile' => 'openai-estimates',
+        '--cap' => '0',
+        '--period-start' => '2026-12-01',
+        '--period-end' => '2027-01-01',
+        '--reason' => 'Проверка каталога',
+    ])->assertSuccessful();
+
+    $target = DB::table('prc_source_targets')->where('provider_key', 'openai')
+        ->where('canonical_origin', 'https://api.openai.com:443')->whereNull('retired_at');
+    $version = $target->value('policy_version');
+    $this->artisan('platform:sync-catalog', ['--provider' => ['openai']])->assertSuccessful();
+    $profiles = json_decode($target->value('endpoint_policy'), true, flags: JSON_THROW_ON_ERROR)['profiles'];
+    expect(DB::table('llm_budget_periods')->where('account_id', 'openai-estimates')->exists())->toBeTrue()
+        ->and($target->value('policy_version'))->toBe($version)
+        ->and(array_column($profiles, 'code'))->toEqualCanonicalizing(['network.probe', 'provider.analysis', 'provider.response']);
+});
+
+test('список LLM поддерживает несколько ключей и альтернативу по стадии', function (): void {
+    $models = config()->array('llm.estimate_models');
+    $models['screening'][] = 'gemini-4-hydrogen';
+    config([
+        'llm.estimate_models' => $models,
+        'llm.estimate_accounts' => [
+            'openai' => ['provider' => 'openai', 'key_env' => 'OPENAI_API_KEY'],
+            'openai_second' => ['provider' => 'openai', 'key_env' => 'OPENAI_SECOND_API_KEY'],
+            'gemini' => ['provider' => 'gemini', 'key_env' => 'GEMINI_API_KEY'],
+        ],
+        'llm.credentials' => ['openai' => 'test-a', 'openai_second' => 'test-b', 'gemini' => 'test-c'],
+    ]);
+    $this->seed(LlmEstimateSeeder::class);
+    $this->seed(LlmEstimateSeeder::class);
+    expect(LlmAccount::query()->pluck('credential_key')->all())->toEqualCanonicalizing(['openai', 'openai_second', 'gemini'])
+        ->and(DB::table('llm_budget_periods')->count())->toBe(0);
+    $enabled = DB::table('llm_routing_policies as p')->join('llm_models as m', 'p.model_id', '=', 'm.id')
+        ->where('p.is_active', true)->where('p.purpose', 'screening')->pluck('m.model_key')->all();
+    expect($enabled)->toEqualCanonicalizing(['gpt-6-luna', 'gemini-4-hydrogen']);
+});
+
 test('аккаунт direct_api с одним API-ключом становится маршрутом для политик после выдачи целей', function (): void {
     $account = directApiOnlyAccount();
     $resolver = app(SmartTargetResolver::class);
@@ -63,6 +144,19 @@ test('аккаунт direct_api с одним API-ключом становит�
     expect($resolved)->toBeInstanceOf(ResolvedExecutionTarget::class)
         ->and($resolved->account->id)->toBe($account->id)
         ->and($resolved->model->vendor)->toBe('openai');
+});
+
+test('ручной разбор закрепляет выбранную Astra и повторно проверяет доступность аккаунта', function (): void {
+    config(['llm.credentials.openai' => 'fixture-only']);
+    $this->seed(LlmEstimateSeeder::class);
+    $target = ExecutionTarget::query()->whereHas('model', fn ($query) => $query->where('model_key', 'gpt-6.2-astra'))->sole();
+    $ref = 'direct:'.$target->id;
+    expect(AnalysisTargetFields::modelOptions('Astra')['Модели по API'])->toHaveKey($ref);
+    $context = AnalysisTargetFields::resolveContext(['model' => $ref]);
+    expect($context->model)->toBe('gpt-6.2-astra')->and($context->catalogAccountId)->toBe($target->account_id);
+    $target->update(['locally_enabled' => false]);
+    expect(DirectAnalysisModels::options())->not->toHaveKey($ref)
+        ->and(fn () => DirectAnalysisModels::resolve($ref))->toThrow(InvalidArgumentException::class);
 });
 
 test('повторная выдача целей идемпотентна и не включает отключённые оператором цели', function (): void {

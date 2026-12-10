@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Services\Procurement\Process\Execution\StageQueueMap;
+use Proxyma\Domain\Admission\QueueLimits;
 
 test('скачивание и ревалидация имеют Horizon consumer с достаточным timeout', function (): void {
     $route = app(StageQueueMap::class)->forStage(StageCode::Download);
@@ -50,4 +51,19 @@ test('final Horizon consumers and actual Compose grace match the Process timeout
     }
     expect(collect($supervisors)->max('timeout'))->toBeLessThan(450);
 
+});
+
+test('config/proxyma.php и config/llm.php не читают env(APP_ENV)/env(HORIZON_ROLE) и согласуют лимиты Horizon/ticketTtlMs', function (): void {
+    $proxymaSource = file_get_contents(base_path('config/proxyma.php'));
+    $llmSource = file_get_contents(base_path('config/llm.php'));
+
+    expect($proxymaSource)->toBeString()
+        ->not->toContain("env('APP_ENV')", "env('HORIZON_ROLE')")
+        ->and($llmSource)->toBeString()
+        ->not->toContain("env('APP_ENV')", "env('HORIZON_ROLE')")
+        ->and(config('proxyma.queue.ticketTtlMs'))->toBeInt()->toBe(180_000)
+        ->toBeLessThanOrEqual(QueueLimits::MAX_TICKET_TTL_MS)
+        ->and(config('llm.local_route_timeout_ms'))->toBe(180_000)
+        ->and(config('horizon.environments.local-core.supervisor-process-ai.maxProcesses'))->toBeLessThanOrEqual(24)
+        ->and(config('horizon.environments.prepare.supervisor-process-prepare.maxProcesses'))->toBeLessThanOrEqual(4);
 });

@@ -29,17 +29,19 @@ class LlmRoutingPolicyResource extends Resource
 
     protected static ?string $azguardKey = 'llm_routing_policy';
 
+    protected static ?string $slug = 'ai/llm-routing-policies';
+
     protected static ?string $model = LlmRoutingPolicy::class;
 
     protected static string|\UnitEnum|null $navigationGroup = AdminNavigationGroup::AiRouting;
 
     protected static ?int $navigationSort = 10;
 
-    protected static ?string $navigationLabel = 'Политики маршрутизации';
+    protected static ?string $navigationLabel = 'Правила выбора модели';
 
-    protected static ?string $modelLabel = 'политика маршрутизации';
+    protected static ?string $modelLabel = 'правило выбора модели';
 
-    protected static ?string $pluralModelLabel = 'политики маршрутизации';
+    protected static ?string $pluralModelLabel = 'правила выбора модели';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowsRightLeft;
 

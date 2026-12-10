@@ -5,8 +5,11 @@ declare(strict_types=1);
 use App\Dto\Llm\Requests\AuthorizedProviderOperation;
 use App\Dto\Llm\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\PreparedAnalysisCandidate;
+use App\Dto\Procurement\Ai\Planning\CoverageStrategy;
 use App\Dto\Procurement\Ai\Planning\PageRange;
+use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Dto\Procurement\Document\Download\DocumentHead;
 use App\Dto\Procurement\Document\Download\DocumentRange;
 use App\Dto\Procurement\Document\Prepare\RepresentationCoverage;
@@ -34,6 +37,7 @@ use App\Enums\Procurement\Network\NetworkBlockedReason;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Exceptions\Llm\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Models\Llm\ExecutionTarget;
@@ -725,3 +729,87 @@ test('structured_xml в cooldown получает synthetic native, а при Na
     expect($finish->state?->value)->toBe('succeeded')
         ->and(DB::table('prc_analysis_runs')->where('id', $run->id->value)->value('screening_disposition'))->toBe('retain');
 });
+
+test('inline_pdf_memory_limit дробит диапазон в DiscoveryStep при span > 1 даже при minSpan >= span', function (): void {
+    $llm = new PinnedLlmContext('fixture-provider', 'fixture-account', 'v1beta', 'fixture-model', 'route/1', ['max_output_tokens' => 4096], ['include_thoughts' => false]);
+    $contexts = app(ExecutionContextFactory::class);
+
+    [$pageWork, $pageLease, $pageRun, $period] = PageRuntimeFixtures::work(
+        $llm,
+        coverageStrategy: new CoverageStrategy(2, 0, minSpan: 2),
+        analyzerVersion: AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER,
+    );
+    $finalizer = app(WorkFinalizer::class);
+    registerFixtureProviderTarget($pageRun->recipe->llm, $period);
+    PageRuntimeFixtures::capture($pageLease, $pageRun, $period, ScreeningRuntimeFixtures::raw());
+    $finalizer->finish($pageLease, app(ScreeningHandler::class)->execute(
+        new ScreeningInput($pageRun->documentVersionId, $pageRun->representationHash, $pageRun->recipe->hash),
+        $contexts->open($pageLease),
+    ));
+    $pageLease = FinalizeFixtures::running($pageWork);
+
+    app()->bind(AnalysisProviderSendGate::class, static fn () => throw new OperationDenied('inline_pdf_memory_limit'));
+    $discSplit = app(DiscoveryStep::class)->execute($pageRun, $pageLease->checkpoint->stageProgress, $contexts->open($pageLease));
+    expect($discSplit)->toBeInstanceOf(StagePartial::class)
+        ->and($discSplit->checkpoint->discovery?->pending)->toEqual([new PageRange(0, 1), new PageRange(1, 2), new PageRange(2, 4)]);
+});
+
+test('inline_pdf_memory_limit блокирует DocumentQuality в DiscoveryStep на 1 странице', function (): void {
+    $llm = new PinnedLlmContext('fixture-provider', 'fixture-account', 'v1beta', 'fixture-model', 'route/1', ['max_output_tokens' => 4096], ['include_thoughts' => false]);
+    $contexts = app(ExecutionContextFactory::class);
+
+    [$singleWork, $singleLease, $singleRun, $singlePeriod] = PageRuntimeFixtures::work(
+        $llm,
+        coverageStrategy: new CoverageStrategy(1, 0),
+        analyzerVersion: AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER,
+    );
+    $finalizer = app(WorkFinalizer::class);
+    registerFixtureProviderTarget($singleRun->recipe->llm, $singlePeriod);
+    PageRuntimeFixtures::capture($singleLease, $singleRun, $singlePeriod, ScreeningRuntimeFixtures::raw());
+    $finalizer->finish($singleLease, app(ScreeningHandler::class)->execute(
+        new ScreeningInput($singleRun->documentVersionId, $singleRun->representationHash, $singleRun->recipe->hash),
+        $contexts->open($singleLease),
+    ));
+    $singleLease = FinalizeFixtures::running($singleWork);
+
+    app()->bind(AnalysisProviderSendGate::class, static fn () => throw new OperationDenied('inline_pdf_memory_limit'));
+    $discBlocked = app(DiscoveryStep::class)->execute($singleRun, $singleLease->checkpoint->stageProgress, $contexts->open($singleLease));
+    expect($discBlocked)->toBeInstanceOf(StageBlocked::class)
+        ->and($discBlocked->reason)->toBe(BlockedReason::DocumentQuality);
+});
+
+test('inline_pdf_memory_limit дробит диапазон в ExtractionHandler при span > 1 и блокирует DocumentQuality на 1 странице', function (int $end, bool $expectsSplit): void {
+    $llm = new PinnedLlmContext('fixture-provider', 'fixture-account', 'v1beta', 'fixture-model', 'route/1', ['max_output_tokens' => 4096], ['include_thoughts' => false]);
+    $contexts = app(ExecutionContextFactory::class);
+    $base = AiFixtures::recipe($llm);
+    $recipe = new AnalysisRecipe(
+        $base->preparationHash,
+        $base->analyzerVersion,
+        $base->tasks,
+        $base->llm,
+        new CoverageStrategy(2, 0, minSpan: 2),
+        $base->currency,
+        $base->locale,
+        $base->screening,
+        $base->arithmetic,
+    );
+
+    [, $extLease, $extWindow, $period] = ExtractionRuntimeFixtures::work(range: new RowRange(0, $end), recipe: $recipe);
+    registerFixtureProviderTarget($extWindow->run->recipe->llm, $period);
+    app()->bind(AnalysisProviderSendGate::class, static fn () => throw new OperationDenied('inline_pdf_memory_limit'));
+
+    $outcome = app(ExtractionHandler::class)->execute(
+        new ExtractionWindowInput($extWindow->run->id, $extWindow->windowKey, $extWindow->run->recipe->hash),
+        $contexts->open($extLease),
+    );
+    if ($expectsSplit) {
+        expect($outcome)->toBeInstanceOf(StagePartial::class)
+            ->and($outcome->checkpoint->checkpoint?->pending)->toEqual([new RowRange(0, 1), new RowRange(1, 2)]);
+    } else {
+        expect($outcome)->toBeInstanceOf(StageBlocked::class)
+            ->and($outcome->reason)->toBe(BlockedReason::DocumentQuality);
+    }
+})->with([
+    'span=2 (minSpan=2) -> split' => [2, true],
+    'span=1 -> blocked DocumentQuality' => [1, false],
+]);

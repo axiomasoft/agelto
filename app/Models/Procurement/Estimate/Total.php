@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $amount
  * @property int|null $chapter_number
  * @property string|null $rate
+ * @property int|null $parent_id
  */
 #[UseFactory(TotalFactory::class)]
 #[Fillable([

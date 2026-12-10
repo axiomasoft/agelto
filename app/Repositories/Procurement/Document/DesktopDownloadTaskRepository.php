@@ -325,6 +325,32 @@ final readonly class DesktopDownloadTaskRepository
                     SELECT id FROM prc_desktop_download_tasks
                     WHERE route_profile_key IN ({$placeholders}){$directFilterSql}
                       AND (status = 'pending' OR (status = 'leased' AND lease_until <= clock_timestamp()))
+                      AND NOT EXISTS (
+                          SELECT 1 FROM prc_control_scopes
+                          WHERE desired_mode = 'paused'
+                            AND (
+                                scope_key = 'system'
+                                OR (
+                                    prc_desktop_download_tasks.task_kind = 'document'
+                                    AND scope_key IN ('documents', 'documents:stage:download',
+                                                      'documents:platform:' || prc_desktop_download_tasks.platform_code)
+                                )
+                                OR (
+                                    prc_desktop_download_tasks.task_kind IN ('listing_csv', 'detail_part')
+                                    AND scope_key IN (
+                                        'acquisition',
+                                        'acquisition:platform:' || prc_desktop_download_tasks.platform_code,
+                                        CASE
+                                            WHEN prc_desktop_download_tasks.task_kind = 'listing_csv'
+                                                THEN 'acquisition:stage:listing'
+                                            WHEN (SELECT w.stage FROM prc_process_work w WHERE w.id = prc_desktop_download_tasks.work_id) = 'status_refresh'
+                                                THEN 'acquisition:stage:status_refresh'
+                                            ELSE 'acquisition:stage:detail'
+                                        END
+                                    )
+                                )
+                            )
+                      )
                     ORDER BY created_at, id
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED

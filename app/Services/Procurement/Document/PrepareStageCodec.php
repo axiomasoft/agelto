@@ -281,6 +281,9 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
         if ($c->archiveRulesHash !== null) {
             $data['archive_rules_hash'] = $c->archiveRulesHash->hex;
         }
+        if ($c->resourceFailures > 0) {
+            $data['resource_failures'] = $c->resourceFailures;
+        }
 
         return $data;
     }
@@ -289,12 +292,16 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
     {
         $hasArchiveOrdinal = property_exists($r->object, 'archive_next_ordinal');
         $hasArchiveRulesHash = property_exists($r->object, 'archive_rules_hash');
+        $hasResourceFailures = property_exists($r->object, 'resource_failures');
         $keys = ['source', 'recipe', 'pages', 'limit', 'next', 'pending', 'batches', 'failed'];
         if ($hasArchiveOrdinal) {
             $keys[] = 'archive_next_ordinal';
         }
         if ($hasArchiveRulesHash) {
             $keys[] = 'archive_rules_hash';
+        }
+        if ($hasResourceFailures) {
+            $keys[] = 'resource_failures';
         }
         $r->keys($keys);
         $pending = [];
@@ -329,6 +336,7 @@ final readonly class PrepareStageCodec implements StagePayloadCodec
             $r->integer('next'),
             $hasArchiveOrdinal ? $r->integer('archive_next_ordinal') : null,
             $hasArchiveRulesHash && ! $r->isNull('archive_rules_hash') ? new ContentHash($r->string('archive_rules_hash')) : null,
+            $hasResourceFailures ? $r->integer('resource_failures') : 0,
         );
     }
 

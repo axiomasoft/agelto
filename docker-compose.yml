@@ -132,14 +132,15 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
-      target: development
+      target: development-analysis
     restart: "no"
     stop_signal: SIGTERM
     # Цепочка таймаутов Process Core: ExecuteWorkJob::$timeout (400s) < supervisor-process-ai (420s)
     # < stop_grace_period (450s) < process_ai.retry_after (480s).
     stop_grace_period: 450s
     working_dir: /var/www/html
-    mem_limit: 6g
+    mem_limit: 12g
+    memswap_limit: 16g
     pids_limit: 1024
     command: ["php", "artisan", "horizon", "--environment=local-core"]
     volumes:
@@ -155,7 +156,8 @@ services:
       HORIZON_ENV: local-core
       HORIZON_ROLE: core
       HORIZON_NAME: horizon
-      PROXYMA_QUEUE_TICKET_TTL_MS: ${PROXYMA_QUEUE_TICKET_TTL_MS:-60000}
+      PHP_MEMORY_LIMIT: 512M
+      PROXYMA_QUEUE_TICKET_TTL_MS: ${PROXYMA_QUEUE_TICKET_TTL_MS:-180000}
     secrets:
       - app_key
       - proxyma_wire_digest_key

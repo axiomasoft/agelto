@@ -49,7 +49,7 @@ final class NetworkProbeReconcileCategory implements ReconcileCategory
                 url: new SafeUrl($target->string('probe_url')), trafficClass: TrafficClass::Diagnostic,
                 routePolicy: $this->routes->profile(provider: $provider !== null),
                 controls: $provider === null ? ['system', 'monitoring'] : ['system', 'monitoring', 'provider:'.$provider->value],
-                deadlineSeconds: 45, sendLimit: 1, probeOnly: true);
+                deadlineSeconds: $provider === null ? 45 : 120, sendLimit: 1, probeOnly: true);
 
             return $outcome instanceof TransportSucceeded ? 1 : 0;
         }

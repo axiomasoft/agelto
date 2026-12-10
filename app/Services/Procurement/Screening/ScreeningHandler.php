@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Procurement\Screening;
 
 use App\Dto\Llm\Requests\StructuredResult;
+use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
@@ -71,7 +72,7 @@ final readonly class ScreeningHandler implements StageHandler
         } catch (\InvalidArgumentException) {
             return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
         }
-        if ($run->recipe->analyzerVersion === 'estimate-pages/1' && $run->source === null) {
+        if ($run->source === null && in_array($run->recipe->analyzerVersion, ['estimate-pages/1', AnalysisRecipe::BOUNDED_DISCOVERY_ANALYZER], true)) {
             try {
                 $execution->tick();
                 $row = LedgerRow::one('SELECT coverage_manifest::text AS coverage,coverage_manifest_schema_version AS version FROM prc_document_representations WHERE id=?', [$run->representationId]);

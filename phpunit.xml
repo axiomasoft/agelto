@@ -55,6 +55,7 @@
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="FILESYSTEM_DISK" value="local"/>
+        <env name="LLM_MANIFEST_PATH" value="resources/llm/list.example.json"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>

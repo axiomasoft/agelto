@@ -39,6 +39,18 @@ use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 
 final readonly class PdfPrepareStrategy implements StagePrepareStrategy
 {
+    private const int MAX_RESOURCE_FAILURES = 3;
+
+    /** @var list<string> */
+    private const array RESOURCE_FAILURE_REASONS = [
+        'memory_limit',
+        'cpu_limit',
+        'tmp_limit',
+        'nproc_limit',
+        'tool_output_limit',
+        'tool_stderr_limit',
+    ];
+
     public function __construct(
         private PreparePolicy $policy,
         private PdfPreparationTools $tools,
@@ -128,7 +140,7 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
             $execution->checkpoint($progress);
         }
         if ($progress->pending !== []) {
-            return $this->processNextBatch($progress, $path, $workspaceDir, $reservations, $execution, $deadline, $tools, $clock);
+            return $this->processNextBatch($source, $progress, $path, $workspaceDir, $reservations, $execution, $deadline, $tools, $clock);
         }
         if (! $progress->coverage()->complete()) {
             return new StageBlocked(BlockedReason::DocumentQuality);
@@ -138,6 +150,7 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
     }
 
     private function processNextBatch(
+        PrepareSource $source,
         PrepareOcrCheckpoint $progress,
         string $path,
         string $directory,
@@ -159,6 +172,7 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
         $batches = $progress->batches;
         $failed = $progress->failed;
         $next = $progress->nextBatchSize;
+        $resourceFailures = $progress->resourceFailures;
         try {
             $batch = $tools->batch(
                 $path,
@@ -175,7 +189,17 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
                 if ($range->length() > 1) {
                     $mid = $range->start + intdiv($range->length(), 2);
                     array_unshift($pending, new PrepareRange($range->start, $mid), new PrepareRange($mid, $range->end));
-                    $progress = new PrepareOcrCheckpoint($progress->sourceHash, $progress->recipeHash, $progress->originalPages, $progress->pageLimit, $pending, $batches, $failed, $next);
+                    $progress = new PrepareOcrCheckpoint(
+                        $progress->sourceHash,
+                        $progress->recipeHash,
+                        $progress->originalPages,
+                        $progress->pageLimit,
+                        $pending,
+                        $batches,
+                        $failed,
+                        $next,
+                        resourceFailures: $resourceFailures,
+                    );
                     $execution->checkpoint($progress);
 
                     return new StagePartial($progress, new MissingParts(['prepare_manifest']));
@@ -187,6 +211,23 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
             $batches[] = new PreparedBatch($artifact, $batch->pages);
             $next = max(1, min(20, (int) floor(150 / (max(0.001, $batch->seconds) / $range->length()))));
         } catch (ToolFailed $e) {
+            if ($this->isResourceFailure($e)) {
+                $resourceFailures++;
+                if ($resourceFailures >= self::MAX_RESOURCE_FAILURES || ($range->length() === 1 && $range->failures >= 1)) {
+                    ProcessLog::deliveryWarning('prepare_resource_limit_blocked', [
+                        'stage' => 'prepare',
+                        'document_version_id' => $source->head->versionId,
+                        'range_start' => $range->start,
+                        'range_end' => $range->end,
+                        'exit_code' => $e->exitCode,
+                        'tool_reason' => $e->reason,
+                        'resource_failures' => $resourceFailures,
+                        'reason' => BlockedReason::ConverterPolicyIncompatible->value,
+                    ]);
+
+                    return new StageBlocked(BlockedReason::ConverterPolicyIncompatible);
+                }
+            }
             if ($range->length() > 1) {
                 $mid = $range->start + intdiv($range->length(), 2);
                 array_unshift($pending, new PrepareRange($range->start, $mid), new PrepareRange($mid, $range->end));
@@ -196,10 +237,29 @@ final readonly class PdfPrepareStrategy implements StagePrepareStrategy
                 $failed[] = new PreparePage($range->start + 1, PageTextStatus::Failed, $e->getMessage());
             }
         }
-        $progress = new PrepareOcrCheckpoint($progress->sourceHash, $progress->recipeHash, $progress->originalPages, $progress->pageLimit, $pending, $batches, $failed, $next);
+        $progress = new PrepareOcrCheckpoint(
+            $progress->sourceHash,
+            $progress->recipeHash,
+            $progress->originalPages,
+            $progress->pageLimit,
+            $pending,
+            $batches,
+            $failed,
+            $next,
+            resourceFailures: $resourceFailures,
+        );
         $execution->checkpoint($progress);
 
         return new StagePartial($progress, new MissingParts(['prepare_manifest']));
+    }
+
+    private function isResourceFailure(ToolFailed $failure): bool
+    {
+        if ($failure->exitCode === -9 || $failure->exitCode === 137) {
+            return true;
+        }
+
+        return in_array($failure->reason, self::RESOURCE_FAILURE_REASONS, true);
     }
 
     private function assembleFinalDocument(

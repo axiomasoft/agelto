@@ -131,6 +131,24 @@ test('OpenAiReceiptPolicy парсит HTTP 200 Responses API (error: null, cach
         ->and($assessment->usage?->unknown)->toBeFalse();
 });
 
+test('Responses API сообщает сумму записи кеша отдельно от разбивки по TTL', function (int $sum, int $short, int $long, ReceiptOutcome $expected): void {
+    $body = json_encode([
+        'object' => 'response', 'status' => 'completed', 'model' => 'gpt-6-luna',
+        'usage' => [
+            'input_tokens' => 100, 'output_tokens' => 10,
+            'input_tokens_details' => ['cached_tokens' => 5, 'cache_write_tokens' => $sum,
+                'cache_write_tokens_details' => ['ttl_30m_tokens' => $short, 'ttl_12h_tokens' => $long]],
+        ],
+    ], JSON_THROW_ON_ERROR);
+    $assessment = (new OpenAiReceiptPolicy)->assess(OperationPurpose::Generate, 200, $body);
+    expect($assessment->outcome)->toBe($expected);
+    if ($expected === ReceiptOutcome::Success) {
+        expect($assessment->usage?->uncachedInput)->toBe(95 - $sum)
+            ->and($assessment->usage?->cacheWrite30m)->toBe($short)
+            ->and($assessment->usage?->cacheWrite12h)->toBe($long);
+    }
+})->with([[0, 0, 0, ReceiptOutcome::Success], [9, 2, 7, ReceiptOutcome::Success], [8, 2, 7, ReceiptOutcome::Unknown]]);
+
 test('GeminiAssetReceiptPolicy классифицирует HTTP 402 (Prepay exhaustion) с pauseBillingGroup=true и 429 PerDay/limit:0 как fail-fast', function (): void {
     $policy = new GeminiAssetReceiptPolicy;
 

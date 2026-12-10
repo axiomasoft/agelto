@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Crawler\Crawlers;
 
+use App\Contracts\Procurement\Platform\ResolvesProfileSearchUrl;
+use App\Dto\Procurement\Platform\Identity\PlatformCode;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\Pages\CreateCrawler;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\Pages\EditCrawler;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\Pages\ListCrawlers;
@@ -11,8 +13,10 @@ use App\Filament\Resources\Procurement\Crawler\Crawlers\Schemas\CrawlerForm;
 use App\Filament\Resources\Procurement\Crawler\Crawlers\Tables\CrawlersTable;
 use App\Filament\Support\AdminNavigationGroup;
 use App\Models\Procurement\Crawler\Crawler;
+use App\Services\Procurement\Platform\PlatformUiResolver;
 use AzGuard\Filament\Concerns\AuthorizesResource;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
@@ -40,6 +44,22 @@ class CrawlerResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedRectangleStack;
 
+    public static function searchAction(): Action
+    {
+        $url = static function (Crawler $record): ?string {
+            $code = $record->registry?->platform?->code;
+            if (! is_string($code)) {
+                return null;
+            }
+            $ui = app(PlatformUiResolver::class)->resolve(new PlatformCode($code));
+
+            return $ui instanceof ResolvesProfileSearchUrl ? $ui->searchUrl($record) : null;
+        };
+
+        return Action::make('searchOnPlatform')->label('Поиск на площадке')
+            ->url($url)->visible(fn (Crawler $record): bool => $url($record) !== null)->openUrlInNewTab();
+    }
+
     public static function form(Schema $schema): Schema
     {
         return CrawlerForm::configure($schema);
@@ -56,7 +76,7 @@ class CrawlerResource extends Resource
      */
     protected static function modifyEloquentQuery(Builder $query): Builder
     {
-        return $query->with('registry');
+        return $query->with('registry.platform');
     }
 
     public static function getRelations(): array

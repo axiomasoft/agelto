@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Crawler\Crawlers\Tables;
 
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Process\Core\AcquisitionKind;
+use App\Filament\Resources\Procurement\Crawler\Crawlers\CrawlerResource;
 use App\Filament\Resources\Procurement\Process\Runs\ProcessRunResource;
 use App\Filament\Resources\Procurement\Process\Support\OperatorActionInput;
 use App\Filament\Support\AdminPresentation;
@@ -67,6 +68,7 @@ final class CrawlersTable
             Action::make('runs')->label('Прогоны')
                 ->authorize(fn (): bool => ProcessRunResource::canViewAny())
                 ->url(ProcessRunResource::getUrl()),
+            CrawlerResource::searchAction(),
             EditAction::make(),
         ]);
     }

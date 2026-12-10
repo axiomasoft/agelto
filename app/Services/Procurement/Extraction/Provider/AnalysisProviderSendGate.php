@@ -155,6 +155,9 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             $wireRequest->method === 'GET' ? null : new ContentHash($wireRequest->bodyHash), 1);
         if (! $this->urlPolicy->allows($plan->url)) {
             $this->revoke($operation);
+            ProcessLog::deliveryWarning('provider_send_url_policy_denied', [
+                'target_id' => $this->target->value,
+            ]);
 
             return new SendClaimResult(null, ProviderSendDenial::Configuration);
         }
@@ -170,8 +173,15 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                 fn (): SendClaimResult => $this->claimPackageAuthorized($operation, $wire, $plan, $waitDeadlineNs));
         } catch (AdmissionRejected $denied) {
             $this->revoke($operation);
+            $denial = self::admissionDenial($denied->reason);
+            if ($denial === ProviderSendDenial::Configuration) {
+                ProcessLog::deliveryWarning('provider_send_admission_rejected', [
+                    'reason' => $denied->reason,
+                    'target_id' => $this->target->value,
+                ]);
+            }
 
-            return new SendClaimResult(null, self::admissionDenial($denied->reason));
+            return new SendClaimResult(null, $denial);
         }
     }
 
@@ -209,7 +219,8 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                     }));
                     break;
                 } catch (AdmissionRejected $denied) {
-                    if ($denied->reason !== 'send_budget_unavailable' || Monotonic::nanoseconds() >= $waitDeadlineNs) {
+                    if ($denied->reason !== 'send_budget_unavailable'
+                        || Monotonic::nanoseconds() >= min($waitDeadlineNs, $prepared->claimDeadlineNs)) {
                         throw $denied;
                     }
                     // Financial mutation has rolled back. Wait outside SQL, bounded by the original monotonic deadline.
@@ -230,21 +241,28 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
                         // Авторизованный POST остаётся unknown: отмена transfer не доказывает отсутствие remote effect.
                         return true;
                     }
-                }]), app(RuntimeCaller::class), $plan, $this->context, allowPausedOwner: true), function (): bool {
+                }]), app(RuntimeCaller::class), $plan, $this->context, allowPausedOwner: true), function () use ($prepared): bool {
                     $this->context->tick();
 
-                    return $this->context->canStart(Duration::seconds($this->profile->totalSeconds));
+                    return $this->context->canStart(new Duration($prepared->input->request->timeouts->totalTimeoutMs));
                 }), null);
         } catch (JointProviderSendRejected $denied) {
             return $denied->result instanceof SendClaimResult ? $denied->result : new SendClaimResult(null, ProviderSendDenial::RateLimit);
         } catch (ReservationDeferred $deferred) {
             $this->revoke($operation);
 
-            return new SendClaimResult(null, ProviderSendDenial::RateLimit, $deferred->wait->retryAt->value);
+            return new SendClaimResult(null, self::waitDenial($deferred->wait->reason), $deferred->wait->retryAt->value);
         } catch (AdmissionRejected|AuthorizationDenied|\DomainException|\InvalidArgumentException $denied) {
             $this->revoke($operation);
+            $denial = self::admissionDenial($denied instanceof AdmissionRejected ? $denied->reason : '');
+            if ($denial === ProviderSendDenial::Configuration) {
+                ProcessLog::deliveryWarning('provider_send_admission_rejected', [
+                    'reason' => $denied instanceof AdmissionRejected ? $denied->reason : $denied::class,
+                    'target_id' => $this->target->value,
+                ]);
+            }
 
-            return new SendClaimResult(null, self::admissionDenial($denied instanceof AdmissionRejected ? $denied->reason : ''));
+            return new SendClaimResult(null, $denial);
         } finally {
             if ($prepared !== null && ! $authorized) {
                 try {
@@ -259,16 +277,30 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         }
     }
 
+    private static function waitDenial(string $reason): ProviderSendDenial
+    {
+        return match ($reason) {
+            'capacity_wait', 'fifo_predecessor_wait' => ProviderSendDenial::CapacityWait,
+            'quota_window_wait', 'quota_exhausted' => ProviderSendDenial::Financial,
+            'slice_exhausted', 'work_budget_exhausted' => ProviderSendDenial::SliceExhausted,
+            default => ProviderSendDenial::RateLimit,
+        };
+    }
+
     private static function admissionDenial(string $reason): ProviderSendDenial
     {
         return match ($reason) {
-            'already_claimed' => ProviderSendDenial::AlreadyClaimed,
-            'provider_route_unavailable', 'no_route' => ProviderSendDenial::Network,
+            'already_claimed', 'permit_already_claimed' => ProviderSendDenial::AlreadyClaimed,
+            'provider_route_unavailable', 'no_route', 'health_unavailable', 'route_health_unavailable', 'target_health_unavailable' => ProviderSendDenial::Network,
             'owner_paused' => ProviderSendDenial::Paused,
+            'handler_hold', 'configuration_hold' => ProviderSendDenial::HandlerHold,
+            'policy_review', 'url_policy_denied', 'cross_tenant_denied', 'shared_grant_changed', 'shared_grant_missing_or_retired', 'direct_not_allowed', 'direct_profile_required' => ProviderSendDenial::PolicyReview,
             'capacity_unavailable' => ProviderSendDenial::CapacityWait,
             'target_cooldown' => ProviderSendDenial::TargetCooldown,
-            'send_budget_unavailable' => ProviderSendDenial::RateLimit,
-            'owner_lost', 'owner_deadline', 'owner_snapshot_stale' => ProviderSendDenial::Revoked,
+            'send_budget_unavailable', 'quota_exhausted', 'quota_window_exhausted' => ProviderSendDenial::RateLimit,
+            'operation_deadline', 'operation_deadline_out_of_bounds', 'slice_exhausted', 'work_budget_exhausted', 'reservation_cost_or_work_conflict' => ProviderSendDenial::SliceExhausted,
+            'reservation_deadline', 'claim_deadline', 'demand_terminal', 'policy_revision_changed', 'policy_or_binding_changed', 'policy_snapshot_stale', 'claim_evidence_changed', 'profile_membership_changed', 'route_revision_changed', 'target_revision_changed', 'endpoint_revision_changed', 'route_scope_snapshot_changed', 'conflict_set_changed' => ProviderSendDenial::Dependency,
+            'owner_lost', 'owner_deadline', 'owner_snapshot_stale', 'operation_owner_lost', 'operation_not_active', 'probe_ownership_lost' => ProviderSendDenial::Revoked,
             default => ProviderSendDenial::Configuration,
         };
     }

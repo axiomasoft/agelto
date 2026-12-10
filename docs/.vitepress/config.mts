@@ -1,8 +1,24 @@
+import { renderMermaidSVG } from 'beautiful-mermaid';
 import { defineConfig } from 'vitepress';
 
 export default defineConfig({
     base: '/documentation/',
     cleanUrls: true,
+    markdown: {
+        config(md) {
+            const fence = md.renderer.rules.fence!;
+            md.renderer.rules.fence = (tokens, index, options, env, renderer) => {
+                const token = tokens[index];
+                if (token.info.trim() !== 'mermaid') {
+                    return fence(tokens, index, options, env, renderer);
+                }
+
+                const svg = renderMermaidSVG(token.content);
+                const image = Buffer.from(svg).toString('base64');
+                return `<figure class="documentation-diagram"><img alt="Диаграмма процесса" src="data:image/svg+xml;base64,${image}"><details><summary>Текст схемы</summary><pre>${md.utils.escapeHtml(token.content)}</pre></details></figure>`;
+            };
+        },
+    },
     outDir: process.env.DOCUMENTATION_OUTPUT_DIR ?? '.vitepress/dist',
     rewrites: {
         'ideas/_index.md': 'ideas/index.md',

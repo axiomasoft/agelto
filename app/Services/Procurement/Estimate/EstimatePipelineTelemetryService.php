@@ -19,6 +19,8 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
 /**
  * Read-only telemetry aggregator for the estimate pipeline control center UI.
  * Never mutates Process ledger tables or settings.
+ *
+ * @phpstan-type ExtractionIssue array{run_id: string, work_id: string, document_id: int, stage: string, reason_code: string, timeout_phase: ?string, complexity_tier: ?string, source_pages: ?int, windows_complete: int, windows_total: int, publication_status: string, updated_at: string}
  */
 final readonly class EstimatePipelineTelemetryService
 {
@@ -59,6 +61,7 @@ final readonly class EstimatePipelineTelemetryService
      *         estimated_saved_unknown_calls: int,
      *     },
      *     recent_failures: list<array{id: string, stage: string, state: string, reason_code: string, document_id: ?int, updated_at: string, transition_seq: int}>,
+     *     extraction_issues: list<ExtractionIssue>,
      *     discrepancy_flagged_count: int,
      *     recent_discrepancy_estimates: list<array{id: int, estimate_number: ?string, total_amount: ?string, currency: ?string, procurement_id: ?int, document_id: ?int, updated_at: string}>,
      *     workstations: LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}>,
@@ -80,6 +83,7 @@ final readonly class EstimatePipelineTelemetryService
             'track_distribution' => $this->trackDistribution(),
             'dedup_reuse' => $this->dedupAndReuse(),
             'recent_failures' => $this->recentFailures(),
+            'extraction_issues' => $this->extractionIssues(),
             'discrepancy_flagged_count' => $this->discrepancyFlaggedCount(),
             'recent_discrepancy_estimates' => $this->recentDiscrepancyEstimates(),
             'workstations' => $this->workstations(max(1, $workstationsPage), max(1, $workstationsPerPage)),
@@ -379,6 +383,78 @@ final readonly class EstimatePipelineTelemetryService
         }
 
         return $result;
+    }
+
+    /** @return list<ExtractionIssue> */
+    private function extractionIssues(): array
+    {
+        $latestPerRun = DB::table('prc_process_work as w')
+            ->leftJoin('prc_analysis_windows as aw', 'aw.id', '=', 'w.analysis_window_id')
+            ->join('prc_analysis_runs as r', 'r.id', '=', DB::raw('coalesce(w.analysis_run_id, aw.run_id)'))
+            ->join('prc_document_versions as v', 'v.current_analysis_run_id', '=', 'r.id')
+            ->join('prc_documents as d', 'd.current_version_id', '=', 'v.id')
+            ->whereNull('d.removed_at')
+            ->where('r.publication_status', 'unpublished')
+            ->whereIn('w.stage', ['extraction', 'publication'])
+            ->whereIn('w.state', ['blocked', 'failed_item'])
+            ->distinct('r.id')
+            ->orderBy('r.id')
+            ->orderByDesc('w.updated_at')
+            ->orderByDesc('w.id')
+            ->select(['r.id as run_id', 'w.id as work_id', 'd.id as document_id', 'r.complexity_tier', 'r.publication_status', 'w.stage', 'w.reason_code', 'w.updated_at'])
+            ->selectRaw("case when jsonb_typeof(r.declared_coverage->'source'->'page_count') = 'number'
+                then (r.declared_coverage->'source'->>'page_count')::numeric end as source_pages");
+
+        $issues = DB::query()->fromSub($latestPerRun, 'current_issues')
+            ->orderByRaw("case when complexity_tier = 'high' then 0 else 1 end")
+            ->orderByRaw('source_pages desc nulls last')
+            ->orderByDesc('updated_at')
+            ->orderBy('run_id')
+            ->limit(10);
+
+        $coverage = DB::table('prc_analysis_windows as aw_progress')
+            ->whereColumn('aw_progress.run_id', 'issue.run_id')
+            ->selectRaw("count(*) as windows_total, count(*) filter (where aw_progress.state = 'complete') as windows_complete");
+
+        $timeout = DB::table('prc_analysis_llm_requests as mapping')
+            ->join('llm_provider_calls as call', 'call.physical_call_id', '=', 'mapping.physical_call_id')
+            ->join('pxm_attempts as attempt', 'attempt.physical_attempt_id', '=', 'mapping.physical_call_id')
+            ->join('pxm_observations as observation', 'observation.attempt_id', '=', 'attempt.id')
+            ->whereColumn('mapping.work_id', 'issue.work_id')
+            ->where('issue.reason_code', 'provider_result_unknown')
+            ->where('mapping.recovery_active', true)
+            ->where('call.outcome', 'unknown')
+            ->where('observation.classification', 'transport_failure')
+            ->whereRaw("observation.evidence->'result'->>'failure' = 'timeout'")
+            ->orderByDesc('observation.observed_at')
+            ->orderByDesc('observation.id')
+            ->limit(1)
+            ->selectRaw("case when jsonb_path_exists(observation.evidence, '$.result.llm_timeout_tls_handshake_ms ? (@ > 0)')
+                then 'response' else 'unknown' end as timeout_phase");
+
+        $rows = DB::query()->fromSub($issues, 'issue')
+            ->leftJoinLateral($coverage, 'coverage')
+            ->leftJoinLateral($timeout, 'transport')
+            ->orderByRaw("case when issue.complexity_tier = 'high' then 0 else 1 end")
+            ->orderByRaw('issue.source_pages desc nulls last')
+            ->orderByDesc('issue.updated_at')
+            ->orderBy('issue.run_id')
+            ->get(['issue.*', 'coverage.windows_total', 'coverage.windows_complete', 'transport.timeout_phase']);
+
+        return $rows->map(static fn (object $row): array => [
+            'run_id' => self::str($row->run_id),
+            'work_id' => self::str($row->work_id),
+            'document_id' => self::int($row->document_id),
+            'stage' => self::str($row->stage),
+            'reason_code' => is_string($row->reason_code) && $row->reason_code !== '' ? $row->reason_code : 'unknown',
+            'timeout_phase' => is_string($row->timeout_phase) ? $row->timeout_phase : null,
+            'complexity_tier' => is_string($row->complexity_tier) ? $row->complexity_tier : null,
+            'source_pages' => is_numeric($row->source_pages) ? self::int($row->source_pages) : null,
+            'windows_complete' => self::int($row->windows_complete),
+            'windows_total' => self::int($row->windows_total),
+            'publication_status' => self::str($row->publication_status),
+            'updated_at' => self::str($row->updated_at),
+        ])->all();
     }
 
     private function discrepancyFlaggedCount(): int

@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Tables;
 
 use App\Enums\Llm\ComplexityTier;
 use App\Filament\Resources\Procurement\Ai\Actions\GoldenEvalGateAction;
+use App\Filament\Resources\Procurement\Ai\LlmModels\Schemas\LlmModelForm;
 use App\Filament\Resources\Procurement\Ai\LlmRoutingPolicies\Schemas\LlmRoutingPolicyForm;
 use App\Models\Llm\LlmModel;
 use App\Models\Llm\LlmRoutingPolicy;
@@ -37,7 +38,7 @@ final class LlmRoutingPoliciesTable
                     ->badge()
                     ->sortable(),
                 TextColumn::make('complexity_tier')
-                    ->label('Тир')
+                    ->label('Сложность задачи')
                     ->formatStateUsing(static fn (?string $state): string => $state === null ? '—' : (ComplexityTier::tryFrom($state)?->label() ?? $state))
                     ->badge()
                     ->color(static fn (?string $state): string => match ($state) {
@@ -49,7 +50,7 @@ final class LlmRoutingPoliciesTable
                     })
                     ->sortable(),
                 TextColumn::make('priority')
-                    ->label('Приор.')
+                    ->label('Приоритет')
                     ->numeric()
                     ->sortable(),
                 TextColumn::make('model.model_key')
@@ -62,12 +63,13 @@ final class LlmRoutingPoliciesTable
                     ->badge()
                     ->visibleFrom('md'),
                 TextColumn::make('input_mode')
-                    ->label('Вход')
+                    ->label('Передача документа')
                     ->formatStateUsing(static fn (?string $state): string => $state === null ? '—' : (LlmRoutingPolicyForm::INPUT_MODES[$state] ?? $state))
                     ->visibleFrom('lg'),
                 TextColumn::make('effort')
-                    ->label('Effort')
-                    ->placeholder('default')
+                    ->label('Глубина рассуждения')
+                    ->formatStateUsing(fn (string $state): string => LlmModelForm::EFFORTS[$state] ?? $state)
+                    ->placeholder('По умолчанию')
                     ->badge()
                     ->visibleFrom('md'),
                 TextColumn::make('pages_range')
@@ -91,7 +93,7 @@ final class LlmRoutingPoliciesTable
                     ->placeholder('Авто')
                     ->toggleable(isToggledHiddenByDefault: true),
                 IconColumn::make('requires_raw_pdf_vision')
-                    ->label('PDF Vision')
+                    ->label('Чтение PDF как изображения')
                     ->boolean()
                     ->toggleable(isToggledHiddenByDefault: true),
                 IconColumn::make('is_active')
@@ -107,7 +109,7 @@ final class LlmRoutingPoliciesTable
                     ->label('Назначение')
                     ->options(LlmRoutingPolicyForm::PURPOSES),
                 SelectFilter::make('complexity_tier')
-                    ->label('Тир сложности')
+                    ->label('Сложность задачи')
                     ->options(LlmRoutingPolicyForm::complexityTierOptions()),
                 SelectFilter::make('model_id')
                     ->label('Модель')

@@ -1,6 +1,7 @@
 .git
 .env*
 local/secrets/
+resources/llm/list.json
 plan
 plans
 tasks

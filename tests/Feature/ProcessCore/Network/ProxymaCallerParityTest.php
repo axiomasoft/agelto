@@ -292,7 +292,7 @@ test('package redirect cycle конечен и каждый hop имеет со�
     }
 });
 
-test('объявленный package probe восстанавливает due target', function (): void {
+test('объявленный package probe проверяет доступность цели', function (bool $firstProbe): void {
     $wire = new WireFixture;
     try {
         $f = new PermitFixtures($wire);
@@ -303,8 +303,12 @@ test('объявленный package probe восстанавливает due ta
             new SourceTargetDefinition('card', 'detail', $f->url->origin, [$f->profile, $profile], probeUrl: $f->url->reveal()),
         ]));
         ProxymaCallerFixtures::install($wire);
+        $due = ['state' => 'open', 'open_until' => DB::raw("clock_timestamp() - interval '1 second'")];
         DB::table(PackageSchema::tables()['target_health'])->where('target_id', $f->target->value)
-            ->update(['state' => 'open', 'open_until' => DB::raw("clock_timestamp() - interval '1 second'"), 'availability' => 'unavailable']);
+            ->update($firstProbe ? ['state' => 'closed', 'availability' => 'unknown'] : [...$due, 'availability' => 'unavailable']);
+        if ($firstProbe) {
+            DB::table(PackageSchema::tables()['route_target_health'])->where('target_id', $f->target->value)->update($due);
+        }
         $wire->respond('/ok', 'healthy');
         expect(app(SourceCatalogRepository::class)->probeCandidates(null))->not->toBeEmpty();
         expect(app(NetworkProbeReconcileCategory::class)->reconcile())->toBe(1)
@@ -313,4 +317,4 @@ test('объявленный package probe восстанавливает due ta
     } finally {
         $wire->stop();
     }
-});
+})->with([false, true]);
