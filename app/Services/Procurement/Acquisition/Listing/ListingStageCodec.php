@@ -87,19 +87,31 @@ final readonly class ListingStageCodec implements StagePayloadCodec
             'next' => $page->nextCursor === null ? null : ListingTask::envelope($page->nextCursor),
             'split' => $result->split === null ? null : ['children' => array_map(ListingTask::envelope(...), $result->split->children),
                 'reason' => $result->split->incompleteReason?->value],
-            'activeRulesHash' => $result->activeRulesHash], JSON_THROW_ON_ERROR), 3);
+            'activeRulesHash' => $result->activeRulesHash,
+            'canVerifyCoverage' => $page->canVerifyCoverage,
+            ...($result->desktopTaskId !== null ? ['desktopTaskId' => $result->desktopTaskId] : [])], JSON_THROW_ON_ERROR), 3);
     }
 
     public function decodeResult(VersionedPayload $payload): ValidatedStageResult
     {
         $r = $this->reader($payload, 3);
         $hasActiveRulesHash = property_exists($r->object, 'activeRulesHash');
+        $hasCanVerifyCoverage = property_exists($r->object, 'canVerifyCoverage');
+        $hasDesktopTaskId = property_exists($r->object, 'desktopTaskId');
         $expectedKeys = ['observedAt', 'task', 'summaries', 'rows', 'completeness', 'reason', 'bodyHash', 'confidence', 'artifact', 'terminal', 'next', 'split'];
         if ($hasActiveRulesHash) {
             $expectedKeys[] = 'activeRulesHash';
         }
+        if ($hasCanVerifyCoverage) {
+            $expectedKeys[] = 'canVerifyCoverage';
+        }
+        if ($hasDesktopTaskId) {
+            $expectedKeys[] = 'desktopTaskId';
+        }
         $r->keys($expectedKeys);
         $activeRulesHash = $hasActiveRulesHash && ! $r->isNull('activeRulesHash') ? $r->string('activeRulesHash') : null;
+        $canVerifyCoverage = $hasCanVerifyCoverage ? $r->bool('canVerifyCoverage') : true;
+        $desktopTaskId = $hasDesktopTaskId && ! $r->isNull('desktopTaskId') ? $r->string('desktopTaskId') : null;
         $items = [];
         foreach ($this->list($r, 'summaries', 1000) as $value) {
             if (! $value instanceof \stdClass) {
@@ -146,7 +158,7 @@ final readonly class ListingStageCodec implements StagePayloadCodec
 
         return new ListingResult(ListingTask::fromJson($r->string('task')), new ListingPage(new ProcurementSummaries($items), $r->integer('rows'),
             new ResponseAssessment(Completeness::from($r->string('completeness')), AssessmentReason::from($r->string('reason')), new ContentHash($r->string('bodyHash')), (float) $confidence, $artifact),
-            TerminalProof::from($r->string('terminal')), $r->isNull('next') ? null : $this->cursor($r->object('next'))), $split, new \DateTimeImmutable($r->string('observedAt')), $activeRulesHash);
+            TerminalProof::from($r->string('terminal')), $r->isNull('next') ? null : $this->cursor($r->object('next')), $canVerifyCoverage), $split, new \DateTimeImmutable($r->string('observedAt')), $activeRulesHash, $desktopTaskId);
     }
 
     private function precision(PayloadReader $reader): bool

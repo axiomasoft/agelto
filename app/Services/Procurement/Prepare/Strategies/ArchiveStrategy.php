@@ -14,6 +14,7 @@ use App\Enums\Procurement\Document\PreparationResult;
 use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Telemetry\LogChannel;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -463,8 +464,10 @@ final readonly class ArchiveStrategy implements PreparationStrategy
     {
         try {
             return app(DocumentAcquisitionSettings::class);
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings) {
             return null;
+        } catch (QueryException $failure) {
+            throw new PolicyUnavailableException('Unable to read archive acquisition policy from database.', previous: $failure);
         }
     }
 }

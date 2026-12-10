@@ -61,7 +61,11 @@ final class ProcessLog
     /** @param array<string, int|string> $context */
     public static function daemonError(string $daemon, string $code, ?\Throwable $failure = null, array $context = []): void
     {
-        self::write('error', 'process.daemon_error', ['daemon' => $daemon, 'code' => $code, ...$context, ...($failure === null ? [] : self::failure($failure))]);
+        $location = $failure === null ? [] : [
+            'file' => basename($failure->getFile()),
+            'line' => $failure->getLine(),
+        ];
+        self::write('error', 'process.daemon_error', ['daemon' => $daemon, 'code' => $code, ...$context, ...$location, ...($failure === null ? [] : self::failure($failure))]);
     }
 
     /** Optional sink упал после commit: видимо, но не меняет исход работы и не повторяет handler. */

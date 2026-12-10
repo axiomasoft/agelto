@@ -33,7 +33,18 @@ final readonly class ArtifactGcRepository
               )
               AND NOT EXISTS (SELECT 1 FROM prc_document_versions v WHERE v.blob_id = b.id)
               AND NOT EXISTS (SELECT 1 FROM prc_document_representations r WHERE r.blob_id = b.id)
-              AND NOT EXISTS (SELECT 1 FROM prc_desktop_download_tasks dt WHERE dt.uploaded_blob_id = b.id AND dt.status = 'uploaded')
+              AND NOT EXISTS (
+                  SELECT 1 FROM prc_desktop_download_tasks dt
+                  LEFT JOIN prc_process_work dtw ON dtw.id = dt.work_id
+                  WHERE dt.uploaded_blob_id = b.id
+                    AND (
+                        dt.status = 'uploaded'
+                        OR (
+                            dt.status = 'consumed'
+                            AND dtw.state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
+                        )
+                    )
+              )
               AND NOT EXISTS (SELECT 1 FROM prc_analysis_chunks c WHERE c.output_ref->>'disk' = b.disk AND c.output_ref->>'key' = b.object_key)";
 
     public function __construct(private StorageCapacityRepository $capacity, private ProcessTransaction $transactions) {}

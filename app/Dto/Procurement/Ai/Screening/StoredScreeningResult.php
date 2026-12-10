@@ -9,7 +9,7 @@ use InvalidArgumentException;
 
 final readonly class StoredScreeningResult
 {
-    private const int SchemaVersion = 2;
+    public const int SchemaVersion = 2;
 
     public function __construct(
         public float $confidence,

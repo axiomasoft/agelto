@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto\Llm\Requests;
 
+use App\Enums\Llm\ProviderErrorCode;
 use App\Enums\Llm\ProviderErrorKind;
 
 /**
@@ -17,10 +18,16 @@ final readonly class ProviderErrorClassification
         public ?int $retryAfterSeconds = null,
         public bool $pauseBillingGroup = false,
         public bool $shouldFailFast = false,
+        public ?ProviderErrorCode $errorCode = null,
     ) {
         if ($retryAfterSeconds !== null && $retryAfterSeconds < 0) {
             throw new \InvalidArgumentException('Retry-After seconds must be non-negative.');
         }
+    }
+
+    public function resolvedErrorCode(): ?ProviderErrorCode
+    {
+        return $this->errorCode ?? ProviderErrorCode::tryFromSignal($this->providerCode);
     }
 
     /**

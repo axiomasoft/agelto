@@ -316,4 +316,36 @@ final readonly class LlmAccountRepository
                 'updated_at' => DB::raw('clock_timestamp()'),
             ]);
     }
+
+    /**
+     * Вручную пробуждает деактивированный/приостановленный аккаунт (например, после пополнения баланса).
+     */
+    public function reactivateAccount(string $accountId, string $actor, string $reason): LlmAccount
+    {
+        return DB::transaction(static function () use ($accountId, $actor, $reason): LlmAccount {
+            /** @var LlmAccount $account */
+            $account = LlmAccount::query()->lockForUpdate()->findOrFail($accountId);
+            LlmAccount::assertAllowedBillingTier($account->billing_tier);
+
+            $syncConfig = is_array($account->billing_sync_config) ? $account->billing_sync_config : [];
+            $holds = is_array($syncConfig['holds'] ?? null) ? $syncConfig['holds'] : [];
+            unset($holds['balance_hold'], $holds['group_balance_hold'], $holds['spend_hold']);
+            if ($holds === []) {
+                unset($syncConfig['holds']);
+            } else {
+                $syncConfig['holds'] = $holds;
+            }
+
+            $account->billing_sync_config = $syncConfig === [] ? null : $syncConfig;
+            $account->balance_exhausted_at = null;
+            $account->cooldown_until = null;
+            $account->locally_enabled = true;
+            $account->status = 'active';
+            $cleanReason = trim($reason) !== '' ? trim($reason) : 'manual_activation';
+            $account->status_reason = sprintf('Activated by %s: %s', $actor, $cleanReason);
+            $account->save();
+
+            return $account;
+        });
+    }
 }

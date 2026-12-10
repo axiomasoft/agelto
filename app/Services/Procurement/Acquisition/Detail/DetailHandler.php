@@ -46,7 +46,7 @@ final readonly class DetailHandler implements StageHandler
         if (! $progress instanceof DetailProgress) {
             throw new \LogicException('Invalid detail progress.');
         }
-        if ($progress->parts !== [] && $progress->rulesHash !== null && $this->activeRulesHash !== null && $progress->rulesHash !== $this->activeRulesHash) {
+        if ($progress->parts !== [] && $this->activeRulesHash !== null && $progress->rulesHash !== $this->activeRulesHash) {
             $progress = new DetailProgress(parts: [], pass: $progress->pass, failures: 0, rulesHash: $this->activeRulesHash);
         }
         $parts = $this->partNames($this->source->parts($request));
@@ -74,14 +74,28 @@ final readonly class DetailHandler implements StageHandler
             }
             if (! $snapshot->complete()) {
                 $nextFailures = min(3, $progress->failures + 1);
-                $progress = new DetailProgress($progress->parts, $progress->pass, $nextFailures, rulesHash: $this->activeRulesHash ?? $progress->rulesHash);
+                $progress = new DetailProgress(
+                    parts: $progress->parts,
+                    pass: $progress->pass,
+                    failures: $nextFailures,
+                    rulesHash: $this->activeRulesHash ?? $progress->rulesHash,
+                    desktopTaskId: $fetched->desktopTaskId?->value,
+                    desktopTaskRejected: $fetched->desktopTaskId !== null,
+                );
                 $execution->checkpoint($progress);
 
                 return $nextFailures >= 3 ? new StageBlocked(BlockedReason::PolicyReview)
                     : new StagePartial($progress, new MissingParts([$part]));
             }
             $ref = $this->artifacts->put($snapshot);
-            $progress = new DetailProgress([...$progress->parts, $part => $ref], $progress->pass, $progress->failures, rulesHash: $this->activeRulesHash ?? $progress->rulesHash);
+            $progress = new DetailProgress(
+                parts: [...$progress->parts, $part => $ref],
+                pass: $progress->pass,
+                failures: $progress->failures,
+                rulesHash: $this->activeRulesHash ?? $progress->rulesHash,
+                desktopTaskId: $fetched->desktopTaskId?->value,
+                desktopTaskRejected: false,
+            );
             $execution->checkpoint($progress);
             $snapshots[] = $snapshot;
         }
@@ -101,17 +115,35 @@ final readonly class DetailHandler implements StageHandler
         }
         if (! $stable) {
             if ($progress->pass === 3) {
-                $execution->checkpoint(new DetailProgress($progress->parts, $progress->pass, $progress->failures, SnapshotConsistency::Unstable, rulesHash: $this->activeRulesHash ?? $progress->rulesHash));
+                $execution->checkpoint(new DetailProgress(
+                    parts: $progress->parts,
+                    pass: $progress->pass,
+                    failures: $progress->failures,
+                    consistency: SnapshotConsistency::Unstable,
+                    rulesHash: $this->activeRulesHash ?? $progress->rulesHash,
+                    desktopTaskId: $control->desktopTaskId?->value,
+                    desktopTaskRejected: $control->desktopTaskId !== null,
+                ));
 
                 return new StageBlocked(BlockedReason::PolicyReview);
             }
 
-            return new StagePartial(new DetailProgress(pass: $progress->pass + 1, rulesHash: $this->activeRulesHash ?? $progress->rulesHash), new MissingParts($parts));
+            return new StagePartial(new DetailProgress(
+                pass: $progress->pass + 1,
+                rulesHash: $this->activeRulesHash ?? $progress->rulesHash,
+                desktopTaskId: $control->desktopTaskId?->value,
+                desktopTaskRejected: false,
+            ), new MissingParts($parts));
         }
 
         // The fresh control can carry the price even if the saved common-info predates this field.
-        return new StageSucceeded(new DetailResult($this->combine(snapshots: $snapshots, initialPrice: $control->snapshot->initialPrice), $progress,
-            $first->sourceRevision === null ? SnapshotConsistency::BoundedRevalidated : SnapshotConsistency::SourceRevisionVerified, new \DateTimeImmutable));
+        return new StageSucceeded(new DetailResult(
+            snapshot: $this->combine(snapshots: $snapshots, initialPrice: $control->snapshot->initialPrice),
+            progress: $progress,
+            consistency: $first->sourceRevision === null ? SnapshotConsistency::BoundedRevalidated : SnapshotConsistency::SourceRevisionVerified,
+            observedAt: new \DateTimeImmutable,
+            desktopTaskId: $control->desktopTaskId?->value,
+        ));
     }
 
     private function digest(ProcurementSnapshot $s): string

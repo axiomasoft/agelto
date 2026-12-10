@@ -59,22 +59,26 @@ final readonly class CommonInfoProcessor
 
                 $this->extensions->persist($platform, $procurement->id, $data->extension);
 
-                $this->storeRepository->replaceFinancing(
-                    procurementId: $procurement->id,
-                    rows: $this->financingRows($data),
-                );
-
-                foreach ($data->items as $item) {
-                    $this->storeRepository->upsertItem(
+                if ($snapshot->authorizesFinancingReconciliation()) {
+                    $this->storeRepository->replaceFinancing(
                         procurementId: $procurement->id,
-                        attributes: $this->itemAttributes($item),
+                        rows: $this->financingRows($data),
                     );
                 }
 
-                $this->storeRepository->deleteItemsMissingFromSnapshot(
-                    procurementId: $procurement->id,
-                    positionNumbers: array_map(static fn (PurchaseItemRowData $item): int => $item->positionNumber, $data->items),
-                );
+                if ($snapshot->authorizesItemsReconciliation()) {
+                    foreach ($data->items as $item) {
+                        $this->storeRepository->upsertItem(
+                            procurementId: $procurement->id,
+                            attributes: $this->itemAttributes($item),
+                        );
+                    }
+
+                    $this->storeRepository->deleteItemsMissingFromSnapshot(
+                        procurementId: $procurement->id,
+                        positionNumbers: array_map(static fn (PurchaseItemRowData $item): int => $item->positionNumber, $data->items),
+                    );
+                }
             }
 
             if ($reconcileParties) {

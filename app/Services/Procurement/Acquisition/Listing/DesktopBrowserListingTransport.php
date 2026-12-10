@@ -45,12 +45,15 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         'redirect_disallowed',
         'protect_quarantined',
         'http_404',
+        'lease_attempts_exhausted',
     ];
 
     /** @var list<string> */
     private const array RATE_LIMIT_ERROR_CODES = [
         'anubis_blocked',
         'anubis_or_html_payload',
+        'antibot_blocked',
+        'antibot_or_html_payload',
         'http_403',
         'http_429',
     ];
@@ -75,14 +78,19 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         int $maxAttempts = 3,
         string $taskKind = 'listing_csv',
         bool $allowHtml = false,
+        ?string $expectedFormat = null,
+        ?string $readingKey = null,
+        array $readingContext = [],
     ): TransportOutcome {
         $context->tick();
         $workId = $context->lease()->workId->value;
         $deferSeconds = max(5, min(300, $pollDeferSeconds));
         $maxFailedTasks = max(1, min(10, $maxAttempts));
         $sourceUrlFilter = $taskKind === 'detail_part' ? $plan->url->reveal() : null;
+        $resolvedFormat = $this->resolveExpectedFormat($expectedFormat, $taskKind, $expectedFilename);
+        $stageLabel = $this->resolveStageLabel($readingContext, $taskKind);
 
-        $latest = $this->tasks->latestListingTaskForWork($workId->value, $taskKind, $sourceUrlFilter);
+        $latest = $this->tasks->latestListingTaskForWork($workId->value, $taskKind, $sourceUrlFilter, $readingKey);
         if ($latest !== null) {
             $status = $latest->string('status');
             $taskId = $latest->string('id');
@@ -95,21 +103,40 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             }
 
             if ($status === 'uploaded') {
-                return $this->consumeUploaded($plan, $context, $platformCode, $latest, $deferSeconds, $maxFailedTasks, $taskKind, $allowHtml, $sourceUrlFilter);
+                return $this->consumeUploaded(
+                    plan: $plan,
+                    context: $context,
+                    platformCode: $platformCode,
+                    task: $latest,
+                    deferSeconds: $deferSeconds,
+                    maxFailedTasks: $maxFailedTasks,
+                    taskKind: $taskKind,
+                    allowHtml: $allowHtml,
+                    sourceUrlFilter: $sourceUrlFilter,
+                    expectedFormat: $resolvedFormat,
+                    readingKey: $readingKey,
+                    stageLabel: $stageLabel,
+                );
             }
 
             if ($status === 'failed') {
                 $errorCode = $latest->nullableString('error_code') ?? 'unknown';
-                $failedCount = $this->tasks->countFailedListingTasksForWork($workId->value, $taskKind, $sourceUrlFilter);
+                $failedCount = $this->tasks->countFailedListingTasksForWork($workId->value, $taskKind, $sourceUrlFilter, $readingKey);
+                $physicalClaims = $this->tasks->countPhysicalClaimsForReading($workId->value, $taskKind, $sourceUrlFilter, $readingKey);
 
-                if (in_array($errorCode, self::NON_RETRYABLE_ERROR_CODES, true) || $failedCount >= $maxFailedTasks) {
+                if (
+                    in_array($errorCode, self::NON_RETRYABLE_ERROR_CODES, true)
+                    || $failedCount >= $maxFailedTasks
+                    || $physicalClaims >= $maxFailedTasks
+                ) {
                     ProcessLog::deliveryWarning('listing_desktop_blocked', [
-                        'stage' => $taskKind === 'detail_part' ? 'detail' : 'listing',
+                        'stage' => $stageLabel,
                         'platform' => $platformCode,
                         'task_id' => $taskId,
                         'task_kind' => $taskKind,
                         'reason_code' => $errorCode,
                         'failed_tasks' => $failedCount,
+                        'physical_claims' => $physicalClaims,
                     ]);
 
                     return new TransportBlocked(NetworkBlockedReason::PolicyReview);
@@ -128,6 +155,30 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                     deferSeconds: $deferSeconds,
                     previousErrorCode: $errorCode,
                     taskKind: $taskKind,
+                    maxAttempts: $maxFailedTasks,
+                    expectedFormat: $resolvedFormat,
+                    readingKey: $readingKey,
+                    readingContext: $readingContext,
+                    stageLabel: $stageLabel,
+                );
+            }
+        }
+
+        // Проверяем занятость уникального активного слота work_id другой задачей чтения.
+        $activeOther = $this->tasks->activeTaskForWork($workId->value);
+        if ($activeOther !== null) {
+            $activeStatus = $activeOther->string('status');
+            if ($activeStatus === 'leased' && $activeOther->bool('lease_active')) {
+                return new TransportDeferred(
+                    NetworkDeferralReason::WaitingRemoteJob,
+                    $this->retryAfter($context, $deferSeconds),
+                );
+            }
+            if (in_array($activeStatus, ['pending', 'uploaded'], true)) {
+                $this->tasks->retireMismatchedActiveTask(
+                    $activeOther->string('id'),
+                    'superseded_reading',
+                    'Active desktop task superseded by a different logical reading.',
                 );
             }
         }
@@ -143,7 +194,22 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             deferSeconds: $deferSeconds,
             previousErrorCode: null,
             taskKind: $taskKind,
+            maxAttempts: $maxFailedTasks,
+            expectedFormat: $resolvedFormat,
+            readingKey: $readingKey,
+            readingContext: $readingContext,
+            stageLabel: $stageLabel,
         );
+    }
+
+    public function hasActiveTaskForUrl(ExecutionContext $context, string $taskKind, string $sourceUrl): bool
+    {
+        $active = $this->tasks->activeTaskForWork($context->lease()->workId->value->value);
+        if ($active === null) {
+            return false;
+        }
+
+        return $active->string('task_kind') === $taskKind && $active->string('source_url') === $sourceUrl;
     }
 
     public function reject(ProcessUuid $taskId, string $errorCode, string $detail): void
@@ -156,6 +222,9 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         $this->tasks->markTaskConsumed($taskId->value);
     }
 
+    /**
+     * @param  array<string, mixed>  $readingContext
+     */
     private function enqueueAndDefer(
         OutboundRequestPlan $plan,
         ExecutionContext $context,
@@ -167,10 +236,15 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         int $deferSeconds,
         ?string $previousErrorCode,
         string $taskKind = 'listing_csv',
+        int $maxAttempts = 3,
+        string $expectedFormat = 'csv',
+        ?string $readingKey = null,
+        array $readingContext = [],
+        string $stageLabel = 'listing',
     ): TransportDeferred {
         if (! $this->workstations->hasEligibleDownloadProfile($routeProfileKey, $allowDirect)) {
             ProcessLog::deliveryWarning('listing_desktop_deferred', [
-                'stage' => $taskKind === 'detail_part' ? 'detail' : 'listing',
+                'stage' => $stageLabel,
                 'platform' => $platformCode,
                 'task_kind' => $taskKind,
                 'route_profile_key' => $routeProfileKey,
@@ -190,7 +264,24 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         )?->nullableString('crawl_block_id');
 
         $sourceUrl = $plan->url->reveal();
-        $defaultFilename = $taskKind === 'detail_part' ? 'detail-part.html' : 'listing.csv';
+        $defaultFilename = match ($expectedFormat) {
+            'rss', 'xml' => $taskKind === 'detail_part' ? 'detail-part.xml' : 'listing.xml',
+            'html' => 'detail-part.html',
+            default => 'listing.csv',
+        };
+        $contextPayload = [
+            'schema_version' => 2,
+            'crawl_block_id' => $crawlBlockId,
+            'url_hash' => hash('sha256', $sourceUrl),
+            'charset_default' => $plan->profile->charsetDefault,
+            'allow_direct' => $allowDirect,
+            'task_kind' => $taskKind,
+            'stage' => $stageLabel,
+            'expected_format' => $expectedFormat,
+            'max_attempts' => max(1, min(10, $maxAttempts)),
+            ...($readingKey !== null ? ['reading_key' => $readingKey] : []),
+            ...($readingContext !== [] ? ['reading' => $readingContext] : []),
+        ];
         $this->tasks->enqueueListingCsvForWork(
             workId: $workId,
             platformCode: $platformCode,
@@ -199,14 +290,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
             expectedFilename: $expectedFilename ?? $defaultFilename,
             routeProfileKey: $routeProfileKey,
             maxBytes: $plan->profile->maxEntityBytes,
-            contextPayload: [
-                'crawl_block_id' => $crawlBlockId,
-                'attempt_id' => $context->lease()->attemptId->value,
-                'url_hash' => hash('sha256', $sourceUrl),
-                'charset_default' => $plan->profile->charsetDefault,
-                'allow_direct' => $allowDirect,
-                'task_kind' => $taskKind,
-            ],
+            contextPayload: $contextPayload,
             taskKind: $taskKind,
         );
 
@@ -227,29 +311,71 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         string $taskKind = 'listing_csv',
         bool $allowHtml = false,
         ?string $sourceUrlFilter = null,
+        string $expectedFormat = 'csv',
+        ?string $readingKey = null,
+        string $stageLabel = 'listing',
     ): TransportOutcome {
         $taskId = $task->string('id');
         $workId = $context->lease()->workId->value->value;
         $blobId = $task->nullableString('uploaded_blob_id');
         if ($blobId === null) {
-            return new TransportDeferred(
-                NetworkDeferralReason::DependencyUnavailable,
-                $this->retryAfter($context, $deferSeconds),
+            return $this->rejectUploadedAndDecide(
+                taskId: $taskId,
+                workId: $workId,
+                platformCode: $platformCode,
+                errorCode: 'uploaded_blob_invariant_violation',
+                detail: 'Uploaded desktop task is missing uploaded_blob_id metadata.',
+                context: $context,
+                deferSeconds: $deferSeconds,
+                maxFailedTasks: $maxFailedTasks,
+                reason: NetworkDeferralReason::DependencyUnavailable,
+                taskKind: $taskKind,
+                sourceUrlFilter: $sourceUrlFilter,
+                readingKey: $readingKey,
+                stageLabel: $stageLabel,
             );
         }
 
         $blobRow = LedgerRow::one(
             "SELECT *, encode(content_hash, 'hex') AS hash
              FROM prc_document_blobs
-             WHERE id = ? AND deletion_marked_at IS NULL",
+             WHERE id = ?",
             [$blobId],
         );
         if ($blobRow === null) {
-            ProcessLog::dependencyUnavailable(Dependency::Storage, new ArtifactUnavailable('Desktop uploaded listing blob missing.'));
+            ProcessLog::dependencyUnavailable(Dependency::Storage, new ArtifactUnavailable('Desktop uploaded blob record missing.'));
 
-            return new TransportDeferred(
-                NetworkDeferralReason::DependencyUnavailable,
-                $this->retryAfter($context, $deferSeconds),
+            return $this->rejectUploadedAndDecide(
+                taskId: $taskId,
+                workId: $workId,
+                platformCode: $platformCode,
+                errorCode: 'uploaded_blob_missing',
+                detail: 'Desktop uploaded blob record no longer exists.',
+                context: $context,
+                deferSeconds: $deferSeconds,
+                maxFailedTasks: $maxFailedTasks,
+                reason: NetworkDeferralReason::StorageUnavailable,
+                taskKind: $taskKind,
+                sourceUrlFilter: $sourceUrlFilter,
+                readingKey: $readingKey,
+                stageLabel: $stageLabel,
+            );
+        }
+        if ($blobRow->nullableString('deletion_marked_at') !== null) {
+            return $this->rejectUploadedAndDecide(
+                taskId: $taskId,
+                workId: $workId,
+                platformCode: $platformCode,
+                errorCode: 'uploaded_blob_deleted',
+                detail: 'Desktop uploaded blob was marked for deletion.',
+                context: $context,
+                deferSeconds: $deferSeconds,
+                maxFailedTasks: $maxFailedTasks,
+                reason: NetworkDeferralReason::StorageUnavailable,
+                taskKind: $taskKind,
+                sourceUrlFilter: $sourceUrlFilter,
+                readingKey: $readingKey,
+                stageLabel: $stageLabel,
             );
         }
 
@@ -278,6 +404,8 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 reason: NetworkDeferralReason::DependencyUnavailable,
                 taskKind: $taskKind,
                 sourceUrlFilter: $sourceUrlFilter,
+                readingKey: $readingKey,
+                stageLabel: $stageLabel,
             );
         }
 
@@ -296,12 +424,14 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 reason: NetworkDeferralReason::DependencyUnavailable,
                 taskKind: $taskKind,
                 sourceUrlFilter: $sourceUrlFilter,
+                readingKey: $readingKey,
+                stageLabel: $stageLabel,
             );
         } catch (ArtifactUnavailable|FilesystemException $failure) {
             ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
 
             return new TransportDeferred(
-                NetworkDeferralReason::DependencyUnavailable,
+                NetworkDeferralReason::StorageUnavailable,
                 $this->retryAfter($context, $deferSeconds),
             );
         }
@@ -322,21 +452,27 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 taskId: $taskId,
                 workId: $workId,
                 platformCode: $platformCode,
-                errorCode: 'anubis_or_html_payload',
-                detail: 'Uploaded desktop payload failed HTML/Anubis challenge inspection.',
+                errorCode: 'antibot_or_html_payload',
+                detail: 'Uploaded desktop payload failed HTML/antibot challenge inspection.',
                 context: $context,
                 deferSeconds: max($deferSeconds, 30),
                 maxFailedTasks: $maxFailedTasks,
                 reason: NetworkDeferralReason::RateLimit,
                 taskKind: $taskKind,
                 sourceUrlFilter: $sourceUrlFilter,
+                readingKey: $readingKey,
+                stageLabel: $stageLabel,
             );
         }
 
+        $taskFormat = $this->taskExpectedFormat($task, $expectedFormat);
         $recordedMime = $task->nullableString('uploaded_mime');
-        $fallbackMime = $taskKind === 'detail_part'
-            ? ($detectedMime !== '' ? $detectedMime : 'text/html')
-            : 'text/csv';
+        $fallbackMime = match ($taskFormat) {
+            'rss' => 'application/rss+xml',
+            'xml' => 'application/xml',
+            'html' => $detectedMime !== '' ? $detectedMime : 'text/html',
+            default => 'text/csv',
+        };
         $contentTypeForDecode = $recordedMime !== null && $recordedMime !== '' ? $recordedMime : $fallbackMime;
 
         try {
@@ -350,7 +486,7 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 taskId: $taskId,
                 workId: $workId,
                 platformCode: $platformCode,
-                errorCode: 'csv_decode_failed',
+                errorCode: 'text_decode_failed',
                 detail: $decodeError->getMessage(),
                 context: $context,
                 deferSeconds: $deferSeconds,
@@ -358,13 +494,21 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
                 reason: NetworkDeferralReason::AttemptsExhausted,
                 taskKind: $taskKind,
                 sourceUrlFilter: $sourceUrlFilter,
+                readingKey: $readingKey,
+                stageLabel: $stageLabel,
             );
         }
 
-        $baseMime = preg_replace('/;.*$/', '', trim($contentTypeForDecode)) ?: $fallbackMime;
-        $envelopeContentType = $taskKind === 'detail_part'
-            ? $baseMime.'; charset=utf-8'
-            : 'text/csv; charset=utf-8';
+        $baseMime = strtolower(trim((string) preg_replace('/;.*$/', '', $contentTypeForDecode)));
+        if ($baseMime === '') {
+            $baseMime = $fallbackMime;
+        }
+        $envelopeContentType = match ($taskFormat) {
+            'rss' => preg_match('/(?:rss|xml)/i', $baseMime) === 1 ? $baseMime.'; charset=utf-8' : 'application/rss+xml; charset=utf-8',
+            'xml' => preg_match('/xml/i', $baseMime) === 1 ? $baseMime.'; charset=utf-8' : 'application/xml; charset=utf-8',
+            'html' => $baseMime.'; charset=utf-8',
+            default => 'text/csv; charset=utf-8',
+        };
 
         $envelope = new ResponseEnvelope(
             status: 200,
@@ -389,24 +533,68 @@ final readonly class DesktopBrowserListingTransport implements DesktopListingTra
         NetworkDeferralReason $reason,
         string $taskKind = 'listing_csv',
         ?string $sourceUrlFilter = null,
+        ?string $readingKey = null,
+        string $stageLabel = 'listing',
     ): TransportOutcome {
         $this->tasks->markUploadedRejected($taskId, $errorCode, $detail);
-        $failedCount = $this->tasks->countFailedListingTasksForWork($workId, $taskKind, $sourceUrlFilter);
+        $failedCount = $this->tasks->countFailedListingTasksForWork($workId, $taskKind, $sourceUrlFilter, $readingKey);
+        $physicalClaims = $this->tasks->countPhysicalClaimsForReading($workId, $taskKind, $sourceUrlFilter, $readingKey);
 
         ProcessLog::deliveryWarning('listing_desktop_rejected', [
-            'stage' => $taskKind === 'detail_part' ? 'detail' : 'listing',
+            'stage' => $stageLabel,
             'platform' => $platformCode,
             'task_id' => $taskId,
             'task_kind' => $taskKind,
             'reason_code' => $errorCode,
             'failed_tasks' => $failedCount,
+            'physical_claims' => $physicalClaims,
         ]);
 
-        if ($failedCount >= $maxFailedTasks) {
+        if ($failedCount >= $maxFailedTasks || $physicalClaims >= $maxFailedTasks) {
             return new TransportBlocked(NetworkBlockedReason::PolicyReview);
         }
 
         return new TransportDeferred($reason, $this->retryAfter($context, $deferSeconds));
+    }
+
+    private function resolveExpectedFormat(?string $expectedFormat, string $taskKind, ?string $expectedFilename): string
+    {
+        if ($expectedFormat !== null && in_array($expectedFormat, ['csv', 'rss', 'html', 'xml'], true)) {
+            return $expectedFormat;
+        }
+        if ($taskKind === 'detail_part') {
+            return $expectedFilename !== null && str_ends_with(strtolower($expectedFilename), '.xml') ? 'xml' : 'html';
+        }
+        if ($expectedFilename !== null && (str_ends_with(strtolower($expectedFilename), '.xml') || str_ends_with(strtolower($expectedFilename), '.rss'))) {
+            return 'rss';
+        }
+
+        return 'csv';
+    }
+
+    private function taskExpectedFormat(LedgerRow $task, string $fallback): string
+    {
+        $raw = $task->nullableString('context_payload');
+        if ($raw !== null && $raw !== '') {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded) && is_string($decoded['expected_format'] ?? null)
+                && in_array($decoded['expected_format'], ['csv', 'rss', 'html', 'xml'], true)) {
+                return $decoded['expected_format'];
+            }
+        }
+
+        return $fallback;
+    }
+
+    /** @param array<string, mixed> $readingContext */
+    private function resolveStageLabel(array $readingContext, string $taskKind): string
+    {
+        $stage = $readingContext['stage'] ?? null;
+        if (is_string($stage) && $stage !== '') {
+            return $stage;
+        }
+
+        return $taskKind === 'detail_part' ? 'detail' : 'listing';
     }
 
     private function retryAfter(ExecutionContext $context, int $seconds): RetryAt

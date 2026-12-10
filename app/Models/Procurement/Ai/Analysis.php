@@ -311,15 +311,14 @@ final class Analysis extends Model
         }
 
         /** @var array<string, mixed> $value */
-        if (($value['schema_version'] ?? null) !== 2) {
+        if (($value['schema_version'] ?? null) !== StoredScreeningResult::SchemaVersion) {
             return null;
         }
 
         try {
             return StoredScreeningResult::fromArray($value);
         } catch (InvalidArgumentException) {
-            // Старая/повреждённая запись не должна ломать read-only витрину: raw JSON остаётся
-            // доступен для аудита, а typed-поля показывают явный placeholder.
+            // Старая или повреждённая запись может оставаться в истории анализа.
             return null;
         }
     }

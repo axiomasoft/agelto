@@ -17,4 +17,11 @@ interface LlmIncidentGateway
     public function resolveAllRoutesExhausted(): bool;
 
     public function countPendingDocuments(): int;
+
+    /**
+     * Ставит стадии LLM-анализа на паузу в prc_control_scopes (когда не осталось активных ключей).
+     *
+     * @return list<string> Список scope_key, переведённых в режим paused
+     */
+    public function pauseAnalysisScopes(string $reason): array;
 }

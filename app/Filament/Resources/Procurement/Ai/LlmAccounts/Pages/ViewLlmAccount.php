@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\LlmAccounts\Pages;
 
+use App\Filament\Resources\Procurement\Ai\LlmAccounts\Actions\ActivateLlmAccountUiAction;
 use App\Filament\Resources\Procurement\Ai\LlmAccounts\Actions\RecordAccountTopUpUiAction;
 use App\Filament\Resources\Procurement\Ai\LlmAccounts\LlmAccountResource;
 use Filament\Actions\EditAction;
@@ -16,6 +17,7 @@ class ViewLlmAccount extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            ActivateLlmAccountUiAction::make(),
             RecordAccountTopUpUiAction::make(),
             EditAction::make(),
         ];

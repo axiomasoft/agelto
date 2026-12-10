@@ -18,5 +18,6 @@ enum NetworkDeferralReason: string
     case AttemptsExhausted = 'attempts_exhausted';
     case SliceExhausted = 'slice_exhausted';
     case DependencyUnavailable = 'dependency_unavailable';
+    case StorageUnavailable = 'storage_unavailable';
     case WaitingRemoteJob = 'waiting_remote_job';
 }

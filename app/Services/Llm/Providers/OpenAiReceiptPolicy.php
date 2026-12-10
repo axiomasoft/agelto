@@ -12,6 +12,7 @@ use App\Dto\Llm\Requests\ProviderUsage;
 use App\Dto\Llm\Requests\ReceiptAssessment;
 use App\Dto\Llm\Requests\VerifiedReceipt;
 use App\Enums\Llm\OperationPurpose;
+use App\Enums\Llm\ProviderErrorCode;
 use App\Enums\Llm\ProviderErrorKind;
 use App\Enums\Llm\ReceiptOutcome;
 use App\Enums\Telemetry\LogChannel;
@@ -22,18 +23,6 @@ use App\Services\Llm\Execution\HeaderAwareReceiptPolicy;
 
 final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderAwareReceiptPolicy
 {
-    private const array BALANCE_EXHAUSTED_CODES = [
-        'credit_balance_exhausted',
-        'insufficient_quota',
-    ];
-
-    private const array SPEND_LIMIT_CODES = [
-        'organization_spend_limit_exceeded',
-        'project_spend_limit_exceeded',
-        'api_key_spend_limit_exceeded',
-        'organization_usage_limit_exceeded',
-    ];
-
     /**
      * Classifies an OpenAI HTTP error response (including 429 JSON error.code and Retry-After headers)
      * for FinOps account state transitions and failover orchestration.
@@ -57,91 +46,117 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
         }
 
         $signal = $errorCode ?? $errorType;
+        $parsedCode = ProviderErrorCode::tryFromSignal($errorCode);
+        $parsedType = ProviderErrorCode::tryFromSignal($errorType);
 
         if ($httpStatus === 429) {
-            if ($this->isSpendLimitSignal($errorCode)) {
+            if ($this->isSpendLimitSignal($errorCode, $parsedCode)) {
                 return new ProviderErrorClassification(
                     kind: ProviderErrorKind::SpendLimitExceeded,
                     providerCode: $errorCode,
                     retryAfterSeconds: null,
                     pauseBillingGroup: false,
                     shouldFailFast: true,
+                    errorCode: $parsedCode,
                 );
             }
-            if ($this->isBalanceExhaustedSignal($errorCode)) {
+            if ($parsedCode?->isBalanceExhausted() === true) {
                 return new ProviderErrorClassification(
                     kind: ProviderErrorKind::BalanceExhausted,
-                    providerCode: $errorCode,
+                    providerCode: $parsedCode->value,
                     retryAfterSeconds: null,
                     pauseBillingGroup: false,
                     shouldFailFast: true,
+                    errorCode: $parsedCode,
                 );
             }
-            if ($this->isSpendLimitSignal($errorType)) {
+            if ($this->isSpendLimitSignal($errorType, $parsedType)) {
                 return new ProviderErrorClassification(
                     kind: ProviderErrorKind::SpendLimitExceeded,
                     providerCode: $signal,
                     retryAfterSeconds: null,
                     pauseBillingGroup: false,
                     shouldFailFast: true,
+                    errorCode: $parsedType,
                 );
             }
-            if ($this->isBalanceExhaustedSignal($errorType)) {
+            if ($parsedType?->isBalanceExhausted() === true) {
                 return new ProviderErrorClassification(
                     kind: ProviderErrorKind::BalanceExhausted,
                     providerCode: $signal,
                     retryAfterSeconds: null,
                     pauseBillingGroup: false,
                     shouldFailFast: true,
+                    errorCode: $parsedType,
                 );
             }
 
             return new ProviderErrorClassification(
                 kind: ProviderErrorKind::TransientRateLimit,
-                providerCode: $signal ?? 'rate_limit_exceeded',
+                providerCode: $signal ?? ProviderErrorCode::RateLimitExceeded->value,
                 retryAfterSeconds: $retryAfter,
                 pauseBillingGroup: false,
                 shouldFailFast: false,
+                errorCode: $parsedCode ?? $parsedType ?? ProviderErrorCode::RateLimitExceeded,
             );
         }
 
         if ($httpStatus === 402) {
+            $resolved = $parsedCode ?? $parsedType ?? ProviderErrorCode::PaymentRequired;
+
             return new ProviderErrorClassification(
                 kind: ProviderErrorKind::BalanceExhausted,
-                providerCode: $signal ?? 'payment_required',
+                providerCode: $signal ?? $resolved->value,
                 retryAfterSeconds: null,
                 pauseBillingGroup: false,
                 shouldFailFast: true,
+                errorCode: $resolved,
             );
         }
 
         if (in_array($httpStatus, [401, 403], true)) {
+            $resolved = $parsedCode ?? $parsedType ?? ProviderErrorCode::AuthExpired;
+
             return new ProviderErrorClassification(
                 kind: ProviderErrorKind::AuthExpired,
                 providerCode: $signal,
                 retryAfterSeconds: null,
                 pauseBillingGroup: false,
                 shouldFailFast: true,
+                errorCode: $resolved,
             );
         }
 
-        if ($httpStatus === 400 && ($errorCode === 'context_length_exceeded' || $errorType === 'context_length_exceeded')) {
+        if ($httpStatus === 408) {
+            return new ProviderErrorClassification(
+                kind: ProviderErrorKind::Timeout,
+                providerCode: $signal ?? ProviderErrorCode::Timeout->value,
+                retryAfterSeconds: $retryAfter,
+                pauseBillingGroup: false,
+                shouldFailFast: false,
+                errorCode: ProviderErrorCode::Timeout,
+            );
+        }
+
+        if ($httpStatus === 400 && ($parsedCode === ProviderErrorCode::ContextLengthExceeded || $parsedType === ProviderErrorCode::ContextLengthExceeded)) {
             return new ProviderErrorClassification(
                 kind: ProviderErrorKind::ContextLengthExceeded,
-                providerCode: 'context_length_exceeded',
+                providerCode: ProviderErrorCode::ContextLengthExceeded->value,
                 retryAfterSeconds: null,
                 pauseBillingGroup: false,
                 shouldFailFast: true,
+                errorCode: ProviderErrorCode::ContextLengthExceeded,
             );
         }
 
         if ($httpStatus === 503) {
             return new ProviderErrorClassification(
                 kind: ProviderErrorKind::ServiceUnavailable,
-                providerCode: $signal ?? 'service_unavailable',
+                providerCode: $signal ?? ProviderErrorCode::ServiceUnavailable->value,
                 retryAfterSeconds: $retryAfter,
                 pauseBillingGroup: false,
                 shouldFailFast: false,
+                errorCode: ProviderErrorCode::ServiceUnavailable,
             );
         }
 
@@ -152,6 +167,7 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
                 retryAfterSeconds: null,
                 pauseBillingGroup: false,
                 shouldFailFast: true,
+                errorCode: $parsedCode ?? $parsedType,
             );
         }
 
@@ -161,6 +177,7 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
             retryAfterSeconds: null,
             pauseBillingGroup: false,
             shouldFailFast: false,
+            errorCode: $parsedCode ?? $parsedType,
         );
     }
 
@@ -437,18 +454,13 @@ final readonly class OpenAiReceiptPolicy implements AssetRecoveryPolicy, HeaderA
         );
     }
 
-    private function isBalanceExhaustedSignal(?string $signal): bool
+    private function isSpendLimitSignal(?string $signal, ?ProviderErrorCode $parsed): bool
     {
-        return $signal !== null && in_array($signal, self::BALANCE_EXHAUSTED_CODES, true);
-    }
-
-    private function isSpendLimitSignal(?string $signal): bool
-    {
-        if ($signal === null) {
-            return false;
+        if ($parsed?->isSpendLimit() === true) {
+            return true;
         }
 
-        return in_array($signal, self::SPEND_LIMIT_CODES, true) || str_ends_with($signal, '_spend_limit_exceeded');
+        return $signal !== null && str_ends_with($signal, '_spend_limit_exceeded');
     }
 
     private static function nonbillable(int $status, ?int $retryAfterSeconds = null): ReceiptAssessment

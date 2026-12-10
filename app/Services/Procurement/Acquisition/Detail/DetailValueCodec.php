@@ -117,6 +117,17 @@ final readonly class DetailValueCodec
             if ($value instanceof ProcurementSnapshot && $value->initialPrice === null) {
                 unset($fields['initialPrice']);
             }
+            if ($value instanceof DetailProgress) {
+                if ($value->desktopTaskId === null) {
+                    unset($fields['desktopTaskId']);
+                }
+                if (! $value->desktopTaskRejected) {
+                    unset($fields['desktopTaskRejected']);
+                }
+            }
+            if (($value instanceof DetailResult || $value instanceof StatusResult) && $value->desktopTaskId === null) {
+                unset($fields['desktopTaskId']);
+            }
 
             return ['type' => $value::class, 'value' => array_map($this->pack(...), $fields)];
         }
@@ -169,7 +180,10 @@ final readonly class DetailValueCodec
             throw new \InvalidArgumentException('Unregistered detail type.');
         }
         if ($type === DetailProgress::class) {
-            $data += ['rulesHash' => null];
+            $data += ['rulesHash' => null, 'desktopTaskId' => null, 'desktopTaskRejected' => false];
+        }
+        if ($type === DetailResult::class || $type === StatusResult::class) {
+            $data += ['desktopTaskId' => null];
         }
         if (! class_exists($type)) {
             throw new \InvalidArgumentException('Missing detail type.');

@@ -18,6 +18,7 @@ final readonly class ListingPage
         public ResponseAssessment $assessment,
         public TerminalProof $terminalProof,
         public ?CursorEnvelope $nextCursor,
+        public bool $canVerifyCoverage = true,
     ) {
         if ($rowsTotal < count($summaries->items)
             || (! $assessment->usable() && ($nextCursor !== null || $terminalProof !== TerminalProof::None))

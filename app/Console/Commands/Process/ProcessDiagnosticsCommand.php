@@ -32,13 +32,16 @@ final class ProcessDiagnosticsCommand extends Command
 
     public function handle(): int
     {
-        $findings = ($this->inspector ?? app(ProcessDiagnosticsInspector::class))->inspectAll();
+        $inspector = $this->inspector ?? app(ProcessDiagnosticsInspector::class);
+        $findings = $inspector->inspectAll();
 
         if ($this->option('json')) {
             $this->line(json_encode([
                 'status' => $findings === [] ? 'ok' : 'alert',
                 'count' => count($findings),
                 'findings' => $findings,
+                'stage_queues' => $inspector->inspectStageQueues(),
+                'desktop_queue' => $inspector->inspectDesktopQueue(),
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
             return self::SUCCESS;

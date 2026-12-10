@@ -10,6 +10,7 @@ use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Exceptions\Llm\OperationDenied;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
+use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\Analysis;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
 use Filament\Actions\Action;
@@ -112,11 +113,9 @@ class ViewAnalysis extends ViewRecord
                     ->placeholder('Оставьте пустым — коррекция всего документа')
                     ->maxLength(255),
                 Select::make('reason')
-                    ->label('Причина')
+                    ->label('Причина исправления')
                     ->required()
-                    ->options(collect(CorrectionReason::cases())->mapWithKeys(
-                        static fn (CorrectionReason $reason): array => [$reason->value => $reason->value],
-                    )->all()),
+                    ->options(AdminPresentation::options(CorrectionReason::class)),
                 Textarea::make('content')
                     ->label('Что не так')
                     ->required()

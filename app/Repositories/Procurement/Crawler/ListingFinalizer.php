@@ -89,7 +89,7 @@ final class ListingFinalizer implements StagePublicationRepository
                 $successors[$id->value] = $this->store->storeTask($crawlRun, $id, $input->crawlBlockId, $nextTask);
             }
             $this->store->receipt($input, ListingReceipt::page($result->page, $outcome, $reason, $uninterrupted, $references, $result->activeRulesHash));
-            app(DesktopDownloadTaskRepository::class)->markListingConsumedLocked($input->crawlBlockId->value);
+            app(DesktopDownloadTaskRepository::class)->markListingConsumedLocked($input->crawlBlockId->value, $result->desktopTaskId);
 
             return array_values($successors);
         } finally {
@@ -216,7 +216,7 @@ final class ListingFinalizer implements StagePublicationRepository
         } else {
             $digest = $this->store->fullDigest($task, ListingReceipt::page($result->page, 'pass'));
             $closed = LedgerRow::one('SELECT clock_timestamp() >= ?::timestamptz AS closed', [$task->closesAt])?->bool('closed') ?? false;
-            if (! $closed) {
+            if (! $result->page->canVerifyCoverage || ! $closed) {
                 $outcome = 'observed';
             } elseif ($uninterrupted && $task->previousPass?->hex === $digest->hex) {
                 $outcome = 'complete';

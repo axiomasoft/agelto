@@ -28,6 +28,7 @@ use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
 use App\Exceptions\Llm\OperationDenied;
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Document\DocumentWorkRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
@@ -80,73 +81,99 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         $deduplicator = $this->deduplicator ?? app(ProcurementSiblingDeduplicator::class);
         $deduplicator->restoreStaleSuppressions();
 
-        $backlog = $this->analyses->preparedBacklog();
-        if ($backlog === []) {
-            return 0;
-        }
-
-        $procurementIds = [];
-        foreach ($backlog as $candidate) {
-            if ($candidate->procurementId !== null) {
-                $procurementIds[] = $candidate->procurementId;
-            }
-        }
-        if ($procurementIds !== []) {
-            $dedupedDocIds = $deduplicator->deduplicatePreparedForProcurements($procurementIds);
-            if ($dedupedDocIds !== []) {
-                $dedupSet = array_flip($dedupedDocIds);
-                $backlog = array_values(array_filter(
-                    $backlog,
-                    static fn (PreparedAnalysisCandidate $candidate): bool => ! isset($dedupSet[$candidate->documentId]),
-                ));
-            }
-        }
-
         $scorer = $this->priorityScorer ?? app(DocumentPriorityScorer::class);
-        $scored = [];
-        foreach ($backlog as $candidate) {
-            $scored[] = ['candidate' => $candidate, 'priority' => $scorer->scoreCandidate($candidate)];
-        }
-        usort($scored, static fn (array $a, array $b): int => ($a['priority'] <=> $b['priority'])
-            ?: ($a['candidate']->documentVersionId <=> $b['candidate']->documentVersionId));
-
         $reuse = $this->reuse ?? app(AnalysisReuseService::class);
         $created = 0;
-        foreach ($scored as ['candidate' => $candidate, 'priority' => $priority]) {
-            $heartbeat?->__invoke();
-            try {
-                $context = $this->selector->selectForDocument($candidate);
-                $hasFile = Storage::disk($candidate->fileDisk)->fileExists($candidate->fileKey);
-            } catch (FilesystemException $failure) {
-                ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+        /** @var list<int> $skippedVersionIds */
+        $skippedVersionIds = [];
+        $pageLimit = 50;
+        $maxPages = 5;
 
-                continue;
-            } catch (OperationDenied $denied) {
-                ProcessLog::deliveryWarning('analysis_feeder_skipped', [
-                    'document_version_id' => $candidate->documentVersionId,
-                    'reason' => $denied->getMessage(),
-                ]);
-
-                continue;
+        for ($page = 0; $page < $maxPages && $created < $pageLimit; $page++) {
+            $backlog = $this->analyses->preparedBacklog($skippedVersionIds, $pageLimit);
+            if ($backlog === []) {
+                break;
             }
-            if (! $hasFile) {
-                if ($this->autoDownloadEnabled()) {
-                    $this->transactions->run(fn (): bool => $this->documents->ensureAnalysisDownloadLocked(
-                        $candidate->documentId,
-                        ProcessUuid::derived('analysis-download-recovery:'.$candidate->documentVersionId),
-                        $candidate->documentHeadGeneration,
+            $fetchedCount = count($backlog);
+
+            $procurementIds = [];
+            foreach ($backlog as $candidate) {
+                if ($candidate->procurementId !== null) {
+                    $procurementIds[] = $candidate->procurementId;
+                }
+            }
+            if ($procurementIds !== []) {
+                $dedupedDocIds = $deduplicator->deduplicatePreparedForProcurements($procurementIds);
+                if ($dedupedDocIds !== []) {
+                    $dedupSet = array_flip($dedupedDocIds);
+                    $backlog = array_values(array_filter(
+                        $backlog,
+                        static fn (PreparedAnalysisCandidate $candidate): bool => ! isset($dedupSet[$candidate->documentId]),
                     ));
                 }
-
-                continue;
             }
-            $run = $this->planRun(candidate: $candidate, context: $context);
-            if ($reuse->tryReuse($candidate, $run)) {
-                $created++;
 
-                continue;
+            $scored = [];
+            foreach ($backlog as $candidate) {
+                $scored[] = ['candidate' => $candidate, 'priority' => $scorer->scoreCandidate($candidate)];
             }
-            $created += $this->activate(candidate: $candidate, run: $run, priority: $priority);
+            usort($scored, static fn (array $a, array $b): int => ($a['priority'] <=> $b['priority'])
+                ?: ($a['candidate']->documentVersionId <=> $b['candidate']->documentVersionId));
+
+            $skippedBefore = count($skippedVersionIds);
+            foreach ($scored as ['candidate' => $candidate, 'priority' => $priority]) {
+                $heartbeat?->__invoke();
+                try {
+                    $context = $this->selector->selectForDocument($candidate);
+                    $hasFile = Storage::disk($candidate->fileDisk)->fileExists($candidate->fileKey);
+                } catch (FilesystemException $failure) {
+                    ProcessLog::dependencyUnavailable(Dependency::Storage, $failure);
+                    $skippedVersionIds[] = $candidate->documentVersionId;
+
+                    continue;
+                } catch (OperationDenied $denied) {
+                    ProcessLog::deliveryWarning('analysis_feeder_skipped', [
+                        'document_version_id' => $candidate->documentVersionId,
+                        'reason' => $denied->getMessage(),
+                    ]);
+                    $skippedVersionIds[] = $candidate->documentVersionId;
+
+                    continue;
+                }
+                if (! $hasFile) {
+                    if ($this->autoDownloadEnabled()) {
+                        $this->transactions->run(fn (): bool => $this->documents->ensureAnalysisDownloadLocked(
+                            $candidate->documentId,
+                            ProcessUuid::derived('analysis-download-recovery:'.$candidate->documentVersionId),
+                            $candidate->documentHeadGeneration,
+                        ));
+                    }
+                    $skippedVersionIds[] = $candidate->documentVersionId;
+
+                    continue;
+                }
+                $run = $this->planRun(candidate: $candidate, context: $context);
+                try {
+                    if ($reuse->tryReuse($candidate, $run)) {
+                        $created++;
+
+                        continue;
+                    }
+                } catch (PolicyUnavailableException $failure) {
+                    ProcessLog::deliveryWarning('analysis_feeder_policy_unavailable', [
+                        'document_version_id' => $candidate->documentVersionId,
+                        'reason' => $failure->getMessage(),
+                    ]);
+                    $skippedVersionIds[] = $candidate->documentVersionId;
+
+                    continue;
+                }
+                $created += $this->activate(candidate: $candidate, run: $run, priority: $priority);
+            }
+
+            if ($fetchedCount < $pageLimit || count($skippedVersionIds) === $skippedBefore) {
+                break;
+            }
         }
 
         return $created;
@@ -156,8 +183,15 @@ final readonly class AnalysisFeeder implements ReconcileCategory
     {
         try {
             return app(PipelineConcurrencySettings::class)->auto_analysis_enabled;
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings) {
             return true;
+        } catch (QueryException $failure) {
+            ProcessLog::deliveryWarning('analysis_feeder_policy_unavailable', [
+                'setting' => 'auto_analysis_enabled',
+                'reason' => $failure->getMessage(),
+            ]);
+
+            return false;
         }
     }
 

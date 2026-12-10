@@ -12,9 +12,15 @@ use App\Enums\Procurement\Process\Core\StageCode;
 final readonly class DetailProgress implements StageCheckpoint
 {
     /** @param array<string, ArtifactRef> $parts */
-    public function __construct(public array $parts = [], public int $pass = 1, public int $failures = 0,
-        public ?SnapshotConsistency $consistency = null, public ?string $rulesHash = null)
-    {
+    public function __construct(
+        public array $parts = [],
+        public int $pass = 1,
+        public int $failures = 0,
+        public ?SnapshotConsistency $consistency = null,
+        public ?string $rulesHash = null,
+        public ?string $desktopTaskId = null,
+        public bool $desktopTaskRejected = false,
+    ) {
         if (count($parts) > 8 || $pass < 1 || $pass > 3 || $failures < 0 || $failures > 3) {
             throw new \InvalidArgumentException('Invalid detail progress bounds.');
         }

@@ -79,6 +79,9 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
                 int $maxAttempts = 3,
                 string $taskKind = 'listing_csv',
                 bool $allowHtml = false,
+                ?string $expectedFormat = null,
+                ?string $readingKey = null,
+                array $readingContext = [],
             ): TransportOutcome {
                 if ($context !== $this->work) {
                     throw new \LogicException('Acquisition cannot replace its execution owner.');
@@ -96,12 +99,24 @@ final class AcquisitionPlatformOutbound implements PlatformOutbound
                     maxAttempts: $maxAttempts,
                     taskKind: $taskKind,
                     allowHtml: $allowHtml,
+                    expectedFormat: $expectedFormat,
+                    readingKey: $readingKey,
+                    readingContext: $readingContext,
                 );
                 if ($result instanceof TransportSucceeded) {
                     $this->owner->recordSuccessfulRequest($result->physicalRequestId ?? throw new \LogicException('Missing desktop listing task receipt.'));
                 }
 
                 return $result;
+            }
+
+            public function hasActiveTaskForUrl(ExecutionContext $context, string $taskKind, string $sourceUrl): bool
+            {
+                if ($context !== $this->work) {
+                    throw new \LogicException('Acquisition cannot replace its execution owner.');
+                }
+
+                return $this->inner->hasActiveTaskForUrl($context, $taskKind, $sourceUrl);
             }
 
             public function reject(ProcessUuid $taskId, string $errorCode, string $detail): void

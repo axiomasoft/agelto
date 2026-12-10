@@ -19,6 +19,8 @@ final readonly class CommonInfoSnapshot
         public CommonInfoData $commonInfo,
         public array $parties = [],
         public bool $partiesComplete = false,
+        public ?bool $itemsComplete = null,
+        public ?bool $financingComplete = null,
     ) {}
 
     /** @param list<PartyData> $parties */
@@ -29,12 +31,24 @@ final readonly class CommonInfoSnapshot
             commonInfo: $this->commonInfo,
             parties: $parties,
             partiesComplete: $partiesComplete,
+            itemsComplete: $this->itemsComplete,
+            financingComplete: $this->financingComplete,
         );
     }
 
     public function authorizesCommonInfoReconciliation(): bool
     {
         return $this->status === DetailSnapshotStatus::Complete;
+    }
+
+    public function authorizesItemsReconciliation(): bool
+    {
+        return $this->authorizesCommonInfoReconciliation() && ($this->itemsComplete ?? true);
+    }
+
+    public function authorizesFinancingReconciliation(): bool
+    {
+        return $this->authorizesCommonInfoReconciliation() && ($this->financingComplete ?? true);
     }
 
     public function authorizesPartiesReconciliation(): bool

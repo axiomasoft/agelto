@@ -32,12 +32,17 @@ final readonly class EisXmlNoticeParser
      *     regNumber: string,
      *     title: string,
      *     stage: string,
+     *     stageConfirmed: bool,
      *     commonInfo: CommonInfoData,
      *     parties: list<PartyData>,
      *     documents: list<DocumentReference>,
      *     complete: bool,
+     *     itemsComplete: bool,
+     *     financingComplete: bool,
      *     partiesComplete: bool,
      *     documentsComplete: bool,
+     *     partiesStats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, duplicates: int, conflicting: int},
+     *     documentsStats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, excludedByPolicy: int, duplicates: int, conflicting: int},
      * }|null
      */
     public function parse(string $xml, SourceIdentity $identity, array $allowedDocumentHosts = ['zakupki.gov.ru', 'filestore.zakupki.gov.ru']): ?array
@@ -68,7 +73,14 @@ final readonly class EisXmlNoticeParser
             '//*[local-name()="purchaseObjectInfo"]',
         ]) ?? '';
 
-        $stage = $this->firstText($xpath, [
+        $confirmedStage = $this->firstText($xpath, [
+            '//*[local-name()="commonInfo"]/*[local-name()="stage"]',
+            '//*[local-name()="commonInfo"]/*[local-name()="purchaseStage"]',
+            '//*[local-name()="commonInfo"]/*[local-name()="purchaseStatus"]',
+            '//*[local-name()="commonInfo"]/*[local-name()="status"]',
+        ]);
+        $stageConfirmed = $confirmedStage !== null;
+        $stage = $confirmedStage ?? $this->firstText($xpath, [
             '//*[local-name()="commonInfo"]/*[local-name()="docType"]',
             '//*[local-name()="placingWay"]/*[local-name()="name"]',
         ]) ?? 'Размещение';
@@ -103,8 +115,8 @@ final readonly class EisXmlNoticeParser
             '//*[local-name()="contactEMail"]',
         ]);
 
-        $parties = $this->extractParties($xpath);
-        $documents = $this->extractDocuments($xpath, $identity, $allowedDocumentHosts);
+        ['parties' => $parties, 'stats' => $partiesStats] = $this->extractParties($xpath);
+        ['documents' => $documents, 'stats' => $documentsStats] = $this->extractDocuments($xpath, $identity, $allowedDocumentHosts);
 
         $commonInfo = new CommonInfoData(
             extension: new EisDetailExtension(
@@ -130,17 +142,29 @@ final readonly class EisXmlNoticeParser
         );
 
         $complete = $title !== '' && ($initialPrice !== null || $ikz !== null);
+        $partiesComplete = $partiesStats['containerPresent']
+            && $partiesStats['accepted'] > 0
+            && $partiesStats['skipped'] === 0
+            && $partiesStats['conflicting'] === 0;
+        $documentsComplete = $documentsStats['containerPresent']
+            && $documentsStats['skipped'] === 0
+            && $documentsStats['conflicting'] === 0;
 
         return [
             'regNumber' => $identity->value->value,
             'title' => $title,
             'stage' => $stage,
+            'stageConfirmed' => $stageConfirmed,
             'commonInfo' => $commonInfo,
             'parties' => $parties,
             'documents' => $documents,
             'complete' => $complete,
-            'partiesComplete' => $parties !== [],
-            'documentsComplete' => $documents !== [],
+            'itemsComplete' => false,
+            'financingComplete' => false,
+            'partiesComplete' => $partiesComplete,
+            'documentsComplete' => $documentsComplete,
+            'partiesStats' => $partiesStats,
+            'documentsStats' => $documentsStats,
         ];
     }
 
@@ -201,11 +225,30 @@ final readonly class EisXmlNoticeParser
         ];
     }
 
-    /** @return list<PartyData> */
+    /**
+     * @return array{
+     *     parties: list<PartyData>,
+     *     stats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, duplicates: int, conflicting: int}
+     * }
+     */
     private function extractParties(\DOMXPath $xpath): array
     {
+        $containers = $xpath->query(
+            '//*[local-name()="customerRequirementsInfo"] | //*[local-name()="customerRequirements"] | //*[local-name()="purchaseResponsibleInfo"] | //*[local-name()="purchaseResponsible"]'
+        );
+        $containerPresent = $containers !== false && $containers->length > 0;
+        $stats = [
+            'containerPresent' => $containerPresent,
+            'raw' => 0,
+            'accepted' => 0,
+            'skipped' => 0,
+            'duplicates' => 0,
+            'conflicting' => 0,
+        ];
+
         $parties = [];
-        $seen = [];
+        $seenExact = [];
+        $seenByIdentity = [];
 
         $candidates = [
             ['expr' => '//*[local-name()="customerRequirementsInfo"]//*[local-name()="customer"]', 'role' => ProcurementPartyRole::Customer],
@@ -223,19 +266,46 @@ final readonly class EisXmlNoticeParser
                 if (! $node instanceof \DOMNode) {
                     continue;
                 }
+                $stats['raw']++;
                 $fullName = $this->firstText($xpath, ['./*[local-name()="fullName"]', './*[local-name()="shortName"]'], $node);
                 if ($fullName === null) {
+                    $stats['skipped']++;
+
                     continue;
                 }
                 $inn = $this->firstText($xpath, ['./*[local-name()="INN"]'], $node);
                 $kpp = $this->firstText($xpath, ['./*[local-name()="KPP"]'], $node);
                 $ogrn = $this->firstText($xpath, ['./*[local-name()="OGRN"]'], $node);
                 $regNum = $this->firstText($xpath, ['./*[local-name()="regNum"]'], $node);
-                $dedupKey = $candidate['role']->value.'|'.($inn ?? '').'|'.($regNum ?? '').'|'.$fullName;
-                if (isset($seen[$dedupKey])) {
+                $exactKey = $candidate['role']->value.'|'.($inn ?? '').'|'.($kpp ?? '').'|'.($ogrn ?? '').'|'.($regNum ?? '').'|'.$fullName;
+                if (isset($seenExact[$exactKey])) {
+                    $stats['duplicates']++;
+
                     continue;
                 }
-                $seen[$dedupKey] = true;
+                $identityKeys = [];
+                if ($inn !== null) {
+                    $identityKeys[] = $candidate['role']->value.'|inn:'.$inn;
+                }
+                if ($regNum !== null) {
+                    $identityKeys[] = $candidate['role']->value.'|reg:'.$regNum;
+                }
+                $conflict = false;
+                foreach ($identityKeys as $idKey) {
+                    if (isset($seenByIdentity[$idKey]) && $seenByIdentity[$idKey] !== $exactKey) {
+                        $conflict = true;
+                        break;
+                    }
+                }
+                if ($conflict) {
+                    $stats['conflicting']++;
+
+                    continue;
+                }
+                $seenExact[$exactKey] = true;
+                foreach ($identityKeys as $idKey) {
+                    $seenByIdentity[$idKey] = $exactKey;
+                }
 
                 $identifiers = [];
                 if ($regNum !== null) {
@@ -256,62 +326,113 @@ final readonly class EisXmlNoticeParser
                         identifiers: $identifiers,
                     ),
                 );
+                $stats['accepted']++;
             }
         }
 
-        return $parties;
+        return ['parties' => $parties, 'stats' => $stats];
     }
 
     /**
      * @param  list<string>  $allowedDocumentHosts
-     * @return list<DocumentReference>
+     * @return array{
+     *     documents: list<DocumentReference>,
+     *     stats: array{containerPresent: bool, raw: int, accepted: int, skipped: int, excludedByPolicy: int, duplicates: int, conflicting: int}
+     * }
      */
     private function extractDocuments(\DOMXPath $xpath, SourceIdentity $identity, array $allowedDocumentHosts): array
     {
-        $nodes = $xpath->query('//*[local-name()="attachmentsInfo"]/*[local-name()="attachmentInfo"] | //*[local-name()="attachments"]/*[local-name()="attachment"]');
-        if ($nodes === false) {
-            return [];
+        $containers = $xpath->query('//*[local-name()="attachmentsInfo"] | //*[local-name()="attachments"]');
+        $containerPresent = $containers !== false && $containers->length > 0;
+        $stats = [
+            'containerPresent' => $containerPresent,
+            'raw' => 0,
+            'accepted' => 0,
+            'skipped' => 0,
+            'excludedByPolicy' => 0,
+            'duplicates' => 0,
+            'conflicting' => 0,
+        ];
+        if (! $containerPresent) {
+            return ['documents' => [], 'stats' => $stats];
         }
 
         $documents = [];
         $seen = [];
         $allowedLower = array_map('strtolower', $allowedDocumentHosts);
 
-        foreach ($nodes as $node) {
-            if (! $node instanceof \DOMNode) {
+        foreach ($containers as $container) {
+            if (! $container instanceof \DOMNode) {
                 continue;
             }
-            $urlRaw = $this->firstText($xpath, ['./*[local-name()="url"]'], $node);
-            $title = $this->firstText($xpath, ['./*[local-name()="fileName"]', './*[local-name()="docDescription"]'], $node);
-            if ($urlRaw === null || $title === null) {
+            $children = $xpath->query('./*', $container);
+            if ($children === false) {
                 continue;
             }
-            $parsed = parse_url($urlRaw);
-            $scheme = is_array($parsed) ? strtolower((string) ($parsed['scheme'] ?? '')) : '';
-            $host = is_array($parsed) ? strtolower((string) ($parsed['host'] ?? '')) : '';
-            if ($scheme !== 'https' || ! in_array($host, $allowedLower, true)) {
-                continue;
-            }
+            foreach ($children as $node) {
+                if (! $node instanceof \DOMElement) {
+                    continue;
+                }
+                $stats['raw']++;
+                if (! in_array($node->localName, ['attachmentInfo', 'attachment'], true)) {
+                    $stats['skipped']++;
 
-            $externalId = $this->extractDocumentExternalId($xpath, $node, $urlRaw);
-            if ($externalId === null || isset($seen[$externalId])) {
-                continue;
-            }
-            $seen[$externalId] = true;
+                    continue;
+                }
+                $urlRaw = $this->firstText($xpath, ['./*[local-name()="url"]'], $node);
+                $title = $this->firstText($xpath, ['./*[local-name()="fileName"]', './*[local-name()="docDescription"]'], $node);
+                if ($urlRaw === null || $title === null) {
+                    $stats['skipped']++;
 
-            $documents[] = new DocumentReference(
-                procurement: $identity,
-                externalId: $externalId,
-                title: $title,
-                url: new SafeUrl($urlRaw),
-                sourceKey: new SourceDocumentKey(
-                    json_encode(['attachment', $identity->type->value, $identity->value->value, $externalId], JSON_THROW_ON_ERROR),
-                    1,
-                ),
-            );
+                    continue;
+                }
+                $parsed = parse_url($urlRaw);
+                $scheme = is_array($parsed) ? strtolower((string) ($parsed['scheme'] ?? '')) : '';
+                $host = is_array($parsed) ? strtolower((string) ($parsed['host'] ?? '')) : '';
+                if ($scheme === '' || $host === '') {
+                    $stats['skipped']++;
+
+                    continue;
+                }
+                if ($scheme !== 'https' || ! in_array($host, $allowedLower, true)) {
+                    $stats['excludedByPolicy']++;
+
+                    continue;
+                }
+
+                $externalId = $this->extractDocumentExternalId($xpath, $node, $urlRaw);
+                if ($externalId === null) {
+                    $stats['skipped']++;
+
+                    continue;
+                }
+                $signature = $title.'|'.$urlRaw;
+                if (isset($seen[$externalId])) {
+                    if ($seen[$externalId] === $signature) {
+                        $stats['duplicates']++;
+                    } else {
+                        $stats['conflicting']++;
+                    }
+
+                    continue;
+                }
+                $seen[$externalId] = $signature;
+
+                $documents[] = new DocumentReference(
+                    procurement: $identity,
+                    externalId: $externalId,
+                    title: $title,
+                    url: new SafeUrl($urlRaw),
+                    sourceKey: new SourceDocumentKey(
+                        json_encode(['attachment', $identity->type->value, $identity->value->value, $externalId], JSON_THROW_ON_ERROR),
+                        1,
+                    ),
+                );
+                $stats['accepted']++;
+            }
         }
 
-        return $documents;
+        return ['documents' => $documents, 'stats' => $stats];
     }
 
     private function extractDocumentExternalId(\DOMXPath $xpath, \DOMNode $node, string $url): ?string

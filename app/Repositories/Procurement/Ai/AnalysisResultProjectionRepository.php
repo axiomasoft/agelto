@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Ai;
 
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Ai\Extraction\StoredExtractionResult;
 use App\Dto\Procurement\Ai\Screening\StoredScreeningResult;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
@@ -32,9 +33,10 @@ final readonly class AnalysisResultProjectionRepository
 
     public function activateExtractionLocked(AnalysisRunSnapshot $run, ContentHash $digest, ProcessUuid $activationCommandId): int
     {
-        return $this->store($run, AnalysisStep::Extraction, CanonicalJson::encode([
-            'schema_version' => 3, 'analysis_run_id' => $run->id->value, 'publication_digest' => $digest->hex,
-        ]), 'estimate', ProcessUuid::derived('activated-analysis:'.$activationCommandId->value));
+        $result = new StoredExtractionResult($run->id, $digest);
+
+        return $this->store($run, AnalysisStep::Extraction, CanonicalJson::encode($result->toArray()),
+            'estimate', ProcessUuid::derived('activated-analysis:'.$activationCommandId->value));
     }
 
     private function store(AnalysisRunSnapshot $run, AnalysisStep $step, string $result, string $documentType, ?ProcessUuid $activation = null): int

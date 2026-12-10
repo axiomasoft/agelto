@@ -19,8 +19,14 @@ use App\Notifications\TelegramLlmAlertNotifier;
 use App\Pulse\Cards\LlmSpendCard;
 use App\Pulse\Cards\PipelineStagesCard;
 use App\Pulse\Cards\ProcessPlatformHealthCard;
+use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
+use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
+use App\Repositories\Procurement\Ai\AnalysisRepository;
+use App\Repositories\Procurement\Ai\AnalysisResultProjectionRepository;
 use App\Repositories\Procurement\Ai\ReusableCorrectionReadRepository;
 use App\Repositories\Procurement\Parsing\ParsingDriftSignalRepository;
+use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
+use App\Repositories\Procurement\Process\Work\IntentRepository;
 use App\Services\Health\ApplicationReadiness;
 use App\Services\Llm\AgentHub\AgentHubCatalogTransport;
 use App\Services\Llm\AgentHub\AgentHubWebhookTransport;
@@ -48,6 +54,8 @@ use App\Services\Procurement\Contracts\DocumentAnalyzerRegistry;
 use App\Services\Procurement\Document\DocumentFeeder;
 use App\Services\Procurement\Document\DocumentRuntime;
 use App\Services\Procurement\Document\DocumentStorageReconciler;
+use App\Services\Procurement\Document\ProcurementSiblingDeduplicator;
+use App\Services\Procurement\Extraction\AnalysisReuseService;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisFeeder;
@@ -59,6 +67,7 @@ use App\Services\Procurement\Extraction\Provider\AgentHubProcessWake;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderRecoveryResolver;
 use App\Services\Procurement\Extraction\Provider\ProcessLlmIncidentGateway;
+use App\Services\Procurement\Extraction\Publication\EstimateWriter;
 use App\Services\Procurement\Network\Contracts\StandaloneOutbound;
 use App\Services\Procurement\Network\NetworkProbeReconcileCategory;
 use App\Services\Procurement\Network\NetworkReconcileCategory;
@@ -82,12 +91,14 @@ use App\Services\Procurement\Platform\Contracts\EventTableExtractor;
 use App\Services\Procurement\Platform\Contracts\JsonPayloadExtractor;
 use App\Services\Procurement\Platform\Contracts\TabularReader;
 use App\Services\Procurement\Platform\Contracts\TabularSummaryMapper;
+use App\Services\Procurement\Prepare\PrepareReuseService;
 use App\Services\Procurement\Process\Contracts\ProviderRecoveryResolver;
 use App\Services\Procurement\Process\Daemons\FeederDaemon;
 use App\Services\Procurement\Process\Daemons\ReconcileDaemon;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFeeder;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use App\Services\Procurement\Process\Policy\ValidateSavingSettings;
@@ -133,6 +144,24 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(LlmIncidentGateway::class, ProcessLlmIncidentGateway::class);
         $this->app->bind(SmartTargetResolver::class);
         $this->app->bind(AnalysisTargetSelector::class, SmartAnalysisTargetSelector::class);
+        $this->app->bind(PrepareReuseService::class, static fn (): PrepareReuseService => new PrepareReuseService);
+        $this->app->bind(ProcurementSiblingDeduplicator::class, static fn (Application $app): ProcurementSiblingDeduplicator => new ProcurementSiblingDeduplicator(
+            settings: null,
+            transactions: $app->make(ProcessTransaction::class),
+            intents: $app->make(IntentRepository::class),
+        ));
+        $this->app->bind(AnalysisReuseService::class, static fn (Application $app): AnalysisReuseService => new AnalysisReuseService(
+            analyses: $app->make(AnalysisRepository::class),
+            projection: $app->make(AnalysisResultProjectionRepository::class),
+            promotions: $app->make(AnalysisPromotionRepository::class),
+            writer: $app->make(EstimateWriter::class),
+            intents: $app->make(IntentRepository::class),
+            transactions: $app->make(ProcessTransaction::class),
+            deduplicator: $app->make(ProcurementSiblingDeduplicator::class),
+            settings: null,
+            runs: $app->make(RunStoreRepository::class),
+            plans: $app->make(AnalysisPlanRepository::class),
+        ));
         $this->app->singleton(ReceiptPolicies::class, static function (): ReceiptPolicies {
             $policies = new ReceiptPolicies;
             $policies->register('gemini', new GeminiAssetReceiptPolicy);

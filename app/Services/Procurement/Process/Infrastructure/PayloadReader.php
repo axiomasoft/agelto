@@ -60,6 +60,16 @@ final readonly class PayloadReader
         return $value;
     }
 
+    public function bool(string $key): bool
+    {
+        $value = $this->fields[$key] ?? null;
+        if (! is_bool($value)) {
+            throw new \InvalidArgumentException('Expected boolean field: '.$key);
+        }
+
+        return $value;
+    }
+
     public function object(string $key): self
     {
         $value = $this->fields[$key] ?? null;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Platforms\Eis\Listing;
 
+use App\Dto\Platforms\Eis\EisRssParseResult;
 use App\Dto\Procurement\Acquisition\Fetch\ProcurementSummaries;
 use App\Dto\Procurement\Acquisition\Fetch\ProcurementSummary;
 use App\Dto\Procurement\Acquisition\Listing\ListingFacts;
@@ -24,6 +25,11 @@ use App\Services\Platforms\Eis\Card\CardDomHelper;
 final readonly class EisRssListingParser
 {
     public function parse(string $xml): ?ProcurementSummaries
+    {
+        return $this->parseDetailed($xml)?->summaries;
+    }
+
+    public function parseDetailed(string $xml): ?EisRssParseResult
     {
         $trimmed = ltrim($xml, "\xEF\xBB\xBF \t\r\n");
         if ($trimmed === '' || ! str_starts_with($trimmed, '<')) {
@@ -48,22 +54,34 @@ final readonly class EisRssListingParser
         }
 
         $summaries = [];
-        $seen = [];
+        $seenFingerprints = [];
+        $rawCount = 0;
+        $duplicateCount = 0;
+        $conflictingDuplicateCount = 0;
+        $rejectedCount = 0;
+        $rejectionReasons = [];
+
+        $recordRejection = static function (string $reason) use (&$rejectedCount, &$rejectionReasons): void {
+            $rejectedCount++;
+            $rejectionReasons[$reason] = ($rejectionReasons[$reason] ?? 0) + 1;
+        };
 
         foreach ($items as $item) {
             if (! $item instanceof \DOMNode) {
                 continue;
             }
+            $rawCount++;
             $link = $this->childText($xpath, 'link', $item) ?? '';
             $rawTitle = $this->childText($xpath, 'title', $item) ?? '';
             $description = $this->childText($xpath, 'description', $item) ?? '';
             $pubDateRaw = $this->childText($xpath, 'pubDate', $item) ?? '';
 
             $regNumber = $this->extractRegNumber($link, $rawTitle, $description);
-            if ($regNumber === null || isset($seen[$regNumber])) {
+            if ($regNumber === null) {
+                $recordRejection('missing_reg_number');
+
                 continue;
             }
-            $seen[$regNumber] = true;
 
             $plainDesc = html_entity_decode(strip_tags(str_replace(['<br/>', '<br>', '<br />'], "\n", $description)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
@@ -77,9 +95,41 @@ final readonly class EisRssListingParser
             $initialPrice = $priceRaw !== null ? CardDomHelper::normalizeMoney($priceRaw) : null;
 
             $publishedAt = $this->parseDate($pubDateRaw)
-                ?? $this->parseDate($this->extractField($plainDesc, 'Размещено') ?? '')
-                ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+                ?? $this->parseDate($this->extractField($plainDesc, 'Размещено') ?? '');
             $updatedAt = $this->parseDate($this->extractField($plainDesc, 'Обновлено') ?? '') ?? $publishedAt;
+            $publishedAt ??= $updatedAt;
+
+            if ($publishedAt === null || $updatedAt === null) {
+                if (isset($seenFingerprints[$regNumber])) {
+                    $conflictingDuplicateCount++;
+                    $recordRejection('conflicting_duplicate');
+                } else {
+                    $recordRejection('missing_date');
+                }
+
+                continue;
+            }
+
+            $fingerprint = ContentHash::of(json_encode([
+                'regNumber' => $regNumber,
+                'title' => $objectTitle,
+                'stage' => $stage,
+                'price' => $initialPrice,
+                'published' => $publishedAt->format(\DateTimeInterface::ATOM),
+                'updated' => $updatedAt->format(\DateTimeInterface::ATOM),
+            ], JSON_THROW_ON_ERROR));
+
+            if (isset($seenFingerprints[$regNumber])) {
+                if ($seenFingerprints[$regNumber] === $fingerprint->hex) {
+                    $duplicateCount++;
+                } else {
+                    $conflictingDuplicateCount++;
+                    $recordRejection('conflicting_duplicate');
+                }
+
+                continue;
+            }
+            $seenFingerprints[$regNumber] = $fingerprint->hex;
 
             $procedure = $this->extractProcedureFromLink($link);
             $locator = $procedure !== null ? new CursorEnvelope('eis.card', 1, $procedure) : null;
@@ -94,13 +144,7 @@ final readonly class EisRssListingParser
                 sourceStage: $stage,
                 publishedAt: $publishedAt,
                 updatedAt: $updatedAt,
-                fingerprint: ContentHash::of(json_encode([
-                    'regNumber' => $regNumber,
-                    'title' => $objectTitle,
-                    'stage' => $stage,
-                    'price' => $initialPrice,
-                    'updated' => $updatedAt->format(\DateTimeInterface::ATOM),
-                ], JSON_THROW_ON_ERROR)),
+                fingerprint: $fingerprint,
                 initialPrice: $initialPrice,
                 currency: 'RUB',
                 detailLocator: $locator,
@@ -109,7 +153,15 @@ final readonly class EisRssListingParser
             );
         }
 
-        return new ProcurementSummaries($summaries);
+        return new EisRssParseResult(
+            summaries: new ProcurementSummaries($summaries),
+            rawCount: $rawCount,
+            acceptedCount: count($summaries),
+            duplicateCount: $duplicateCount,
+            conflictingDuplicateCount: $conflictingDuplicateCount,
+            rejectedCount: $rejectedCount,
+            rejectionReasons: $rejectionReasons,
+        );
     }
 
     private function childText(\DOMXPath $xpath, string $tag, \DOMNode $context): ?string

@@ -2,9 +2,20 @@
 
 declare(strict_types=1);
 
+use App\Dto\Procurement\Document\Download\DocumentHead;
+use App\Dto\Procurement\Document\Download\DownloadResult;
+use App\Dto\Procurement\Document\Download\SourceDocumentMetadata;
+use App\Dto\Procurement\Document\Storage\BlobReference;
+use App\Dto\Procurement\Document\Storage\StorageReservationRequest;
+use App\Dto\Procurement\Document\Storage\VerifiedArtifact;
 use App\Dto\Procurement\Process\Outcomes\StageDeferred;
+use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
+use App\Enums\Procurement\Document\StoragePhase;
 use App\Enums\Procurement\ProcurementEventType;
 use App\Models\Procurement\ProcurementEvent;
+use App\Repositories\Procurement\Document\ArtifactRepository;
+use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\DocumentVersionRepository;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use Illuminate\Support\Facades\DB;
@@ -68,3 +79,150 @@ test('download storage false write или exception не публикует ве
         ->and($disk->get($old->storage_path))->toBe("%PDF-1.4\nfirst")
         ->and(DB::table('prc_process_work')->where('id', $work->value->value)->value('item_failures'))->toBe(0);
 })->with([false, true]);
+
+test('D1: бинарный путь desktop upload → DownloadFinalizer → prepare сохраняет A→A, A→B→A, consumed и защиту от stale head', function (): void {
+    $f = new DownloadFixtures($this->wire);
+    $tasks = app(DesktopDownloadTaskRepository::class);
+    $artifacts = app(ArtifactRepository::class);
+    $versions = app(DocumentVersionRepository::class);
+    $domainId = new ProcessUuid(
+        (string) DB::table('prc_storage_domains')->where('domain_key', config()->string('documents.download.durable_domain'))->value('id')
+    );
+
+    $deliverDesktopBytes = function (string $bytes, ?DocumentHead $overrideHead = null) use ($f, $tasks, $artifacts, $versions, $domainId): array {
+        $head = $overrideHead ?? $versions->head($f->document->id);
+        [$input, $work, $ctx] = $f->running($head);
+        $verified = DocumentStorageFixtures::upload($bytes, $domainId);
+        $blob = DB::transaction(static function () use ($artifacts, $verified): BlobReference {
+            $ref = $artifacts->acquireLocked($verified);
+            $artifacts->referenceLocked($ref);
+
+            return $ref;
+        });
+        $task = $tasks->enqueueForWork(
+            workId: $work->value,
+            documentId: $f->document->id,
+            sourceUrl: 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=D1-'.md5($bytes),
+            refererUrl: 'https://zakupki.gov.ru/',
+            expectedFilename: 'estimate.pdf',
+            routeProfileKey: 'eis.audit',
+            maxBytes: 65536,
+        );
+        DB::table('prc_desktop_download_tasks')->where('id', $task->id)->update([
+            'status' => 'uploaded',
+            'uploaded_blob_id' => $blob->id->value,
+            'uploaded_filename' => 'estimate.pdf',
+            'uploaded_mime' => 'application/pdf',
+            'uploaded_size_bytes' => $blob->sizeBytes,
+            'uploaded_sha256' => DB::raw("decode('".$blob->hash->hex."', 'hex')"),
+        ]);
+        $lease = $ctx->lease();
+        $artifact = new VerifiedArtifact(
+            reservation: new StorageReservationRequest(
+                id: $blob->id,
+                domainId: $blob->domainId,
+                ownerToken: $lease->token,
+                generation: $lease->generation,
+                byteUpperBound: max(1, $blob->sizeBytes),
+                phase: StoragePhase::Download,
+                disk: $blob->disk,
+                workId: $lease->workId->value,
+                attemptId: $lease->attemptId,
+            ),
+            hash: $blob->hash,
+            sizeBytes: $blob->sizeBytes,
+        );
+        $result = new DownloadResult(
+            head: $head,
+            artifact: $artifact,
+            metadata: new SourceDocumentMetadata('estimate.pdf', 'application/pdf'),
+            preCataloguedBlob: $blob,
+        );
+        app(WorkFinalizer::class)->finish($lease, new StageSucceeded($result));
+
+        return [
+            'task_id' => $task->id,
+            'version_id' => (int) DB::table('prc_documents')->where('id', $f->document->id)->value('current_version_id'),
+            'head_generation' => (int) DB::table('prc_documents')->where('id', $f->document->id)->value('head_generation'),
+            'blob_id' => $blob->id->value,
+        ];
+    };
+
+    $bytesA = "%PDF-1.4\nversion-A";
+    $bytesB = "%PDF-1.4\nversion-B";
+
+    // A: первичная загрузка через desktop -> версия 1, задача consumed, ровно 1 prepare work.
+    $r1 = $deliverDesktopBytes($bytesA);
+    expect(DB::table('prc_desktop_download_tasks')->where('id', $r1['task_id'])->value('status'))->toBe('consumed')
+        ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->count())->toBe(1)
+        ->and(DB::table('prc_process_work')->where('stage', 'prepare')->count())->toBe(1);
+
+    // A -> A: та же версия, без дублирования версий и prepare-работ.
+    $r2 = $deliverDesktopBytes($bytesA);
+    expect($r2['version_id'])->toBe($r1['version_id'])
+        ->and(DB::table('prc_desktop_download_tasks')->where('id', $r2['task_id'])->value('status'))->toBe('consumed')
+        ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->count())->toBe(1)
+        ->and(DB::table('prc_process_work')->where('stage', 'prepare')->count())->toBe(1);
+
+    // A -> B -> A: 3 последовательных наблюдения (revision 1, 2, 3) при 2 различных blob.
+    $r3 = $deliverDesktopBytes($bytesB);
+    $r4 = $deliverDesktopBytes($bytesA);
+    expect($r3['version_id'])->not->toBe($r1['version_id'])
+        ->and($r4['version_id'])->not->toBe($r3['version_id'])
+        ->and($r4['head_generation'])->toBeGreaterThan($r3['head_generation'])
+        ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->count())->toBe(3)
+        ->and(DB::table('prc_document_versions')->where('document_id', $f->document->id)->distinct('blob_id')->count('blob_id'))->toBe(2);
+
+    // Смена head_generation во время активной desktop-загрузки: работа не перезаписывает актуальную версию $r4.
+    $staleHead = $versions->head($f->document->id);
+    [$staleInput, $staleWork, $staleCtx] = $f->running($staleHead);
+    DB::table('prc_documents')->where('id', $f->document->id)->increment('head_generation');
+    $staleVerified = DocumentStorageFixtures::upload("%PDF-1.4\nstale-bytes", $domainId);
+    $staleBlob = DB::transaction(static function () use ($artifacts, $staleVerified): BlobReference {
+        $ref = $artifacts->acquireLocked($staleVerified);
+        $artifacts->referenceLocked($ref);
+
+        return $ref;
+    });
+    $staleTask = $tasks->enqueueForWork(
+        workId: $staleWork->value,
+        documentId: $f->document->id,
+        sourceUrl: 'https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=D1-stale',
+        refererUrl: 'https://zakupki.gov.ru/',
+        expectedFilename: 'stale.pdf',
+        routeProfileKey: 'eis.audit',
+        maxBytes: 65536,
+    );
+    DB::table('prc_desktop_download_tasks')->where('id', $staleTask->id)->update([
+        'status' => 'uploaded',
+        'uploaded_blob_id' => $staleBlob->id->value,
+        'uploaded_filename' => 'stale.pdf',
+        'uploaded_mime' => 'application/pdf',
+        'uploaded_size_bytes' => $staleBlob->sizeBytes,
+        'uploaded_sha256' => DB::raw("decode('".$staleBlob->hash->hex."', 'hex')"),
+    ]);
+    $staleLease = $staleCtx->lease();
+    $staleArtifact = new VerifiedArtifact(
+        reservation: new StorageReservationRequest(
+            id: $staleBlob->id,
+            domainId: $staleBlob->domainId,
+            ownerToken: $staleLease->token,
+            generation: $staleLease->generation,
+            byteUpperBound: max(1, $staleBlob->sizeBytes),
+            phase: StoragePhase::Download,
+            disk: $staleBlob->disk,
+            workId: $staleLease->workId->value,
+            attemptId: $staleLease->attemptId,
+        ),
+        hash: $staleBlob->hash,
+        sizeBytes: $staleBlob->sizeBytes,
+    );
+    $staleResult = new DownloadResult(
+        head: $staleHead,
+        artifact: $staleArtifact,
+        metadata: new SourceDocumentMetadata('stale.pdf', 'application/pdf'),
+        preCataloguedBlob: $staleBlob,
+    );
+    app(WorkFinalizer::class)->finish($staleLease, new StageSucceeded($staleResult));
+    expect((int) DB::table('prc_documents')->where('id', $f->document->id)->value('current_version_id'))->toBe($r4['version_id']);
+});

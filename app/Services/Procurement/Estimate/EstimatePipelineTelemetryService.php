@@ -8,6 +8,7 @@ use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Models\Llm\LlmAccount;
 use App\Models\Procurement\Estimate\Estimate;
+use App\Services\Procurement\Process\Diagnostics\DesktopQueueInspector;
 use App\Settings\PipelineConcurrencySettings;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Query\Builder;
@@ -19,6 +20,8 @@ use Spatie\LaravelSettings\Exceptions\MissingSettings;
 /**
  * Read-only telemetry aggregator for the estimate pipeline control center UI.
  * Never mutates Process ledger tables or settings.
+ *
+ * @phpstan-import-type DesktopQueueReport from DesktopQueueInspector
  *
  * @phpstan-type ExtractionIssue array{run_id: string, work_id: string, document_id: int, stage: string, reason_code: string, timeout_phase: ?string, complexity_tier: ?string, source_pages: ?int, windows_complete: int, windows_total: int, publication_status: string, updated_at: string}
  */
@@ -65,7 +68,7 @@ final readonly class EstimatePipelineTelemetryService
      *     discrepancy_flagged_count: int,
      *     recent_discrepancy_estimates: list<array{id: int, estimate_number: ?string, total_amount: ?string, currency: ?string, procurement_id: ?int, document_id: ?int, updated_at: string}>,
      *     workstations: LengthAwarePaginator<int, array{id: string, name: string, route_profile_key: ?string, enabled: bool, is_online: bool, last_seen_at: ?string}>,
-     *     desktop_queue: array{pending: int, leased: int, uploaded: int, completed: int, failed: int, active_total: int},
+     *     desktop_queue: DesktopQueueReport,
      *     llm_accounts: LengthAwarePaginator<int, LlmAccount>,
      * }
      */
@@ -549,33 +552,10 @@ final readonly class EstimatePipelineTelemetryService
         return $typedPaginator;
     }
 
-    /** @return array{pending: int, leased: int, uploaded: int, completed: int, failed: int, active_total: int} */
+    /** @return DesktopQueueReport */
     private function desktopQueue(): array
     {
-        $queue = ['pending' => 0, 'leased' => 0, 'uploaded' => 0, 'completed' => 0, 'failed' => 0, 'active_total' => 0];
-
-        $rows = DB::table('prc_desktop_download_tasks')
-            ->selectRaw('status, count(*) AS total')
-            ->groupBy('status')
-            ->get();
-
-        foreach ($rows as $row) {
-            $status = self::str($row->status);
-            $count = self::int($row->total);
-            match ($status) {
-                'pending' => $queue['pending'] += $count,
-                'leased' => $queue['leased'] += $count,
-                'uploaded' => $queue['uploaded'] += $count,
-                'consumed', 'completed' => $queue['completed'] += $count,
-                'failed' => $queue['failed'] += $count,
-                default => null,
-            };
-            if (in_array($status, ['pending', 'leased', 'uploaded'], true)) {
-                $queue['active_total'] += $count;
-            }
-        }
-
-        return $queue;
+        return app(DesktopQueueInspector::class)->inspect();
     }
 
     /** @return LengthAwarePaginator<int, LlmAccount> */

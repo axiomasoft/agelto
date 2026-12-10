@@ -118,12 +118,22 @@ final readonly class IntentRepository
         };
         $head = LedgerRow::one("SELECT {$headColumn} FROM {$table} WHERE id = ?::{$idType}", [$subjectId])
             ?? throw new \LogicException('Pending intent subject disappeared.');
+        $headGeneration = $head->int('head_generation');
+        $nextId = $next->string('id');
         DB::update(
             "UPDATE prc_operation_intents SET state = 'active', expected_head_generation = ? WHERE id = ? AND state = 'pending'",
-            [$head->int('head_generation'), $next->string('id')],
+            [$headGeneration, $nextId],
         );
+        if ($stage === 'detail') {
+            DB::update(
+                "UPDATE prc_process_work
+                 SET input_payload = jsonb_set(input_payload, '{expected_head_generation}', to_jsonb(?::bigint))
+                 WHERE intent_id = ? AND stage = 'detail' AND state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')",
+                [$headGeneration, $nextId],
+            );
+        }
 
-        return $next->string('id');
+        return $nextId;
     }
 
     /** Новый intent этого subject/stage: active, если очередь пуста, иначе pending. */

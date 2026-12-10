@@ -172,8 +172,8 @@ final readonly class AdapterHealthSqlHelper
 
     private static function completedDesktopListingTask(string $taskId, string $ownerType, string $ownerId): bool
     {
-        $completedClause = "((t.status IN ('uploaded', 'consumed') AND t.uploaded_blob_id IS NOT NULL AND t.uploaded_sha256 IS NOT NULL)
-            OR (t.status = 'failed' AND t.transport_tier IS NOT NULL))";
+        $completedClause = "((t.status IN ('uploaded', 'consumed') AND t.uploaded_blob_id IS NOT NULL AND t.uploaded_sha256 IS NOT NULL AND t.uploaded_size_bytes > 0)
+            OR (t.status = 'failed' AND t.transport_tier IS NOT NULL AND COALESCE(t.error_code, '') NOT IN ('owner_terminal', 'superseded_reading')))";
 
         if ($ownerType === 'process_attempt') {
             return LedgerRow::one(
@@ -183,6 +183,7 @@ final readonly class AdapterHealthSqlHelper
                  WHERE t.id = ?
                    AND t.task_kind IN ('listing_csv', 'detail_part')
                    AND {$completedClause}
+                   AND t.created_at <= COALESCE(a.finished_at, clock_timestamp())
                    AND a.id = ?",
                 [$taskId, $ownerId],
             ) !== null;
@@ -197,6 +198,7 @@ final readonly class AdapterHealthSqlHelper
                  WHERE t.id = ?
                    AND t.task_kind IN ('listing_csv', 'detail_part')
                    AND {$completedClause}
+                   AND t.created_at <= COALESCE(a.finished_at, clock_timestamp())
                    AND o.id = ?",
                 [$taskId, $ownerId],
             ) !== null;

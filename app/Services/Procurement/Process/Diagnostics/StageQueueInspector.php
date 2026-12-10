@@ -19,11 +19,14 @@ use LogicException;
  *     stage: string,
  *     connection: string,
  *     queue: string,
- *     status: 'no_work'|'paused'|'active_backlog'|'unconsumed_queue'|'stalled_progress',
+ *     status: 'no_work'|'paused'|'waiting_remote_job'|'storage_unavailable'|'no_route'|'active_backlog'|'unconsumed_queue'|'stalled_progress',
  *     has_active_consumer: bool,
  *     processes: int,
  *     eligible_backlog: int,
  *     paused_count: int,
+ *     waiting_remote_job_count: int,
+ *     storage_unavailable_count: int,
+ *     no_route_count: int,
  *     oldest_eligible_age_seconds: int,
  * }>
  */
@@ -79,7 +82,7 @@ final readonly class StageQueueInspector
         $supervisors = $this->activeSupervisors();
         $pausedScopeSet = $this->pausedControlScopes();
         $heldStageSet = $this->heldHandlerStages();
-        [$eligibleByStage, $pausedByStage, $oldestAgeByStage] = $this->fetchStageWorkMetrics($pausedScopeSet, $heldStageSet);
+        [$eligibleByStage, $pausedByStage, $oldestAgeByStage, $waitingRemoteByStage, $storageUnavailableByStage, $noRouteByStage] = $this->fetchStageWorkMetrics($pausedScopeSet, $heldStageSet);
 
         $report = [];
         foreach ($routes as $route) {
@@ -88,6 +91,9 @@ final readonly class StageQueueInspector
             $hasActiveConsumer = $processes > 0;
             $eligibleBacklog = $eligibleByStage[$stage] ?? 0;
             $pausedCount = $pausedByStage[$stage] ?? 0;
+            $waitingRemoteCount = $waitingRemoteByStage[$stage] ?? 0;
+            $storageUnavailableCount = $storageUnavailableByStage[$stage] ?? 0;
+            $noRouteCount = $noRouteByStage[$stage] ?? 0;
             $oldestEligibleAgeSeconds = $eligibleBacklog > 0 ? ($oldestAgeByStage[$stage] ?? 0) : 0;
             $isStagePaused = $this->areScopesPaused($route->stage, $this->policy->stageScopes($route->stage), $pausedScopeSet, $heldStageSet);
             $stuckMinutes = $this->stageStuckMinutes($route->stage);
@@ -106,11 +112,17 @@ final readonly class StageQueueInspector
                     $hasActiveConsumer,
                     $supervisors !== [],
                     $isStalled,
+                    $waitingRemoteCount,
+                    $storageUnavailableCount,
+                    $noRouteCount,
                 ),
                 'has_active_consumer' => $hasActiveConsumer,
                 'processes' => $processes,
                 'eligible_backlog' => $eligibleBacklog,
                 'paused_count' => $pausedCount,
+                'waiting_remote_job_count' => $waitingRemoteCount,
+                'storage_unavailable_count' => $storageUnavailableCount,
+                'no_route_count' => $noRouteCount,
                 'oldest_eligible_age_seconds' => $oldestEligibleAgeSeconds,
             ];
         }
@@ -121,7 +133,7 @@ final readonly class StageQueueInspector
     /**
      * @param  array<string, true>  $pausedScopeSet
      * @param  array<string, true>  $heldStageSet
-     * @return array{0: array<string, int>, 1: array<string, int>, 2: array<string, int>}
+     * @return array{0: array<string, int>, 1: array<string, int>, 2: array<string, int>, 3: array<string, int>, 4: array<string, int>, 5: array<string, int>}
      */
     private function fetchStageWorkMetrics(array $pausedScopeSet, array $heldStageSet): array
     {
@@ -131,8 +143,14 @@ final readonly class StageQueueInspector
         $pausedByStage = [];
         /** @var array<string, int> $oldestAgeByStage */
         $oldestAgeByStage = [];
+        /** @var array<string, int> $waitingRemoteByStage */
+        $waitingRemoteByStage = [];
+        /** @var array<string, int> $storageUnavailableByStage */
+        $storageUnavailableByStage = [];
+        /** @var array<string, int> $noRouteByStage */
+        $noRouteByStage = [];
 
-        /** @var list<object{stage: mixed, cohort_key: mixed, due_count: mixed, paused_count: mixed, oldest_due_age_seconds: mixed}> $workRows */
+        /** @var list<object{stage: mixed, cohort_key: mixed, due_count: mixed, paused_count: mixed, waiting_remote_count: mixed, storage_unavailable_count: mixed, no_route_count: mixed, oldest_due_age_seconds: mixed}> $workRows */
         $workRows = DB::select("
             WITH work_flags AS (
                 SELECT
@@ -149,6 +167,9 @@ final readonly class StageQueueInspector
                         )
                     ) AS is_due,
                     (w.state = 'blocked' AND w.reason_code = 'paused') AS is_paused,
+                    (w.state = 'deferred' AND w.reason_code = 'waiting_remote_job' AND w.due_at > clock_timestamp()) AS is_waiting_remote,
+                    (w.state = 'deferred' AND w.reason_code = 'storage_unavailable' AND w.due_at > clock_timestamp()) AS is_storage_unavailable,
+                    (w.state = 'deferred' AND w.reason_code = 'no_route' AND w.due_at > clock_timestamp()) AS is_no_route,
                     EXTRACT(EPOCH FROM (clock_timestamp() - LEAST(w.created_at, w.updated_at))) AS age_seconds
                 FROM prc_process_work w
             )
@@ -157,6 +178,9 @@ final readonly class StageQueueInspector
                 cohort_key,
                 COUNT(*) FILTER (WHERE is_due) AS due_count,
                 COUNT(*) FILTER (WHERE is_paused) AS paused_count,
+                COUNT(*) FILTER (WHERE is_waiting_remote) AS waiting_remote_count,
+                COUNT(*) FILTER (WHERE is_storage_unavailable) AS storage_unavailable_count,
+                COUNT(*) FILTER (WHERE is_no_route) AS no_route_count,
                 COALESCE(MAX(age_seconds) FILTER (WHERE is_due)::int, 0) AS oldest_due_age_seconds
             FROM work_flags
             GROUP BY stage, cohort_key
@@ -167,11 +191,24 @@ final readonly class StageQueueInspector
             $cohort = DiagnosticValues::stringValue($row->cohort_key, 'work cohort_key');
             $dueCount = DiagnosticValues::integerValue($row->due_count, 'due work count');
             $pausedWorkCount = DiagnosticValues::integerValue($row->paused_count, 'paused work count');
+            $waitingRemote = DiagnosticValues::integerValue($row->waiting_remote_count, 'waiting remote work count');
+            $storageUnavailable = DiagnosticValues::integerValue($row->storage_unavailable_count, 'storage unavailable work count');
+            $noRoute = DiagnosticValues::integerValue($row->no_route_count, 'no route work count');
             $oldestDueAge = max(0, $this->signedIntegerValue($row->oldest_due_age_seconds, 'oldest due work age'));
 
             $stageCode = StageCode::tryFrom($stage);
             $isCohortPaused = $stageCode !== null
                 && $this->areScopesPaused($stageCode, $this->policy->workScopes($stageCode, $cohort), $pausedScopeSet, $heldStageSet);
+
+            if ($waitingRemote > 0) {
+                $waitingRemoteByStage[$stage] = ($waitingRemoteByStage[$stage] ?? 0) + $waitingRemote;
+            }
+            if ($storageUnavailable > 0) {
+                $storageUnavailableByStage[$stage] = ($storageUnavailableByStage[$stage] ?? 0) + $storageUnavailable;
+            }
+            if ($noRoute > 0) {
+                $noRouteByStage[$stage] = ($noRouteByStage[$stage] ?? 0) + $noRoute;
+            }
 
             if ($isCohortPaused) {
                 $pausedByStage[$stage] = ($pausedByStage[$stage] ?? 0) + $dueCount + $pausedWorkCount;
@@ -186,11 +223,11 @@ final readonly class StageQueueInspector
             }
         }
 
-        return [$eligibleByStage, $pausedByStage, $oldestAgeByStage];
+        return [$eligibleByStage, $pausedByStage, $oldestAgeByStage, $waitingRemoteByStage, $storageUnavailableByStage, $noRouteByStage];
     }
 
     /**
-     * @return 'no_work'|'paused'|'active_backlog'|'unconsumed_queue'|'stalled_progress'
+     * @return 'no_work'|'paused'|'waiting_remote_job'|'storage_unavailable'|'no_route'|'active_backlog'|'unconsumed_queue'|'stalled_progress'
      */
     private function classifyStageStatus(
         int $eligibleBacklog,
@@ -199,9 +236,25 @@ final readonly class StageQueueInspector
         bool $hasActiveConsumer,
         bool $hasSupervisors,
         bool $isStalled,
+        int $waitingRemoteCount = 0,
+        int $storageUnavailableCount = 0,
+        int $noRouteCount = 0,
     ): string {
         if ($eligibleBacklog === 0) {
-            return ($pausedCount > 0 || $isStagePaused) ? 'paused' : 'no_work';
+            if ($pausedCount > 0 || $isStagePaused) {
+                return 'paused';
+            }
+            if ($storageUnavailableCount > 0) {
+                return 'storage_unavailable';
+            }
+            if ($noRouteCount > 0) {
+                return 'no_route';
+            }
+            if ($waitingRemoteCount > 0) {
+                return 'waiting_remote_job';
+            }
+
+            return 'no_work';
         }
 
         if (! $hasActiveConsumer && ($hasSupervisors || ! $isStalled)) {

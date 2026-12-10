@@ -27,6 +27,7 @@ use App\Exceptions\Procurement\Prepare\PreparationRecipeMismatch;
 use App\Exceptions\Procurement\Prepare\ToolCleanupUnconfirmed;
 use App\Exceptions\Procurement\Prepare\ToolUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Document\PrepareSourceRepository;
@@ -100,19 +101,29 @@ final readonly class PrepareHandler implements StageHandler
             return UnsupportedFormatStrategy::outcomeForEvidence($source->head, $metadataEvidence);
         }
 
-        $sheetFilter = new SpreadsheetSheetFilter;
-        $rulesHash = PrepareReuseService::computeEffectiveRulesHash($sheetFilter);
+        try {
+            $sheetFilter = new SpreadsheetSheetFilter;
+            $rulesHash = PrepareReuseService::computeEffectiveRulesHash($sheetFilter);
 
-        if ($progress->sourceHash === null) {
-            $reused = ($this->reuse ?? new PrepareReuseService)->findReusable(
-                source: $source,
-                preparationRecipeHash: $input->preparationRecipeHash,
-                expectedRulesHash: $rulesHash,
-                policy: $this->policy,
-            );
-            if ($reused !== null && ! $this->shouldSkipGsfxContainerReuse($version, $reused->meta)) {
-                return new StageSucceeded($reused);
+            if ($progress->sourceHash === null) {
+                $reused = ($this->reuse ?? new PrepareReuseService)->findReusable(
+                    source: $source,
+                    preparationRecipeHash: $input->preparationRecipeHash,
+                    expectedRulesHash: $rulesHash,
+                    policy: $this->policy,
+                );
+                if ($reused !== null && ! $this->shouldSkipGsfxContainerReuse($version, $reused->meta)) {
+                    return new StageSucceeded($reused);
+                }
             }
+        } catch (PolicyUnavailableException $failure) {
+            ProcessLog::deliveryWarning('prepare_policy_unavailable', [
+                'stage' => 'prepare',
+                'document_version_id' => $input->documentVersionId,
+                'reason' => $failure->getMessage(),
+            ]);
+
+            return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         }
 
         // Admit the operation and reserve the workspace FIRST before staging/downloading from S3.
@@ -191,6 +202,14 @@ final readonly class PrepareHandler implements StageHandler
             }
 
             return $outcome;
+        } catch (PolicyUnavailableException $failure) {
+            ProcessLog::deliveryWarning('prepare_policy_unavailable', [
+                'stage' => 'prepare',
+                'document_version_id' => $input->documentVersionId,
+                'reason' => $failure->getMessage(),
+            ]);
+
+            return new StageDeferred(DeferralReason::DependencyUnavailable, new RetryAt($this->clock->dbNow()->value->modify('+30 seconds')));
         } catch (ToolCleanupUnconfirmed $failure) {
             ProcessLog::deliveryWarning('prepare_blocked', [
                 'stage' => 'prepare',

@@ -27,6 +27,7 @@ use App\Dto\Procurement\Document\Prepare\UnprocessableDocumentResult;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Execution\StoreWorkData;
 use App\Dto\Procurement\Process\Inputs\PrepareInput;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
@@ -41,6 +42,8 @@ use App\Enums\Procurement\Document\UnprocessableReason;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\StageCode;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
 use App\Models\User;
@@ -77,14 +80,17 @@ use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Settings\DocumentAcquisitionSettings;
 use App\Settings\EstimateParsingSettings;
 use Database\Seeders\ParsingDictionarySeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Spatie\LaravelSettings\Exceptions\MissingSettings;
 use Tests\Support\Doubles\DefaultEnvTargetSelector;
 use Tests\Support\ProcessCore\AiFixtures;
 use Tests\Support\ProcessCore\DocumentStorageFixtures;
@@ -1266,4 +1272,73 @@ test('PrepareFinalizer сохраняет null rules_hash, nested GSFX пров�
     } finally {
         @unlink($xlsxTmpSnapshot);
     }
+});
+
+test('D2: MissingSettings сохраняет дефолт первого развёртывания, а QueryException приводит к PolicyUnavailableException без платного запуска', function (): void {
+    $queryFailure = new QueryException(
+        'pgsql',
+        'SELECT * FROM settings',
+        [],
+        new PDOException('connection lost'),
+    );
+
+    // 1. MissingSettings -> true (совместимость первого развёртывания).
+    app()->forgetInstance(EstimateParsingSettings::class);
+    app()->bind(EstimateParsingSettings::class, static function (): never {
+        throw MissingSettings::create(EstimateParsingSettings::class, ['enable_content_hash_reuse'], 'loading');
+    });
+    expect((new PrepareReuseService)->isEnabled())->toBeTrue()
+        ->and(app(AnalysisReuseService::class)->isEnabled())->toBeTrue();
+
+    // 2. QueryException -> PolicyUnavailableException (не подменяется на true и не пишет fallback rules_hash).
+    app()->forgetInstance(EstimateParsingSettings::class);
+    app()->bind(EstimateParsingSettings::class, static function () use ($queryFailure): never {
+        throw $queryFailure;
+    });
+    expect(fn () => (new PrepareReuseService)->isEnabled())
+        ->toThrow(PolicyUnavailableException::class)
+        ->and(fn () => app(AnalysisReuseService::class)->isEnabled())
+        ->toThrow(PolicyUnavailableException::class);
+
+    app()->forgetInstance(DocumentAcquisitionSettings::class);
+    app()->bind(DocumentAcquisitionSettings::class, static function () use ($queryFailure): never {
+        throw $queryFailure;
+    });
+    expect(fn () => PrepareReuseService::computeEffectiveRulesHash())
+        ->toThrow(PolicyUnavailableException::class);
+
+    // 3. PrepareHandler при QueryException возвращает StageDeferred(DependencyUnavailable), не записывая fallback rules_hash.
+    $domain = DocumentStorageFixtures::domain(1073741824, 'prepare-d2');
+    $tmp = DocumentStorageFixtures::domain(2147483647, 'prepare-d2-tmp');
+    config()->set('documents.prepare.durable_domain', DB::table('prc_storage_domains')->where('id', $domain->value)->value('domain_key'));
+    config()->set('documents.prepare.temporary_domain', DB::table('prc_storage_domains')->where('id', $tmp->value)->value('domain_key'));
+    config()->set('documents.prepare.disk', 'local');
+    $policy = app(PreparePolicy::class);
+    $doc = DocumentStorageFixtures::document();
+    $rev = DocumentStorageFixtures::observe(new DocumentHead($doc->id, 1, null), DocumentStorageFixtures::upload('%PDF-1.7 d2-test', $domain));
+    $work = new WorkId(LedgerFixtures::uuid());
+    $input = new PrepareInput($rev->id, $policy->hash);
+    DB::transaction(fn () => app(WorkStoreRepository::class)->storeWork(new StoreWorkData(
+        id: $work,
+        input: $input,
+        inputRevision: $rev->head->generation,
+        intentId: null,
+        cohortKey: 'manual',
+        platformId: null,
+        originRunId: null,
+        priority: 100,
+        eventId: LedgerFixtures::uuid(),
+        projectionMessageId: LedgerFixtures::uuid(),
+    )));
+    ExecutionFixtures::authority([StageCode::Prepare]);
+    $lease = FinalizeFixtures::running($work);
+    $outcome = app(PrepareHandler::class)->execute($input, app(ExecutionContextFactory::class)->open($lease));
+    expect($outcome)->toBeInstanceOf(StageDeferred::class)
+        ->and($outcome->reason)->toBe(DeferralReason::DependencyUnavailable)
+        ->and(DB::table('prc_document_representations')->where('document_version_id', $rev->id)->count())->toBe(0);
+
+    // Восстанавливаем биндинги настроек.
+    app()->forgetInstance(EstimateParsingSettings::class);
+    app()->forgetInstance(DocumentAcquisitionSettings::class);
+    unset(app()[EstimateParsingSettings::class], app()[DocumentAcquisitionSettings::class]);
 });

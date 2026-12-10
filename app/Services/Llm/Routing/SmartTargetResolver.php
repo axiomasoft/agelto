@@ -397,7 +397,7 @@ final readonly class SmartTargetResolver
                 title: "Ошибка авторизации аккаунта {$account->label}",
                 details: "HTTP {$httpStatus} ({$reason}) — аккаунт переведён в auth_expired.",
             );
-        } elseif (in_array($classification->kind, [ProviderErrorKind::TransientRateLimit, ProviderErrorKind::ServiceUnavailable], true)) {
+        } elseif ($classification->kind->isTransient()) {
             $cooldownSeconds = max(1, $classification->retryAfterSeconds ?? $routingSettings['account_cooldown_default_seconds']);
             $this->accounts->applyTransientCooldown(
                 accountId: $account->id,
@@ -413,6 +413,10 @@ final readonly class SmartTargetResolver
             // Never fail over to another account when outcome is Unknown (may already have billed),
             // FileProcessing (needs prescribed delay), or payload-level rejection/split.
             return null;
+        }
+
+        if ($classification->kind->shouldDeactivateAccount()) {
+            $this->pauseAnalysisIfNoActiveAccounts($account, $classification, $httpStatus, $clock);
         }
 
         if ($failoverRequest === null) {
@@ -1460,10 +1464,21 @@ final readonly class SmartTargetResolver
     ): AllTargetsExhausted {
         $nextRetryAt = $this->estimateNextRetryAt($allTargets, $clock);
         $pendingDocuments = 0;
+        $pausedScopes = [];
         if ($this->incidents !== null) {
             try {
+                if (! LlmAccount::query()->where('locally_enabled', true)->where('status', 'active')->exists()) {
+                    $pausedScopes = $this->incidents->pauseAnalysisScopes(
+                        'Нет активных LLM-ключей для анализа — автоматическая пауза.'
+                    );
+                }
+            } catch (\Throwable) {
+                // Auto-pause must never suppress incident opening or alerting.
+            }
+
+            try {
                 $pendingDocuments = $this->incidents->countPendingDocuments();
-                $this->incidents->openAllRoutesExhausted([
+                $evidence = [
                     'doc_type' => $request->docType,
                     'purpose' => $request->purposeValue,
                     'tier' => $request->tierValue,
@@ -1471,7 +1486,11 @@ final readonly class SmartTargetResolver
                     'policy_count' => $policies->count(),
                     'rejection_count' => count($rejections),
                     'next_retry_at' => $nextRetryAt->toIso8601String(),
-                ]);
+                ];
+                if ($pausedScopes !== []) {
+                    $evidence['paused_scopes'] = implode(',', $pausedScopes);
+                }
+                $this->incidents->openAllRoutesExhausted($evidence);
             } catch (\Throwable) {
                 // Incident logging must never suppress AllTargetsExhausted return/alerting.
             }
@@ -1488,7 +1507,60 @@ final readonly class SmartTargetResolver
                 'rejections' => $rejections,
                 'account_summaries' => $accountSummaries,
                 'pending_documents' => $pendingDocuments,
+                'paused_scopes' => $pausedScopes,
             ],
+        );
+    }
+
+    private function pauseAnalysisIfNoActiveAccounts(
+        LlmAccount $account,
+        ProviderErrorClassification $classification,
+        int $httpStatus,
+        CarbonImmutable $clock,
+    ): void {
+        if (LlmAccount::query()->where('locally_enabled', true)->where('status', 'active')->exists()) {
+            return;
+        }
+
+        $reasonCode = $classification->providerCode ?? $classification->kind->value;
+        $pauseReason = sprintf(
+            'Нет активных LLM-ключей после %s (%s, HTTP %d) — анализ поставлен на паузу.',
+            $account->label,
+            $reasonCode,
+            $httpStatus,
+        );
+
+        $pausedScopes = [];
+        if ($this->incidents !== null) {
+            try {
+                $pausedScopes = $this->incidents->pauseAnalysisScopes($pauseReason);
+            } catch (\Throwable) {
+                // Auto-pause must never block incident opening.
+            }
+
+            try {
+                $evidence = [
+                    'trigger_account_id' => $account->id,
+                    'trigger_account_label' => $account->label,
+                    'error_kind' => $classification->kind->value,
+                    'error_code' => $reasonCode,
+                    'http_status' => $httpStatus,
+                    'occurred_at' => $clock->toIso8601String(),
+                ];
+                if ($pausedScopes !== []) {
+                    $evidence['paused_scopes'] = implode(',', $pausedScopes);
+                }
+                $this->incidents->openAllRoutesExhausted($evidence);
+            } catch (\Throwable) {
+                // Incident recording must never break failure handling.
+            }
+        }
+
+        $scopesNote = $pausedScopes !== [] ? ' Приостановлены scopes: '.implode(', ', $pausedScopes).'.' : '';
+        $this->alerts?->notifySpendGuardPaused(
+            dedupKey: 'no_active_llm_accounts',
+            title: 'Нет активных LLM-ключей — процесс анализа поставлен на паузу',
+            details: "Последний активный ключ «{$account->label}» деактивирован (HTTP {$httpStatus}, {$reasonCode}).{$scopesNote}",
         );
     }
 

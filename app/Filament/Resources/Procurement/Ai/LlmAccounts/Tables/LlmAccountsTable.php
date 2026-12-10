@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Procurement\Ai\LlmAccounts\Tables;
 
+use App\Filament\Resources\Procurement\Ai\LlmAccounts\Actions\ActivateLlmAccountUiAction;
 use App\Filament\Resources\Procurement\Ai\LlmAccounts\Actions\RecordAccountTopUpUiAction;
 use App\Filament\Resources\Procurement\Ai\LlmAccounts\Schemas\LlmAccountForm;
 use App\Models\Llm\LlmAccount;
@@ -106,6 +107,7 @@ final class LlmAccountsTable
                     ->label('Локально разрешён'),
             ])
             ->recordActions([
+                ActivateLlmAccountUiAction::make(),
                 RecordAccountTopUpUiAction::make(),
                 ViewAction::make(),
                 EditAction::make(),

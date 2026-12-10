@@ -28,6 +28,7 @@ use App\Exceptions\Procurement\Parsing\ParsingRuleSetDisabled;
 use App\Exceptions\Procurement\Parsing\ParsingRuleSetUnavailable;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Document\DocumentCatalogRepository;
 use App\Repositories\Procurement\Document\DocumentReferenceLocks;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
@@ -96,6 +97,24 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             throw new \InvalidArgumentException('Detail checkpoint required.');
         }
         $this->parts->progress($input, $progress);
+        if ($progress->desktopTaskId !== null) {
+            $desktopTasks = app(DesktopDownloadTaskRepository::class);
+            if ($progress->desktopTaskRejected) {
+                $desktopTasks->markDetailTaskRejectedForProcurementLocked(
+                    $input->procurementId,
+                    StageCode::Detail->value,
+                    $progress->desktopTaskId,
+                    'detail_part_partial',
+                    'Detail part parsed as incomplete; slot released for next logical attempt.',
+                );
+            } else {
+                $desktopTasks->markDetailTaskConsumedForProcurementLocked(
+                    $input->procurementId,
+                    StageCode::Detail->value,
+                    $progress->desktopTaskId,
+                );
+            }
+        }
     }
 
     public function storeResult(WorkInput $input, ValidatedStageResult $result): array
@@ -125,8 +144,18 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         ),
             new LockedProcurement($identity, $p, $tx->string('id')),
             processRunId: AcquisitionProvenance::runFor($input), observedAt: $observedAt);
-        $this->common->process($p, new CommonInfoSnapshot(isset($complete['attributes']) ? DetailSnapshotStatus::Complete : DetailSnapshotStatus::Incomplete,
-            new CommonInfoData(extension: $s->extension, financingRows: $s->financing, items: $s->items), $s->parties, isset($complete['parties'])));
+        $hasItemsPart = $this->hasPart($s, 'items');
+        $hasFinancingPart = $this->hasPart($s, 'financing');
+        $itemsComplete = $hasItemsPart ? isset($complete['items']) : isset($complete['attributes']);
+        $financingComplete = $hasFinancingPart ? isset($complete['financing']) : isset($complete['attributes']);
+        $this->common->process($p, new CommonInfoSnapshot(
+            status: isset($complete['attributes']) ? DetailSnapshotStatus::Complete : DetailSnapshotStatus::Incomplete,
+            commonInfo: new CommonInfoData(extension: $s->extension, financingRows: $s->financing, items: $s->items),
+            parties: $s->parties,
+            partiesComplete: isset($complete['parties']),
+            itemsComplete: $itemsComplete,
+            financingComplete: $financingComplete,
+        ));
         if (isset($complete['events'])) {
             $patterns = $this->resolveEventPatterns($s->identity, $p->id);
             $this->events->storePrepared(procurement: $p, entries: $s->events, patterns: $patterns);
@@ -146,6 +175,13 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
             [$p->id],
         )?->string('intent_id') ?? $input->intentId->value;
         $this->parts->progress($input, $result->progress);
+        if ($result->desktopTaskId !== null) {
+            app(DesktopDownloadTaskRepository::class)->markDetailTaskConsumedForProcurementLocked(
+                $input->procurementId,
+                StageCode::Detail->value,
+                $result->desktopTaskId,
+            );
+        }
         if ($activeIntentId !== $input->intentId->value) {
             $this->parts->saveRequest($p->id, $input->expectedHeadGeneration, new ProcessUuid($activeIntentId), $request);
         }
@@ -170,6 +206,17 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         }
 
         return $complete;
+    }
+
+    private function hasPart(ProcurementSnapshot $snapshot, string $name): bool
+    {
+        foreach ($snapshot->parts as $part) {
+            if ($part->name === $name) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

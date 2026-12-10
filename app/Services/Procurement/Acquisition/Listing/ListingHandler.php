@@ -59,13 +59,24 @@ final readonly class ListingHandler implements StageHandler
             $split = $this->partitioner->split(cursor: $task->rootCursor,
                 allocatedPartitions: $this->store->allocatedPartitions($input->crawlBlockId));
 
-            return new StageSucceeded(new ListingResult(task: $task, page: $page, split: $split, activeRulesHash: $this->activeRulesHash));
+            return new StageSucceeded(new ListingResult(
+                task: $task,
+                page: $page,
+                split: $split,
+                activeRulesHash: $this->activeRulesHash,
+                desktopTaskId: $result->desktopTaskId?->value,
+            ));
         }
         if (! $page->assessment->usable()) {
             // Invalid response cannot advance cursor or masquerade as a completed page.
             return new StageBlocked(BlockedReason::HandlerHold);
         }
 
-        return new StageSucceeded(new ListingResult($task, $page, activeRulesHash: $this->activeRulesHash));
+        return new StageSucceeded(new ListingResult(
+            task: $task,
+            page: $page,
+            activeRulesHash: $this->activeRulesHash,
+            desktopTaskId: $result->desktopTaskId?->value,
+        ));
     }
 }

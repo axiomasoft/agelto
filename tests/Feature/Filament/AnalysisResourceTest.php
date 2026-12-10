@@ -12,6 +12,7 @@ use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ListAnalyses;
 use App\Filament\Resources\Procurement\Ai\Analyses\Pages\ViewAnalysis;
+use App\Filament\Resources\Procurement\Ai\Analyses\RelationManagers\CorrectionsRelationManager;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
@@ -19,6 +20,7 @@ use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Correction;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\User;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Symfony\Component\DomCrawler\Crawler;
@@ -93,17 +95,42 @@ test('оператор видит v2 классификацию и backend-ре�
     Livewire::test(ViewAnalysis::class, ['record' => $analysis->getKey()])
         ->assertSuccessful()
         ->assertActionHidden('finalPrompt')
+        ->assertSee('Полный результат')
         ->assertSee('Что найдено в документе')
         ->assertSee('Смета на строительные работы')
+        ->assertSee('Оценка количества страниц')
+        ->assertSee('Дальнейшая обработка')
         ->assertSee('Доступен разбор документа')
-        ->assertSee('строительство');
+        ->assertSee('строительство')
+        ->assertDontSee('"schema_version"')
+        ->assertDontSee('"analyzer_available"');
+});
+
+test('карточка показывает данные публикации смет с подписями', function (): void {
+    actingAs(analysisResourceOperator());
+    $runId = '20c1325a-6191-46cf-9ebe-6a9cabb1793c';
+    $checksum = hash('sha256', 'analysis publication');
+    $analysis = Analysis::factory()->create([
+        'step' => AnalysisStep::Extraction,
+        'document_type' => AiDocumentType::Estimate->value,
+        'result' => ['schema_version' => 3, 'analysis_run_id' => $runId, 'publication_digest' => $checksum],
+    ]);
+
+    Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
+        ->assertSuccessful()
+        ->assertSee('Публикация смет')
+        ->assertSee('Идентификатор прогона')
+        ->assertSee($runId)
+        ->assertSee('Контрольная сумма публикации')
+        ->assertSee($checksum)
+        ->assertDontSee('"publication_digest"');
 });
 
 test('точный тег-якорь и поиск summary/tag не захватывают неактивные прогоны', function (): void {
     actingAs(analysisResourceOperator());
 
     $target = screeningAnalysis([
-        'result' => screeningEnvelope(summary: 'Уникальная смета для поиска', tags: ['якорь']),
+        'result' => screeningEnvelope(summary: 'Уникальная смета для поиска', tags: ['якорь', 'стройка']),
     ]);
     $other = screeningAnalysis([
         'result' => screeningEnvelope(summary: 'Другой документ', tags: ['другое']),
@@ -126,7 +153,9 @@ test('точный тег-якорь и поиск summary/tag не захват
         ->assertCanNotSeeTableRecords([$other, $superseded]);
 
     $detail = get(AnalysisResource::getUrl('view', ['record' => $target]))->assertOk();
-    $tagLink = (new Crawler($detail->getContent()))->selectLink('якорь')->link()->getUri();
+    $links = new Crawler($detail->getContent());
+    expect($links->selectLink('стройка')->count())->toBe(1);
+    $tagLink = $links->selectLink('якорь')->link()->getUri();
     get($tagLink)->assertOk()
         ->assertSee('.table.records.'.$target->id.'"', escape: false)
         ->assertDontSee('.table.records.'.$other->id.'"', escape: false)
@@ -190,8 +219,10 @@ test('legacy или повреждённый envelope показывает place
 
     Livewire::test(ViewAnalysis::class, ['record' => $analysis->getKey()])
         ->assertSuccessful()
-        ->assertSee('Сводка по документу отсутствует')
-        ->assertSee('устаревший');
+        ->assertSee('Результат сохранён в неподдерживаемом или повреждённом формате.')
+        ->assertDontSee('устаревший')
+        ->callAction(TestAction::make('downloadOriginalResult')->schemaComponent('result_unreadable'))
+        ->assertFileDownloaded("analysis-{$analysis->id}-result.json");
 });
 
 test('summary с HTML-подобным текстом экранируется при показе', function (): void {
@@ -262,6 +293,15 @@ test('оператор атомарно проверяет и отклоняет
         ->assertNotified('Коррекция сохранена');
     expect($analysis->refresh()->review_status->value)->toBe('rejected')
         ->and(Correction::query()->where('analysis_id', $analysis->id)->count())->toBe(1);
+    Livewire::test(CorrectionsRelationManager::class, ['ownerRecord' => $analysis, 'pageClass' => ViewAnalysis::class])
+        ->assertSee('Исправления анализа')
+        ->assertSee('Причина исправления')
+        ->assertSee('Другая причина')
+        ->assertSee('Описание ошибки')
+        ->assertSee('Проверить классификацию')
+        ->assertSee('Только этот документ')
+        ->assertSee('Не применено')
+        ->assertSee('Добавлено');
 
     $reader = User::factory()->create();
     $reader->assignRole(AnalystRole::class);

@@ -7,10 +7,7 @@ namespace App\Filament\Resources\Procurement\Ai\Analyses\Schemas;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisStatus;
 use App\Enums\Procurement\Ai\AnalysisStep;
-use App\Enums\Procurement\Ai\EstimateCardinality;
 use App\Enums\Procurement\Ai\ReviewStatus;
-use App\Enums\Procurement\Ai\ScreeningDecisionReason;
-use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Estimate\EstimateValidationStatus;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
 use App\Filament\Resources\Procurement\Ai\Fixtures\FixtureResource;
@@ -94,61 +91,6 @@ class AnalysisInfolist
                             ->badge(),
                     ])
                     ->columns(3),
-                Section::make('Что найдено в документе')
-                    ->columns(3)
-                    ->schema([
-                        TextEntry::make('screening_summary')
-                            ->label('О чём документ')
-                            ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->summary)
-                            ->placeholder('Сводка по документу отсутствует')
-                            ->columnSpanFull(),
-                        TextEntry::make('screening_cardinality')
-                            ->label('Количество смет')->formatStateUsing(AdminPresentation::formatter(EstimateCardinality::class))
-                            ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->estimateCardinality->value)
-                            ->badge()
-                            ->placeholder('—'),
-                        TextEntry::make('screening_confidence')
-                            ->label('Уверенность')
-                            ->state(static fn (Analysis $record): ?string => self::confidence($record))
-                            ->placeholder('—'),
-                        TextEntry::make('screening_note')
-                            ->label('Примечание классификации')
-                            ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->classificationNote)
-                            ->placeholder('—'),
-                        RepeatableEntry::make('screening_tag_anchors')
-                            ->label('Теги')
-                            ->state(static fn (Analysis $record): array => self::tagAnchors($record))
-                            ->schema([
-                                TextEntry::make('tag')
-                                    ->label('Тег')
-                                    ->badge()
-                                    ->url(static fn (string $state): ?string => $canListAnalyses
-                                        ? AnalysisResource::getUrl('index', ['filters' => ['screening_tag' => ['value' => $state]]])
-                                        : null),
-                            ])
-                            ->placeholder('—')
-                            ->columnSpanFull(),
-                    ])
-                    ->columnSpanFull(),
-                Section::make('Дальнейшая обработка')
-                    ->columns(3)
-                    ->schema([
-                        TextEntry::make('screening_disposition')
-                            ->label('Решение по документу')->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
-                            ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->disposition->value)
-                            ->badge()
-                            ->placeholder('—'),
-                        TextEntry::make('screening_reason')
-                            ->label('Причина')->formatStateUsing(AdminPresentation::formatter(ScreeningDecisionReason::class))
-                            ->state(static fn (Analysis $record): ?string => $record->storedScreeningResult()?->decision->reason->value)
-                            ->badge()
-                            ->placeholder('—'),
-                        TextEntry::make('screening_extraction_dispatched')
-                            ->label('Разбор поставлен в очередь')
-                            ->state(static fn (Analysis $record): ?string => self::extractionDispatched($record))
-                            ->placeholder('—'),
-                    ])
-                    ->columnSpanFull(),
                 Section::make('Сметы и диагностика')
                     ->columnSpanFull()
                     ->collapsible()
@@ -157,13 +99,7 @@ class AnalysisInfolist
                             ->label('Последняя ошибка')
                             ->placeholder('-')
                             ->columnSpanFull(),
-                        TextEntry::make('result')
-                            ->label('Полный результат (JSON)')
-                            ->state(static fn (Analysis $record): ?string => $record->result === null
-                                ? null
-                                : json_encode($record->result->toArray(), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE))
-                            ->placeholder('-')
-                            ->columnSpanFull(),
+                        AnalysisResultSection::make($canListAnalyses),
                         RepeatableEntry::make('estimates')
                             ->label('Сметы')
                             ->schema([
@@ -193,31 +129,6 @@ class AnalysisInfolist
             && Document::query()->procurementCatalog()->whereKey($document->id)->exists()
             ? DocumentResource::getUrl('view', ['record' => $document])
             : null;
-    }
-
-    private static function confidence(Analysis $record): ?string
-    {
-        $confidence = $record->storedScreeningResult()?->confidence;
-
-        return $confidence === null ? null : number_format($confidence * 100, 1).'%';
-    }
-
-    /**
-     * @return list<array{tag: string}>
-     */
-    private static function tagAnchors(Analysis $record): array
-    {
-        $screening = $record->storedScreeningResult();
-        $tags = $screening === null ? [] : $screening->tags;
-
-        return array_map(static fn (string $tag): array => ['tag' => $tag], $tags);
-    }
-
-    private static function extractionDispatched(Analysis $record): ?string
-    {
-        $value = $record->storedScreeningResult()?->decision->extractionDispatched;
-
-        return $value === null ? null : ($value ? 'да' : 'нет');
     }
 
     private static function lifecycle(Analysis $record): string

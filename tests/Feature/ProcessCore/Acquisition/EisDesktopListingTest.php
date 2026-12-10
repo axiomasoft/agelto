@@ -788,8 +788,14 @@ test('detail_part не помечается consumed до успешного р�
     expect($transportOutcome)->toBeInstanceOf(TransportSucceeded::class)
         ->and(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('uploaded');
 
-    // Вызов EisDetailSource::fetchPart() после успешного разбора помечает задачу consumed.
+    // Вызов EisDetailSource::fetchPart() возвращает DetailFetched с desktopTaskId, сохраняя задачу uploaded
+    // до транзакционного подтверждения checkpoint/финализации владельца (T1).
     $parsedOutcome = $source->fetchPart($request, 'common-info', $ctx);
     expect($parsedOutcome)->toBeInstanceOf(DetailFetched::class)
-        ->and(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('consumed');
+        ->and($parsedOutcome->desktopTaskId?->value)->toBe($goodTask->id)
+        ->and(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('uploaded');
+
+    // Потребление через transport->consume переводит задачу в consumed.
+    $transport->consume($parsedOutcome->desktopTaskId);
+    expect(DB::table('prc_desktop_download_tasks')->where('id', $goodTask->id)->value('status'))->toBe('consumed');
 });

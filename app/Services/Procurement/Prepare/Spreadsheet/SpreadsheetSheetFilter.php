@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Prepare\Spreadsheet;
 
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
@@ -261,6 +263,13 @@ final class SpreadsheetSheetFilter
                 $regex !== [] ? $regex : self::DEFAULT_REGEX_PATTERNS,
                 $this->mergeAliases(self::DEFAULT_SMETA_RU_SHEETS, $smeta),
             ];
+        } catch (QueryException $failure) {
+            $sqlState = (string) $failure->getCode();
+            if ($sqlState === '42P01' || str_contains($failure->getMessage(), 'does not exist')) {
+                return [self::DEFAULT_EXACT_CI, self::DEFAULT_REGEX_PATTERNS, self::DEFAULT_SMETA_RU_SHEETS];
+            }
+
+            throw new PolicyUnavailableException('Unable to read excel_service_sheets dictionary from database.', previous: $failure);
         } catch (\Throwable) {
             return [self::DEFAULT_EXACT_CI, self::DEFAULT_REGEX_PATTERNS, self::DEFAULT_SMETA_RU_SHEETS];
         }

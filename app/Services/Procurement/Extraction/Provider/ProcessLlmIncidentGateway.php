@@ -4,10 +4,17 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Procurement\Process\Authority\ScopeDefinition;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\DocumentStatus;
+use App\Enums\Procurement\Process\Governance\ControlChangeStatus;
+use App\Enums\Procurement\Process\Governance\ControlMode;
+use App\Enums\Procurement\Process\Governance\ScopeKind;
+use App\Enums\Procurement\Process\Core\StageCode;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Process\ControlScope;
+use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Authority\IncidentRepository;
 use App\Services\Llm\Contracts\LlmIncidentGateway;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -20,9 +27,16 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
 {
     private const string EXHAUSTED_FINGERPRINT_KEY = 'llm_all_routes_exhausted:v1';
 
+    /** @var list<StageCode> */
+    private const array ANALYSIS_STAGES = [
+        StageCode::Screening,
+        StageCode::Extraction,
+    ];
+
     public function __construct(
         private IncidentRepository $incidents,
         private ProcessTransaction $transactions,
+        private ControlRepository $controls,
     ) {}
 
     public function openAllRoutesExhausted(array $evidence): void
@@ -73,5 +87,51 @@ final readonly class ProcessLlmIncidentGateway implements LlmIncidentGateway
             ])
             ->where('failed_permanently', false)
             ->count();
+    }
+
+    public function pauseAnalysisScopes(string $reason): array
+    {
+        $definitions = [
+            new ScopeDefinition(ScopeKind::System, ScopeKind::System->value, null),
+            new ScopeDefinition(ScopeKind::Documents, ScopeKind::Documents->value, ScopeKind::System->value),
+        ];
+        $stageScopeKeys = [];
+        foreach (self::ANALYSIS_STAGES as $stage) {
+            $scopeKey = ScopeKind::Documents->value.':stage:'.$stage->value;
+            $stageScopeKeys[] = $scopeKey;
+            $definitions[] = new ScopeDefinition(ScopeKind::Stage, $scopeKey, ScopeKind::Documents->value);
+        }
+
+        $safeReason = mb_substr(trim($reason) !== '' ? trim($reason) : 'no_active_llm_accounts', 0, 200);
+
+        $this->transactions->run(function () use ($definitions): void {
+            $this->controls->ensureScopes($definitions);
+        });
+
+        return $this->transactions->run(function () use ($stageScopeKeys, $safeReason): array {
+            $paused = [];
+            foreach ($stageScopeKeys as $scopeKey) {
+                $row = ControlScope::query()->where('scope_key', $scopeKey)->first();
+                if ($row === null || $row->desired_mode === ControlMode::Paused) {
+                    continue;
+                }
+
+                $result = $this->controls->setMode(
+                    scopeKey: $scopeKey,
+                    mode: ControlMode::Paused,
+                    changedBy: null,
+                    reason: $safeReason,
+                    expectedVersion: $row->control_version,
+                    eventId: ProcessUuid::random(),
+                    projectionMessageId: ProcessUuid::random(),
+                );
+
+                if ($result->status === ControlChangeStatus::Applied) {
+                    $paused[] = $scopeKey;
+                }
+            }
+
+            return $paused;
+        });
     }
 }

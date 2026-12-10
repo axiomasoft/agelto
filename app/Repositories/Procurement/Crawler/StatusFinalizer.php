@@ -12,6 +12,7 @@ use App\Dto\Procurement\Process\Inputs\WorkInput;
 use App\Dto\Procurement\Process\Outcomes\StageCheckpoint;
 use App\Dto\Procurement\Process\Outcomes\ValidatedStageResult;
 use App\Models\Procurement\Procurement;
+use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Services\Procurement\Acquisition\Detail\DetailValueCodec;
@@ -76,6 +77,13 @@ final readonly class StatusFinalizer implements StageResultRepository
             [$result->snapshot->sourceRevision, $result->observedAt->format('Y-m-d H:i:s.uP'), $p->id, $intent->value]);
         if (DB::update("UPDATE prc_operation_intents SET state='terminal' WHERE id=? AND state='active'", [$activeIntentId]) !== 1) {
             throw new \LogicException('Status intent fence failed.');
+        }
+        if ($result->desktopTaskId !== null) {
+            app(DesktopDownloadTaskRepository::class)->markDetailTaskConsumedForProcurementLocked(
+                $input->procurementId,
+                'status_refresh',
+                $result->desktopTaskId,
+            );
         }
 
         return [];

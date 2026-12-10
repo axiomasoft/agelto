@@ -62,9 +62,36 @@ final readonly class RefreshRepository
         if ($limit < 1 || $limit > 100) {
             throw new \InvalidArgumentException('Invalid refresh scan bound.');
         }
-        $rows = LedgerRow::all("SELECT p.id FROM prc_procurements p WHERE p.next_status_due_at<=clock_timestamp()
-            OR EXISTS(SELECT 1 FROM prc_operation_intents i WHERE i.subject_kind='prc_procurements' AND i.subject_id=p.id::text
-                AND i.stage='detail' AND i.state='terminal' AND i.next_due_at<=clock_timestamp()) ORDER BY p.id LIMIT ?", [$limit]);
+        $rows = LedgerRow::all("SELECT p.id FROM prc_procurements p
+            WHERE EXISTS (
+                SELECT 1 FROM prc_operation_intents tpl
+                JOIN prc_process_work w ON w.intent_id = tpl.id
+                WHERE tpl.subject_kind = 'prc_procurements' AND tpl.subject_id = p.id::text
+                  AND tpl.stage = 'detail' AND tpl.state = 'terminal' AND w.state = 'succeeded'
+            )
+            AND (
+                (
+                    p.next_status_due_at <= clock_timestamp()
+                    AND NOT EXISTS (
+                        SELECT 1 FROM prc_operation_intents a
+                        WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = p.id::text
+                          AND a.stage = 'status_refresh' AND a.state IN ('active', 'pending')
+                    )
+                )
+                OR (
+                    EXISTS (
+                        SELECT 1 FROM prc_operation_intents i
+                        WHERE i.subject_kind = 'prc_procurements' AND i.subject_id = p.id::text
+                          AND i.stage = 'detail' AND i.state = 'terminal' AND i.next_due_at <= clock_timestamp()
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM prc_operation_intents a
+                        WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = p.id::text
+                          AND a.stage = 'detail' AND a.state IN ('active', 'pending')
+                    )
+                )
+            )
+            ORDER BY p.id LIMIT ?", [$limit]);
         $works = [];
         foreach ($rows as $row) {
             foreach ([$this->scheduleDetail($row->int('id')), $this->scheduleStatus($row->int('id'))] as $work) {

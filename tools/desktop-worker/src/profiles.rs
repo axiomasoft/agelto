@@ -335,6 +335,28 @@ pub async fn is_profile_running(
     })
 }
 
+fn ensure_nested_object<'a>(
+    map: &'a mut serde_json::Map<String, Value>,
+    path: &[&str],
+    profile_name: &str,
+) -> Result<&'a mut serde_json::Map<String, Value>> {
+    let mut current = map;
+    for &key in path {
+        let entry = current.entry(key.to_string()).or_insert_with(|| json!({}));
+        if entry.is_null() {
+            *entry = json!({});
+        }
+        ensure!(
+            entry.is_object(),
+            "refusing to overwrite non-object '{key}' section in Preferences for profile '{profile_name}'"
+        );
+        current = entry
+            .as_object_mut()
+            .context("expected JSON object in Preferences")?;
+    }
+    Ok(current)
+}
+
 pub fn ensure_profile_download_preferences(path: &Path, name: &str) -> Result<()> {
     valid_name(name)?;
     let root = profile_root(path, name);
@@ -376,20 +398,33 @@ pub fn ensure_profile_download_preferences(path: &Path, name: &str) -> Result<()
     };
     let before = Value::Object(prefs_map.clone());
 
-    let download_entry = prefs_map
-        .entry("download".to_string())
-        .or_insert_with(|| json!({}));
-    if download_entry.is_null() {
-        *download_entry = json!({});
-    }
-    ensure!(
-        download_entry.is_object(),
-        "refusing to overwrite non-object download section in Preferences for profile '{name}'"
-    );
-    if let Some(dl_obj) = download_entry.as_object_mut() {
-        dl_obj.insert("default_directory".to_string(), json!(downloads_dir));
-        dl_obj.insert("prompt_for_download".to_string(), json!(false));
-    }
+    let dl_obj = ensure_nested_object(&mut prefs_map, &["download"], name)?;
+    dl_obj.insert("default_directory".to_string(), json!(downloads_dir));
+    dl_obj.insert("prompt_for_download".to_string(), json!(false));
+
+    // Оптимизация ресурсоёмкости и отключение шума/уведомлений без затирания посторонних секций.
+    let content_settings = ensure_nested_object(
+        &mut prefs_map,
+        &["profile", "default_content_setting_values"],
+        name,
+    )?;
+    content_settings.insert("notifications".to_string(), json!(2));
+    content_settings.insert("popups".to_string(), json!(2));
+    content_settings.insert("geolocation".to_string(), json!(2));
+    content_settings.insert("media_stream_mic".to_string(), json!(2));
+    content_settings.insert("media_stream_camera".to_string(), json!(2));
+
+    let browser_obj = ensure_nested_object(&mut prefs_map, &["browser"], name)?;
+    browser_obj.insert("check_default_browser".to_string(), json!(false));
+
+    let translate_obj = ensure_nested_object(&mut prefs_map, &["translate"], name)?;
+    translate_obj.insert("enabled".to_string(), json!(false));
+
+    let net_obj = ensure_nested_object(&mut prefs_map, &["net"], name)?;
+    net_obj.insert("network_prediction_options".to_string(), json!(2));
+
+    let bg_obj = ensure_nested_object(&mut prefs_map, &["background_mode"], name)?;
+    bg_obj.insert("enabled".to_string(), json!(false));
 
     let after = Value::Object(prefs_map);
     if !prefs_path.exists() || before != after {
@@ -478,6 +513,22 @@ pub fn build_launch_args(
     let mut args = vec![
         format!("--user-data-dir={}", root.join("data").display()),
         "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "--disable-background-networking".to_string(),
+        "--disable-component-update".to_string(),
+        "--disable-sync".to_string(),
+        "--metrics-recording-only".to_string(),
+        "--disable-breakpad".to_string(),
+        "--disable-domain-reliability".to_string(),
+        "--no-pings".to_string(),
+        "--disable-notifications".to_string(),
+        "--mute-audio".to_string(),
+        "--disable-gpu".to_string(),
+        "--disable-dev-shm-usage".to_string(),
+        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,AudioServiceOutOfProcess".to_string(),
+        "--disk-cache-size=33554432".to_string(),
+        "--media-cache-size=8388608".to_string(),
+        "--window-size=1280,800".to_string(),
     ];
     match local_proxy {
         Ok(Some(port)) => {
@@ -497,7 +548,7 @@ pub fn build_launch_args(
         }
         Ok(None) | Err(_) => {}
     }
-    args.push("chrome://extensions/".to_string());
+    args.push("about:blank".to_string());
     Ok(args)
 }
 
@@ -2038,8 +2089,54 @@ mod tests {
         assert_eq!(updated["safebrowsing"]["enhanced"], json!(true));
         assert_eq!(updated["browser"]["show_home_button"], json!(true));
         assert_eq!(updated["browser"]["custom_flag"], json!("keep-me"));
+        assert_eq!(updated["browser"]["check_default_browser"], json!(false));
         assert_eq!(updated["profile"]["name"], json!("Operator Profile"));
+        assert_eq!(
+            updated["profile"]["default_content_setting_values"]["notifications"],
+            json!(2)
+        );
+        assert_eq!(
+            updated["profile"]["default_content_setting_values"]["popups"],
+            json!(2)
+        );
+        assert_eq!(updated["translate"]["enabled"], json!(false));
+        assert_eq!(updated["net"]["network_prediction_options"], json!(2));
+        assert_eq!(updated["background_mode"]["enabled"], json!(false));
         assert!(is_profile_tier2_download_dir_effective(&db, "pxm-1"));
+    }
+
+    #[test]
+    fn build_launch_args_includes_optimization_flags_without_headless_or_automation() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("jobs.sqlite");
+        let args = build_launch_args(&db, "pxm-opt", true, Ok(Some(18080))).unwrap();
+
+        for required in [
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-sync",
+            "--disable-notifications",
+            "--mute-audio",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--disk-cache-size=33554432",
+            "--media-cache-size=8388608",
+            "--proxy-server=http://127.0.0.1:18080",
+            "about:blank",
+        ] {
+            assert!(
+                args.iter().any(|a| a == required),
+                "missing expected launch flag: {required}"
+            );
+        }
+        for forbidden in ["--headless", "--enable-automation", "--disable-extensions"] {
+            assert!(
+                !args.iter().any(|a| a.starts_with(forbidden)),
+                "forbidden launch flag present: {forbidden}"
+            );
+        }
     }
 
     #[test]

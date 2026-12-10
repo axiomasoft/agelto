@@ -10,7 +10,10 @@ use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\SecretRedactor;
 use Illuminate\Support\Str;
 
-/** @phpstan-import-type StageQueueReport from StageQueueInspector */
+/**
+ * @phpstan-import-type StageQueueReport from StageQueueInspector
+ * @phpstan-import-type DesktopQueueReport from DesktopQueueInspector
+ */
 final readonly class ProcessDiagnosticsInspector
 {
     public function __construct(
@@ -19,6 +22,7 @@ final readonly class ProcessDiagnosticsInspector
         private StageQueueInspector $stageQueues,
         private ?RedisMemoryInspector $redisMemory = null,
         private ?PlatformCertificateCheck $certificates = null,
+        private ?DesktopQueueInspector $desktopQueues = null,
     ) {}
 
     /**
@@ -44,6 +48,7 @@ final readonly class ProcessDiagnosticsInspector
             'handler_holds' => $this->handlerHolds(...),
             'daemon_health' => $this->daemonHealth(...),
             'stage_queues' => $this->stageQueueCoverage(...),
+            'desktop_queue' => $this->desktopQueueFindings(...),
             'redis_memory' => $this->redisMemory(...),
             'ca_cert_expiring' => $this->caCertificates(...),
         ];
@@ -202,5 +207,17 @@ final readonly class ProcessDiagnosticsInspector
     public function inspectStageQueues(): array
     {
         return $this->stageQueues->inspectStageQueues();
+    }
+
+    /** @return array<string, string> */
+    public function desktopQueueFindings(): array
+    {
+        return ($this->desktopQueues ?? app(DesktopQueueInspector::class))->findings();
+    }
+
+    /** @return DesktopQueueReport */
+    public function inspectDesktopQueue(): array
+    {
+        return ($this->desktopQueues ?? app(DesktopQueueInspector::class))->inspect();
     }
 }

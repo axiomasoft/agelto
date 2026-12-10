@@ -19,6 +19,7 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Repositories\Procurement\Crawler\DetailSnapshotRepository;
 use App\Repositories\Procurement\Crawler\RefreshRepository;
+use App\Repositories\Procurement\Document\DesktopDownloadTaskRepository;
 use App\Services\Procurement\Platform\Contracts\StatusSource;
 use App\Services\Procurement\Platform\FetchOutcomeBridge;
 use App\Services\Procurement\Process\Contracts\StageHandler;
@@ -48,9 +49,17 @@ final readonly class StatusRefreshHandler implements StageHandler
             throw new \LogicException('Status identity mismatch.');
         }
         if (! $fetched->snapshot->complete()) {
+            if ($fetched->desktopTaskId !== null) {
+                app(DesktopDownloadTaskRepository::class)->markUploadedRejected(
+                    $fetched->desktopTaskId->value,
+                    'status_refresh_incomplete',
+                    'Status refresh snapshot was incomplete.',
+                );
+            }
+
             return new StageBlocked(BlockedReason::PolicyReview);
         }
 
-        return new StageSucceeded(new StatusResult($fetched->snapshot, new \DateTimeImmutable));
+        return new StageSucceeded(new StatusResult($fetched->snapshot, new \DateTimeImmutable, desktopTaskId: $fetched->desktopTaskId?->value));
     }
 }

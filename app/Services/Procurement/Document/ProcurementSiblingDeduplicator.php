@@ -9,6 +9,7 @@ use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\IntentRepository;
@@ -54,8 +55,10 @@ final readonly class ProcurementSiblingDeduplicator
             $settings = $this->settings ?? app(EstimateParsingSettings::class);
 
             return $settings->enable_sibling_format_dedup;
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings) {
             return true;
+        } catch (QueryException $failure) {
+            throw new PolicyUnavailableException('Unable to read sibling dedup policy from database.', previous: $failure);
         }
     }
 

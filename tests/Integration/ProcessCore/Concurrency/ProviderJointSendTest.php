@@ -376,6 +376,8 @@ test('Proxyma latest-start истёкший после commit не отправ�
     $now = PHP_INT_MAX;
     expect(fn () => $claim->transport->sendOnce($f->wire))->toThrow(LogicException::class, 'expired')
         ->and(DB::table('pxm_permits')->sole()->state)->toBe('unknown_after_authorization')
+        ->and(DB::table('pxm_permits')->sole()->lease_released_at)->not->toBeNull()
+        ->and(DB::table('pxm_budgets')->sum('inflight'))->toBe(0)
         ->and(DB::table('pxm_attempts')->sole()->dispatch_outcome)->toBe('not_dispatched')
         ->and(DB::table('llm_provider_calls')->whereNotNull('send_claimed_at')->count())->toBe(1)
         ->and(DB::table('llm_budget_reservations')->sole()->state)->toBe('reserved')

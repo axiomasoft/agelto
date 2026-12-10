@@ -10,8 +10,11 @@ use App\Enums\Procurement\Process\Core\StageCode;
 
 final readonly class StatusResult implements ValidatedStageResult
 {
-    public function __construct(public ProcurementSnapshot $snapshot, public \DateTimeImmutable $observedAt)
-    {
+    public function __construct(
+        public ProcurementSnapshot $snapshot,
+        public \DateTimeImmutable $observedAt,
+        public ?string $desktopTaskId = null,
+    ) {
         if (! $snapshot->complete() || $snapshot->title === '' || $snapshot->sourceStage === '') {
             throw new \InvalidArgumentException('Incomplete status observation.');
         }

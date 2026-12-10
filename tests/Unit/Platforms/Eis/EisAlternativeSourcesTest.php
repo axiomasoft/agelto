@@ -104,8 +104,14 @@ XML;
         $parsed = (new EisXmlNoticeParser)->parse($xml, $identity);
         self::assertNotNull($parsed);
         self::assertTrue($parsed['complete']);
+        self::assertFalse($parsed['itemsComplete']);
+        self::assertFalse($parsed['financingComplete']);
+        self::assertFalse($parsed['stageConfirmed']);
         self::assertTrue($parsed['partiesComplete']);
         self::assertTrue($parsed['documentsComplete']);
+        self::assertSame(1, $parsed['documentsStats']['excludedByPolicy']);
+        self::assertSame(0, $parsed['documentsStats']['skipped']);
+        self::assertSame(0, $parsed['documentsStats']['conflicting']);
         self::assertSame('Капитальный ремонт кровли здания школы № 12', $parsed['title']);
         self::assertSame('12500450.50', $parsed['commonInfo']->initialPrice);
         $extension = $parsed['commonInfo']->extension;
@@ -193,5 +199,188 @@ XML;
         $invalid['detail_transport'] = 'unsupported';
         $this->expectException(InvalidPlatformDefinition::class);
         new EisPolicy(new Repository(['platforms' => ['eis' => $invalid]]));
+    }
+
+    public function test_xml_notice_parser_distinguishes_missing_partial_conflicting_and_provably_empty_documents(): void
+    {
+        $identity = new SourceIdentity(
+            new PlatformCode('eis'),
+            new SourceIdentifierType('registry:44fz'),
+            new SourceIdentifierValue('0338200009125000001'),
+        );
+        $parser = new EisXmlNoticeParser;
+
+        // 1. Missing attachmentsInfo container => NOT documentsComplete
+        $withoutDocs = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<epNotificationEF2020>
+  <commonInfo>
+    <purchaseNumber>0338200009125000001</purchaseNumber>
+    <purchaseObjectInfo>Ремонт крыши</purchaseObjectInfo>
+  </commonInfo>
+  <maxPrice>100000.00</maxPrice>
+</epNotificationEF2020>
+XML;
+        $parsedMissing = $parser->parse($withoutDocs, $identity);
+        self::assertNotNull($parsedMissing);
+        self::assertTrue($parsedMissing['complete']);
+        self::assertFalse($parsedMissing['documentsComplete']);
+        self::assertFalse($parsedMissing['documentsStats']['containerPresent']);
+
+        // 2. Provably empty container <attachmentsInfo/> => documentsComplete = true, 0 docs
+        $emptyDocs = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<epNotificationEF2020>
+  <commonInfo>
+    <purchaseNumber>0338200009125000001</purchaseNumber>
+    <purchaseObjectInfo>Ремонт крыши</purchaseObjectInfo>
+  </commonInfo>
+  <maxPrice>100000.00</maxPrice>
+  <attachmentsInfo/>
+</epNotificationEF2020>
+XML;
+        $parsedEmpty = $parser->parse($emptyDocs, $identity);
+        self::assertNotNull($parsedEmpty);
+        self::assertTrue($parsedEmpty['documentsComplete']);
+        self::assertTrue($parsedEmpty['documentsStats']['containerPresent']);
+        self::assertSame(0, $parsedEmpty['documentsStats']['raw']);
+        self::assertSame([], $parsedEmpty['documents']);
+
+        // 3. One valid + one malformed attachment (missing URL) => documentsComplete = false
+        $partialDocs = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<epNotificationEF2020>
+  <commonInfo>
+    <purchaseNumber>0338200009125000001</purchaseNumber>
+    <purchaseObjectInfo>Ремонт крыши</purchaseObjectInfo>
+  </commonInfo>
+  <maxPrice>100000.00</maxPrice>
+  <attachmentsInfo>
+    <attachmentInfo>
+      <publishedContentId>DOC1</publishedContentId>
+      <fileName>Смета.xlsx</fileName>
+      <url>https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=DOC1</url>
+    </attachmentInfo>
+    <attachmentInfo>
+      <publishedContentId>DOC2</publishedContentId>
+      <fileName>Поврежденный.pdf</fileName>
+    </attachmentInfo>
+  </attachmentsInfo>
+</epNotificationEF2020>
+XML;
+        $parsedPartial = $parser->parse($partialDocs, $identity);
+        self::assertNotNull($parsedPartial);
+        self::assertFalse($parsedPartial['documentsComplete']);
+        self::assertSame(1, $parsedPartial['documentsStats']['accepted']);
+        self::assertSame(1, $parsedPartial['documentsStats']['skipped']);
+
+        // 4. Identical duplicate => deduplicated cleanly; conflicting duplicate => documentsComplete = false
+        $dupDocs = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<epNotificationEF2020>
+  <commonInfo>
+    <purchaseNumber>0338200009125000001</purchaseNumber>
+    <purchaseObjectInfo>Ремонт крыши</purchaseObjectInfo>
+  </commonInfo>
+  <maxPrice>100000.00</maxPrice>
+  <attachmentsInfo>
+    <attachmentInfo>
+      <publishedContentId>DOC1</publishedContentId>
+      <fileName>Смета.xlsx</fileName>
+      <url>https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=DOC1</url>
+    </attachmentInfo>
+    <attachmentInfo>
+      <publishedContentId>DOC1</publishedContentId>
+      <fileName>Смета.xlsx</fileName>
+      <url>https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=DOC1</url>
+    </attachmentInfo>
+  </attachmentsInfo>
+</epNotificationEF2020>
+XML;
+        $parsedDup = $parser->parse($dupDocs, $identity);
+        self::assertNotNull($parsedDup);
+        self::assertTrue($parsedDup['documentsComplete']);
+        self::assertCount(1, $parsedDup['documents']);
+        self::assertSame(1, $parsedDup['documentsStats']['duplicates']);
+
+        $conflictDocs = str_replace('<fileName>Смета.xlsx</fileName>', '<fileName>Другой.xlsx</fileName>', $dupDocs);
+        $conflictDocs = preg_replace('/Другой\.xlsx/', 'Смета.xlsx', $conflictDocs, 1) ?? $conflictDocs;
+        $parsedConflict = $parser->parse($conflictDocs, $identity);
+        self::assertNotNull($parsedConflict);
+        self::assertFalse($parsedConflict['documentsComplete']);
+        self::assertSame(1, $parsedConflict['documentsStats']['conflicting']);
+    }
+
+    public function test_rss_listing_parser_reports_defects_and_keeps_deterministic_fingerprints(): void
+    {
+        $parser = new EisRssListingParser;
+
+        // 1. Genuinely empty channel
+        $empty = '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Empty</title></channel></rss>';
+        $emptyResult = $parser->parseDetailed($empty);
+        self::assertNotNull($emptyResult);
+        self::assertSame(0, $emptyResult->rawCount);
+        self::assertSame(0, $emptyResult->acceptedCount);
+        self::assertFalse($emptyResult->hasDefects());
+
+        // 2. Unrecognized items must NOT look like an empty channel
+        $unrecognized = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item><title>Unknown item 1</title><description>no number</description></item>
+  <item><title>Unknown item 2</title><description>still no number</description></item>
+</channel></rss>
+XML;
+        $unrecResult = $parser->parseDetailed($unrecognized);
+        self::assertNotNull($unrecResult);
+        self::assertSame(2, $unrecResult->rawCount);
+        self::assertSame(0, $unrecResult->acceptedCount);
+        self::assertSame(2, $unrecResult->rejectedCount);
+        self::assertTrue($unrecResult->hasDefects());
+        self::assertSame(2, $unrecResult->rejectionReasons['missing_reg_number'] ?? 0);
+
+        // 3. Missing date is rejected (never synthesized from current clock)
+        $noDate = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>№ 0338200009125000001</title>
+    <link>https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0338200009125000001</link>
+    <description>Наименование объекта закупки: Без даты</description>
+  </item>
+</channel></rss>
+XML;
+        $noDateResult = $parser->parseDetailed($noDate);
+        self::assertNotNull($noDateResult);
+        self::assertSame(1, $noDateResult->rejectedCount);
+        self::assertSame(1, $noDateResult->rejectionReasons['missing_date'] ?? 0);
+        self::assertTrue($noDateResult->hasDefects());
+
+        // 4. Exact duplicate is clean, fingerprints are deterministic across parses
+        $validWithExactDup = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>№ 0338200009125000001</title>
+    <link>https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0338200009125000001</link>
+    <pubDate>Tue, 08 Dec 2026 10:15:00 +0300</pubDate>
+    <description><![CDATA[Наименование объекта закупки: Ремонт фасада<br/>Этап размещения: Подача заявок<br/>Начальная цена контракта: 4 500 000,00]]></description>
+  </item>
+  <item>
+    <title>№ 0338200009125000001</title>
+    <link>https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0338200009125000001</link>
+    <pubDate>Tue, 08 Dec 2026 10:15:00 +0300</pubDate>
+    <description><![CDATA[Наименование объекта закупки: Ремонт фасада<br/>Этап размещения: Подача заявок<br/>Начальная цена контракта: 4 500 000,00]]></description>
+  </item>
+</channel></rss>
+XML;
+        $r1 = $parser->parseDetailed($validWithExactDup);
+        $r2 = $parser->parseDetailed($validWithExactDup);
+        self::assertNotNull($r1);
+        self::assertNotNull($r2);
+        self::assertFalse($r1->hasDefects());
+        self::assertSame(1, $r1->acceptedCount);
+        self::assertSame(1, $r1->duplicateCount);
+        self::assertSame($r1->summaries->items[0]->fingerprint->hex, $r2->summaries->items[0]->fingerprint->hex);
     }
 }

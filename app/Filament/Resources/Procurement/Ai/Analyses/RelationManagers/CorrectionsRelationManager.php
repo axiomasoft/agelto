@@ -10,7 +10,6 @@ use App\Filament\Resources\Procurement\Ai\Analyses\Related\CorrectionResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\Correction;
 use Filament\Resources\RelationManagers\RelationManager;
-use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -28,43 +27,48 @@ class CorrectionsRelationManager extends RelationManager
 
     protected static string $relationship = 'corrections';
 
+    protected static ?string $title = 'Исправления анализа';
+
     public function table(Table $table): Table
     {
         return $table
             ->modifyQueryUsing(static fn (Builder $query): Builder => $query->with('createdBy'))
             ->recordTitleAttribute('content')
+            ->emptyStateHeading('Исправлений пока нет')
             ->columns([
-                TextColumn::make('reason')->formatStateUsing(AdminPresentation::formatter(CorrectionReason::class))
+                TextColumn::make('reason')
+                    ->label('Причина исправления')
+                    ->formatStateUsing(AdminPresentation::formatter(CorrectionReason::class))
                     ->badge(),
                 TextColumn::make('field_path')
                     ->label('Поле результата')
-                    ->placeholder('весь документ')
+                    ->placeholder('Весь документ')
                     ->visibleFrom('md'),
                 TextColumn::make('content')
-                    ->label('Что не так')
+                    ->label('Описание ошибки')
                     ->wrap()
                     ->lineClamp(3)
                     ->tooltip(fn (?string $state): ?string => $state),
                 TextColumn::make('hint')
-                    ->label('Уточнение для инструкции')
-                    ->placeholder('-')
+                    ->label('Подсказка для повторного анализа')
+                    ->placeholder('—')
                     ->wrap()
                     ->lineClamp(3)
                     ->tooltip(fn (?string $state): ?string => $state)
                     ->visibleFrom('md'),
-                IconColumn::make('is_reusable')
-                    ->label('Использовать в похожих случаях')
-                    ->boolean(),
-                IconColumn::make('applied_at')
-                    ->label('Применена')
-                    ->state(fn (Correction $record): bool => $record->applied_at !== null)
-                    ->boolean(),
+                TextColumn::make('is_reusable')
+                    ->label('Область применения')
+                    ->formatStateUsing(static fn (bool $state): string => $state ? 'Документы этого типа' : 'Только этот документ'),
+                TextColumn::make('application_status')
+                    ->label('Статус применения')
+                    ->state(static fn (Correction $record): string => $record->applied_at === null ? 'Не применено' : 'Применено'),
                 TextColumn::make('createdBy.name')
                     ->label('Автор')
                     ->placeholder('-')
                     ->visibleFrom('md'),
                 TextColumn::make('created_at')
-                    ->dateTime()
+                    ->label('Добавлено')
+                    ->dateTime('d.m.Y H:i')
                     ->sortable(),
             ])
             ->filters([

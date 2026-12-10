@@ -10,6 +10,7 @@ use App\Dto\Procurement\Prepare\Archive\ArchiveBudget;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Enums\Procurement\Document\RepresentationKind;
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
@@ -52,8 +53,10 @@ final readonly class PrepareReuseService
             $settings = $this->settings ?? app(EstimateParsingSettings::class);
 
             return $settings->enable_content_hash_reuse;
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings) {
             return true;
+        } catch (QueryException $failure) {
+            throw new PolicyUnavailableException('Unable to read prepare reuse policy from database.', previous: $failure);
         }
     }
 
@@ -78,7 +81,9 @@ final readonly class PrepareReuseService
                 'prepare_artifact_max_bytes' => $acq->prepare_artifact_max_bytes,
                 'prepare_quality_threshold' => $acq->prepare_quality_threshold,
             ];
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings) {
+        } catch (QueryException $failure) {
+            throw new PolicyUnavailableException('Unable to read document acquisition policy from database.', previous: $failure);
         }
 
         $normExt = array_values(array_filter(array_map(

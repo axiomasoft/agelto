@@ -197,7 +197,54 @@ test('process:diagnostics --json выводит валидный JSON без о�
 
     expect($decoded['status'])->toBe('alert')
         ->and($decoded['count'])->toBeGreaterThanOrEqual(1)
-        ->and($decoded['findings'])->toHaveKey('stale_outbox');
+        ->and($decoded['findings'])->toHaveKey('stale_outbox')
+        ->and($decoded)->toHaveKeys(['stage_queues', 'desktop_queue']);
+    Http::assertNothingSent();
+});
+
+test('O1: process:diagnostics --json идемпотентен в режиме чтения, различает waiting_remote_job/storage_unavailable и разбивает desktop_queue по task_kind', function (): void {
+    Http::fake();
+    ['work' => $work] = ProjectionFixtures::workInRun();
+    DB::table('prc_process_work')->where('id', $work->value->value)->update([
+        'state' => 'deferred',
+        'reason_code' => 'waiting_remote_job',
+        'due_at' => DB::raw("clock_timestamp() + interval '5 minutes'"),
+    ]);
+
+    ['work' => $termWork] = ProjectionFixtures::workInRun();
+    DB::table('prc_process_work')->where('id', $termWork->value->value)->update([
+        'state' => 'cancelled',
+        'reason_code' => 'operator_cancel',
+    ]);
+    DB::table('prc_desktop_download_tasks')->insert([
+        'id' => (string) Str::uuid(),
+        'work_id' => $termWork->value->value,
+        'task_kind' => 'detail_part',
+        'platform_code' => 'eis',
+        'source_url' => 'https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=1',
+        'route_profile_key' => 'eis.audit',
+        'max_bytes' => 1048576,
+        'status' => 'pending',
+        'attempts' => 0,
+        'created_at' => DB::raw("clock_timestamp() - interval '2 minutes'"),
+        'updated_at' => DB::raw("clock_timestamp() - interval '2 minutes'"),
+    ]);
+
+    expect(Artisan::call('process:diagnostics', ['--json' => true]))->toBe(0);
+    $first = json_decode(trim(Artisan::output()), true, 16, JSON_THROW_ON_ERROR);
+    expect(Artisan::call('process:diagnostics', ['--json' => true]))->toBe(0);
+    $second = json_decode(trim(Artisan::output()), true, 16, JSON_THROW_ON_ERROR);
+
+    expect($first['desktop_queue']['by_kind'])->toHaveKeys(['document', 'listing_csv', 'detail_part'])
+        ->and($first['desktop_queue']['by_kind']['document']['pending'])->toBe(0)
+        ->and($first['desktop_queue']['by_kind']['detail_part']['pending'])->toBe(1)
+        ->and($first['desktop_queue']['by_kind']['detail_part']['terminal_owner_active'])->toBe(1)
+        ->and($first['desktop_queue']['terminal_owner_active'])->toBe(1)
+        ->and($first['findings'])->toHaveKey('desktop_terminal_owner_tasks')
+        ->and($first['stage_queues']['listing']['status'])->toBe('waiting_remote_job')
+        ->and($first['stage_queues']['listing']['waiting_remote_job_count'])->toBe(1)
+        ->and($second['status'])->toBe($first['status'])
+        ->and($second['desktop_queue']['terminal_owner_active'])->toBe(1);
     Http::assertNothingSent();
 });
 

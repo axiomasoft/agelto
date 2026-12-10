@@ -171,9 +171,18 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         }
         if (in_array($part, ['common-info', 'documents'], true)
             && in_array($this->policy->detailSourceMode, ['xml', 'xml_with_html_fallback'], true)) {
-            $xmlOutcome = $this->tryFetchPartFromXml($request, $part, $context);
-            if ($xmlOutcome !== null) {
-                return $xmlOutcome;
+            $resumeHtmlFallback = $this->policy->detailSourceMode === 'xml_with_html_fallback'
+                && $this->policy->detailTransport === 'desktop_browser'
+                && $context instanceof ExecutionContext
+                && $this->desktopTransport !== null
+                && $plans[$part] !== null
+                && $this->desktopTransport->hasActiveTaskForUrl($context, 'detail_part', $plans[$part]->url->reveal());
+
+            if (! $resumeHtmlFallback) {
+                $xmlOutcome = $this->tryFetchPartFromXml($request, $part, $context);
+                if ($xmlOutcome !== null) {
+                    return $xmlOutcome;
+                }
             }
         }
 
@@ -187,7 +196,11 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $responses[$part] = $response;
         }
         $outcome = $this->parse($request, $responses);
-        $this->settleDesktopTasks($desktopTaskId !== null ? [$desktopTaskId] : [], $outcome);
+        if ($outcome instanceof FetchItemRejected) {
+            $this->settleDesktopTasks($desktopTaskId !== null ? [$desktopTaskId] : [], $outcome);
+
+            return $outcome;
+        }
         if (! $outcome instanceof DetailFetched) {
             return $outcome;
         }
@@ -201,7 +214,7 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
         return new DetailFetched(new ProcurementSnapshot($s->identity, $s->title, $s->sourceStage,
             $s->parties, $s->items, $s->financing, $s->documents,
             array_values(array_filter($s->parts, static fn (SnapshotPart $p): bool => in_array($p->name, $names, true))),
-            $s->extension, $s->sourceRevision, $s->events, $s->results, initialPrice: $s->initialPrice));
+            $s->extension, $s->sourceRevision, $s->events, $s->results, initialPrice: $s->initialPrice), desktopTaskId: $desktopTaskId);
     }
 
     private function executePlan(
@@ -217,7 +230,17 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             && $this->desktopTransport !== null;
 
         if ($useDesktop) {
-            $ext = $tab === 'view-xml' ? 'xml' : 'html';
+            $isXml = $tab === 'view-xml';
+            $ext = $isXml ? 'xml' : 'html';
+            $stage = $request->statusOnly ? 'status_refresh' : 'detail';
+            $readingKey = hash('sha256', json_encode([
+                'v' => 1,
+                'stage' => $stage,
+                'identity' => $request->identity->toArray(),
+                'part' => $tab,
+                'representation' => $ext,
+                'url' => $plan->url->reveal(),
+            ], JSON_THROW_ON_ERROR));
             $outcome = $this->desktopTransport->fetch(
                 plan: $plan,
                 context: $context,
@@ -229,7 +252,15 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
                 pollDeferSeconds: $this->policy->detailDesktopPollDeferSeconds,
                 maxAttempts: $this->policy->detailDesktopMaxAttempts,
                 taskKind: 'detail_part',
-                allowHtml: true,
+                allowHtml: ! $isXml,
+                expectedFormat: $ext,
+                readingKey: $readingKey,
+                readingContext: [
+                    'stage' => $stage,
+                    'part' => $tab,
+                    'representation' => $ext,
+                    'purpose' => $request->statusOnly ? 'status_refresh' : 'detail',
+                ],
             );
         } else {
             $payload = new HttpRequestPayload(headers: [
@@ -577,57 +608,99 @@ final readonly class EisDetailSource implements DetailPartsSource, StatusSource
             $request->statusOnly ? TrafficClass::StatusRefresh : TrafficClass::Detail,
             IdempotencyClass::ReadOnly,
         );
-        $response = $this->executePlan($plan, 'view-xml', $request, $context);
+        $desktopTaskId = null;
+        $response = $this->executePlan($plan, 'view-xml', $request, $context, $desktopTaskId);
         if (! $response instanceof ResponseEnvelope) {
-            if ($response instanceof FetchDeferred && $response->reason === NetworkDeferralReason::WaitingRemoteJob) {
-                return $response;
-            }
-
-            return $this->policy->detailSourceMode === 'xml' ? $response : null;
+            // Do not silently swallow transport/capacity/pause/cooldown outcomes into HTML fallback.
+            return $response;
         }
         $body = $response->body instanceof DecodedTextBody ? $response->body->utf8 : '';
         $parsed = $response->status === 200
             ? (new EisXmlNoticeParser)->parse($body, $request->identity, $this->policy->documentHosts)
             : null;
         if ($parsed === null) {
-            return $this->policy->detailSourceMode === 'xml'
-                ? new FetchItemRejected(
-                    ItemFailureReason::ContractRejected,
-                    new ResponseAssessment(Completeness::Unavailable, AssessmentReason::SchemaMismatch, ContentHash::of($body)),
-                )
-                : null;
+            $outcome = new FetchItemRejected(
+                ItemFailureReason::ContractRejected,
+                new ResponseAssessment(Completeness::Unavailable, AssessmentReason::SchemaMismatch, ContentHash::of($body)),
+            );
+            $this->settleDesktopTasks($desktopTaskId !== null ? [$desktopTaskId] : [], $outcome);
+
+            return $this->policy->detailSourceMode === 'xml' ? $outcome : null;
         }
 
-        if ($part === 'common-info' && ! $parsed['complete'] && $this->policy->detailSourceMode === 'xml_with_html_fallback') {
-            return null;
+        if ($part === 'common-info') {
+            if ($request->statusOnly && ! $parsed['stageConfirmed']) {
+                if ($this->policy->detailSourceMode === 'xml_with_html_fallback') {
+                    if ($desktopTaskId !== null && $this->desktopTransport !== null) {
+                        $this->desktopTransport->consume($desktopTaskId);
+                    }
+
+                    return null;
+                }
+            }
+
+            // In fallback mode, use HTML for common-info whenever XML cannot prove full common-info
+            // (items/financing are not extracted by XML notice parser yet, or attributes/parties incomplete).
+            if (
+                $this->policy->detailSourceMode === 'xml_with_html_fallback'
+                && (! $parsed['complete'] || ! $parsed['partiesComplete'] || ! $parsed['itemsComplete'] || ! $parsed['financingComplete'])
+            ) {
+                if ($desktopTaskId !== null && $this->desktopTransport !== null) {
+                    $this->desktopTransport->consume($desktopTaskId);
+                }
+
+                return null;
+            }
         }
+
         if ($part === 'documents' && ! $parsed['documentsComplete'] && $this->policy->detailSourceMode === 'xml_with_html_fallback') {
+            if ($desktopTaskId !== null && $this->desktopTransport !== null) {
+                $this->desktopTransport->consume($desktopTaskId);
+            }
+
             return null;
         }
 
         $fetchedAt = new \DateTimeImmutable;
         $hash = ContentHash::of($body);
-        $parts = match ($part) {
-            'common-info' => [
-                new SnapshotPart('attributes', $parsed['complete'] ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
+        if ($part === 'common-info') {
+            $attributesComplete = $parsed['complete'] && (! $request->statusOnly || $parsed['stageConfirmed']);
+            $parts = [
+                new SnapshotPart('attributes', $attributesComplete ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
                 new SnapshotPart('parties', $parsed['partiesComplete'] ? Completeness::Complete : Completeness::Partial, true, $hash, $fetchedAt),
-            ],
-            default => [
-                new SnapshotPart('documents', $parsed['documentsComplete'] ? Completeness::Complete : Completeness::CompleteEmpty, true, $hash, $fetchedAt),
-            ],
-        };
+                new SnapshotPart('items', $parsed['itemsComplete'] ? ($parsed['commonInfo']->items === [] ? Completeness::CompleteEmpty : Completeness::Complete) : Completeness::Partial, false, $hash, $fetchedAt),
+                new SnapshotPart('financing', $parsed['financingComplete'] ? ($parsed['commonInfo']->financingRows === [] ? Completeness::CompleteEmpty : Completeness::Complete) : Completeness::Partial, false, $hash, $fetchedAt),
+            ];
+            $outcome = new DetailFetched(new ProcurementSnapshot(
+                identity: $request->identity,
+                title: $parsed['title'],
+                sourceStage: $request->statusOnly && ! $parsed['stageConfirmed'] ? '' : $parsed['stage'],
+                parties: $parsed['parties'],
+                items: $parsed['commonInfo']->items,
+                financing: $parsed['commonInfo']->financingRows,
+                documents: [],
+                parts: $parts,
+                extension: $parsed['commonInfo']->extension,
+                initialPrice: $parsed['commonInfo']->initialPrice,
+            ), desktopTaskId: $desktopTaskId);
+        } else {
+            $docCompleteness = $parsed['documentsComplete']
+                ? ($parsed['documents'] === [] ? Completeness::CompleteEmpty : Completeness::Complete)
+                : Completeness::Partial;
+            $outcome = new DetailFetched(new ProcurementSnapshot(
+                identity: $request->identity,
+                title: '',
+                sourceStage: '',
+                parties: [],
+                items: [],
+                financing: [],
+                documents: $parsed['documents'],
+                parts: [new SnapshotPart('documents', $docCompleteness, true, $hash, $fetchedAt)],
+                extension: null,
+                initialPrice: null,
+            ), desktopTaskId: $desktopTaskId);
+        }
 
-        return new DetailFetched(new ProcurementSnapshot(
-            identity: $request->identity,
-            title: $parsed['title'],
-            sourceStage: $parsed['stage'],
-            parties: $parsed['parties'],
-            items: $parsed['commonInfo']->items,
-            financing: $parsed['commonInfo']->financingRows,
-            documents: $part === 'documents' ? $parsed['documents'] : [],
-            parts: $parts,
-            extension: $parsed['commonInfo']->extension,
-            initialPrice: $parsed['commonInfo']->initialPrice,
-        ));
+        return $outcome;
     }
 }

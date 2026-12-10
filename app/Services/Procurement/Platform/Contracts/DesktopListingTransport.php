@@ -16,6 +16,9 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
  */
 interface DesktopListingTransport
 {
+    /**
+     * @param  array<string, mixed>  $readingContext
+     */
     public function fetch(
         OutboundRequestPlan $plan,
         ExecutionContext $context,
@@ -28,7 +31,12 @@ interface DesktopListingTransport
         int $maxAttempts = 3,
         string $taskKind = 'listing_csv',
         bool $allowHtml = false,
+        ?string $expectedFormat = null,
+        ?string $readingKey = null,
+        array $readingContext = [],
     ): TransportOutcome;
+
+    public function hasActiveTaskForUrl(ExecutionContext $context, string $taskKind, string $sourceUrl): bool;
 
     public function reject(ProcessUuid $taskId, string $errorCode, string $detail): void;
 

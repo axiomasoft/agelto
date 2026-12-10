@@ -35,10 +35,13 @@ final class AnalysisRepository
         private readonly ?DocumentPriorityScorer $priorityScorer = null,
     ) {}
 
-    /** @return list<PreparedAnalysisCandidate> Latest complete text for each unplanned current version. */
-    public function preparedBacklog(): array
+    /**
+     * @param  list<int>  $excludeVersionIds
+     * @return list<PreparedAnalysisCandidate> Latest complete text for each unplanned current version.
+     */
+    public function preparedBacklog(array $excludeVersionIds = [], int $limit = 50): array
     {
-        return $this->preparedCandidates();
+        return $this->preparedCandidates(excludeVersionIds: $excludeVersionIds, limit: $limit);
     }
 
     public function preparedCandidate(int $versionId): ?PreparedAnalysisCandidate
@@ -52,8 +55,11 @@ final class AnalysisRepository
         return $this->preparedCandidates($versionId, includeAnalyzed: true)[0] ?? null;
     }
 
-    /** @return list<PreparedAnalysisCandidate> */
-    private function preparedCandidates(?int $versionId = null, bool $includeAnalyzed = false): array
+    /**
+     * @param  list<int>  $excludeVersionIds
+     * @return list<PreparedAnalysisCandidate>
+     */
+    private function preparedCandidates(?int $versionId = null, bool $includeAnalyzed = false, array $excludeVersionIds = [], int $limit = 50): array
     {
         $scorer = $this->priorityScorer ?? app(DocumentPriorityScorer::class);
         [$highTokens, $lowTokens] = $scorer->priorityTokens();
@@ -68,6 +74,15 @@ final class AnalysisRepository
             ? "AND NOT EXISTS (SELECT 1 FROM prc_process_runs p WHERE p.discovery_outcome='collecting'
                 AND p.cancel_requested_at IS NULL AND p.trigger_key LIKE (? || d.id::text || ':%'))"
             : 'AND v.id=?';
+        $excludeFilter = '';
+        $bindings = [$versionId ?? DocumentAnalysisRequestRepository::TRIGGER_PREFIX];
+        if ($versionId === null && $excludeVersionIds !== []) {
+            $excludeFilter = 'AND NOT (v.id = ANY(?::bigint[]))';
+            $bindings[] = '{'.implode(',', array_map(static fn (int $id): string => (string) $id, array_values(array_unique($excludeVersionIds)))).'}';
+        }
+        $bindings[] = $highTokensJson;
+        $bindings[] = $lowTokensJson;
+        $bindings[] = max(1, min($limit, 50));
         $rows = LedgerRow::all(
             "WITH candidates AS (
                 SELECT d.id AS document_id, d.head_generation, d.platform_id, d.procurement_id,
@@ -97,6 +112,7 @@ final class AnalysisRepository
                   AND r.id=(SELECT s.id FROM prc_document_representations s WHERE s.document_version_id=v.id AND s.range_key='complete' AND s.kind IN ('structured_xml','text_grid','text') AND s.coverage_manifest_schema_version=1 AND CASE WHEN jsonb_typeof(s.coverage_manifest->'complete')='boolean' THEN (s.coverage_manifest->>'complete')::boolean ELSE false END ORDER BY CASE s.kind WHEN 'structured_xml' THEN 1 WHEN 'text_grid' THEN 2 ELSE 3 END, s.id DESC LIMIT 1)
                   {$dedupFilter}
                   {$versionFilter}
+                  {$excludeFilter}
              )
              SELECT c.*,
                     CASE
@@ -125,8 +141,8 @@ final class AnalysisRepository
                     END AS priority_score
              FROM candidates c
              ORDER BY priority_score ASC, c.version_id ASC
-             LIMIT 50",
-            [$versionId ?? DocumentAnalysisRequestRepository::TRIGGER_PREFIX, $highTokensJson, $lowTokensJson],
+             LIMIT ?",
+            $bindings,
         );
 
         return array_map(static fn (LedgerRow $row): PreparedAnalysisCandidate => new PreparedAnalysisCandidate(

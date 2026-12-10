@@ -40,6 +40,9 @@ final readonly class EisProfilePreparer implements AcquisitionProfilePreparer
         if ($registry->code !== 'fz44' || $registry->platform?->getAttribute('code') !== 'eis') {
             throw new \InvalidArgumentException('Unsupported EIS profile registry.');
         }
+        if ($this->policy->listingSourceMode === 'rss' && in_array($kind, [AcquisitionKind::Archive, AcquisitionKind::Delta], true)) {
+            throw new \InvalidArgumentException('EIS RSS listing mode cannot prove archive or delta coverage; use CSV mode.');
+        }
         $ids = $this->nodes->externalIds($registry->platform_id, $filter->okpd2Codes);
         if (array_diff($filter->okpd2Codes, array_keys($ids)) !== []) {
             throw new \InvalidArgumentException('Profile contains unresolved OKPD2 codes.');

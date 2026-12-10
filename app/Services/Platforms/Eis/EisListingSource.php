@@ -120,16 +120,36 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
 
         if ($useDesktop) {
             $cursor = $this->cursor($request);
+            $isRss = $this->policy->listingSourceMode === 'rss';
+            $format = $isRss ? 'rss' : 'csv';
+            $ext = $isRss ? 'xml' : 'csv';
+            $readingKey = hash('sha256', json_encode([
+                'v' => 1,
+                'stage' => 'listing',
+                'kind' => $request->kind->value,
+                'format' => $format,
+                'cursor' => $request->cursor->payloadHash->hex,
+                'url' => $plan->url->reveal(),
+            ], JSON_THROW_ON_ERROR));
             $outcome = $this->desktopTransport->fetch(
                 plan: $plan,
                 context: $context,
                 platformCode: 'eis',
                 routeProfileKey: $this->policy->listingDesktopRouteProfile,
                 refererUrl: 'https://zakupki.gov.ru/',
-                expectedFilename: sprintf('eis-listing-%s-r%d.csv', $cursor->day, $cursor->firstRow),
+                expectedFilename: sprintf('eis-listing-%s-r%d.%s', $cursor->day, $cursor->firstRow, $ext),
                 allowDirect: $this->policy->listingDesktopAllowDirect,
                 pollDeferSeconds: $this->policy->listingDesktopPollDeferSeconds,
                 maxAttempts: $this->policy->listingDesktopMaxAttempts,
+                expectedFormat: $format,
+                readingKey: $readingKey,
+                readingContext: [
+                    'stage' => 'listing',
+                    'format' => $format,
+                    'day' => $cursor->day,
+                    'first_row' => $cursor->firstRow,
+                    'kind' => $request->kind->value,
+                ],
             );
         } else {
             $payload = new HttpRequestPayload(headers: [
@@ -197,12 +217,12 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
         ) {
             $this->desktopTransport->reject(
                 $outcome->physicalRequestId,
-                'invalid_csv_'.$page->assessment->reason->value,
-                'Uploaded CSV failed EIS listing assessment: '.$page->assessment->reason->value,
+                'invalid_listing_'.$page->assessment->reason->value,
+                'Uploaded listing failed EIS assessment: '.$page->assessment->reason->value,
             );
         }
 
-        return new ListingFetched($page);
+        return new ListingFetched($page, $useDesktop ? $outcome->physicalRequestId : null);
     }
 
     public function parse(ListingRequest $request, ResponseEnvelope $response, ExecutionContext|OutboundExecutionContext|null $context = null): ListingPage
@@ -222,14 +242,48 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
                 || preg_match(EisDefaultParsingRules::RSS_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '') !== 1) {
                 return $invalid(AssessmentReason::InvalidResponse);
             }
-            $rssItems = (new EisRssListingParser)->parse($body);
-            if ($rssItems === null) {
+            if (strlen($body) > $this->policy->endpoints->get('listing')->profile->maxTextBytes) {
+                return $invalid(AssessmentReason::Overflow);
+            }
+            $rssResult = (new EisRssListingParser)->parseDetailed($body);
+            if ($rssResult === null) {
                 return $invalid(AssessmentReason::SchemaMismatch);
             }
-            $rssCount = count($rssItems->items);
+            if ($rssResult->hasDefects()) {
+                return $invalid(
+                    AssessmentReason::SchemaMismatch,
+                    $rssResult->rawCount,
+                    $rssResult->acceptedCount === 0 ? FailureScope::Adapter : FailureScope::Item,
+                );
+            }
+            $timezone = $rules->dateParsing->timezone !== ''
+                ? new \DateTimeZone($rules->dateParsing->timezone)
+                : $this->policy->sourceTimezone;
+            $expectedDay = $cursor->day;
+            foreach ($rssResult->summaries->items as $summary) {
+                $context?->tick();
+                $dateForAxis = $cursor->dateField === 'publish' ? $summary->publishedAt : $summary->updatedAt;
+                $summaryDay = $dateForAxis->setTimezone($timezone)->format('Y-m-d');
+                $priceMatches = $summary->initialPrice === null
+                    || $this->priceWithinCursorBounds($summary->initialPrice, $cursor->lowCents, $cursor->highCents);
+                if ($summaryDay !== $expectedDay || ! $priceMatches || ! $filter->acceptsStage($summary->sourceStage)) {
+                    return $invalid(AssessmentReason::FilterMismatch, $rssResult->rawCount);
+                }
+            }
+            $rssCount = $rssResult->acceptedCount;
+            if ($rssCount >= $this->policy->blockSize) {
+                return new ListingPage(
+                    $rssResult->summaries,
+                    $rssCount,
+                    new ResponseAssessment(Completeness::Partial, AssessmentReason::Overflow, $hash),
+                    TerminalProof::None,
+                    null,
+                    canVerifyCoverage: false,
+                );
+            }
 
             return new ListingPage(
-                $rssItems,
+                $rssResult->summaries,
                 $rssCount,
                 new ResponseAssessment(
                     $rssCount === 0 ? Completeness::CompleteEmpty : Completeness::Complete,
@@ -238,6 +292,7 @@ final readonly class EisListingSource implements ListingSource, ResponseValidato
                 ),
                 $rssCount === 0 ? TerminalProof::SemanticEmpty : TerminalProof::ShortPage,
                 null,
+                canVerifyCoverage: false,
             );
         }
         if ($response->status !== 200 || ! preg_match(EisDefaultParsingRules::LISTING_CONTENT_TYPE_REGEX, $response->header('content-type') ?? '') || $body === '') {

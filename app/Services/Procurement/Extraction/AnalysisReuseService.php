@@ -21,6 +21,7 @@ use App\Enums\Procurement\Ai\ScreeningDisposition;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\ActorKind;
+use App\Exceptions\Procurement\Process\PolicyUnavailableException;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisPromotionRepository;
@@ -70,8 +71,10 @@ final readonly class AnalysisReuseService
             $settings = $this->settings ?? app(EstimateParsingSettings::class);
 
             return $settings->enable_content_hash_reuse;
-        } catch (MissingSettings|QueryException) {
+        } catch (MissingSettings) {
             return true;
+        } catch (QueryException $failure) {
+            throw new PolicyUnavailableException('Unable to read analysis reuse policy from database.', previous: $failure);
         }
     }
 
