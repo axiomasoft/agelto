@@ -819,3 +819,52 @@ test('ViewProcurement исключает superseded/shadow legacy-анализы
     $listOnlyJson = app(ProcurementEstimateExporter::class)->toJson($procurement);
     expect($listOnlyJson)->not->toContain('Секретный документ сметы.xlsx');
 });
+
+test('ViewProcurement показывает ссылки на скачивание анализированных документов или их родительских архивов', function (): void {
+    $analyst = User::factory()->create();
+    $analyst->assignRole(AnalystRole::class);
+    actingAs($analyst);
+
+    $procurement = Procurement::factory()->create();
+    $archiveUrl = 'https://procurement.example.test/filestore/public/docs.zip';
+
+    $archive = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'title' => 'Документация.zip',
+        'extension' => 'zip',
+        'status' => DocumentStatus::Expanded,
+        'source_url' => null,
+        'source_document_key' => 'archive-doc-summary-1',
+        'source_key_version' => 1,
+        'access_schema_version' => 1,
+        'access_descriptor_version' => 1,
+        'reference_observed_at' => now(),
+        'access_descriptor' => json_encode(['url' => $archiveUrl, 'expires_at' => null], JSON_THROW_ON_ERROR),
+    ]);
+
+    $child = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'parent_document_id' => $archive->id,
+        'archive_depth' => 1,
+        'title' => 'ЛСР-1.xml',
+        'extension' => 'xml',
+        'status' => DocumentStatus::Prepared,
+        'source_url' => null,
+        'access_descriptor' => null,
+    ]);
+    $version = DocumentVersion::factory()->for($child)->create();
+    Estimate::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'document_version_id' => $version->id,
+    ]);
+
+    Livewire::test(ViewProcurement::class, ['record' => $procurement->getKey()])
+        ->assertOk()
+        ->assertSee('Анализированные документы (скачать)')
+        ->assertSee('Документация.zip (архив)')
+        ->assertSee('Скачать с площадки')
+        ->assertSeeHtml('href="'.$archiveUrl.'"');
+});

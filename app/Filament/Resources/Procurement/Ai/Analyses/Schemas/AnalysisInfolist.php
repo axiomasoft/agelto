@@ -52,6 +52,7 @@ class AnalysisInfolist
                         TextEntry::make('documentVersion.document.fixture.code')
                             ->label('Эталон')
                             ->placeholder('—')
+                            ->visible(fn (Analysis $record): bool => $record->documentVersion?->document?->fixture !== null)
                             ->url(static fn (Analysis $record): ?string => $record->documentVersion?->document?->fixture !== null && $canOpenFixture()
                                 ? FixtureResource::getUrl('view', ['record' => $record->documentVersion->document->fixture])
                                 : null),
@@ -63,45 +64,53 @@ class AnalysisInfolist
                             ->badge(),
                         TextEntry::make('document_type')
                             ->label('Тип документа')->formatStateUsing(AdminPresentation::formatter(AiDocumentType::class))
-                            ->placeholder('-'),
+                            ->placeholder('-')
+                            ->visible(fn (Analysis $record): bool => $record->document_type !== null),
                         TextEntry::make('review_status')
                             ->label('Ручная проверка')->formatStateUsing(AdminPresentation::formatter(ReviewStatus::class))
                             ->badge(),
                         TextEntry::make('reviewedBy.name')
                             ->label('Проверил')
-                            ->placeholder('-'),
+                            ->placeholder('-')
+                            ->visible(fn (Analysis $record): bool => $record->reviewed_at !== null),
                         TextEntry::make('reviewed_at')
                             ->label('Проверено')
                             ->dateTime()
-                            ->placeholder('-'),
+                            ->placeholder('-')
+                            ->visible(fn (Analysis $record): bool => $record->reviewed_at !== null),
                         TextEntry::make('operator_comment')
                             ->label('Комментарий оператора')
                             ->placeholder('-')
-                            ->columnSpanFull(),
+                            ->columnSpanFull()
+                            ->visible(fn (Analysis $record): bool => filled($record->getAttribute('operator_comment'))),
                         TextEntry::make('parent_analysis_id')
                             ->label('Предыдущий анализ')
-                            ->placeholder('-'),
+                            ->placeholder('-')
+                            ->visible(fn (Analysis $record): bool => $record->parent_analysis_id !== null),
                         TextEntry::make('superseded_at')
                             ->label('Заменён (дата)')
                             ->dateTime()
-                            ->placeholder('-'),
+                            ->placeholder('-')
+                            ->visible(fn (Analysis $record): bool => $record->superseded_at !== null),
                         TextEntry::make('screening_lifecycle')
                             ->label('Актуальность результата')
                             ->state(static fn (Analysis $record): string => self::lifecycle($record))
-                            ->badge(),
+                            ->badge()
+                            ->visible(fn (Analysis $record): bool => $record->superseded_at !== null),
                     ])
                     ->columns(3),
-                Section::make('Сметы и диагностика')
+                TextEntry::make('last_error')
+                    ->label('Последняя ошибка')
+                    ->placeholder('-')
                     ->columnSpanFull()
-                    ->collapsible()
+                    ->visible(fn (Analysis $record): bool => filled($record->getAttribute('last_error'))),
+                AnalysisResultSection::make($canListAnalyses),
+                Section::make('Сметы')
+                    ->columnSpanFull()
+                    ->visible(fn (Analysis $record): bool => $record->estimates->isNotEmpty())
                     ->schema([
-                        TextEntry::make('last_error')
-                            ->label('Последняя ошибка')
-                            ->placeholder('-')
-                            ->columnSpanFull(),
-                        AnalysisResultSection::make($canListAnalyses),
                         RepeatableEntry::make('estimates')
-                            ->label('Сметы')
+                            ->hiddenLabel()
                             ->schema([
                                 TextEntry::make('ordinal')
                                     ->label('Порядковый номер')

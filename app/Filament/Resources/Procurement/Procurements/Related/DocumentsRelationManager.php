@@ -72,7 +72,8 @@ final class DocumentsRelationManager extends RelationManager
                     ->label('Статус')
                     ->badge()
                     ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
-                    ->color(AdminPresentation::colorFormatter(DocumentStatus::class)),
+                    ->color(AdminPresentation::colorFormatter(DocumentStatus::class))
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('currentVersion.currentAnalysisRun.screening_disposition')
                     ->label('Решение')
                     ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))

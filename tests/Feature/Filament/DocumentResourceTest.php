@@ -383,3 +383,55 @@ test('повторный прогон эталона через RerunAnalysisAct
     $new = AnalysisRun::query()->where('supersedes_run_id', $initialRun->id)->sole();
     expect(data_get($new->recipe_json, 'llm.model'))->toBe('routed-model');
 });
+
+test('дочерний документ из архива наследует прямую ссылку с площадки и карточка не показывает статус скачивания', function (): void {
+    procurementDocumentViewer();
+    $procurement = Procurement::factory()->create();
+    $archiveUrl = 'https://procurement.example.test/filestore/public/archive.zip';
+
+    $archive = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'title' => 'Проектная документация.zip',
+        'extension' => 'zip',
+        'status' => DocumentStatus::Expanded,
+        'source_url' => null,
+        'source_document_key' => 'archive-doc-1',
+        'source_key_version' => 1,
+        'access_schema_version' => 1,
+        'access_descriptor_version' => 1,
+        'reference_observed_at' => now(),
+        'access_descriptor' => json_encode(['url' => $archiveUrl, 'expires_at' => null], JSON_THROW_ON_ERROR),
+    ]);
+
+    $child = Document::factory()->create([
+        'procurement_id' => $procurement->id,
+        'platform_id' => $procurement->platform_id,
+        'parent_document_id' => $archive->id,
+        'archive_depth' => 1,
+        'title' => 'Смета.pdf',
+        'extension' => 'pdf',
+        'status' => DocumentStatus::Downloaded,
+        'source_url' => null,
+        'access_descriptor' => null,
+    ]);
+
+    expect(DocumentResource::sourceDownloadUrl($child))->toBe($archiveUrl)
+        ->and(DocumentResource::isInheritedSourceDownload($child))->toBeTrue();
+
+    $link = 'href="'.$archiveUrl.'"';
+
+    Livewire::test(ListDocuments::class)
+        ->assertSeeHtml($link);
+
+    Livewire::test(DocumentsRelationManager::class, [
+        'ownerRecord' => $procurement,
+        'pageClass' => ViewProcurement::class,
+    ])->assertSeeHtml($link);
+
+    Livewire::test(ViewDocument::class, ['record' => $child->id])
+        ->assertActionVisible('downloadDocument')
+        ->assertSee('Скачать архив с площадки')
+        ->assertSeeHtml($link)
+        ->assertDontSee('Скачан');
+});

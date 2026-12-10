@@ -17,6 +17,7 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -48,6 +49,17 @@ final class ViewDocument extends ViewRecord
         $document = $this->getRecord();
 
         return [
+            Action::make('downloadDocument')
+                ->label(fn (): string => match (true) {
+                    DocumentResource::isInheritedSourceDownload($document) => 'Скачать архив с площадки',
+                    DocumentResource::sourceDownloadUrl($document) !== null => 'Скачать с площадки',
+                    default => 'Скачать файл',
+                })
+                ->icon(Heroicon::OutlinedArrowDownTray)
+                ->color('gray')
+                ->visible(fn (): bool => DocumentResource::bestDownloadUrl($document) !== null)
+                ->url(fn (): ?string => DocumentResource::bestDownloadUrl($document))
+                ->openUrlInNewTab(fn (): bool => DocumentResource::sourceDownloadUrl($document) !== null),
             Action::make('launchAnalysis')
                 ->label('Найти сметы в документе')
                 ->authorize(fn (): bool => auth()->user()?->hasPermission(AnalysisPermission::Create, panelId: 'admin') ?? false)

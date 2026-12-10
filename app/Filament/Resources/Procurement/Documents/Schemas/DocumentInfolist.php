@@ -6,7 +6,6 @@ namespace App\Filament\Resources\Procurement\Documents\Schemas;
 
 use App\Enums\Llm\ComplexityTier;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
-use App\Enums\Procurement\Document\DocumentStatus;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
@@ -65,16 +64,17 @@ final class DocumentInfolist
                     ->color('gray')
                     ->placeholder('—'),
                 TextEntry::make('source_download')->label('Файл на площадке')
-                    ->state(fn (Document $record): ?string => DocumentResource::sourceDownloadUrl($record) === null ? null : 'Скачать')
+                    ->state(fn (Document $record): ?string => match (true) {
+                        DocumentResource::sourceDownloadUrl($record) === null => null,
+                        DocumentResource::isInheritedSourceDownload($record) => 'Скачать архив с площадки',
+                        default => 'Скачать',
+                    })
                     ->url(fn (Document $record): ?string => DocumentResource::sourceDownloadUrl($record))
                     ->openUrlInNewTab()->placeholder('—'),
                 TextEntry::make('pending_analysis')->label('Запуск анализа')->badge()
                     ->state('В очереди')
                     ->color('info')
                     ->visible(fn (Document $record): bool => app(DocumentAnalysisRequestRepository::class)->hasPending($record->id)),
-                TextEntry::make('status')->label('Статус')->badge()
-                    ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
-                    ->color(AdminPresentation::colorFormatter(DocumentStatus::class)),
                 TextEntry::make('currentVersion.currentAnalysisRun.screening_disposition')->label('Решение по документу')->badge()
                     ->formatStateUsing(AdminPresentation::formatter(ScreeningDisposition::class))
                     ->color(AdminPresentation::colorFormatter(ScreeningDisposition::class))

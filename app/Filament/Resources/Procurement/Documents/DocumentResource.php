@@ -101,24 +101,65 @@ final class DocumentResource extends Resource implements HasOwnerVisibilityQuery
     {
         return TextColumn::make('file_download')
             ->label('Файл')
-            ->state(fn (Document $record): ?string => match (true) {
-                self::sourceDownloadUrl($record) !== null => 'Скачать',
-                $record->downloadableVersion() !== null => 'Скачать',
-                default => null,
-            })
+            ->state(fn (Document $record): ?string => self::bestDownloadUrl($record) !== null ? 'Скачать' : null)
             ->tooltip(fn (Document $record): ?string => match (true) {
-                self::sourceDownloadUrl($record) !== null => 'Скачать с площадки',
+                self::sourceDownloadUrl($record) !== null => self::isInheritedSourceDownload($record)
+                    ? 'Скачать архив с площадки'
+                    : 'Скачать с площадки',
                 $record->downloadableVersion() !== null => 'Скачать сохранённый файл',
                 default => null,
             })
             ->color('primary')
             ->placeholder('—')
-            ->url(fn (Document $record): ?string => self::sourceDownloadUrl($record)
-                ?? ($record->downloadableVersion() === null ? null : self::downloadUrl($record)))
+            ->url(fn (Document $record): ?string => self::bestDownloadUrl($record))
             ->openUrlInNewTab(fn (Document $record): bool => self::sourceDownloadUrl($record) !== null);
     }
 
+    public static function bestDownloadUrl(Document $document): ?string
+    {
+        return self::sourceDownloadUrl($document)
+            ?? ($document->downloadableVersion() === null ? null : self::downloadUrl($document));
+    }
+
+    public static function isInheritedSourceDownload(Document $document): bool
+    {
+        return self::ownSourceDownloadUrl($document) === null && self::sourceDownloadUrl($document) !== null;
+    }
+
     public static function sourceDownloadUrl(Document $document): ?string
+    {
+        $target = self::sourceDownloadTarget($document);
+
+        return $target === null ? null : self::ownSourceDownloadUrl($target);
+    }
+
+    public static function sourceDownloadTarget(Document $document): ?Document
+    {
+        $visited = [];
+        $current = $document;
+
+        for ($depth = 0; $depth < 10 && $current !== null; $depth++) {
+            $id = $current->id;
+            if (isset($visited[$id])) {
+                break;
+            }
+            $visited[$id] = true;
+
+            if (self::ownSourceDownloadUrl($current) !== null) {
+                return $current;
+            }
+
+            if ($current->parent_document_id === null) {
+                break;
+            }
+
+            $current = $current->parentDocument;
+        }
+
+        return null;
+    }
+
+    private static function ownSourceDownloadUrl(Document $document): ?string
     {
         $raw = $document->getRawOriginal('access_descriptor');
         $descriptor = is_string($raw) ? json_decode($raw, associative: true) : null;

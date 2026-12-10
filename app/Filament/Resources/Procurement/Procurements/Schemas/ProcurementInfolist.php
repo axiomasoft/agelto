@@ -9,9 +9,11 @@ use App\Dto\Procurement\History\ProcurementDurations;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\ProcurementStatus;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Procurements\ProcurementResource;
 use App\Filament\Support\AdminPresentation;
+use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Procurement;
 use App\Services\Procurement\Estimate\ProcurementEstimateSummaryService;
 use App\Services\Procurement\History\ProcurementTimelineBuilder;
@@ -19,10 +21,12 @@ use App\Services\Procurement\Platform\PlatformRegistry;
 use App\Services\Procurement\Platform\PlatformUiResolver;
 use Carbon\CarbonInterval;
 use Filament\Actions\Action;
+use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use WeakMap;
@@ -259,6 +263,22 @@ class ProcurementInfolist
                                 ->formatStateUsing(fn (string $state): string => AdminPresentation::workReason($state))
                                 ->tooltip(fn (?string $state): ?string => $state)->placeholder('—')
                                 ->visible(fn (Procurement $record): bool => filled($record->getAttribute('detail_work_reason_code'))),
+                            RepeatableEntry::make('analyzed_source_documents')
+                                ->label('Анализированные документы (скачать)')
+                                ->state(fn (Procurement $record): array => self::analyzedDownloadEntries($record))
+                                ->visible(fn (Procurement $record): bool => self::analyzedDownloadEntries($record) !== [])
+                                ->columnSpanFull()
+                                ->columns(2)
+                                ->schema([
+                                    TextEntry::make('title')
+                                        ->label('Файл / архив'),
+                                    TextEntry::make('download_url')
+                                        ->label('Скачивание')
+                                        ->color('primary')
+                                        ->formatStateUsing(fn (string $state): string => str_starts_with($state, 'http') ? 'Скачать с площадки' : 'Скачать файл')
+                                        ->url(fn (string $state): string => $state)
+                                        ->openUrlInNewTab(fn (string $state): bool => str_starts_with($state, 'http')),
+                                ]),
                         ]),
                     ...($platformUi?->procurementInfolistSections($record) ?? []),
                     Section::make('История статусов')
@@ -404,5 +424,80 @@ class ProcurementInfolist
     private static function durationLabel(?int $seconds): string
     {
         return $seconds === null ? 'идёт' : CarbonInterval::seconds($seconds)->cascade()->forHumans();
+    }
+
+    /**
+     * @return list<array{title: string, download_url: string}>
+     */
+    private static function analyzedDownloadEntries(Procurement $record): array
+    {
+        /** @var WeakMap<Procurement, list<array{title: string, download_url: string}>> $cache */
+        static $cache = new WeakMap;
+
+        if (isset($cache[$record])) {
+            return $cache[$record];
+        }
+
+        if (! DocumentResource::canViewAny()) {
+            return $cache[$record] = [];
+        }
+
+        $documents = DocumentResource::ownerVisibilityQuery()
+            ->where('procurement_id', $record->id)
+            ->where(function (Builder $query): void {
+                $query->whereHas('estimates')
+                    ->orWhereHas('analysisRuns');
+            })
+            ->with(['parentDocument.parentDocument', 'latestVersion'])
+            ->orderBy('id')
+            ->get();
+
+        $grouped = [];
+        foreach ($documents as $document) {
+            $sourceTarget = DocumentResource::sourceDownloadTarget($document);
+            $downloadDocument = $sourceTarget ?? $document;
+            $downloadUrl = DocumentResource::bestDownloadUrl($downloadDocument);
+
+            if ($downloadUrl === null) {
+                continue;
+            }
+
+            $key = $downloadDocument->id;
+            if (isset($grouped[$key])) {
+                $grouped[$key]['count']++;
+
+                continue;
+            }
+
+            $isExternal = DocumentResource::sourceDownloadUrl($downloadDocument) !== null;
+            $isArchive = $sourceTarget !== null && $sourceTarget->id !== $document->id;
+
+            $grouped[$key] = [
+                'document' => $downloadDocument,
+                'is_external' => $isExternal,
+                'is_archive' => $isArchive,
+                'download_url' => $downloadUrl,
+                'count' => 1,
+            ];
+        }
+
+        $entries = [];
+        foreach ($grouped as $item) {
+            /** @var Document $doc */
+            $doc = $item['document'];
+            $title = $doc->title ?: ('Документ #'.$doc->id);
+            if ($item['is_archive']) {
+                $title .= $item['count'] > 1
+                    ? ' (архив, файлов: '.$item['count'].')'
+                    : ' (архив)';
+            }
+
+            $entries[] = [
+                'title' => $title,
+                'download_url' => $item['download_url'],
+            ];
+        }
+
+        return $cache[$record] = $entries;
     }
 }

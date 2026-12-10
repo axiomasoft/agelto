@@ -316,3 +316,22 @@ test('оператор атомарно проверяет и отклоняет
         ->and(Correction::query()->where('analysis_id', $analysis->id)->count())->toBe(1)
         ->and(DatasetExample::query()->where('analysis_id', $analysis->id)->count())->toBe(0);
 });
+
+test('карточка анализа показывает кнопку скачивания файла с площадки и скрывает пустые служебные поля', function (): void {
+    actingAs(analysisResourceOperator());
+
+    $url = 'https://procurement.example.test/filestore/public/estimate.xlsx';
+    $analysis = screeningAnalysis();
+    $analysis->documentVersion->document->update([
+        'source_url' => $url,
+    ]);
+
+    Livewire::test(ViewAnalysis::class, ['record' => $analysis->id])
+        ->assertSuccessful()
+        ->assertActionVisible('downloadDocument')
+        ->assertSee('Скачать с площадки')
+        ->assertSeeHtml('href="'.$url.'"')
+        ->assertDontSee('Версия формата результата')
+        ->assertDontSee('Комментарий оператора')
+        ->assertDontSee('Последняя ошибка');
+});

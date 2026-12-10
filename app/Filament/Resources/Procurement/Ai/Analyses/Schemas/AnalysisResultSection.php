@@ -53,7 +53,6 @@ final class AnalysisResultSection
                             TextEntry::make('publication_run')->label('Идентификатор прогона')->state($extraction->runId->value),
                             TextEntry::make('publication_checksum')->label('Контрольная сумма публикации')->state($extraction->publicationDigest->hex),
                         ]),
-                    self::schemaVersion(StoredExtractionResult::SchemaVersion),
                 ];
             });
     }
@@ -114,13 +113,7 @@ final class AnalysisResultSection
                         ->label('Разбор поставлен в очередь')
                         ->state($result->decision->extractionDispatched ? 'Да' : 'Нет'),
                 ]),
-            self::schemaVersion(StoredScreeningResult::SchemaVersion),
         ];
-    }
-
-    private static function schemaVersion(int $version): TextEntry
-    {
-        return TextEntry::make('result_format_version')->label('Версия формата результата')->state($version);
     }
 
     /** @return list<TextEntry> */

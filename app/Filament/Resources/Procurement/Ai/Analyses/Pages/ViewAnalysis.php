@@ -10,6 +10,7 @@ use App\Enums\Procurement\Ai\ReviewStatus;
 use App\Exceptions\Llm\OperationDenied;
 use App\Filament\Pages\FinalPromptPage;
 use App\Filament\Resources\Procurement\Ai\Analyses\AnalysisResource;
+use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Support\AdminPresentation;
 use App\Models\Procurement\Ai\Analysis;
 use App\Services\Procurement\Extraction\Orchestration\ManualDocumentAnalysis;
@@ -20,6 +21,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -42,11 +44,54 @@ class ViewAnalysis extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            $this->downloadDocumentAction(),
             $this->finalPromptAction(),
             $this->approveAction(),
             $this->rejectWithCorrectionAction(),
             $this->rerunAction(),
         ];
+    }
+
+    private function downloadDocumentAction(): Action
+    {
+        return Action::make('downloadDocument')
+            ->label(function (): string {
+                /** @var Analysis $record */
+                $record = $this->getRecord();
+                $document = $record->documentVersion?->document;
+                if ($document === null) {
+                    return 'Скачать файл';
+                }
+
+                return match (true) {
+                    DocumentResource::isInheritedSourceDownload($document) => 'Скачать архив с площадки',
+                    DocumentResource::sourceDownloadUrl($document) !== null => 'Скачать с площадки',
+                    default => 'Скачать файл',
+                };
+            })
+            ->icon(Heroicon::OutlinedArrowDownTray)
+            ->color('gray')
+            ->visible(function (): bool {
+                /** @var Analysis $record */
+                $record = $this->getRecord();
+                $document = $record->documentVersion?->document;
+
+                return $document !== null && DocumentResource::bestDownloadUrl($document) !== null;
+            })
+            ->url(function (): ?string {
+                /** @var Analysis $record */
+                $record = $this->getRecord();
+                $document = $record->documentVersion?->document;
+
+                return $document === null ? null : DocumentResource::bestDownloadUrl($document);
+            })
+            ->openUrlInNewTab(function (): bool {
+                /** @var Analysis $record */
+                $record = $this->getRecord();
+                $document = $record->documentVersion?->document;
+
+                return $document !== null && DocumentResource::sourceDownloadUrl($document) !== null;
+            });
     }
 
     /**

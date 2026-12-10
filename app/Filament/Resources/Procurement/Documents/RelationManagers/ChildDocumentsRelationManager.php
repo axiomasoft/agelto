@@ -105,7 +105,8 @@ final class ChildDocumentsRelationManager extends RelationManager
                     ->label('Статус подготовки / анализа')
                     ->badge()
                     ->formatStateUsing(AdminPresentation::formatter(DocumentStatus::class))
-                    ->color(AdminPresentation::colorFormatter(DocumentStatus::class)),
+                    ->color(AdminPresentation::colorFormatter(DocumentStatus::class))
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('currentVersion.currentAnalysisRun.screening_disposition')
                     ->label('Решение скрининга')
                     ->badge()
