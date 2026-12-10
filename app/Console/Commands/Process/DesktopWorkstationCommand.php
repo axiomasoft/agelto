@@ -16,13 +16,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class DesktopWorkstationCommand extends Command
 {
     protected $signature = 'desktop:workstation
-        {action : register|bind|unbind|status|disable|enable|rotate-token|start-profiles|stop-profiles|release-profiles}
+        {action : register|bind|unbind|status|disable|enable|rotate-token|start-profiles|stop-profiles|release-profiles|set-driver}
         {--name= : Workstation name (for register)}
         {--route-profile= : Proxyma route profile key for dynamic auto-sync, e.g. stage-detail (for register)}
-        {--workstation= : Workstation UUID (for bind/unbind/status/disable/enable/rotate-token/start-profiles/stop-profiles/release-profiles)}
-        {--profile= : Local browser profile name (for bind/unbind/start-profiles/stop-profiles/release-profiles)}
+        {--workstation= : Workstation UUID (for bind/unbind/status/disable/enable/rotate-token/start-profiles/stop-profiles/release-profiles/set-driver)}
+        {--profile= : Local browser profile name (for bind/unbind/start-profiles/stop-profiles/release-profiles/set-driver)}
         {--platform=default : Platform code for this binding (for bind)}
         {--metadata= : Optional JSON object with custom platform/profile metadata (for bind)}
+        {--driver= : Browser driver kind: yandex_mv3|chromium_cdp (for bind/set-driver)}
         {--route= : Proxyma route UUID (for bind)}';
 
     protected $description = 'Manage desktop workstation registrations, Proxyma profile bindings, and sync status.';
@@ -43,7 +44,8 @@ final class DesktopWorkstationCommand extends Command
                 'start-profiles' => $this->handleDesiredRunning($sync, true, 'start-profiles'),
                 'stop-profiles' => $this->handleDesiredRunning($sync, false, 'stop-profiles'),
                 'release-profiles' => $this->handleDesiredRunning($sync, null, 'release-profiles'),
-                default => $this->failWith("Unsupported action: {$action}. Allowed: register, bind, unbind, status, disable, enable, rotate-token, start-profiles, stop-profiles, release-profiles.", self::INVALID),
+                'set-driver' => $this->handleSetDriver($sync),
+                default => $this->failWith("Unsupported action: {$action}. Allowed: register, bind, unbind, status, disable, enable, rotate-token, start-profiles, stop-profiles, release-profiles, set-driver.", self::INVALID),
             };
         } catch (\InvalidArgumentException|\JsonException $e) {
             return $this->failWith($e->getMessage(), self::INVALID);
@@ -106,6 +108,13 @@ final class DesktopWorkstationCommand extends Command
         }
         /** @var ?array<string, mixed> $metadata */
         $metadata = $decodedMeta;
+
+        $driverOption = $this->option('driver');
+        $driver = is_string($driverOption) && trim($driverOption) !== '' ? trim($driverOption) : null;
+        if ($driver !== null) {
+            $metadata ??= [];
+            $metadata['driver_kind'] = $driver;
+        }
 
         $bound = $sync->bindProfile($workstation, $profile, $route, $platform, $metadata);
         $this->line(json_encode($bound, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
@@ -213,6 +222,32 @@ final class DesktopWorkstationCommand extends Command
         $profileOption = $this->option('profile');
         $profile = is_string($profileOption) && trim($profileOption) !== '' ? trim($profileOption) : null;
         $result = $sync->setProfilesDesiredRunning($workstationId, $desiredRunning, $profile);
+        $this->line(json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        return self::SUCCESS;
+    }
+
+    private function handleSetDriver(DesktopWorkstationSyncService $sync): int
+    {
+        $workstationId = $this->requireWorkstationUuid('set-driver');
+        if ($workstationId === null) {
+            return self::INVALID;
+        }
+
+        $driver = trim((string) $this->option('driver'));
+        if ($driver === '') {
+            return $this->failWith('--driver is required for set-driver (yandex_mv3|chromium_cdp).', self::INVALID);
+        }
+        if (! in_array($driver, DesktopWorkstationSyncService::ALLOWED_DRIVER_KINDS, true)) {
+            return $this->failWith(
+                'Invalid --driver value: '.$driver.'. Allowed: '.implode(', ', DesktopWorkstationSyncService::ALLOWED_DRIVER_KINDS).'.',
+                self::INVALID,
+            );
+        }
+
+        $profileOption = $this->option('profile');
+        $profile = is_string($profileOption) && trim($profileOption) !== '' ? trim($profileOption) : null;
+        $result = $sync->setProfileDriverKind($workstationId, $driver, $profile);
         $this->line(json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
         return self::SUCCESS;

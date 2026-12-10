@@ -1544,3 +1544,70 @@ test('heartbeat и fail одинаково принимают lease_attempt ка
         'lease_attempt' => 2,
     ])->assertOk()->assertJson(['task_id' => $taskId, 'status' => 'failed', 'attempts' => 2]);
 });
+
+test('upload принимает нейтральные X-Transfer-Mode (session_broker, browser_fetch, browser_download) и отклоняет неизвестный режим', function (string $transferMode): void {
+    $f = new DownloadFixtures($this->wire);
+    $ws = provisionAppliedWorkstation('ws-tm-1', 'pxm-tm1');
+    config()->set('documents.disk', 's3');
+    config()->set('documents.download.disk', 's3');
+    config()->set('documents.download.max_bytes', 268435456);
+    $s3PutCalls = 0;
+    instrumentFakeS3PutCounter($s3PutCalls);
+
+    [$input, $work, $context] = $f->running();
+    $taskId = seedPendingDesktopTask($f, $work);
+    app(WorkFinalizer::class)->finish(
+        $context->lease(),
+        new StageDeferred(DeferralReason::WaitingRemoteJob, new RetryAt(
+            app(ProcessClock::class)->dbNow()->value->modify('+60 seconds')
+        )),
+    );
+
+    $claim = $this->withToken($ws['token'])->postJson('/api/desktop/v1/downloads/next', [
+        'profile_name' => $ws['profile_name'],
+        'route_profile_key' => 'eis-download',
+    ])->assertOk();
+    $attempt = (string) $claim->json('task.lease_attempt');
+
+    $payload = "%PDF-1.4\ntransfer-mode-{$transferMode}\n%%EOF\n";
+    $sha256 = hash('sha256', $payload);
+
+    // Недопустимый режим отклоняется с 422 invalid_transfer_mode.
+    $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_CONTENT_SHA256' => $sha256,
+            'HTTP_X_TRANSFER_MODE' => 'unsupported_mode',
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
+        ],
+        content: $payload,
+    )->assertStatus(422)->assertJsonPath('code', 'invalid_transfer_mode');
+
+    // Нейтральный режим принимается и записывается в transport_tier задачи.
+    $this->call(
+        method: 'POST',
+        uri: "/api/desktop/v1/downloads/{$taskId}/upload",
+        server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$ws['token'],
+            'CONTENT_TYPE' => 'application/octet-stream',
+            'HTTP_X_CONTENT_SHA256' => $sha256,
+            'HTTP_X_TRANSFER_MODE' => $transferMode,
+            'HTTP_X_PROFILE_NAME' => $ws['profile_name'],
+            'HTTP_X_DESKTOP_LEASE_ATTEMPT' => $attempt,
+        ],
+        content: $payload,
+    )->assertOk()
+        ->assertJsonPath('task_id', $taskId)
+        ->assertJsonPath('sha256', $sha256);
+
+    expect(DB::table('prc_desktop_download_tasks')->where('id', $taskId)->value('transport_tier'))->toBe($transferMode)
+        ->and($s3PutCalls)->toBe(1);
+})->with([
+    'session_broker' => 'session_broker',
+    'browser_fetch' => 'browser_fetch',
+    'browser_download' => 'browser_download',
+]);

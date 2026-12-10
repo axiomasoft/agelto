@@ -22,6 +22,7 @@ use App\Filament\Resources\Procurement\Crawler\Crawlers\CrawlerResource;
 use App\Filament\Resources\Procurement\Documents\DocumentResource;
 use App\Filament\Resources\Procurement\Estimates\EstimateResource;
 use App\Filament\Resources\Procurement\Health\PlatformChecks\PlatformCheckResource;
+use App\Filament\Resources\Procurement\Network\DesktopWorkstations\DesktopWorkstationResource;
 use App\Filament\Resources\Procurement\OperationLogs\OperationLogResource;
 use App\Filament\Resources\Procurement\Platform\ParsingRuleSets\ParsingRuleSetResource;
 use App\Filament\Resources\Procurement\Platform\Platforms\PlatformResource;
@@ -71,6 +72,7 @@ test('назначает всем обнаруженным ресурсам ос
         IncidentResource::class => ['Сбор и обработка', 'Сбои', 40],
         ProcessRunResource::class => ['Сбор и обработка', 'Запуски', 20],
         WorkItemResource::class => ['Сбор и обработка', 'Очередь задач', 30],
+        DesktopWorkstationResource::class => ['Прокси', 'Браузерные узлы', 50],
     ];
 
     expect($resources->all())->toHaveCount(count($expected));

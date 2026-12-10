@@ -47,10 +47,23 @@ let tier2HeartbeatTimer = null;
 // Tracks works already opened in a managed tab inside the operator's real browser
 // so we never spam duplicate tabs or touch operator-owned tabs.
 const managedTabs = new Map(); // workId -> { tabId, openedAt, ownedByExtension }
+const activeChallengeTabIds = new Set(); // tabId currently running antibot challenge resolution
 const pendingTabOperations = new Map();
 const tabStorageKey = workId => 'agelto.workTab.' + workId;
 const operatorClosedWorks = new Set(); // workId closed explicitly by operator
 const workTabRetries = new WorkTabRetryTracker();
+
+const IDLE_TAB_DISCARD_INTERVAL_MS = 60_000;
+const IDLE_DISCARD_EXCLUDED_URL_PREFIXES = [
+    'chrome://',
+    'browser://',
+    'about:blank',
+    'chrome-extension://',
+    'devtools://',
+    'chrome-error://',
+];
+let lastIdleDiscardAt = null;
+let idleDiscardInFlight = null;
 
 async function trackManagedTab(workId, entry) {
     managedTabs.set(workId, entry);
@@ -592,6 +605,7 @@ async function waitForAnubisChallengeResolution(job) {
     const tab = await chrome.tabs.create({ url: challengeUrl, active: true }).catch(() => null);
     if (!tab?.id) return false;
     const tabId = tab.id;
+    activeChallengeTabIds.add(tabId);
     const deadline = Date.now() + 45000;
     try {
         while (Date.now() < deadline) {
@@ -613,6 +627,7 @@ async function waitForAnubisChallengeResolution(job) {
         }
         return false;
     } finally {
+        activeChallengeTabIds.delete(tabId);
         await chrome.tabs.remove(tabId).catch(() => {});
     }
 }
@@ -1200,12 +1215,98 @@ async function syncSessionCookies() {
     }
 }
 
+function isIdleDiscardExcludedUrl(url) {
+    if (typeof url !== 'string') return false;
+    const normalized = url.trim().toLowerCase();
+    if (!normalized) return false;
+    return IDLE_DISCARD_EXCLUDED_URL_PREFIXES.some(prefix => normalized.startsWith(prefix));
+}
+
+export async function discardIdleTabs(deps = {}) {
+    const tabsApi = deps.tabs || (typeof chrome !== 'undefined' ? chrome.tabs : undefined);
+    if (typeof tabsApi?.query !== 'function' || typeof tabsApi?.discard !== 'function') {
+        return 0;
+    }
+    const nowFn = deps.now || Date.now;
+    const now = nowFn();
+    if (!deps.force && lastIdleDiscardAt !== null && now - lastIdleDiscardAt < IDLE_TAB_DISCARD_INTERVAL_MS) {
+        return 0;
+    }
+    if (idleDiscardInFlight) {
+        return idleDiscardInFlight;
+    }
+
+    lastIdleDiscardAt = now;
+    const storageSession = deps.storageSession !== undefined
+        ? deps.storageSession
+        : (typeof chrome !== 'undefined' ? chrome.storage?.session : undefined);
+
+    idleDiscardInFlight = (async () => {
+        const busyTabIds = new Set();
+        for (const entry of managedTabs.values()) {
+            if (Number.isInteger(entry?.tabId) && entry.tabId > 0) {
+                busyTabIds.add(entry.tabId);
+            }
+        }
+        for (const tabId of activeChallengeTabIds) {
+            if (Number.isInteger(tabId) && tabId > 0) {
+                busyTabIds.add(tabId);
+            }
+        }
+        if (typeof storageSession?.get === 'function') {
+            try {
+                const stored = await storageSession.get(null);
+                if (stored && typeof stored === 'object') {
+                    for (const [key, entry] of Object.entries(stored)) {
+                        if (key.startsWith('agelto.workTab.') && Number.isInteger(entry?.tabId) && entry.tabId > 0) {
+                            busyTabIds.add(entry.tabId);
+                        }
+                    }
+                }
+            } catch {}
+        }
+
+        const tabs = await tabsApi.query({}).catch(() => []);
+        if (!Array.isArray(tabs) || tabs.length === 0) {
+            return 0;
+        }
+
+        let discardedCount = 0;
+        for (const tab of tabs) {
+            if (!tab || !Number.isInteger(tab.id) || tab.id <= 0) continue;
+            if (tab.active || tab.pinned || tab.audible || tab.discarded || tab.autoDiscardable === false) continue;
+            if (tab.status === 'loading') continue;
+            if (busyTabIds.has(tab.id)) continue;
+
+            const currentUrl = typeof tab.url === 'string' ? tab.url.trim() : '';
+            const pendingUrl = typeof tab.pendingUrl === 'string' ? tab.pendingUrl.trim() : '';
+            if (!currentUrl && !pendingUrl) continue;
+            if (isIdleDiscardExcludedUrl(currentUrl) || isIdleDiscardExcludedUrl(pendingUrl)) continue;
+
+            try {
+                await tabsApi.discard(tab.id);
+                discardedCount += 1;
+            } catch {
+                // Ignore if the tab closed, became active, or is not discardable.
+            }
+        }
+        return discardedCount;
+    })().finally(() => {
+        idleDiscardInFlight = null;
+    });
+
+    return idleDiscardInFlight;
+}
+
 function ensureAlarm() {
     chrome.alarms.get('heartbeat', alarm => {
         if (!alarm) chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
     });
     if (!syncTimer) {
-        syncTimer = setInterval(() => { heartbeat().catch(() => {}); }, 2000);
+        syncTimer = setInterval(() => {
+            heartbeat().catch(() => {});
+            discardIdleTabs().catch(() => {});
+        }, 2000);
     }
 }
 
@@ -1350,8 +1451,10 @@ export function _setTestState({ downloadJob = undefined, clearWorkTabs = false, 
     }
     if (clearWorkTabs) {
         managedTabs.clear();
+        activeChallengeTabIds.clear();
         operatorClosedWorks.clear();
         workTabRetries.state.clear();
+        lastIdleDiscardAt = null;
     }
     if (resetPort) {
         port = undefined;
@@ -1374,7 +1477,12 @@ export function _getTestState() {
 if (typeof chrome !== 'undefined' && chrome.runtime?.onInstalled) {
     chrome.runtime.onInstalled.addListener(start);
     chrome.runtime.onStartup.addListener(start);
-    chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'heartbeat') heartbeat(); });
+    chrome.alarms.onAlarm.addListener(alarm => {
+        if (alarm.name === 'heartbeat') {
+            heartbeat();
+            discardIdleTabs().catch(() => {});
+        }
+    });
     ensureAlarm();
     if (!port) heartbeat();
 }
@@ -1425,6 +1533,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
 
 if (typeof chrome !== 'undefined' && chrome.tabs?.onRemoved) {
     chrome.tabs.onRemoved.addListener(tabId => {
+        activeChallengeTabIds.delete(tabId);
         let removedOwned = false;
         for (const [workId, entry] of managedTabs.entries()) {
             if (entry?.tabId === tabId) {

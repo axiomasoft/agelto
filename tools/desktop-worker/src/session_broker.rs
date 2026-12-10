@@ -13,6 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+use crate::driver::chips::ChipsCookieJar;
 use crate::ingest::{ANUBIS_PREFIX_BYTES, is_disallowed_html_or_anubis_with_mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +94,7 @@ pub struct ProfileSession {
     pub domain: String,
     pub proxy_generation: Option<String>,
     pub cookie_header: Zeroizing<String>,
+    pub chips_jar: Option<ChipsCookieJar>,
     pub user_agent: String,
     pub antibot_auth_present: bool,
     pub expires_at: Option<u64>,
@@ -100,6 +102,31 @@ pub struct ProfileSession {
 }
 
 impl ProfileSession {
+    pub fn cookie_header_for_url(
+        &self,
+        url: &reqwest::Url,
+        top_level_site: Option<&str>,
+    ) -> Zeroizing<String> {
+        if let Some(jar) = &self.chips_jar
+            && let Some(host) = url.host_str()
+        {
+            let site = top_level_site
+                .map(str::to_string)
+                .or_else(|| ChipsCookieJar::extract_site_origin(url.as_str()));
+            let built = jar.build_cookie_header(
+                host,
+                url.path(),
+                url.scheme().eq_ignore_ascii_case("https"),
+                site.as_deref(),
+                now_unix_secs() as i64,
+            );
+            if !built.trim().is_empty() {
+                return built;
+            }
+        }
+        self.cookie_header.clone()
+    }
+
     pub fn is_valid(&self, now_unix: u64, expected_generation: Option<&str>) -> bool {
         if !self.antibot_auth_present || self.cookie_header.trim().is_empty() {
             return false;
@@ -126,6 +153,8 @@ impl ProfileSession {
             "expiresAt": self.expires_at,
             "updatedAt": self.updated_at,
             "active": self.is_valid(now_unix, expected_generation),
+            "chipsCookieCount": self.chips_jar.as_ref().map_or(0, ChipsCookieJar::cookie_count),
+            "chipsPartitionedCount": self.chips_jar.as_ref().map_or(0, ChipsCookieJar::partitioned_count),
         })
     }
 }
@@ -168,6 +197,56 @@ impl SessionStore {
             domain: domain.to_ascii_lowercase(),
             proxy_generation: proxy_generation.clone(),
             cookie_header: Zeroizing::new(trimmed_cookie),
+            chips_jar: None,
+            user_agent: ua,
+            antibot_auth_present,
+            expires_at,
+            updated_at: now_unix,
+        };
+        let meta = entry.metadata_json(now_unix, proxy_generation.as_deref());
+        self.sessions.insert(profile.to_string(), entry);
+        meta
+    }
+
+    pub fn upsert_chips(
+        &mut self,
+        profile: &str,
+        domain: &str,
+        proxy_generation: Option<String>,
+        chips_jar: ChipsCookieJar,
+        user_agent: Option<String>,
+    ) -> Value {
+        let now_unix = now_unix_secs();
+        let top_level_site = format!("https://{}", domain.to_ascii_lowercase());
+        let rendered = chips_jar.build_cookie_header(
+            domain,
+            "/",
+            true,
+            Some(&top_level_site),
+            now_unix as i64,
+        );
+        let trimmed_cookie = rendered.trim().to_string();
+        if trimmed_cookie.is_empty() && chips_jar.cookie_count() == 0 {
+            self.sessions.remove(profile);
+            return json!({
+                "profile": profile,
+                "stored": false,
+                "antibotAuthPresent": false,
+            });
+        }
+        let antibot_auth_present = has_antibot_auth_cookie(&trimmed_cookie);
+        let expires_at = extract_antibot_jwt_exp(&trimmed_cookie);
+        let ua = user_agent
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| DEFAULT_USER_AGENT.to_string());
+
+        let entry = ProfileSession {
+            profile: profile.to_string(),
+            domain: domain.to_ascii_lowercase(),
+            proxy_generation: proxy_generation.clone(),
+            cookie_header: Zeroizing::new(trimmed_cookie),
+            chips_jar: Some(chips_jar),
             user_agent: ua,
             antibot_auth_present,
             expires_at,
@@ -401,10 +480,7 @@ pub async fn download_to_staging_with_session(
     headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("ru-RU,ru;q=0.9"));
     headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
     headers.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
-    headers.insert(
-        COOKIE,
-        HeaderValue::from_str(session.cookie_header.as_str()).context("invalid cookie header")?,
-    );
+    let initial_top_level_site = ChipsCookieJar::extract_site_origin(initial_url.as_str());
     if let Some(ref_url) = referer_url
         && let Ok(val) = HeaderValue::from_str(ref_url)
     {
@@ -419,10 +495,16 @@ pub async fn download_to_staging_with_session(
         let mut current_url = initial_url.clone();
         let mut resp_opt = None;
         for _hop in 0..=3 {
-            let send_fut = client
-                .get(current_url.clone())
-                .headers(headers.clone())
-                .send();
+            let mut hop_headers = headers.clone();
+            let cookie_val =
+                session.cookie_header_for_url(&current_url, initial_top_level_site.as_deref());
+            if !cookie_val.trim().is_empty() {
+                hop_headers.insert(
+                    COOKIE,
+                    HeaderValue::from_str(cookie_val.as_str()).context("invalid cookie header")?,
+                );
+            }
+            let send_fut = client.get(current_url.clone()).headers(hop_headers).send();
             let resp = tokio::select! {
                 _ = cancel.cancelled() => bail!("download cancelled"),
                 r = send_fut => match r {
@@ -696,6 +778,7 @@ mod tests {
             domain: "zakupki.gov.ru".to_string(),
             proxy_generation: Some("g1".to_string()),
             cookie_header: Zeroizing::new("techaro.lol-anubis-auth-347ddb4a=tok".to_string()),
+            chips_jar: None,
             user_agent: DEFAULT_USER_AGENT.to_string(),
             antibot_auth_present: true,
             expires_at: Some(now_unix_secs() + 3600),
@@ -758,6 +841,7 @@ mod tests {
             domain: "zakupki.gov.ru".to_string(),
             proxy_generation: Some("g1".to_string()),
             cookie_header: Zeroizing::new("techaro.lol-anubis-auth-347ddb4a=expired".to_string()),
+            chips_jar: None,
             user_agent: DEFAULT_USER_AGENT.to_string(),
             antibot_auth_present: true,
             expires_at: Some(now_unix_secs() + 3600),

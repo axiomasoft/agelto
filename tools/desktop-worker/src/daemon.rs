@@ -1,4 +1,10 @@
 use crate::SCHEMA;
+use crate::driver::chromium_cdp::{ChromiumCdpConfig, ChromiumCdpDriver};
+use crate::driver::yandex_mv3::YandexMv3Driver;
+use crate::driver::{
+    BrowserDriver, DriverCardCaptureOutcome, DriverCardCaptureRequest, DriverDownloadOutcome,
+    DriverDownloadRequest, DriverKind, DriverProfileContext, DriverRegistry, ProxyApplyOutcome,
+};
 use crate::ingest::{self, ANUBIS_PREFIX_BYTES, IngestJobRegistration, IngestServer};
 use crate::profiles;
 use crate::proxy::{AuthFailureEvent, ProxyManager, UpstreamProxyConfig};
@@ -47,6 +53,8 @@ pub struct DaemonOptions {
     pub socket_path: Option<PathBuf>,
     pub once: bool,
     pub browser: PathBuf,
+    pub default_driver: DriverKind,
+    pub chromium_bin: Option<PathBuf>,
     pub max_open_profiles: usize,
 }
 
@@ -122,6 +130,7 @@ impl ActiveDownloadJob {
 struct DaemonSharedState {
     live_configs: HashMap<String, Value>,
     local_ports: HashMap<String, LocalProxyInfo>,
+    profile_drivers: HashMap<String, DriverKind>,
     active_downloads: HashMap<String, ActiveDownloadJob>,
     pending_tier2_cleanups: HashMap<String, Vec<i64>>,
     tier2_ready_profiles: HashSet<String>,
@@ -149,7 +158,7 @@ struct DaemonRuntime {
     upload_heartbeat_interval: Duration,
     db_tx: mpsc::UnboundedSender<DownloadTaskDbUpdate>,
     lease_seq: AtomicU64,
-    browser: PathBuf,
+    drivers: Arc<DriverRegistry>,
     max_open_profiles: usize,
     profile_ops_lock: tokio::sync::Mutex<()>,
 }
@@ -158,6 +167,32 @@ impl DaemonRuntime {
     fn next_lease_attempt(&self) -> u64 {
         self.lease_seq.fetch_add(1, Ordering::Relaxed)
     }
+
+    async fn resolve_driver(&self, profile: &str) -> Arc<dyn BrowserDriver> {
+        let kind = {
+            let guard = self.shared.read().await;
+            guard.profile_drivers.get(profile).copied()
+        };
+        self.drivers.resolve(kind)
+    }
+}
+
+fn build_driver_registry(
+    default_driver: DriverKind,
+    yandex_browser: PathBuf,
+    chromium_bin: Option<PathBuf>,
+    db_path: &Path,
+) -> Arc<DriverRegistry> {
+    let mut registry = DriverRegistry::new(default_driver);
+    registry.register(Arc::new(YandexMv3Driver::new(yandex_browser)));
+
+    let mut cdp_cfg = ChromiumCdpConfig::for_db_path(db_path);
+    if let Some(bin) = chromium_bin {
+        cdp_cfg.binary = Some(bin);
+    }
+    registry.register(Arc::new(ChromiumCdpDriver::new(cdp_cfg)));
+
+    Arc::new(registry)
 }
 
 fn generate_lease_token() -> String {
@@ -717,8 +752,7 @@ async fn handle_profile_start(
 
     let mut results = Vec::new();
     for (name, info) in targets {
-        let db_path = runtime.db_path.clone();
-        let browser = runtime.browser.clone();
+        let driver = runtime.resolve_driver(&name).await;
         let max_open = runtime.max_open_profiles;
         let managed = matches!(
             info.as_ref().map(|p| p.mode.as_str()),
@@ -730,20 +764,13 @@ async fn handle_profile_start(
             Some(ref p) => Err(format!("профиль '{name}' заблокирован (mode={})", p.mode)),
             None => Ok(None),
         };
-        let res = tokio::task::spawn_blocking(move || {
-            profiles::spawn_detached_profile(
-                &db_path,
-                &name,
-                &browser,
-                managed,
-                local_proxy,
-                max_open,
-            )
-        })
-        .await;
-        match res {
-            Ok(Ok(val)) => results.push(val),
-            Ok(Err(err)) => results.push(json!({"status": "error", "error": err.to_string()})),
+        let ctx = DriverProfileContext {
+            db_path: runtime.db_path.clone(),
+            profile: name.clone(),
+            managed,
+        };
+        match driver.start_profile(&ctx, local_proxy, max_open).await {
+            Ok(val) => results.push(val),
             Err(err) => results.push(json!({"status": "error", "error": err.to_string()})),
         }
     }
@@ -785,13 +812,9 @@ async fn handle_profile_stop(
 
     let mut results = Vec::new();
     for name in targets {
-        let db_path = runtime.db_path.clone();
-        let res =
-            tokio::task::spawn_blocking(move || profiles::stop_profile_process(&db_path, &name))
-                .await;
-        match res {
-            Ok(Ok(val)) => results.push(val),
-            Ok(Err(err)) => results.push(json!({"status": "error", "error": err.to_string()})),
+        let driver = runtime.resolve_driver(&name).await;
+        match driver.stop_profile(&runtime.db_path, &name).await {
+            Ok(val) => results.push(val),
             Err(err) => results.push(json!({"status": "error", "error": err.to_string()})),
         }
     }
@@ -1969,6 +1992,36 @@ async fn run_tier1_upload_task(
     job_cancel: CancellationToken,
     lease_until_ms: u64,
 ) {
+    run_staged_upload_task(
+        rt,
+        profile_bg,
+        job_id_bg,
+        lease_attempt_bg,
+        server_lease_attempt_bg,
+        committed,
+        "mv3_loopback",
+        filename,
+        content_type,
+        job_cancel,
+        lease_until_ms,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_staged_upload_task(
+    rt: Arc<DaemonRuntime>,
+    profile_bg: String,
+    job_id_bg: String,
+    lease_attempt_bg: u64,
+    server_lease_attempt_bg: u64,
+    committed: ingest::CommittedUpload,
+    transfer_mode: &'static str,
+    filename: Option<String>,
+    content_type: Option<String>,
+    job_cancel: CancellationToken,
+    lease_until_ms: u64,
+) {
     let _ = rt.db_tx.send(DownloadTaskDbUpdate {
         job_id: job_id_bg.clone(),
         status: "uploading",
@@ -1976,7 +2029,7 @@ async fn run_tier1_upload_task(
         size_bytes: Some(committed.size_bytes as i64),
         filename: filename.clone(),
         content_type: content_type.clone(),
-        transport_tier: Some("mv3_loopback"),
+        transport_tier: Some(transfer_mode),
     });
 
     let upload_res = stream_upload_file_to_agelto(
@@ -1987,7 +2040,7 @@ async fn run_tier1_upload_task(
         committed.staging_path.clone(),
         committed.size_bytes,
         committed.sha256_hex.clone(),
-        "mv3_loopback",
+        transfer_mode,
         filename.clone(),
         content_type.clone(),
         job_cancel,
@@ -2006,7 +2059,7 @@ async fn run_tier1_upload_task(
                 size_bytes: Some(committed.size_bytes as i64),
                 filename,
                 content_type,
-                transport_tier: Some("mv3_loopback"),
+                transport_tier: Some(transfer_mode),
             });
         }
         Err((status_opt, hint)) => {
@@ -2038,12 +2091,134 @@ async fn run_tier1_upload_task(
                 size_bytes: None,
                 filename: None,
                 content_type: None,
-                transport_tier: Some("mv3_loopback"),
+                transport_tier: Some(transfer_mode),
             });
         }
     }
 
     clear_active_download(&rt, &profile_bg, &job_id_bg, lease_attempt_bg).await;
+}
+
+fn static_transfer_mode(mode: &str) -> &'static str {
+    match mode {
+        "browser_fetch" => "browser_fetch",
+        "browser_download" => "browser_download",
+        "session_broker" => "session_broker",
+        "chrome_downloads" => "chrome_downloads",
+        _ => "mv3_loopback",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_driver_download(
+    rt: Arc<DaemonRuntime>,
+    driver: Arc<dyn BrowserDriver>,
+    job_id: String,
+    profile: String,
+    lease_attempt: u64,
+    server_lease_attempt: u64,
+    task_kind: String,
+    source_url: String,
+    referer_url: Option<String>,
+    expected_filename: Option<String>,
+    max_bytes: u64,
+    lease_until_ms: u64,
+    proxy_mode: String,
+    local_proxy_port: Option<u16>,
+    proxy_generation: Option<String>,
+    cancel: CancellationToken,
+) {
+    let req = DriverDownloadRequest {
+        job_id: job_id.clone(),
+        profile: profile.clone(),
+        task_kind,
+        source_url,
+        referer_url,
+        expected_filename: expected_filename.clone(),
+        max_bytes,
+        proxy_mode,
+        local_proxy_port,
+        proxy_generation: proxy_generation.clone(),
+        staging_dir: rt.ingest.staging_dir().to_path_buf(),
+        cancel: cancel.clone(),
+    };
+
+    match driver.execute_download(req).await {
+        Ok(DriverDownloadOutcome::Staged(staged)) => {
+            if let Some(jar) = staged.exported_cookies {
+                let domain = staged
+                    .exported_domain
+                    .clone()
+                    .unwrap_or_else(|| "default".to_string());
+                let mut guard = rt.shared.write().await;
+                guard.session_store.upsert_chips(
+                    &profile,
+                    &domain,
+                    proxy_generation,
+                    jar,
+                    staged.exported_user_agent.clone(),
+                );
+            }
+            let final_name = staged.filename.or(expected_filename);
+            let committed = ingest::CommittedUpload {
+                job_id: job_id.clone(),
+                profile: profile.clone(),
+                staging_path: staged.staging_path,
+                size_bytes: staged.size_bytes,
+                sha256_hex: staged.sha256,
+                filename: final_name.clone(),
+                content_type: staged.content_type.clone(),
+            };
+            let transfer_mode = static_transfer_mode(&staged.transfer_mode);
+            run_staged_upload_task(
+                rt,
+                profile,
+                job_id,
+                lease_attempt,
+                server_lease_attempt,
+                committed,
+                transfer_mode,
+                final_name,
+                staged.content_type,
+                cancel,
+                lease_until_ms,
+            )
+            .await;
+        }
+        Ok(DriverDownloadOutcome::DeferredToExtension) => {
+            let mut guard = rt.shared.write().await;
+            if let Some(job) = guard.active_downloads.get_mut(&profile)
+                && job.job_id == job_id
+                && job.lease_attempt == lease_attempt
+            {
+                job.uploading = false;
+            }
+        }
+        Err(err) => {
+            let detail = sanitize_error_text(&err.to_string());
+            send_download_fail(
+                Arc::clone(&rt),
+                job_id.clone(),
+                profile.clone(),
+                server_lease_attempt,
+                "source_unavailable".to_string(),
+                Some(detail),
+                true,
+                false,
+            )
+            .await;
+            let _ = rt.db_tx.send(DownloadTaskDbUpdate {
+                job_id: job_id.clone(),
+                status: "failed",
+                sha256: None,
+                size_bytes: None,
+                filename: None,
+                content_type: None,
+                transport_tier: Some("browser_download"),
+            });
+            clear_active_download(&rt, &profile, &job_id, lease_attempt).await;
+        }
+    }
 }
 
 async fn clear_active_download(
@@ -2279,6 +2454,245 @@ async fn provision_profiles_fail_closed(
     Ok(incoming_names)
 }
 
+async fn record_capture_provenance(
+    db: &mut SqliteConnection,
+    work: &str,
+    revision: i64,
+    route_id: Option<&str>,
+    applied_generation: Option<&str>,
+) {
+    let _ = sqlx::query(
+        "INSERT INTO desktop_capture_provenance(work, revision, route_id, applied_generation)
+         VALUES(?,?,?,?) ON CONFLICT(work, revision) DO NOTHING",
+    )
+    .bind(work)
+    .bind(revision)
+    .bind(route_id)
+    .bind(applied_generation)
+    .execute(db)
+    .await;
+}
+
+async fn process_driver_card_captures(
+    state: &mut SyncState<'_>,
+    incoming_profiles: &[Value],
+    connected_map: &HashMap<String, bool>,
+    status_by_profile: &HashMap<String, Value>,
+) -> Result<()> {
+    let results_dir = state.db_path.with_extension("results");
+
+    for item in incoming_profiles {
+        let Some(profile_name) = item["profile"].as_str() else {
+            continue;
+        };
+        let driver = state.runtime.resolve_driver(profile_name).await;
+        if driver.requires_mv3_extension() {
+            continue;
+        }
+        let connected = connected_map.get(profile_name).copied().unwrap_or(false);
+        if !connected {
+            continue;
+        }
+        let Some(st) = status_by_profile.get(profile_name) else {
+            continue;
+        };
+        let is_applied = matches!(st["mode"].as_str(), Some("proxy" | "direct"))
+            && st["apply_status"].as_str() == Some("applied")
+            && st["desired_generation"].is_string()
+            && st["applied_generation"] == st["desired_generation"];
+        if !is_applied {
+            continue;
+        }
+
+        let local_proxy_info = {
+            let guard = state.runtime.shared.read().await;
+            guard.local_ports.get(profile_name).cloned()
+        };
+        let proxy_mode_str = local_proxy_info
+            .as_ref()
+            .map(|p| p.mode.clone())
+            .unwrap_or_else(|| "blocked".to_string());
+        let local_port_opt = local_proxy_info
+            .as_ref()
+            .filter(|p| p.mode == "proxy" && p.port > 0)
+            .map(|p| p.port);
+        if proxy_mode_str == "blocked" || (proxy_mode_str == "proxy" && local_port_opt.is_none()) {
+            continue;
+        }
+        let proxy_gen_opt = local_proxy_info.and_then(|p| p.generation);
+        let prov_route_id = st["route_id"].as_str().map(str::to_string);
+        let prov_applied_gen = st["applied_generation"].as_str().map(str::to_string);
+
+        let pending_cards = sqlx::query(
+            "SELECT j.work, j.revision, j.payload
+             FROM desktop_events j
+             WHERE j.kind = 'started'
+               AND json_extract(j.payload, '$.schema') = 'eis.common_info_fields.v1'
+               AND json_extract(j.payload, '$.profile') = ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM desktop_events n
+                   WHERE n.work = j.work AND n.revision > j.revision
+               )
+             ORDER BY j.seq
+             LIMIT 8",
+        )
+        .bind(profile_name)
+        .fetch_all(&mut *state.db)
+        .await?;
+
+        for row in pending_cards {
+            let work: String = row.try_get("work")?;
+            let revision: i64 = row.try_get("revision")?;
+            let payload_str: String = row.try_get("payload")?;
+            let payload: Value = serde_json::from_str(&payload_str).unwrap_or(Value::Null);
+            let Some(url) = payload["url"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                if let Ok(out) = crate::browser::request(
+                    state.db,
+                    json!({
+                        "method": "source_error",
+                        "work": work,
+                        "revision": revision,
+                        "reason": "eis_error_page",
+                    }),
+                    &results_dir,
+                )
+                .await
+                    && let Some(rev) = out["revision"].as_i64()
+                {
+                    record_capture_provenance(
+                        state.db,
+                        &work,
+                        rev,
+                        prov_route_id.as_deref(),
+                        prov_applied_gen.as_deref(),
+                    )
+                    .await;
+                }
+                continue;
+            };
+
+            let req = DriverCardCaptureRequest {
+                work: work.clone(),
+                url: url.to_string(),
+                profile: profile_name.to_string(),
+                proxy_mode: proxy_mode_str.clone(),
+                local_proxy_port: local_port_opt,
+                cancel: CancellationToken::new(),
+            };
+
+            match driver.capture_card(req).await {
+                Ok(DriverCardCaptureOutcome::Captured {
+                    card,
+                    exported_cookies,
+                    exported_domain,
+                    exported_user_agent,
+                }) => {
+                    if let Some(jar) = exported_cookies {
+                        let domain = exported_domain.unwrap_or_else(|| "default".to_string());
+                        let mut guard = state.runtime.shared.write().await;
+                        guard.session_store.upsert_chips(
+                            profile_name,
+                            &domain,
+                            proxy_gen_opt.clone(),
+                            jar,
+                            exported_user_agent,
+                        );
+                    }
+                    match crate::browser::request(
+                        state.db,
+                        json!({
+                            "method": "complete",
+                            "work": work,
+                            "card": card,
+                        }),
+                        &results_dir,
+                    )
+                    .await
+                    {
+                        Ok(out) => {
+                            if let Some(rev) = out["revision"].as_i64() {
+                                record_capture_provenance(
+                                    state.db,
+                                    &work,
+                                    rev,
+                                    prov_route_id.as_deref(),
+                                    prov_applied_gen.as_deref(),
+                                )
+                                .await;
+                            }
+                        }
+                        Err(complete_err) => {
+                            eprintln!(
+                                "[daemon] Ошибка валидации карточки work={work} на профиле {profile_name}: {}",
+                                sanitize_error_text(&complete_err.to_string())
+                            );
+                            if let Ok(out) = crate::browser::request(
+                                state.db,
+                                json!({
+                                    "method": "source_error",
+                                    "work": work,
+                                    "revision": revision,
+                                    "reason": "verification_failed",
+                                }),
+                                &results_dir,
+                            )
+                            .await
+                                && let Some(rev) = out["revision"].as_i64()
+                            {
+                                record_capture_provenance(
+                                    state.db,
+                                    &work,
+                                    rev,
+                                    prov_route_id.as_deref(),
+                                    prov_applied_gen.as_deref(),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+                Ok(DriverCardCaptureOutcome::DeferredToExtension) => {
+                    break;
+                }
+                Err(err) => {
+                    eprintln!(
+                        "[daemon] Ошибка захвата карточки work={work} на профиле {profile_name}: {}",
+                        sanitize_error_text(&err.to_string())
+                    );
+                    if let Ok(out) = crate::browser::request(
+                        state.db,
+                        json!({
+                            "method": "source_error",
+                            "work": work,
+                            "revision": revision,
+                            "reason": "eis_error_page",
+                        }),
+                        &results_dir,
+                    )
+                    .await
+                        && let Some(rev) = out["revision"].as_i64()
+                    {
+                        record_capture_provenance(
+                            state.db,
+                            &work,
+                            rev,
+                            prov_route_id.as_deref(),
+                            prov_applied_gen.as_deref(),
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
     flush_auth_failures(state.db, state.auth_rx, state.sent_acks).await;
     flush_download_db_updates(state.db, state.db_rx).await;
@@ -2420,12 +2834,20 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
         .cloned()
         .collect();
 
+    let mut next_profile_drivers: HashMap<String, DriverKind> = HashMap::new();
     for item in &incoming_profiles {
         let profile_name = item["profile"].as_str().unwrap_or_default();
         let generation = item["generation"].as_str().unwrap_or_default().to_string();
         let mode = item["mode"].as_str().unwrap_or("blocked").to_string();
         let force_revoke = item["force_revoke"].as_bool().unwrap_or(false);
         let route_id = item["route_id"].as_str().map(str::to_string);
+        let driver_kind = item["driver_kind"]
+            .as_str()
+            .and_then(|s| s.parse::<DriverKind>().ok())
+            .unwrap_or_else(|| state.runtime.drivers.default_kind());
+        if !profile_name.is_empty() {
+            next_profile_drivers.insert(profile_name.to_string(), driver_kind);
+        }
 
         if mode == "proxy"
             && let Some(proxy_obj) = item["proxy"].as_object()
@@ -2554,7 +2976,41 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             }
         }
         guard.live_configs = next_live_configs;
-        guard.local_ports = next_local_ports;
+        guard.local_ports = next_local_ports.clone();
+        guard.profile_drivers = next_profile_drivers.clone();
+    }
+
+    // Apply proxy state immediately for drivers that do not depend on an MV3 extension.
+    for (profile_name, info) in &next_local_ports {
+        let driver = state.runtime.resolve_driver(profile_name).await;
+        if driver.requires_mv3_extension() {
+            continue;
+        }
+        let gen_str = info.generation.as_deref().unwrap_or_default();
+        let port_opt = (info.mode == "proxy" && info.port > 0).then_some(info.port);
+        if let Ok(ProxyApplyOutcome::AppliedImmediately {
+            apply_status,
+            apply_error,
+        }) = driver
+            .apply_proxy_state(profile_name, gen_str, &info.mode, port_opt)
+            .await
+        {
+            let _ = sqlx::query(
+                "UPDATE desktop_profile_proxies
+                 SET applied_generation = desired_generation,
+                     apply_status = ?,
+                     apply_error = ?,
+                     applied_at = unixepoch(),
+                     updated_at = unixepoch()
+                 WHERE profile = ? AND desired_generation = ?",
+            )
+            .bind(&apply_status)
+            .bind(&apply_error)
+            .bind(profile_name)
+            .bind(gen_str)
+            .execute(&mut *state.db)
+            .await;
+        }
     }
 
     // Reconcile server-driven desired_running state (if provided by server/admin panel)
@@ -2565,10 +3021,12 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
         let Some(desired_running) = item["desired_running"].as_bool() else {
             continue;
         };
+        let driver = state.runtime.resolve_driver(profile_name).await;
+        let health = driver
+            .inspect_profile(&state.runtime.db_path, profile_name)
+            .await;
         if desired_running {
-            if matches!(item["mode"].as_str(), Some("proxy" | "direct"))
-                && profiles::detect_running_browser(&state.runtime.db_path, profile_name).is_none()
-            {
+            if matches!(item["mode"].as_str(), Some("proxy" | "direct")) && !health.running {
                 let res = handle_profile_start(
                     Arc::clone(state.runtime),
                     Some(profile_name.to_string()),
@@ -2582,7 +3040,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                     );
                 }
             }
-        } else if profiles::detect_running_browser(&state.runtime.db_path, profile_name).is_some() {
+        } else if health.running {
             let _ = handle_profile_stop(
                 Arc::clone(state.runtime),
                 Some(profile_name.to_string()),
@@ -2602,6 +3060,15 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             if let Some(name) = p["name"].as_str() {
                 connected_map.insert(name.to_string(), p["connected"].as_bool().unwrap_or(false));
             }
+        }
+    }
+    for profile_name in &incoming_names {
+        let driver = state.runtime.resolve_driver(profile_name).await;
+        if !driver.requires_mv3_extension() {
+            let health = driver
+                .inspect_profile(&state.runtime.db_path, profile_name)
+                .await;
+            connected_map.insert(profile_name.clone(), health.connected);
         }
     }
 
@@ -2677,6 +3144,10 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             }
         }
     }
+
+    // 2.5. Execute queued card captures on non-MV3 drivers before delivering captures
+    process_driver_card_captures(state, &incoming_profiles, &connected_map, &status_by_profile)
+        .await?;
 
     // 3. Deliver finished / problem events from local journal idempotently
     for _ in 0..16 {
@@ -2953,8 +3424,14 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                 .filter(|&n| n >= 1)
                 .unwrap_or(1);
 
+            let driver = state.runtime.resolve_driver(profile_name).await;
+            let uses_mv3 = driver.requires_mv3_extension();
+
             let preferred_tier = task["preferred_tier"].as_str().unwrap_or("mv3_loopback");
-            if matches!(preferred_tier, "chrome_downloads" | "downloads_api") && !tier2_ready {
+            if uses_mv3
+                && matches!(preferred_tier, "chrome_downloads" | "downloads_api")
+                && !tier2_ready
+            {
                 send_download_fail(
                     Arc::clone(state.runtime),
                     job_id.to_string(),
@@ -2991,35 +3468,36 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             let lease_attempt = state.runtime.next_lease_attempt();
             let lease_token = generate_lease_token();
 
-            let (mode, upload_reg, relative_filename, transport_tier) =
-                if matches!(preferred_tier, "chrome_downloads" | "downloads_api") {
-                    (
-                        "downloads_api".to_string(),
-                        None,
-                        Some(format!("agelto-jobs/{job_id}.bin")),
-                        "chrome_downloads",
+            let (mode, upload_reg, relative_filename, transport_tier) = if !uses_mv3 {
+                ("driver_direct".to_string(), None, None, "browser_download")
+            } else if matches!(preferred_tier, "chrome_downloads" | "downloads_api") {
+                (
+                    "downloads_api".to_string(),
+                    None,
+                    Some(format!("agelto-jobs/{job_id}.bin")),
+                    "chrome_downloads",
+                )
+            } else {
+                match state
+                    .runtime
+                    .ingest
+                    .register_job_with_options(
+                        job_id,
+                        profile_name,
+                        lease_attempt,
+                        max_bytes,
+                        Duration::from_millis(ttl_ms),
+                        allow_html,
                     )
-                } else {
-                    match state
-                        .runtime
-                        .ingest
-                        .register_job_with_options(
-                            job_id,
-                            profile_name,
-                            lease_attempt,
-                            max_bytes,
-                            Duration::from_millis(ttl_ms),
-                            allow_html,
-                        )
-                        .await
-                    {
-                        Ok(reg) => ("mv3_loopback".to_string(), Some(reg), None, "mv3_loopback"),
-                        Err(err) => {
-                            eprintln!("[daemon] Failed registering ingest job {job_id}: {err}");
-                            continue;
-                        }
+                    .await
+                {
+                    Ok(reg) => ("mv3_loopback".to_string(), Some(reg), None, "mv3_loopback"),
+                    Err(err) => {
+                        eprintln!("[daemon] Failed registering ingest job {job_id}: {err}");
+                        continue;
                     }
-                };
+                }
+            };
 
             // Persist non-secret metadata ONLY (never bearer_token!)
             upsert_download_task_record(
@@ -3040,18 +3518,20 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             let mut guard = state.runtime.shared.write().await;
             let broker_mode = SessionBrokerMode::from_env();
             let local_proxy_info = guard.local_ports.get(profile_name).cloned();
-            let broker_session =
-                if broker_mode != SessionBrokerMode::BrowserOnly && mode == "mv3_loopback" {
-                    let expected_gen = local_proxy_info
-                        .as_ref()
-                        .and_then(|p| p.generation.as_deref());
-                    guard.session_store.get_valid(profile_name, expected_gen)
-                } else {
-                    None
-                };
+            let broker_session = if broker_mode != SessionBrokerMode::BrowserOnly
+                && matches!(mode.as_str(), "mv3_loopback" | "driver_direct")
+            {
+                let expected_gen = local_proxy_info
+                    .as_ref()
+                    .and_then(|p| p.generation.as_deref());
+                guard.session_store.get_valid(profile_name, expected_gen)
+            } else {
+                None
+            };
             let use_broker = broker_session.is_some();
+            let use_direct_driver = !use_broker && !uses_mv3;
             let upload_cancel = CancellationToken::new();
-            let broker_cancel = upload_cancel.clone();
+            let bg_cancel = upload_cancel.clone();
 
             guard.active_downloads.insert(
                 profile_name.to_string(),
@@ -3072,7 +3552,7 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
                     relative_filename,
                     lease_until_ms,
                     last_heartbeat_ms: now_ms,
-                    uploading: use_broker,
+                    uploading: use_broker || use_direct_driver,
                     upload_cancel,
                     bytes_sent: 0,
                     observed_filename: None,
@@ -3081,33 +3561,69 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
             );
             drop(guard);
 
+            let local_port_opt = local_proxy_info
+                .as_ref()
+                .filter(|p| p.mode == "proxy" && p.port > 0)
+                .map(|p| p.port);
+            let proxy_mode_str = local_proxy_info
+                .as_ref()
+                .map(|p| p.mode.clone())
+                .unwrap_or_else(|| "blocked".to_string());
+            let proxy_gen_opt = local_proxy_info.and_then(|p| p.generation);
+
             if let Some(session) = broker_session {
                 let rt_bg = Arc::clone(state.runtime);
                 let job_id_bg = job_id.to_string();
                 let profile_bg = profile_name.to_string();
                 let source_url_bg = source_url.to_string();
-                let local_port_opt = local_proxy_info
-                    .as_ref()
-                    .filter(|p| p.mode == "proxy" && p.port > 0)
-                    .map(|p| p.port);
                 tokio::spawn(async move {
                     run_session_broker_download(
                         rt_bg,
+                        driver,
                         job_id_bg,
                         profile_bg,
                         lease_attempt,
                         server_lease_attempt,
+                        task_kind,
                         source_url_bg,
                         referer_url,
                         expected_filename,
                         allowed_redirect_hosts,
                         max_bytes,
                         lease_until_ms,
+                        proxy_mode_str,
                         local_port_opt,
+                        proxy_gen_opt,
                         session,
                         broker_mode,
                         allow_html,
-                        broker_cancel,
+                        bg_cancel,
+                    )
+                    .await;
+                });
+            } else if use_direct_driver {
+                let rt_bg = Arc::clone(state.runtime);
+                let job_id_bg = job_id.to_string();
+                let profile_bg = profile_name.to_string();
+                let source_url_bg = source_url.to_string();
+                tokio::spawn(async move {
+                    run_driver_download(
+                        rt_bg,
+                        driver,
+                        job_id_bg,
+                        profile_bg,
+                        lease_attempt,
+                        server_lease_attempt,
+                        task_kind,
+                        source_url_bg,
+                        referer_url,
+                        expected_filename,
+                        max_bytes,
+                        lease_until_ms,
+                        proxy_mode_str,
+                        local_port_opt,
+                        proxy_gen_opt,
+                        bg_cancel,
                     )
                     .await;
                 });
@@ -3121,17 +3637,21 @@ async fn sync_once(state: &mut SyncState<'_>) -> Result<()> {
 #[allow(clippy::too_many_arguments)]
 async fn run_session_broker_download(
     rt: Arc<DaemonRuntime>,
+    driver: Arc<dyn BrowserDriver>,
     job_id: String,
     profile: String,
     lease_attempt: u64,
     server_lease_attempt: u64,
+    task_kind: String,
     source_url: String,
     referer_url: Option<String>,
     expected_filename: Option<String>,
     allowed_redirect_hosts: Vec<String>,
     max_bytes: u64,
     lease_until_ms: u64,
+    proxy_mode: String,
     local_proxy_port: Option<u16>,
+    proxy_generation: Option<String>,
     session: session_broker::ProfileSession,
     broker_mode: SessionBrokerMode,
     allow_html: bool,
@@ -3156,6 +3676,8 @@ async fn run_session_broker_download(
     )
     .await;
 
+    let mut fallback_to_direct_driver = false;
+
     match outcome {
         Ok(BrokerDownloadOutcome::Downloaded {
             bytes_written,
@@ -3173,19 +3695,26 @@ async fn run_session_broker_download(
                 filename: final_name.clone(),
                 content_type: content_type.clone(),
             };
-            run_tier1_upload_task(
+            let transfer_mode = if driver.requires_mv3_extension() {
+                "mv3_loopback"
+            } else {
+                "session_broker"
+            };
+            run_staged_upload_task(
                 rt,
                 profile,
                 job_id,
                 lease_attempt,
                 server_lease_attempt,
                 committed,
+                transfer_mode,
                 final_name,
                 content_type,
                 cancel,
                 lease_until_ms,
             )
             .await;
+            return;
         }
         Ok(BrokerDownloadOutcome::AntibotChallenge) => {
             let _ = fs::remove_file(&staging_path);
@@ -3211,6 +3740,9 @@ async fn run_session_broker_download(
                     false,
                 )
                 .await;
+                return;
+            } else if !driver.requires_mv3_extension() {
+                fallback_to_direct_driver = true;
             } else if let Some(job) = guard.active_downloads.get_mut(&profile)
                 && job.job_id == job_id
                 && job.lease_attempt == lease_attempt
@@ -3221,7 +3753,7 @@ async fn run_session_broker_download(
         }
         Ok(BrokerDownloadOutcome::FallbackRecommended(reason)) => {
             let _ = fs::remove_file(&staging_path);
-            eprintln!("[session-broker:{profile}] fallback to MV3 browser for {job_id}: {reason}");
+            eprintln!("[session-broker:{profile}] fallback to driver ({}) for {job_id}: {reason}", driver.kind());
             let mut guard = rt.shared.write().await;
             if broker_mode == SessionBrokerMode::BrokerOnly {
                 if guard
@@ -3243,6 +3775,9 @@ async fn run_session_broker_download(
                     false,
                 )
                 .await;
+                return;
+            } else if !driver.requires_mv3_extension() {
+                fallback_to_direct_driver = true;
             } else if let Some(job) = guard.active_downloads.get_mut(&profile)
                 && job.job_id == job_id
                 && job.lease_attempt == lease_attempt
@@ -3253,14 +3788,40 @@ async fn run_session_broker_download(
         Err(err) => {
             let _ = fs::remove_file(&staging_path);
             eprintln!("[session-broker:{profile}] error for {job_id}: {err}");
-            let mut guard = rt.shared.write().await;
-            if let Some(job) = guard.active_downloads.get_mut(&profile)
-                && job.job_id == job_id
-                && job.lease_attempt == lease_attempt
-            {
-                job.uploading = false;
+            if !driver.requires_mv3_extension() {
+                fallback_to_direct_driver = true;
+            } else {
+                let mut guard = rt.shared.write().await;
+                if let Some(job) = guard.active_downloads.get_mut(&profile)
+                    && job.job_id == job_id
+                    && job.lease_attempt == lease_attempt
+                {
+                    job.uploading = false;
+                }
             }
         }
+    }
+
+    if fallback_to_direct_driver {
+        run_driver_download(
+            rt,
+            driver,
+            job_id,
+            profile,
+            lease_attempt,
+            server_lease_attempt,
+            task_kind,
+            source_url,
+            referer_url,
+            expected_filename,
+            max_bytes,
+            lease_until_ms,
+            proxy_mode,
+            local_proxy_port,
+            proxy_generation,
+            cancel,
+        )
+        .await;
     }
 }
 
@@ -3408,6 +3969,12 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
     let (db_tx, mut db_rx) = mpsc::unbounded_channel();
     let mut proxy_manager = ProxyManager::new(auth_tx);
     let shared = Arc::new(RwLock::new(DaemonSharedState::default()));
+    let drivers = build_driver_registry(
+        opts.default_driver,
+        opts.browser.clone(),
+        opts.chromium_bin.clone(),
+        &opts.db_path,
+    );
     let runtime = Arc::new(DaemonRuntime {
         shared: Arc::clone(&shared),
         ingest,
@@ -3419,7 +3986,7 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
         upload_heartbeat_interval: DEFAULT_UPLOAD_HEARTBEAT_INTERVAL,
         db_tx,
         lease_seq: AtomicU64::new(1),
-        browser: opts.browser.clone(),
+        drivers,
         max_open_profiles: opts.max_open_profiles.max(1),
         profile_ops_lock: tokio::sync::Mutex::new(()),
     });
@@ -3452,6 +4019,7 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
         let res = sync_once(&mut state).await;
         sock_cancel.cancel();
         let _ = sock_task.await;
+        runtime.drivers.shutdown_all().await;
         runtime.ingest.shutdown().await;
         state.proxy_manager.shutdown().await;
         let _ = fs::remove_file(&sock_path);
@@ -3492,6 +4060,7 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
                 _ = sigterm.recv() => {
                     sock_cancel.cancel();
                     let _ = sock_task.await;
+                    runtime.drivers.shutdown_all().await;
                     runtime.ingest.shutdown().await;
                     state.proxy_manager.shutdown().await;
                     let _ = fs::remove_file(&sock_path);
@@ -3500,6 +4069,7 @@ pub async fn run(opts: DaemonOptions) -> Result<()> {
                 _ = sigint.recv() => {
                     sock_cancel.cancel();
                     let _ = sock_task.await;
+                    runtime.drivers.shutdown_all().await;
                     runtime.ingest.shutdown().await;
                     state.proxy_manager.shutdown().await;
                     let _ = fs::remove_file(&sock_path);
@@ -3729,10 +4299,17 @@ mod tests {
             .timeout(Duration::from_secs(10))
             .build()
             .unwrap();
+        let db_path = dir.join("jobs.sqlite");
+        let drivers = build_driver_registry(
+            DriverKind::YandexMv3,
+            PathBuf::from("/usr/bin/yandex-browser"),
+            None,
+            &db_path,
+        );
         let rt = Arc::new(DaemonRuntime {
             shared: Arc::new(RwLock::new(DaemonSharedState::default())),
             ingest,
-            db_path: dir.join("jobs.sqlite"),
+            db_path,
             base_url,
             token: Zeroizing::new("unit-token".to_string()),
             control_client,
@@ -3740,7 +4317,7 @@ mod tests {
             upload_heartbeat_interval: upload_hb_interval,
             db_tx,
             lease_seq: AtomicU64::new(1),
-            browser: PathBuf::from("/usr/bin/yandex-browser"),
+            drivers,
             max_open_profiles: 10,
             profile_ops_lock: tokio::sync::Mutex::new(()),
         });
@@ -4550,5 +5127,519 @@ mod tests {
             fs::metadata(&dst).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[tokio::test]
+    async fn chromium_cdp_driver_applies_proxy_and_completes_download_upload_without_mv3() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("jobs.sqlite");
+        let cdp_cfg = ChromiumCdpConfig::for_db_path(&db_path);
+        if cdp_cfg.resolve_binary().is_none() {
+            eprintln!("skipping chromium_cdp daemon e2e test: no local Chromium binary found");
+            return;
+        }
+
+        // 1. Local target server serving an inline payload + session cookie.
+        let payload = b"agelto-cdp-e2e-payload-0123456789";
+        let expected_sha = hex::encode(Sha256::digest(payload));
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_port = target_listener.local_addr().unwrap().port();
+        let target_server = tokio::spawn(async move {
+            let (mut sock, _) = target_listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nSet-Cookie: cdp_sess=ok42; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            sock.write_all(payload).await.unwrap();
+        });
+
+        // 2. Mock Laravel control/upload server.
+        let acks: Arc<tokio::sync::Mutex<Vec<Value>>> =
+            Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let uploads: Arc<tokio::sync::Mutex<Vec<(String, String, Vec<u8>)>>> =
+            Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let acks_srv = Arc::clone(&acks);
+        let uploads_srv = Arc::clone(&uploads);
+        let api_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_port = api_listener.local_addr().unwrap().port();
+        let api_cancel = CancellationToken::new();
+        let api_cancel_srv = api_cancel.clone();
+        let job_claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let job_claimed_srv = Arc::clone(&job_claimed);
+
+        let api_server = tokio::spawn(async move {
+            loop {
+                let accept_res = tokio::select! {
+                    _ = api_cancel_srv.cancelled() => break,
+                    r = api_listener.accept() => r,
+                };
+                let Ok((mut sock, _)) = accept_res else {
+                    break;
+                };
+                let acks_c = Arc::clone(&acks_srv);
+                let uploads_c = Arc::clone(&uploads_srv);
+                let claimed_c = Arc::clone(&job_claimed_srv);
+                tokio::spawn(async move {
+                    let mut req_buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let header_end;
+                    loop {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        req_buf.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = pos + 4;
+                            break;
+                        }
+                    }
+                    let header_str = String::from_utf8_lossy(&req_buf[..header_end]).to_string();
+                    let mut lines = header_str.lines();
+                    let req_line = lines.next().unwrap_or("");
+                    let mut content_length = 0_usize;
+                    let mut transfer_mode = String::new();
+                    let mut sha_header = String::new();
+                    for line in lines {
+                        if let Some((k, v)) = line.split_once(':') {
+                            match k.trim().to_ascii_lowercase().as_str() {
+                                "content-length" => {
+                                    content_length = v.trim().parse().unwrap_or(0);
+                                }
+                                "x-transfer-mode" => transfer_mode = v.trim().to_string(),
+                                "x-content-sha256" => sha_header = v.trim().to_string(),
+                                _ => {}
+                            }
+                        }
+                    }
+                    let mut body = req_buf[header_end..].to_vec();
+                    while body.len() < content_length {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        body.extend_from_slice(&tmp[..n]);
+                    }
+                    body.truncate(content_length);
+
+                    let (status, resp_body) = if req_line.starts_with("GET /api/desktop/v1/config")
+                    {
+                        (
+                            "200 OK",
+                            json!({
+                                "workstation_id": "ws-cdp-1",
+                                "route_profile_key": null,
+                                "profiles": [{
+                                    "profile": "cdp-prof-1",
+                                    "driver_kind": "chromium_cdp",
+                                    "mode": "direct",
+                                    "generation": "b1:direct",
+                                    "force_revoke": false,
+                                }]
+                            })
+                            .to_string(),
+                        )
+                    } else if req_line.starts_with("POST /api/desktop/v1/ack") {
+                        if let Ok(v) = serde_json::from_slice::<Value>(&body) {
+                            acks_c.lock().await.push(v);
+                        }
+                        ("200 OK", json!({"ok": true}).to_string())
+                    } else if req_line.starts_with("POST /api/desktop/v1/downloads/next") {
+                        if !claimed_c.swap(true, Ordering::SeqCst) {
+                            (
+                                "200 OK",
+                                json!({
+                                    "task": {
+                                        "id": "job-cdp-1",
+                                        "task_kind": "detail_part",
+                                        "source_url": format!("http://127.0.0.1:{target_port}/item"),
+                                        "max_bytes": 1048576,
+                                        "lease_attempt": 1,
+                                        "preferred_tier": "mv3_loopback",
+                                    }
+                                })
+                                .to_string(),
+                            )
+                        } else {
+                            ("204 No Content", String::new())
+                        }
+                    } else if req_line.starts_with("POST /api/desktop/v1/downloads/job-cdp-1/upload")
+                    {
+                        uploads_c
+                            .lock()
+                            .await
+                            .push((transfer_mode, sha_header, body));
+                        ("200 OK", json!({"ok": true}).to_string())
+                    } else {
+                        ("404 Not Found", json!({"error": "not_found"}).to_string())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let mut db = connect_db(db_path.clone()).await.unwrap();
+        let (rt, mut db_rx) = build_test_runtime(
+            dir.path(),
+            format!("http://127.0.0.1:{api_port}"),
+            Duration::from_secs(30),
+        )
+        .await;
+        let (auth_tx, mut auth_rx) = mpsc::unbounded_channel();
+        let mut proxy_manager = ProxyManager::new(auth_tx);
+        let mut sent_acks = HashMap::new();
+        let mut created_profiles = HashSet::new();
+        let mut reconciled_prefs = HashSet::new();
+        let mut prefs_blocked = HashSet::new();
+        let deadletter = dir.path().join("deadletter.jsonl");
+        let bypass = Vec::new();
+        let mut state = SyncState {
+            db: &mut db,
+            db_path: &db_path,
+            deadletter_path: &deadletter,
+            runtime: &rt,
+            bypass_list: &bypass,
+            proxy_manager: &mut proxy_manager,
+            auth_rx: &mut auth_rx,
+            db_rx: &mut db_rx,
+            sent_acks: &mut sent_acks,
+            created_profiles: &mut created_profiles,
+            reconciled_prefs: &mut reconciled_prefs,
+            prefs_blocked_while_running: &mut prefs_blocked,
+        };
+
+        // Single sync_once must apply proxy immediately (no MV3 extension), ACK applied,
+        // claim the task, and dispatch ChromiumCdpDriver in background!
+        sync_once(&mut state).await.unwrap();
+
+        let ack_list = acks.lock().await.clone();
+        assert_eq!(ack_list.len(), 1, "expected immediate applied ACK without MV3");
+        assert_eq!(ack_list[0]["profile"], "cdp-prof-1");
+        assert_eq!(ack_list[0]["status"], "applied");
+        assert_eq!(ack_list[0]["applied_generation"], "b1:direct");
+
+        // Wait for background ChromiumCdpDriver download + upload to finish.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if !uploads.lock().await.is_empty() {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for chromium_cdp upload"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let uploaded = uploads.lock().await.clone();
+        assert_eq!(uploaded.len(), 1);
+        assert_eq!(uploaded[0].0, "browser_fetch");
+        assert_eq!(uploaded[0].1, expected_sha);
+        assert_eq!(uploaded[0].2, payload);
+
+        // Verify exported cookies were stored in SessionStore with CHIPS jar!
+        {
+            let guard = rt.shared.read().await;
+            let meta = guard.session_store.list_metadata(&HashMap::new());
+            assert_eq!(meta.len(), 1);
+            assert_eq!(meta[0]["profile"], "cdp-prof-1");
+            assert!(meta[0]["chipsCookieCount"].as_u64().unwrap_or(0) >= 1);
+        }
+
+        rt.drivers.shutdown_all().await;
+        rt.ingest.shutdown().await;
+        proxy_manager.shutdown().await;
+        api_cancel.cancel();
+        let _ = target_server.await;
+        let _ = api_server.await;
+    }
+
+    #[tokio::test]
+    async fn chromium_cdp_driver_captures_queued_card_and_delivers_to_captures_endpoint() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use uuid::Uuid;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("jobs.sqlite");
+        let cdp_cfg = ChromiumCdpConfig::for_db_path(&db_path);
+        if cdp_cfg.resolve_binary().is_none() {
+            eprintln!("skipping chromium_cdp card daemon e2e test: no local Chromium binary found");
+            return;
+        }
+
+        let card_html = concat!(
+            "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>",
+            "<a class=\"cardMainInfo__purchaseLink\">№ 0338200009125000001</a>",
+            "<section class=\"blockInfo__section\">",
+            "<span class=\"section__title\">Идентификационный код закупки (ИКЗ)</span>",
+            "<span class=\"section__info\">252410001365041010100100020011811244</span>",
+            "</section>",
+            "<section class=\"blockInfo__section\">",
+            "<span class=\"section__title\">Наименование объекта закупки</span>",
+            "<span class=\"section__info\">Поставка оборудования</span>",
+            "</section>",
+            "</body></html>"
+        );
+
+        // 1. Local loopback server serving one valid card HTML and one invalid error page.
+        let card_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let card_port = card_listener.local_addr().unwrap().port();
+        let card_cancel = CancellationToken::new();
+        let card_cancel_srv = card_cancel.clone();
+        let card_server = tokio::spawn(async move {
+            loop {
+                let acc = tokio::select! {
+                    _ = card_cancel_srv.cancelled() => break,
+                    r = card_listener.accept() => r,
+                };
+                let Ok((mut sock, _)) = acc else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = sock.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    if path == "/card-ok" {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nSet-Cookie: cdp_card_sess=ok99; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            card_html.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                        let _ = sock.write_all(card_html.as_bytes()).await;
+                    } else {
+                        let body = b"<html><body>error page</body></html>";
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                        let _ = sock.write_all(body).await;
+                    }
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        // 2. Mock Laravel control API server recording POST /api/desktop/v1/captures.
+        let captures: Arc<tokio::sync::Mutex<Vec<Value>>> =
+            Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let captures_srv = Arc::clone(&captures);
+        let api_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_port = api_listener.local_addr().unwrap().port();
+        let api_cancel = CancellationToken::new();
+        let api_cancel_srv = api_cancel.clone();
+        let api_server = tokio::spawn(async move {
+            loop {
+                let acc = tokio::select! {
+                    _ = api_cancel_srv.cancelled() => break,
+                    r = api_listener.accept() => r,
+                };
+                let Ok((mut sock, _)) = acc else {
+                    break;
+                };
+                let captures_c = Arc::clone(&captures_srv);
+                tokio::spawn(async move {
+                    let mut req_buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let header_end;
+                    loop {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        req_buf.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = pos + 4;
+                            break;
+                        }
+                    }
+                    let header_str = String::from_utf8_lossy(&req_buf[..header_end]).to_string();
+                    let mut lines = header_str.lines();
+                    let req_line = lines.next().unwrap_or("");
+                    let mut content_length = 0_usize;
+                    for line in lines {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let mut body = req_buf[header_end..].to_vec();
+                    while body.len() < content_length {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        body.extend_from_slice(&tmp[..n]);
+                    }
+                    body.truncate(content_length);
+
+                    let (status, resp_body) = if req_line.starts_with("GET /api/desktop/v1/config")
+                    {
+                        (
+                            "200 OK",
+                            json!({
+                                "workstation_id": "ws-cdp-card",
+                                "route_profile_key": null,
+                                "profiles": [{
+                                    "profile": "cdp-card-1",
+                                    "driver_kind": "chromium_cdp",
+                                    "route_id": "route-card-1",
+                                    "mode": "direct",
+                                    "generation": "b1:card-direct",
+                                    "force_revoke": false,
+                                }]
+                            })
+                            .to_string(),
+                        )
+                    } else if req_line.starts_with("POST /api/desktop/v1/ack") {
+                        ("200 OK", json!({"ok": true}).to_string())
+                    } else if req_line.starts_with("POST /api/desktop/v1/captures") {
+                        if let Ok(v) = serde_json::from_slice::<Value>(&body) {
+                            captures_c.lock().await.push(v);
+                        }
+                        ("200 OK", json!({"ok": true}).to_string())
+                    } else if req_line.starts_with("POST /api/desktop/v1/downloads/next") {
+                        ("204 No Content", String::new())
+                    } else {
+                        ("404 Not Found", json!({"error": "not_found"}).to_string())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let mut db = connect_db(db_path.clone()).await.unwrap();
+        let work_ok = Uuid::parse_str("11111111-2222-4333-8444-555555555501").unwrap();
+        let work_err = Uuid::parse_str("11111111-2222-4333-8444-555555555502").unwrap();
+        crate::append(
+            &mut db,
+            work_ok,
+            0,
+            "started",
+            json!({
+                "schema": "eis.common_info_fields.v1",
+                "url": format!("http://127.0.0.1:{card_port}/card-ok"),
+                "regNumber": "0338200009125000001",
+                "profile": "cdp-card-1",
+            }),
+        )
+        .await
+        .unwrap();
+        crate::append(
+            &mut db,
+            work_err,
+            0,
+            "started",
+            json!({
+                "schema": "eis.common_info_fields.v1",
+                "url": format!("http://127.0.0.1:{card_port}/card-bad"),
+                "regNumber": "0338200009125000002",
+                "profile": "cdp-card-1",
+            }),
+        )
+        .await
+        .unwrap();
+
+        let (rt, mut db_rx) = build_test_runtime(
+            dir.path(),
+            format!("http://127.0.0.1:{api_port}"),
+            Duration::from_secs(30),
+        )
+        .await;
+        let (auth_tx, mut auth_rx) = mpsc::unbounded_channel();
+        let mut proxy_manager = ProxyManager::new(auth_tx);
+        let mut sent_acks = HashMap::new();
+        let mut created_profiles = HashSet::new();
+        let mut reconciled_prefs = HashSet::new();
+        let mut prefs_blocked = HashSet::new();
+        let deadletter = dir.path().join("deadletter.jsonl");
+        let bypass = Vec::new();
+        let mut state = SyncState {
+            db: &mut db,
+            db_path: &db_path,
+            deadletter_path: &deadletter,
+            runtime: &rt,
+            bypass_list: &bypass,
+            proxy_manager: &mut proxy_manager,
+            auth_rx: &mut auth_rx,
+            db_rx: &mut db_rx,
+            sent_acks: &mut sent_acks,
+            created_profiles: &mut created_profiles,
+            reconciled_prefs: &mut reconciled_prefs,
+            prefs_blocked_while_running: &mut prefs_blocked,
+        };
+
+        // Single sync_once must capture both cards and immediately deliver them to /api/desktop/v1/captures!
+        sync_once(&mut state).await.unwrap();
+
+        let delivered = captures.lock().await.clone();
+        assert_eq!(delivered.len(), 2, "expected 2 delivered card events");
+
+        let ok_cap = delivered
+            .iter()
+            .find(|c| c["work_uuid"] == work_ok.to_string())
+            .expect("missing finished capture");
+        assert_eq!(ok_cap["event_kind"], "finished");
+        assert_eq!(ok_cap["work_revision"], 2);
+        assert_eq!(ok_cap["profile_name"], "cdp-card-1");
+        assert_eq!(ok_cap["route_id"], "route-card-1");
+        assert_eq!(ok_cap["applied_generation"], "b1:card-direct");
+        assert_eq!(ok_cap["schema_name"], "eis.common_info_fields.v1");
+        assert_eq!(ok_cap["reg_number"], "0338200009125000001");
+        assert_eq!(ok_cap["payload"]["regNumber"], "0338200009125000001");
+        assert_eq!(ok_cap["payload"]["fields"].as_array().unwrap().len(), 2);
+
+        let err_cap = delivered
+            .iter()
+            .find(|c| c["work_uuid"] == work_err.to_string())
+            .expect("missing source_unavailable capture");
+        assert_eq!(err_cap["event_kind"], "source_unavailable");
+        assert_eq!(err_cap["work_revision"], 2);
+        assert_eq!(err_cap["route_id"], "route-card-1");
+        assert_eq!(err_cap["applied_generation"], "b1:card-direct");
+        assert_eq!(err_cap["payload"]["reason"], "eis_error_page");
+
+        // Verify exported cookies were persisted in SessionStore.
+        {
+            let guard = rt.shared.read().await;
+            let meta = guard.session_store.list_metadata(&HashMap::new());
+            assert_eq!(meta.len(), 1);
+            assert_eq!(meta[0]["profile"], "cdp-card-1");
+            assert!(meta[0]["chipsCookieCount"].as_u64().unwrap_or(0) >= 1);
+        }
+
+        rt.drivers.shutdown_all().await;
+        rt.ingest.shutdown().await;
+        proxy_manager.shutdown().await;
+        card_cancel.cancel();
+        api_cancel.cancel();
+        let _ = card_server.await;
+        let _ = api_server.await;
     }
 }

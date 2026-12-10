@@ -26,12 +26,41 @@ import {
     _getTestState,
     _setTestState,
     connect,
+    discardIdleTabs,
     ensureWorkTab,
     handleOffscreenControlMessage,
     handleTier2DownloadChanged,
     setDownloadRefererRule,
     startDownloadJob,
 } from '../extension/background.js';
+
+test('discardIdleTabs only discards an eligible inactive tab', async () => {
+    const url = 'https://example.test/';
+    const discarded = [];
+    const tabs = [
+        { id: 1, url },
+        { id: 2, url, autoDiscardable: false },
+        { id: 3, url, active: true },
+        { id: 4, url, pinned: true },
+        { id: 5, url, audible: true },
+        { id: 6, url, discarded: true },
+        { id: 7, url, status: 'loading' },
+        { id: 8, url: 'chrome://settings/' },
+        { id: 9, url },
+    ];
+
+    const count = await discardIdleTabs({
+        force: true,
+        tabs: {
+            query: async () => tabs,
+            discard: async id => { discarded.push(id); },
+        },
+        storageSession: { get: async () => ({ 'agelto.workTab.test': { tabId: 9 } }) },
+    });
+
+    assert.equal(count, 1);
+    assert.deepEqual(discarded, [1]);
+});
 
 test('filterProxyBypassList strips <-loopback> in all forms (DW-5)', () => {
     assert.deepEqual(

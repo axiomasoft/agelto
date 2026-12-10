@@ -310,6 +310,21 @@ fn singleton_lock_alive(data_dir: &Path) -> bool {
     true
 }
 
+/// Removes stale Chromium Singleton* files only after verifying no live browser holds SingletonLock.
+pub fn cleanup_stale_singleton_locks(data_dir: &Path) -> usize {
+    if singleton_lock_alive(data_dir) {
+        return 0;
+    }
+    let mut removed = 0_usize;
+    for name in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+        let p = data_dir.join(name);
+        if fs::symlink_metadata(&p).is_ok() && fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 pub async fn is_profile_running(
     db: &mut SqliteConnection,
     path: &Path,
@@ -425,6 +440,11 @@ pub fn ensure_profile_download_preferences(path: &Path, name: &str) -> Result<()
 
     let bg_obj = ensure_nested_object(&mut prefs_map, &["background_mode"], name)?;
     bg_obj.insert("enabled".to_string(), json!(false));
+
+    // Подавляем crash-диалог "Восстановить страницы?" после аварийного завершения процесса.
+    let profile_obj = ensure_nested_object(&mut prefs_map, &["profile"], name)?;
+    profile_obj.insert("exit_type".to_string(), json!("Normal"));
+    profile_obj.insert("exited_cleanly".to_string(), json!(true));
 
     let after = Value::Object(prefs_map);
     if !prefs_path.exists() || before != after {
@@ -677,6 +697,8 @@ pub fn spawn_detached_profile(
     );
 
     ensure_profile_download_preferences(db, name)?;
+    let root = profile_root(db, name);
+    cleanup_stale_singleton_locks(&root.join("data"));
     let policy_warning = inspect_default_managed_policy().warning_summary();
     if let Some(warn) = &policy_warning {
         eprintln!("[WARN] {warn}");
@@ -684,7 +706,6 @@ pub fn spawn_detached_profile(
 
     let local_port = local_proxy.as_ref().ok().copied().flatten();
     let args = build_launch_args(db, name, managed, local_proxy)?;
-    let root = profile_root(db, name);
     let log_path = root.join("browser.log");
     let log_file = fs::OpenOptions::new()
         .create(true)
@@ -744,6 +765,7 @@ pub fn stop_profile_process(db: &Path, name: &str) -> Result<Value> {
     let pid_path = pid_file_path(db, name);
     let Some(info) = detect_running_browser(db, name) else {
         let _ = fs::remove_file(&pid_path);
+    cleanup_stale_singleton_locks(&profile_root(db, name).join("data"));
         return Ok(json!({
             "profile": name,
             "status": "already_stopped",
@@ -773,6 +795,7 @@ pub fn stop_profile_process(db: &Path, name: &str) -> Result<Value> {
         std::thread::sleep(Duration::from_millis(150));
     }
     let _ = fs::remove_file(&pid_path);
+    cleanup_stale_singleton_locks(&profile_root(db, name).join("data"));
 
     Ok(json!({
         "profile": name,
@@ -2252,5 +2275,37 @@ mod tests {
         // Second stop is idempotent.
         let stopped_again = stop_profile_process(&db, "eis-1").expect("second stop should succeed");
         assert_eq!(stopped_again["status"], "already_stopped");
+    }
+
+    #[test]
+    fn cleanup_stale_singleton_locks_removes_dead_lock_and_sets_normal_exit_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("jobs.sqlite");
+        let root = profile_root(&db, "clean-1");
+        let data_dir = root.join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+
+        // Stale SingletonLock pointing to a guaranteed-dead PID must be cleaned up.
+        std::os::unix::fs::symlink("localhost-99999999", data_dir.join("SingletonLock")).unwrap();
+        fs::write(data_dir.join("SingletonSocket"), b"").unwrap();
+        fs::write(data_dir.join("SingletonCookie"), b"").unwrap();
+        assert_eq!(cleanup_stale_singleton_locks(&data_dir), 3);
+        assert!(fs::symlink_metadata(data_dir.join("SingletonLock")).is_err());
+
+        // Live PID lock must never be removed.
+        let my_pid = std::process::id();
+        std::os::unix::fs::symlink(format!("localhost-{my_pid}"), data_dir.join("SingletonLock"))
+            .unwrap();
+        assert_eq!(cleanup_stale_singleton_locks(&data_dir), 0);
+        assert!(fs::symlink_metadata(data_dir.join("SingletonLock")).is_ok());
+        fs::remove_file(data_dir.join("SingletonLock")).unwrap();
+
+        // ensure_profile_download_preferences writes exit_type=Normal and exited_cleanly=true.
+        ensure_profile_download_preferences(&db, "clean-1").unwrap();
+        let prefs: Value =
+            serde_json::from_slice(&fs::read(data_dir.join("Default/Preferences")).unwrap())
+                .unwrap();
+        assert_eq!(prefs["profile"]["exit_type"], "Normal");
+        assert_eq!(prefs["profile"]["exited_cleanly"], true);
     }
 }

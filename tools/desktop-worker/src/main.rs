@@ -1,5 +1,6 @@
 mod browser;
 mod daemon;
+mod driver;
 mod html_card;
 mod ingest;
 mod profiles;
@@ -70,6 +71,10 @@ enum Command {
     Doctor {
         #[arg(long, default_value = "/usr/bin/yandex-browser")]
         browser: PathBuf,
+        #[arg(long)]
+        driver: Option<String>,
+        #[arg(long)]
+        chromium_bin: Option<PathBuf>,
     },
     #[command(hide = true)]
     NativeHost {
@@ -96,6 +101,10 @@ enum Command {
         once: bool,
         #[arg(long, default_value = "/usr/bin/yandex-browser")]
         browser: PathBuf,
+        #[arg(long)]
+        driver: Option<String>,
+        #[arg(long)]
+        chromium_bin: Option<PathBuf>,
         #[arg(long, default_value_t = 10)]
         max_open_profiles: usize,
     },
@@ -359,6 +368,8 @@ async fn main() -> Result<()> {
         socket,
         once,
         browser,
+        driver,
+        chromium_bin,
         max_open_profiles,
     } = cli.command
     {
@@ -367,6 +378,10 @@ async fn main() -> Result<()> {
             .filter(|s| !s.trim().is_empty())
             .context("Set --server or AGELTO_SYNC_URL environment variable.")?;
         let token = daemon::read_token_from_env(&token_env)?;
+        let default_driver = match driver {
+            Some(raw) => raw.parse::<driver::DriverKind>()?,
+            None => driver::DriverKind::from_env_or_default(),
+        };
         return daemon::run(daemon::DaemonOptions {
             db_path: path,
             server_url,
@@ -378,6 +393,8 @@ async fn main() -> Result<()> {
             socket_path: socket,
             once,
             browser,
+            default_driver,
+            chromium_bin,
             max_open_profiles,
         })
         .await;
@@ -428,8 +445,49 @@ async fn main() -> Result<()> {
         Command::ProxyDesiredSync => profiles::set_proxy_desired_sync(&mut db, input()?).await?,
         Command::ProxyStatus => profiles::proxy_status(&mut db).await?,
         Command::Sessions => profiles::request_sessions(&path)?,
-        Command::Doctor { browser } => {
-            let report = profiles::doctor(&mut db, &path, &browser).await?;
+        Command::Doctor {
+            browser,
+            driver,
+            chromium_bin,
+        } => {
+            let mut report = profiles::doctor(&mut db, &path, &browser).await?;
+            let selected_driver = match driver {
+                Some(raw) => Some(raw.parse::<driver::DriverKind>()?),
+                None => None,
+            };
+            let yandex_drv = driver::yandex_mv3::YandexMv3Driver::new(browser.clone());
+            let mut cdp_cfg = driver::chromium_cdp::ChromiumCdpConfig::for_db_path(&path);
+            if let Some(bin) = chromium_bin {
+                cdp_cfg.binary = Some(bin);
+            }
+            let cdp_drv = driver::chromium_cdp::ChromiumCdpDriver::new(cdp_cfg);
+            let yandex_diag = driver::BrowserDriver::doctor_checks(&yandex_drv, &path).await;
+            let cdp_diag = driver::BrowserDriver::doctor_checks(&cdp_drv, &path).await;
+
+            if let Some(obj) = report.as_object_mut() {
+                obj.insert(
+                    "default_driver".to_string(),
+                    json!(
+                        selected_driver
+                            .unwrap_or_else(driver::DriverKind::from_env_or_default)
+                            .as_str()
+                    ),
+                );
+                obj.insert(
+                    "drivers".to_string(),
+                    json!({
+                        "yandex_mv3": yandex_diag,
+                        "chromium_cdp": cdp_diag,
+                    }),
+                );
+                if selected_driver == Some(driver::DriverKind::ChromiumCdp) {
+                    let cdp_ok = obj["drivers"]["chromium_cdp"]["binary_exists"]
+                        .as_bool()
+                        .unwrap_or(false);
+                    let sync_ok = obj["sync_agent_running"].as_bool().unwrap_or(false);
+                    obj.insert("ready".to_string(), json!(cdp_ok && sync_ok));
+                }
+            }
             let ready = report["ready"].as_bool().unwrap_or(false);
             println!("{report}");
             if !ready {

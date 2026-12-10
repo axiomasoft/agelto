@@ -26,6 +26,11 @@ final readonly class DesktopWorkstationSyncService
 {
     public const string DEFAULT_PLATFORM_CODE = 'default';
 
+    public const string DEFAULT_DRIVER_KIND = 'yandex_mv3';
+
+    /** @var list<string> */
+    public const array ALLOWED_DRIVER_KINDS = ['yandex_mv3', 'chromium_cdp'];
+
     public const array ALLOWED_APPLY_STATUSES = [
         'pending_sync',
         'pending_drain',
@@ -164,6 +169,14 @@ final readonly class DesktopWorkstationSyncService
         $this->assertValidProfileName($profileName);
         if (preg_match('/^[a-z0-9_-]{1,32}$/', $platformCode) !== 1) {
             throw new \InvalidArgumentException('Platform code must be 1..32 lowercase letters, digits, hyphens or underscores.');
+        }
+        if ($metadata !== null && array_key_exists('driver_kind', $metadata)) {
+            $driverKind = $metadata['driver_kind'];
+            if (! is_string($driverKind) || ! in_array($driverKind, self::ALLOWED_DRIVER_KINDS, true)) {
+                throw new \InvalidArgumentException(
+                    'Invalid driver_kind. Allowed: '.implode(', ', self::ALLOWED_DRIVER_KINDS).'.',
+                );
+            }
         }
 
         if ($routeId !== null) {
@@ -466,6 +479,7 @@ final readonly class DesktopWorkstationSyncService
                     'profile' => self::str($binding->profile_name),
                     'binding_revision' => $bindingRevision,
                     'route_id' => $bindingRouteId,
+                    'driver_kind' => self::metadataDriverKind($binding->metadata),
                     'generation' => sprintf('b%d:removed_from_profile', $bindingRevision),
                     'mode' => 'blocked',
                     'block_reason' => 'removed_from_profile',
@@ -890,6 +904,7 @@ final readonly class DesktopWorkstationSyncService
                 'binding_id' => $row->binding_id,
                 'profile_name' => $row->profile_name,
                 'route_id' => $row->route_id,
+                'driver_kind' => self::metadataDriverKind($row->metadata),
                 'desired_generation' => $desired,
                 'expected_status' => $expectedStatus,
                 'applied_generation' => $row->applied_generation,
@@ -930,6 +945,7 @@ final readonly class DesktopWorkstationSyncService
             'profile' => $profileName,
             'binding_revision' => $bindingRevision,
             'route_id' => $routeId,
+            'driver_kind' => self::metadataDriverKind($binding->metadata ?? null),
             'metadata' => $decodedMetadata,
             'desired_running' => $desiredRunning,
         ];
@@ -1075,6 +1091,109 @@ final readonly class DesktopWorkstationSyncService
             'desired_running' => $desiredRunning,
             'updated_profiles' => $updated,
         ];
+    }
+
+    /**
+     * Задать браузерный драйвер (`driver_kind`) для выбранного профиля или всех профилей станции.
+     *
+     * @return array{workstation_id: string, driver_kind: string, updated_profiles: list<string>}
+     */
+    public function setProfileDriverKind(string $workstationId, string $driverKind, ?string $profileName = null): array
+    {
+        if (! Str::isUuid($workstationId)) {
+            throw new \InvalidArgumentException("Invalid workstation UUID: {$workstationId}");
+        }
+        if (! in_array($driverKind, self::ALLOWED_DRIVER_KINDS, true)) {
+            throw new \InvalidArgumentException(
+                'Invalid driver_kind. Allowed: '.implode(', ', self::ALLOWED_DRIVER_KINDS).'.',
+            );
+        }
+
+        $targetProfile = $profileName !== null && trim($profileName) !== '' ? trim($profileName) : null;
+        if ($targetProfile !== null) {
+            $this->assertValidProfileName($targetProfile);
+        }
+
+        return DB::transaction(function () use ($workstationId, $driverKind, $targetProfile): array {
+            $workstation = DB::table('prc_desktop_workstations')
+                ->where('id', $workstationId)
+                ->lockForUpdate()
+                ->first(['id', 'route_profile_key']);
+            if ($workstation === null) {
+                throw new \DomainException("Workstation not found: {$workstationId}");
+            }
+
+            $query = DB::table('prc_desktop_profile_bindings')
+                ->where('workstation_id', $workstationId)
+                ->orderBy('profile_name')
+                ->lockForUpdate();
+
+            if ($targetProfile !== null) {
+                $query->where('profile_name', $targetProfile);
+            }
+
+            $bindings = $query->get([
+                'id',
+                'profile_name',
+                'route_id',
+                'auto_managed',
+                'binding_revision',
+                'metadata',
+            ]);
+            if ($targetProfile !== null && $bindings->isEmpty()) {
+                throw new \DomainException("Profile '{$targetProfile}' not found on workstation {$workstationId}.");
+            }
+
+            $wsRouteProfileKey = self::nullableStr($workstation->route_profile_key);
+            $activeProfileProxyRoutes = ($wsRouteProfileKey !== null && $wsRouteProfileKey !== '')
+                ? $this->activeProfileProxyRouteIds($wsRouteProfileKey)
+                : null;
+
+            $updated = [];
+            foreach ($bindings as $binding) {
+                $meta = is_string($binding->metadata) && $binding->metadata !== ''
+                    ? json_decode($binding->metadata, true, 16, JSON_THROW_ON_ERROR)
+                    : [];
+                if (! is_array($meta)) {
+                    $meta = [];
+                }
+                $meta['driver_kind'] = $driverKind;
+
+                $routeId = self::nullableStr($binding->route_id);
+                $nextRevision = self::intVal($binding->binding_revision) + 1;
+                $allowDirect = self::metadataAllowsDirect($meta);
+                $removedFromProfile = (bool) $binding->auto_managed
+                    && $activeProfileProxyRoutes !== null
+                    && $routeId !== null
+                    && ! in_array($routeId, $activeProfileProxyRoutes, true);
+
+                $descriptor = $this->computeDesiredDescriptor(
+                    $nextRevision,
+                    $routeId,
+                    $removedFromProfile,
+                    $allowDirect,
+                );
+
+                DB::table('prc_desktop_profile_bindings')
+                    ->where('id', $binding->id)
+                    ->update([
+                        'metadata' => json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                        'binding_revision' => $nextRevision,
+                        'desired_generation' => $descriptor['generation'],
+                        'apply_status' => 'pending_sync',
+                        'apply_error' => null,
+                        'updated_at' => DB::raw('clock_timestamp()'),
+                    ]);
+
+                $updated[] = self::str($binding->profile_name);
+            }
+
+            return [
+                'workstation_id' => $workstationId,
+                'driver_kind' => $driverKind,
+                'updated_profiles' => $updated,
+            ];
+        });
     }
 
     /**
@@ -1284,6 +1403,30 @@ final readonly class DesktopWorkstationSyncService
                 ->filter(static fn (mixed $key): bool => is_string($key) && $key !== '')
                 ->all(),
         );
+    }
+
+    public static function metadataDriverKind(mixed $rawMetadata): string
+    {
+        $decoded = null;
+        if (is_array($rawMetadata)) {
+            $decoded = $rawMetadata;
+        } elseif (is_string($rawMetadata) && $rawMetadata !== '') {
+            try {
+                $parsed = json_decode($rawMetadata, true, 16, JSON_THROW_ON_ERROR);
+                if (is_array($parsed)) {
+                    $decoded = $parsed;
+                }
+            } catch (\JsonException) {
+                return self::DEFAULT_DRIVER_KIND;
+            }
+        }
+
+        $kind = $decoded['driver_kind'] ?? null;
+        if (is_string($kind) && in_array($kind, self::ALLOWED_DRIVER_KINDS, true)) {
+            return $kind;
+        }
+
+        return self::DEFAULT_DRIVER_KIND;
     }
 
     private static function metadataAllowsDirect(mixed $rawMetadata): bool

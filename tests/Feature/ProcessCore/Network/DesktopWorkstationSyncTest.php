@@ -655,3 +655,184 @@ test('DW-4 и DW-5: имена профилей используют sha256 бе
         ->and($profileByRoute[$route2->value] ?? null)->toBe('pxm-'.substr(hash('sha256', $route2->value), 0, 12))
         ->and($profileByRoute[$route1->value] ?? null)->not->toBe($profileByRoute[$route2->value] ?? null);
 });
+
+test('driver_kind поддерживается в bindProfile, desiredConfigForWorkstation, statusReport, setProfileDriverKind и CLI', function (): void {
+    $user = User::factory()->create();
+    $user->assignRole(OperatorRole::class);
+    $this->actingAs($user);
+
+    $commands = app(CatalogCommands::class);
+    $sync = app(DesktopWorkstationSyncService::class);
+    $tenant = TenantKey::system();
+
+    $ep = Uuid::random();
+    $route1 = Uuid::random();
+    $route2 = Uuid::random();
+    $profileId = Uuid::random();
+
+    $commands->upsertEndpoint(new UpsertEndpointCommand(
+        $ep,
+        $tenant,
+        ProxyProtocol::Http,
+        '10.60.0.1',
+        8080,
+        null,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route1,
+        $tenant,
+        'driver-route-1',
+        RouteKind::Proxy,
+        $ep,
+        true,
+        new EgressIdentity('egress-drv-1'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+    $commands->upsertRoute(new UpsertRouteCommand(
+        $route2,
+        $tenant,
+        'driver-route-2',
+        RouteKind::Proxy,
+        $ep,
+        true,
+        new EgressIdentity('egress-drv-2'),
+        null,
+        false,
+        desktopMutationActor($user),
+    ));
+
+    $ws = $sync->registerWorkstation('ws-driver-1');
+
+    // 1. Валидация недопустимого driver_kind в bindProfile и setProfileDriverKind.
+    expect(fn () => $sync->bindProfile($ws['workstation_id'], 'drv-bad', $route1->value, 'eis', ['driver_kind' => 'firefox_gecko']))
+        ->toThrow(InvalidArgumentException::class, 'Invalid driver_kind');
+    expect(fn () => $sync->bindProfile($ws['workstation_id'], 'drv-bad', $route1->value, 'eis', ['driver_kind' => 42]))
+        ->toThrow(InvalidArgumentException::class, 'Invalid driver_kind');
+    expect(fn () => $sync->setProfileDriverKind($ws['workstation_id'], 'unknown_driver'))
+        ->toThrow(InvalidArgumentException::class, 'Invalid driver_kind');
+
+    // 2. По умолчанию без driver_kind в metadata возвращается yandex_mv3; явный chromium_cdp сохраняется.
+    $b1 = $sync->bindProfile($ws['workstation_id'], 'drv-1', $route1->value, 'eis', [
+        'allow_direct' => true,
+        'desired_running' => true,
+    ]);
+    $b2 = $sync->bindProfile($ws['workstation_id'], 'drv-2', $route2->value, 'eis', [
+        'driver_kind' => 'chromium_cdp',
+    ]);
+    $sync->recordAck($ws['workstation_id'], 'drv-1', $b1['desired_generation'], 'applied');
+    $sync->recordAck($ws['workstation_id'], 'drv-2', $b2['desired_generation'], 'applied');
+
+    $desired1 = $sync->desiredConfigForWorkstation($ws['workstation_id']);
+    $desiredByName1 = collect($desired1['profiles'])->keyBy('profile');
+    expect($desiredByName1['drv-1']['driver_kind'])->toBe(DesktopWorkstationSyncService::DEFAULT_DRIVER_KIND)
+        ->and($desiredByName1['drv-2']['driver_kind'])->toBe('chromium_cdp');
+
+    $status1 = collect($sync->statusReport($ws['workstation_id']))->keyBy('profile_name');
+    expect($status1['drv-1']['driver_kind'])->toBe('yandex_mv3')
+        ->and($status1['drv-2']['driver_kind'])->toBe('chromium_cdp');
+
+    // 3. setProfileDriverKind для одного профиля: merge metadata без потери desired_running/allow_direct, ++binding_revision, pending_sync.
+    $switchedOne = $sync->setProfileDriverKind($ws['workstation_id'], 'chromium_cdp', 'drv-1');
+    expect($switchedOne)->toBe([
+        'workstation_id' => $ws['workstation_id'],
+        'driver_kind' => 'chromium_cdp',
+        'updated_profiles' => ['drv-1'],
+    ]);
+
+    $row1 = DB::table('prc_desktop_profile_bindings')
+        ->where('workstation_id', $ws['workstation_id'])
+        ->where('profile_name', 'drv-1')
+        ->first();
+    $row2 = DB::table('prc_desktop_profile_bindings')
+        ->where('workstation_id', $ws['workstation_id'])
+        ->where('profile_name', 'drv-2')
+        ->first();
+    $meta1 = json_decode((string) $row1->metadata, true, 16, JSON_THROW_ON_ERROR);
+    ksort($meta1);
+    expect($meta1)->toBe([
+        'allow_direct' => true,
+        'desired_running' => true,
+        'driver_kind' => 'chromium_cdp',
+    ])
+        ->and((int) $row1->binding_revision)->toBe(2)
+        ->and((string) $row1->desired_generation)->toStartWith('b2:')
+        ->and($row1->apply_status)->toBe('pending_sync')
+        ->and((int) $row2->binding_revision)->toBe(1)
+        ->and($row2->apply_status)->toBe('applied');
+
+    // 4. setProfileDriverKind с profileName=null обновляет все профили станции.
+    $switchedAll = $sync->setProfileDriverKind($ws['workstation_id'], 'yandex_mv3');
+    expect($switchedAll)->toBe([
+        'workstation_id' => $ws['workstation_id'],
+        'driver_kind' => 'yandex_mv3',
+        'updated_profiles' => ['drv-1', 'drv-2'],
+    ]);
+    $statusAll = collect($sync->statusReport($ws['workstation_id']))->keyBy('profile_name');
+    expect($statusAll['drv-1']['driver_kind'])->toBe('yandex_mv3')
+        ->and($statusAll['drv-2']['driver_kind'])->toBe('yandex_mv3')
+        ->and($statusAll['drv-1']['apply_status'])->toBe('pending_sync')
+        ->and($statusAll['drv-2']['apply_status'])->toBe('pending_sync');
+
+    // 5. Ветка removedFromProfile в desiredConfigForWorkstation также включает driver_kind.
+    $profile = $commands->upsertProfile(new UpsertRouteProfileCommand(
+        $profileId,
+        $tenant,
+        'driver-auto-pool',
+        [$route1],
+        'uniform_random',
+        desktopMutationActor($user),
+    ));
+    $wsAuto = $sync->registerWorkstation('ws-driver-auto', 'driver-auto-pool');
+    $autoCfg1 = $sync->desiredConfigForWorkstation($wsAuto['workstation_id']);
+    $autoProfileName = (string) $autoCfg1['profiles'][0]['profile'];
+    expect($autoCfg1['profiles'][0]['driver_kind'])->toBe('yandex_mv3');
+
+    $sync->setProfileDriverKind($wsAuto['workstation_id'], 'chromium_cdp', $autoProfileName);
+    $commands->upsertProfile(new UpsertRouteProfileCommand(
+        $profileId,
+        $tenant,
+        'driver-auto-pool',
+        [$route2],
+        'uniform_random',
+        desktopMutationActor($user, $profile->revision),
+    ));
+    $autoCfg2 = $sync->desiredConfigForWorkstation($wsAuto['workstation_id']);
+    $removedEntry = collect($autoCfg2['profiles'])->firstWhere('profile', $autoProfileName);
+    expect($removedEntry)->not->toBeNull()
+        ->and($removedEntry['block_reason'])->toBe('removed_from_profile')
+        ->and($removedEntry['driver_kind'])->toBe('chromium_cdp');
+
+    // 6. CLI desktop:workstation bind --driver=... и set-driver.
+    $this->artisan('desktop:workstation', [
+        'action' => 'bind',
+        '--workstation' => $ws['workstation_id'],
+        '--profile' => 'drv-1',
+        '--route' => $route1->value,
+        '--driver' => 'chromium_cdp',
+    ])->assertExitCode(0);
+    expect(collect($sync->statusReport($ws['workstation_id']))->keyBy('profile_name')['drv-1']['driver_kind'])
+        ->toBe('chromium_cdp');
+
+    $this->artisan('desktop:workstation', [
+        'action' => 'set-driver',
+        '--workstation' => $ws['workstation_id'],
+        '--driver' => 'yandex_mv3',
+        '--profile' => 'drv-1',
+    ])->assertExitCode(0);
+    expect(collect($sync->statusReport($ws['workstation_id']))->keyBy('profile_name')['drv-1']['driver_kind'])
+        ->toBe('yandex_mv3');
+
+    $this->artisan('desktop:workstation', [
+        'action' => 'set-driver',
+        '--workstation' => $ws['workstation_id'],
+        '--driver' => 'invalid_driver',
+    ])->assertExitCode(2);
+
+    $this->artisan('desktop:workstation', [
+        'action' => 'set-driver',
+        '--workstation' => $ws['workstation_id'],
+    ])->assertExitCode(2);
+});

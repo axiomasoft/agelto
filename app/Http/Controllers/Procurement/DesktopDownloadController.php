@@ -39,6 +39,15 @@ final readonly class DesktopDownloadController
     /** @var array<string, string> */
     private const array NO_STORE = ['Cache-Control' => 'no-store'];
 
+    /** @var list<string> */
+    private const array ALLOWED_TRANSFER_MODES = [
+        'mv3_loopback',
+        'chrome_downloads',
+        'session_broker',
+        'browser_fetch',
+        'browser_download',
+    ];
+
     public function __construct(
         private DesktopWorkstationSyncService $sync,
         private DesktopDownloadTaskRepository $tasks,
@@ -148,8 +157,12 @@ final readonly class DesktopDownloadController
         }
 
         $transferMode = (string) $request->header('X-Transfer-Mode', '');
-        if (! in_array($transferMode, ['mv3_loopback', 'chrome_downloads'], true)) {
-            return $this->jsonError('X-Transfer-Mode must be mv3_loopback or chrome_downloads.', 422, 'invalid_transfer_mode');
+        if (! in_array($transferMode, self::ALLOWED_TRANSFER_MODES, true)) {
+            return $this->jsonError(
+                'X-Transfer-Mode must be one of: '.implode(', ', self::ALLOWED_TRANSFER_MODES).'.',
+                422,
+                'invalid_transfer_mode',
+            );
         }
 
         $rawProfile = $request->header('X-Profile-Name');
