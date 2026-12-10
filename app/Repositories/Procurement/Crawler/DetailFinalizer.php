@@ -187,7 +187,21 @@ final readonly class DetailFinalizer implements StagePublicationPreparation, Sta
         }
         $this->parts->insert($p->id, $input->expectedHeadGeneration, $activeIntentId.':published', 'complete', $this->codec->encode($result), $s->sourceRevision);
         $this->unknown->record($p);
-        if (DB::update("UPDATE prc_operation_intents SET state='terminal', next_due_at=clock_timestamp()+(? * interval '1 second') WHERE id=? AND state='active'", [$this->policy->detailSeconds, $activeIntentId]) !== 1) {
+        if (DB::update(
+            "UPDATE prc_operation_intents
+             SET state = 'terminal',
+                 next_due_at = clock_timestamp() + make_interval(secs =>
+                     CASE WHEN EXISTS (
+                         SELECT 1 FROM prc_procurements p
+                         WHERE p.id = ?
+                           AND p.source_updated_has_day_precision = true
+                           AND p.source_updated_before IS NOT NULL
+                           AND clock_timestamp() < p.source_updated_before
+                     ) THEN ?::integer ELSE ?::integer END
+                 )
+             WHERE id = ? AND state = 'active'",
+            [$p->id, $this->policy->sameDayDetailSeconds, $this->policy->detailSeconds, $activeIntentId],
+        ) !== 1) {
             throw new \LogicException('Detail intent fence failed.');
         }
         DB::update('UPDATE prc_procurements SET next_status_due_at=COALESCE(next_status_due_at,clock_timestamp()) WHERE id=?', [$p->id]);

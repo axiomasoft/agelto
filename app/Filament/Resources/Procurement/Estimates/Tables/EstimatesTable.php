@@ -33,7 +33,9 @@ use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -88,6 +90,17 @@ class EstimatesTable
                     ->lineClamp(2)
                     ->tooltip(fn (?string $state): ?string => $state)
                     ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('document_extension')
+                    ->label('Формат файла')
+                    ->badge()
+                    ->state(static function (Estimate $record): ?string {
+                        $ext = $record->documentVersion?->extension ?: $record->documentVersion?->document?->extension;
+                        $normalized = is_string($ext) ? ltrim(trim($ext), '.') : '';
+
+                        return $normalized === '' ? null : strtoupper($normalized);
+                    })
+                    ->placeholder('—')
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('total_amount')
                     ->label('Сумма сметы')
                     ->money(fn (Estimate $record): ?string => $record->currency)
@@ -135,6 +148,7 @@ class EstimatesTable
             ->filters([
                 SelectFilter::make('validation_status')->label('Проверка сметы')->multiple()
                     ->options(AdminPresentation::options(EstimateValidationStatus::class)),
+                self::sourceDocumentFormatFilter(),
                 SelectFilter::make('primary')->label('Какие сметы показать')
                     ->options(['primary' => 'Только основные', 'all' => 'Все варианты разборов'])->default('primary')
                     ->selectablePlaceholder(false)
@@ -235,5 +249,44 @@ class EstimatesTable
                         }),
                 ]),
             ]);
+    }
+
+    private static function sourceDocumentFormatFilter(): SelectFilter
+    {
+        $extensionExpr = "COALESCE(NULLIF(lower(ltrim(trim(v.extension), '.')), ''), NULLIF(lower(ltrim(trim(d.extension), '.')), ''))";
+
+        return SelectFilter::make('document_extension')
+            ->label('Формат исходного документа')
+            ->multiple()
+            ->searchable()
+            ->options(static fn (): array => EstimateResource::ownerVisibilityQuery()
+                ->toBase()
+                ->join('prc_document_versions as v', 'v.id', '=', 'prc_estimates.document_version_id')
+                ->join('prc_documents as d', 'd.id', '=', 'v.document_id')
+                ->selectRaw("{$extensionExpr} as format_key, upper({$extensionExpr}) as format_label")
+                ->whereRaw("{$extensionExpr} IS NOT NULL")
+                ->distinct()
+                ->orderBy('format_key')
+                ->pluck('format_label', 'format_key')
+                ->all())
+            ->query(static function (Builder $query, array $data) use ($extensionExpr): void {
+                $formats = array_values(array_filter(
+                    array_map(
+                        static fn (mixed $v): string => is_string($v) ? ltrim(strtolower(trim($v)), '.') : '',
+                        is_array($data['values'] ?? null) ? $data['values'] : [],
+                    ),
+                    static fn (string $v): bool => $v !== '',
+                ));
+                if ($formats === []) {
+                    return;
+                }
+                $query->whereExists(static function (QueryBuilder $sub) use ($extensionExpr, $formats): void {
+                    $sub->selectRaw('1')
+                        ->from('prc_document_versions as v')
+                        ->join('prc_documents as d', 'd.id', '=', 'v.document_id')
+                        ->whereColumn('v.id', 'prc_estimates.document_version_id')
+                        ->whereIn(DB::raw($extensionExpr), $formats);
+                });
+            });
     }
 }

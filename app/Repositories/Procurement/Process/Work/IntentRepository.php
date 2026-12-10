@@ -5,13 +5,20 @@ declare(strict_types=1);
 namespace App\Repositories\Procurement\Process\Work;
 
 use App\Dto\Procurement\Acquisition\Control\RefreshPolicy;
+use App\Dto\Procurement\Process\Execution\WorkIdentity;
+use App\Dto\Procurement\Process\Inputs\DetailInput;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\SubjectKey;
+use App\Dto\Procurement\Process\Primitives\VersionedPayload;
+use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\SubjectKind;
 use App\Enums\Procurement\Process\Governance\IntentState;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\CallerTransaction;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\Process\Infrastructure\ProcessPayloadCodec;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -125,15 +132,83 @@ final readonly class IntentRepository
             [$headGeneration, $nextId],
         );
         if ($stage === 'detail') {
-            DB::update(
-                "UPDATE prc_process_work
-                 SET input_payload = jsonb_set(input_payload, '{expected_head_generation}', to_jsonb(?::bigint))
-                 WHERE intent_id = ? AND stage = 'detail' AND state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')",
-                [$headGeneration, $nextId],
-            );
+            $this->repinDetailWorksLocked($nextId, $headGeneration);
         }
 
         return $nextId;
+    }
+
+    /**
+     * Перепривязывает нетерминальные detail-работы активированного intent к текущему head_generation,
+     * синхронизируя input_payload, input_hash, work_identity и work_key (чтобы повторный листинг
+     * не плодил дублирующие работы и работа не уходила в Superseded).
+     */
+    private function repinDetailWorksLocked(string $intentId, int $headGeneration): void
+    {
+        $works = LedgerRow::all(
+            "SELECT id, input_payload::text AS input_payload, input_schema_version, work_identity::text AS work_identity
+             FROM prc_process_work
+             WHERE intent_id = ? AND stage = 'detail'
+               AND state NOT IN ('succeeded', 'failed_item', 'cancelled', 'superseded')
+             ORDER BY id FOR UPDATE",
+            [$intentId],
+        );
+        if ($works === []) {
+            return;
+        }
+        $codec = new ProcessPayloadCodec;
+        foreach ($works as $work) {
+            $input = $codec->decodeInput(new VersionedPayload($work->string('input_payload'), $work->int('input_schema_version')));
+            if (! $input instanceof DetailInput || $input->expectedHeadGeneration === $headGeneration) {
+                continue;
+            }
+            $repinned = new DetailInput(
+                $input->procurementId,
+                $input->intentId,
+                $headGeneration,
+                $input->semanticPolicyHash,
+                $input->accessPolicyHash,
+                $input->adapterVersion,
+            );
+            $encodedInput = $codec->encodeInput($repinned);
+            $inputJson = $encodedInput->json ?? throw new \LogicException('Detail input payload required.');
+            $inputHash = ContentHash::of($inputJson);
+
+            $rawIdentity = json_decode($work->string('work_identity'), true, 32, JSON_THROW_ON_ERROR);
+            $manualRetry = is_array($rawIdentity) && is_array($rawIdentity['manual_retry'] ?? null) ? $rawIdentity['manual_retry'] : null;
+            $identity = new WorkIdentity(
+                $repinned,
+                is_string($manualRetry['intent_id'] ?? null) ? new ProcessUuid($manualRetry['intent_id']) : null,
+                is_string($manualRetry['retry_of_work_id'] ?? null) ? new WorkId(new ProcessUuid($manualRetry['retry_of_work_id'])) : null,
+            );
+            $identityPayload = $identity->payload();
+            $workKey = $identity->key();
+            $workId = $work->string('id');
+            $collision = LedgerRow::one(
+                "SELECT id FROM prc_process_work WHERE work_key = decode(?, 'hex') AND id <> ?",
+                [$workKey->hex, $workId],
+            );
+            if ($collision !== null) {
+                DB::update(
+                    "UPDATE prc_process_work
+                     SET input_payload = ?::jsonb, input_hash = decode(?, 'hex'), updated_at = clock_timestamp()
+                     WHERE id = ?",
+                    [$inputJson, $inputHash->hex, $workId],
+                );
+            } else {
+                DB::update(
+                    "UPDATE prc_process_work
+                     SET input_payload = ?::jsonb,
+                         input_hash = decode(?, 'hex'),
+                         work_identity = ?::jsonb,
+                         work_identity_schema_version = ?,
+                         work_key = decode(?, 'hex'),
+                         updated_at = clock_timestamp()
+                     WHERE id = ?",
+                    [$inputJson, $inputHash->hex, $identityPayload->json, $identityPayload->schemaVersion, $workKey->hex, $workId],
+                );
+            }
+        }
     }
 
     /** Новый intent этого subject/stage: active, если очередь пуста, иначе pending. */

@@ -87,15 +87,17 @@ final readonly class AnalysisFeeder implements ReconcileCategory
         /** @var list<int> $skippedVersionIds */
         $skippedVersionIds = [];
         $pageLimit = 50;
-        $maxPages = 5;
+        $maxPages = 200;
 
         for ($page = 0; $page < $maxPages && $created < $pageLimit; $page++) {
+            $heartbeat?->__invoke();
             $backlog = $this->analyses->preparedBacklog($skippedVersionIds, $pageLimit);
             if ($backlog === []) {
                 break;
             }
             $fetchedCount = count($backlog);
 
+            $dedupedDocIds = [];
             $procurementIds = [];
             foreach ($backlog as $candidate) {
                 if ($candidate->procurementId !== null) {
@@ -168,10 +170,16 @@ final readonly class AnalysisFeeder implements ReconcileCategory
 
                     continue;
                 }
-                $created += $this->activate(candidate: $candidate, run: $run, priority: $priority);
+                $activated = $this->activate(candidate: $candidate, run: $run, priority: $priority);
+                if ($activated === 0) {
+                    $skippedVersionIds[] = $candidate->documentVersionId;
+
+                    continue;
+                }
+                $created += $activated;
             }
 
-            if ($fetchedCount < $pageLimit || count($skippedVersionIds) === $skippedBefore) {
+            if ($fetchedCount < $pageLimit || (count($skippedVersionIds) === $skippedBefore && $dedupedDocIds === [])) {
                 break;
             }
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repositories\Procurement\Crawler;
 
+use App\Dto\Procurement\Acquisition\Control\RefreshPolicy;
 use App\Dto\Procurement\Acquisition\Fetch\ProcurementSummary;
 use App\Dto\Procurement\Acquisition\Listing\ListingDetailReference;
 use App\Dto\Procurement\Acquisition\Listing\ListingFacts;
@@ -51,7 +52,8 @@ final class ListingFinalizer implements StagePublicationRepository
 
     public function __construct(private readonly ListingStoreRepository $store, private readonly SnapshotFinalizer $snapshots,
         private readonly IdentityResolver $identities, private readonly PostgresAdvisoryLock $locks,
-        private readonly TransitionRepository $transitions, private readonly HeadSnapshot $heads) {}
+        private readonly TransitionRepository $transitions, private readonly HeadSnapshot $heads,
+        private readonly RefreshPolicy $refreshPolicy = new RefreshPolicy) {}
 
     public function publicationLocks(WorkInput $input, ValidatedStageResult $result): PublicationLocks
     {
@@ -160,7 +162,7 @@ final class ListingFinalizer implements StagePublicationRepository
                 sourceUpdatedBefore: $summary->updatedBefore === null ? null : Carbon::instance($summary->updatedBefore));
             $procurement = $this->snapshots->persistLocked($data, $locked,
                 processRunId: AcquisitionProvenance::runFor($input), observedAt: Carbon::instance($result->observedAt));
-            $detail = $this->detailIntent($procurement->id, $procurement->head_generation, $input, $summary, $task->registryId);
+            $detail = $this->detailIntent($procurement->id, $procurement->head_generation, $input, $summary, $task->registryId, $result->observedAt);
             $successors[$detail->intentId->value] = $detail;
             $references[] = new ListingDetailReference($detail->intentId, $procurement->id,
                 $summary->fingerprint, $summary->sourceRevision, $summary->detailLocator);
@@ -236,7 +238,7 @@ final class ListingFinalizer implements StagePublicationRepository
         return ['outcome' => $outcome, 'reason' => $reason, 'next' => $next];
     }
 
-    private function detailIntent(int $procurementId, int $head, ListingInput $input, ProcurementSummary $summary, int $registryId): DetailInput
+    private function detailIntent(int $procurementId, int $head, ListingInput $input, ProcurementSummary $summary, int $registryId, \DateTimeImmutable $observedAt): DetailInput
     {
         $detailRulesHash = $this->activeDetailRulesHash($summary, $registryId);
         $semantic = $detailRulesHash !== null
@@ -252,8 +254,38 @@ final class ListingFinalizer implements StagePublicationRepository
                 AND subject_id=? AND state='active') THEN 'pending' ELSE 'active' END,clock_timestamp())
             ON CONFLICT (intent_key) DO NOTHING", [$id->value, $key->hex, (string) $procurementId, $semantic->hex,
             $input->accessPolicyHash->hex, $head, (string) $procurementId]);
-        $row = LedgerRow::one("SELECT id, expected_head_generation FROM prc_operation_intents WHERE intent_key=decode(?,'hex')", [$key->hex])
+        $row = LedgerRow::one("SELECT id, expected_head_generation, state FROM prc_operation_intents WHERE intent_key=decode(?,'hex')", [$key->hex])
             ?? throw new \LogicException('Missing detail intent.');
+        if ($row->string('state') === 'terminal'
+            && $summary->updatedAtDayPrecision
+            && $summary->updatedBefore !== null
+            && $observedAt < $summary->updatedBefore) {
+            $cooldown = $this->refreshPolicy->sameDayDetailSeconds;
+            DB::update(
+                "UPDATE prc_operation_intents
+                 SET next_due_at = LEAST(
+                     COALESCE(next_due_at, clock_timestamp() + make_interval(secs => ?::integer)),
+                     COALESCE(
+                         (SELECT MAX(w.updated_at)
+                          FROM prc_operation_intents di
+                          JOIN prc_process_work w ON w.intent_id = di.id
+                          WHERE di.subject_kind = 'prc_procurements'
+                            AND di.subject_id = prc_operation_intents.subject_id
+                            AND di.stage = 'detail'
+                            AND w.state = 'succeeded'),
+                         requested_at
+                     ) + make_interval(secs => ?::integer)
+                 )
+                 WHERE id = ?
+                   AND state = 'terminal'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM prc_operation_intents a
+                       WHERE a.subject_kind = 'prc_procurements' AND a.subject_id = ?
+                         AND a.stage = 'detail' AND a.state IN ('active', 'pending')
+                   )",
+                [$cooldown, $cooldown, $row->string('id'), (string) $procurementId],
+            );
+        }
 
         return new DetailInput($procurementId, new ProcessUuid($row->string('id')), $row->int('expected_head_generation'),
             $semantic, $input->accessPolicyHash, $input->adapterVersion);

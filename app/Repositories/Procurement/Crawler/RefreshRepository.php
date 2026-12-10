@@ -66,6 +66,7 @@ final readonly class RefreshRepository
             WHERE EXISTS (
                 SELECT 1 FROM prc_operation_intents tpl
                 JOIN prc_process_work w ON w.intent_id = tpl.id
+                JOIN prc_process_runs r ON r.id = w.origin_run_id
                 WHERE tpl.subject_kind = 'prc_procurements' AND tpl.subject_id = p.id::text
                   AND tpl.stage = 'detail' AND tpl.state = 'terminal' AND w.state = 'succeeded'
             )

@@ -11,6 +11,7 @@ use App\Filament\Widgets\WeeklyEstimates;
 use App\Guards\Admin\Roles\AnalystRole;
 use App\Guards\Admin\Roles\OperatorRole;
 use App\Models\Procurement\Document\Document;
+use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\Procurement\Estimate\Estimate;
 use App\Models\Procurement\Estimate\Item;
 use App\Models\Procurement\Procurement;
@@ -212,6 +213,60 @@ test('число запросов списка не растёт с числом
     DB::disableQueryLog();
 
     expect($manyItemsQueryCount)->toBe($fewItemsQueryCount);
+});
+
+test('фильтр по формату исходного документа отбирает сметы, включая вложенные файлы архивов', function (): void {
+    actingAs(estimateResourceOperator());
+
+    $directPdfDoc = Document::factory()->create(['extension' => 'pdf']);
+    $directPdfVersion = DocumentVersion::factory()
+        ->for($directPdfDoc, 'document')
+        ->create(['extension' => 'pdf']);
+    $directPdf = Estimate::factory()->create([
+        'document_version_id' => $directPdfVersion->id,
+        'procurement_id' => $directPdfDoc->procurement_id,
+        'platform_id' => $directPdfDoc->platform_id,
+    ]);
+
+    $archiveDoc = Document::factory()->create([
+        'procurement_id' => $directPdfDoc->procurement_id,
+        'platform_id' => $directPdfDoc->platform_id,
+        'title' => 'Документация.zip',
+        'extension' => 'zip',
+    ]);
+    $archivedPdfDoc = Document::factory()->create([
+        'procurement_id' => $directPdfDoc->procurement_id,
+        'platform_id' => $directPdfDoc->platform_id,
+        'parent_document_id' => $archiveDoc->id,
+        'title' => 'Смета 1.pdf',
+        'extension' => 'pdf',
+    ]);
+    $archivedPdfVersion = DocumentVersion::factory()
+        ->for($archivedPdfDoc, 'document')
+        ->create(['extension' => 'PDF']);
+    $archivedPdf = Estimate::factory()->create([
+        'document_version_id' => $archivedPdfVersion->id,
+        'procurement_id' => $archivedPdfDoc->procurement_id,
+        'platform_id' => $archivedPdfDoc->platform_id,
+    ]);
+
+    $xlsxDoc = Document::factory()->create(['extension' => 'xlsx']);
+    $xlsxVersion = DocumentVersion::factory()
+        ->for($xlsxDoc, 'document')
+        ->create(['extension' => 'xlsx']);
+    $xlsxEstimate = Estimate::factory()->create([
+        'document_version_id' => $xlsxVersion->id,
+        'procurement_id' => $xlsxDoc->procurement_id,
+        'platform_id' => $xlsxDoc->platform_id,
+    ]);
+
+    Livewire::test(ListEstimates::class)
+        ->filterTable('document_extension', ['pdf'])
+        ->assertCanSeeTableRecords([$directPdf, $archivedPdf])
+        ->assertCanNotSeeTableRecords([$xlsxEstimate])
+        ->filterTable('document_extension', ['xlsx'])
+        ->assertCanSeeTableRecords([$xlsxEstimate])
+        ->assertCanNotSeeTableRecords([$directPdf, $archivedPdf]);
 });
 
 test('без права на index — 403', function (): void {

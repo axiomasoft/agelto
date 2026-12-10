@@ -9,9 +9,10 @@ use App\Dto\Procurement\Process\Primitives\ContentHash;
 final readonly class RefreshPolicy
 {
     public function __construct(public int $activeSeconds = 21600, public int $recentSeconds = 86400,
-        public int $terminalSeconds = 604800, public int $recentDays = 30, public int $detailSeconds = 86400)
+        public int $terminalSeconds = 604800, public int $recentDays = 30, public int $detailSeconds = 86400,
+        public int $sameDayDetailSeconds = 3600)
     {
-        foreach ([$activeSeconds, $recentSeconds, $terminalSeconds, $detailSeconds] as $seconds) {
+        foreach ([$activeSeconds, $recentSeconds, $terminalSeconds, $detailSeconds, $sameDayDetailSeconds] as $seconds) {
             if ($seconds < 1 || $seconds > 31536000) {
                 throw new \InvalidArgumentException('Invalid refresh cadence.');
             }
