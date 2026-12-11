@@ -271,11 +271,18 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
           rustup default "$RUST_TOOLCHAIN"
-      # Same trust rule as the other caches: only pushes to main write a new entry.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Same trust rule as the other caches: pull requests only read, pushes to main write.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo-restore
         with:
-          workspaces: tools/${{ matrix.crate }}
-          save-if: ${{ github.event_name == 'push' }}
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            tools/${{ matrix.crate }}/target/
+          key: rust-${{ runner.os }}-${{ matrix.crate }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles(format('tools/{0}/Cargo.lock', matrix.crate)) }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ matrix.crate }}-${{ env.RUST_TOOLCHAIN }}-
       # Ubuntu 24+ runners forbid unprivileged user namespaces through AppArmor, so the
       # real-Chromium tests would hang on a sandbox-less Chrome. Lift that host rule instead
       # of passing --no-sandbox, which would change what the tests prove.
@@ -295,6 +302,15 @@ jobs:
             node --check "$script"
           done
           shellcheck -S warning packaging/*.sh
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.cargo-restore.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            tools/${{ matrix.crate }}/target/
+          key: ${{ steps.cargo-restore.outputs.cache-primary-key }}
 
   # RustSec advisories (vulnerable, unmaintained, unsound, yanked), licenses and sources for
   # every Rust tool, by one policy in tools/deny.toml. Seconds per crate, so one job loops over
