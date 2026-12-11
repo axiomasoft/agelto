@@ -1,7 +1,7 @@
 name: TIA baseline
 
 # The graph only changes when PHP sources or tests change, so a push that touches neither
-# does not re-record it. The weekly run keeps the 30-day artifact alive on quiet weeks.
+# does not re-record it. There is no schedule: dispatch it manually when the 30-day artifact has expired.
 on:
   push:
     branches: [main]
@@ -15,8 +15,6 @@ on:
       - 'tests/**'
       - 'composer.lock'
       - 'phpunit.xml'
-  schedule:
-    - cron: '0 3 * * 0'
   workflow_dispatch:
 
 permissions:
