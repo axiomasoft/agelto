@@ -76,7 +76,7 @@
             "captured_at": "2026-11-03",
             "contract_hashes_refreshed_at": "2026-12-08",
             "previous_accepted_sha256": "e7ace66c8e7df0357966af3c1edea2e998c1f5b5c65e35a0fa0f6f6b48da0ab6",
-            "sha256": "d4733f5c412c1fadb8c02a2d01b451fa6e52088db66176e56fcb897d9514091e",
+            "sha256": "fd34fdccafb81b2b6ab68d48b68fd34ad4c44bd53e3b31396de612062960887f",
             "expected": {
                 "assessment": "orchestration_contracts_quality_not_measured",
                 "schema_version": 1
