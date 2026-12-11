@@ -138,11 +138,47 @@
                     "axiomasoft/controllm-proxyma-bridge": "1.0.0"
                 }
             }
+        },
+        {
+            "type": "path",
+            "url": "local/vendors/browsehub/packages/core",
+            "options": {
+                "symlink": false,
+                "reference": "config",
+                "versions": {
+                    "axiomasoft/browsehub-core": "1.0.0"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "local/vendors/browsehub/packages/filament",
+            "options": {
+                "symlink": false,
+                "reference": "config",
+                "versions": {
+                    "axiomasoft/browsehub-filament": "1.0.0"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "local/vendors/browsehub/packages/proxyma-bridge",
+            "options": {
+                "symlink": false,
+                "reference": "config",
+                "versions": {
+                    "axiomasoft/browsehub-proxyma-bridge": "1.0.0"
+                }
+            }
         }
     ],
     "require": {
         "axiomasoft/azguard": "dev-main",
         "axiomasoft/azguard-filament": "dev-main",
+        "axiomasoft/browsehub-core": "1.0.0",
+        "axiomasoft/browsehub-filament": "1.0.0",
+        "axiomasoft/browsehub-proxyma-bridge": "1.0.0",
         "axiomasoft/controllm-core": "1.0.0",
         "axiomasoft/controllm-filament": "1.0.0",
         "axiomasoft/controllm-proxyma-bridge": "1.0.0",
@@ -233,6 +269,9 @@
     "extra": {
         "laravel": {
             "dont-discover": [
+                "axiomasoft/browsehub-core",
+                "axiomasoft/browsehub-filament",
+                "axiomasoft/browsehub-proxyma-bridge",
                 "axiomasoft/controllm-core",
                 "axiomasoft/controllm-filament",
                 "axiomasoft/controllm-proxyma-bridge",

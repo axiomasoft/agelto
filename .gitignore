@@ -39,6 +39,7 @@ yarn-error.log
 
 /auth.json
 /local/vendors/azguard/
+/local/vendors/browsehub/
 /local/vendors/controllm/
 /local/vendors/packman/
 /local/vendors/proxyma/

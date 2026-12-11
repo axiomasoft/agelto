@@ -1,15 +1,20 @@
-# Optional production overlay for desktop control over the host HTTPS ingress.
+# Optional production overlay for BrowseHub / desktop control over the host HTTPS ingress.
 services:
   app:
     environment:
+      BROWSEHUB_CENTRIFUGO_PROXY_TOKEN_FILE: /run/secrets/desktop_control_token
+      BROWSEHUB_CENTRIFUGO_PUSH: "true"
+      BROWSEHUB_CENTRIFUGO_NUM_PARTITIONS: "1"
       DESKTOP_CENTRIFUGO_PROXY_TOKEN_FILE: /run/secrets/desktop_control_token
       DESKTOP_CENTRIFUGO_PUSH: "true"
     secrets:
       - desktop_control_token
 
-  # Desktop download tasks can be queued from Process Core jobs and CLI repair paths.
+  # Download tasks can be queued from Process Core jobs and CLI repair paths.
   horizon:
     environment: &desktop_push
+      BROWSEHUB_CENTRIFUGO_PUSH: "true"
+      BROWSEHUB_CENTRIFUGO_NUM_PARTITIONS: "1"
       DESKTOP_CENTRIFUGO_PUSH: "true"
   scheduler:
     environment: *desktop_push
@@ -33,15 +38,15 @@ services:
       - "127.0.0.1:8008:8000"
     environment:
       CENTRIFUGO_CLIENT_ALLOWED_ORIGINS: ${APP_URL:-https://agelto.invalid}
-      CENTRIFUGO_CLIENT_PROXY_CONNECT_ENDPOINT: http://app:8080/api/desktop/v1/centrifugo/connect
+      CENTRIFUGO_CLIENT_PROXY_CONNECT_ENDPOINT: http://app:8080/api/browsehub/v1/centrifugo/connect
       CENTRIFUGO_RPC_PROXY_ENDPOINT: http://app:8080/api/desktop/v1/centrifugo/rpc
-      CENTRIFUGO_CONSUMERS_DESKTOP_ENABLED: "true"
+      CENTRIFUGO_CONSUMERS_BROWSEHUB_ENABLED: "true"
       CENTRIFUGO_HEALTH_ENABLED: "true"
     secrets:
       - desktop_control_token
       - desktop_outbox_dsn
     volumes:
-      - ./tools/desktop-worker/packaging/centrifugo.json:/centrifugo/agelto.json:ro
+      - ./docker/browsehub/centrifugo.json:/centrifugo/agelto.json:ro
     entrypoint:
       - /bin/sh
       - -ec
@@ -49,8 +54,8 @@ services:
         token=$$(cat /run/secrets/desktop_control_token)
         dsn=$$(cat /run/secrets/desktop_outbox_dsn)
         test -n "$$token" && test -n "$$dsn" || { echo 'Desktop control secrets are empty' >&2; exit 1; }
-        export CENTRIFUGO_VAR_DESKTOP_PROXY_TOKEN="$$token"
-        export CENTRIFUGO_CONSUMERS_DESKTOP_POSTGRESQL_DSN="$$dsn"
+        export CENTRIFUGO_VAR_BROWSEHUB_PROXY_TOKEN="$$token"
+        export CENTRIFUGO_CONSUMERS_BROWSEHUB_POSTGRESQL_DSN="$$dsn"
         if [ -n "$${DESKTOP_CONTROL_CLUSTER_DSN_FILE:-}" ]; then
           cluster_dsn=$$(cat "$$DESKTOP_CONTROL_CLUSTER_DSN_FILE")
           test -n "$$cluster_dsn" || { echo 'Desktop control cluster DSN is empty' >&2; exit 1; }

@@ -1,0 +1,489 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\Procurement;
+
+use App\Enums\Procurement\Document\DesktopTaskError;
+use App\Repositories\Procurement\Process\Support\LedgerRow;
+use BrowseHub\Application\Sync\WorkstationSyncService;
+use BrowseHub\Configuration\CentrifugoOptions;
+use BrowseHub\Configuration\TasksOptions;
+use BrowseHub\Database\SchemaTables;
+use BrowseHub\Errors\BrowseHubErrorCode;
+use BrowseHub\Infrastructure\Eloquent\Workstation;
+use BrowseHub\Laravel\Http\Controllers\ControlProxyController;
+use BrowseHub\Laravel\Http\Controllers\TaskController;
+use BrowseHub\Laravel\Http\Controllers\WorkstationSyncController;
+use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Validation\Factory as ValidatorFactory;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+/**
+ * Temporary rolling-upgrade compatibility controller for legacy `/api/desktop/v1/*` workers (PR 4.3 -> PR 5.1).
+ */
+final readonly class LegacyDesktopV1CompatibilityController
+{
+    /** @var array<string, string> */
+    private const array NO_STORE = ['Cache-Control' => 'no-store'];
+
+    private const string METRIC_PREFIX = 'browsehub_legacy_v1_requests_total:';
+
+    public function __construct(
+        private WorkstationSyncService $sync,
+        private WorkstationSyncController $syncController,
+        private TaskController $taskController,
+        private ControlProxyController $controlProxyController,
+        private CentrifugoOptions $centrifugoOptions,
+        private TasksOptions $tasksOptions,
+        private RateLimiter $rateLimiter,
+        private ValidatorFactory $validator,
+    ) {}
+
+    public static function metricCount(string $route): int
+    {
+        try {
+            $value = Cache::get(self::METRIC_PREFIX.$route, 0);
+
+            return is_int($value) ? $value : (is_numeric($value) ? (int) $value : 0);
+        } catch (Throwable) {
+            return 0;
+        }
+    }
+
+    public function config(Request $request): JsonResponse
+    {
+        $this->recordLegacyRequest('config');
+
+        $response = $this->syncController->config($request);
+        if ($response->getStatusCode() !== 200) {
+            return $response;
+        }
+
+        $data = $response->getData(true);
+        if (! is_array($data)) {
+            return $response;
+        }
+
+        $workstation = is_array($data['workstation'] ?? null) ? $data['workstation'] : [];
+        $profiles = [];
+        if (is_array($data['profiles'] ?? null)) {
+            foreach ($data['profiles'] as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $profileName = is_string($item['profile_name'] ?? null) ? $item['profile_name'] : '';
+                $namespace = is_string($item['namespace'] ?? null) ? $item['namespace'] : 'default';
+                $routeRef = $item['route_ref'] ?? null;
+                $desiredGen = $item['desired_generation'] ?? null;
+
+                $mapped = [
+                    'profile_name' => $profileName,
+                    'profile' => $profileName,
+                    'platform_code' => $namespace,
+                    'namespace' => $namespace,
+                    'driver_kind' => $item['driver_kind'] ?? null,
+                    'desired_running' => $item['desired_running'] ?? null,
+                    'auto_managed' => $item['auto_managed'] ?? false,
+                    'mode' => $item['mode'] ?? 'blocked',
+                    'route_id' => $routeRef,
+                    'route_ref' => $routeRef,
+                    'route_key' => $item['route_key'] ?? null,
+                    'desired_generation' => $desiredGen,
+                    'generation' => $desiredGen,
+                    'binding_revision' => $item['binding_revision'] ?? null,
+                    'force_revoke' => $item['force_revoke'] ?? false,
+                    'block_reason' => $item['block_reason'] ?? null,
+                ];
+                if (array_key_exists('proxy', $item)) {
+                    $mapped['proxy'] = $item['proxy'];
+                }
+                $profiles[] = $mapped;
+            }
+        }
+
+        return response()->json([
+            'workstation_id' => $workstation['id'] ?? null,
+            'workstation_name' => $workstation['name'] ?? null,
+            'route_profile_key' => $workstation['route_pool_key'] ?? null,
+            'server_time' => $data['server_time'] ?? null,
+            'profiles' => $profiles,
+        ], 200, self::NO_STORE);
+    }
+
+    public function ack(Request $request): JsonResponse
+    {
+        $this->recordLegacyRequest('ack');
+
+        if (is_array($request->input('profiles'))) {
+            return $this->syncController->ack($request);
+        }
+
+        $workstation = $this->sync->authenticateWorkstation((string) $request->bearerToken());
+        if (! $workstation instanceof Workstation) {
+            return response()->json(['error' => 'Unauthorized workstation.'], 401, self::NO_STORE);
+        }
+        if (! $workstation->enabled) {
+            return response()->json([
+                'error' => 'Workstation is disabled.',
+                'code' => BrowseHubErrorCode::WorkstationDisabled->wireCode(),
+            ], 403, self::NO_STORE);
+        }
+
+        /** @var array<string, mixed> $validated */
+        $validated = $this->validator->make($request->all(), [
+            'profile' => ['nullable', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
+            'profile_name' => ['required_without:profile', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
+            'desired_generation' => ['nullable', 'max:128'],
+            'applied_generation' => ['nullable', 'max:128'],
+            'status' => ['nullable', 'string', 'max:32'],
+            'apply_status' => ['required_without:status', 'string', 'max:32'],
+            'error' => ['nullable', 'string', 'max:255'],
+            'apply_error' => ['nullable', 'string', 'max:255'],
+            'applied_at' => ['nullable', 'string', 'max:64'],
+            'extension_version' => ['nullable', 'string', 'max:32'],
+        ])->validate();
+
+        $profileName = is_string($validated['profile_name'] ?? null)
+            ? $validated['profile_name']
+            : (is_string($validated['profile'] ?? null) ? $validated['profile'] : '');
+        $status = is_string($validated['apply_status'] ?? null)
+            ? $validated['apply_status']
+            : (is_string($validated['status'] ?? null) ? $validated['status'] : '');
+        $error = is_string($validated['apply_error'] ?? null)
+            ? $validated['apply_error']
+            : (is_string($validated['error'] ?? null) ? $validated['error'] : null);
+
+        $binding = DB::table(SchemaTables::table('profile_bindings'))
+            ->where('workstation_id', $workstation->id)
+            ->where('profile_name', $profileName)
+            ->first(['route_ref', 'desired_generation']);
+
+        $bindingDesiredGen = is_object($binding) && is_string($binding->desired_generation ?? null)
+            ? $binding->desired_generation
+            : null;
+        $bindingRouteRef = is_object($binding) && is_string($binding->route_ref ?? null)
+            ? $binding->route_ref
+            : null;
+
+        $desiredGen = self::normalizeGeneration($validated['desired_generation'] ?? null)
+            ?? $bindingDesiredGen
+            ?? 'b0';
+        $appliedGen = self::normalizeGeneration($validated['applied_generation'] ?? null);
+
+        $forwarded = Request::create('/', 'POST', [
+            'profiles' => [[
+                'profile_name' => $profileName,
+                'route_ref' => $bindingRouteRef,
+                'desired_generation' => $desiredGen,
+                'applied_generation' => $appliedGen,
+                'apply_status' => $status,
+                'apply_error' => $error,
+                'applied_at' => $validated['applied_at'] ?? null,
+                'extension_version' => $validated['extension_version'] ?? null,
+            ]],
+        ], server: [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_AUTHORIZATION' => 'Bearer '.(string) $request->bearerToken(),
+            'HTTP_X_BROWSEHUB_PROTOCOL' => '1',
+        ]);
+
+        return $this->syncController->ack($forwarded);
+    }
+
+    public function next(Request $request): Response|JsonResponse
+    {
+        $this->recordLegacyRequest('downloads.next');
+
+        $workstation = $this->sync->authenticateWorkstation((string) $request->bearerToken());
+        if (! $workstation instanceof Workstation) {
+            return response()->json(['error' => 'Unauthorized workstation.'], 401, self::NO_STORE);
+        }
+        if (! $workstation->enabled) {
+            return response()->json([
+                'error' => 'Workstation is disabled.',
+                'code' => BrowseHubErrorCode::WorkstationDisabled->wireCode(),
+            ], 403, self::NO_STORE);
+        }
+
+        /** @var array<string, mixed> $validated */
+        $validated = $this->validator->make($request->all(), [
+            'profile_name' => ['required', 'string', 'regex:/^[a-z0-9-]{1,48}$/'],
+            'route_profile_key' => ['required', 'string', 'min:1', 'max:128'],
+            'lease_seconds' => ['nullable', 'integer', 'min:60', 'max:'.$this->tasksOptions->maxLeaseSeconds],
+        ])->validate();
+
+        $payload = [
+            'profile_name' => $validated['profile_name'],
+            'route_pool_key' => $validated['route_profile_key'],
+            'allowed_operations' => ['fetch_binary', 'fetch_text'],
+        ];
+        if (isset($validated['lease_seconds'])) {
+            $payload['lease_seconds'] = $validated['lease_seconds'];
+        }
+
+        $forwarded = Request::create('/', 'POST', $payload, server: [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_AUTHORIZATION' => 'Bearer '.(string) $request->bearerToken(),
+            'HTTP_X_BROWSEHUB_PROTOCOL' => '1',
+        ]);
+
+        $response = $this->taskController->next($forwarded);
+        if ($response->getStatusCode() === 204) {
+            return response()->noContent(204, self::NO_STORE);
+        }
+
+        if ($response->getStatusCode() !== 200 || ! $response instanceof JsonResponse) {
+            return $response;
+        }
+
+        $body = $response->getData(true);
+        $task = is_array($body) && is_array($body['task'] ?? null) ? $body['task'] : null;
+        if ($task === null) {
+            return $response;
+        }
+
+        $taskId = is_string($task['id'] ?? null) ? $task['id'] : '';
+        $link = $taskId !== ''
+            ? LedgerRow::one('SELECT task_kind, document_id FROM prc_browsehub_task_links WHERE task_id = ?', [$taskId])
+            : null;
+
+        return response()->json([
+            'task' => [
+                'id' => $taskId,
+                'task_kind' => $link?->string('task_kind') ?? 'document',
+                'document_id' => $link?->nullableInt('document_id'),
+                'source_url' => $task['target_url'] ?? null,
+                'referer_url' => $task['referer_url'] ?? null,
+                'expected_filename' => $task['expected_filename'] ?? null,
+                'allowed_redirect_hosts' => $task['allowed_redirect_hosts'] ?? [],
+                'max_bytes' => $task['max_bytes'] ?? null,
+                'lease_until' => $task['lease_until'] ?? null,
+                'lease_attempt' => $task['lease_attempt'] ?? null,
+                'preferred_tier' => 'mv3_loopback',
+                's3_multipart_enabled' => $task['s3_multipart_enabled'] ?? false,
+                's3_part_size_bytes' => $task['s3_part_size_bytes'] ?? null,
+                'context_payload' => $task['context_payload'] ?? [],
+            ],
+        ], 200, self::NO_STORE);
+    }
+
+    public function heartbeat(Request $request, string $task): JsonResponse
+    {
+        $this->recordLegacyRequest('downloads.heartbeat');
+        $this->copyLegacyLeaseAttemptHeader($request);
+
+        return $this->taskController->heartbeat($request, $task);
+    }
+
+    public function fail(Request $request, string $task): JsonResponse
+    {
+        $this->recordLegacyRequest('downloads.fail');
+        $this->copyLegacyLeaseAttemptHeader($request);
+
+        $errorCode = $request->input('error_code');
+        if (is_string($errorCode) && $request->has('retryable')) {
+            $request->merge([
+                'retryable' => DesktopTaskError::shouldRequeue($errorCode, (bool) $request->input('retryable')),
+            ]);
+        }
+
+        return $this->taskController->fail($request, $task);
+    }
+
+    public function upload(Request $request, string $task): JsonResponse
+    {
+        $this->recordLegacyRequest('downloads.upload');
+        $this->copyLegacyLeaseAttemptHeader($request);
+
+        $response = $this->taskController->upload($request, $task);
+        if ($response->getStatusCode() !== 200) {
+            return $response;
+        }
+
+        $data = $response->getData(true);
+        if (! is_array($data)) {
+            return $response;
+        }
+
+        return response()->json([
+            'task_id' => $data['task_id'] ?? $task,
+            'blob_id' => $data['artifact_ref'] ?? null,
+            'size_bytes' => $data['size_bytes'] ?? null,
+            'sha256' => $data['sha256'] ?? null,
+            'detected_extension' => $data['detected_extension'] ?? null,
+        ], 200, self::NO_STORE);
+    }
+
+    public function multipartStart(Request $request, string $task): JsonResponse
+    {
+        $this->recordLegacyRequest('downloads.multipart.start');
+        $this->copyLegacyLeaseAttemptHeader($request);
+
+        return $this->taskController->multipartStart($request, $task);
+    }
+
+    public function multipartComplete(Request $request, string $task): JsonResponse
+    {
+        $this->recordLegacyRequest('downloads.multipart.complete');
+        $this->copyLegacyLeaseAttemptHeader($request);
+
+        $response = $this->taskController->multipartComplete($request, $task);
+        if ($response->getStatusCode() !== 200) {
+            return $response;
+        }
+
+        $data = $response->getData(true);
+        if (! is_array($data)) {
+            return $response;
+        }
+
+        return response()->json([
+            'task_id' => $data['task_id'] ?? $task,
+            'blob_id' => $data['artifact_ref'] ?? null,
+            'size_bytes' => $data['size_bytes'] ?? null,
+            'sha256' => $data['sha256'] ?? null,
+            'detected_extension' => $data['detected_extension'] ?? null,
+        ], 200, self::NO_STORE);
+    }
+
+    public function rpc(Request $request): JsonResponse
+    {
+        $this->recordLegacyRequest('centrifugo.rpc');
+
+        if (! $this->isTrustedProxy($request)) {
+            return response()->json([], 403, self::NO_STORE);
+        }
+
+        $method = $request->input('method');
+        if (is_string($method) && str_starts_with($method, 'browsehub:')) {
+            $token = $this->centrifugoOptions->proxyToken->reveal();
+            if ($token !== '' && ! $request->headers->has('X-BrowseHub-Control-Proxy')) {
+                $request->headers->set('X-BrowseHub-Control-Proxy', $token);
+            }
+
+            return $this->controlProxyController->rpc($request);
+        }
+
+        $workstation = $this->sync->authenticateWorkstation((string) $request->bearerToken());
+        if (! $workstation instanceof Workstation || ! $workstation->enabled || $request->input('user') !== $workstation->id) {
+            return $this->rpcResult(401, ['error' => 'Unauthorized workstation.']);
+        }
+
+        $rateKey = 'browsehub-control-rpc:'.$workstation->id;
+        if ($this->rateLimiter->tooManyAttempts($rateKey, $this->centrifugoOptions->rpcRateLimitPerMinute)) {
+            return $this->rpcResult(429, ['error' => 'Too many requests.'], $this->rateLimiter->availableIn($rateKey));
+        }
+        $this->rateLimiter->hit($rateKey);
+
+        if (! in_array($method, ['desktop:config', 'desktop:next'], true)) {
+            return $this->rpcResult(404, ['error' => 'Unknown desktop RPC method.']);
+        }
+
+        $data = $request->input('data', []);
+        if (! is_array($data)) {
+            return $this->rpcResult(422, ['error' => 'RPC data must be an object.']);
+        }
+
+        $command = Request::create('/', 'POST', $data, server: [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_AUTHORIZATION' => 'Bearer '.(string) $request->bearerToken(),
+            'HTTP_X_BROWSEHUB_PROTOCOL' => '1',
+        ]);
+
+        try {
+            $response = match ($method) {
+                'desktop:config' => $this->config($command),
+                'desktop:next' => $this->next($command),
+            };
+        } catch (ValidationException $exception) {
+            return $this->rpcResult(422, ['error' => 'Invalid RPC parameters.', 'errors' => $exception->errors()]);
+        }
+
+        $body = $response instanceof JsonResponse ? $response->getData(true) : null;
+
+        return $this->rpcResult($response->getStatusCode(), is_array($body) ? $body : null);
+    }
+
+    private function recordLegacyRequest(string $route): void
+    {
+        try {
+            Cache::increment(self::METRIC_PREFIX.$route);
+        } catch (Throwable) {
+            // Metric counters must never fail compatibility traffic.
+        }
+    }
+
+    private function copyLegacyLeaseAttemptHeader(Request $request): void
+    {
+        if ($request->headers->has('X-BrowseHub-Lease-Attempt')) {
+            return;
+        }
+
+        $legacy = $request->header('X-Desktop-Lease-Attempt');
+        if (is_string($legacy) && trim($legacy) !== '') {
+            $request->headers->set('X-BrowseHub-Lease-Attempt', trim($legacy));
+        }
+    }
+
+    private function isTrustedProxy(Request $request): bool
+    {
+        $expected = $this->centrifugoOptions->proxyToken->reveal();
+        if ($expected === '') {
+            $legacy = config('services.desktop_centrifugo.proxy_token');
+            $expected = is_string($legacy) ? $legacy : '';
+        }
+
+        if ($expected === '') {
+            return false;
+        }
+
+        $browseHubHeader = (string) $request->header('X-BrowseHub-Control-Proxy', '');
+        $desktopHeader = (string) $request->header('X-Desktop-Control-Proxy', '');
+
+        return ($browseHubHeader !== '' && hash_equals($expected, $browseHubHeader))
+            || ($desktopHeader !== '' && hash_equals($expected, $desktopHeader));
+    }
+
+    /** @param array<array-key, mixed>|null $body */
+    private function rpcResult(int $status, ?array $body, ?int $retryAfter = null): JsonResponse
+    {
+        return response()->json([
+            'result' => [
+                'data' => [
+                    'status' => $status,
+                    'body' => $body,
+                    'retry_after' => $retryAfter,
+                ],
+            ],
+        ], 200, self::NO_STORE);
+    }
+
+    private static function normalizeGeneration(mixed $value): ?string
+    {
+        if (is_int($value)) {
+            return 'b'.$value;
+        }
+
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (ctype_digit($trimmed)) {
+            return 'b'.$trimmed;
+        }
+
+        return $trimmed;
+    }
+}

@@ -13,7 +13,7 @@ runs:
           repositories[$key]=$repository
           commits[$key]=$commit
         done <<< "$pins"
-        for key in azguard proxyma packman controllm; do
+        for key in azguard proxyma packman controllm browsehub; do
           printf '%s-repository=%s\n%s-commit=%s\n' \
             "$key" "${repositories[$key]}" "$key" "${commits[$key]}" >> "$GITHUB_OUTPUT"
         done
@@ -44,6 +44,13 @@ runs:
         repository: ${{ steps.pins.outputs.controllm-repository }}
         ref: ${{ steps.pins.outputs.controllm-commit }}
         path: local/vendors/controllm
+        persist-credentials: false
+    - name: Check out BrowseHub
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ${{ steps.pins.outputs.browsehub-repository }}
+        ref: ${{ steps.pins.outputs.browsehub-commit }}
+        path: local/vendors/browsehub
         persist-credentials: false
     - name: Verify every checkout
       shell: bash

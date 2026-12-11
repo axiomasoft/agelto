@@ -76,6 +76,7 @@ x-runtime: &runtime
     - ./tests/process-core/runtime-inputs/proxyma:/var/www/html/local/vendors/proxyma:ro
     - ./tests/process-core/runtime-inputs/packman:/var/www/html/local/vendors/packman:ro
     - ./tests/process-core/runtime-inputs/controllm:/var/www/html/local/vendors/controllm:ro
+    - ./tests/process-core/runtime-inputs/browsehub:/var/www/html/local/vendors/browsehub:ro
     - ./tests/process-core/runtime-inputs/metadata.json:/process-core-inputs/metadata.json:ro
     - ../routes:/var/www/html/routes:ro
     - ../scripts:/var/www/html/scripts:ro

@@ -11,6 +11,7 @@ use App\Http\Controllers\Procurement\DownloadDocumentController;
 use App\Http\Controllers\Procurement\DownloadEstimateController;
 use App\Services\Procurement\ControLlm\Filament\GoldenEvalGateFilamentExtension;
 use AzGuard\Filament\AzGuardPlugin;
+use BrowseHub\Filament\BrowseHubPlugin;
 use ControLlm\Contracts\Authorization\Authorizer;
 use ControLlm\Filament\ControLlmPlugin;
 use Filament\Http\Middleware\Authenticate;
@@ -58,6 +59,9 @@ class AdminPanelProvider extends PanelProvider
                 ProxymaPlugin::make()
                     ->navigationGroup(AdminNavigationGroup::Proxy)
                     ->operationsNavigationGroup(AdminNavigationGroup::ProxyDiagnostics),
+                BrowseHubPlugin::make()
+                    ->navigationGroup(AdminNavigationGroup::Proxy)
+                    ->navigationSort(50),
                 ControLlmPlugin::make()
                     ->authorizeUsing(static fn (Authenticatable $user, string $ability, ?Model $record = null): bool => app(Authorizer::class)->allows($user, $ability, $record))
                     ->navigationGroup(AdminNavigationGroup::AiConnections)

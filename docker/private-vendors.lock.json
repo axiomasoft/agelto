@@ -100,6 +100,31 @@
           "version": "1.0.0"
         }
       ]
+    },
+    {
+      "key": "browsehub",
+      "repository": {
+        "host": "github.com",
+        "path": "axiomasoft/browsehub"
+      },
+      "commit": "96949df08e9dec53c9d15d5c5da18d5ea78b08bf",
+      "packages": [
+        {
+          "name": "axiomasoft/browsehub-core",
+          "path": "packages/core",
+          "version": "1.0.0"
+        },
+        {
+          "name": "axiomasoft/browsehub-filament",
+          "path": "packages/filament",
+          "version": "1.0.0"
+        },
+        {
+          "name": "axiomasoft/browsehub-proxyma-bridge",
+          "path": "packages/proxyma-bridge",
+          "version": "1.0.0"
+        }
+      ]
     }
   ]
 }

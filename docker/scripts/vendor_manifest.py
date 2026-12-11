@@ -47,6 +47,14 @@ CATALOGUE = {
             "packages/proxyma-bridge": "axiomasoft/controllm-proxyma-bridge",
         },
         VersionPolicy.SEMVER, direct=True),
+    "browsehub": VendorRepository(
+        "axiomasoft/browsehub",
+        {
+            "packages/core": "axiomasoft/browsehub-core",
+            "packages/filament": "axiomasoft/browsehub-filament",
+            "packages/proxyma-bridge": "axiomasoft/browsehub-proxyma-bridge",
+        },
+        VersionPolicy.SEMVER, direct=True),
     "packman": VendorRepository(
         "axiomasoft/packman",
         {"packages/core": "axiomasoft/packman", "packages/schema": "axiomasoft/packman-schema",
@@ -157,7 +165,7 @@ def check_checkout(path, row, *, exact=True):
         require(file.is_file() and not file.is_symlink(), "vendor package is missing")
         actual = json.loads(file.read_text())
         require(actual.get("name") == package["name"], "vendor package name differs")
-        if row["key"] in {"proxyma", "controllm"} and package["path"] in {"packages/filament", "packages/proxyma-bridge"}:
+        if row["key"] in {"proxyma", "controllm", "browsehub"} and package["path"] in {"packages/filament", "packages/proxyma-bridge"}:
             core_name = f"axiomasoft/{row['key']}-core"
             require(actual.get("require", {}).get(core_name) in {"self.version", package["version"]},
                     "UI/core versions must match")

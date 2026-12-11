@@ -18,7 +18,7 @@ test('принимает актуальный манифест и передаё
     Process::assertRan(fn (PendingProcess $process): bool => $process->command === [
         'bash', base_path(path: 'docker/scripts/vendor-sync.sh'), '--check',
     ] && $process->environment === [
-        'GIT_CONFIG_COUNT' => '4',
+        'GIT_CONFIG_COUNT' => '5',
         'GIT_CONFIG_KEY_0' => 'safe.directory',
         'GIT_CONFIG_VALUE_0' => base_path(path: 'local/vendors/azguard'),
         'GIT_CONFIG_KEY_1' => 'safe.directory',
@@ -27,6 +27,8 @@ test('принимает актуальный манифест и передаё
         'GIT_CONFIG_VALUE_2' => base_path(path: 'local/vendors/packman'),
         'GIT_CONFIG_KEY_3' => 'safe.directory',
         'GIT_CONFIG_VALUE_3' => base_path(path: 'local/vendors/controllm'),
+        'GIT_CONFIG_KEY_4' => 'safe.directory',
+        'GIT_CONFIG_VALUE_4' => base_path(path: 'local/vendors/browsehub'),
     ]);
 });
 
@@ -89,6 +91,7 @@ test('проверяет наличие каждого пакета из все�
         'azguard', 'azguard-filament', 'proxyma-core', 'proxyma-filament',
         'packman', 'packman-schema', 'packman-plugins', 'packman-panels', 'packman-filament',
         'controllm-core', 'controllm-filament', 'controllm-proxyma-bridge',
+        'browsehub-core', 'browsehub-filament', 'browsehub-proxyma-bridge',
     ];
 
     try {

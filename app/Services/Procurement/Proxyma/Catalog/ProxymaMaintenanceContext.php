@@ -25,6 +25,8 @@ final class ProxymaMaintenanceContext
 
     public const string CATALOG_POLICY_INIT = 'catalog.policy.init';
 
+    public const string BROWSEHUB_CATALOG_READ = 'browsehub.catalog.read';
+
     /** @var array<string, list<string>> */
     private const array ALLOWED_ABILITIES = [
         self::RECONCILE => [self::RECONCILE],
@@ -33,15 +35,35 @@ final class ProxymaMaintenanceContext
         self::CATALOG_TARGET_UPSERT => [self::CATALOG_TARGET_UPSERT],
         self::CATALOG_TARGET_RETIRE => [self::CATALOG_TARGET_RETIRE],
         self::CATALOG_POLICY_INIT => ['policy.update', 'policy.scope.global.edit'],
+        self::BROWSEHUB_CATALOG_READ => [
+            'catalog.route.read',
+            'catalog.route.list',
+            'catalog.route.select',
+            'catalog.endpoint.read',
+            'catalog.profile.read',
+            'catalog.profile.list',
+            'catalog.profile.select',
+            'catalog.credential.resolve',
+        ],
     ];
 
-    private ?object $owner = null;
+    /** @var list<object> */
+    private array $owners = [];
 
     private ?string $ability = null;
 
     public function context(): ?TenantContext
     {
-        return $this->owner === null ? null : new TenantContext(TenantKey::system(), new ActorRef('worker', 'proxyma-maintenance'));
+        return $this->owners === [] ? null : new TenantContext(TenantKey::system(), new ActorRef('worker', 'proxyma-maintenance'));
+    }
+
+    public function isActive(?string $ability = null): bool
+    {
+        if ($this->owners === []) {
+            return false;
+        }
+
+        return $ability === null || $this->ability === $ability;
     }
 
     /** @template T
@@ -62,18 +84,40 @@ final class ProxymaMaintenanceContext
 
     public function begin(string $ability, object $owner): void
     {
-        if ($this->owner !== null || ! array_key_exists($ability, self::ALLOWED_ABILITIES)) {
+        if (! array_key_exists($ability, self::ALLOWED_ABILITIES)) {
             throw new AuthorizationDenied;
         }
 
-        $this->owner = $owner;
+        if ($this->owners !== []) {
+            if ($this->ability !== $ability) {
+                throw new AuthorizationDenied;
+            }
+            $this->owners[] = $owner;
+
+            return;
+        }
+
+        $this->owners = [$owner];
         $this->ability = $ability;
     }
 
     public function end(object $owner): void
     {
-        if ($this->owner === $owner) {
-            $this->owner = null;
+        if ($this->owners === []) {
+            return;
+        }
+
+        $lastIndex = array_key_last($this->owners);
+        if ($this->owners[$lastIndex] === $owner) {
+            array_pop($this->owners);
+        } else {
+            $index = array_search($owner, $this->owners, true);
+            if ($index !== false) {
+                array_splice($this->owners, (int) $index, 1);
+            }
+        }
+
+        if ($this->owners === []) {
             $this->ability = null;
         }
     }

@@ -39,6 +39,14 @@ final class PrivatePackagesArePinned extends Diagnostic
             ],
             'semver' => true,
         ],
+        'browsehub' => [
+            'packages' => [
+                'packages/core' => 'axiomasoft/browsehub-core',
+                'packages/filament' => 'axiomasoft/browsehub-filament',
+                'packages/proxyma-bridge' => 'axiomasoft/browsehub-proxyma-bridge',
+            ],
+            'semver' => true,
+        ],
         'packman' => [
             'packages' => [
                 'packages/core' => 'axiomasoft/packman',

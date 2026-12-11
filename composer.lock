@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "12daaaf42fc000c3fce529bd0e9163b8",
+    "content-hash": "bed737b6560ed25625a468a35dc04fbf",
     "packages": [
         {
             "name": "anourvalar/eloquent-serialize",
@@ -352,6 +352,194 @@
                 "security": "https://github.com/axiomasoft/azguard-private/blob/main/SECURITY.md",
                 "source": "https://github.com/axiomasoft/azguard"
             },
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
+        },
+        {
+            "name": "axiomasoft/browsehub-core",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "local/vendors/browsehub/packages/core",
+                "reference": "be99c2b5fe450373824cb7716b3f6687ceacbd0e"
+            },
+            "require": {
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
+                "ext-json": "*",
+                "ext-mbstring": "*",
+                "ext-pdo": "*",
+                "ext-pdo_pgsql": "*",
+                "illuminate/console": "^13.0",
+                "illuminate/contracts": "^13.0",
+                "illuminate/database": "^13.0",
+                "illuminate/events": "^13.0",
+                "illuminate/filesystem": "^13.0",
+                "illuminate/http": "^13.0",
+                "illuminate/routing": "^13.0",
+                "illuminate/support": "^13.0",
+                "php": ">=8.4 <8.7",
+                "psr/log": "^3.0",
+                "ramsey/uuid": "^4.7",
+                "symfony/http-foundation": "^7.4 || ^8.0"
+            },
+            "suggest": {
+                "aws/aws-sdk-php": "Required for direct S3 multipart artifact staging.",
+                "axiomasoft/proxyma-core": "Optional governed egress catalog integration via axiomasoft/browsehub-proxyma-bridge.",
+                "league/flysystem-aws-s3-v3": "Required for direct S3 multipart artifact staging."
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "BrowseHub\\Laravel\\BrowseHubServiceProvider"
+                    ]
+                },
+                "packman": {
+                    "schema-version": 1,
+                    "package-type": "core",
+                    "stability": "alpha",
+                    "error-prefix": "browsehub",
+                    "owns": [
+                        "Application",
+                        "Configuration",
+                        "Contracts",
+                        "Database",
+                        "Diagnostics",
+                        "Domain",
+                        "Errors",
+                        "Infrastructure",
+                        "Laravel",
+                        "Panels",
+                        "Plugins"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "BrowseHub\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "BrowseHub core — workstation browser control-plane, task queue, challenge validation, and artifact storage runtime for Laravel.",
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
+        },
+        {
+            "name": "axiomasoft/browsehub-filament",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "local/vendors/browsehub/packages/filament",
+                "reference": "6c8c309b037c2a326723e6969c886ba783ec8d09"
+            },
+            "require": {
+                "axiomasoft/browsehub-core": "self.version",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-filament": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "filament/filament": "^5.0",
+                "php": ">=8.4 <8.7"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "BrowseHub\\Filament\\BrowseHubFilamentServiceProvider"
+                    ]
+                },
+                "packman": {
+                    "schema-version": 1,
+                    "package-type": "integration",
+                    "stability": "alpha",
+                    "error-prefix": "browsehub",
+                    "owns": [
+                        "Internal",
+                        "Registrars",
+                        "Resources",
+                        "Support",
+                        "Widgets"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "BrowseHub\\Filament\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "BrowseHub Filament 5 panel integration — workstation management resource, profile bindings manager, and overview widget.",
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
+        },
+        {
+            "name": "axiomasoft/browsehub-proxyma-bridge",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "local/vendors/browsehub/packages/proxyma-bridge",
+                "reference": "d5a19653ede3dc16381b972d918a5241a45bd9ae"
+            },
+            "require": {
+                "axiomasoft/browsehub-core": "self.version",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/proxyma-core": "^1.1",
+                "illuminate/contracts": "^13.0",
+                "illuminate/database": "^13.0",
+                "illuminate/events": "^13.0",
+                "illuminate/support": "^13.0",
+                "php": ">=8.4 <8.7",
+                "psr/log": "^3.0"
+            },
+            "conflict": {
+                "axiomasoft/proxyma-core": "<1.1.0 || >=2.0.0",
+                "axiomasoft/proxyma-filament": "<1.1.0 || >=2.0.0"
+            },
+            "suggest": {
+                "axiomasoft/proxyma-filament": "Optional Filament catalog extension for Proxyma route and endpoint screens."
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "BrowseHub\\ProxymaBridge\\BrowseHubProxymaBridgeServiceProvider"
+                    ]
+                },
+                "packman": {
+                    "schema-version": 1,
+                    "package-type": "integration",
+                    "stability": "alpha",
+                    "error-prefix": "browsehub",
+                    "owns": [
+                        "Contracts",
+                        "Filament",
+                        "Plugins",
+                        "Registrars"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "BrowseHub\\ProxymaBridge\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "BrowseHub Proxyma bridge — catalog route adapter, reentrant auth runner contract, after-commit mutation listeners, and optional Filament catalog extension.",
             "transport-options": {
                 "symlink": false,
                 "relative": true

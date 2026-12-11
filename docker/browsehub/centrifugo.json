@@ -1,0 +1,49 @@
+{
+  "client": {
+    "proxy": {
+      "connect": {
+        "enabled": true,
+        "http_headers": ["Authorization", "X-Forwarded-For", "X-Forwarded-Proto"],
+        "http": {
+          "static_headers": {
+            "X-BrowseHub-Control-Proxy": "${CENTRIFUGO_VAR_BROWSEHUB_PROXY_TOKEN}"
+          }
+        },
+        "timeout": "2s"
+      }
+    }
+  },
+  "channel": {
+    "namespaces": [
+      { "name": "browsehub" },
+      { "name": "desktop" }
+    ]
+  },
+  "rpc": {
+    "proxy": {
+      "http_headers": ["Authorization", "X-Forwarded-For", "X-Forwarded-Proto"],
+      "http": {
+        "static_headers": {
+          "X-BrowseHub-Control-Proxy": "${CENTRIFUGO_VAR_BROWSEHUB_PROXY_TOKEN}"
+        }
+      },
+      "timeout": "2s"
+    },
+    "namespaces": [
+      { "name": "browsehub", "proxy_enabled": true },
+      { "name": "desktop", "proxy_enabled": true }
+    ]
+  },
+  "consumers": [
+    {
+      "name": "browsehub",
+      "type": "postgresql",
+      "enabled": true,
+      "postgresql": {
+        "outbox_table_name": "bh_control_outbox",
+        "partition_notification_channel": "browsehub_control_outbox",
+        "num_partitions": 1
+      }
+    }
+  ]
+}
