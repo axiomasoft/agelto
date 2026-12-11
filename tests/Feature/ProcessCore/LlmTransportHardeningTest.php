@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
+use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
+use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
+use ControLlm\Application\Execution\ProviderTransportOutcome;
+use ControLlm\Application\Execution\ReceiptStore;
 use ControLlm\Domain\Enums\ProviderTransportFailure;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Errors\ReceiptUnavailable;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
-use ControLlm\Application\AgentHub\AgentHubJobClient;
-use ControLlm\Application\Execution\ProviderTransportOutcome;
-use ControLlm\Application\Execution\ReceiptStore;
-use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
-use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Storage;
@@ -47,14 +47,14 @@ test('ProviderTransportOutcome::isPreSendFailure классифицирует pr
 });
 
 test('AgentHubJobClient::uploadFileStream формирует валидный RFC 7578 multipart, проверяет SHA-256 и отсекает несовпадения', function (): void {
-    $client = new AgentHubJobClient;
+    $client = new AgeltoAgentHubClient;
     $payload = str_repeat("Тестовый блок сметы\n", 5000);
     $expectedLen = strlen($payload);
     $expectedSha = hash('sha256', $payload);
     $fileUuid = (string) Str::uuid();
 
     $filename = "sm\"et\ra\n.pdf";
-    $safeFilename = AgentHubJobClient::sanitizeFilename($filename);
+    $safeFilename = AgeltoAgentHubClient::sanitizeFilename($filename);
     $capturedBody = null;
     $capturedIsStream = false;
     $capturedType = null;

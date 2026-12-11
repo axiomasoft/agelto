@@ -23,10 +23,12 @@ use App\Services\Procurement\ControLlm\Transport\AgeltoProxymaSendLockCoordinato
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AgentHubProcessWake;
 use App\Services\Procurement\Extraction\Provider\ProcessLlmIncidentGateway;
+use App\Services\Procurement\Proxyma\Caller\OpenAiCostsOutbound;
 use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
 use ControLlm\Contracts\AgentHub\AgentHubWebhookTransport;
 use ControLlm\Contracts\AgentHub\AsyncOperationWake;
 use ControLlm\Contracts\Authorization\Authorizer;
+use ControLlm\Contracts\Billing\OpenAiCostsTransport;
 use ControLlm\Contracts\Billing\SpendScopeResolver;
 use ControLlm\Contracts\Events\LlmAlertNotifier;
 use ControLlm\Contracts\Events\LlmIncidentGateway;
@@ -37,12 +39,18 @@ use ControLlm\Database\ControLlmSchemaSets;
 use ControLlm\Filament\Contracts\PromptScopePresentation;
 use ControLlm\Filament\Contracts\ResourceActionExtension;
 use ControLlm\Filament\Contracts\SubjectLinkResolver;
-use ControLlm\Filament\Laravel\ControLlmFilamentServiceProvider;
+use ControLlm\Filament\ControLlmPlugin;
 use ControLlm\Laravel\ControLlmServiceProvider as PackageControLlmServiceProvider;
 use ControLlm\ProxymaBridge\Contracts\ProxymaSendLockCoordinator;
-use ControLlm\ProxymaBridge\Laravel\ControLlmProxymaBridgeServiceProvider;
+use ControLlm\ProxymaBridge\Plugins\ControLlmProxymaPlugin;
+use ControLlm\ProxymaBridge\Policy\ProxymaPolicyFilter;
+use ControLlm\ProxymaBridge\Proof\ProxymaDispatchProofVerifier;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Packman\Plugins\Laravel\ExtensionRegistrar;
+use Proxyma\Contracts\Execution\AttemptProofQueries;
+use ReflectionClass;
 
 /**
  * Registers ControLlm core, Filament, Proxyma bridge, host plugin/adapters, and package migrations.
@@ -68,6 +76,7 @@ final class ControLlmServiceProvider extends ServiceProvider
         $this->app->bind(SubjectLinkResolver::class, AnalysisSubjectLinkResolver::class);
         $this->app->bind(ResourceActionExtension::class, GoldenEvalGateFilamentExtension::class);
         $this->app->bind(ProxymaSendLockCoordinator::class, AgeltoProxymaSendLockCoordinator::class);
+        $this->app->bind(OpenAiCostsTransport::class, OpenAiCostsOutbound::class);
         $this->app->bind(AgentHubCatalogTransport::class, AgentHubNetwork::class);
         $this->app->bind(AgentHubWebhookTransport::class, AgentHubNetwork::class);
         $this->app->bind(AsyncOperationWake::class, AgentHubProcessWake::class);
@@ -82,13 +91,29 @@ final class ControLlmServiceProvider extends ServiceProvider
         $this->app->singleton(PromptContextGenerator::class);
         $this->app->singleton(ParsingDictionaryPromptContextProvider::class);
 
+        $this->app->bindIf(ControLlmPlugin::class, static fn (): ControLlmPlugin => new ControLlmPlugin);
+        $this->app->bindIf(ControLlmProxymaPlugin::class, static fn (): ControLlmProxymaPlugin => new ControLlmProxymaPlugin);
+        $this->app->singleton(ProxymaPolicyFilter::class);
+        $this->app->bindIf(
+            ProxymaDispatchProofVerifier::class,
+            static fn (Application $app): ProxymaDispatchProofVerifier => new ProxymaDispatchProofVerifier(
+                $app->make(AttemptProofQueries::class),
+            ),
+        );
+
         $this->app->register(PackageControLlmServiceProvider::class);
-        $this->app->register(ControLlmFilamentServiceProvider::class);
-        $this->app->register(ControLlmProxymaBridgeServiceProvider::class);
+        ExtensionRegistrar::builtInFor($this->app, ControLlmProxymaPlugin::class);
     }
 
     public function boot(): void
     {
         $this->loadMigrationsFrom(ControLlmSchemaSets::migrationsPath());
+
+        $filamentFile = (new ReflectionClass(ControLlmPlugin::class))->getFileName();
+        if (is_string($filamentFile)) {
+            $filamentRoot = dirname($filamentFile, 2);
+            $this->loadTranslationsFrom($filamentRoot.'/resources/lang', 'controllm');
+            $this->loadViewsFrom($filamentRoot.'/resources/views', 'controllm');
+        }
     }
 }

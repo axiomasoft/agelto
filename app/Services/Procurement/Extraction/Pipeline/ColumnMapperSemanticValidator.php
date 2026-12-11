@@ -6,7 +6,6 @@ namespace App\Services\Procurement\Extraction\Pipeline;
 
 use App\Dto\Procurement\Ai\Output\ColumnMapperOutput;
 use ControLlm\Application\Validation\SemanticValidator;
-use Spatie\LaravelData\Data;
 
 /**
  * Semantic validation for Track 2a `column_mapper` v2 LLM responses.
@@ -18,9 +17,6 @@ final readonly class ColumnMapperSemanticValidator implements SemanticValidator
     /** @return list<string> */
     public function errors(object $data): array
     {
-        if (! $data instanceof ColumnMapperOutput) {
-            return ['invalid_payload_type'];
-        }
         $errors = [];
 
         if ($data->sheets === []) {

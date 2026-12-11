@@ -67,7 +67,7 @@ test('SIGKILL настоящего extraction runner различает authoriz
                 // reads have a different caller. Server count below independently proves wire.
                 $response = $boundary === 'response-before-durable-raw' && array_any(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS),
                     static fn(array $frame): bool => ($frame['function']??null)==='get'
-                        && ($frame['class']??null)===\App\Repositories\Llm\Request\RequestRepository::class
+                        && ($frame['class']??null)===\ControLlm\Infrastructure\Repositories\Request\RequestRepository::class
                         && str_ends_with($frame['file']??'', '/StructuredCallExecutor.php'));
                 if ($authorization || $response) {
                     $kill = static function() use ($root,$boundary,$delivery): void {

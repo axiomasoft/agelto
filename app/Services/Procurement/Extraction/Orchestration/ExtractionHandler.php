@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use ControLlm\Domain\Dto\Requests\StructuredResult;
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCheckpoint;
 use App\Dto\Procurement\Ai\Extraction\ExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
@@ -35,10 +33,8 @@ use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
@@ -48,9 +44,6 @@ use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Execution\StructuredCallExecutor;
-use ControLlm\Application\Schema\CanonicalJson;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Pipeline\ChunkStitcher;
 use App\Services\Procurement\Extraction\Pipeline\ValidatedOutputStore;
 use App\Services\Procurement\Extraction\Pipeline\WindowExtractionTask;
@@ -61,6 +54,13 @@ use App\Services\Procurement\Extraction\Verification\ReaskPolicy;
 use App\Services\Procurement\Process\Contracts\StageHandler;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Support\Numbers\EstimateBcMath;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\StructuredResult;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Container\Container;
 
 /** One bounded subrange per delivery; only WorkFinalizer accepts chunks or changes state. */
@@ -261,7 +261,7 @@ final readonly class ExtractionHandler implements StageHandler
         }
 
         $continuation = $result->disposition === StructuredDisposition::Accepted
-            ? $this->generation->continuationForReceipt($window->run, $receipt, $execution->lease()->workId, $task->purpose)
+            ? $this->generation->continuationForReceipt($window->run, $receipt, $execution->lease()->workId, TaskPurpose::fromPurpose($task->purpose))
             : $progress->geminiContinuation;
 
         return new StagePartial(

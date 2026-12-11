@@ -4,15 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
-use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
-use ControLlm\Domain\Dto\Requests\GenerationResponse;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
-use ControLlm\Domain\Dto\Requests\ProviderCall;
-use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Network\Control\OutboundExecutionContext;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -27,28 +18,11 @@ use App\Dto\Procurement\Network\Outcome\TransportSucceeded;
 use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Domain\Enums\AsyncOperationStatus;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ReceiptOutcome;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\ProviderRow;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\AgentHub\AgentHubJobClient;
-use ControLlm\Application\Execution\ProviderGenerationInput;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\ReceiptStore;
-use ControLlm\Application\Execution\RequestLedger;
-use ControLlm\Application\Execution\StructuredCallExecutor;
-use ControLlm\Application\Providers\AgentHubReceiptPolicy;
-use ControLlm\Application\Providers\AgentHubWireCodec;
-use ControLlm\Application\Schema\CanonicalJson;
-use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Network\OutboundPolicy;
@@ -59,6 +33,32 @@ use App\Services\Procurement\Proxyma\Caller\CallerGate;
 use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Providers\AgentHubReceiptPolicy;
+use ControLlm\Application\Providers\AgentHubWireCodec;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
+use ControLlm\Domain\Dto\Requests\GenerationResponse;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\ProviderRow;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
@@ -89,7 +89,7 @@ final readonly class StandaloneLlmCallRunner
         private ProfileResolver $profileResolver,
         private OutboundPolicy $outboundPolicy,
         private ?AsyncOperationRepository $asyncOperations = null,
-        private ?AgentHubJobClient $agentHubJobClient = null,
+        private ?AgeltoAgentHubClient $agentHubJobClient = null,
         private ?AgentHubWireCodec $agentHubCodec = null,
         private ?ReceiptStore $receiptStore = null,
     ) {}
@@ -164,7 +164,7 @@ final readonly class StandaloneLlmCallRunner
                 schema: $this->schemaCompiler->compile($task->schema),
                 purpose: $task->purpose,
             ),
-            documentVersionId: $documentVersionId,
+            spendScopeKey: $documentVersionId !== null ? 'doc_ver:'.$documentVersionId : null,
         );
 
         // Select configured provider route profile BEFORE authorizing or claiming financial send.
@@ -177,7 +177,7 @@ final readonly class StandaloneLlmCallRunner
             if (! is_string($connectionId) || $connectionId === '') {
                 throw new OperationDenied('provider_configuration_hold');
             }
-            $hub = AgentHubConnection::configured($connectionId);
+            $hub = AgeltoAgentHubConnection::configured($connectionId);
             if (($connection->context->options['input_mode'] ?? null) === 'attached_document_dialogue' && $attachment === null) {
                 throw new OperationDenied('eval_attached_source_missing');
             }
@@ -366,7 +366,7 @@ final readonly class StandaloneLlmCallRunner
      */
     private function tryResumeExistingLogicalRequest(
         ProviderOperationPlan $plan,
-        ?AgentHubConnection $hub,
+        ?AgeltoAgentHubConnection $hub,
         ProcessUuid $targetId,
         ProfileBindings $routes,
         UrlPolicy $urlPolicy,
@@ -461,7 +461,7 @@ final readonly class StandaloneLlmCallRunner
      * @param  array{filename: string, disk: string, path: string, size_bytes: int, sha256: string}  $attachment
      */
     private function uploadAgentHubAttachment(
-        AgentHubConnection $hub,
+        AgeltoAgentHubConnection $hub,
         ProcessUuid $targetId,
         ProfileBindings $routes,
         UrlPolicy $urlPolicy,
@@ -618,7 +618,7 @@ final readonly class StandaloneLlmCallRunner
      * @param  array<string, string|list<string>>  $headers
      */
     private function captureAgentHubResponse(
-        AgentHubConnection $hub,
+        AgeltoAgentHubConnection $hub,
         ProcessUuid $targetId,
         ProfileBindings $routes,
         UrlPolicy $urlPolicy,
@@ -672,7 +672,7 @@ final readonly class StandaloneLlmCallRunner
     }
 
     private function pollAndCaptureAgentHubOperation(
-        AgentHubConnection $hub,
+        AgeltoAgentHubConnection $hub,
         ProcessUuid $targetId,
         ProfileBindings $routes,
         UrlPolicy $urlPolicy,
@@ -781,7 +781,7 @@ final readonly class StandaloneLlmCallRunner
     }
 
     private function executeAgentHubRead(
-        AgentHubConnection $hub,
+        AgeltoAgentHubConnection $hub,
         ProcessUuid $targetId,
         ProfileBindings $routes,
         UrlPolicy $urlPolicy,
@@ -929,9 +929,9 @@ final readonly class StandaloneLlmCallRunner
         return $this->asyncOperations ?? app(AsyncOperationRepository::class);
     }
 
-    private function jobClient(): AgentHubJobClient
+    private function jobClient(): AgeltoAgentHubClient
     {
-        return $this->agentHubJobClient ?? app(AgentHubJobClient::class);
+        return $this->agentHubJobClient ?? app(AgeltoAgentHubClient::class);
     }
 
     private function codec(): AgentHubWireCodec

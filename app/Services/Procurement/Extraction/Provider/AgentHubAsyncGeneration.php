@@ -4,6 +4,33 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
+use App\Dto\Procurement\Network\Outcome\TransportBlocked;
+use App\Dto\Procurement\Process\Execution\ExecutionContext;
+use App\Dto\Procurement\Process\Outcomes\StageDeferred;
+use App\Dto\Procurement\Process\Primitives\ContentHash;
+use App\Dto\Procurement\Process\Primitives\RetryAt;
+use App\Dto\Procurement\Process\Primitives\WorkId;
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Enums\Procurement\Process\Outcomes\BlockedReason;
+use App\Enums\Procurement\Process\Outcomes\DeferralReason;
+use App\Enums\Telemetry\LogChannel;
+use App\Exceptions\Procurement\Ai\AgentHubPending;
+use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
+use App\Exceptions\Procurement\Network\OutboundUnavailable;
+use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\SendClaimResult;
+use ControLlm\Application\Providers\AgentHubReceiptPolicy;
+use ControLlm\Application\Providers\AgentHubWireCodec;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
 use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
@@ -12,42 +39,15 @@ use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
-use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
-use App\Dto\Procurement\Network\Outcome\TransportBlocked;
-use App\Dto\Procurement\Process\Execution\ExecutionContext;
-use App\Dto\Procurement\Process\Outcomes\StageDeferred;
-use App\Dto\Procurement\Process\Primitives\ContentHash;
-use App\Dto\Procurement\Process\Primitives\RetryAt;
-use App\Dto\Procurement\Process\Primitives\WorkId;
 use ControLlm\Domain\Enums\AsyncOperationStatus;
 use ControLlm\Domain\Enums\ComplexityTier;
 use ControLlm\Domain\Enums\ReceiptOutcome;
-use App\Enums\Procurement\Ai\TaskPurpose;
-use App\Enums\Procurement\Ai\AnalysisInputMode;
-use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use App\Enums\Procurement\Process\Outcomes\DeferralReason;
-use App\Enums\Telemetry\LogChannel;
 use ControLlm\Errors\OperationDenied;
-use App\Exceptions\Procurement\Ai\AgentHubPending;
-use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
-use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\ProviderRow;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
-use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\AgentHub\AgentHubJobClient;
-use ControLlm\Application\Execution\ProviderWireRequest;
-use ControLlm\Application\Execution\ReceiptStore;
-use ControLlm\Application\Execution\SendClaimResult;
-use ControLlm\Application\Providers\AgentHubReceiptPolicy;
-use ControLlm\Application\Providers\AgentHubWireCodec;
-use ControLlm\Application\Routing\SmartTargetResolver;
-use ControLlm\Application\Schema\CanonicalJson;
-use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
-use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use Illuminate\Container\Container;
 use Illuminate\Http\Client\Response;
 
@@ -56,7 +56,7 @@ final readonly class AgentHubAsyncGeneration
     public function __construct(
         private AnalysisProviderConnections $connections,
         private AnalysisCallCoordinator $coordinator,
-        private AgentHubJobClient $client,
+        private AgeltoAgentHubClient $client,
         private AgentHubNetwork $network,
         private AsyncOperationRepository $operations,
         private AnalysisRequestRepository $mapping,
@@ -66,7 +66,7 @@ final readonly class AgentHubAsyncGeneration
         private AgentHubWireCodec $codec,
     ) {}
 
-    public function connection(AnalysisRunSnapshot $run, ?WorkId $workId = null): AgentHubConnection
+    public function connection(AnalysisRunSnapshot $run, ?WorkId $workId = null): AgeltoAgentHubConnection
     {
         $context = $this->mapping->effectiveContext($run, $workId);
         $id = $context->options['connection_id'] ?? null;
@@ -75,10 +75,10 @@ final readonly class AgentHubAsyncGeneration
         }
         $this->connections->for($context);
 
-        return AgentHubConnection::configured($id);
+        return AgeltoAgentHubConnection::configured($id);
     }
 
-    public function requireBudget(AgentHubConnection $connection): string
+    public function requireBudget(AgeltoAgentHubConnection $connection): string
     {
         return $this->finance->currentPeriod($connection->account, 'USD');
     }
@@ -201,7 +201,7 @@ final readonly class AgentHubAsyncGeneration
         $this->defer($this->operation($operation->physicalCallId));
     }
 
-    private function poll(ExecutionContext $execution, AgentHubConnection $hub, ProviderCall $call, AnalysisRunSnapshot $run): VerifiedReceipt
+    private function poll(ExecutionContext $execution, AgeltoAgentHubConnection $hub, ProviderCall $call, AnalysisRunSnapshot $run): VerifiedReceipt
     {
         $physical = $call->authorization->physicalCallId;
         $operation = $this->operation($physical);
@@ -254,7 +254,7 @@ final readonly class AgentHubAsyncGeneration
     }
 
     /** @param \Closure(string, string, ?string=, ?string=): Response $exchange */
-    private function terminal(\Closure $exchange, AgentHubConnection $hub, ProviderCall $call, ProviderRow $operation,
+    private function terminal(\Closure $exchange, AgeltoAgentHubConnection $hub, ProviderCall $call, ProviderRow $operation,
         string $job, AsyncOperationStatus $status, bool &$receiptSaved): VerifiedReceipt
     {
         $raw = $operation->nullableString('terminal_receipt_body');
@@ -304,7 +304,7 @@ final readonly class AgentHubAsyncGeneration
             || $physical !== $operation->string('idempotency_key')) {
             return null;
         }
-        $hub = AgentHubConnection::configured($connectionId);
+        $hub = AgeltoAgentHubConnection::configured($connectionId);
         $this->connections->for($call->context);
         $job = $operation->nullableString('remote_job_id');
         $raw = $operation->nullableString('terminal_receipt_body');
@@ -476,7 +476,7 @@ final readonly class AgentHubAsyncGeneration
 
     private function reschedule(
         ProviderRow $operation,
-        AgentHubConnection $hub,
+        AgeltoAgentHubConnection $hub,
         ?int $http,
         ?string $error = null,
         ?AsyncOperationAck $ack = null,

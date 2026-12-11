@@ -3,28 +3,21 @@
 declare(strict_types=1);
 
 use App\Actions\Procurement\Process\CancelWork;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Platform\Definition\RequestProfile;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\OperationPurpose;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Process\Core\StageCode;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Errors\UnknownProviderDriver;
 use App\Exceptions\Procurement\Ai\AnalysisRunAlreadyActive;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Models\User;
 use App\Repositories\Procurement\Ai\AnalysisReviewRepository;
 use App\Repositories\Procurement\Crawler\ListingStoreRepository;
-use ControLlm\Application\Execution\ProviderCodecs;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Providers\LlmProviderFactory;
+use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
 use App\Services\Procurement\Extraction\Contracts\AnalysisTargetSelector;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Orchestration\RerunAnalysisAction;
@@ -35,6 +28,13 @@ use App\Services\Procurement\Process\Execution\ExecutionContextFactory;
 use App\Services\Procurement\Process\Execution\StageRegistry;
 use App\Services\Procurement\Process\Execution\WorkFinalizer;
 use App\Services\Procurement\Screening\ScreeningHandler;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Errors\UnknownProviderDriver;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -145,7 +145,7 @@ test('review repository rejects result and execution writes while preserving all
 
 test('providers without a registered owning gate or unknown driver fail closed before HTTP', function (): void {
     Provider::factory()->create(['code' => 'unknown-test', 'driver' => 'unknown-driver', 'is_active' => true]);
-    expect(fn () => app(LlmProviderFactory::class)->networkOrigins())->toThrow(UnknownProviderDriver::class)
+    expect(fn () => app(AgeltoProviderNetworkCatalog::class)->networkOrigins())->toThrow(UnknownProviderDriver::class)
         ->and(fn () => app(AnalysisProviderConnections::class)->preferred())->toThrow(OperationDenied::class)
         ->and(app(ProviderCodecs::class)->has('unknown-driver'))->toBeFalse();
     Http::assertNothingSent();

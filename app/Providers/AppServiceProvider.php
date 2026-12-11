@@ -81,7 +81,6 @@ use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Process\Policy\ProcessLaneSettingsSynchronizer;
 use App\Services\Procurement\Process\Policy\ProcessSettingsReset;
 use App\Services\Procurement\Process\Policy\ValidateSavingSettings;
-use App\Services\Procurement\Proxyma\Caller\OpenAiCostsOutbound;
 use App\Services\Procurement\SourceTargetValidator;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;

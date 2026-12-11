@@ -8,11 +8,11 @@ use App\Dto\Procurement\Network\Control\ProviderKey;
 use App\Dto\Procurement\Network\Control\ProviderTargetDefinitions;
 use App\Dto\Procurement\Platform\Definition\OriginBudgetPolicy;
 use App\Dto\Procurement\Platform\Definition\SourceTargetDefinition;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Infrastructure\Eloquent\Provider;
-use ControLlm\Application\AgentHub\AgentHubConnection;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Network\SourceCatalogSync;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ProcessCore\Http\WireFixture;
 
@@ -49,7 +49,7 @@ final class AgentHubFixtures
                 'sort_order' => 100,
             ],
         );
-        $connection = AgentHubConnection::configured('default');
+        $connection = AgeltoAgentHubConnection::configured('default');
         app(SourceCatalogSync::class)->syncProvider(new ProviderTargetDefinitions(new ProviderKey('agenthub'), [
             new SourceTargetDefinition('provider:agenthub:fixture', 'provider', $origin,
                 [AgentHubNetwork::profile($connection), AgentHubNetwork::catalogProfile($connection)], new OriginBudgetPolicy(600, 1, 2)),

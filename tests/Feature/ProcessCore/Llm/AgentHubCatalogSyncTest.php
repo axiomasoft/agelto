@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use ControLlm\Application\AgentHub\AgentHubCatalogSynchronizer;
+use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
 use ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
@@ -10,10 +14,6 @@ use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
-use ControLlm\Application\AgentHub\AgentHubCatalogSynchronizer;
-use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use Database\Seeders\LlmCatalogSeeder;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Response;
@@ -64,8 +64,9 @@ test('каталог скрывает недоступную учётку для
         $sync = app(AgentHubCatalogSynchronizer::class);
         expect($sync->sync())->toBe(1);
         $target = ExecutionTarget::query()->selectable()->sole();
+        $conn = AgeltoAgentHubConnection::configured('default');
         $context = ExecutionTargetSnapshot::select($target, 'low', true)
-            ->context(AgentHubConnection::configured('default'), 'attached_document_dialogue');
+            ->context($conn->account, $conn->origin, 'attached_document_dialogue');
         AgentHubFixtures::tickRemote($target->id);
 
         expect($sync->sync())->toBe(1)
@@ -96,8 +97,9 @@ test('сбой каталога сохраняет кэш, исчезнувша�
         $sync = app(AgentHubCatalogSynchronizer::class);
         expect($sync->sync())->toBe(1);
         $target = ExecutionTarget::query()->sole();
+        $conn = AgeltoAgentHubConnection::configured('default');
         $context = ExecutionTargetSnapshot::select($target, 'low', true)
-            ->context(AgentHubConnection::configured('default'), 'attached_document_dialogue');
+            ->context($conn->account, $conn->origin, 'attached_document_dialogue');
         $target->locally_enabled = false;
         $target->save();
         $before = $target->fresh()->getAttributes();
@@ -608,9 +610,12 @@ test('AgentHubCatalogSynchronizer синхронизирует quota_summary п�
             /** @param array<int, Response> $responses */
             public function __construct(private array &$responses) {}
 
-            public function catalog(AgentHubConnection $connection): Response
+            /** @return array<string, mixed> */
+            public function fetchCatalog(string $connectionId): array
             {
-                return array_shift($this->responses);
+                $decoded = array_shift($this->responses)?->json();
+
+                return is_array($decoded) ? $decoded : [];
             }
         };
     });

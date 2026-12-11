@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Screening;
 
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use App\Dto\Procurement\Ai\Output\ScreeningOutputV2;
 use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\StructuredDisposition;
 
 /**
  * @phpstan-type AnyScreeningOutput ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult
@@ -103,7 +105,13 @@ final class ScreeningContract
      */
     private function buildCandidateTask(string $responseType, PromptSnapshot $prompt): StructuredTask
     {
-        return new StructuredTask($responseType, $prompt, TaskPurpose::Screening, new ScreeningSemanticValidator);
+        return new StructuredTask(
+            $responseType,
+            $prompt,
+            TaskPurpose::Screening,
+            new ScreeningSemanticValidator,
+            new CanonicalSchema((new JsonSchemaGenerator)->generate($responseType, canonical: true)),
+        );
     }
 
     /**

@@ -4,31 +4,30 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
-use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use App\Dto\Procurement\Analyzers\Estimate\RowsChunkResponse;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
-use ControLlm\Errors\OperationDenied;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalRun;
 use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Routing\SmartTargetResolver;
-use ControLlm\Application\Validation\SemanticValidator;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Pipeline\ExtractionSemanticValidator;
 use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
 use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Storage\FileLocationResolver;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Validation\SemanticValidator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Support\Facades\Storage;
 use Ramsey\Uuid\Uuid;
-use Spatie\LaravelData\Data;
 
 /**
  * Live-адаптер оценки golden-примеров поверх SmartTargetResolver + StandaloneLlmCallRunner
@@ -74,7 +73,7 @@ final readonly class LiveEvalPredictionGateway implements EvalPredictionGateway
         $version = max(1, ...(array_values($prompt->promptVersionSet) ?: [1]));
         $snapshot = new PromptSnapshot($prompt->systemPart, $version);
         $schema = AttachedEstimateContract::schema();
-        $noopValidator = new class implements SemanticValidator
+        $noopValidator = new /** @implements SemanticValidator<RowsChunkResponse> */ class implements SemanticValidator
         {
             public function errors(object $data): array
             {

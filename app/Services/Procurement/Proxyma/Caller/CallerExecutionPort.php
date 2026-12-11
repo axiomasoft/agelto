@@ -21,17 +21,17 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Exceptions\Procurement\Network\OutboundOwnershipLost;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Models\Procurement\Proxyma\TargetLink;
-use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Database\SchemaTables;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Proxyma\Catalog\BindingAdapter;
 use App\Services\Procurement\Proxyma\Catalog\ProcessOwnerAuthority;
 use App\Services\Procurement\Proxyma\Catalog\TargetCatalogAdapter;
 use App\Services\Procurement\Proxyma\Transport\StreamingCurlPhysicalTransport;
 use App\Support\Time\Monotonic;
+use ControLlm\Database\SchemaTables;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -489,7 +489,7 @@ final readonly class CallerExecutionPort implements FiniteExecutionPort
                 || $operation->string('connection_id') !== ($llm->options['connection_id'] ?? null)) {
                 return false;
             }
-            $connection = AgentHubConnection::configured($operation->string('connection_id'));
+            $connection = AgeltoAgentHubConnection::configured($operation->string('connection_id'));
             if (! $plan->url->origin->equals(CanonicalOrigin::fromUrl($connection->origin))) {
                 return false;
             }

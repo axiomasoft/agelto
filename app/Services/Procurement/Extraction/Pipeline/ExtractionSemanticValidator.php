@@ -16,9 +16,9 @@ use App\Dto\Procurement\Ai\Output\QuantityDecimal;
 use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Enums\Procurement\Estimate\ModifierKind;
-use ControLlm\Application\Validation\SemanticValidator;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Support\Numbers\EstimateBcMath;
+use ControLlm\Application\Validation\SemanticValidator;
 use Spatie\LaravelData\Data;
 
 /** @implements SemanticValidator<ExtractionOutput|ExtractionOutputV2|PageExtractionOutput|PageExtractionOutputV2> */
@@ -51,9 +51,6 @@ final readonly class ExtractionSemanticValidator implements SemanticValidator
     /** @return list<string> */
     public function errors(object $data): array
     {
-        if (! $data instanceof Data) {
-            return ['invalid_payload_type'];
-        }
         $pageRange = $this->expected instanceof PageRange;
         $expectedPages = $pageRange ? range($this->expected->start, $this->expected->end - 1) : [];
         if ($pageRange && ((! $data instanceof PageExtractionOutput && ! $data instanceof PageExtractionOutputV2) || $data->covered_pages !== $expectedPages)) {

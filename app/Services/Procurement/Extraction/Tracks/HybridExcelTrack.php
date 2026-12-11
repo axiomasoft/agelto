@@ -4,10 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Tracks;
 
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\StructuredResult;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CanonicalEstimateDocument;
 use App\Dto\Procurement\Ai\Extraction\ExtractionArithmeticPolicy;
@@ -26,10 +22,8 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Domain\Enums\ComplexityTier;
-use ControLlm\Domain\Enums\StructuredDisposition;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Estimate\CalcMethod;
 use App\Enums\Procurement\Estimate\EstimateFormVariant;
@@ -40,7 +34,6 @@ use App\Enums\Procurement\Estimate\RowType;
 use App\Enums\Procurement\Estimate\TaxRegime;
 use App\Enums\Procurement\Estimate\TotalKind;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
@@ -48,11 +41,6 @@ use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Repositories\Llm\ParsingDictionaryRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Contracts\Prompts\PromptScopeRegistry;
-use ControLlm\Application\Execution\StructuredCallExecutor;
-use ControLlm\Application\Prompts\PromptComposer;
-use ControLlm\Application\Schema\CanonicalJson;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
@@ -65,6 +53,20 @@ use App\Services\Procurement\Process\Infrastructure\ProcessLog;
 use App\Services\Procurement\Screening\ComplexityGuard;
 use App\Settings\EstimateParsingSettings;
 use App\Support\Numbers\DecimalNormalizer;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Contracts\Prompts\PromptScopeRegistry;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredResult;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Database\QueryException;
 use Spatie\LaravelSettings\Exceptions\MissingSettings;
 
@@ -294,19 +296,21 @@ final readonly class HybridExcelTrack
         ?PromptComposer $prompts = null,
         ?PromptScopeRegistry $scopes = null,
     ): StructuredTask {
+        $schema = new CanonicalSchema((new JsonSchemaGenerator)->generate(ColumnMapperOutput::class, canonical: true));
         if ($pinned !== null) {
             return new StructuredTask(
                 responseType: ColumnMapperOutput::class,
                 prompt: $pinned->prompt,
                 purpose: TaskPurpose::ColumnMapper,
                 validator: new ColumnMapperSemanticValidator,
+                schema: $schema,
             );
         }
 
         $composer = $prompts ?? app(PromptComposer::class);
         $scopeRegistry = $scopes ?? app(PromptScopeRegistry::class);
         $step = $scopeRegistry->promptStepFor(AiDocumentType::Estimate, 'extraction:column_mapper');
-        $composed = $composer->compose($step, [ColumnMapperOutput::class]);
+        $composed = $composer->compose($step);
         if ($composed->systemPart === '') {
             throw new \LogicException('Missing canonical prompt for step extraction:column_mapper.');
         }
@@ -317,6 +321,7 @@ final readonly class HybridExcelTrack
             prompt: new PromptSnapshot($composed->systemPart, $version),
             purpose: TaskPurpose::ColumnMapper,
             validator: new ColumnMapperSemanticValidator,
+            schema: $schema,
         );
     }
 

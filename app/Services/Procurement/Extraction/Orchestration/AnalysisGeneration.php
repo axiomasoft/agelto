@@ -4,19 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use ControLlm\Domain\Dto\Cache\FileAssetKey;
-use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
-use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
-use ControLlm\Domain\Dto\Requests\InlineFileAttachment;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
-use ControLlm\Domain\Dto\Requests\ProviderCall;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
-use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
-use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
-use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
@@ -43,22 +30,23 @@ use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\NoProviderRecovery;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use ControLlm\Domain\Enums\ComplexityTier;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ProviderErrorKind;
-use ControLlm\Domain\Enums\ReceiptOutcome;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
+use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
+use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
+use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
+use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
+use App\Services\Procurement\Screening\PdfPageSlicer;
+use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
+use App\Support\Database\TransactionGuard;
+use App\Support\Files\PipelineTemporaryFile;
 use ControLlm\Application\Cache\ProviderAssetManager;
 use ControLlm\Application\Execution\ProviderGenerationInput;
 use ControLlm\Application\Execution\ProviderOperationPlan;
@@ -74,17 +62,29 @@ use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Application\Schema\OpenAiStrictSchemaCompiler;
 use ControLlm\Application\Schema\ProviderSchemaCompiler;
-use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
-use App\Services\Procurement\Extraction\Pipeline\UntrustedDocumentSanitizer;
-use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
-use App\Services\Procurement\Extraction\Provider\AnalysisCallCoordinator;
-use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
-use App\Services\Procurement\Extraction\Provider\AnalysisProviderSendGate;
-use App\Services\Procurement\Extraction\Tracks\HybridExcelTrack;
-use App\Services\Procurement\Screening\PdfPageSlicer;
-use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
-use App\Support\Database\TransactionGuard;
-use App\Support\Files\PipelineTemporaryFile;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
+use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+use ControLlm\Domain\Dto\Requests\InlineFileAttachment;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ProviderErrorKind;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Repositories\Cache\AssetRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -159,7 +159,7 @@ final readonly class AnalysisGeneration
                 'repair_payload' => $repairPayload,
                 ...($window->range instanceof PageRange ? ['context_range' => $window->range->fields()] : []),
             ],
-            taskPurpose: $task->purpose->value,
+            taskPurpose: TaskPurpose::fromPurpose($task->purpose)->value,
             targetIdentity: $targetIdentity,
         );
     }
@@ -180,7 +180,8 @@ final readonly class AnalysisGeneration
     ): ?string {
         try {
             $lease = $context->lease();
-            $llmContext = $this->mapping->effectiveContext($window->run, $lease->workId, $task->purpose);
+            $purpose = TaskPurpose::fromPurpose($task->purpose);
+            $llmContext = $this->mapping->effectiveContext($window->run, $lease->workId, $purpose);
             $connection = $this->connections->for($llmContext);
             $fields = [
                 'range' => $range->fields(),
@@ -321,50 +322,51 @@ final readonly class AnalysisGeneration
         ?string $targetIdentity = null,
     ): VerifiedReceipt {
         $lease = $context->lease();
-        $llmContext = $this->mapping->effectiveContext($run, $lease->workId, $task->purpose);
-        if ($task->purpose !== TaskPurpose::ColumnMapper && $llmContext->provider === 'deterministic' && $llmContext->account === 'native') {
-            $llmContext = $this->resolveFallbackContext($run, $lease, $task->purpose);
+        $purpose = TaskPurpose::fromPurpose($task->purpose);
+        $llmContext = $this->mapping->effectiveContext($run, $lease->workId, $purpose);
+        if ($purpose !== TaskPurpose::ColumnMapper && $llmContext->provider === 'deterministic' && $llmContext->account === 'native') {
+            $llmContext = $this->resolveFallbackContext($run, $lease, $purpose);
         }
         $agentHub = $llmContext->provider === 'agenthub';
         $isGeminiInteractions = $llmContext->provider === 'gemini'
             && ($llmContext->options['api_surface'] ?? null) === 'interactions';
-        $interactionScope = $task->purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
+        $interactionScope = $purpose === TaskPurpose::Discovery ? 'discovery' : 'work:'.$lease->workId->value->value;
         $receipt = $agentHub ? $this->agentHub->resume($run, $context, $inputHash)
-            : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease, purpose: $task->purpose);
+            : $this->recoveredReceipt(run: $run, inputHash: $inputHash, lease: $lease, purpose: $purpose);
         if ($receipt !== null) {
-            if ($isGeminiInteractions && $task->purpose !== TaskPurpose::Screening) {
-                $this->restoreInteractionFromReceipt($run, $llmContext, $lease->workId, $task->purpose, $receipt);
+            if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
+                $this->restoreInteractionFromReceipt($run, $llmContext, $lease->workId, $purpose, $receipt);
             }
 
             return $receipt;
         }
         $connection = $this->connections->for($llmContext);
-        $routingInputs = $task->purpose === TaskPurpose::Screening
+        $routingInputs = $purpose === TaskPurpose::Screening
             ? null
             : $this->mapping->readDocumentRoutingInputs($run->documentVersionId);
-        $requiresRawPdfVision = $task->purpose !== TaskPurpose::Screening
+        $requiresRawPdfVision = $purpose !== TaskPurpose::Screening
             && ($requiresRawPdfVisionFlag
                 || (($routingInputs['requires_raw_pdf_vision'] ?? false) === true));
 
         $previousInteractionId = null;
         $predecessorUsedTokens = null;
-        if ($isGeminiInteractions && $task->purpose !== TaskPurpose::Screening) {
+        if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
             $predecessor = $this->resolveScopedPredecessorInteraction(
                 run: $run,
                 llmContext: $llmContext,
                 lease: $lease,
-                purpose: $task->purpose,
+                purpose: $purpose,
             );
             $previousInteractionId = $predecessor['interaction_id'];
             $predecessorUsedTokens = $predecessor['used_tokens'];
         }
 
-        $targetRange = $this->resolveTargetRange($run, $task->purpose, $fields);
+        $targetRange = $this->resolveTargetRange($run, $purpose, $fields);
 
         $geminiFiles = [];
         $geminiCapabilities = null;
         $actualAttachmentPages = null;
-        if ($llmContext->provider === 'gemini' && $task->purpose !== TaskPurpose::Screening) {
+        if ($llmContext->provider === 'gemini' && $purpose !== TaskPurpose::Screening) {
             if ($isGeminiInteractions || $requiresRawPdfVision) {
                 $geminiCapabilities = $this->geminiCapabilities(
                     $llmContext,
@@ -377,7 +379,7 @@ final readonly class AnalysisGeneration
                         throw new OperationDenied('gemini_page_capable_route_required');
                     }
                     if ($targetRange instanceof PageRange) {
-                        $zeroStart = $task->purpose === TaskPurpose::Rows && $targetRange->start > 0
+                        $zeroStart = $purpose === TaskPurpose::Rows && $targetRange->start > 0
                             ? $targetRange->start - 1
                             : $targetRange->start;
                         $sliceStart = max(1, $zeroStart + 1);
@@ -415,7 +417,7 @@ final readonly class AnalysisGeneration
                     $geminiFiles = [$uploaded];
                     if ($isGeminiInteractions && $uploaded->key->mime === 'application/pdf') {
                         if ($targetRange instanceof PageRange) {
-                            $contextStart = $task->purpose === TaskPurpose::Rows && $targetRange->start > 0
+                            $contextStart = $purpose === TaskPurpose::Rows && $targetRange->start > 0
                                 ? $targetRange->start - 1
                                 : $targetRange->start;
                             $actualAttachmentPages = max(1, $targetRange->end - $contextStart);
@@ -433,10 +435,10 @@ final readonly class AnalysisGeneration
         $openAiCapabilities = null;
         if ($llmContext->provider === 'openai') {
             $openAiCapabilities = $this->openAiCapabilities($llmContext);
-            if ($task->purpose !== TaskPurpose::Screening
+            if ($purpose !== TaskPurpose::Screening
                 && $requiresRawPdfVision
                 && $targetRange instanceof PageRange) {
-                $contextPage = $task->purpose === TaskPurpose::Rows && $targetRange->start > 0
+                $contextPage = $purpose === TaskPurpose::Rows && $targetRange->start > 0
                     ? $targetRange->start - 1
                     : null;
                 $zeroStart = $contextPage !== null ? min($targetRange->start, $contextPage) : $targetRange->start;
@@ -453,14 +455,14 @@ final readonly class AnalysisGeneration
                     throw new OperationDenied('raw_pdf_vision_source_unavailable');
                 }
                 $inlineFiles[] = $inlineAttachment;
-            } elseif ($task->purpose !== TaskPurpose::Screening && $requiresRawPdfVision) {
+            } elseif ($purpose !== TaskPurpose::Screening && $requiresRawPdfVision) {
                 throw new OperationDenied('raw_pdf_vision_source_unavailable');
             }
         }
 
-        if ($task->purpose === TaskPurpose::Screening) {
+        if ($purpose === TaskPurpose::Screening) {
             $text = ($this->previewBuilder ?? new ScreeningPreviewBuilder($this->representation))->buildForRun($run, $context);
-        } elseif ($task->purpose === TaskPurpose::ColumnMapper) {
+        } elseif ($purpose === TaskPurpose::ColumnMapper) {
             $text = (new HybridExcelTrack($this->representation))->buildMapperPreviewForRun($run, $context);
         } else {
             $text = $this->representation->text(run: $run, context: $context);
@@ -471,7 +473,7 @@ final readonly class AnalysisGeneration
                     range: $targetRange instanceof PageRange ? $targetRange : null,
                     coverage: $coverage,
                 );
-                $text = $task->purpose === TaskPurpose::Rows && $targetRange instanceof PageRange && $targetRange->start > 0
+                $text = $purpose === TaskPurpose::Rows && $targetRange instanceof PageRange && $targetRange->start > 0
                     ? $this->prependReadOnlyContextPage($text, $targetRange->start - 1, $coverage, $anchoredTarget)
                     : $anchoredTarget;
             }
@@ -484,7 +486,7 @@ final readonly class AnalysisGeneration
             inputHash: $inputHash->hex,
             purpose: OperationPurpose::Generate,
             semanticReaskOrdinal: $ordinal,
-            replayIntentId: $this->mapping->effectiveReplayIntentId($run->id, $lease->workId, $task->purpose),
+            replayIntentId: $this->mapping->effectiveReplayIntentId($run->id, $lease->workId, $purpose),
             taskPurpose: $taskPurpose,
             targetIdentity: $targetIdentity,
         );
@@ -494,7 +496,7 @@ final readonly class AnalysisGeneration
             schema: (new ProviderSchemaCompiler)->compile($task->schema),
             files: $geminiFiles,
             capabilities: $geminiCapabilities ?? $openAiCapabilities,
-            purpose: $task->purpose,
+            purpose: $purpose,
             inlineFiles: $inlineFiles,
         );
         $pricing = $this->tightenCatalogPricing(
@@ -508,7 +510,7 @@ final readonly class AnalysisGeneration
             routingEstimatedTokens: $routingInputs['estimated_input_tokens'] ?? 0,
             actualAttachmentPages: $actualAttachmentPages,
             predecessorUsedTokens: $predecessorUsedTokens,
-            purpose: $task->purpose,
+            purpose: $purpose,
             fallbackPageCount: $run->source !== null ? $run->source->pageCount : ($routingInputs['page_count'] ?? 1),
         );
         $plan = new ProviderOperationPlan(
@@ -521,7 +523,7 @@ final readonly class AnalysisGeneration
         );
         $wire = $this->compileGenerationWire(
             isGeminiInteractions: $isGeminiInteractions,
-            purpose: $task->purpose,
+            purpose: $purpose,
             plan: $plan,
             origin: $connection->origin,
             geminiFiles: $geminiFiles,
@@ -566,7 +568,7 @@ final readonly class AnalysisGeneration
             $claimResult = $executionResult instanceof SendClaimResult ? $executionResult : null;
             $this->handleNonSuccessReceipt(
                 llmContext: $llmContext,
-                purpose: $task->purpose,
+                purpose: $purpose,
                 run: $run,
                 lease: $lease,
                 call: $call,
@@ -578,7 +580,7 @@ final readonly class AnalysisGeneration
 
         $this->confirmSmartResolverLaunch($llmContext);
 
-        if ($isGeminiInteractions && $task->purpose !== TaskPurpose::Screening) {
+        if ($isGeminiInteractions && $purpose !== TaskPurpose::Screening) {
             try {
                 $decoded = $this->executor->decodeGeneration($receipt);
                 if ($decoded->interactionId !== null) {

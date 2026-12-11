@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Pipeline;
 
-use ControLlm\Domain\Dto\Requests\StructuredResult;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Extraction\DiscoveryCheckpoint;
 use App\Dto\Procurement\Ai\Output\PageDiscoveryOutput;
@@ -20,21 +18,25 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StagePartial;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Domain\Enums\StructuredDisposition;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Execution\StructuredCallExecutor;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Provider\AnalysisAssetRecovery;
 use App\Services\Procurement\Extraction\Provider\AnalysisSendPolicy;
 use App\Services\Procurement\Screening\ComplexityGuard;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\StructuredResult;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\OperationDenied;
 
 /** A bounded part of the screening work, with its own pinned task/identity/reask budget. */
 final readonly class DiscoveryStep
@@ -58,8 +60,13 @@ final readonly class DiscoveryStep
         $ordinal = $checkpoint->reasks[$key] ?? 0;
         try {
             $snapshot = $run->recipe->tasks->task(TaskPurpose::Discovery);
-            $task = new StructuredTask(PageDiscoveryOutput::class, $snapshot->prompt, TaskPurpose::Discovery,
-                new DiscoverySemanticValidator($range, $checkpoint->assignments));
+            $task = new StructuredTask(
+                PageDiscoveryOutput::class,
+                $snapshot->prompt,
+                TaskPurpose::Discovery,
+                new DiscoverySemanticValidator($range, $checkpoint->assignments),
+                new CanonicalSchema((new JsonSchemaGenerator)->generate(PageDiscoveryOutput::class, canonical: true)),
+            );
             if ($task->schema->hash !== $snapshot->schema->hash) {
                 return new StageBlocked(BlockedReason::InvalidRecipeConfiguration);
             }

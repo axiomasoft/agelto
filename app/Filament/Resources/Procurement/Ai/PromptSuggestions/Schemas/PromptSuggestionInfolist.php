@@ -144,7 +144,7 @@ class PromptSuggestionInfolist
         }
 
         $prompt = app(PromptReadRepository::class)->findVersion(
-            documentType: $record->document_type,
+            scopeKey: $record->document_type,
             key: $record->prompt_key,
             version: $record->base_version,
         );

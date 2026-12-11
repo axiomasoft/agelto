@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Guards\Admin\Roles\SuperAdminRole;
+use App\Models\User;
 use ControLlm\Filament\Resources\Prompts\Pages\ListPrompts;
 use ControLlm\Filament\Resources\Prompts\Pages\ViewPrompt;
-use App\Guards\Admin\Roles\SuperAdminRole;
 use ControLlm\Infrastructure\Eloquent\Prompt;
-use App\Models\User;
 use Livewire\Livewire;
 
 use function Pest\Laravel\actingAs;
@@ -20,7 +20,7 @@ beforeEach(function (): void {
 
 test('список промтов показывает идентифицирующие колонки', function (): void {
     $prompt = Prompt::factory()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'key' => 'estimate-rows',
         'step' => 'extraction:rows',
         'version' => 3,
@@ -30,22 +30,22 @@ test('список промтов показывает идентифициру�
 
     Livewire::test(ListPrompts::class)
         ->assertCanSeeTableRecords([$prompt])
-        ->assertSee('Для документов')
-        ->assertSee('Инструкция')
-        ->assertSee('Раздел анализа')
-        ->assertSee('Защищена от правок');
+        ->assertSee('Scope')
+        ->assertSee('Key')
+        ->assertSee('Step')
+        ->assertSee('Protected');
 });
 
 test('список промтов фильтруется по ключу шагу типу и признакам', function (): void {
     $expected = Prompt::factory()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'key' => 'estimate-rows',
         'step' => 'extraction:rows',
         'is_active' => true,
         'is_protected' => true,
     ]);
     $other = Prompt::factory()->create([
-        'document_type' => 'protocol',
+        'scope_key' => 'protocol',
         'key' => 'protocol-screening',
         'step' => 'screening:classify',
         'is_active' => false,
@@ -61,10 +61,10 @@ test('список промтов фильтруется по ключу шаг�
         ->assertCanSeeTableRecords([$expected])
         ->assertCanNotSeeTableRecords([$other])
         ->filterTable('step', null)
-        ->filterTable('document_type', $expected->document_type)
+        ->filterTable('scope_key', $expected->scope_key)
         ->assertCanSeeTableRecords([$expected])
         ->assertCanNotSeeTableRecords([$other])
-        ->filterTable('document_type', null)
+        ->filterTable('scope_key', null)
         ->filterTable('is_active', 'true')
         ->assertCanSeeTableRecords([$expected])
         ->assertCanNotSeeTableRecords([$other])
@@ -76,7 +76,7 @@ test('список промтов фильтруется по ключу шаг�
 
 test('карточка показывает полное тело и все версии одной пары', function (): void {
     $first = Prompt::factory()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'key' => 'estimate-rows',
         'step' => 'extraction:rows',
         'version' => 1,
@@ -84,7 +84,7 @@ test('карточка показывает полное тело и все ве
         'is_protected' => true,
     ]);
     $second = Prompt::factory()->create([
-        'document_type' => 'estimate',
+        'scope_key' => 'estimate',
         'key' => $first->key,
         'step' => 'extraction:rows',
         'version' => 2,
@@ -94,8 +94,7 @@ test('карточка показывает полное тело и все ве
 
     Livewire::test(ViewPrompt::class, ['record' => $second->getKey()])
         ->assertSee('Полное новое тело промта')
-        ->assertSee('История версий')
-        ->assertSee('Версии той же пары')
-        ->assertSee('Версия')
-        ->assertSee('Канон');
+        ->assertSee('Version History')
+        ->assertSee('Version')
+        ->assertSee('Canonical');
 });

@@ -9,16 +9,12 @@ use App\Dto\Procurement\Ai\Screening\LegacyOptionalFieldsScreeningResult;
 use App\Dto\Procurement\Ai\Screening\LegacyScreeningResult;
 use App\Dto\Procurement\Ai\Screening\ScreeningResult;
 use ControLlm\Application\Validation\SemanticValidator;
-use Spatie\LaravelData\Data;
 
 /** @implements SemanticValidator<ScreeningOutputV2|ScreeningResult|LegacyScreeningResult|LegacyOptionalFieldsScreeningResult> */
 final class ScreeningSemanticValidator implements SemanticValidator
 {
     public function errors(object $data): array
     {
-        if (! $data instanceof Data) {
-            return ['invalid_payload_type'];
-        }
         $errors = [];
         if ($data->confidence < 0 || $data->confidence > 1 || ! is_finite($data->confidence)) {
             $errors[] = 'screening_confidence_out_of_bounds';

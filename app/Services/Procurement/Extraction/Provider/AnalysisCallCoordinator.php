@@ -4,12 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
-use ControLlm\Domain\Dto\Cache\ContextCacheAsset;
-use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
-use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
-use ControLlm\Domain\Dto\Requests\ProviderCall;
-use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
 use App\Dto\Procurement\Ai\Extraction\ExtractionProgress;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
@@ -21,29 +15,35 @@ use App\Dto\Procurement\Process\Inputs\ExtractionWindowInput;
 use App\Dto\Procurement\Process\Inputs\ScreeningInput;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
-use ControLlm\Domain\Enums\OperationPurpose;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Process\LeaseLost;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Authority\AuthorityRepository;
 use App\Repositories\Procurement\Process\Support\LockedPrefix;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
+use App\Services\Procurement\Process\Execution\SubjectLockResolver;
+use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use App\Services\Procurement\Screening\ScreeningPolicy;
 use ControLlm\Application\Cache\ProviderAssetManager;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ProviderWireRequest;
 use ControLlm\Application\Execution\RequestLedger;
-use App\Services\Procurement\Process\Execution\SubjectLockResolver;
-use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
-use App\Services\Procurement\Screening\ScreeningPolicy;
+use ControLlm\Domain\Dto\Cache\ContextCacheAsset;
+use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\ProviderOperationIds;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Support\Str;
 
 /** Cross-domain transaction owner. Financial authorization grants no HTTP capability. */
@@ -151,12 +151,13 @@ final readonly class AnalysisCallCoordinator
             } catch (PublicationBlocked|\InvalidArgumentException $invalid) {
                 throw new OperationDenied('analysis_source_plan_invalid', previous: $invalid);
             }
+            $generationPurpose = $plan->generation !== null ? TaskPurpose::fromPurpose($plan->generation->purpose) : null;
             if ($snapshot->input instanceof ScreeningInput) {
                 $screeningRun = $this->analyses->forScreening($snapshot->input);
                 $progress = $this->works->lockedCheckpoint($prefix->work)?->stageProgress;
                 $progress = $progress instanceof ScreeningProgress ? $progress : null;
-                $discovery = $plan->generation?->purpose === TaskPurpose::Discovery;
-                $columnMapper = $plan->generation?->purpose === TaskPurpose::ColumnMapper;
+                $discovery = $generationPurpose === TaskPurpose::Discovery;
+                $columnMapper = $generationPurpose === TaskPurpose::ColumnMapper;
                 $range = $progress?->discovery?->pending[0] ?? ($run->source === null ? null : $run->initialDiscoveryRanges()[0]);
                 $expectedHash = match (true) {
                     $columnMapper => $run->columnMapperInputHash()->hex,
@@ -182,8 +183,8 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied('analysis_screening_drift');
                 }
             }
-            if ($plan->generation !== null && $snapshot->input instanceof ScreeningInput
-                && ! in_array($plan->generation->purpose, [TaskPurpose::Screening, TaskPurpose::Discovery, TaskPurpose::ColumnMapper], true)) {
+            if ($generationPurpose !== null && $snapshot->input instanceof ScreeningInput
+                && ! in_array($generationPurpose, [TaskPurpose::Screening, TaskPurpose::Discovery, TaskPurpose::ColumnMapper], true)) {
                 throw new OperationDenied('analysis_task_stage_mismatch');
             }
             if ($snapshot->input instanceof ExtractionWindowInput
@@ -194,7 +195,7 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied('analysis_progress_codec_drift');
                 }
                 $range = $progress?->checkpoint?->pending[0] ?? $window->range;
-                $isRepair = $plan->generation?->purpose === TaskPurpose::Repair;
+                $isRepair = $generationPurpose === TaskPurpose::Repair;
                 $targetIdentity = $isRepair && is_array($progress?->repairPayload)
                     ? SectionRepairTarget::payloadTargetIdentity($progress->repairPayload)
                     : null;
@@ -213,7 +214,7 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied('analysis_subrange_drift');
                 }
             }
-            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId, $plan->generation?->purpose);
+            $expectedLlm = $this->mapping->effectiveContext($run, $lease->workId, $generationPurpose);
             if ($run->recipe->hash->hex !== $plan->identity->recipeHash || $expectedLlm != $plan->context
                 || ($plan->generation !== null && ! $run->recipe->tasks->matches($plan->generation))) {
                 throw new OperationDenied('analysis_recipe_drift');
@@ -236,7 +237,7 @@ final readonly class AnalysisCallCoordinator
                     throw new OperationDenied($reservation['reason']);
                 }
             }
-            $operation = $this->ledger->authorize($plan, $lease->attemptId->value, $lease->generation, $periodId, $ids, $wire, $run->documentVersionId);
+            $operation = $this->ledger->authorize($plan, $lease->attemptId->value, $lease->generation, $periodId, $ids, $wire, 'doc_ver:'.$run->documentVersionId);
             if ($plan->identity->taskPurpose === TaskPurpose::Repair->value) {
                 $this->mapping->recordRepairPhysicalCall($run->documentVersionId, $operation->physicalCallId);
             }

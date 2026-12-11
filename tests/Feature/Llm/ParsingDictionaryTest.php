@@ -181,8 +181,8 @@ test('правка алиаса в БД мгновенно инвалидиру�
             app(\Database\Seeders\ParsingDictionarySeeder::class)->run();
 
             $repository = app(\App\Repositories\Llm\ParsingDictionaryRepository::class);
-            $generator = app(\App\Services\Llm\Schema\PromptContextGenerator::class);
-            $composer = app(\App\Services\Llm\PromptComposer::class);
+            $generator = app(\App\Services\Procurement\ControLlm\Prompts\PromptContextGenerator::class);
+            $composer = app(\ControLlm\Application\Prompts\PromptComposer::class);
             $redis = \Illuminate\Support\Facades\Cache::store('redis');
 
             $v1 = $repository->currentVersion();
@@ -257,7 +257,7 @@ test('правка алиаса в БД мгновенно инвалидиру�
     } finally {
         ConcurrentTransactions::execute(<<<'PHP'
             \App\Models\Llm\ParsingDictionary::query()->delete();
-            \App\Models\Llm\Prompt::query()->delete();
+            \ControLlm\Infrastructure\Eloquent\Prompt::query()->delete();
             app(\App\Repositories\Llm\ParsingDictionaryRepository::class)->invalidateAll();
             return ['cleaned' => true];
         PHP);

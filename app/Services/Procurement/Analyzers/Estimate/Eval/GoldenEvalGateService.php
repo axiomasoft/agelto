@@ -4,23 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Analyzers\Estimate\Eval;
 
-use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
-use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
-use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
-use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
-use ControLlm\Domain\Enums\ComplexityTier;
-use App\Enums\Procurement\Ai\CorePromptStep;
-use ControLlm\Domain\Enums\DocumentTypeScope;
-use ControLlm\Contracts\Prompts\PromptStep;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
+use App\Enums\Procurement\Ai\CorePromptStep;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Analyzers\Estimate\EstimatePromptStep;
 use App\Enums\Procurement\Document\PageTextStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use App\Models\Llm\ParsingDictionary;
-use ControLlm\Infrastructure\Eloquent\Prompt;
 use App\Models\Procurement\Ai\DatasetExample;
 use App\Models\Procurement\Ai\EvalResult;
 use App\Models\Procurement\Ai\EvalRun;
@@ -28,13 +18,23 @@ use App\Models\Procurement\Document\DocumentRepresentation;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunReadRepository;
 use App\Repositories\Procurement\Ai\EvalRunStoreRepository;
-use ControLlm\Application\Prompts\PromptComposer;
-use ControLlm\Application\Routing\SmartTargetResolver;
-use ControLlm\Application\Schema\CanonicalJson;
 use App\Services\Procurement\Analyzers\Estimate\Core\DecimalNormalizer;
 use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
 use App\Services\Procurement\Extraction\Verification\EstimateArithmeticVerifier;
 use App\Services\Procurement\Screening\ScreeningEvalMetrics;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Contracts\Prompts\PromptStep;
+use ControLlm\Domain\Dto\Prompt\ComposedPrompt;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\DocumentTypeScope;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
+use ControLlm\Infrastructure\Eloquent\Prompt;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -1007,11 +1007,7 @@ final readonly class GoldenEvalGateService
 
         $composed = $this->promptComposer->compose(
             step: $step,
-            schemaClasses: [],
-            includeDictionaries: true,
-            resolvedPrompts: null,
-            candidatePrompt: $candidatePrompt,
-            candidateDictionary: $candidateDictionary,
+            context: $candidateDictionary !== null ? ['candidate_dictionary' => $candidateDictionary] : [],
         );
 
         if ($step === EstimatePromptStep::ExtractionAttachedFull) {
@@ -1267,11 +1263,11 @@ final readonly class GoldenEvalGateService
             'remote_model_id' => $target->target->remote_model_id,
             'policy_settings' => [
                 'policy_id' => $target->policy->id,
-                'document_type' => $target->policy->document_type,
+                'document_type' => $target->policy->scope_key,
                 'purpose' => $target->policy->purpose,
                 'complexity_tier' => $target->policy->complexity_tier,
-                'min_pages' => $target->policy->min_pages,
-                'max_pages' => $target->policy->max_pages,
+                'min_pages' => $target->policy->minPages(),
+                'max_pages' => $target->policy->maxPages(),
                 'effort' => $target->policy->effort,
                 'input_mode' => $target->inputMode,
                 'service_tier' => $target->serviceTier,
@@ -1280,7 +1276,7 @@ final readonly class GoldenEvalGateService
                 'max_cost_usd_micros' => $target->policy->max_cost_usd_micros,
                 'preferred_execution_via' => $target->policy->preferred_execution_via,
                 'pinned_account_id' => $target->policy->pinned_account_id,
-                'requires_raw_pdf_vision' => $target->policy->requires_raw_pdf_vision,
+                'requires_raw_pdf_vision' => $target->policy->requiresRawPdfVision(),
                 'api_surface' => $target->apiSurface,
                 'planned_cache_ttl' => $target->plannedCacheTtl,
             ],

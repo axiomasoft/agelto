@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
-use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Http\HttpRequestPayload;
 use App\Dto\Procurement\Network\Http\SafeUrl;
@@ -15,26 +14,15 @@ use App\Dto\Procurement\Process\Execution\ExecutionContext;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\Duration;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ProviderSendDenial;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\TrafficClass;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\JointProviderSendRejected;
 use App\Exceptions\Procurement\Process\ExecutionInterrupted;
 use App\Exceptions\Procurement\Process\SliceExhausted;
-use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
-use ControLlm\Contracts\Transport\ProviderSendGate;
-use ControLlm\ProxymaBridge\Proof\ProxymaDispatchProofVerifier;
-use ControLlm\ProxymaBridge\Transport\ProxymaPreparedTransport;
-use ControLlm\Application\Execution\ProviderTransportOutcome;
-use ControLlm\Application\Execution\ProviderWireRequest;
-use ControLlm\Application\Execution\SendClaimResult;
 use App\Services\Procurement\Network\OutboundPolicy;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessLog;
@@ -47,6 +35,19 @@ use App\Services\Procurement\Proxyma\Catalog\ProfileBindings;
 use App\Services\Procurement\Proxyma\Transport\ProviderNetwork;
 use App\Services\Procurement\Proxyma\Transport\RuntimePhysicalTransport;
 use App\Support\Time\Monotonic;
+use ControLlm\Application\Execution\ProviderTransportOutcome;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\SendClaimResult;
+use ControLlm\Contracts\Transport\ProviderSendGate;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ProviderSendDenial;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
+use ControLlm\ProxymaBridge\Proof\ProxymaDispatchProofVerifier;
+use ControLlm\ProxymaBridge\Transport\ProxymaPreparedTransport;
 use Illuminate\Support\Facades\DB;
 use Proxyma\Application\Admission\AuthorityLocker;
 use Proxyma\Application\Admission\ClaimSend;
@@ -313,7 +314,8 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
         $lease = $this->context->lease();
         $link = $this->mapping->active($lease->workId);
         $run = $this->analyses->getRun($this->runId);
-        $effectiveLlm = $this->mapping->effectiveContext($run, $lease->workId, $wire->operation->generation?->purpose);
+        $purpose = $wire->operation->generation !== null ? TaskPurpose::fromPurpose($wire->operation->generation->purpose) : null;
+        $effectiveLlm = $this->mapping->effectiveContext($run, $lease->workId, $purpose);
         if ($operation->ownerAttemptId !== $lease->attemptId->value || $operation->ownerWorkGeneration !== $lease->generation
             || ! $this->mapping->current($operation->physicalCallId)
             || $link?->physicalCallId !== $operation->physicalCallId || $link->analysisRunId->value !== $this->runId->value
@@ -364,7 +366,7 @@ final readonly class AnalysisProviderSendGate implements ProviderSendGate
             $attachment = $outcome->transportAttachment;
             $result = $attachment instanceof AttemptResult
                 ? $attachment
-                : AttemptResult::failed(TransportFailure::Unknown);
+                : AttemptResult::failed(TransportFailure::Protocol);
             app(RuntimeCaller::class)->recordReceipt(new Uuid($physicalCallId), $this->context,
                 fn () => app(Completion::class)->record(new Uuid($physicalCallId), new Uuid($physicalCallId), $result));
 

@@ -9,7 +9,10 @@ use App\Filament\Support\AdminNavigationGroup;
 use App\Guards\Admin\Permissions\DocumentationPermission;
 use App\Http\Controllers\Procurement\DownloadDocumentController;
 use App\Http\Controllers\Procurement\DownloadEstimateController;
+use App\Services\Procurement\ControLlm\Filament\GoldenEvalGateFilamentExtension;
 use AzGuard\Filament\AzGuardPlugin;
+use ControLlm\Contracts\Authorization\Authorizer;
+use ControLlm\Filament\ControLlmPlugin;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -19,8 +22,10 @@ use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
 use Filament\Tables\Table;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
@@ -53,6 +58,10 @@ class AdminPanelProvider extends PanelProvider
                 ProxymaPlugin::make()
                     ->navigationGroup(AdminNavigationGroup::Proxy)
                     ->operationsNavigationGroup(AdminNavigationGroup::ProxyDiagnostics),
+                ControLlmPlugin::make()
+                    ->authorizeUsing(static fn (Authenticatable $user, string $ability, ?Model $record = null): bool => app(Authorizer::class)->allows($user, $ability, $record))
+                    ->navigationGroup(AdminNavigationGroup::AiConnections)
+                    ->actionExtension(app(GoldenEvalGateFilamentExtension::class)),
             ])
             // Ресурсы раскладываются по доменным подпапкам (зеркало app/Models/**);
             // discoverResources рекурсивен — подхватывает вложенные namespace.

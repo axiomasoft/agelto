@@ -229,13 +229,14 @@ final readonly class PipelineRunStateRepository
                 ->delete();
         }
 
-        // Обнуляем только provider_state, не удаляя строки со spend_scope_key (физ. удаление — только в CallScopeRepository).
+        // Обнуляем provider_state и expires_at (CHECK: expires_at IS NULL OR provider_state IS NOT NULL), не удаляя строки со spend_scope_key.
         $deleted += DB::table(SchemaTables::table('call_scopes'))
             ->whereNotNull('expires_at')
             ->where('expires_at', '<=', $cutoff)
             ->whereNotNull('provider_state')
             ->update([
                 'provider_state' => null,
+                'expires_at' => null,
                 'updated_at' => $cutoff,
             ]);
 

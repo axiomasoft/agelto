@@ -20,7 +20,7 @@ use App\Enums\Procurement\Process\Governance\ScopeKind;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
 use App\Repositories\Procurement\Process\Authority\ControlRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\Providers\LlmProviderFactory;
+use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
@@ -40,7 +40,7 @@ final readonly class SourceCatalogSync
         private SourceCatalogRepository $catalog,
         private ControlRepository $controls,
         private ProcessTransaction $transaction,
-        private LlmProviderFactory $providerFactory,
+        private AgeltoProviderNetworkCatalog $providerFactory,
         private SourceTargetProxymaSynchronizer $proxyma,
     ) {}
 

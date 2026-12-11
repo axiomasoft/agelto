@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Repositories\Llm;
 
-use App\Enums\Llm\DocumentTypeScope;
-use App\Enums\Llm\PromptStep;
 use App\Models\Llm\ParsingDictionary;
 use App\Models\Llm\ParsingDictionaryEntry;
 use Closure;
+use ControLlm\Contracts\Prompts\PromptStep;
+use ControLlm\Domain\Enums\DocumentTypeScope;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Cache;

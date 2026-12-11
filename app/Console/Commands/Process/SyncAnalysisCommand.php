@@ -4,19 +4,19 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Process;
 
-use ControLlm\Domain\Dto\Requests\FinancialAmount;
 use App\Enums\Procurement\Process\Core\StageCode;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Eloquent\Provider;
-use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\Providers\LlmProviderFactory;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisConfiguration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRuntime;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Network\SourceCatalogSync;
 use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
+use ControLlm\Domain\Dto\Requests\FinancialAmount;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -26,12 +26,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 final class SyncAnalysisCommand extends Command
 {
     public function handle(AnalysisConfiguration $config, ProcessAuthoritySync $authority,
-        FinancialReservationRepository $finance, SourceCatalogSync $catalog, LlmProviderFactory $providerFactory,
+        FinancialReservationRepository $finance, SourceCatalogSync $catalog, AgeltoProviderNetworkCatalog $providerFactory,
         ExecutionTargetRepository $executionTargets): int
     {
         $hubId = $this->option('agenthub');
         try {
-            $hub = is_string($hubId) && $hubId !== '' ? AgentHubConnection::configured($hubId) : null;
+            $hub = is_string($hubId) && $hubId !== '' ? AgeltoAgentHubConnection::configured($hubId) : null;
         } catch (OperationDenied $denied) {
             $this->error('Некорректная или неактивная конфигурация --agenthub: '.$denied->getMessage());
 

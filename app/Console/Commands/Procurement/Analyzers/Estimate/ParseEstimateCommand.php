@@ -5,17 +5,6 @@ declare(strict_types=1);
 namespace App\Console\Commands\Procurement\Analyzers\Estimate;
 
 use App\Actions\Procurement\Process\CancelWork;
-use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
-use ControLlm\Domain\Dto\Requests\GenerationResponse;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Requests\StructuredResult;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Requests\TaskManifest;
-use ControLlm\Domain\Dto\Requests\TaskSnapshot;
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
 use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
@@ -70,12 +59,8 @@ use App\Dto\Procurement\Process\Primitives\DeliveryGeneration;
 use App\Dto\Procurement\Process\Primitives\MissingParts;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
 use App\Dto\Procurement\Process\Primitives\WorkId;
-use ControLlm\Domain\Enums\AuthHeaderScheme;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ReceiptOutcome;
-use ControLlm\Domain\Enums\StructuredDisposition;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\ScreeningDisposition;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Document\DocumentStatus;
 use App\Enums\Procurement\Document\RepresentationKind;
 use App\Enums\Procurement\Document\StoragePhase;
@@ -86,12 +71,9 @@ use App\Enums\Procurement\Process\Core\StageCode;
 use App\Enums\Procurement\Process\Core\WorkState;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\CompletionStatus;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
 use App\Models\Procurement\Document\Document;
 use App\Models\Procurement\Platform\Platform;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\ChunkRepository;
@@ -106,16 +88,6 @@ use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\AdmissionRepository;
 use App\Repositories\Procurement\Process\Work\WorkFinalizationRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\Execution\ProviderCodecs;
-use ControLlm\Application\Execution\ProviderGenerationInput;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\ReceiptStore;
-use ControLlm\Application\Execution\SendClaimResult;
-use ControLlm\Application\Execution\StructuredCallExecutor;
-use ControLlm\Application\Schema\CanonicalJson;
-use ControLlm\Application\Schema\CanonicalSchemaValidator;
-use ControLlm\Application\Schema\ProviderSchemaCompiler;
-use ControLlm\Application\Validation\StructuredTaskValidator;
 use App\Services\Procurement\Analyzers\Estimate\Eval\EvalMetrics;
 use App\Services\Procurement\Analyzers\Estimate\Eval\LocalEstimateSourcePreparer;
 use App\Services\Procurement\Document\BlobStore;
@@ -146,6 +118,36 @@ use App\Services\Procurement\Screening\ScreeningContract;
 use App\Services\Procurement\Screening\ScreeningPolicy;
 use App\Services\Procurement\Screening\ScreeningPreviewBuilder;
 use App\Support\Numbers\EstimateBcMath;
+use ControLlm\Application\Execution\ProviderCodecs;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\SendClaimResult;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\CanonicalSchemaValidator;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Application\Schema\ProviderSchemaCompiler;
+use ControLlm\Application\Validation\StructuredTaskValidator;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\GenerationResponse;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\StructuredResult;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Requests\TaskManifest;
+use ControLlm\Domain\Dto\Requests\TaskSnapshot;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\AuthHeaderScheme;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -919,7 +921,7 @@ final class ParseEstimateCommand extends Command
                 schema: $this->schemaCompiler->compile($snapshot->schema),
                 purpose: $purpose,
             ),
-            documentVersionId: $run->documentVersionId,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         );
 
         $wire = $this->executor->compileGeneration($plan, $connection->origin);
@@ -1011,6 +1013,7 @@ final class ParseEstimateCommand extends Command
                     $snapshot->prompt,
                     TaskPurpose::Discovery,
                     new DiscoverySemanticValidator($range),
+                    new CanonicalSchema((new JsonSchemaGenerator)->generate(PageDiscoveryOutput::class, canonical: true)),
                 ),
                 $decoded->modelJson,
                 $decoded->finishReason,
@@ -1054,6 +1057,7 @@ final class ParseEstimateCommand extends Command
                         allowEmptySubslice: ! ($range->start === 0 && $range->end === $manifest->pageCount),
                         validateTotalParents: $range->start === 0 && $range->end === $manifest->pageCount,
                     ),
+                    new CanonicalSchema((new JsonSchemaGenerator)->generate(PageExtractionOutput::class, canonical: true)),
                 ),
                 $decoded->modelJson,
                 $decoded->finishReason,
@@ -1878,6 +1882,7 @@ final class ParseEstimateCommand extends Command
             $prompt,
             TaskPurpose::Rows,
             new ExtractionSemanticValidator(new PageRange(0, 1), 1, []),
+            new CanonicalSchema((new JsonSchemaGenerator)->generate(PageExtractionOutput::class, canonical: true)),
         ))->schema;
 
         return new AnalysisRecipe(

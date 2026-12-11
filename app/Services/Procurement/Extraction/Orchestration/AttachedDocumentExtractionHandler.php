@@ -4,10 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\DocumentExtractionCompleted;
 use App\Dto\Procurement\Ai\Extraction\AttachedDocumentUpload;
@@ -24,34 +20,26 @@ use App\Dto\Procurement\Process\Outcomes\StageOutcome;
 use App\Dto\Procurement\Process\Outcomes\StageSucceeded;
 use App\Dto\Procurement\Process\Primitives\ContentHash;
 use App\Dto\Procurement\Process\Primitives\ProcessUuid;
-use ControLlm\Domain\Enums\OperationPurpose;
-use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Errors\FailureNode;
 use App\Enums\Procurement\Estimate\EstimateType;
 use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
-use ControLlm\Errors\OperationDenied;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Ai\AnalysisSendDenied;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\DependencyUnavailable;
-use ControLlm\Infrastructure\Repositories\PromptReadRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Ai\VerificationContextBuilder;
 use App\Repositories\Procurement\Process\Projection\TransitionRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\AgentHub\AgentHubJobClient;
-use ControLlm\Contracts\Prompts\PromptScopeRegistry;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Prompts\PromptComposer;
-use ControLlm\Application\Providers\AgentHubWireCodec;
-use ControLlm\Application\Schema\CanonicalJson;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubNetwork;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
@@ -64,6 +52,18 @@ use App\Services\Procurement\Screening\PdfPageSlicer;
 use App\Support\Database\TransactionGuard;
 use App\Support\Files\PipelineTemporaryFile;
 use App\Support\Numbers\EstimateBcMath;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Prompts\PromptComposer;
+use ControLlm\Application\Providers\AgentHubWireCodec;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Contracts\Prompts\PromptScopeRegistry;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Infrastructure\Repositories\PromptReadRepository;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
@@ -75,7 +75,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
     public function __construct(
         private AnalysisRepository $analyses,
         private AgentHubAsyncGeneration $async,
-        private AgentHubJobClient $client,
+        private AgeltoAgentHubClient $client,
         private AgentHubNetwork $network,
         private AnalysisProviderConnections $connections,
         private AgentHubWireCodec $codec,
@@ -402,7 +402,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
         return $row;
     }
 
-    private function upload(LedgerRow $blob, AgentHubConnection $hub, ExecutionContext $execution, AnalysisRunSnapshot $run, string $filename): string
+    private function upload(LedgerRow $blob, AgeltoAgentHubConnection $hub, ExecutionContext $execution, AnalysisRunSnapshot $run, string $filename): string
     {
         TransactionGuard::forbidActive('Attached document object I/O');
         if ($blob->int('size_bytes') > $hub->maxUploadBytes) {
@@ -453,7 +453,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
     private function uploadSlice(
         DocumentExtractionInput $input,
         LedgerRow $blob,
-        AgentHubConnection $hub,
+        AgeltoAgentHubConnection $hub,
         ExecutionContext $execution,
         AnalysisRunSnapshot $run,
         string $filename,
@@ -650,7 +650,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             context: $llmContext,
             pricing: $connection->pricing,
             consumerCorrelationId: $lease->workId->value->value,
-            documentVersionId: $run->documentVersionId,
+            spendScopeKey: 'doc_ver:'.$run->documentVersionId,
         );
         $wire = $this->codec->compile($plan, $connection->origin, $effectiveSystem, $effectiveUser, $schema->object(), $fileId, $extraAttachments);
         $this->async->submit(
@@ -674,7 +674,7 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
     private function maybeUploadReferenceBundle(
         DocumentExtractionInput $input,
         LedgerRow $blob,
-        AgentHubConnection $hub,
+        AgeltoAgentHubConnection $hub,
         ExecutionContext $execution,
         AnalysisRunSnapshot $run,
         PinnedLlmContext $llmContext,

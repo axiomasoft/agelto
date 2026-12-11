@@ -34268,7 +34268,7 @@
             "llm_call_scopes": {
                 "owner": "LLM provider call runtime state",
                 "retention": "runtime",
-                "definition": "CREATE TABLE public.llm_call_scopes (\n    physical_call_id uuid NOT NULL,\n    provider_state jsonb,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,,\n    spend_scope_key text\n);",
+                "definition": "CREATE TABLE public.llm_call_scopes (\n    physical_call_id uuid NOT NULL,\n    provider_state jsonb,\n    expires_at timestamp(0) with time zone,\n    created_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    updated_at timestamp(0) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,\n    spend_scope_key text\n);",
                 "columns": [
                     {
                         "column_default": null,
@@ -34333,38 +34333,52 @@
                 ],
                 "constraints": [
                     {
-                        "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE",
-                        "name": "llm_provider_call_states_physical_call_id_foreign",
+                        "definition": "CHECK (((expires_at IS NULL) OR (provider_state IS NOT NULL)))",
+                        "name": "llm_call_scopes_expiry_check",
                         "schema": "public",
-                        "table_name": "llm_provider_call_states",
+                        "table_name": "llm_call_scopes",
+                        "type": "c"
+                    },
+                    {
+                        "definition": "FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE",
+                        "name": "llm_call_scopes_physical_call_id_foreign",
+                        "schema": "public",
+                        "table_name": "llm_call_scopes",
                         "type": "f"
                     },
                     {
                         "definition": "PRIMARY KEY (physical_call_id)",
-                        "name": "llm_provider_call_states_pkey",
+                        "name": "llm_call_scopes_pkey",
                         "schema": "public",
-                        "table_name": "llm_provider_call_states",
+                        "table_name": "llm_call_scopes",
                         "type": "p"
+                    },
+                    {
+                        "definition": "CHECK (((spend_scope_key IS NULL) OR ((char_length(spend_scope_key) >= 1) AND (char_length(spend_scope_key) <= 255))))",
+                        "name": "llm_call_scopes_spend_scope_key_check",
+                        "schema": "public",
+                        "table_name": "llm_call_scopes",
+                        "type": "c"
                     }
                 ],
                 "indexes": [
                     {
-                        "indexdef": "CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)",
-                        "indexname": "llm_provider_call_states_doc_ver_idx",
+                        "indexdef": "CREATE INDEX llm_call_scopes_expires_at_idx ON public.llm_call_scopes USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
+                        "indexname": "llm_call_scopes_expires_at_idx",
                         "schemaname": "public",
-                        "tablename": "llm_provider_call_states"
+                        "tablename": "llm_call_scopes"
                     },
                     {
-                        "indexdef": "CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)",
-                        "indexname": "llm_provider_call_states_expires_at_idx",
+                        "indexdef": "CREATE UNIQUE INDEX llm_call_scopes_pkey ON public.llm_call_scopes USING btree (physical_call_id)",
+                        "indexname": "llm_call_scopes_pkey",
                         "schemaname": "public",
-                        "tablename": "llm_provider_call_states"
+                        "tablename": "llm_call_scopes"
                     },
                     {
-                        "indexdef": "CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)",
-                        "indexname": "llm_provider_call_states_pkey",
+                        "indexdef": "CREATE INDEX llm_call_scopes_spend_scope_key_idx ON public.llm_call_scopes USING btree (spend_scope_key) WHERE (spend_scope_key IS NOT NULL)",
+                        "indexname": "llm_call_scopes_spend_scope_key_idx",
                         "schemaname": "public",
-                        "tablename": "llm_provider_call_states"
+                        "tablename": "llm_call_scopes"
                     }
                 ]
             }

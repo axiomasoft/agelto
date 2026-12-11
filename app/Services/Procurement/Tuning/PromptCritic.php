@@ -4,21 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Tuning;
 
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
-use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use App\Dto\Procurement\Ai\Tuning\PromptSuggestionResponse;
-use ControLlm\Domain\Enums\ComplexityTier;
+use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\CoreLlmPurpose;
 use App\Enums\Procurement\Ai\CorePromptStep;
-use ControLlm\Contracts\Prompts\PromptStep;
-use ControLlm\Domain\Enums\StructuredDisposition;
-use App\Enums\Procurement\Ai\TaskPurpose;
-use App\Enums\Procurement\Ai\AnalysisStep;
 use App\Enums\Procurement\Ai\PromptSuggestionKind;
 use App\Enums\Procurement\Ai\PromptSuggestionStatus;
-use ControLlm\Errors\OperationDenied;
+use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Models\Procurement\Ai\Analysis;
 use App\Models\Procurement\Ai\Fixture;
 use App\Models\Procurement\Ai\PromptSuggestion;
@@ -26,16 +18,25 @@ use App\Models\Procurement\Document\DocumentVersion;
 use App\Repositories\Procurement\Ai\DatasetExampleReadRepository;
 use App\Repositories\Procurement\Ai\PromptSuggestionReadRepository;
 use App\Repositories\Procurement\Ai\PromptSuggestionStoreRepository;
+use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
+use App\Services\Procurement\Analyzers\Estimate\Eval\StandaloneLlmCallRunner;
 use ControLlm\Application\Prompts\PromptComposer;
 use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Application\Validation\SemanticValidator;
 use ControLlm\Application\Validation\StructuredTaskValidator;
-use App\Services\Procurement\Analyzers\Estimate\Eval\EvalSplitPlanner;
-use App\Services\Procurement\Analyzers\Estimate\Eval\StandaloneLlmCallRunner;
+use ControLlm\Contracts\Prompts\PromptStep;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
+use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
+use ControLlm\Domain\Enums\ComplexityTier;
+use ControLlm\Domain\Enums\StructuredDisposition;
+use ControLlm\Errors\OperationDenied;
 use Illuminate\Support\Str;
 use Ramsey\Uuid\Uuid;
-use Spatie\LaravelData\Data;
 
 /**
  * LLM-критик промптов (CorePromptStep::PromptCritic), подключённый к SmartTargetResolver
@@ -74,13 +75,10 @@ final readonly class PromptCritic
         $subjectPrompt = $this->promptComposer->compose($step);
 
         $version = max(1, ...(array_values($criticPrompt->promptVersionSet) ?: [1]));
-        $semanticValidator = new class implements SemanticValidator
+        $semanticValidator = new /** @implements SemanticValidator<PromptSuggestionResponse> */ class implements SemanticValidator
         {
             public function errors(object $data): array
             {
-                if (! $data instanceof PromptSuggestionResponse) {
-                    return [];
-                }
                 if ($data->kind === PromptSuggestionKind::PromptPatch && trim((string) $data->proposed_content) === '') {
                     return ['prompt_patch требует непустой proposed_content.'];
                 }
@@ -97,6 +95,7 @@ final readonly class PromptCritic
             prompt: new PromptSnapshot($criticPrompt->systemPart !== '' ? $criticPrompt->systemPart : 'Analyze the diff and propose a prompt patch or correction hint.', $version),
             purpose: TaskPurpose::Repair,
             validator: $semanticValidator,
+            schema: new CanonicalSchema((new JsonSchemaGenerator)->generate(PromptSuggestionResponse::class, canonical: true)),
         );
 
         $userPayload = CanonicalJson::encode([

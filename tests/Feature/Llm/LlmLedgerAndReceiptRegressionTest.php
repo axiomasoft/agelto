@@ -2,22 +2,7 @@
 
 declare(strict_types=1);
 
-use ControLlm\Application\Actions\RecordAccountTopUpAction;
 use App\Actions\Procurement\Process\CancelWork;
-use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
-use ControLlm\Domain\Dto\Cache\CachePrefix;
-use ControLlm\Domain\Dto\Cache\ContextCacheKey;
-use ControLlm\Domain\Dto\Cache\FileAssetKey;
-use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
-use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
-use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
-use ControLlm\Domain\Dto\Requests\PricingSnapshot;
-use ControLlm\Domain\Dto\Requests\PromptSnapshot;
-use ControLlm\Domain\Dto\Requests\ProviderCall;
-use ControLlm\Domain\Dto\Requests\RequestIdentity;
-use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
-use ControLlm\Domain\Dto\Schema\ProviderSchema;
 use App\Dto\Procurement\Ai\Screening\ScreeningProgress;
 use App\Dto\Procurement\Network\Control\OutboundRequestPlan;
 use App\Dto\Procurement\Network\Control\ProviderKey;
@@ -46,13 +31,7 @@ use App\Dto\Procurement\Process\Primitives\RetryAt;
 use App\Dto\Procurement\Process\Primitives\WorkId;
 use App\Dto\Procurement\Process\Provider\ProviderRecoveryPlan;
 use App\Dto\Procurement\Process\Provider\ReceiptRef;
-use ControLlm\Domain\Enums\AsyncOperationStatus;
-use ControLlm\Domain\Enums\AuthHeaderScheme;
 use App\Enums\Procurement\Ai\CoreLlmPurpose;
-use ControLlm\Domain\Enums\OperationPurpose;
-use ControLlm\Domain\Enums\ProviderErrorKind;
-use ControLlm\Domain\Enums\ProviderTransportFailure;
-use ControLlm\Domain\Enums\ReceiptOutcome;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\NetworkBlockedReason;
@@ -63,47 +42,17 @@ use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\ProviderOperationPurpose;
 use App\Enums\Procurement\Process\Outcomes\ProviderRecoveryMode;
-use ControLlm\Errors\BillingExportUnreadable;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Errors\UnknownProviderDriver;
 use App\Exceptions\Procurement\Ai\AgentHubPending;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Exceptions\Procurement\Process\LeaseLost;
-use ControLlm\Infrastructure\Eloquent\LlmAccount;
-use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Infrastructure\Eloquent\Provider;
 use App\Pulse\Cards\LlmSpendCard;
-use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
-use ControLlm\Infrastructure\Repositories\Catalog\LlmAccountRepository;
-use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRequestRepository;
 use App\Repositories\Procurement\Process\Projection\RecoveryQueryRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\AgentHub\AgentHubJobClient;
-use ControLlm\Application\Billing\AccountSpendWindowReader;
-use ControLlm\Application\Billing\OpenAiCostsClient;
-use ControLlm\Application\Billing\ProviderBillingSyncService;
-use ControLlm\Application\Billing\BillingExportCsvReader;
-use ControLlm\Contracts\Events\LlmAlertNotifier;
-use ControLlm\Application\Execution\ProviderGenerationInput;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use ControLlm\Application\Execution\ProviderWireRequest;
-use ControLlm\Application\Execution\ReceiptPolicies;
-use ControLlm\Application\Execution\ReceiptStore;
-use ControLlm\Application\Execution\RequestLedger;
-use ControLlm\Application\Execution\StructuredCallExecutor;
-use ControLlm\Application\Providers\LlmProviderFactory;
-use ControLlm\Application\Billing\LlmSpendReporter;
-use ControLlm\Application\Providers\AgentHubReceiptPolicy;
-use ControLlm\Application\Providers\GeminiAssetClient;
-use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
-use ControLlm\Application\Providers\GeminiGenerateContentClient;
-use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
-use ControLlm\Application\Providers\OpenAiReceiptPolicy;
-use ControLlm\Application\Routing\SmartTargetResolver;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubClient;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
 use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Provider\AgentHubAsyncGeneration;
@@ -124,6 +73,57 @@ use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use App\Settings\BudgetAndLimitsSettings;
 use Carbon\CarbonImmutable;
+use ControLlm\Application\Actions\RecordAccountTopUpAction;
+use ControLlm\Application\Billing\AccountSpendWindowReader;
+use ControLlm\Application\Billing\BillingExportCsvReader;
+use ControLlm\Application\Billing\LlmSpendReporter;
+use ControLlm\Application\Billing\OpenAiCostsClient;
+use ControLlm\Application\Billing\ProviderBillingSyncService;
+use ControLlm\Application\Execution\ProviderGenerationInput;
+use ControLlm\Application\Execution\ProviderOperationPlan;
+use ControLlm\Application\Execution\ProviderWireRequest;
+use ControLlm\Application\Execution\ReceiptPolicies;
+use ControLlm\Application\Execution\ReceiptStore;
+use ControLlm\Application\Execution\RequestLedger;
+use ControLlm\Application\Execution\StructuredCallExecutor;
+use ControLlm\Application\Providers\AgentHubReceiptPolicy;
+use ControLlm\Application\Providers\GeminiAssetClient;
+use ControLlm\Application\Providers\GeminiAssetReceiptPolicy;
+use ControLlm\Application\Providers\GeminiGenerateContentClient;
+use ControLlm\Application\Providers\OpenAiChatCompletionsClient;
+use ControLlm\Application\Providers\OpenAiReceiptPolicy;
+use ControLlm\Application\Routing\SmartTargetResolver;
+use ControLlm\Contracts\Events\LlmAlertNotifier;
+use ControLlm\Domain\Dto\AgentHub\AsyncOperationAck;
+use ControLlm\Domain\Dto\Cache\CachePrefix;
+use ControLlm\Domain\Dto\Cache\ContextCacheKey;
+use ControLlm\Domain\Dto\Cache\FileAssetKey;
+use ControLlm\Domain\Dto\Cache\ProviderCapabilities;
+use ControLlm\Domain\Dto\Cache\ProviderFileAsset;
+use ControLlm\Domain\Dto\Requests\AuthorizedProviderOperation;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Domain\Dto\Requests\PricingSnapshot;
+use ControLlm\Domain\Dto\Requests\PromptSnapshot;
+use ControLlm\Domain\Dto\Requests\ProviderCall;
+use ControLlm\Domain\Dto\Requests\RequestIdentity;
+use ControLlm\Domain\Dto\Requests\VerifiedReceipt;
+use ControLlm\Domain\Dto\Schema\ProviderSchema;
+use ControLlm\Domain\Enums\AsyncOperationStatus;
+use ControLlm\Domain\Enums\AuthHeaderScheme;
+use ControLlm\Domain\Enums\OperationPurpose;
+use ControLlm\Domain\Enums\ProviderErrorKind;
+use ControLlm\Domain\Enums\ProviderTransportFailure;
+use ControLlm\Domain\Enums\ReceiptOutcome;
+use ControLlm\Errors\BillingExportUnreadable;
+use ControLlm\Errors\OperationDenied;
+use ControLlm\Errors\UnknownProviderDriver;
+use ControLlm\Infrastructure\Eloquent\LlmAccount;
+use ControLlm\Infrastructure\Eloquent\LlmModel;
+use ControLlm\Infrastructure\Eloquent\Provider;
+use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
+use ControLlm\Infrastructure\Repositories\Catalog\LlmAccountRepository;
+use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
+use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
@@ -738,9 +738,9 @@ test('AgentHubConnection без :443/:80, streaming uploadFileStream с $safeFil
         'credential_key' => 'w3_ah_token',
         'budget_account' => 'w3-ah-exp',
     ]);
-    expect(AgentHubConnection::configured('w3_https')->origin)->toBe('https://hub.example.test')
-        ->and(AgentHubConnection::configured('w3_http')->origin)->toBe('http://hub.example.test')
-        ->and(AgentHubConnection::configured('w3_custom')->origin)->toBe('https://hub.example.test:8443');
+    expect(AgeltoAgentHubConnection::configured('w3_https')->origin)->toBe('https://hub.example.test')
+        ->and(AgeltoAgentHubConnection::configured('w3_http')->origin)->toBe('http://hub.example.test')
+        ->and(AgeltoAgentHubConnection::configured('w3_custom')->origin)->toBe('https://hub.example.test:8443');
 
     // 2. AgentHubJobClient::uploadFileStream() streams O(1) resource & matches $safeFilename.
     $payload = str_repeat('%PDF-1.7-DATA-', 2048);
@@ -751,7 +751,7 @@ test('AgentHubConnection без :443/:80, streaming uploadFileStream с $safeFil
     $capturedLength = null;
     $capturedSha = null;
     try {
-        $client = new AgentHubJobClient;
+        $client = new AgeltoAgentHubClient;
         $uploadedFileId = $client->uploadFileStream(
             exchange: function (string $method, string $path, mixed $body = null, ?string $contentType = null, ?string $bodySha256 = null, ?int $bodyLength = null) use ($payload, &$capturedIsResource, &$capturedLength, &$capturedSha): Response {
                 $capturedIsResource = is_resource($body);
@@ -761,7 +761,7 @@ test('AgentHubConnection без :443/:80, streaming uploadFileStream с $safeFil
                 return new Response(new PsrResponse(201, ['Content-Type' => 'application/json'], json_encode([
                     'id' => '11111111-1111-4111-8111-111111111111',
                     'bytes' => strlen($payload),
-                    'filename' => AgentHubJobClient::sanitizeFilename('Смета №1 (итог).pdf'),
+                    'filename' => AgeltoAgentHubClient::sanitizeFilename('Смета №1 (итог).pdf'),
                 ], JSON_THROW_ON_ERROR)));
             },
             name: 'Смета №1 (итог).pdf',
@@ -1053,7 +1053,7 @@ test('ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI Chat
     wave3EnsureProvider('agenthub', 'agenthub', 'https://agenthub.internal.test:8443/v1');
     wave3EnsureProvider('agenthub-empty', 'agenthub', '');
     wave3EnsureProvider('local-oai', 'openai_compatible', 'https://local.vllm.test:8000');
-    $origins = app(LlmProviderFactory::class)->networkOrigins();
+    $origins = app(AgeltoProviderNetworkCatalog::class)->networkOrigins();
     expect($origins)->toHaveKey('openai', ['https://api.openai.com'])
         ->and($origins)->toHaveKey('gemini', ['https://generativelanguage.googleapis.com'])
         ->and($origins)->toHaveKey('agenthub', ['https://agenthub.internal.test:8443/v1'])
@@ -1063,7 +1063,7 @@ test('ProviderWireRequest 51 MiB, Gemini 4 XHIGH без temperature, OpenAI Chat
 
     $badProvider = wave3EnsureProvider('unknown-driver-w3', 'nonexistent_driver', 'https://bad.test');
     try {
-        expect(fn () => app(LlmProviderFactory::class)->networkOrigins())->toThrow(UnknownProviderDriver::class);
+        expect(fn () => app(AgeltoProviderNetworkCatalog::class)->networkOrigins())->toThrow(UnknownProviderDriver::class);
     } finally {
         $badProvider->delete();
     }
@@ -1219,7 +1219,7 @@ test('истинный streaming upload 50 MiB через CallerOutbound без 
             ->toThrow(InvalidArgumentException::class);
         expect(fn () => new HttpRequestPayload([], bodyStream: $bigStream, bodyLength: null))
             ->toThrow(InvalidArgumentException::class);
-        expect(fn () => (new AgentHubJobClient)->uploadFileStream(
+        expect(fn () => (new AgeltoAgentHubClient)->uploadFileStream(
             fn (): Response => new Response(new PsrResponse(201)),
             'huge.pdf',
             $bigStream,
@@ -1236,7 +1236,7 @@ test('истинный streaming upload 50 MiB через CallerOutbound без 
     rewind($nearLimitFile);
     $called = false;
     try {
-        expect(fn () => (new AgentHubJobClient)->uploadFileStream(
+        expect(fn () => (new AgeltoAgentHubClient)->uploadFileStream(
             function () use (&$called): Response {
                 $called = true;
 

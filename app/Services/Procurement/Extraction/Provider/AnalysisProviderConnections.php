@@ -4,22 +4,22 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Provider;
 
+use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
+use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
+use App\Services\Procurement\Network\UrlPolicy;
+use Carbon\CarbonImmutable;
+use ControLlm\Application\Providers\GeminiGenerateContentClient;
+use ControLlm\Application\Schema\CanonicalJson;
 use ControLlm\Domain\Dto\AgentHub\AgentHubPricing;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\PricingSnapshot;
-use App\Dto\Procurement\Ai\Execution\AnalysisProviderConnection;
-use App\Dto\Procurement\Platform\Definition\CanonicalOrigin;
 use ControLlm\Domain\Enums\OperationPurpose;
 use ControLlm\Errors\OperationDenied;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\Providers\GeminiGenerateContentClient;
-use ControLlm\Application\Schema\CanonicalJson;
-use App\Services\Procurement\ControLlm\Settings\SafeLlmSettings;
-use App\Services\Procurement\Network\UrlPolicy;
-use Carbon\CarbonImmutable;
 use Illuminate\Container\Attributes\Singleton;
 use Illuminate\Container\Container;
 use Illuminate\Support\Str;
@@ -82,7 +82,7 @@ final class AnalysisProviderConnections
             if (! is_string($id) || ($context->options['failover_policy'] ?? null) !== 'none') {
                 throw new OperationDenied('provider_configuration_hold');
             }
-            $connection = AgentHubConnection::configured($id);
+            $connection = AgeltoAgentHubConnection::configured($id);
             if ($connection->account !== $context->account || ! self::sameOrigin($context->options['origin'] ?? null, $connection->origin)) {
                 throw new OperationDenied('provider_configuration_hold');
             }

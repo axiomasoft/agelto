@@ -4,20 +4,20 @@ declare(strict_types=1);
 
 namespace App\Filament\Support;
 
+use App\Enums\Procurement\Ai\AnalysisInputMode;
+use App\Enums\Procurement\Ai\TaskPurpose;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
+use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
+use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
+use ControLlm\Application\Routing\SmartTargetResolver;
 use ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Domain\Dto\Routing\TargetSelectionRequest;
 use ControLlm\Domain\Enums\ComplexityTier;
-use App\Enums\Procurement\Ai\TaskPurpose;
-use App\Enums\Procurement\Ai\AnalysisInputMode;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\Routing\SmartTargetResolver;
-use App\Services\Procurement\Extraction\Orchestration\AttachedEstimateContract;
-use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
-use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use Filament\Forms\Components\Select;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -280,7 +280,8 @@ final class AnalysisTargetFields
         $attached = $mode === AnalysisInputMode::AttachedDocumentDialogue;
         $contract = $attached ? AttachedEstimateContract::snapshot() : [];
         $target = ExecutionTargetSnapshot::select(app(ExecutionTargetRepository::class)->selectable($id), effort: $effort, attached: $attached);
+        $connection = AgeltoAgentHubConnection::configured($target->connectionId);
 
-        return $target->context(AgentHubConnection::configured($target->connectionId), $mode->value, $contract);
+        return $target->context($connection->account, $connection->origin, $mode->value, $contract);
     }
 }

@@ -2,10 +2,23 @@
 
 declare(strict_types=1);
 
+use App\Filament\Pages\PipelineSettingsPage;
+use App\Guards\Admin\Roles\AnalystRole;
+use App\Guards\Admin\Roles\OperatorRole;
+use App\Models\User;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
+use App\Settings\AlertingAndDiagnosticsSettings;
+use App\Settings\BudgetAndLimitsSettings;
+use App\Settings\DocumentAcquisitionSettings;
+use App\Settings\EstimateParsingSettings;
+use App\Settings\LlmRoutingSettings;
+use App\Settings\PipelineConcurrencySettings;
+use Carbon\CarbonImmutable;
+use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use ControLlm\Domain\Dto\Requests\RequestIdentity;
 use ControLlm\Domain\Enums\OperationPurpose;
-use App\Filament\Pages\PipelineSettingsPage;
 use ControLlm\Filament\Resources\LlmAccounts\Pages\CreateLlmAccount;
 use ControLlm\Filament\Resources\LlmAccounts\Pages\EditLlmAccount;
 use ControLlm\Filament\Resources\LlmAccounts\Pages\ListLlmAccounts;
@@ -17,27 +30,14 @@ use ControLlm\Filament\Resources\LlmModels\Pages\ListLlmModels;
 use ControLlm\Filament\Resources\LlmRoutingPolicies\Pages\CreateLlmRoutingPolicy;
 use ControLlm\Filament\Resources\LlmRoutingPolicies\Pages\EditLlmRoutingPolicy;
 use ControLlm\Filament\Resources\LlmRoutingPolicies\Pages\ListLlmRoutingPolicies;
-use App\Guards\Admin\Roles\AnalystRole;
-use App\Guards\Admin\Roles\OperatorRole;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmAccountQuotaSnapshot;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\LlmRoutingPolicy;
 use ControLlm\Infrastructure\Eloquent\Provider;
-use App\Models\User;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
 use ControLlm\Infrastructure\Repositories\Request\RequestRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\Execution\ProviderOperationPlan;
-use App\Services\Procurement\Process\Execution\ProcessAuthoritySync;
-use App\Settings\AlertingAndDiagnosticsSettings;
-use App\Settings\BudgetAndLimitsSettings;
-use App\Settings\DocumentAcquisitionSettings;
-use App\Settings\EstimateParsingSettings;
-use App\Settings\LlmRoutingSettings;
-use App\Settings\PipelineConcurrencySettings;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -384,7 +384,7 @@ test('LlmRoutingPolicyResource валидирует allowed_efforts модели
 
     Livewire::test(CreateLlmRoutingPolicy::class)
         ->fillForm([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => 'screening',
             'complexity_tier' => 'triage',
             'priority' => 0,
@@ -393,16 +393,16 @@ test('LlmRoutingPolicyResource валидирует allowed_efforts модели
             'input_mode' => 'windowed_structured',
             'service_tier' => 'standard',
             'effort' => 'xhigh',
-            'min_pages' => 10,
-            'max_pages' => 5,
+            'criteria.min_pages' => 10,
+            'criteria.max_pages' => 5,
             'is_active' => true,
         ])
         ->call('create')
-        ->assertHasFormErrors(['effort', 'max_pages']);
+        ->assertHasFormErrors(['effort', 'criteria.max_pages']);
 
     Livewire::test(CreateLlmRoutingPolicy::class)
         ->fillForm([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => 'screening',
             'complexity_tier' => 'triage',
             'priority' => 0,
@@ -411,11 +411,11 @@ test('LlmRoutingPolicyResource валидирует allowed_efforts модели
             'input_mode' => 'windowed_structured',
             'service_tier' => 'standard',
             'effort' => 'none',
-            'min_pages' => 1,
-            'max_pages' => 100,
+            'criteria.min_pages' => 1,
+            'criteria.max_pages' => 100,
             'max_output_tokens' => 4096,
             'max_cost_usd_micros' => 250_000,
-            'requires_raw_pdf_vision' => false,
+            'criteria.requires_raw_pdf_vision' => false,
             'is_active' => true,
         ])
         ->call('create')
@@ -425,10 +425,10 @@ test('LlmRoutingPolicyResource валидирует allowed_efforts модели
     expect($policy->effort)->toBe('none')
         ->and($policy->max_cost_usd_micros)->toBe(250_000);
 
-    // Duplicate (document_type, purpose, complexity_tier, priority) must fail validation cleanly.
+    // Duplicate (scope_key, purpose, complexity_tier, priority) must fail validation cleanly.
     Livewire::test(CreateLlmRoutingPolicy::class)
         ->fillForm([
-            'document_type' => 'estimate',
+            'scope_key' => 'estimate',
             'purpose' => 'screening',
             'complexity_tier' => 'triage',
             'priority' => 0,
@@ -687,7 +687,7 @@ test('PipelineSettingsPage проверяет права на save/reset, дел
         ->assertHasNoFormErrors();
     app()->forgetInstance(LlmRoutingSettings::class);
 
-    expect(AgentHubConnection::configured('r2_settings')->maxWait)->toBe(1800)
+    expect(AgeltoAgentHubConnection::configured('r2_settings')->maxWait)->toBe(1800)
         ->and(DB::table('llm_async_operations')->where('physical_call_id', $opOld->physicalCallId)->soleValue('deadline_at'))->toBe($oldDeadline)
         ->and($asyncRepo->get($opOld->physicalCallId)?->bool('recovery_expired'))->toBeTrue();
 });

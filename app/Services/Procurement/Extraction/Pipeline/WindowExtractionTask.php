@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Pipeline;
 
-use ControLlm\Domain\Dto\Requests\StructuredTask;
-use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use App\Dto\Procurement\Ai\Output\ExtractionOutput;
 use App\Dto\Procurement\Ai\Output\ExtractionOutputV2;
 use App\Dto\Procurement\Ai\Output\PageExtractionOutput;
@@ -15,6 +13,8 @@ use App\Dto\Procurement\Ai\Planning\PageRange;
 use App\Dto\Procurement\Ai\Planning\RowRange;
 use App\Enums\Procurement\Ai\TaskPurpose;
 use ControLlm\Application\Schema\JsonSchemaGenerator;
+use ControLlm\Domain\Dto\Requests\StructuredTask;
+use ControLlm\Domain\Dto\Schema\CanonicalSchema;
 use Spatie\LaravelData\Data;
 
 final class WindowExtractionTask
@@ -49,6 +49,7 @@ final class WindowExtractionTask
                 allowEmptySubslice: ! $isSoleRange,
                 validateTotalParents: false,
             ),
+            new CanonicalSchema((new JsonSchemaGenerator)->generate($responseType, canonical: true)),
         );
     }
 
@@ -101,6 +102,7 @@ final class WindowExtractionTask
                 allowEmptySubslice: ! $isSoleRange,
                 validateTotalParents: false,
             ),
+            new CanonicalSchema((new JsonSchemaGenerator)->generate($responseType, canonical: true)),
         );
     }
 }

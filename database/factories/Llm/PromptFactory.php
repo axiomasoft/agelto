@@ -19,7 +19,7 @@ final class PromptFactory extends Factory
     public function definition(): array
     {
         return [
-            'document_type' => DocumentTypeScope::Any->value,
+            'scope_key' => DocumentTypeScope::Any->value,
             'key' => fake()->unique()->slug(2),
             'step' => CorePromptStep::ScreeningGlobal->value,
             'content' => fake()->paragraph(),

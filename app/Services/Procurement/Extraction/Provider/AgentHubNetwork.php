@@ -28,18 +28,11 @@ use App\Enums\Procurement\Network\IdempotencyClass;
 use App\Enums\Procurement\Network\OutboundOperationKind;
 use App\Enums\Procurement\Network\ResponseKind;
 use App\Enums\Procurement\Network\TrafficClass;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\Providers\LlmProviderFactory;
-use ControLlm\Configuration\AgentHubOptions;
-use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
-use ControLlm\Contracts\AgentHub\AgentHubWebhookTransport;
-use ControLlm\Contracts\Security\SecretRedactor;
-use ControLlm\Contracts\Settings\RoutingSettingsProvider;
-use ControLlm\Errors\OperationDenied;
-use ControLlm\Infrastructure\Transport\ProviderEndpointPolicy;
 use App\Exceptions\Procurement\Network\OutboundUnavailable;
 use App\Repositories\Procurement\Network\OutboundOperationRepository;
 use App\Repositories\Procurement\Network\SourceCatalogRepository;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
+use App\Services\Procurement\ControLlm\Providers\AgeltoProviderNetworkCatalog;
 use App\Services\Procurement\Network\UrlPolicy;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
 use App\Services\Procurement\Proxyma\Caller\CallerGate;
@@ -47,6 +40,9 @@ use App\Services\Procurement\Proxyma\Caller\CallerOutbound;
 use App\Services\Procurement\Proxyma\Caller\CallerSendFacts;
 use App\Services\Procurement\Proxyma\Catalog\ProfileResolver;
 use App\Support\Database\TransactionGuard;
+use ControLlm\Contracts\AgentHub\AgentHubCatalogTransport;
+use ControLlm\Contracts\AgentHub\AgentHubWebhookTransport;
+use ControLlm\Errors\OperationDenied;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Response;
 
@@ -68,15 +64,20 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         $response = $this->readOutsideWork($connection, '/v1/catalog', 'agenthub.catalog');
         $decoded = $response->json();
 
-        return is_array($decoded) ? $decoded : [];
+        if (! is_array($decoded)) {
+            return [];
+        }
+
+        /** @var array<string, mixed> $decoded */
+        return $decoded;
     }
 
-    public function catalog(AgentHubConnection $connection): Response
+    public function catalog(AgeltoAgentHubConnection $connection): Response
     {
         return $this->readOutsideWork($connection, '/v1/catalog', 'agenthub.catalog');
     }
 
-    public function listWebhooks(AgentHubConnection $connection): Response
+    public function listWebhooks(AgeltoAgentHubConnection $connection): Response
     {
         return $this->serviceOutsideWork($connection, 'GET', '/v1/webhooks', 'agenthub.catalog', 'llm.agenthub.webhooks');
     }
@@ -94,19 +95,13 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         ];
     }
 
-    private function resolveConnection(string $connectionId): AgentHubConnection
+    private function resolveConnection(string $connectionId): AgeltoAgentHubConnection
     {
-        return AgentHubConnection::fromOptions(
-            options: app(AgentHubOptions::class),
-            routingSettings: app(RoutingSettingsProvider::class),
-            endpointPolicy: app()->bound(ProviderEndpointPolicy::class) ? app(ProviderEndpointPolicy::class) : null,
-            redactor: app()->bound(SecretRedactor::class) ? app(SecretRedactor::class) : null,
-            connectionId: $connectionId,
-        );
+        return AgeltoAgentHubConnection::configured($connectionId);
     }
 
     /** @return \Closure(string, string, ?string=, ?string=): Response */
-    public function forFinancialRecovery(AgentHubConnection $connection, string $physical, ?string $job, bool $result = false): \Closure
+    public function forFinancialRecovery(AgeltoAgentHubConnection $connection, string $physical, ?string $job, bool $result = false): \Closure
     {
         $path = $job === null ? '/v1/jobs/by-idempotency/'.$physical : '/v1/jobs/'.$job.($result ? '/result' : '/receipt');
 
@@ -119,13 +114,13 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         };
     }
 
-    private function readOutsideWork(AgentHubConnection $connection, string $path, string $profileCode): Response
+    private function readOutsideWork(AgeltoAgentHubConnection $connection, string $path, string $profileCode): Response
     {
         return $this->serviceOutsideWork($connection, 'GET', $path, $profileCode, 'llm.'.$profileCode);
     }
 
     private function serviceOutsideWork(
-        AgentHubConnection $connection,
+        AgeltoAgentHubConnection $connection,
         string $method,
         string $path,
         string $profileCode,
@@ -191,12 +186,12 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         throw new OperationDenied('provider_configuration_hold');
     }
 
-    public static function profile(AgentHubConnection $connection): RequestProfile
+    public static function profile(AgeltoAgentHubConnection $connection): RequestProfile
     {
         return self::makeProfile(self::profileCodeFor($connection, 'agenthub.job'), $connection->timeout, self::JOB_MAX_BYTES);
     }
 
-    public static function catalogProfile(AgentHubConnection $connection): RequestProfile
+    public static function catalogProfile(AgeltoAgentHubConnection $connection): RequestProfile
     {
         return self::makeProfile(self::profileCodeFor($connection, 'agenthub.catalog'), min($connection->timeout, 20), 1_048_576);
     }
@@ -208,7 +203,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
      * @param  list<string>  $extraOrigins
      */
     public static function targetDefinitions(
-        LlmProviderFactory $factory,
+        AgeltoProviderNetworkCatalog $factory,
         string $providerKey = 'agenthub',
         array $extraOrigins = [],
     ): ProviderTargetDefinitions {
@@ -292,7 +287,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         );
     }
 
-    private static function profileCodeFor(AgentHubConnection $connection, string $baseCode): string
+    private static function profileCodeFor(AgeltoAgentHubConnection $connection, string $baseCode): string
     {
         if (! function_exists('config')) {
             return $baseCode;
@@ -305,7 +300,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         $first = null;
         foreach (array_keys($configured) as $id) {
             try {
-                $candidate = AgentHubConnection::configured((string) $id);
+                $candidate = AgeltoAgentHubConnection::configured((string) $id);
             } catch (OperationDenied) {
                 continue;
             }
@@ -336,14 +331,14 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
     }
 
     /** @return \Closure(string, string, mixed=, ?string=, ?string=, ?int=): Response */
-    public function forExecution(AgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run): \Closure
+    public function forExecution(AgeltoAgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run): \Closure
     {
         $gate = $this->gate($connection, $execution, $run);
 
         return fn (string $method, string $path, mixed $body = null, ?string $type = null, ?string $bodySha256 = null, ?int $bodyLength = null): Response => $this->request($connection, $gate, $method, $path, $body, $type, $bodySha256, $bodyLength);
     }
 
-    public function gate(AgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run): AnalysisProviderSendGate
+    public function gate(AgeltoAgentHubConnection $connection, ExecutionContext $execution, AnalysisRunSnapshot $run): AnalysisProviderSendGate
     {
         $target = $this->targets->targetForCall(null, 'agenthub', 'provider', CanonicalOrigin::fromUrl($connection->origin)->value())
             ?? throw new OperationDenied('provider_target_missing');
@@ -355,7 +350,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         ]);
     }
 
-    private function request(AgentHubConnection $connection, AnalysisProviderSendGate $gate, string $method, string $path,
+    private function request(AgeltoAgentHubConnection $connection, AnalysisProviderSendGate $gate, string $method, string $path,
         mixed $body = null, ?string $contentType = null, ?string $bodySha256 = null, ?int $bodyLength = null): Response
     {
         TransactionGuard::forbidActive('AgentHub HTTP');
@@ -395,7 +390,7 @@ final readonly class AgentHubNetwork implements AgentHubCatalogTransport, AgentH
         throw new OperationDenied('provider_unavailable');
     }
 
-    private function payload(AgentHubConnection $connection, mixed $body = null, ?string $type = null, ?string $bodySha256 = null, ?int $bodyLength = null): HttpRequestPayload
+    private function payload(AgeltoAgentHubConnection $connection, mixed $body = null, ?string $type = null, ?string $bodySha256 = null, ?int $bodyLength = null): HttpRequestPayload
     {
         $headers = ['Authorization' => 'Bearer '.$connection->credential(), 'Accept' => 'application/json',
             ...($type === null ? [] : ['Content-Type' => $type])];

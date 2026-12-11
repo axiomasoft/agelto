@@ -7245,13 +7245,15 @@ Retention: runtime.
 | spend_scope_key | text / text | YES | text |
 
 Constraints:
-- `llm_provider_call_states_physical_call_id_foreign`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE`
-- `llm_provider_call_states_pkey`: `PRIMARY KEY (physical_call_id)`
+- `llm_call_scopes_expiry_check`: `CHECK (((expires_at IS NULL) OR (provider_state IS NOT NULL)))`
+- `llm_call_scopes_physical_call_id_foreign`: `FOREIGN KEY (physical_call_id) REFERENCES llm_provider_calls(physical_call_id) ON DELETE CASCADE`
+- `llm_call_scopes_pkey`: `PRIMARY KEY (physical_call_id)`
+- `llm_call_scopes_spend_scope_key_check`: `CHECK (((spend_scope_key IS NULL) OR ((char_length(spend_scope_key) >= 1) AND (char_length(spend_scope_key) <= 255))))`
 
 Indexes:
-- `llm_provider_call_states_doc_ver_idx`: `CREATE INDEX llm_provider_call_states_doc_ver_idx ON public.llm_provider_call_states USING btree (document_version_id) WHERE (document_version_id IS NOT NULL)`
-- `llm_provider_call_states_expires_at_idx`: `CREATE INDEX llm_provider_call_states_expires_at_idx ON public.llm_provider_call_states USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
-- `llm_provider_call_states_pkey`: `CREATE UNIQUE INDEX llm_provider_call_states_pkey ON public.llm_provider_call_states USING btree (physical_call_id)`
+- `llm_call_scopes_expires_at_idx`: `CREATE INDEX llm_call_scopes_expires_at_idx ON public.llm_call_scopes USING btree (expires_at) WHERE (expires_at IS NOT NULL)`
+- `llm_call_scopes_pkey`: `CREATE UNIQUE INDEX llm_call_scopes_pkey ON public.llm_call_scopes USING btree (physical_call_id)`
+- `llm_call_scopes_spend_scope_key_idx`: `CREATE INDEX llm_call_scopes_spend_scope_key_idx ON public.llm_call_scopes USING btree (spend_scope_key) WHERE (spend_scope_key IS NOT NULL)`
 
 <!-- schema-inventory:end -->
 

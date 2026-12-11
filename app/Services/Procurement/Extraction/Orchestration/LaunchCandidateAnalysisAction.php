@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Procurement\Extraction\Orchestration;
 
-use ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot;
-use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
 use App\Dto\Procurement\Ai\Execution\AnalysisRecipe;
 use App\Dto\Procurement\Ai\Execution\AnalysisRunSnapshot;
 use App\Dto\Procurement\Ai\Execution\CandidateLaunchCommand;
@@ -22,18 +20,20 @@ use App\Enums\Procurement\Process\Core\RunKind;
 use App\Enums\Procurement\Process\Core\RunWorkRelation;
 use App\Enums\Procurement\Process\Governance\ActorKind;
 use App\Exceptions\Procurement\Process\PublicationBlocked;
-use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
 use App\Repositories\Procurement\Ai\AnalysisPlanRepository;
 use App\Repositories\Procurement\Ai\AnalysisRepository;
 use App\Repositories\Procurement\Ai\AnalysisRunReadRepository;
 use App\Repositories\Procurement\Process\Projection\RunStoreRepository;
 use App\Repositories\Procurement\Process\Support\LedgerRow;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
-use ControLlm\Application\AgentHub\AgentHubConnection;
-use ControLlm\Application\Schema\CanonicalJson;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\Extraction\Provider\AnalysisProviderConnections;
 use App\Services\Procurement\Extraction\Provider\DirectAnalysisModels;
 use App\Services\Procurement\Process\Infrastructure\ProcessTransaction;
+use ControLlm\Application\Schema\CanonicalJson;
+use ControLlm\Domain\Dto\AgentHub\ExecutionTargetSnapshot;
+use ControLlm\Domain\Dto\Requests\PinnedLlmContext;
+use ControLlm\Infrastructure\Repositories\Catalog\ExecutionTargetRepository;
 use Illuminate\Support\Str;
 
 final readonly class LaunchCandidateAnalysisAction
@@ -171,9 +171,9 @@ final readonly class LaunchCandidateAnalysisAction
         }
         $target = $this->targets->selectable($command->targetRef);
         $snapshot = ExecutionTargetSnapshot::select($target, $command->reasoningEffort, $attached);
-        $connection = AgentHubConnection::configured($snapshot->connectionId);
+        $connection = AgeltoAgentHubConnection::configured($snapshot->connectionId);
 
-        return $snapshot->context($connection, $command->inputMode->value, $contract);
+        return $snapshot->context($connection->account, $connection->origin, $command->inputMode->value, $contract);
     }
 
     private function storeWork(AnalysisRunSnapshot $run, WorkInput $input, ProcessUuid $owner, string $cohort, ?int $platformId): void

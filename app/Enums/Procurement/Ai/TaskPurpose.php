@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Enums\Procurement\Ai;
 
-enum TaskPurpose: string
+use ControLlm\Contracts\Prompts\LlmPurpose;
+
+enum TaskPurpose: string implements LlmPurpose
 {
     case Screening = 'screening';
     case Discovery = 'discovery';
@@ -12,6 +14,20 @@ enum TaskPurpose: string
     case Repair = 'repair';
     case ColumnMapper = 'column_mapper';
     case AttachedFull = 'attached_full';
+
+    public static function fromPurpose(LlmPurpose|string $purpose): self
+    {
+        if ($purpose instanceof self) {
+            return $purpose;
+        }
+
+        return self::from($purpose instanceof LlmPurpose ? $purpose->value : $purpose);
+    }
+
+    public function defaultTemperature(): float
+    {
+        return 0.0;
+    }
 
     public function label(): string
     {

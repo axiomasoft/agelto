@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonImmutable;
+use ControLlm\Application\Billing\AccountSpendWindowReader;
 use ControLlm\Domain\Dto\Routing\AllTargetsExhausted;
 use ControLlm\Infrastructure\Eloquent\ExecutionTarget;
 use ControLlm\Infrastructure\Eloquent\LlmAccount;
 use ControLlm\Infrastructure\Eloquent\LlmModel;
 use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Request\FinancialReservationRepository;
-use ControLlm\Application\Billing\AccountSpendWindowReader;
-use Carbon\CarbonImmutable;
 use Database\Seeders\LlmCatalogSeeder;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Postgres\ConcurrentTransactions;
@@ -70,7 +70,7 @@ test('два реальных PG-воркера через SmartTargetResolver::
 
         $workerCode = static function (string $seed) use ($period): string {
             return '$resolver = app(\ControLlm\Application\Routing\SmartTargetResolver::class);'
-                .'$requests = app(\App\Repositories\Llm\Request\RequestRepository::class);'
+                .'$requests = app(\ControLlm\Infrastructure\Repositories\Request\RequestRepository::class);'
                 .'$req = new \ControLlm\Domain\Dto\Routing\TargetSelectionRequest(docType: "estimate", purpose: \App\Enums\Procurement\Ai\TaskPurpose::Rows, tier: \ControLlm\Domain\Enums\ComplexityTier::Medium, estimatedInputTokens: 0, estimatedOutputTokens: 100000, pageCount: 10, expectedPrefixReuses: 1);'
                 .'$pid = \Illuminate\Support\Facades\DB::selectOne("SELECT pg_backend_pid() AS id")->id;'
                 .'$res = $resolver->resolveAndReserve($req, function (\ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget $t) use ($requests): void {'
@@ -157,7 +157,7 @@ test('конкурентные resolveAndReserve и прямые authorize со�
             ->update(['max_output_tokens' => 128_000]);
 
         $resolverWorker = '$resolver = app(\ControLlm\Application\Routing\SmartTargetResolver::class);'
-            .'$requests = app(\App\Repositories\Llm\Request\RequestRepository::class);'
+            .'$requests = app(\ControLlm\Infrastructure\Repositories\Request\RequestRepository::class);'
             .'$req = new \ControLlm\Domain\Dto\Routing\TargetSelectionRequest(docType: "estimate", purpose: \App\Enums\Procurement\Ai\TaskPurpose::Rows, tier: \ControLlm\Domain\Enums\ComplexityTier::Medium, estimatedInputTokens: 0, estimatedOutputTokens: 100000, pageCount: 10, expectedPrefixReuses: 1);'
             .'$res = $resolver->resolveAndReserve($req, function (\ControLlm\Domain\Dto\Routing\ResolvedExecutionTarget $t) use ($requests): void {'
             .'    $plan = new \ControLlm\Application\Execution\ProviderOperationPlan('
@@ -170,7 +170,7 @@ test('конкурентные resolveAndReserve и прямые authorize со�
             .'});'
             .'return ["admitted" => ! ($res instanceof '.AllTargetsExhausted::class.')];';
 
-        $directAuthorizeWorker = '$requests = app(\App\Repositories\Llm\Request\RequestRepository::class);'
+        $directAuthorizeWorker = '$requests = app(\ControLlm\Infrastructure\Repositories\Request\RequestRepository::class);'
             .'$ctx = new \ControLlm\Domain\Dto\Requests\PinnedLlmContext("openai", "oai-canon-order", "v1", "gpt-6.2-sol", "responses", ["max_output_tokens" => 100000], ["effort" => "medium"], '.var_export($account->id, true).');'
             .'$pricing = new \ControLlm\Domain\Dto\Requests\PricingSnapshot("USD", "catalog:canon", \ControLlm\Domain\Enums\OperationPurpose::Generate, 0, 100000, 0, true, 0, 10000000, 0, 0, 0, 0, 0, "catalog:canon", "2099-01-01T00:00:00Z");'
             .'$plan = new \ControLlm\Application\Execution\ProviderOperationPlan('
