@@ -5,3 +5,9 @@
 # S3 Select record-size DoS. Fixed in Silo RELEASE.2026-04-17 and completed in RELEASE.2026-06-18
 # (commits 3252d5b, fd69c89): https://silo.pgsty.com/blog/security/cve-2026-39414/
 CVE-2026-39414 exp:2027-05-31
+
+# glibc AT_SECURE privilege escalation via OUTPUT_CHARSET (CVE-2026-136270, base image redhat 9.9; the
+# fixed glibc 2.34-290.el9_9.2 is not in any published Silo release yet, RELEASE.2026-12-07 included).
+# It needs a setuid/setgid binary that the container never runs: Silo starts as an unprivileged server
+# process under `no-new-privileges`. Bump the digest and drop this entry once Silo rebuilds its base.
+CVE-2026-136270 exp:2027-01-15
