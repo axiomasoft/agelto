@@ -29,6 +29,7 @@ use App\Enums\Llm\TaskPurpose;
 use App\Enums\Procurement\Ai\AiDocumentType;
 use App\Enums\Procurement\Ai\AnalysisInputMode;
 use App\Enums\Procurement\Estimate\EstimateType;
+use App\Enums\Procurement\Prepare\DocKitFailure;
 use App\Enums\Procurement\Process\Outcomes\BlockedReason;
 use App\Enums\Procurement\Process\Outcomes\DeferralReason;
 use App\Enums\Procurement\Process\Outcomes\Dependency;
@@ -704,7 +705,15 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
                 ? sprintf('%d..%d', $input->sliceStartPage, $input->sliceEndPage ?? $input->sliceStartPage)
                 : null;
             $bundle = $runner->prepareReferenceBundle($tmpSource, $pageRange);
-            if ($bundle === null || strlen($bundle) > $hub->maxUploadBytes) {
+            if ($bundle instanceof DocKitFailure) {
+                ProcessLog::deliveryWarning('reference_bundle_skipped', [
+                    'analysis_run_id' => $input->analysisRunId->value,
+                    'reason' => $bundle->value,
+                ]);
+
+                return null;
+            }
+            if (strlen($bundle) > $hub->maxUploadBytes) {
                 return null;
             }
             $refFilename = 'agelto_reference.txt';
@@ -717,8 +726,15 @@ final readonly class AttachedDocumentExtractionHandler implements StageHandler
             );
 
             return [$refFileId, $refFilename, $refBytes, $refSha256];
-        } catch (\Throwable) {
-            // Reference bundle is strictly a best-effort accelerator; never block primary extraction.
+        } catch (\Throwable $failure) {
+            // Reference bundle is strictly a best-effort accelerator; never block primary extraction,
+            // but keep the failure visible: a silent skip hides a broken doc-kit or AgentHub upload.
+            ProcessLog::deliveryWarning('reference_bundle_skipped', [
+                'analysis_run_id' => $input->analysisRunId->value,
+                'reason' => 'exception',
+                'exception' => $failure::class,
+            ]);
+
             return null;
         } finally {
             @unlink($tmpSource);
