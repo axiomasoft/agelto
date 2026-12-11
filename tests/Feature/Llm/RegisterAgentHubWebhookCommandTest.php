@@ -7,6 +7,7 @@ use ControLlm\Infrastructure\Eloquent\Provider;
 use ControLlm\Infrastructure\Repositories\Async\AsyncOperationRepository;
 use ControLlm\Application\AgentHub\AgentHubConnection;
 use ControLlm\Contracts\AgentHub\AgentHubWebhookTransport;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Settings\LlmRoutingSettings;
 use Database\Seeders\LlmCatalogSeeder;
 use GuzzleHttp\Psr7\Response as PsrResponse;
@@ -361,7 +362,7 @@ test('AgentHubConnection применяет LlmRoutingSettings::agenthub_webhook
     $settings->agenthub_poll_interval_seconds = 45;
     $settings->save();
 
-    $withWebhooks = AgentHubConnection::configured('default');
+    $withWebhooks = AgeltoAgentHubConnection::configured('default');
     expect($withWebhooks->webhooksEnabled)->toBeTrue()
         ->and($withWebhooks->pollInterval)->toBe(45);
 
@@ -369,14 +370,14 @@ test('AgentHubConnection применяет LlmRoutingSettings::agenthub_webhook
     $settings->agenthub_poll_interval_seconds = 45;
     $settings->save();
 
-    $withoutWebhooksDefault = AgentHubConnection::configured('default');
+    $withoutWebhooksDefault = AgeltoAgentHubConnection::configured('default');
     expect($withoutWebhooksDefault->webhooksEnabled)->toBeFalse()
         ->and($withoutWebhooksDefault->pollInterval)->toBe(5);
 
     $settings->agenthub_poll_interval_seconds = 3;
     $settings->save();
 
-    $withoutWebhooksCustom = AgentHubConnection::configured('default');
+    $withoutWebhooksCustom = AgeltoAgentHubConnection::configured('default');
     expect($withoutWebhooksCustom->webhooksEnabled)->toBeFalse()
         ->and($withoutWebhooksCustom->pollInterval)->toBe(3);
 });
@@ -476,7 +477,7 @@ test('AgentHubConnection безопасно откатывается к config �
     DB::table('prc_settings')->where('group', 'llm_routing')->delete();
     app()->forgetInstance(LlmRoutingSettings::class);
 
-    $connection = AgentHubConnection::configured('default');
+    $connection = AgeltoAgentHubConnection::configured('default');
     expect($connection->webhooksEnabled)->toBeTrue()
         ->and($connection->pollInterval)->toBe(7);
 });

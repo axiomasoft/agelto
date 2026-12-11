@@ -1670,7 +1670,7 @@ test('Screening stage может опрашивать AgentHub job, OwnerLost/Pa
 
         $runSnapshot = app(AnalysisRepository::class)->getRun($runId);
         $network = app(AgentHubNetwork::class);
-        $exchange = $network->forExecution($network->gate(AgentHubConnection::configured('default'), $execution, $runSnapshot)->target() ? AgentHubConnection::configured('default') : AgentHubConnection::configured('default'), $execution, $runSnapshot);
+        $exchange = $network->forExecution($network->gate(AgeltoAgentHubConnection::configured('default'), $execution, $runSnapshot)->target() ? AgeltoAgentHubConnection::configured('default') : AgeltoAgentHubConnection::configured('default'), $execution, $runSnapshot);
         $jobResp = app(AgentHubJobClient::class)->getJob($exchange, $jobUuid);
         expect($jobResp->status())->toBe(200);
 
@@ -1689,7 +1689,7 @@ test('Screening stage может опрашивать AgentHub job, OwnerLost/Pa
 
         DB::table('prc_control_scopes')->where('scope_key', 'system')->update(['desired_mode' => 'paused']);
         try {
-            $poll->invoke($async, $execution, AgentHubConnection::configured('default'), $call, $runSnapshot);
+            $poll->invoke($async, $execution, AgeltoAgentHubConnection::configured('default'), $call, $runSnapshot);
             test()->fail('Expected OutboundUnavailable(Paused) to propagate.');
         } catch (OutboundUnavailable $caught) {
             $mapped = $policy->fromFailure($caught, $checkpoint);
@@ -1703,7 +1703,7 @@ test('Screening stage может опрашивать AgentHub job, OwnerLost/Pa
             ->where('id', $screenWork->value->value)
             ->update(['owner_token' => ProcessUuid::random()->value]);
         try {
-            $poll->invoke($async, $execution, AgentHubConnection::configured('default'), $call, $runSnapshot);
+            $poll->invoke($async, $execution, AgeltoAgentHubConnection::configured('default'), $call, $runSnapshot);
             test()->fail('Expected OutboundUnavailable(OwnerLost) to propagate.');
         } catch (OutboundUnavailable $caught) {
             expect(fn () => $policy->fromFailure($caught, $checkpoint))->toThrow(LeaseLost::class);
@@ -1922,8 +1922,8 @@ test('HttpRequestPayload ограничивает buffered body 51 MiB и AgentH
     expect($definitions->targets)->toHaveCount(1);
 
     $target = array_values($definitions->targets)[0];
-    $fastConn = AgentHubConnection::configured('ah_fast');
-    $slowConn = AgentHubConnection::configured('ah_slow');
+    $fastConn = AgeltoAgentHubConnection::configured('ah_fast');
+    $slowConn = AgeltoAgentHubConnection::configured('ah_slow');
     $fastProfile = AgentHubNetwork::profile($fastConn);
     $slowProfile = AgentHubNetwork::profile($slowConn);
 
@@ -2241,7 +2241,7 @@ test('CallerExecutionPort проверяет связку Screening, а RuntimeC
 
         // #5: Direct CallerOutbound call for Screening lease targeting a DIFFERENT job UUID is rejected at CallerExecutionPort!
         $targetId = DB::table('prc_source_targets')->where('provider_key', 'agenthub')->soleValue('id');
-        $conn = AgentHubConnection::configured('default');
+        $conn = AgeltoAgentHubConnection::configured('default');
         $wrongJobPlan = new OutboundRequestPlan(
             ProcessUuid::random(),
             new ProcessUuid((string) $targetId),

@@ -106,7 +106,6 @@ use App\Repositories\Procurement\Document\DocumentRepresentationRepository;
 use App\Repositories\Procurement\Document\StorageCapacityRepository;
 use App\Repositories\Procurement\Process\Work\WorkStoreRepository;
 use ControLlm\Application\AgentHub\AgentHubCatalogSynchronizer;
-use ControLlm\Application\AgentHub\AgentHubConnection;
 use ControLlm\Application\Execution\ProviderGenerationInput;
 use ControLlm\Application\Execution\ProviderOperationPlan;
 use ControLlm\Application\Execution\ReceiptPolicies;
@@ -122,6 +121,7 @@ use ControLlm\Application\Schema\JsonSchemaGenerator;
 use ControLlm\Application\Schema\ProviderSchemaCompiler;
 use ControLlm\Application\Validation\SemanticValidator;
 use ControLlm\Application\Validation\StructuredTaskValidator;
+use App\Services\Procurement\ControLlm\AgentHub\AgeltoAgentHubConnection;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisGeneration;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRecipeFactory;
 use App\Services\Procurement\Extraction\Orchestration\AnalysisRepresentation;
@@ -1254,7 +1254,7 @@ test('fail-closed raw vision, heartbeat qpdf deadline, multimodal reservations, 
         ],
         'llm.credentials.agenthub_default' => 'token',
     ]);
-    $hubConn = AgentHubConnection::configured('default');
+    $hubConn = AgeltoAgentHubConnection::configured('default');
     expect(AgentHubNetwork::profile($hubConn)->maxEntityBytes)->toBeGreaterThanOrEqual(20_971_520);
     $largePayload = json_encode([
         'estimates' => [[
