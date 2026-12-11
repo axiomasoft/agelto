@@ -2,6 +2,7 @@
 name = "agelto-doc-kit"
 version = "0.1.0"
 edition = "2024"
+publish = false
 description = "Fast Rust document inspection, Excel/PDF coordinate extraction, and estimate validation toolkit for Agelto and AgentHub CLI agents"
 
 [[bin]]

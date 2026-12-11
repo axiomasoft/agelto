@@ -152,12 +152,18 @@ def check_gate(release_path, statuses, success):
     assert (run.returncode == 0) == success, (release_path, statuses, run.stdout, run.stderr)
 
 check_gate('true', release, True)
-for name in ('changes', 'preflight', 'release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'faults', 'load', 'e2e', 'build-security'):
+for name in ('changes', 'preflight', 'rust-supply-chain', 'release-samples', 'coverage-shards', 'coverage-merge', 'release-quality', 'faults', 'load', 'e2e', 'build-security'):
     check_gate('true', {**release, name: 'skipped'}, False)
 check_gate('false', {**release, 'load': 'skipped'}, True)
 for status in ('failure', 'cancelled'):
     check_gate('false', {**release, 'tests': status}, False)
 assert all('timeout-minutes:' in body for body in jobs.values()), 'every job needs a timeout'
+# Every Rust tool's lock file is checked by cargo-deny under the shared policy.
+assert re.search(r'^    needs: changes$', jobs['rust-supply-chain'], re.M)
+assert "if: needs.changes.outputs.rust == 'true'" in jobs['rust-supply-chain']
+assert "'tools/**'" in jobs['changes'].split('            rust:\n', 1)[1].split('\n\n', 1)[0]
+assert './.github/actions/setup-cargo-deny' in jobs['rust-supply-chain']
+assert 'docker/scripts/cargo-deny-tools.sh' in jobs['rust-supply-chain']
 PYCODE
 grep -Fq 'coverage_contract' docker/scripts/check-release-quality.py
 grep -Fq 'DocsIntegrityTest.php' docker/tests/process-core/rig.py

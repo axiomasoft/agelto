@@ -36,6 +36,7 @@ status: living
 flowchart LR
     C[changes<br/>области и путь] --> PF[preflight ≈2 мин<br/>actionlint, zizmor, Pint, PHPStan с кэшем,<br/>unit-тесты стенда]
     C --> BS[build-security<br/>образ + Trivy]
+    C --> RSC[rust-supply-chain<br/>cargo-deny по tools/*]
     PF --> Q[quality]
     PF --> T[tests ×4 шарда<br/>по времени, воркер на ядро]
     PF --> FA[faults ×2<br/>свой стенд, без параллелизма]
@@ -45,7 +46,7 @@ flowchart LR
     PF -.-> LO[load ×2]
     RS --> RQ[release-quality]
     CM --> RQ
-    Q & T & FA & E2 & BS & RQ & LO --> G[CI gate]
+    Q & T & FA & E2 & BS & RSC & RQ & LO --> G[CI gate]
 ```
 
 `CI gate` принимает `success` и `skipped` для задач, не нужных этому изменению. На релизном пути
@@ -96,6 +97,19 @@ Composer и pnpm и vendor-репозитории.
 - `tia-baseline.yml` — записывает граф Test Impact Analysis при изменении PHP-кода в `main` и по
   ручному запуску. Артефакт живёт 30 дней; если за это время PHP в `main` не менялся, обновите
   граф через `workflow_dispatch`, иначе локальный `--tia` запишет граф заново полным прогоном.
+
+## Цепочка поставки Rust
+
+`rust-supply-chain` запускается при изменениях в `tools/**` или `.github/**` (и всегда на ручном и
+релизном пути) и проверяет `cargo-deny` каждый крейт из `tools/*` по общей политике `tools/deny.toml`:
+уязвимости, unmaintained/unsound и отозванные (yanked) версии из RustSec, разрешённые лицензии и
+источники только с crates.io. Скрипт `docker/scripts/cargo-deny-tools.sh` проверяет все крейты и только
+потом решает исход, так что один прогон показывает все находки. Новые advisory для неизменённых
+крейтов ловит ручной workflow `deep-checks.yml`. Исключения в `ignore` допускаются только с причиной и
+ссылкой на предложение в `QUALITY-PROPOSALS.md`.
+
+Локально: `bash docker/scripts/cargo-deny-tools.sh` (нужен `cargo-deny` той же версии, что в
+`.github/actions/setup-cargo-deny`).
 
 ## Preflight и кэши
 

@@ -42,6 +42,7 @@ jobs:
       docs: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.docs == 'true' }}
       browser: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.browser == 'true' }}
       image: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.image == 'true' }}
+      rust: ${{ steps.full.outputs.all == 'true' || steps.filter.outputs.rust == 'true' }}
       routine: ${{ steps.full.outputs.routine }}
       release: ${{ steps.full.outputs.release }}
     steps:
@@ -128,6 +129,9 @@ jobs:
               - 'resources/**'
               - 'scripts/documentation/**'
               - '.github/**'
+            rust:
+              - 'tools/**'
+              - '.github/**'
 
   # Cheap gate (no Docker rig): workflow lint, CI contract, rig unit tests, Pint and PHPStan.
   # Everything expensive waits for it, so a style or type error costs minutes, not hours.
@@ -209,6 +213,24 @@ jobs:
         with:
           path: ${{ runner.temp }}/phpstan
           key: ${{ steps.phpstan-restore.outputs.cache-primary-key }}
+
+  # RustSec advisories (vulnerable, unmaintained, unsound, yanked), licenses and sources for
+  # every Rust tool, by one policy in tools/deny.toml. Seconds per crate, so one job loops over
+  # all lock files and reports each before failing. New advisories on unchanged tools are
+  # caught by the on-demand deep-checks workflow.
+  rust-supply-chain:
+    name: Rust supply chain (cargo-deny)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-cargo-deny
+      - name: cargo deny check (every tools/* crate)
+        run: bash docker/scripts/cargo-deny-tools.sh
 
   quality:
     name: Quality and static analysis
@@ -658,7 +680,7 @@ jobs:
   ci-gate:
     name: CI gate
     if: always()
-    needs: [changes, preflight, quality, tests, release-samples, coverage-shards, coverage-merge, release-quality, faults, load, e2e, build-security]
+    needs: [changes, preflight, rust-supply-chain, quality, tests, release-samples, coverage-shards, coverage-merge, release-quality, faults, load, e2e, build-security]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -674,7 +696,7 @@ jobs:
               print(f"{name}: {result}")
           required = {"changes"}
           if os.environ["RELEASE"] == "true":
-              required.update({"preflight", "release-samples", "coverage-shards", "coverage-merge", "release-quality", "faults", "load", "e2e", "build-security"})
+              required.update({"preflight", "rust-supply-chain", "release-samples", "coverage-shards", "coverage-merge", "release-quality", "faults", "load", "e2e", "build-security"})
           bad = {name for name, result in results.items() if result not in ("success", "skipped")}
           bad.update(name for name in required if results.get(name) != "success")
           if bad:
