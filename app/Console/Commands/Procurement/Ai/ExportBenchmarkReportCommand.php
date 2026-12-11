@@ -51,7 +51,7 @@ final class ExportBenchmarkReportCommand extends Command
             ? collect()
             : $runs->estimateSummary(
                 AnalysisRun::query()->whereIn('prc_analysis_runs.document_version_id', $versionIds)
-            )->orderByDesc('prc_analysis_runs.created_at')->get();
+            )->orderByDesc('prc_analysis_runs.generation')->get();
 
         $byVersion = [];
         $modelAggregates = [];
