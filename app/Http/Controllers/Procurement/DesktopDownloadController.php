@@ -376,9 +376,11 @@ final readonly class DesktopDownloadController
                 'content_type' => $data['content_type'] ?? '',
             ];
             $session = $this->readMultipartSession($task);
-            if ($session !== null && $session['attempt'] === $attempt) {
+            // Истёкшая сессия той же аренды заменяется новой: подписи частей уже недействительны, а аренда
+            // продлевается heartbeat'ом, поэтому вечный 409 до конца аренды провалил бы задачу без причины.
+            if ($session !== null && $session['attempt'] === $attempt && $session['expires_at'] > time()) {
                 $storedIntent = array_replace($intent, array_intersect_key($session, $intent));
-                if ($session['expires_at'] <= time() || $storedIntent !== $intent) {
+                if ($storedIntent !== $intent) {
                     return $this->jsonError('Multipart session expired or its parameters changed.', 409, 'multipart_conflict');
                 }
             } else {

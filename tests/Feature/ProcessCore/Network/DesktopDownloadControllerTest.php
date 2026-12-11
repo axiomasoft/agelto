@@ -307,7 +307,12 @@ test('загрузка двух подписанных частей в изол�
     ];
     $path = "/api/desktop/v1/downloads/{$task}/multipart";
     try {
+        $expired = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
+        DB::update("UPDATE prc_desktop_download_tasks SET multipart_upload = jsonb_set(multipart_upload, '{expires_at}', to_jsonb(1)) WHERE id = ?", [$task]);
         $session = $this->postJson($path.'/start', $body, $headers)->assertOk()->json();
+        expect($session['session_id'])->not->toBe($expired['session_id']);
+        $this->postJson($path.'/complete', ['session_id' => $expired['session_id'], 'profile_name' => $station['profile_name'], 'lease_attempt' => 1], $headers)
+            ->assertNotFound()->assertJsonPath('code', 'multipart_not_found');
         $this->postJson($path.'/start', $body, $headers)->assertOk()->assertJsonPath('session_id', $session['session_id']);
         $this->postJson($path.'/start', ['sha256' => str_repeat('0', 64)] + $body, $headers)->assertConflict();
         $complete = ['session_id' => $session['session_id'], 'profile_name' => $station['profile_name'], 'lease_attempt' => 1];
