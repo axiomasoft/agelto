@@ -546,7 +546,7 @@ worker-prepare. Сохраните IDs всех образов релиза. К�
 
 - Образы `minio/minio` и `minio/mc` удалены с Docker Hub, а `quay.io/minio` не отдаёт их
   анонимно. Стек использует поддерживаемый S3-совместимый форк Silo: сервис `minio` и стадия
-  `mc` в `docker/php/Dockerfile` закреплены на `pgsty/silo:RELEASE.2026-11-12T00-00-00Z` с
+  `mc` в `docker/php/Dockerfile` закреплены на `pgsty/silo:RELEASE.2026-12-07T07-00-00Z` с
   digest. Отдельный pull или ретег не нужен; при ошибке pull проверьте доступ хоста к Docker Hub
   и сверьте digest с Compose. Переход с существующего volume MinIO описан в
   [миграции на Silo](../../dev/runbooks/environment-upgrade.md#minio-silo).
