@@ -27,7 +27,7 @@
         "host": "github.com",
         "path": "axiomasoft/proxyma"
       },
-      "commit": "181c7c0cc3c754a7bd99f60063e90b24cdc7fd1a",
+      "commit": "357d879e6134447bce62614424b3236eb575867e",
       "packages": [
         {
           "name": "axiomasoft/proxyma-core",

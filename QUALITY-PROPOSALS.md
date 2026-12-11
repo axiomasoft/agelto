@@ -8,7 +8,7 @@
 ### 1. Опубликовать в Proxyma типизированное истечение окна отправки (`DispatchWindowExpired`, `MAX_TICKET_TTL_MS`)
 Корень падения `ProviderJointSendTest` («latest-start истёкший после commit») был в Proxyma: поздний отказ отправки
 (`dispatch_outcome=not_dispatched`) не освобождал lease, `inflight` висел до реконсилера после `expires_at`.
-Исправлено в `axiomasoft/proxyma` (коммит `181c7c0` в ветке `fix/release-lease-on-not-dispatched`), пин в
+Исправлено в `axiomasoft/proxyma` (коммиты `181c7c0`, `357d879` в ветке `fix/release-lease-on-not-dispatched`), пин в
 `docker/private-vendors.lock.json` и `runtime-inputs.json` поднят на него. Пока ветка не влита в `main` Proxyma,
 пин указывает на коммит этой ветки; влить нужно fast-forward/merge-коммитом, а не squash, иначе SHA исчезнет из истории.
 Оставшееся из исходного замечания: типизированный `DispatchWindowExpired` и константа `QueueLimits::MAX_TICKET_TTL_MS`
