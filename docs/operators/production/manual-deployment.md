@@ -489,7 +489,8 @@ Centrifugo добавьте следом `-f /srv/agelto/repository/docker/compo
 /srv/agelto/bin/compose up -d --no-build --wait app horizon scheduler process-relay process-reconciler desktop-control
 ```
 
-[Секреты и настройка ingress](../../../tools/desktop-worker/README.md#управляющие-rpc-через-centrifugo-v6).
+Секреты и настройка ingress описаны в разделе «Управляющие RPC через Centrifugo v6»
+файла `tools/desktop-worker/README.md` репозитория (вне сайта документации).
 
 ## 4. Собрать локальную immutable пару
 
